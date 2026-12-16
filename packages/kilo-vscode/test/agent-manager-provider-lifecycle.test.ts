@@ -106,6 +106,7 @@ describe("Agent Manager worktree lifecycle", () => {
       skipStats: (_, projectId) => calls.push(projectId === ctx.id ? "stats:skip" : "wrong project"),
       unskipStats: (_, projectId) => calls.push(projectId === ctx.id ? "stats:unskip" : "wrong project"),
       removePR: () => calls.push("pr"),
+      checkChild: async () => undefined,
       removeRun: async () => {
         calls.push("run:remove")
       },
@@ -667,6 +668,50 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(await agents.stop(api)).toBe(true)
       expect(state.getWorktree(wt.id)).toBeUndefined()
       expect(state.getFreed()).toEqual([])
+    })
+
+    it("deletes only the chosen worker and moves its conversation to Local", async () => {
+      const lead = parent()
+      const child = worker("api")
+      const sibling = worker("web")
+      client.session.active.mockResolvedValue({ parent: { type: "running" }, web: { type: "running" } })
+      await deleteLifecycleWorktree(ctx, host, child.id)
+      const detach = ctx.worktreeManager().detachWorktree
+      expect(detach).toHaveBeenCalledTimes(1)
+      expect(detach).toHaveBeenCalledWith(child.path, child.branch)
+      expect(client.session.move).toHaveBeenCalledTimes(1)
+      expect(client.session.move).toHaveBeenCalledWith({ sessionID: "api", directory: root })
+      expect(state.getWorktrees()).toEqual([lead, sibling])
+      expect(state.getSession("web")?.parentSessionId).toBe("parent")
+      expect(state.getSession("api")).toBeUndefined()
+      expect(state.getFreed()).toEqual([])
+    })
+
+    it("rejects a busy worker, late edits and nested checkouts without cascading", async () => {
+      const child = worker("api")
+      const messages: AgentManagerOutMessage[] = []
+      host.post = (message) => messages.push(message)
+      const attempt = async (reason: string) => {
+        await deleteLifecycleWorktree(ctx, host, child.id)
+        expect(messages.pop()).toMatchObject({
+          code: "agentManager.worktreeDeleteFailed",
+          projectId: ctx.id,
+          worktreeId: child.id,
+          message: expect.stringContaining(reason),
+        })
+        expect(ctx.worktreeManager().detachWorktree).not.toHaveBeenCalled()
+        expect(client.session.interrupt).not.toHaveBeenCalled()
+      }
+      client.session.active.mockResolvedValueOnce({ api: { type: "running" } })
+      await attempt("working")
+      host.acquirePtyCleanup = async () => {
+        host.checkChild = async () => "it has 1 uncommitted file"
+        return () => calls.push("pty:release")
+      }
+      await attempt("uncommitted")
+      const nested = worker("nested", "api")
+      await attempt("child worktrees")
+      expect(state.getSession("nested")?.worktreeId).toBe(nested.id)
     })
 
     it.each(["parent", "api"])("blocks explicit deletion if %s starts during PTY cleanup", async (id) => {

@@ -114,7 +114,10 @@ export const ProjectList: Component<Props> = (props) => {
     const current = store(projectId)
     if (!current) return false
     const family = families(current.managedSessions(), current.worktrees(), [], current.pending())
-    if (family.grouped.has(id)) return true
+    if (family.grouped.has(id)) {
+      const owner = family.owner.get(id)
+      return owner === undefined || (owner !== null && current.busy().has(owner))
+    }
     const children = family.rows.get(id) ?? []
     // The host stops owned workers and checks for other sessions before removing their checkouts.
     return children.some((childId) => props.busy(projectId, childId) || operationBusy(current, childId))
@@ -131,11 +134,15 @@ export const ProjectList: Component<Props> = (props) => {
       props.onDelete?.(projectId, worktreeId)
       vscode.postMessage({ type: "agentManager.deleteWorktree", projectId, worktreeId })
     },
-    reveal: (projectId, worktreeId) => {
+    reveal: (projectId, worktreeId, parent) => {
       if (!props.projects.find((project) => project.id === projectId)?.expanded)
         vscode.postMessage({ type: "agentManager.setProjectExpanded", projectId, expanded: true })
       const state = store(projectId)
-      const section = state?.worktrees().find((wt) => wt.id === worktreeId)?.sectionId
+      if (parent !== undefined) {
+        const key = `${projectId}:${parent ?? "local"}`
+        if (!props.nav.expanded.has(key)) props.nav.expanded.toggle(key)
+      }
+      const section = state?.worktrees().find((wt) => wt.id === (parent ?? worktreeId))?.sectionId
       if (section && state?.sections().find((item) => item.id === section)?.collapsed)
         vscode.postMessage({ type: "agentManager.toggleSectionCollapsed", projectId, sectionId: section })
     },

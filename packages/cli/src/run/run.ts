@@ -129,6 +129,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
 
   await runNonInteractivePrompt({
     client,
+    preserveArchive: process.env.OPENCODE_APP_DIR_NAME === "kilo2" && archived, // kilocode_change(cli) - only for a newly archived run
     sessionID: target.session.id,
     location: target.location,
     message: [prepared.message, ...prepared.files.flatMap((file) => ("text" in file ? [file.text] : []))].join("\n\n"),

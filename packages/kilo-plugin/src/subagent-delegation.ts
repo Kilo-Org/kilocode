@@ -62,6 +62,7 @@ function guidanceFor(mode: keyof typeof policy, worktrees: boolean) {
 # Agent Manager worktrees
 If one task and its related edits fit the current checkout, implement, verify and open the requested PR here. Assigned workers finish here without delegating their assignment.
 For conflicting work, multiple independent changes or explicitly requested isolation, load \`swarm-worktrees\` before editing or switching branches. Preserve existing work and respect solo or local instructions.
+Carry the user's established PR goal into worker prompts for clearly related follow-ups. Honor local-only or draft limits. Merging requires explicit authorization.
 <available_skills>
   <skill>
     <id>swarm-worktrees</id>
