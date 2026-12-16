@@ -317,8 +317,9 @@ export const overrides: LayerNode.Replacements = [
           return Shell.Service.of({
             ...shell,
             remove: Effect.fnUntraced(function* (id) {
-              // Shell tools key their job by shell ID. Settle it before removal discards the output its waiter reads.
-              if ((yield* shell.get(id)).status === "running") yield* jobs.cancel(id)
+              // Shell jobs share the shell ID. After exit the job may still be reading the file removal deletes.
+              const info = yield* shell.get(id)
+              yield* (info.status === "running" ? jobs.cancel(id) : jobs.wait({ id }))
               yield* shell.remove(id)
             }),
           })
