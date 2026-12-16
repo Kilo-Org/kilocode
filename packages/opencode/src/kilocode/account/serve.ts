@@ -459,7 +459,7 @@ export function managedAccount(
       return run(async (store, oauth) => {
         const record = await store.read(signal)
         const windowDefault =
-          scope.window && record?.phase === "active" ? store.windowOrganization?.(record.grant.sub) : undefined
+          scope.window && record?.phase === "active" ? store.windowOrganization(record.grant.sub) : undefined
         return { record, version: store.version(), oauth, windowDefault }
       })
     }, signal)
@@ -1009,31 +1009,42 @@ export function managedAccount(
   }
 
   // The stored organization selection per account store version, read locally: no issuer request and no policy mint.
-  let selection: { stamp: string | null; org: string | undefined } | undefined
+  let selection: { stamp: string | null; org: string | undefined; grant?: { sub: string; sid: string } } | undefined
   async function selectedOrganization() {
-    const unresolvedWindow = () => preference !== undefined || (scope.window && !startupDefault)
-    if (unresolvedWindow()) {
+    const unresolvedWindow = (grant?: { sub: string; sid: string }) =>
+      preference !== undefined ||
+      (scope.window &&
+        (!startupDefault || (grant !== undefined && (startupDefault.sub !== grant.sub || startupDefault.sid !== grant.sid))))
+    const resolveWindow = async (grant?: { sub: string; sid: string }) => {
       const { state: status } = await read()
       const lease = cached?.lease
       if (lease && lease.version === version()) return lease.organization
       // An unresolved window preference never falls back to the stored selection; the read reports why.
-      if (unresolvedWindow()) {
+      if (unresolvedWindow(grant)) {
         if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
         if (status.state === "pending") throw fail("sign_in_in_progress")
         if (status.state === "signed_in") throw fail("unavailable")
         return undefined
       }
+      return undefined
     }
-    if (selection?.stamp === version()) return selection.org
-    const signal = AbortSignal.timeout(STORE_READ_WAIT_MS)
-    selection = await coordinateStoreRead(
-      () =>
-        run(async (store) => {
-          const record = await store.read(signal)
-          return { stamp: store.version(), org: record?.phase === "active" ? record.policy?.org : undefined }
-        }),
-      signal,
-    )
+    if (unresolvedWindow()) return resolveWindow()
+    if (selection?.stamp !== version()) {
+      const signal = AbortSignal.timeout(STORE_READ_WAIT_MS)
+      selection = await coordinateStoreRead(
+        () =>
+          run(async (store) => {
+            const record = await store.read(signal)
+            return {
+              stamp: store.version(),
+              org: record?.phase === "active" ? record.policy?.org : undefined,
+              grant: record?.phase === "active" ? { sub: record.grant.sub, sid: record.grant.sid } : undefined,
+            }
+          }),
+        signal,
+      )
+    }
+    if (unresolvedWindow(selection.grant)) return resolveWindow(selection.grant)
     return selection.org
   }
 

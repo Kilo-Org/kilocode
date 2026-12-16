@@ -216,7 +216,7 @@ function readManagedPolicy(version: string) {
     const record = await store.read(AbortSignal.timeout(10_000))
     const windowDefault =
       serveAccount.windowScoped() && record?.phase === "active"
-        ? store.windowOrganization?.(record.grant.sub)
+        ? store.windowOrganization(record.grant.sub)
         : undefined
     return { record, oauth, windowDefault }
   }).finally(() => policyReads.delete(key))

@@ -236,7 +236,7 @@ async function claimAfterCompletedSignOut(
   start: number,
   signOutRequest: number,
   cliVersionAtStart: string | null | undefined,
-): Promise<number | "settled" | undefined> {
+): Promise<number | (() => Promise<boolean>) | undefined> {
   const captured = ctx.accountGeneration?.() ?? start
   const committed = await client.kilo.profile({ scope: "policy" }).catch(() => undefined)
   const version = committed?.data ? profileAccountVersion(committed.data) : undefined
@@ -246,11 +246,13 @@ async function claimAfterCompletedSignOut(
     return ctx.claimAccount?.() ?? captured
   }
   await ctx.awaitSignOuts?.()
-  if (
-    ctx.accountPhase?.().kind === "signed-in" &&
-    (await publishCommitted(ctx, client, attempt, getAttempt, start, signOutRequest)) === "published"
-  )
-    return "settled"
+  if (ctx.accountPhase?.().kind === "signed-in") {
+    return async () => {
+      const outcome = await publishCommitted(ctx, client, attempt, getAttempt, start, signOutRequest)
+      if (outcome !== "published" && attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
+      return outcome === "published"
+    }
+  }
   return undefined
 }
 
@@ -293,7 +295,7 @@ async function commitLogin(
       signOutRequest,
       cliVersionAtStart,
     )
-    if (claimedAfter === "settled") return undefined
+    if (typeof claimedAfter === "function") return claimedAfter
     if (claimedAfter === undefined) {
       if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
       return undefined

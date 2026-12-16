@@ -381,7 +381,7 @@ export async function selectPolicyOrganization(
           if (store.version() !== version) {
             throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
           }
-          store.rememberWindowOrganization?.(account.sub, null)
+          store.rememberWindowOrganization(account.sub, null)
         })
         return { account }
       }
@@ -393,7 +393,7 @@ export async function selectPolicyOrganization(
           if (store.version() !== version) {
             throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
           }
-          store.clearWindowOrganization?.()
+          store.clearWindowOrganization()
         })
         return { account }
       }
@@ -446,36 +446,38 @@ export async function selectPolicyOrganization(
     }
     throw error
   }
+  let recovered = false
   try {
     const pending = await withPolicyStore(run, async (store) => {
       const active = await store.read(signal)
       const except = active?.phase === "active" || active?.phase === "revoking" ? active.policy?.sid : undefined
       return store.policyRevocations(signal, { except, retiring: true })
     })
-    const recovery = await revokePolicies(pending, oauth, signal, (sid) =>
-      withPolicyStore(run, (store) => store.acknowledgePolicy(sid)),
-    )
-    if (recovery === "complete") {
-      if (scope === "window") {
-        // Only record the window default after authorization, caching, and revocation recovery all completed,
-        // fenced on the same live store version so a cancelled or stale switch never updates new windows.
-        await withPolicyStore(run, async (store) => {
-          signal.throwIfAborted()
-          if (store.version() !== version) {
-            throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
-          }
-          store.rememberWindowOrganization?.(account.sub, org)
-        })
-      }
-      return { account, policy: selected }
-    }
+    recovered =
+      (await revokePolicies(pending, oauth, signal, (sid) =>
+        withPolicyStore(run, (store) => store.acknowledgePolicy(sid)),
+      )) === "complete"
   } catch (error) {
     if (signal.aborted || (error instanceof AccountError && error.reason === "account_busy")) throw error
   }
-  throw new AccountError(
-    "Organization selected; revocation of earlier organization grants is unconfirmed. Run account logout to retry.",
-    "revocation_pending",
-  )
+  if (!recovered) {
+    throw new AccountError(
+      "Organization selected; revocation of earlier organization grants is unconfirmed. Run account logout to retry.",
+      "revocation_pending",
+    )
+  }
+  if (scope === "window") {
+    // Only record the window default after authorization, caching, and revocation recovery all completed,
+    // fenced on the same live store version so a cancelled or stale switch never updates new windows.
+    await withPolicyStore(run, async (store) => {
+      signal.throwIfAborted()
+      if (store.version() !== version) {
+        throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
+      }
+      store.rememberWindowOrganization(account.sub, org)
+    })
+  }
+  return { account, policy: selected }
 }
 
 async function revokePolicies(

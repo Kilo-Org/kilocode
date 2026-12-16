@@ -144,11 +144,11 @@ export type AccountStore = {
   /** Stops reusing a grant the issuer no longer honors; the next sweep revokes it. */
   evictPolicy: (org: string, sid: string) => void
   /** The last organization a window selected for this account (`null` for Personal), or undefined when unset. */
-  windowOrganization?: (sub: string) => { org: string | null } | undefined
+  windowOrganization: (sub: string) => { org: string | null } | undefined
   /** Records the default organization for new windows of this account without moving the shared store version. */
-  rememberWindowOrganization?: (sub: string, org: string | null) => void
+  rememberWindowOrganization: (sub: string, org: string | null) => void
   /** Drops the window default so new windows follow a newer global organization selection. */
-  clearWindowOrganization?: () => void
+  clearWindowOrganization: () => void
   acknowledgePolicy: (sid: string) => Promise<void>
   policyRevocations: (
     signal: AbortSignal,
