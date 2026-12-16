@@ -1,6 +1,14 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
+  "agentManager.worker.mode": "Agente Swarm",
+  "agentManager.worker.add": "Aggiungi agente Swarm…",
+  "agentManager.worker.new": "Nuovo agente Swarm…",
+  "agentManager.worker.start": "Avvia agente Swarm",
+  "agentManager.worker.joins": "Sessione principale:",
+  "agentManager.worker.choose": "Seleziona una sessione principale",
+  "agentManager.worker.unavailable": "Sessione non disponibile",
+  "agentManager.worker.hint": "Condivide la bacheca e il blocco note senza interrompere la sessione principale.",
   "session.model.connecting": "Connessione al modello…",
   "session.model.switch": "Cambia modello…",
   "session.provider.unavailable": "Provider temporaneamente non disponibile",

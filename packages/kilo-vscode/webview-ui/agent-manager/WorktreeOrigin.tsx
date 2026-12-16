@@ -13,6 +13,7 @@ import { ProjectSelect } from "./ProjectSelect"
 interface Props {
   projects: AgentProjectSnapshot[]
   project?: string
+  projectLocked?: boolean
   onProject: (id: string) => void
   /** Project picker state, controlled so the `/project` command can open it. */
   projectOpen: boolean
@@ -111,7 +112,7 @@ export const WorktreeOrigin: Component<Props> = (props) => {
               type="button"
               aria-label={t("agentManager.dialog.project.select")}
               title={label()}
-              disabled={props.disabled}
+              disabled={props.disabled || props.projectLocked}
             >
               <Icon name="folder" size="small" />
               <Show

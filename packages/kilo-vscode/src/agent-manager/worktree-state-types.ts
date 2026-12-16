@@ -43,6 +43,8 @@ export interface WorktreeState extends WorktreeBase {
    * under the child's parent, and freed with the child. A child started in an existing worktree never owns it.
    */
   ownerSessionId?: string
+  /** User-launched workers share the Swarm but do not send automatic PR updates to its coordinator. */
+  addedByUser?: boolean
 }
 
 export interface Worktree extends WorktreeState {
@@ -74,7 +76,7 @@ export interface ManagedSession {
   id: string
   worktreeId: string | null
   createdAt: string
-  /** The session that started this one with the agent_manager tool; it coordinates this session as its child. */
+  /** The session coordinating this child, whether launched by the user or the agent_manager tool. */
   parentSessionId?: string
 }
 

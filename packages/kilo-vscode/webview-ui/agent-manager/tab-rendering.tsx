@@ -93,6 +93,7 @@ export interface TabRenderDeps {
   sessionClose: (id: string) => void
   sessionFork: (id: string) => void
   worker: () => string | undefined
+  sessionWorker: (id: string) => (() => void) | undefined
   isPinned: (id: string) => boolean
   togglePinned: (id: string) => void
   onTabKey: (id: string, event: KeyboardEvent) => void
@@ -186,6 +187,7 @@ function renderSessionTab(s: SessionInfo, deps: TabRenderDeps): JSX.Element {
       }
       onFork={pending ? undefined : () => deps.sessionFork(s.id)}
       worker={s.id === deps.worker()}
+      onWorker={pending ? undefined : deps.sessionWorker(s.id)}
       pinned={deps.isPinned(s.id)}
       onTogglePin={pending || s.id === deps.worker() ? undefined : () => deps.togglePinned(s.id)}
     />

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import type { JsonValue, OpenCodeClient, SessionInfo } from "@opencode/client"
-import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { sanitizeBranchName, versionedName } from "./branch-name"
 import { canonicalizePath, samePath } from "./project/paths"
 import type { CreateWorktreeResult } from "./WorktreeManager"
@@ -11,8 +10,7 @@ import { Timing } from "./creation-timing"
 import { plan } from "./creation-plan"
 import { beginBoot, prepareSession, type CreationBoot } from "./provider-lifecycle"
 import { sessionCreateBody } from "./session-create"
-import { coordinationRoot } from "./coordination/links"
-import { rootSession } from "./coordination/root-session"
+import { childMetadata } from "./coordination/links"
 import { isDeletingSession, isDeletingWorktree } from "./coordination/cascade"
 
 const LABEL_MAX = 28
@@ -143,7 +141,7 @@ function sessionModel(task: ToolTask): { providerID: string; modelID: string; va
   return task.variant ? { ...task.model, variant: task.variant } : task.model
 }
 
-async function childMetadata(
+async function sessionMetadata(
   deps: ToolDeps,
   client: OpenCodeClient,
   target: string,
@@ -151,16 +149,7 @@ async function childMetadata(
 ): Promise<{ [key: string]: JsonValue }> {
   const base = await deps.sessionMetadata(client, target)
   if (!source?.sender && !source?.localParentID) return base
-  const state = deps.getState()
-  const epic = rootSession(state, source?.sessionID)
-  if (!epic) return base
-  // Only an owned worktree has a sender. Local and guest sessions can still share the scratchpad.
-  const swarm = state && source?.sender && coordinationRoot(state, source.sender.from)
-  return {
-    ...base,
-    [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: epic,
-    ...(swarm && { [KiloAgentManagerRpc.SWARM_METADATA_KEY]: swarm }),
-  }
+  return { ...base, ...childMetadata(deps.getState(), source.sessionID, source.sender?.from) }
 }
 
 async function prompt(client: OpenCodeClient, sid: string, task: ToolTask, source?: ToolSource, title?: string) {
@@ -220,7 +209,7 @@ async function local(
     const path = wt ? current.getWorktree(wt.id)?.path : deps.getRoot()
     if (path === target) return current
   }
-  const metadata = await childMetadata(deps, client, target, source)
+  const metadata = await sessionMetadata(deps, client, target, source)
   if (!liveState()) return false
   const selected = sessionModel(task)
   const session = await client.session.create(
@@ -315,7 +304,7 @@ async function worktree(
       timing.mark("setup")
     },
     () => {
-      const boot = beginBoot(() => childMetadata(deps, client, created.result.path, source), timing)
+      const boot = beginBoot(() => sessionMetadata(deps, client, created.result.path, source), timing)
       return deps.createSessionInWorktree(
         created.result.path,
         created.result.branch,
