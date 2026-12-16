@@ -1752,7 +1752,8 @@ const layer = Layer.effect(
           mergeProvider(providerID, partial)
         }
         // kilocode_change start
-        if (member.status === "managed") mergeProvider(ProviderV2.ID.make("kilo"), { source: "custom" })
+        if (member.status === "managed" || member.status === "anonymous")
+          mergeProvider(ProviderV2.ID.make("kilo"), { source: "custom" })
         // kilocode_change end
 
         const gitlab = ProviderV2.ID.make("gitlab")
@@ -1781,13 +1782,23 @@ const layer = Layer.effect(
           for (const [modelID, model] of Object.entries(provider.models)) {
             model.api.id = model.api.id ?? model.id ?? modelID
             // kilocode_change start - do not let a config model or cached personal fallback widen a member catalog
-            if (providerID === "kilo" && member.status === "managed" && model.mayTrainOnYourPrompts === true &&
-                (cfg.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny")) {
+            if (
+              providerID === "kilo" &&
+              (member.status === "managed" || member.status === "anonymous") &&
+              model.mayTrainOnYourPrompts === true &&
+              (cfg.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny")
+            ) {
               delete provider.models[modelID]
               continue
             }
             if (providerID === "kilo" && member.status === "managed") UtsGateway.recordModel(model, member.stamp)
-            if (providerID === "kilo" && member.status !== "personal" && member.status !== "managed") {
+            if (providerID === "kilo" && member.status === "anonymous") UtsGateway.recordAnonymous(model)
+            if (
+              providerID === "kilo" &&
+              member.status !== "personal" &&
+              member.status !== "managed" &&
+              member.status !== "anonymous"
+            ) {
               if (member.status !== "member" || !Object.hasOwn(member.models, model.api.id)) {
                 delete provider.models[modelID]
                 continue
@@ -1853,7 +1864,12 @@ const layer = Layer.effect(
       const member = yield* modelsDevSvc.member()
       if (
         member.status !== cached.member.status ||
-        (member.status === "unavailable" && cached.member.status === "unavailable" && member.message !== cached.member.message) ||
+        (member.status === "unavailable" &&
+          cached.member.status === "unavailable" &&
+          member.message !== cached.member.message) ||
+        (member.status === "anonymous" &&
+          cached.member.status === "anonymous" &&
+          member.models !== cached.member.models) ||
         ((member.status === "member" || member.status === "managed") &&
           (cached.member.status === "member" || cached.member.status === "managed") &&
           (member.stamp !== cached.member.stamp || member.models !== cached.member.models))
@@ -2056,11 +2072,15 @@ const layer = Layer.effect(
       const provider = s.providers[providerID]
       if (!provider) {
         const catalogProvider = s.catalog[providerID]
+        // kilocode_change start - never fuzzy-match Kilo against unrelated providers (e.g. kimi-code-plan-global)
         const suggestions = catalogProvider
           ? modelSuggestions(catalogProvider, modelID, runtimeFlags.enableExperimentalModels)
-          : fuzzysort
-              .go(providerID, Object.keys({ ...s.catalog, ...s.providers }), { limit: 3, threshold: -10000 })
-              .map((m) => m.target)
+          : providerID === "kilo"
+            ? []
+            : fuzzysort
+                .go(providerID, Object.keys({ ...s.catalog, ...s.providers }), { limit: 3, threshold: -10000 })
+                .map((m) => m.target)
+        // kilocode_change end
         const empty = !!catalogProvider && Object.keys(catalogProvider.models).length === 0 // kilocode_change
         // kilocode_change start
         const catalogError =

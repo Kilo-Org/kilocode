@@ -21,6 +21,7 @@ export type Member =
   | { status: "unavailable"; message?: string }
   | { status: "member"; scope: string; stamp: string; models: Provider["models"] }
   | UtsGateway.ManagedCatalog
+  | UtsGateway.AnonymousCatalog
 
 export interface Interface extends Core.Interface {
   readonly get: (scoped?: Member) => ReturnType<Core.Interface["get"]>
@@ -81,7 +82,7 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
         }
 
         const scoped = known ?? (yield* member())
-        if (scoped.status === "managed")
+        if (scoped.status === "managed" || scoped.status === "anonymous")
           providers.kilo = {
             id: "kilo",
             name: "Kilo Gateway",

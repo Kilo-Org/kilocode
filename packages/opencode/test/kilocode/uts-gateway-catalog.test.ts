@@ -2,8 +2,20 @@ import { expect, spyOn, test } from "bun:test"
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { APICallError } from "ai"
+import { ProviderV2 } from "@opencode-ai/core/provider"
+import { ModelV2 } from "@opencode-ai/core/model"
+import type { Provider } from "../../src/provider/provider"
 import { serveAccount } from "../../src/kilocode/account/serve"
-import { invalidateCatalog, readCatalog } from "../../src/kilocode/provider/uts-gateway"
+import { GatewayReauthorizationRequired } from "../../src/kilocode/account/uts"
+import {
+  catalogFailure,
+  invalidateCatalog,
+  languageModel,
+  modelVersion,
+  readCatalog,
+  recordAnonymous,
+} from "../../src/kilocode/provider/uts-gateway"
 
 const linux = process.platform === "linux" ? test : test.skip
 
@@ -38,8 +50,7 @@ test("keeps the same model inventory when a managed Gateway catalog refresh is u
     const changed = await readCatalog()
     expect(changed?.status === "managed" && changed.models[wireModel.id]?.name).toBe("Changed")
   } finally {
-    read.mockResolvedValue({ state: { state: "signed_out" } })
-    await readCatalog()
+    invalidateCatalog()
     clock.mockRestore()
     gateway.mockRestore()
     read.mockRestore()
@@ -83,8 +94,7 @@ test("a transient Gateway 503 or timeout keeps the last valid models and a later
     expect(gateway).toHaveBeenCalledTimes(4)
     expect(recovered?.status === "managed" && recovered.models[wireModel.id]?.name).toBe("Recovered")
   } finally {
-    read.mockResolvedValue({ state: { state: "signed_out" } })
-    await readCatalog()
+    invalidateCatalog()
     clock.mockRestore()
     gateway.mockRestore()
     read.mockRestore()
@@ -129,8 +139,7 @@ linux("a restarted process serves its private catalog snapshot through a Gateway
     identity.mockReturnValue({ subject: "fixture-subject", organization: crypto.randomUUID() })
     expect((await readCatalog())?.status).toBe("unavailable")
   } finally {
-    read.mockResolvedValue({ state: { state: "signed_out" } })
-    await readCatalog()
+    invalidateCatalog()
     gateway.mockRestore()
     identity.mockRestore()
     read.mockRestore()
@@ -168,5 +177,246 @@ test("reload rejects an older catalog response and keeps an authoritative empty 
     invalidateCatalog()
     gateway.mockRestore()
     read.mockRestore()
+  }
+})
+
+function env(values: Record<string, string | undefined>) {
+  const prior = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]))
+  for (const [k, v] of Object.entries(values)) {
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
+  return () => {
+    for (const [k, v] of Object.entries(prior)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+}
+
+test("signed-out users load and cache the anonymous public catalog with transient outage fallback", async () => {
+  const headers: Array<{ auth: string | null; org: string | null }> = []
+  let fault: "503" | undefined
+  let name = "Auto Free"
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      headers.push({ auth: req.headers.get("authorization"), org: req.headers.get("x-kilocode-organizationid") })
+      if (fault === "503") return new Response(null, { status: 503 })
+      return Response.json({
+        data: [{ ...wireModel, id: "kilo-auto/free", name }],
+      })
+    },
+  })
+  const restore = env({
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", server.url).href,
+  })
+  const read = spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "signed_out" } })
+  const realNow = Date.now
+  let now = realNow()
+  const clock = spyOn(Date, "now").mockImplementation(() => now)
+  try {
+    invalidateCatalog()
+    const first = await readCatalog()
+    expect(first?.status).toBe("anonymous")
+    if (first?.status !== "anonymous") throw new Error("Expected anonymous catalog")
+    expect(first.models["kilo-auto/free"]?.name).toBe("Auto Free")
+    expect(catalogFailure()).toBeUndefined()
+    expect(headers).toEqual([{ auth: null, org: null }])
+
+    // Unchanged refresh preserves object identity so InstanceState is not needlessly invalidated.
+    now += 60_001
+    const same = await readCatalog()
+    expect(same).toBe(first)
+    expect(headers).toHaveLength(2)
+
+    // Transient 503 keeps the last valid anonymous catalog.
+    fault = "503"
+    now += 60_001
+    const stale = await readCatalog()
+    expect(stale).toBe(first)
+    expect(catalogFailure()).toBeUndefined()
+
+    // Recovery picks up updated models.
+    fault = undefined
+    name = "Auto Free Updated"
+    now += 30_001
+    const recovered = await readCatalog()
+    expect(recovered?.status === "anonymous" && recovered.models["kilo-auto/free"]?.name).toBe("Auto Free Updated")
+  } finally {
+    invalidateCatalog()
+    clock.mockRestore()
+    read.mockRestore()
+    restore()
+  }
+})
+
+test("pending, failed, and refused accounts never fall back to the anonymous catalog", async () => {
+  let calls = 0
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      calls++
+      return Response.json({ data: [{ ...wireModel, id: "kilo-auto/free" }] })
+    },
+  })
+  const restore = env({
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", server.url).href,
+  })
+  const read = spyOn(serveAccount, "read")
+  const gateway = spyOn(serveAccount, "gateway").mockRejectedValue(new GatewayReauthorizationRequired())
+  try {
+    for (const current of [
+      { state: "pending" as const },
+      { state: "failed" as const, reason: "inactive" as const },
+      { state: "failed" as const, reason: "revocation_pending" as const },
+      { state: "failed" as const, reason: "store_inconsistent" as const },
+    ]) {
+      invalidateCatalog()
+      read.mockResolvedValue({ state: current })
+      const result = await readCatalog()
+      expect(result?.status).toBe("unavailable")
+      expect(catalogFailure()).toBeDefined()
+    }
+    invalidateCatalog()
+    read.mockResolvedValue({ state, profile: { email: "fixture@example.invalid", name: null } })
+    const refused = await readCatalog()
+    expect(refused?.status).toBe("unavailable")
+    expect(catalogFailure()).toEqual({ kind: "unauthorized" })
+    expect(calls).toBe(0)
+  } finally {
+    invalidateCatalog()
+    gateway.mockRestore()
+    read.mockRestore()
+    restore()
+  }
+})
+
+test("in-flight anonymous catalog is dropped when the user signs in before it settles", async () => {
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      started.resolve()
+      await release.promise
+      return Response.json({ data: [{ ...wireModel, id: "kilo-auto/free" }] })
+    },
+  })
+  const restore = env({
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", server.url).href,
+  })
+  const read = spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "signed_out" } })
+  try {
+    invalidateCatalog()
+    const inflight = readCatalog()
+    await started.promise
+    read.mockResolvedValue({ state, profile: { email: "fixture@example.invalid", name: null } })
+    release.resolve()
+    expect(await inflight).toBeUndefined()
+  } finally {
+    release.resolve()
+    invalidateCatalog()
+    read.mockRestore()
+    restore()
+  }
+})
+
+test("anonymous languageModel sends Bearer anonymous without org headers, preserves 401 prompts, and refuses after account state changes", async () => {
+  const seen: Array<{ path: string; auth: string | null; org: string | null }> = []
+  let status = 200
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      seen.push({
+        path: new URL(req.url).pathname,
+        auth: req.headers.get("authorization"),
+        org: req.headers.get("x-kilocode-organizationid"),
+      })
+      if (status === 401) {
+        return Response.json(
+          { error: { code: "PAID_MODEL_AUTH_REQUIRED", message: "Sign in to use paid models." } },
+          { status: 401 },
+        )
+      }
+      return Response.json({
+        id: "chatcmpl-anon",
+        object: "chat.completion",
+        created: 1,
+        model: "kilo-auto/free",
+        choices: [{ index: 0, message: { role: "assistant", content: "anonymous-ok" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      })
+    },
+  })
+  const restore = env({
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", server.url).href,
+  })
+  const read = spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "signed_out" } })
+  const model: Provider.Model = {
+    id: ModelV2.ID.make("kilo-auto/free"),
+    providerID: ProviderV2.ID.kilo,
+    api: { id: "kilo-auto/free", url: new URL("/api/v1", server.url).href, npm: "@kilocode/kilo-gateway" },
+    name: "Auto Free",
+    family: "kilo-auto",
+    capabilities: {
+      temperature: true,
+      reasoning: false,
+      attachment: false,
+      toolcall: true,
+      input: { text: true, audio: false, image: false, video: false, pdf: false },
+      output: { text: true, audio: false, image: false, video: false, pdf: false },
+      interleaved: false,
+    },
+    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+    limit: { context: 100_000, output: 4096 },
+    status: "active",
+    options: {},
+    headers: { "x-kilocode-organizationid": "leaked-org-id", authorization: "Bearer leaked-token" },
+    release_date: "",
+  }
+  recordAnonymous(model)
+  expect(modelVersion(model)).toBeUndefined()
+  const lang = languageModel(model, false)
+  const call = async () =>
+    lang.doGenerate({
+      prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      headers: { "x-kilocode-organizationid": "leaked-org-id", authorization: "Bearer leaked-token" },
+    })
+  try {
+    const ok = await call()
+    expect(ok.content.some((part) => part.type === "text" && part.text === "anonymous-ok")).toBe(true)
+    expect(seen).toEqual([{ path: "/api/v1/chat/completions", auth: "Bearer anonymous", org: null }])
+
+    // Paid-model 401 from Gateway passes through untouched for VS Code's sign-in card.
+    status = 401
+    const paidErr = await call().catch((err: unknown) => err)
+    expect(APICallError.isInstance(paidErr)).toBe(true)
+    expect(APICallError.isInstance(paidErr) ? paidErr.statusCode : undefined).toBe(401)
+    expect(seen).toHaveLength(2)
+
+    // Signing in or entering a failed account state refuses before any network call.
+    status = 200
+    read.mockResolvedValue({ state, profile: { email: "fixture@example.invalid", name: null } })
+    const signedInErr = await call().catch((err: unknown) => err)
+    expect(APICallError.isInstance(signedInErr)).toBe(true)
+    expect(seen).toHaveLength(2)
+
+    read.mockResolvedValue({ state: { state: "failed", reason: "inactive" } })
+    const failedErr = await call().catch((err: unknown) => err)
+    expect(APICallError.isInstance(failedErr)).toBe(true)
+    expect(seen).toHaveLength(2)
+  } finally {
+    invalidateCatalog()
+    read.mockRestore()
+    restore()
   }
 })
