@@ -47,7 +47,7 @@ import type { WorktreeDelete } from "./worktree-delete"
 import { createWorktreeRename } from "./worktree-rename"
 import { sectionAwareDetector } from "./section-dnd"
 import { ConstrainDragXAxis } from "./constrain-drag-x"
-import type { PendingWorktree, ProjectStore } from "./project/store"
+import { sameFields, type PendingWorktree, type ProjectStore } from "./project/store"
 import type { ProjectNav } from "./project-nav"
 import { rootSessions } from "./project/session-filter"
 import { createWorktreeCompletion } from "./worktree-completion"
@@ -71,7 +71,6 @@ interface Props {
   sessionActivity: (id: string) => Activity
   stats?: Record<string, WorktreeGitStats>
   local?: LocalGitStats
-  prs?: Record<string, PRStatus | null>
   sessions?: ProjectSessionInfo[]
   selectedProject?: string
   selection?: string
@@ -335,16 +334,26 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     if (wt.pinned) post({ type: "agentManager.setWorktreePinned", worktreeId: wt.id, pinned: false })
   }
 
-  const sessionCount = (id: string) => store.managedSessions().filter((session) => session.worktreeId === id).length
-  const title = (id: string) => props.sessions?.find((item) => item.id === id)?.title
-  const owned = createMemo(() => ownedChildren(store.managedSessions(), store.worktrees()))
+  const counts = createMemo(() => {
+    const counts = new Map<string, number>()
+    for (const { worktreeId } of store.managedSessions()) {
+      if (worktreeId) counts.set(worktreeId, (counts.get(worktreeId) ?? 0) + 1)
+    }
+    return counts
+  })
+  const sessionCount = (id: string) => counts().get(id) ?? 0
+  const titles = createMemo(() => new Map(props.sessions?.map((item) => [item.id, item.title])))
+  const title = (id: string) => titles().get(id)
+  const owned = createMemo(
+    () => new Map(ownedChildren(store.managedSessions(), store.worktrees()).map((child) => [child.worktree.id, child])),
+  )
   const children = (row: string | null): SidebarChild[] => [
     ...(family().rows.get(row) ?? []).flatMap((id) => {
-      const child = owned().find((item) => item.worktree.id === id)
+      const child = owned().get(id)
       if (!child) return []
       return [
         {
-          ...childRow(child, title, (worktreeId) => props.activityFor(worktreeId), props.prs),
+          ...childRow(child, title, (worktreeId) => props.activityFor(worktreeId), store.prStatuses()),
           worktree: child.worktree,
           sessions: sessionCount(id),
           createdAt: child.session.createdAt,
@@ -374,7 +383,11 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   }
   const childGroup = (row: string | null) => {
     const key = `${props.project.id}:${row ?? "local"}`
-    const items = createMemo(() => children(row))
+    // ChildRows renders by index. Keep unrelated cards out of updates to a single worker.
+    const items = createMemo<SidebarChild[]>(
+      (prev) => children(row).map((child, i) => (prev[i] && sameFields(prev[i], child) ? prev[i] : child)),
+      [],
+    )
     const present = createMemo(() => items().length > 0)
     // Reveal a newly selected worker, but let the user collapse it without leaving its chat.
     const selected = createMemo(() => items().find((child) => child.active)?.sessionId)
@@ -479,7 +492,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           rename={rename}
           closeKeybind={props.bindings.closeWorktree ?? ""}
           openKeybind={props.bindings.openWorktree ?? ""}
-          pr={worktreePR(worktree, props.prs?.[worktree.id])}
+          pr={worktreePR(worktree, store.prStatuses()[worktree.id])}
           runStatus={runs()[worktree.id]}
           sections={sections()}
           currentSectionId={worktree.sectionId}

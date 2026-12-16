@@ -262,7 +262,8 @@ export const Plugin = define({
       }),
     )
 
-    yield* ctx.event.subscribe().pipe(
+    // Each worktree has a sandbox instance. Filter at the bus so they don't all process every text delta.
+    yield* ctx.event.subscribe({ types: ["config.updated", "session.moved", "session.deleted"] }).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           if (event.type === "config.updated") return SandboxPolicy.configChanged()

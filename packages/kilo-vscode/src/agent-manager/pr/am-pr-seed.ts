@@ -11,15 +11,17 @@
 import { existsSync } from "fs"
 import { isTimeout } from "../command-budget"
 import type { Worktree } from "../WorktreeStateManager"
-import type { PRResult } from "./am-pr-types"
+import type { GhThread, PRResult } from "./am-pr-types"
 import { CHUNK, own, query, parse, pick, reshape, unknown } from "./am-pr-batch"
-import type { BatchItem, BatchResult } from "./am-pr-batch"
-import { parsePRResult } from "./am-pr-utils"
+import type { BatchItem, BatchNode, BatchResult } from "./am-pr-batch"
+import { parsePRResult, threadActivity, threadPage } from "./am-pr-utils"
 
 /** Everything the seed needs from the poller, as plain callbacks. */
 export interface SeedHost {
   /** One-shot verification includes thread counts and never fans out to per-PR requests. */
   summary?: boolean
+  /** The active worktree needs the detailed reader for comments and the timeline. */
+  active?: string
   branch(wt: Worktree): Promise<string | undefined>
   /** Run a read-only git command and return stdout. Rejects on failure. */
   git(args: string[], cwd: string): Promise<string>
@@ -89,14 +91,16 @@ async function one(wt: Worktree, host: SeedHost): Promise<Item | undefined> {
     () => undefined,
   )
   if (host.stale() || !branch) return undefined
+  const item: Item = { id: wt.id, branch, cwd: wt.path }
+  if (!host.summary && wt.id !== host.active) item.threads = wt.ownerSessionId ? "activity" : "count"
   // Stacked workers start at another PR's head. Only query their own branch.
-  if (wt.ownerSessionId) return { id: wt.id, branch, cwd: wt.path }
+  if (wt.ownerSessionId) return item
   const head = await host.git(["rev-parse", "HEAD"], wt.path).then(
     (out) => out.trim() || undefined,
     () => undefined,
   )
   if (host.stale()) return undefined
-  return { id: wt.id, branch, head, cwd: wt.path }
+  return { ...item, head }
 }
 
 async function chunk(
@@ -143,9 +147,10 @@ async function resolve(item: Item, result: BatchResult | undefined, host: SeedHo
     const pr = parsePRResult(JSON.stringify(reshape(node)))
     const threads = node.reviewThreads
     // An incomplete page can't establish that all review threads are resolved.
-    if (pr && threads && threads.nodes.length === threads.totalCount) {
+    if (pr && host.summary && threads && threads.nodes.length === threads.totalCount) {
       pr.unresolvedThreads = threads.nodes.filter((thread) => !thread.isResolved).length
     }
+    if (pr && item.threads) Object.assign(pr, activity(node, item.threads === "activity"))
     seeds.set(item.id, pr)
     return
   }
@@ -155,6 +160,22 @@ async function resolve(item: Item, result: BatchResult | undefined, host: SeedHo
   const merge = await host.git(["config", `branch.${item.branch}.merge`], item.cwd).catch(() => "")
   if (merge.trim().startsWith("refs/pull/")) return
   seeds.set(item.id, null)
+}
+
+function activity(node: BatchNode, owned: boolean) {
+  const page = threadPage(node)
+  if (!page || page.pageInfo.hasNextPage || page.nodes.length !== page.totalCount) return
+  // Missing latest comments would hide new replies on an otherwise unchanged thread.
+  if (owned && !page.nodes.every(hasLatest)) return
+  return threadActivity(page.nodes, owned)
+}
+
+function hasLatest(thread: GhThread) {
+  if (thread.isResolved) return true
+  const nodes = thread.latest?.nodes
+  if (!Array.isArray(nodes) || nodes.length !== 1) return false
+  const comment = nodes[0]
+  return typeof comment?.id === "string" && !!comment.id && (!comment.author || typeof comment.author.login === "string")
 }
 
 function cost(out: string, host: SeedHost): void {

@@ -7,7 +7,6 @@ import type {
   AgentManagerStateMessage,
   AgentProjectSnapshot,
   LocalGitStats,
-  PRStatus,
   ProjectSessionInfo,
   RunStatus,
   WorktreeGitStats,
@@ -46,7 +45,6 @@ interface Props {
   store?: (projectId: string) => ProjectStore
   stats: Record<string, Record<string, WorktreeGitStats>>
   local: Record<string, LocalGitStats>
-  prs: Record<string, Record<string, PRStatus | null>>
   sessions: Record<string, ProjectSessionInfo[]>
   selectedProject?: string
   selection?: string
@@ -381,7 +379,6 @@ export const ProjectList: Component<Props> = (props) => {
           sessionActivity={props.sessionActivity}
           stats={props.stats[project.id]}
           local={props.local[project.id]}
-          prs={props.prs[project.id]}
           sessions={props.sessions[project.id]}
           selectedProject={props.selectedProject}
           selection={props.selection}

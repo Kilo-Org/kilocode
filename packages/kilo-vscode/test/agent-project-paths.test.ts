@@ -7,8 +7,10 @@ import {
   canonicalizePath,
   checkoutRoot,
   findTrackedBranch,
+  pathKey,
   resolveProjectRoot,
   samePath,
+  trackedPathIndex,
 } from "../src/agent-manager/project/paths"
 
 describe("project-paths", () => {
@@ -77,6 +79,20 @@ describe("project-paths", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
+  })
+
+  it("indexes tracked paths under folded keys and keeps the first match", async () => {
+    // The presence scan looks a worktree up in the index instead of canonicalizing every tracked key
+    // per worktree. Folding must match samePath, and duplicate folded keys keep the old first-wins
+    // iteration order.
+    const tracked = new Map<string, string>([
+      ["/repo/Feature", "first"],
+      ["/repo/feature", "second"],
+    ])
+    const index = await trackedPathIndex(tracked, "darwin")
+    expect(index.size).toBe(1)
+    expect(index.get(pathKey("/repo/FEATURE", "darwin"))).toBe("first")
+    expect((await trackedPathIndex(tracked, "linux")).size).toBe(2)
   })
 
   it("resolveProjectRoot maps a linked worktree to the primary checkout", async () => {

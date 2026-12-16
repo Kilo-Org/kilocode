@@ -7,19 +7,20 @@
  * `parsePRResult` parser is reused unchanged.
  */
 
+import type { GhThreadData } from "./am-pr-types"
+
 export const CHUNK = 10
 
 export interface BatchItem {
   branch: string
   head?: string
+  threads?: "count" | "activity"
 }
 
-export interface BatchNode {
+export interface BatchNode extends GhThreadData {
   number?: number
   state?: string
-  headRefOid?: string
   isCrossRepository?: boolean
-  reviewThreads?: { totalCount: number; nodes: { isResolved: boolean }[] }
   [key: string]: unknown
 }
 
@@ -34,6 +35,13 @@ const WORKFLOW = "checkSuite { workflowRun { workflow { name } } }"
 const REVIEWS =
   "reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login avatarUrl } ... on Team { name } } } } reviews(first: 100) { nodes { author { login avatarUrl } state } }"
 const THREADS = "reviewThreads(first: 100) { totalCount nodes { isResolved } }"
+export const LATEST = "latest: comments(last: 1) { nodes { id author { __typename login } } }"
+
+function threadFields(owned: boolean) {
+  // GitHub charges for the requested depth on all five candidates per branch, even for an empty
+  // result. Five threads keep a ten-worker query at five points; longer PRs use the paginated reader.
+  return `reviewThreads(first: ${owned ? 5 : 100}) { totalCount pageInfo { hasNextPage } nodes { isResolved ${owned ? LATEST : ""} } }`
+}
 
 // Match gh's limits. A reduced refresh still needs checks and reviewers in the batch
 // because it never follows up with individual PR requests.
@@ -45,9 +53,10 @@ function prFields(rich: boolean, summary: boolean) {
 
 /** Build one GraphQL document for a chunk of worktrees. */
 export function query(items: BatchItem[], rich: boolean, summary = false): string {
-  const fields = prFields(rich, summary)
+  const common = prFields(rich, summary)
   const aliases: string[] = []
   items.forEach((item, index) => {
+    const fields = rich && !summary && item.threads ? `${common} ${threadFields(item.threads === "activity")}` : common
     if (item.branch && item.branch !== "HEAD") {
       // Same states and ordering as gh's finder (pkg/cmd/pr/shared/finder.go) so a
       // merged PR keeps showing as merged instead of disappearing.

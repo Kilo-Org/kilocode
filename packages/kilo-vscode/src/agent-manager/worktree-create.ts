@@ -4,6 +4,7 @@ import type { WorktreeManager, CreateWorktreeResult } from "./WorktreeManager"
 import { chooseBaseBranch } from "./base-branch"
 import { classifyWorktreeError, type WorktreeSetupErrorCode } from "./git-import"
 import type { AgentManagerOutMessage } from "./types"
+import type { WorktreeCreationBatch } from "./worktree-batch"
 
 export type CreateWorktreeOnDiskOptions = {
   /** Pre-allocated checkout ID when the caller reserved pending rows up front. */
@@ -18,6 +19,8 @@ export type CreateWorktreeOnDiskOptions = {
   label?: string
   /** Quick-create marker, echoed on setup messages so the webview can replace the transient overlay. */
   requestId?: string
+  /** Reads shared by one multi-worktree request; omit for a single creation. */
+  batch?: WorktreeCreationBatch
   onError?: (failure: WorktreeCreationFailure) => void
 }
 
@@ -131,17 +134,18 @@ async function runWorktreeCreate(
   opts?: CreateWorktreeOnDiskOptions,
 ): Promise<CreateWorktreeResult | null> {
   try {
-    const effectiveBase = opts?.existingBranch
-      ? undefined
-      : await resolveBaseBranch(ctx, manager, state, opts?.baseBranch)
-    return await manager.createWorktree({
-      prompt: opts?.name || "kilo",
-      baseBranch: effectiveBase ?? opts?.baseBranch,
-      freshBase: opts?.freshBase,
-      baseRef: opts?.baseRef,
-      branchName: opts?.branchName,
-      existingBranch: opts?.existingBranch,
-    })
+    const effectiveBase = opts?.existingBranch ? undefined : await resolveBaseBranch(ctx, manager, state, opts)
+    return await manager.createWorktree(
+      {
+        prompt: opts?.name || "kilo",
+        baseBranch: effectiveBase ?? opts?.baseBranch,
+        freshBase: opts?.freshBase,
+        baseRef: opts?.baseRef,
+        branchName: opts?.branchName,
+        existingBranch: opts?.existingBranch,
+      },
+      opts?.batch,
+    )
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error)
     const errorCode = classifyWorktreeError(msg, {
@@ -160,13 +164,15 @@ async function resolveBaseBranch(
   ctx: CreateWorktreeOnDiskContext,
   manager: WorktreeManager,
   state: WorktreeStateManager,
-  explicit?: string,
+  opts?: CreateWorktreeOnDiskOptions,
 ): Promise<string | undefined> {
+  if (opts?.baseBranch) return opts.baseBranch
   const configured = state.getDefaultBaseBranch()
-  if (!configured && !explicit) return undefined
+  if (!configured) return undefined
 
-  const configuredExists = configured ? await manager.branchExists(configured) : false
-  const result = chooseBaseBranch({ explicit, configured, configuredExists })
+  const check = () => manager.branchExists(configured)
+  const configuredExists = await (opts?.batch?.once(`configured:${configured}`, check) ?? check())
+  const result = chooseBaseBranch({ configured, configuredExists })
 
   if (result.stale) clearStaleDefaultBaseBranch(ctx, state, result.stale)
   return result.branch

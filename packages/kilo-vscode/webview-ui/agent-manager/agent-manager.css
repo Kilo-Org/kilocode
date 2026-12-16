@@ -2417,10 +2417,12 @@ body.am-project-dragging-active * {
   z-index: 2;
 }
 
-/* Cached chats still intersect the viewport. Pause the working loops without
-   freezing the short transitions that swap status labels behind the active tab. */
-.am-chat-wrapper-hidden .working-indicator :is([data-component="spinner"], [data-component="text-shimmer"]) * {
-  animation-play-state: paused !important;
+/* Cached chats still intersect the viewport. Drop only the invisible loops; the indicators
+   rejoin the shared animation phase on animationstart when they become visible again. */
+.am-chat-wrapper-hidden .working-indicator :is([data-component="spinner"], [data-component="text-shimmer"]) *,
+.am-chat-wrapper-hidden [data-component="agent-avatar"] g,
+.am-coord-children [data-offscreen] [data-component="agent-avatar"] g {
+  animation-name: none !important;
 }
 
 .am-readonly-banner {

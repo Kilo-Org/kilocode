@@ -6,7 +6,7 @@ import { probe } from "../diff/shared/binary"
 import { resolveInside } from "../diff/shared/path"
 import { serialize } from "../util/serialize"
 import type { GitOps } from "./GitOps"
-import { canonicalizePath } from "./project/paths"
+import { trackedPathIndex } from "./project/paths"
 import { Semaphore } from "./semaphore"
 
 type Measurement = { stamp: string; count: number; binary: boolean }
@@ -33,6 +33,7 @@ export interface StatusSnapshot {
 export interface RefSnapshot {
   oids: Map<string, string>
   upstreams: Map<string, string>
+  /** Folded canonical worktree path to branch, keyed like pathKey. */
   worktreePaths?: Map<string, string>
 }
 
@@ -57,7 +58,7 @@ function tail(record: string, fields: number): string | undefined {
   return record.slice(offset)
 }
 
-function parse(raw: Buffer, linked: boolean): RefSnapshot {
+async function parse(raw: Buffer, linked: boolean): Promise<RefSnapshot> {
   const fields = raw.toString("utf8").split("\0")
   const oids = new Map<string, string>()
   const upstreams = new Map<string, string>()
@@ -72,10 +73,10 @@ function parse(raw: Buffer, linked: boolean): RefSnapshot {
     if (!ref || !oid) continue
     oids.set(ref, oid)
     if (upstream) upstreams.set(ref, upstream)
-    if (worktree && ref.startsWith("refs/heads/")) paths?.set(canonicalizePath(worktree), ref.slice(11))
+    if (worktree && ref.startsWith("refs/heads/")) paths?.set(worktree, ref.slice(11))
   }
 
-  return { oids, upstreams, ...(paths ? { worktreePaths: paths } : {}) }
+  return { oids, upstreams, ...(paths ? { worktreePaths: await trackedPathIndex(paths) } : {}) }
 }
 
 function records(raw: Buffer): { branch: string; head: string; paths: PathState[]; untracked: string[] } {
@@ -276,12 +277,10 @@ export class GitStatsSnapshot implements GitStatsSource {
   }
 
   async diff(dir: string, base: string, untracked: string[]): Promise<DiffStats> {
-    const ancestor = await this.git.execGit(["merge-base", "HEAD", base], dir)
-    if (ancestor.code !== 0) throw new Error(ancestor.stderr.trim() || "git merge-base failed")
-    const result = await this.git.execGitBuffer(
-      ["-c", "core.quotepath=false", "diff", "--numstat", "-z", "--no-renames", ancestor.stdout.trim()],
-      dir,
-    )
+    const args = ["-c", "core.quotepath=false", "diff", "--numstat", "-z", "--no-renames"]
+    const combined = await this.git.execGitBuffer([...args, "--merge-base", base], dir)
+    // Older Git versions and histories with multiple merge bases need the original two-command path.
+    const result = combined.code === 0 ? combined : await this.diffFromAncestor(dir, base, args)
     if (result.code !== 0) throw new Error(result.stderr.trim() || "git diff failed")
     const stats = numstat(result.stdout)
     const counts = await Promise.all(
@@ -295,5 +294,11 @@ export class GitStatsSnapshot implements GitStatsSource {
       additions: stats.additions + counts.reduce((sum, count) => sum + count, 0),
       deletions: stats.deletions,
     }
+  }
+
+  private async diffFromAncestor(dir: string, base: string, args: string[]) {
+    const result = await this.git.execGit(["merge-base", "HEAD", base], dir)
+    if (result.code !== 0) throw new Error(result.stderr.trim() || "git merge-base failed")
+    return this.git.execGitBuffer([...args, result.stdout.trim()], dir)
   }
 }

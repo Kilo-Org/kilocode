@@ -139,12 +139,26 @@ test("isolated dev ignores the database, home, session and client of a parent Ki
   }
 }, 30_000)
 
-test("isolated dev keeps the client identity of a client that starts its server with --stdio", async () => {
+test("isolated dev keeps the stdio client identity and lets project commands use Bun's own test runner", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "kilo dev-stdio-"))
   const preload = path.join(root, "preload.ts")
+  // A real "test": "bun test" would recurse indefinitely if a launcher option switched Bun to script mode.
+  await Bun.write(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "echo wrong-runner" } }))
+  await Bun.write(
+    path.join(root, "project.test.ts"),
+    `import { test } from "bun:test"
+     test("project", () => console.log("native-runner"))`,
+  )
   await Bun.write(
     preload,
-    'if (process.argv[1]?.endsWith("index.ts") && process.argv[2] === "serve") { console.error("KILO_DEV_ENV", JSON.stringify({ client: process.env.KILO_CLIENT, platform: process.env.KILO_PLATFORM, db: process.env.OPENCODE_DB ?? null })); process.exit(0) }\n',
+    `if (process.argv[1]?.endsWith("index.ts") && process.argv[2] === "serve") {
+      const result = Bun.spawnSync([process.execPath, "test", "./project.test.ts"])
+      console.error("KILO_DEV_ENV", JSON.stringify({
+        client: process.env.KILO_CLIENT, platform: process.env.KILO_PLATFORM,
+        db: process.env.OPENCODE_DB ?? null, runner: result.stdout.toString().trim()
+      }))
+      process.exit(result.exitCode)
+    }`,
   )
   const child = Bun.spawn(
     [
@@ -158,7 +172,7 @@ test("isolated dev keeps the client identity of a client that starts its server 
     {
       cwd: root,
       env: isolatedEnv(root, {
-        BUN_OPTIONS: `--preload ${preload.replace(/[\s\\"']/g, (char) => `\\${char}`)}`,
+        BUN_OPTIONS: "--preload=./preload.ts",
         INIT_CWD: undefined,
         KILO_V2_PROFILE: path.join(root, "profile"),
         KILO_CLIENT: "vscode",
@@ -177,6 +191,7 @@ test("isolated dev keeps the client identity of a client that starts its server 
       client: "vscode",
       platform: "vscode",
       db: null,
+      runner: expect.stringContaining("native-runner"),
     })
   } finally {
     child.kill()

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { oid } from "../../shared/pr-comment-preview"
 import { serialize } from "../../util/serialize"
 import type {
   CheckStatus,
@@ -23,6 +24,7 @@ import type {
   GhComment,
   GhReactionGroup,
   GhThread,
+  GhThreadData,
   GhReviewRequest,
   GhReview,
   GhConversationComment,
@@ -333,6 +335,22 @@ export function parseReviewers(requests: GhReviewRequest[], reviews: GhReview[])
 export function bot(author?: GhAuthor & { __typename?: string }): boolean {
   if (!author?.login) return false
   return author.__typename === "Bot" || author.login.endsWith("[bot]") || author.login === "kilo-code-bot"
+}
+
+export function threadPage(pr: GhThreadData | undefined) {
+  const page = pr?.reviewThreads
+  if (!oid(pr?.baseRefOid) || !oid(pr?.headRefOid)) return
+  if (!page || !Array.isArray(page.nodes) || !Number.isInteger(page.totalCount)) return
+  if (typeof page.pageInfo?.hasNextPage !== "boolean" || page.nodes.some((node) => typeof node?.isResolved !== "boolean"))
+    return
+  return { ...page, baseRefOid: pr.baseRefOid, headRefOid: pr.headRefOid, viewerDidAuthor: pr.viewerDidAuthor }
+}
+
+export function parseThreadPage(json: string) {
+  const result = JSON.parse(json) as { errors?: unknown[]; data?: { repository?: { pullRequest?: GhThreadData } } }
+  const page = threadPage(result.data?.repository?.pullRequest)
+  if (result.errors?.length || !page) throw new Error("Invalid PR review threads response")
+  return page
 }
 
 export function collectThreadIds(nodes: GhThread[], ids: Set<string>) {

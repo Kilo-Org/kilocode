@@ -70,6 +70,7 @@ export class AgentUpdates {
   /** Children on a turn their parent gave them. The user prompting a child takes it over until the parent prompts again. */
   private readonly expecting = new Map<string, "assigned" | "replied">()
   private readonly completions = new Map<string, Completion>()
+  private readonly activeReads = new Map<OpenCodeClient, ReturnType<typeof activeSnapshot>>()
   private readonly busy = new Set<string>()
   /** Last acknowledged state. Leave changes unacknowledged while busy or collecting a batch. */
   private readonly seen = new Map<string, Seen | null>()
@@ -178,12 +179,13 @@ export class AgentUpdates {
     // A queued prompt can start the next turn right away; only a child that stays idle has finished.
     const completion = { failed: type === "session.execution.failed", deferred: false }
     this.completions.set(sessionId, completion)
-    setTimeout(() => void this.finished(sessionId, completion), this.deps.timing?.settle ?? 3_000)
+    setTimeout(() => {
+      if (this.completions.get(sessionId) !== completion) return
+      void this.finished(sessionId, completion, this.child(sessionId))
+    }, this.deps.timing?.settle ?? 3_000)
   }
 
-  private async finished(sessionId: string, completion: Completion): Promise<void> {
-    if (this.completions.get(sessionId) !== completion) return
-    const child = this.child(sessionId)
+  private async finished(sessionId: string, completion: Completion, child: Child | undefined): Promise<void> {
     // A project reload or closed tab can hide a retained link before the settle timer fires.
     if (!child?.worktreeId) {
       completion.deferred = true
@@ -232,22 +234,17 @@ export class AgentUpdates {
         if (jobs.length) return true
 
         // A grandchild's result can wake its parent after both jobs have been consumed.
-        const active = await client.session.active()
-        if (active[sessionID]) return true
-        if (!Object.keys(active).length) return false
+        const snapshot = await inFlight(this.activeReads, client, () => activeSnapshot(client, this.deps))
+        if (snapshot.active.has(sessionID)) return true
+        if (!snapshot.possibleSubagents) return false
 
         // Native children inherit the worker's directory. Include idle and archived
         // ancestors without fetching individual sessions from unrelated worktrees.
-        const worker = await client.session.get({ sessionID })
-        const sessions = await client.session.list({ directory: worker.location.directory, limit: Number.MAX_SAFE_INTEGER })
-        const parents = new Map(sessions.data.map((session) => [session.id, session.parentID]))
-        const pending = new Set(sessions.data.filter((session) => active[session.id]).map((session) => session.id))
-        for (const id of pending) {
-          const parent = parents.get(id)
-          if (parent === sessionID) return true
-          if (parent) pending.add(parent)
-        }
-        return false
+        const directory = (await client.session.get({ sessionID })).location.directory
+        const running = await inFlight(snapshot.directories, directory, () =>
+          activeAncestors(client, directory, snapshot.active),
+        )
+        return running.has(sessionID)
       })
       .catch((error: unknown) => {
         this.deps.log("Could not check running subagents:", error)
@@ -301,7 +298,7 @@ export class AgentUpdates {
       }
       children.push(child)
       const completion = this.completions.get(child.sessionId)
-      if (completion?.deferred) void this.finished(child.sessionId, completion)
+      if (completion?.deferred) void this.finished(child.sessionId, completion, child)
     }
     // A user-launched worker is not a PR assignment. It must neither wake the parent nor block its other PRs.
     const supervised = children.filter((child) => !child.addedByUser)
@@ -505,6 +502,37 @@ export class AgentUpdates {
 }
 
 const REOPEN = ' The agent stays listed under you; agent_manager action "reopen" gives it a new one.'
+
+function inFlight<K, V>(pending: Map<K, Promise<V>>, key: K, read: () => Promise<V>) {
+  const existing = pending.get(key)
+  if (existing) return existing
+  const next = read().finally(() => pending.delete(key))
+  pending.set(key, next)
+  return next
+}
+
+async function activeSnapshot(client: OpenCodeClient, deps: UpdateDeps) {
+  const ids = Object.keys(await client.session.active())
+  // Managed workers and their coordinators are root sessions, never native descendants.
+  // An incomplete inventory falls back to checking the worker's directory.
+  const roots = ids.length ? deps.inventory().retained : undefined
+  return {
+    active: new Set(ids),
+    possibleSubagents: ids.some((id) => !roots?.has(id)),
+    directories: new Map<string, Promise<Set<string>>>(),
+  }
+}
+
+async function activeAncestors(client: OpenCodeClient, directory: string, active: ReadonlySet<string>) {
+  const sessions = await client.session.list({ directory, limit: Number.MAX_SAFE_INTEGER })
+  const parents = new Map(sessions.data.map((session) => [session.id, session.parentID]))
+  const pending = new Set(sessions.data.filter((session) => active.has(session.id)).map((session) => session.id))
+  for (const id of pending) {
+    const parent = parents.get(id)
+    if (parent) pending.add(parent)
+  }
+  return pending
+}
 
 function incomplete(retry: Retry, parent: string, inventory: ReturnType<UpdateDeps["inventory"]>, prs: Map<string, PRStatus>) {
   return retry.members.some((id) => {

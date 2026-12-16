@@ -54,6 +54,8 @@ const { dockWorkers, provideLinkedAgents } = await import("../../webview-ui/src/
 const { linkChildren } = await import("../../webview-ui/agent-manager/coordination/ChildDock")
 const { createModeRouter } = await import("../../webview-ui/agent-manager/mode-router")
 const { createProjectStore } = await import("../../webview-ui/agent-manager/project/store")
+const { createProjectLive } = await import("../../webview-ui/agent-manager/project/live")
+const { createShortcutHints } = await import("../../webview-ui/agent-manager/ShortcutHints")
 const { createProjectNav } = await import("../../webview-ui/agent-manager/project-nav")
 const { createExpanded } = await import("../../webview-ui/agent-manager/coordination/state")
 const { useBridge } = await import("../../webview-ui/agent-manager/v2/vscode")
@@ -177,9 +179,13 @@ function Dock() {
 }
 
 let nav!: ProjectNav
+let live!: ReturnType<typeof createProjectLive>
+const secondary = createProjectStore("secondary")
+let active = store
 const bindings = { expandWorkers: "⌘⌥⇧→", collapseWorkers: "⌘⌥⇧←", previousSession: "⌘⇧↑", nextSession: "⌘⇧↓" }
 function Sidebar() {
   const { t } = useLanguage()
+  live = createProjectLive({ ensure: (id) => (id === "p" ? store : active) })
   nav = createProjectNav(
     {
       projects,
@@ -200,45 +206,57 @@ function Sidebar() {
     },
     noop,
   )
+  const hints = createShortcutHints({
+    kb: () => bindings,
+    selection,
+    registry: { active: () => store },
+    activePR: () => store.prStatuses()[selection()],
+    sidePanel: () => undefined,
+    nav: nav.order,
+    activeProjectId: () => "p",
+    activity: { project: activity },
+  })
   return (
-    <ProjectList
-      nav={nav}
-      projects={projects()}
-      store={() => store}
-      states={{ p: state }}
-      stats={{
-        p: {
-          parent: { worktreeId: "parent", files: 1, additions: 10, deletions: 0, behind: 0, ahead: 1 },
-          child: { worktreeId: "child", files: 5, additions: 52, deletions: 8, behind: 4, ahead: 3 },
-        },
-      }}
-      local={{ p: { branch: "local-branch", files: 1, additions: 7, deletions: 0, ahead: 0, behind: 0 } }}
-      prs={{ p: store.prStatuses() }}
-      sessions={{ p: [] }}
-      selectedProject="p"
-      selection={selection()}
-      currentSessionID={current}
-      mode={createModeRouter()}
-      onSelect={(target) => {
-        if (target.kind === "worktree") actions.push(`select:${target.worktreeId}`)
-        if (target.kind === "session") actions.push(`session:${target.sessionId}`)
-      }}
-      onOpenPR={(project, id) => actions.push(`pr:${project}:${id}`)}
-      onOpenComments={(project, id) => actions.push(`threads:${project}:${id}`)}
-      onDeleteRef={(value) => {
-        deletion = value
-      }}
-      resetReview={noop}
-      busy={() => false}
-      blocked={(_, id) => id === "child"}
-      activityFor={(_, id) => (id === "child" ? "busy" : "idle")}
-      sessionActivity={activity}
-      bindings={bindings}
-      t={t}
-      onSearchRef={noop}
-      onShortcuts={noop}
-      onHistory={noop}
-    />
+    <>
+      {hints.list()}
+      <ProjectList
+        nav={nav}
+        projects={projects()}
+        store={() => store}
+        states={{ p: state }}
+        stats={{
+          p: {
+            parent: { worktreeId: "parent", files: 1, additions: 10, deletions: 0, behind: 0, ahead: 1 },
+            child: { worktreeId: "child", files: 5, additions: 52, deletions: 8, behind: 4, ahead: 3 },
+          },
+        }}
+        local={{ p: { branch: "local-branch", files: 1, additions: 7, deletions: 0, ahead: 0, behind: 0 } }}
+        sessions={{ p: [] }}
+        selectedProject="p"
+        selection={selection()}
+        currentSessionID={current}
+        mode={createModeRouter()}
+        onSelect={(target) => {
+          if (target.kind === "worktree") actions.push(`select:${target.worktreeId}`)
+          if (target.kind === "session") actions.push(`session:${target.sessionId}`)
+        }}
+        onOpenPR={(project, id) => actions.push(`pr:${project}:${id}`)}
+        onOpenComments={(project, id) => actions.push(`threads:${project}:${id}`)}
+        onDeleteRef={(value) => {
+          deletion = value
+        }}
+        resetReview={noop}
+        busy={() => false}
+        blocked={(_, id) => id === "child"}
+        activityFor={(_, id) => (id === "child" ? "busy" : "idle")}
+        sessionActivity={activity}
+        bindings={bindings}
+        t={t}
+        onSearchRef={noop}
+        onShortcuts={noop}
+        onHistory={noop}
+      />
+    </>
   )
 }
 const unmount = render(
@@ -372,7 +390,18 @@ trigger.click()
 await window.happyDOM.waitUntilComplete()
 const main = find('[data-slot="agent-panel-main"]:has([title="Label child"])')
 main.focus()
-store.setPrStatuses({ child: { ...child, review: "approved" } })
+const hint = find(".am-hint-list kbd")
+// A replay can straddle a project switch and include clears for an identically named checkout.
+const status = { type: "agentManager.prStatus", worktreeId: "child" } as const
+live.apply({ ...status, pr: null })
+active = secondary
+live.apply({ ...status, projectId: "p", pr: { ...child, review: "approved" } })
+live.apply({ ...status, pr: child })
+live.apply({ ...status, pr: null })
+await new Promise(requestAnimationFrame)
+active = store
+assert.equal(secondary.prStatuses().child, null)
+assert.ok(find(".am-hint-list kbd") === hint, "An unrelated PR refresh replaced the shortcut hints")
 assert.ok(document.activeElement === main, "A PR refresh moved focus off the linked worker")
 find('.am-coord-pr:has([data-status="approved"])')
 store.setPrStatuses({ child })

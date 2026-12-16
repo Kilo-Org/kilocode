@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test"
 import { setImmediate } from "node:timers/promises"
-import type { OpenCodeEvent } from "@opencode/client"
+import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client"
 import { AgentUpdates, type Child } from "../src/agent-manager/coordination/updates"
 import type { PRStatus } from "../src/agent-manager/types"
 import { epicMessages } from "../src/shared/epic-messages"
@@ -32,8 +32,11 @@ function setup(failures = 0) {
   const reads: string[] = []
   const directories: string[] = []
   const answers = new Map<string, string>()
-  const project = { loading: false, jobsOffline: false }
+  const project = {
+    loading: false, jobsOffline: false, jobs: 0, activeReads: 0, status: Promise.resolve(), locations: new Map<string, string>(),
+  }
   let dispatch: (event: OpenCodeEvent) => void
+  let client: OpenCodeClient | undefined
   const updates = new AgentUpdates({
     inventory: () => ({
       children: children.filter((item) => !hidden.has(item.sessionId)),
@@ -47,18 +50,24 @@ function setup(failures = 0) {
       dispatch = listener
       return () => undefined
     },
-    client: async () => ({
+    client: async () => (client ??= {
       experimental: { job: { list: async (input: { sessionID: string; kind: string; status: string; descendants?: boolean }) => {
+        project.jobs++
         if (project.jobsOffline) throw new Error("offline")
         if (input.kind !== "subagent" || input.status !== "running") return []
         if (input.descendants && grandchildren.has(input.sessionID)) return [{ id: "ses_grandchild", sessionID: "ses_native" }]
         return nested.has(input.sessionID) ? [{ id: "ses_native" }] : []
       } } },
       session: {
-        active: async () => Object.fromEntries([...active].map((id) => [id, { type: "running" }])),
+        active: async () => {
+          project.activeReads++
+          await project.status
+          return Object.fromEntries([...active].map((id) => [id, { type: "running" }]))
+        },
         get: async ({ sessionID }: { sessionID: string }) => {
           reads.push(sessionID)
-          return { parentID: parents.get(sessionID), location: { directory: `/work/${sessionID}` } }
+          const directory = project.locations.get(sessionID) ?? `/work/${sessionID}`
+          return { parentID: parents.get(sessionID), location: { directory } }
         },
         list: async ({ directory }: { directory: string }) => {
           directories.push(directory)
@@ -73,7 +82,7 @@ function setup(failures = 0) {
       message: { list: async ({ sessionID }: { sessionID: string }) => ({
         data: [{ type: "assistant", content: [{ type: "text", text: answers.get(sessionID) ?? `**Done** ${sessionID}` }] }],
       }) },
-    }) as never,
+    } as never),
     free: async (child) => {
       freed.push(child.sessionId)
       child.worktreeId = undefined
@@ -86,6 +95,71 @@ function setup(failures = 0) {
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
   return { updates, prompts, attempts, children, hidden, nested, grandchildren, active, parents, reads, directories, answers, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
 }
+
+test("30 workers share overlapping status checks and skip ancestry when only their coordinator stays active", async () => {
+  using t = setup()
+  const gate = Promise.withResolvers<void>()
+  t.project.status = gate.promise
+  while (t.children.length < 30) {
+    const name = `task${t.children.length}`
+    t.children.push({ ...t.children[0], name, worktreeId: name, sessionId: `ses_${name}` })
+  }
+  const counts = () => ({
+    jobs: t.project.jobs, active: t.project.activeReads, get: t.reads.length, list: t.directories.length,
+  })
+  for (const child of t.children) {
+    t.updates.delegated(child.sessionId)
+    t.active.add(child.sessionId)
+    t.emit("session.execution.succeeded", child.sessionId)
+  }
+  await advance(10)
+  gate.resolve()
+  await setImmediate()
+  const settling = counts()
+  expect(t.refreshed).toEqual([])
+  t.active.clear()
+  t.active.add("ses_parent")
+  await advance(90)
+  await advance(300)
+  expect(t.refreshed).toEqual(t.children.map((child) => `app:${child.worktreeId}`))
+  expect(t.prompts).toHaveLength(1)
+  expect(epicMessages(t.prompts[0].metadata)).toMatchObject(
+    t.children.map((child) => ({ from: child.sessionId, body: `**Done** ${child.sessionId}` })),
+  )
+  expect({ settling, total: counts() }).toEqual({
+    settling: { jobs: 30, active: 1, get: 0, list: 0 },
+    total: { jobs: 60, active: 2, get: 0, list: 0 },
+  })
+})
+
+test("a failed shared status read retries with one ancestry check per directory and independent results", async () => {
+  using t = setup()
+  t.children.push({ ...t.children[0], name: "docs", sessionId: "ses_docs", worktreeId: "docs" })
+  const gate = Promise.withResolvers<void>()
+  t.project.status = gate.promise
+  for (const child of t.children) {
+    t.updates.delegated(child.sessionId)
+    t.emit("session.execution.succeeded", child.sessionId)
+  }
+  await advance(10)
+  gate.reject(new Error("offline"))
+  await setImmediate()
+  expect(t.project.activeReads).toBe(1)
+  expect(t.refreshed).toEqual([])
+  t.project.status = Promise.resolve()
+  t.project.locations.set("ses_web", "/work/ses_api")
+  t.active.add("ses_native")
+  t.parents.set("ses_native", "ses_api")
+  await advance(90)
+  expect(t.project.activeReads).toBe(2)
+  expect(t.directories).toEqual(["/work/ses_api", "/work/ses_docs"])
+  expect(t.refreshed).toEqual(["app:web", "app:docs"])
+  t.updates.userPrompted("ses_api")
+  t.active.clear()
+  await advance(300)
+  expect(t.prompts[0].text).toContain("Done** ses_web")
+  expect(t.prompts[0].text).not.toContain("ses_api")
+})
 
 test("a descendant stopping without waking the worker releases its result once", async () => {
   using t = setup()
