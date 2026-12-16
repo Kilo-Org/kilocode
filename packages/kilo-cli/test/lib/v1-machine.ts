@@ -245,7 +245,8 @@ export async function v1Profile() {
     [now + 30 * day],
   )
   db.run("CREATE TABLE kilo_session_billing (id TEXT PRIMARY KEY NOT NULL, source TEXT, history TEXT, pin TEXT)")
-  db.run(`INSERT INTO kilo_session_billing VALUES ('ses_recent', NULL, '{"fresh":true}', '{"binding":null}')`)
+  const billing = db.prepare("INSERT INTO kilo_session_billing VALUES (?, ?, ?, ?)")
+  for (const [id, row] of Object.entries(sessionBilling)) billing.run(id, row.source, row.history, row.pin)
 
   const at = (dir: string, entries: Record<string, string>) =>
     Promise.all(
@@ -274,7 +275,12 @@ export async function v1Profile() {
         schedule: "0 9 * * *",
       }),
       "storage/session_diff/ses_recent.json": "[]",
-      "storage/session-visibility/0a.json": JSON.stringify({ organization: null }),
+      ...Object.fromEntries(
+        Object.entries(sessionVisibility).map(([id, text]) => [`storage/session-visibility/${sha256(id)}.json`, text]),
+      ),
+      ...Object.fromEntries(
+        Object.entries(sessionIngestOwner).map(([id, text]) => [`storage/session-ingest-owner/${sha256(id)}.json`, text]),
+      ),
       "session-export.db": "sample export queue",
       "session-export-workspace.json": "{}",
       "managed-permissions-v1/sample.json": "{}",
@@ -348,6 +354,40 @@ export async function v1Profile() {
 /** The SHA-256 of `value` in hex: how Kilo v1 names a per-session or per-directory file. */
 export function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex")
+}
+
+const organization = "6f1c2a8e-3b4d-4e5f-9a0b-1c2d3e4f5a6b"
+
+/**
+ * Each session's organization as `v1Profile` stores it, the text v1 writes to `storage/session-visibility`: an
+ * organization, personal (`null`), and unknown (no value), for moved sessions and for one a 15-day move leaves behind.
+ */
+export const sessionVisibility: Record<string, string> = {
+  ses_recent: JSON.stringify({ organization }),
+  ses_child_of_recent: JSON.stringify({ organization: null }),
+  ses_grandchild: JSON.stringify({}),
+  ses_unrelated: JSON.stringify({ organization }),
+}
+
+/**
+ * The `kilo_session_billing` rows of `v1Profile`: a root with a real billing pin (v1 wrote those from 2026-12-03 to
+ * 2026-12-06), its child pointing at it, a session with an empty pin, and the session a 15-day move leaves behind.
+ */
+export const sessionBilling: Record<string, { source: string | null; history: string | null; pin: string | null }> = {
+  ses_recent: {
+    source: null,
+    history: JSON.stringify({ organization }),
+    pin: JSON.stringify({ binding: { origin: "https://api.kilo.ai", account: "a".repeat(64), organization } }),
+  },
+  ses_child_of_recent: { source: "ses_recent", history: null, pin: null },
+  ses_old_root: { source: null, history: JSON.stringify({ fresh: true }), pin: JSON.stringify({ binding: null }) },
+  ses_unrelated: { source: null, history: JSON.stringify({ organization: null }), pin: JSON.stringify({ binding: null }) },
+}
+
+/** The account hashes that own the sync of personal sessions, as v1 writes them to `storage/session-ingest-owner`. */
+export const sessionIngestOwner: Record<string, string> = {
+  ses_child_of_recent: JSON.stringify("b".repeat(64)),
+  ses_unrelated: JSON.stringify("c".repeat(64)),
 }
 
 /** A sandbox policy as Kilo v1 writes it (`SandboxStore.Snapshot`). */

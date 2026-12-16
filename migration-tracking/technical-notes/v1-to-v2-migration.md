@@ -513,7 +513,7 @@ the sessions (`MigrationInventory.scan`), so detection never searches the disk f
 check that `inspect` finds each one with its catalog handling and leaves every file of it byte for byte.
 
 `handling` is what the move does now. Where the handling is an open product question (workbook Open questions), the item
-reports what happens today, usually `drop`, and the step that decides changes the catalog: step 21 for the v1 data no v2 code reads, the step the legacy files question names for those. Dropped items stay where they
+reports what happens today, usually `drop`, and the step that decides changes the catalog: the step the legacy files question names for those. Step 21 decided the v1 data no v2 code reads (Decisions, 2026-12-15): the sandbox settings are converted, each moved session's organization data (`session-billing`, `session-organizations`) is copied into a Kilo-owned record, and boards, memory, scheduled tasks, session diffs and VS Code storage stay dropped. Dropped items stay where they
 are; the backup also holds those under `D` that it copies (step 8).
 
 ### Database tables
@@ -523,7 +523,7 @@ are; the backup also holds those under `D` that it copies (step 8).
 | `session`, `message`, `part` | sessions | `core/src/session/sql.ts` (no Kilo columns) | converted in place by the engine | upstream's `transformSession` in the Kilo engine (step 9); item `sessions` |
 | `kilo_board`, `kilo_board_message` | Kilo Swarm boards of a main session and its subagents | migration `20260828074139_kilocode_board`, `core/src/kilocode/board/sql.ts` | nothing reads them; v2's board lives in the board plugin's key/value storage, the `kv` rows `plugin:<hex id>:board/<root>/...` of the same store (`packages/kilo-plugin/src/board/store.ts:10-15`, `packages/core/src/plugin/host.ts:699-707`) | open question, step 21 (convert into the plugin's rows, or drop); item `boards`, `drop` today |
 | `kilo_continuation_intent` | idempotency records of "continue in Kilo Cloud", kept 30 days | migration `20261028192305_kilocode_continuation_intent`, `opencode/src/kilocode/session-hosting/continuation.ts:54` | v2 has no cloud continuation | dropped, named in the report; item `continuation-intents` |
-| `kilo_session_billing` | each session's billing scope (organization pin); created at first use, not by a migration | `opencode/src/kilocode/session/execution.ts:16-49` | v2 has no billing pin | open question, step 21 (behavior change for organizations); item `session-billing`, `drop` today |
+| `kilo_session_billing` | each session's billing scope: `source` (the root session), `history` and `pin` (a real binding `{ origin, account, organization }` from v1 builds of 2026-12-03 to 2026-12-06); created at first use, not by a migration | `opencode/src/kilocode/session/execution.ts:16-49` | no reader | `convert`: copied with the session's organization data into its record (`MigrationOrganizations`, step 21; see "Each session's organization record (step 21)"); item `session-billing` |
 | `kilo_am_project`, `kilo_am_section`, `kilo_am_tab`, `kilo_am_worktree`, `kilo_subscription` | none | no v1 code or release creates them (`git log -S` on `origin/main` and every branch finds them only in v2's `kiloV1Tables`, `packages/kilo-cli/src/v1-store.ts:122-131`, added in fb741ae239 on 2026-11-10; the kilo2 development stores were plain v2 stores and never had them either) | were listed in the old import's store guard, harmlessly | none needed; step 11 removed them with the old import |
 | upstream's `todo`, `permission`, `session_share`, `project_directory`, `session_input`, `session_message`, `session_context_epoch`, `workspace`, `account`, `account_state`, `control_account`, `credential`, `data_migration` | upstream state | `core/src/database/migration/*` | v2's own schema migrations on open; `credential` gets `auth.json` | upstream; step 19 removes the v1 tables |
 | `event`, `event_sequence` | the v1 event journal | `core/src/event/sql.ts` | cleared by the engine; never read in bulk | upstream rule, the engine's journal step (step 9) |
@@ -539,7 +539,7 @@ are; the backup also holds those under `D` that it copies (step 8).
 | `plans` | `D/plans/` | plan files | `opencode/src/session/session.ts:424-426` | same path (`packages/kilo-plugin/src/plan/plan-file.ts:23-25`) | `carry` |
 | `scheduled-tasks` | `D/storage/wakeup/`, `D/storage/cron/` | pending wakeups and cron tasks | `opencode/src/kilocode/wakeup/index.ts:65-66` | v2 keeps them in the native schedule engine and `kv` (`packages/kilo-plugin/src/wakeup/service.ts:1-3`) | open question, step 21 (convert or drop); `drop` today |
 | `session-diffs` | `D/storage/session_diff/`, `session_diff_base/` | changed-files summary of each session | `opencode/src/session/summary.ts:138,186` | no reader | open question, step 21; `drop` today |
-| `session-organizations` | `D/storage/session-visibility/`, `session-ingest-owner/` | each session's organization | `opencode/src/kilocode/session/visibility.ts:22`, `ingest-owner.ts:6` | no reader | with `session-billing` in the open question, step 21; `drop` today |
+| `session-organizations` | `D/storage/session-visibility/`, `session-ingest-owner/` | each session's organization (`{ organization }`: an id, `null` for personal, no value for unknown) and the account hash that owns a personal session's sync | `opencode/src/kilocode/session/visibility.ts:22`, `ingest-owner.ts:6` | no reader | `convert`: copied with `session-billing` into each moved session's record (step 21) |
 | `session-export` | `D/session-export.db` (`-wal`, `-shm`), `session-export-workspace.json` | upload queue of the session export | `opencode/src/kilocode/bootstrap.ts:85-90` | no reader; v2 uses `D/session-sync/spool` | dropped, named (unsent entries) |
 | `managed-permissions` | `D/managed-permissions-v1/` | cached organization permissions | `opencode/src/kilocode/permission/managed-context.ts:105` | no reader; refetched | dropped, named |
 | `retention` | `D/retention/state.json` | last retention run | `opencode/src/kilocode/session/retention.ts:326` | v2 keeps its own in `kv` | dropped, named |
@@ -606,6 +606,48 @@ server (step 13). Step 10 handles the first two (see "The Kilo v1 files beside t
 - **Going back**: while the state is `backing_up`, or `failed` during the backup, `kilo.db` is unchanged, and deleting
   `v2-install.json` makes v1 apps work again. From `restarting` on, `kilo.db` is being converted, and only the backup
   brings v1 back.
+
+## Each session's organization record (step 21)
+
+`MigrationOrganizations` (`packages/kilo-cli/src/migration/organizations.ts`) copies each moved session's organization
+data at the end of `converting`, after the session conversion, like the files above (Decisions, 2026-12-15). No v2 code
+reads v1's three sources yet; the v2 features that will (per-session cost visibility under an organization's
+`hide_session_dollar_values` policy, billing pin enforcement, the cloud sync owner) read this record instead.
+
+- **Sources**, per moved session: `D/storage/session-visibility/<sha256 of session id>.json` (`{ organization }`), the
+  session's `kilo_session_billing` row (`source`, `history`, `pin`) and `D/storage/session-ingest-owner/<sha256 of
+  session id>.json` (a JSON string, the 64-hex account hash).
+- **Place**: one row of v2's `kv` table in `kilo.db`, in the plugin-storage namespace of `kilocode.session-organization`,
+  keyed by the plain session id: `plugin:<each character of the plugin id as 4 hex digits>:<session id>`
+  (`storage` in `packages/core/src/plugin/host.ts:699`). A Kilo plugin with the id `kilocode.session-organization`
+  reads one session's record with `ctx.storage.get(sessionID)`, a primary-key lookup; other Kilo plugins go through
+  that plugin, since plugin storage is per plugin id. No upstream file and no schema migration is involved; the test
+  reads the records back through `storage(...)`, so a change of the key encoding fails it.
+- **Format** (`MigrationOrganizations.SessionRecord`):
+
+  ```json
+  {
+    "format": 1,
+    "sessionID": "ses_...",
+    "visibility": "{\"organization\":null}",
+    "billing": { "source": null, "history": "{\"organization\":\"<id>\"}", "pin": "{\"binding\":{...}}" },
+    "ingestOwner": "\"<64 hex>\""
+  }
+  ```
+
+  Each value is the text v1 stored: the file's text, each column as text or `null`. A missing source is a missing key,
+  and a session with none of the three gets no record. So `{}` (unknown) and `{"organization":null}` (personal), a pin
+  `{"binding":null}` and a real binding, and an unreadable file all survive; readers parse with v1's rules
+  (`origin/main:packages/opencode/src/kilocode/session/visibility.ts:14-31`, `execution.ts:13-21`,
+  `ingest-owner.ts:8-13`). About 200 to 400 bytes per session.
+- **Runs** only once `v2-install.json` says `restarting` or `converting` (after a requested backup passed), on its own
+  connection to the store. A record already there with the same content counts as copied, so a run repeated after a stop
+  reports the same; a different one is kept and counted. The outcome of both `session-billing` and
+  `session-organizations` in `Report.items` (in `v2-install.json`) is `converted` with the counts in `detail`, or
+  `failed` with the error; that outcome is the record step 19's cleanup checks before it removes the originals.
+- **Left as they are**: the originals (step 19 removes them once the copy is recorded as done); sessions that weren't
+  moved keep their data only in the backup (`storage/` and the store archive).
+- Tests: `packages/kilo-cli/test/migration-organizations.test.ts`.
 
 ## The backup (step 8)
 

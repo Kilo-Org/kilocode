@@ -19,11 +19,13 @@ test("inspect lists every Kilo-specific item of a v1 machine, with how the move 
   for (const definition of MigrationItems.catalog)
     expect(byID.get(definition.id)).toMatchObject({ handling: definition.handling, optional: false })
   expect(byID.get("sessions")).toMatchObject({ handling: "convert", count: 6 })
-  // Rows of the store's Kilo-only tables: one board (its messages add bytes), one intent, one billing pin.
+  // Rows of the store's Kilo-only tables: one board (its messages add bytes), one intent, four billing rows.
   expect(byID.get("boards")).toMatchObject({ count: 1 })
-  expect(byID.get("boards")!.bytes).toBeGreaterThan(byID.get("session-billing")!.bytes!)
+  expect(byID.get("boards")!.bytes).toBeGreaterThan(byID.get("continuation-intents")!.bytes!)
   expect(byID.get("continuation-intents")).toMatchObject({ count: 1 })
-  expect(byID.get("session-billing")).toMatchObject({ count: 1 })
+  expect(byID.get("session-billing")).toMatchObject({ handling: "convert", count: 4 })
+  // Four session-visibility files and two session-ingest-owner files.
+  expect(byID.get("session-organizations")).toMatchObject({ handling: "convert", count: 6 })
   // Project items count the projects that have them; worktrees are counted, never walked.
   expect(byID.get("agent-manager")).toMatchObject({ count: 1 })
   expect(byID.get("worktrees")).toMatchObject({ count: 1, bytes: 0 })

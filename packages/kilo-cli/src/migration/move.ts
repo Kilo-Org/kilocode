@@ -260,7 +260,7 @@ export function make(ctx: Context) {
   }
 
   /**
-   * Lists every Kilo-specific item found, converts the Kilo v1 files beside the sessions (./extras, ./sandbox), and
+   * Lists every Kilo-specific item found, converts the Kilo v1 files beside the sessions (./extras, ./sandbox, ./organizations), and
    * reports what the move did with each item. A file that fails to convert is reported as failed and doesn't stop the
    * move: the sessions are in. `moved` are the ids of the sessions now in the store.
    */
@@ -274,11 +274,9 @@ export function make(ctx: Context) {
         (result) => ({ ok: true as const, result }),
         (error: unknown) => ({ ok: false as const, detail: error instanceof Error ? error.message : String(error) }),
       )
-    const [{ MigrationExtras }, { MigrationItems }, { MigrationSandbox }] = await Promise.all([
-      import("./extras"),
-      import("./items"),
-      import("./sandbox"),
-    ])
+    const [{ MigrationExtras }, { MigrationItems }, { MigrationSandbox }, { MigrationOrganizations }] = await Promise.all(
+      [import("./extras"), import("./items"), import("./sandbox"), import("./organizations")],
+    )
     const found = await MigrationItems.detect({
       paths: ctx.paths,
       home: ctx.paths.home ?? os.homedir(),
@@ -289,12 +287,17 @@ export function make(ctx: Context) {
     const stash = await attempt(() => MigrationExtras.prompts(ctx.paths, "stash"))
     const tui = await attempt(() => MigrationExtras.tuiConfig(ctx.paths))
     const sandbox = await attempt(() => MigrationSandbox.convert(ctx.paths, moved))
+    const organizations = await attempt(() =>
+      MigrationOrganizations.copy({ data: ctx.paths.data, store: ctx.store, sessions: moved }),
+    )
     const extras: Record<string, Awaited<ReturnType<typeof attempt>>> = {
       "prompt-history": history,
       "prompt-stash": stash,
       "tui-config": tui,
       "tui-config-jsonc": tui,
       "sandbox-settings": sandbox,
+      "session-billing": organizations,
+      "session-organizations": organizations,
     }
     const excluded = new Set(migration.choices?.exclude ?? [])
     return found.map((item) => {

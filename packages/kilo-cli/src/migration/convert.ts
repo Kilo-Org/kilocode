@@ -56,7 +56,7 @@ export async function run(input: Input): Promise<MigrationEngine.Result> {
  * Refuses unless the user confirmed the move and any backup passed: `v2-install.json` says `restarting` or `converting`,
  * or `failed` during one of them.
  */
-function requireConverting(data: string) {
+export function requireConverting(data: string) {
   const install = KiloDatabase.readInstall(data)
   if (install.kind === "missing")
     throw new MigrationFailure("not_converting", "The move to Kilo v2 has not been confirmed, so the store stays as it is.")

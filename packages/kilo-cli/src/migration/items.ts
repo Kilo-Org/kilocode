@@ -204,7 +204,8 @@ export const catalog: readonly Definition[] = [
   // The session store's Kilo-only tables.
   { id: "boards", handling: "drop", find: async (input) => rows(input, ["kilo_board", "kilo_board_message"]) },
   { id: "continuation-intents", handling: "drop", find: async (input) => rows(input, ["kilo_continuation_intent"]) },
-  { id: "session-billing", handling: "drop", find: async (input) => rows(input, ["kilo_session_billing"]) },
+  // Copied with each moved session's organization data into its Kilo-owned record (./organizations).
+  { id: "session-billing", handling: "convert", find: async (input) => rows(input, ["kilo_session_billing"]) },
   // The data folder.
   { id: "logins", handling: "convert", find: (input) => data(input, ["auth.json"]) },
   { id: "mcp-logins", handling: "drop", find: (input) => data(input, ["mcp-auth.json"]) },
@@ -216,9 +217,10 @@ export const catalog: readonly Definition[] = [
     handling: "drop",
     find: (input) => data(input, ["storage/session_diff", "storage/session_diff_base"]),
   },
+  // Copied with each moved session's billing row into its Kilo-owned record (./organizations).
   {
     id: "session-organizations",
-    handling: "drop",
+    handling: "convert",
     find: (input) => data(input, ["storage/session-visibility", "storage/session-ingest-owner"]),
   },
   {
