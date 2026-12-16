@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "وكيل Swarm",
+  "agentManager.worker.add": "إضافة وكيل Swarm…",
+  "agentManager.worker.new": "وكيل Swarm جديد…",
+  "agentManager.worker.start": "تشغيل وكيل Swarm",
+  "agentManager.worker.joins": "الجلسة الأم:",
+  "agentManager.worker.choose": "اختر الجلسة الأم",
+  "agentManager.worker.unavailable": "الجلسة غير متاحة",
+  "agentManager.worker.hint": "يشارك اللوحة والمفكرة دون مقاطعة الجلسة الأم.",
   "session.model.connecting": "جارٍ الاتصال بالنموذج…",
   "session.model.switch": "تبديل النموذج…",
   "session.provider.unavailable": "المزوّد غير متاح مؤقتًا",

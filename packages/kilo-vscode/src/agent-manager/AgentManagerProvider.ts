@@ -916,7 +916,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
   ): Promise<null> {
     await this.waitForStateReady("onCreateMultiVersion")
     const ctx = this.context
-    if (ctx) await createMultiVersion(ctx, this.multiVersionHost, msg)
+    if (ctx) await createMultiVersion(ctx, this.multiVersionHost, msg, !!this.updates)
     return null
   }
 

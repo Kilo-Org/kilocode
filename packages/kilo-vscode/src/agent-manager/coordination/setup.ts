@@ -94,6 +94,7 @@ function inventory(contexts: ProjectContexts) {
         parentSessionId: session.parentSessionId,
         worktreeId: wt.id,
         recovered: wt.recoveredOwner,
+        addedByUser: wt.addedByUser,
         name: wt.label ?? wt.branch,
       })
     }

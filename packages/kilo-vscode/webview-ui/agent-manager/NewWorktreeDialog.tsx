@@ -43,7 +43,7 @@ import type { ModeRouter } from "./mode-router"
 import { WorktreeOrigin } from "./WorktreeOrigin"
 import { validBranch } from "./new-worktree-branch"
 import { sanitizeBranchName } from "../../src/shared/branch-slug"
-import type { WorktreeLaunch } from "../../src/shared/worktree-launch"
+import { createWorktreeDestination, type DestinationProps } from "./WorktreeDestination"
 import { submitPayload, shouldComposeGoal } from "./new-worktree-command"
 import { MultiModelSelector } from "./MultiModelSelector"
 import { type ModelAllocations, MAX_MULTI_VERSIONS, allocationsToArray, totalAllocations } from "./multi-model-utils"
@@ -79,11 +79,9 @@ function cacheBranches(id: string, branches: BranchInfo[], detected: string) {
   }
 }
 
-export const NewWorktreeDialog: Component<{
+export const NewWorktreeDialog: Component<DestinationProps & {
   onClose: () => void
   defaultBase?: (projectId: string) => string | undefined
-  launch?: WorktreeLaunch
-  onLaunchChange?: (launch: WorktreeLaunch) => void
   projectId?: string
   projects?: () => AgentProjectSnapshot[]
   activeProjectId?: string
@@ -117,7 +115,8 @@ export const NewWorktreeDialog: Component<{
   onCleanup(() => props.onProjectChange(undefined))
   const [projectOpen, setProjectOpen] = createSignal(false)
   const projects = () => props.projects?.() ?? []
-  const showProject = () => projects().length > 0
+  const projectLocked = () => !!(props.worker?.parent || props.worker?.worktreeId)
+  const showProject = () => projects().length > 0 && !projectLocked()
   const base = () => {
     const id = project()
     return id ? props.defaultBase?.(id) : undefined
@@ -200,7 +199,7 @@ export const NewWorktreeDialog: Component<{
   const { selection, model, agent, variants, effectiveVariant, selectAgent, selectModel, selectVariant } = preferences
   const [modelAllocations, setModelAllocations] = createSignal<ModelAllocations>(new Map())
   const [starting, setStarting] = createSignal(false)
-  const launch = () => props.launch ?? "agent"
+  const { Controls, launch, worker, parent, valid } = createWorktreeDestination(props, project)
   const terminal = () => launch() === "terminal"
   const [enhancing, setEnhancing] = createSignal(false)
   const [branchName, setBranchName] = createSignal("")
@@ -409,9 +408,10 @@ export const NewWorktreeDialog: Component<{
   const canSubmit = () => {
     if (starting()) return false
     if (branchError()) return false
+    if (!valid(prompt())) return false
     return terminal() || (!speech.active() && selection.canSubmit(compareMode() ? modelAllocations() : undefined))
   }
-  const total = () => (compareMode() ? totalAllocations(modelAllocations()) : versions())
+  const total = () => worker() ? 1 : compareMode() ? totalAllocations(modelAllocations()) : versions()
 
   // Mention files keep their name and span, so the new session's transcript highlights each mention in place.
   const resolveFiles = (text: string | undefined) => {
@@ -441,7 +441,7 @@ export const NewWorktreeDialog: Component<{
 
     const target = project()
     const requestId = panelLaunchId()
-    if (target) props.onCreate?.(target, requestId)
+    if (target && !worker()) props.onCreate?.(target, requestId)
     if (terminal()) {
       vscode.postMessage({
         type: "agentManager.createWorktree",
@@ -464,6 +464,7 @@ export const NewWorktreeDialog: Component<{
     const sel = isCompare ? null : model()
     vscode.postMessage({
       type: "agentManager.createMultiVersion",
+      parentSessionId: parent(),
       projectId: target,
       requestId,
       text: payload.text,
@@ -694,6 +695,7 @@ export const NewWorktreeDialog: Component<{
   const Origin = (local: { branch: boolean }) => (
     <WorktreeOrigin
       projects={projects()}
+      projectLocked={projectLocked()}
       project={project()}
       onProject={setProject}
       projectOpen={projectOpen()}
@@ -816,6 +818,7 @@ export const NewWorktreeDialog: Component<{
               classList={{ "am-nv-mode-tab-active": tab() === "import" }}
               role="tab"
               aria-selected={tab() === "import"}
+              disabled={worker()}
               onClick={() => setTab("import")}
               type="button"
             >
@@ -858,28 +861,10 @@ export const NewWorktreeDialog: Component<{
                 </label>
               </div>
             </div>
-            <div class="am-nv-launch" role="group" aria-label={t("agentManager.dialog.startIn")}>
-              <span class="am-nv-config-label">{t("agentManager.dialog.startIn")}</span>
-              <div class="am-nv-pills">
-                <For each={["agent", "terminal"] as const}>
-                  {(value) => (
-                    <button
-                      type="button"
-                      class="am-nv-pill"
-                      classList={{ "am-nv-pill-active": launch() === value }}
-                      aria-pressed={launch() === value}
-                      disabled={starting() || speech.active()}
-                      onClick={() => {
-                        finishEnhance()
-                        props.onLaunchChange?.(value)
-                      }}
-                    >
-                      {t(value === "agent" ? "agentManager.dialog.agentSession" : "agentManager.tab.terminal")}
-                    </button>
-                  )}
-                </For>
-              </div>
-            </div>
+            <Controls disabled={starting() || speech.active()} onChange={() => {
+              finishEnhance()
+              if (worker()) setCompareMode(false)
+            }} />
             <Show when={!terminal()}>
               <div
                 ref={containerRef}
@@ -1061,7 +1046,10 @@ export const NewWorktreeDialog: Component<{
             )}
           </Show>
           <div class="am-nv-dialog-footer">
-            <Show when={!terminal()}>
+            <Show when={worker()}>
+              <span class="am-nv-worker-note">{t("agentManager.worker.hint")}</span>
+            </Show>
+            <Show when={launch() === "agent"}>
               <Show
                 when={compareMode()}
                 fallback={
@@ -1176,7 +1164,7 @@ export const NewWorktreeDialog: Component<{
                   </>
                 }
               >
-                <span>{t("agentManager.dialog.createWorktree")}</span>
+                <span>{t(worker() ? "agentManager.worker.start" : "agentManager.dialog.createWorktree")}</span>
                 <kbd class="am-nv-submit-kbd">{isMac ? "\u2318\u21b5" : "Ctrl+\u21b5"}</kbd>
               </Show>
             </Button>

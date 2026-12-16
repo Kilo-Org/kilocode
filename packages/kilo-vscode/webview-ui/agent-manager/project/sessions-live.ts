@@ -3,6 +3,48 @@ import type { ManagedSessionState } from "../../src/types/messages/agent-manager
 import type { ProjectSessionInfo, SessionInfo } from "../../src/types/messages/agent-manager"
 import { isKnownRootSession } from "../navigate"
 
+export function groupProjectSessions(sessions: ProjectSessionInfo[]) {
+  const local: ProjectSessionInfo[] = []
+  const worktrees = new Map<string, ProjectSessionInfo[]>()
+  for (const session of sessions) {
+    if (session.worktreeId === null) {
+      local.push(session)
+      continue
+    }
+    const list = worktrees.get(session.worktreeId) ?? []
+    list.push(session)
+    worktrees.set(session.worktreeId, list)
+  }
+  return { local, worktrees }
+}
+
+/** History also covers worktrees whose live store hasn't loaded the session list yet. */
+export function createProjectHistory(opts: {
+  history: () => string | undefined
+  current: () => string | undefined
+  catalog: () => Record<string, ProjectSessionInfo[]>
+  sessions: () => SessionInfo[]
+  managed: () => ManagedSessionState[]
+}) {
+  const historySessionIds = createMemo(() => {
+    const pid = opts.history()
+    if (!pid || pid === opts.current()) return undefined
+    return new Set((opts.catalog()[pid] ?? []).filter(isKnownRootSession).map((item) => item.id))
+  })
+  const historyList = createMemo(() => {
+    const known = new Map(opts.sessions().map((session) => [session.id, session]))
+    for (const project of new Set([opts.current(), opts.history()])) {
+      if (!project) continue
+      for (const session of opts.catalog()[project] ?? [])
+        if (!known.has(session.id)) known.set(session.id, session)
+    }
+    return [...known.values()]
+      .filter((session) => isKnownRootSession(session) || opts.managed().some((item) => item.id === session.id && item.worktreeId))
+      .toSorted((a, b) => b.time.updated - a.time.updated)
+  })
+  return { historySessionIds, historyList }
+}
+
 /**
  * Sidebar session lists per project. Background projects use the pushed
  * snapshot; the active project is overlaid with the live session store so a

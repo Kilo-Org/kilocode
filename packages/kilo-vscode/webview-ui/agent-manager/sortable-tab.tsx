@@ -6,6 +6,7 @@ import { Component } from "solid-js"
 import type { JSX } from "solid-js"
 import type { SessionInfo } from "../src/types/messages/agent-manager"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
+import { ContextMenu } from "@kilocode/kilo-ui/context-menu"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
 import { useLanguage } from "../src/context/language"
@@ -30,6 +31,7 @@ export const SortableTab: Component<{
   onCloseToRight?: () => void
   onFork?: () => void
   worker: boolean
+  onWorker?: () => void
   pinned?: boolean
   onTogglePin?: () => void
   role?: "tab"
@@ -41,6 +43,12 @@ export const SortableTab: Component<{
   return (
     <SortableTabContainer id={props.tab().id}>
       <SessionTabMenu
+        leading={props.onWorker && (
+          <ContextMenu.Item onSelect={props.onWorker}>
+            <Icon name="plus" size="small" />
+            <ContextMenu.ItemLabel>{t("agentManager.worker.add")}</ContextMenu.ItemLabel>
+          </ContextMenu.Item>
+        )}
         showFork
         closeable={!props.worker}
         onFork={props.onFork}

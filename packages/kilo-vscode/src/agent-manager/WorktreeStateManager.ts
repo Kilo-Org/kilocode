@@ -287,14 +287,15 @@ export class WorktreeStateManager {
     void this.save()
   }
 
-  ownWorktree(id: string, sessionId: string, previous?: Worktree): void {
+  ownWorktree(id: string, sessionId: string, addedByUser?: boolean, previous?: Worktree): void {
     const wt = this.worktrees.get(id)
     if (!wt || wt.ownerSessionId === sessionId) return
     if (previous?.ownerSessionId === sessionId) {
       delete previous.ownerSessionId
       delete previous.ownerParentSessionId
+      delete previous.addedByUser
     }
-    wt.ownerSessionId = sessionId
+    Object.assign(wt, { ownerSessionId: sessionId, addedByUser })
     wt.ownerParentSessionId = this.sessions.get(sessionId)?.parentSessionId
     wt.recoveredOwner = undefined
     void this.save()

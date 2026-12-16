@@ -12,6 +12,7 @@ export interface Child {
   projectId: string
   sessionId: string
   parentSessionId: string
+  addedByUser?: boolean
   /** Absent once the child's worktree has been freed. */
   worktreeId?: string
   recovered?: boolean
@@ -302,7 +303,9 @@ export class AgentUpdates {
       const completion = this.completions.get(child.sessionId)
       if (completion?.deferred) void this.finished(child.sessionId, completion)
     }
-    for (const [parent, group] of Map.groupBy(children, (child) => child.parentSessionId)) {
+    // A user-launched worker is not a PR assignment. It must neither wake the parent nor block its other PRs.
+    const supervised = children.filter((child) => !child.addedByUser)
+    for (const [parent, group] of Map.groupBy(supervised, (child) => child.parentSessionId)) {
       // An owned link always resolves the parent in the child's own project.
       const prs = this.deps.prs(group[0]!.projectId)
       // Keep retries separate: a missing member must neither change a retry's inbox ID nor hold up new work.

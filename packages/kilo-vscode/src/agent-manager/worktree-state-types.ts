@@ -43,6 +43,8 @@ export interface WorktreeState extends WorktreeBase {
    * under the child's parent, and freed with the child. A child started in an existing worktree never owns it.
    */
   ownerSessionId?: string
+  /** User-launched workers share the Swarm but do not send automatic PR updates to its coordinator. */
+  addedByUser?: boolean
 }
 
 export interface Worktree extends WorktreeState {
@@ -74,7 +76,7 @@ export interface ManagedSession {
   id: string
   worktreeId: string | null
   createdAt: string
-  /** The session that started this one with the agent_manager tool; it coordinates this session as its child. */
+  /** The session coordinating this child, whether launched by the user or the agent_manager tool. */
   parentSessionId?: string
 }
 
@@ -83,7 +85,7 @@ export interface ManagedSession {
  * It stays listed under its parent with the branch and pull request it had, and is filed as a session again when it
  * gets a worktree back.
  */
-export interface FreedChild extends Pick<Worktree, "branch" | "label" | "prNumber" | "prUrl" | "prState"> {
+export interface FreedChild extends Pick<Worktree, "branch" | "label" | "prNumber" | "prUrl" | "prState" | "addedByUser"> {
   /** Older releases recorded only the worker branch. */
   parentBranch?: string
   remote?: string
@@ -98,6 +100,7 @@ export function freedChild(wt: Worktree, parentSessionId: string, createdAt: str
     createdAt,
     freedAt,
     branch: wt.branch,
+    addedByUser: wt.addedByUser,
     parentBranch: wt.parentBranch,
     remote: wt.remote,
     label: wt.label,

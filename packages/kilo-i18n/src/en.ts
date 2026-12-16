@@ -1,6 +1,14 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
+  "agentManager.worker.mode": "Swarm agent",
+  "agentManager.worker.add": "Add Swarm Agent…",
+  "agentManager.worker.new": "New Swarm Agent…",
+  "agentManager.worker.start": "Start Swarm Agent",
+  "agentManager.worker.joins": "Parent session:",
+  "agentManager.worker.choose": "Select a parent session",
+  "agentManager.worker.unavailable": "Session unavailable",
+  "agentManager.worker.hint": "Shares the board and scratchpad without interrupting the parent session.",
   "session.model.connecting": "Connecting to model…",
   "session.model.switch": "Switch model…",
   "session.provider.unavailable": "Provider temporarily unavailable",

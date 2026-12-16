@@ -112,6 +112,7 @@ export interface LifecycleHost {
     model?: { providerID: string; modelID: string; variant?: string },
     requestId?: string,
     groupId?: string,
+    boot?: CreationBoot,
   ) => Promise<SessionInfo | null>
   notifyReady: (
     sessionId: string,
@@ -736,13 +737,16 @@ export async function finishPromotion(
     return
   }
   // A freed child gets this new worktree as its own again.
-  const freed = !!state.getFreedChild(sessionId)
+  const freed = state.getFreedChild(sessionId)
   if (!state.getSession(sessionId)) {
     state.addSession(sessionId, created.worktree.id)
   } else {
     state.moveSession(sessionId, created.worktree.id)
   }
-  if (freed || options.previous) state.ownWorktree(created.worktree.id, sessionId, options.previous)
+  if (freed || options.previous) {
+    const addedByUser = options.previous?.addedByUser ?? freed?.addedByUser
+    state.ownWorktree(created.worktree.id, sessionId, addedByUser, options.previous)
+  }
   host.register(sessionId, created.result.path)
   // A note admitted while a drain still runs is delivered into it and starts a reply, so it waits for a settled move.
   // Without it the model still learns the new directory from the location switch the server records.

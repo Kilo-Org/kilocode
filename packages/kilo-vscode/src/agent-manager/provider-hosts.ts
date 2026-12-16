@@ -181,8 +181,8 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
     createOnDisk: (opts) => p.createWorktreeOnDisk(opts),
     hasScript: () => p.getSetupScriptService()?.hasScript() ?? false,
     runSetup: (dir, branch, id, early) => p.runSetupScriptForWorktree(dir, branch, id, early),
-    createSession: (dir, branch, id, timing, model, requestId, groupId) =>
-      p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId, groupId),
+    createSession: (dir, branch, id, timing, model, requestId, groupId, boot) =>
+      p.createSessionInWorktree(dir, branch, id, timing, model, undefined, boot, requestId, groupId),
     notifyReady: (...args) => p.notifyWorktreeReady(...args),
     abort: (ids) => p.interrupt(ids),
     push: () => p.pushState(),
