@@ -1,10 +1,35 @@
 import { expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
+import { Environment } from "@opencode/core/environment/index"
+import { Location } from "@opencode/core/location"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { Effect } from "effect"
+import { location } from "../../../core/test/fixture/location"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
 import { it } from "../../../core/test/lib/effect"
 import { ServerFetch } from "../../src/fetch"
+import { checkLocationDirectory } from "../../src/kilocode/location-directory"
+
+it.effect("only probes local directories and does not treat a failed stat as a missing folder", () =>
+  Effect.gen(function* () {
+    const directory = AbsolutePath.make("/project")
+    const bare = Environment.bare()
+    const probes: string[] = []
+    const files = {
+      ...bare.files,
+      stat(file: string) {
+        probes.push(file)
+        return Effect.fail(new Environment.Failed({ path: file, cause: new Error("Permission denied") }))
+      },
+    }
+    const check = checkLocationDirectory.pipe(Effect.provideService(Location.Service, location({ directory })))
+    yield* check.pipe(Effect.provideService(Environment.Service, { ...bare, files }))
+    expect(probes).toEqual([])
+    yield* check.pipe(Effect.provideService(Environment.Service, { ...Environment.local(bare.spawner), files }))
+    expect(probes).toEqual([directory])
+  }),
+)
 
 it.live("location.get reports a moved directory even while its services are cached", () =>
   Effect.gen(function* () {
