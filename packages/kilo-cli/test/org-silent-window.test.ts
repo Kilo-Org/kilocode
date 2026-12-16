@@ -982,17 +982,21 @@ test("a restarted window preserves both Personal and organization scope via its 
   windowEnv(orgB, winOrgA)
   expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBe(orgA)
 
-  // An unselected org-only account does not pin Personal across a restart.
+  // An unselected org-only account stays signed in without pinning Personal across a restart.
   const winUnselected = randomUUID()
   fixture.state.context = issuerContext({
-    hasPersonalAccount: false,
+    hasPersonal: false,
     enrolled: [{ id: orgA, managed: false }],
   })
   await fixture.store.write({ phase: "active", grant: grantFor("sub-org-only") })
   windowEnv(undefined, winUnselected)
-  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
+  const firstUnselected = await createManagedAccount(fixture.local).statusSnapshot(signal)
+  expect(firstUnselected.state).toBe("signed_in")
+  expect(firstUnselected.organizationID).toBeNull()
   expect(fixture.store.windowSessions.has(winUnselected)).toBe(false)
-  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
+  const restartedUnselected = await createManagedAccount(fixture.local).statusSnapshot(signal)
+  expect(restartedUnselected.state).toBe("signed_in")
+  expect(restartedUnselected.organizationID).toBeNull()
 
   // After standalone sign-out + re-enrollment (new sid), the old window ID no longer pins the prior session's org.
   fixture.state.context = issuerContext({

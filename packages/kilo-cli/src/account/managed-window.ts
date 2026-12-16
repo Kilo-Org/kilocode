@@ -82,8 +82,8 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
   const windowID = enabled && rawWindow !== undefined && UUID.test(rawWindow) ? rawWindow.toLowerCase() : undefined
   // The window's desired organization: the startup override, then each confirmed in-window switch or adopted default.
   // `(sub, sid)` binds it to the exact signed-in session so a sign-out + re-login never carries it across sessions.
-  let desired: { org: string | null; sub?: string; sid?: string } | undefined =
-    startup === undefined ? undefined : { org: startup === "personal" ? null : startup }
+  let desired: { org: string | null; sub?: string; sid?: string; startup?: true } | undefined =
+    startup === undefined ? undefined : { org: startup === "personal" ? null : startup, startup: true }
   let adopted: { sub: string; sid: string } | undefined
   let scoped: WindowPolicy | undefined
   let pending: Promise<WindowPolicy | undefined> | undefined
@@ -165,8 +165,10 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     try {
       await verifySelection(oauth, grant, null, sig, false)
       return true
-    } catch {
-      return false
+    } catch (error) {
+      // Only an authoritative refusal proves an unselected org-only account; transient failures fail closed and retry.
+      if (!sig.aborted && refused(error)) return false
+      throw error
     }
   }
 
@@ -189,13 +191,12 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
       adopted = { sub: grant.sub, sid: grant.sid }
       if (windowDefault !== undefined) desired = { org: windowDefault.org, sub: grant.sub, sid: grant.sid }
     }
-    const fromStartup = desired !== undefined && desired.sub === undefined
-    if (fromStartup) desired = { org: desired.org, sub: grant.sub, sid: grant.sid }
+    if (desired && desired.sub === undefined) desired = { ...desired, sub: grant.sub, sid: grant.sid }
     const want = desired ? desired.org : undefined
     const policy = want === undefined ? shared : await settle(oauth, grant, want, shared, sig)
     // Persist the session pin only for CLI-confirmed scopes (never from an ownerless host startup value, and never
     // turning an unselected organization-only account into a Personal pin).
-    if (windowID && !fromStartup && windowSession === undefined) {
+    if (windowID && !desired?.startup && windowSession === undefined) {
       const pinOrg = policy?.org ?? null
       if (pinOrg !== null || want === null || (await canPinPersonal(oauth, grant, sig))) {
         await deps.rememberWindowSession?.(windowID, meta.handle, grant.sub, grant.sid, pinOrg)
