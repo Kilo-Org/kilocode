@@ -1712,7 +1712,7 @@ test("the organization picker verifies account context and policy before replaci
         const auth = new URL(url)
         expect(auth.origin + auth.pathname).toBe(server.url.origin + "/authorize")
         expect(auth.searchParams.get("client_id")).toBe("kilo-cli")
-        expect(auth.searchParams.get("scope")).toBe(policyScope + " " + profileScope)
+        expect(auth.searchParams.get("scope")).toBe(`${policyScope} ${profileScope} kilo-api:cloud-agent.sessions.read`)
         expect(auth.searchParams.get("org")).toBe(choice.id)
         const callback = new URL(auth.searchParams.get("redirect_uri") ?? "")
         callback.searchParams.set("state", auth.searchParams.get("state") ?? "")
