@@ -458,9 +458,10 @@ test(
         const patchText = `*** Begin Patch\n*** Update File: ${from}\n*** Move to: ${to}\n@@\n-${original}\n+changed\n*** End Patch`
         expect((yield* worker.run("patch", { patchText }).pipe(Effect.flip)).message).toContain(folder)
       }
-      // The same path on an unavailable machine fails in the tool, not in local scratchpad policy.
-      const remote = yield* worker.run("read", { path: `fixture:${other}` }).pipe(Effect.flip)
-      expect(remote.message).toContain("fixture:")
+      // Unknown machines use POSIX paths even when the host uses a drive letter.
+      const remote = `fixture:/${path.relative(path.parse(other).root, other).split(path.sep).join("/")}`
+      const failed = yield* worker.run("read", { path: remote }).pipe(Effect.flip)
+      expect(failed.message).toContain(`Unable to read ${remote}`)
       const cwd = { absolute: AbsolutePath.make(path.dirname(other)), environment: worker.environment }
       for (const [name, input] of [
         ["read", { path: "private.md" }],
