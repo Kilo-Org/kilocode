@@ -10,7 +10,7 @@ import { and, eq, isNull, sql } from "drizzle-orm"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { Effect } from "effect"
 
-type Pin = { binding: WorkPin | null; verified?: true }
+type Pin = { binding: WorkPin | null }
 type History = { fresh: true } | { organization?: string | null }
 
 const Table = sqliteTable("kilo_session_billing", {
@@ -74,7 +74,7 @@ export const assertUnbound = Effect.fn("SessionBilling.assertUnbound")(function*
   const prior = saved?.history ?? { organization: yield* Visibility.organization(storage, root) }
   if (!("fresh" in prior) && prior.organization !== undefined) yield* changed()
   if (reserve) {
-    const pin: Pin = { binding: null, verified: true }
+    const pin: Pin = { binding: null }
     yield* db
       .insert(Table)
       .values({ id: root, history: prior, pin })
@@ -125,26 +125,21 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     // Read the root billing row after the async visibility check so a concurrent org pin promotion cannot be missed.
     const saved = yield* read(root).pipe(Effect.mapError(unavailable))
     if (row?.source && !saved) return yield* unknown()
-    // Transient local account-store failure: fail retryably for org-scoped or unverified sessions, never claim scope changed or write a pin.
+    const priorOrg = saved?.history && !("fresh" in saved.history) ? saved.history.organization : undefined
+    // Transient local account-store failure: fail retryably for org-scoped sessions, never claim scope changed or write a pin.
     if (state.status === "unavailable") {
-      if (saved?.pin?.binding || visible != null) return yield* unavailable()
-      if (saved?.pin && !saved.pin.verified && visible === undefined) return yield* unavailable()
-      if (!saved?.pin) {
-        const prior = saved?.history ?? (yield* history(root))
-        if (!("fresh" in prior) && prior.organization != null) return yield* unavailable()
-      }
+      if (saved?.pin?.binding || visible != null || priorOrg != null) return yield* unavailable()
       return null
     }
     if (visible != null && visible !== org) return yield* changed()
+    if (priorOrg != null && priorOrg !== org) return yield* changed()
     if (saved?.pin) {
-      // Pre-upgrade null pins without verified provenance cannot prove Personal scope when visibility is missing or cleared.
-      if (saved.pin.binding === null && !saved.pin.verified && visible === undefined) return yield* unknown()
       // Promote a Personal or pre-upgrade null pin atomically to the active organization before org inference,
       // so later mixed-scope visibility clearing can never allow organization history to fall back to anonymous.
       if (saved.pin.binding === null && binding !== null) {
         yield* db
           .update(Table)
-          .set({ pin: { binding, verified: true } })
+          .set({ pin: { binding } })
           .where(and(eq(Table.id, root), sql`json_extract(${Table.pin}, '$.binding') IS NULL`))
           .run()
           .pipe(Effect.mapError(unavailable))
@@ -159,7 +154,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     const prior = saved?.history ?? (yield* history(root))
     if (!("fresh" in prior) && prior.organization != null && prior.organization !== org) return yield* changed()
 
-    const pin: Pin = { binding, verified: true }
+    const pin: Pin = { binding }
     yield* db
       .insert(Table)
       .values({ id: root, history: prior, pin })

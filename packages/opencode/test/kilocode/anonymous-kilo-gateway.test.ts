@@ -432,13 +432,20 @@ it.instance(
       const legacyErr = yield* billing.check(legacyOrg).pipe(Effect.flip)
       expect(legacyErr.reason).toBe("session_scope_changed")
 
-      // Legacy v7.9.0 null-pinned session whose visibility record was cleared/lost fails closed with session_scope_unknown.
-      const legacyUnknown = SessionID.make("ses_legacy_null_pin_unknown")
+      // Legacy v7.9.0 null-pinned session with recorded org history remains refused even if visibility was cleared.
+      const legacyHistoryOrg = SessionID.make("ses_legacy_null_pin_history_org")
       yield* db.run(
-        `INSERT INTO kilo_session_billing (id, history, pin) VALUES ('${legacyUnknown}', '{"fresh":true}', '{"binding":null}')`,
+        `INSERT INTO kilo_session_billing (id, history, pin) VALUES ('${legacyHistoryOrg}', '{"organization":"${legacyOrgId}"}', '{"binding":null}')`,
       )
-      const legacyUnknownErr = yield* billing.check(legacyUnknown).pipe(Effect.flip)
-      expect(legacyUnknownErr.reason).toBe("session_scope_unknown")
+      const legacyHistoryErr = yield* billing.check(legacyHistoryOrg).pipe(Effect.flip)
+      expect(legacyHistoryErr.reason).toBe("session_scope_changed")
+
+      // Pre-upgrade null-pinned session with no org history and undefined visibility stays usable (no stranding).
+      const legacyNoVis = SessionID.make("ses_legacy_null_pin_no_vis")
+      yield* db.run(
+        `INSERT INTO kilo_session_billing (id, history, pin) VALUES ('${legacyNoVis}', '{"fresh":true}', '{"binding":null}')`,
+      )
+      expect(yield* billing.check(legacyNoVis)).toBeNull()
 
       // Transient local store failure on an org-visible session returns retryable execution_unavailable.
       const admitSpy = spyOn(ManagedContext, "admit")
@@ -477,7 +484,8 @@ it.instance(
             locked: false,
           })
 
-          // Personal null-pinned session promotes to Org A, then after Visibility clears and logout, anonymous is refused.
+          // Personal null-pinned session promotes to Org A; after SessionVisibility.observe clears mixed-scope
+          // visibility to undefined, it stays usable under Org A and refuses anonymous after logout.
           admitSpy.mockReturnValueOnce(Effect.succeed(orgState))
           promotedBinding = yield* billing.check(personalSession)
           expect(promotedBinding).toEqual({
@@ -486,7 +494,9 @@ it.instance(
             organization: legacyOrgId,
             locked: false,
           })
-          yield* Visibility.forget(storage, personalSession)
+          yield* Visibility.remember(storage, personalSession, undefined)
+          admitSpy.mockReturnValueOnce(Effect.succeed(orgState))
+          expect(yield* billing.check(personalSession)).toEqual(promotedBinding)
         } finally {
           attrSpy.mockRestore()
         }
