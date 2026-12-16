@@ -24,6 +24,7 @@ import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Database } from "@opencode/core/database/database"
 import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Flag } from "@opencode/core/flag"
+import { Job } from "@opencode/core/job"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
 import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
@@ -50,7 +51,7 @@ import { SessionTitle } from "@opencode/core/session/title"
 import { Shell } from "@opencode/core/shell"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { IntegrationID } from "@opencode/schema/integration-id"
-import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import { Npm } from "@opencode/util/npm"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -304,6 +305,28 @@ export const overrides: LayerNode.Replacements = [
   ),
   Session.node.replace(KiloSessionRevert.node),
   SessionTitle.node.replace(KiloSessionTitle.node),
+  Shell.node.replace(
+    makeLocationNode({
+      service: Shell.Service,
+      deps: [Shell.node.mapLayer((layer) => layer), Job.node],
+      layer: Layer.effect(
+        Shell.Service,
+        Effect.gen(function* () {
+          const shell = yield* Shell.Service
+          const jobs = yield* Job.Service
+          return Shell.Service.of({
+            ...shell,
+            remove: Effect.fnUntraced(function* (id) {
+              // Shell jobs share the shell ID. After exit the job may still be reading the file removal deletes.
+              const info = yield* shell.get(id)
+              yield* (info.status === "running" ? jobs.cancel(id) : jobs.wait({ id }))
+              yield* shell.remove(id)
+            }),
+          })
+        }),
+      ),
+    }),
+  ),
   // kilo_port(unattributed:config:546539fc1643) kilo_port(unattributed:config:8cdbdec70393)
   ConfigDiscovery.node.replace(Layer.succeed(ConfigDiscovery.LayoutService, KiloConfigDiscovery.layout)),
   // A sandboxed tool call spawns, writes and sends HTTP requests inside its sandbox profile.
