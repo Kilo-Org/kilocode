@@ -327,6 +327,7 @@ test("in-flight anonymous catalog is dropped when the user signs in before it se
 
 test("anonymous catalog discards fallback after 403 refusal and honors Retry-After on 429", async () => {
   let code = 200
+  let retryAfter = "60"
   let calls = 0
   using server = Bun.serve({
     hostname: "127.0.0.1",
@@ -335,7 +336,7 @@ test("anonymous catalog discards fallback after 403 refusal and honors Retry-Aft
       calls++
       if (code === 403) return new Response(null, { status: 403 })
       if (code === 503) return new Response(null, { status: 503 })
-      if (code === 429) return new Response(null, { status: 429, headers: { "retry-after": "60" } })
+      if (code === 429) return new Response(null, { status: 429, headers: { "retry-after": retryAfter } })
       return Response.json({ data: [{ ...wireModel, id: "kilo-auto/free" }] })
     },
   })
@@ -374,6 +375,18 @@ test("anonymous catalog discards fallback after 403 refusal and honors Retry-Aft
     now += 31_000
     await readCatalog()
     expect(calls).toBe(count + 1)
+
+    // Oversized Retry-After values are clamped to MAX_RETRY_AFTER_SECONDS (600s).
+    retryAfter = "2592000"
+    now += 61_000
+    await readCatalog()
+    const clampedCount = calls
+    now += 599_000
+    await readCatalog()
+    expect(calls).toBe(clampedCount)
+    now += 2_000
+    await readCatalog()
+    expect(calls).toBe(clampedCount + 1)
   } finally {
     invalidateCatalog()
     clock.mockRestore()
@@ -422,7 +435,7 @@ test("anonymous catalog keeps stale models when response body reading times out"
   }
 })
 
-test("anonymous catalog refuses when KILO_ORG_ID requires authentication", async () => {
+test("anonymous catalog refuses when KILO_ORG_ID or window organization requires authentication", async () => {
   let calls = 0
   using server = Bun.serve({
     hostname: "127.0.0.1",
@@ -438,14 +451,24 @@ test("anonymous catalog refuses when KILO_ORG_ID requires authentication", async
     KILO_ORG_ID: crypto.randomUUID(),
   })
   const read = spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "signed_out" } })
+  const winOrg = spyOn(serveAccount, "windowOrganization")
   try {
     invalidateCatalog()
     const result = await readCatalog()
     expect(result?.status).toBe("unavailable")
     if (result?.status === "unavailable") expect(result.failure).toEqual({ kind: "unauthenticated" })
     expect(calls).toBe(0)
+
+    delete process.env.KILO_ORG_ID
+    winOrg.mockReturnValue(crypto.randomUUID())
+    invalidateCatalog()
+    const windowResult = await readCatalog()
+    expect(windowResult?.status).toBe("unavailable")
+    if (windowResult?.status === "unavailable") expect(windowResult.failure).toEqual({ kind: "unauthenticated" })
+    expect(calls).toBe(0)
   } finally {
     invalidateCatalog()
+    winOrg.mockRestore()
     read.mockRestore()
     restore()
   }
@@ -587,10 +610,15 @@ test("anonymous languageModel strips unsafe headers, honors remaining first-byte
 
     // Abort signal cancels a blocked account read promptly without sending a network request.
     mode = "ok"
+    const entered = Promise.withResolvers<void>()
     const blocker = Promise.withResolvers<AccountRead>()
-    read.mockImplementationOnce(() => blocker.promise)
+    read.mockImplementationOnce(() => {
+      entered.resolve()
+      return blocker.promise
+    })
     const ctl = new AbortController()
     const pendingCall = call(ctl.signal)
+    await entered.promise
     ctl.abort(new DOMException("aborted", "AbortError"))
     const abortErr = await pendingCall.catch((err: unknown) => err)
     expect(abortErr).toBeDefined()
@@ -712,6 +740,29 @@ linux("managed catalog authorization refusal deletes snapshot and stays refused 
     invalidateCatalog()
     response = () => new Response("upstream down", { status: 503 })
     expect((await readCatalog())?.status).toBe("unavailable")
+
+    // A fresh authorized catalog serves from memory, but while the directory stays read-only the
+    // replacement snapshot cannot be persisted so reload + 503 must not resurrect the pre-refusal file.
+    const recovered = { ...wireModel, name: "Recovered" }
+    now += 2_000
+    response = () => Response.json({ data: [recovered] })
+    const live = await readCatalog()
+    expect(live?.status === "managed" && live.models[wireModel.id]?.name).toBe("Recovered")
+
+    invalidateCatalog()
+    response = () => new Response("upstream down", { status: 503 })
+    expect((await readCatalog())?.status).toBe("unavailable")
+
+    // Once the directory is writable again, a fresh authorized catalog persists and restores across reload.
+    await chmod(dir, 0o700)
+    now += 2_000
+    response = () => Response.json({ data: [recovered] })
+    expect((await readCatalog())?.status).toBe("managed")
+
+    invalidateCatalog()
+    response = () => new Response("upstream down", { status: 503 })
+    const restored = await readCatalog()
+    expect(restored?.status === "managed" && restored.models[wireModel.id]?.name).toBe("Recovered")
   } finally {
     await chmod(dir, 0o700).catch(() => undefined)
     invalidateCatalog()

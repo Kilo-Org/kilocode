@@ -15,7 +15,7 @@ import {
   managedGatewayBase,
 } from "../account/uts"
 import { waitForAccount } from "../account/wait"
-import type { AccountState } from "../account/wire"
+import { MAX_RETRY_AFTER_SECONDS, type AccountState } from "../account/wire"
 import { fileCredentials, privateDirectory } from "../account/file"
 import { accountLocation, localAccountVersion } from "../account/local"
 import { serveAccount, type AccountRead } from "../account/serve"
@@ -71,7 +71,8 @@ let previous: { scope: string; catalog: ManagedCatalog } | undefined
 let anon: { base: string; catalog: AnonymousCatalog } | undefined
 const stale = new WeakSet<ManagedCatalog | AnonymousCatalog>()
 const provenance = new WeakMap<object, Provenance>()
-const refused = new Set<string>()
+// Snapshot keys whose on-disk file may still hold pre-refusal models because deletion or replacement write failed.
+const untrustedDisk = new Set<string>()
 const snapshotOps = new Map<string, Promise<void>>()
 const parseJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
 const decodeSnapshot = Schema.decodeUnknownOption(Schema.Struct({ models: CatalogProvider.fields.models }))
@@ -135,10 +136,12 @@ function snapshot(identity: Identity) {
 }
 
 async function saveSnapshot(identity: Identity, models: Provider["models"], entry: Entry) {
+  const key = snapshotKey(identity)
   await enqueueSnapshot(identity, entry, async () => {
     const { root, file } = snapshot(identity)
     await privateDirectory(root)
     await file.write(JSON.stringify({ models }))
+    untrustedDisk.delete(key)
   })
 }
 
@@ -152,10 +155,14 @@ async function loadSnapshot(identity: Identity) {
 }
 
 async function clearSnapshot(identity: Identity, entry: Entry) {
+  const key = snapshotKey(identity)
   await enqueueSnapshot(identity, entry, async () => {
-    await snapshot(identity)
-      .file.clear()
-      .catch(() => undefined)
+    try {
+      await snapshot(identity).file.clear()
+      untrustedDisk.delete(key)
+    } catch {
+      untrustedDisk.add(key)
+    }
   })
 }
 
@@ -175,11 +182,12 @@ function transient(error: unknown) {
 }
 
 async function lastValid(stamp: string, scope: string, identity: Identity | undefined) {
-  if (identity && refused.has(snapshotKey(identity))) return undefined
   const models =
     previous?.scope === scope
       ? previous.catalog.models
-      : identity && (await loadSnapshot(identity).catch(() => undefined))
+      : identity && !untrustedDisk.has(snapshotKey(identity))
+        ? await loadSnapshot(identity).catch(() => undefined)
+        : undefined
   if (!models) return undefined
   const result: ManagedCatalog = { status: "managed", stamp, models }
   stale.add(result)
@@ -222,6 +230,14 @@ function blocked(state: AccountState): CatalogResult {
 function orgRequired(
   provider?: ScopeProvider,
 ): { status: "unavailable"; message: string; failure: CatalogFailure } | undefined {
+  const window = serveAccount.windowOrganization()
+  if (window !== undefined && window !== null) {
+    return {
+      status: "unavailable",
+      message: "Sign in to Kilo to use the configured organization.",
+      failure: { kind: "unauthenticated" },
+    }
+  }
   const scope = resolveScope({ provider, env: process.env.KILO_ORG_ID })
   if (scope.kind === "personal") return undefined
   return {
@@ -235,7 +251,9 @@ function schedule(entry: Entry, provider?: ScopeProvider) {
   void entry.pending.then(
     (value) => {
       if (catalog !== entry) return
-      const wait = entry.retry === undefined ? undefined : Math.max(entry.retry * 1_000, 1_000)
+      const clamped =
+        entry.retry === undefined ? undefined : Math.min(Math.max(entry.retry, 1), MAX_RETRY_AFTER_SECONDS)
+      const wait = clamped === undefined ? undefined : clamped * 1_000
       if (value?.status !== "managed" && value?.status !== "anonymous") {
         entry.expires = Date.now() + (wait ?? 1_000)
         return
@@ -248,6 +266,7 @@ function schedule(entry: Entry, provider?: ScopeProvider) {
         timer = setTimeout(() => {
           if (catalog !== entry) return
           timer = undefined
+          entry.expires = 0
           void readCatalog(provider).catch(() => undefined)
         }, delay)
         timer.unref()
@@ -382,7 +401,7 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
         if (result.error.kind === "unauthorized") {
           if (previous?.scope === scope) previous = undefined
           if (identity) {
-            refused.add(snapshotKey(identity))
+            untrustedDisk.add(snapshotKey(identity))
             await clearSnapshot(identity, entry)
           }
         }
@@ -390,15 +409,16 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
         if (catalog !== entry) return undefined
         return fallback || unavailable(failure(result.error))
       }
-      if (identity) refused.delete(snapshotKey(identity))
       const known = previous?.scope === scope ? previous.catalog : undefined
+      const dirty = identity !== undefined && untrustedDisk.has(snapshotKey(identity))
       if (known && known.stamp === stamp && isDeepStrictEqual(known.models, result.models)) {
         stale.delete(known)
-        return known
+        if (dirty) await saveSnapshot(identity, result.models, entry).catch(() => undefined)
+        return catalog === entry ? known : undefined
       }
       const next: ManagedCatalog = { status: "managed", stamp, models: result.models }
       previous = { scope, catalog: next }
-      if (identity && !isDeepStrictEqual(known?.models, result.models))
+      if (identity && (dirty || !isDeepStrictEqual(known?.models, result.models)))
         await saveSnapshot(identity, result.models, entry).catch(() => undefined)
       return catalog === entry ? next : undefined
     },
@@ -410,7 +430,7 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
       if (item.kind === "unauthorized") {
         if (previous?.scope === scope) previous = undefined
         if (identity) {
-          refused.add(snapshotKey(identity))
+          untrustedDisk.add(snapshotKey(identity))
           await clearSnapshot(identity, entry)
         }
       }

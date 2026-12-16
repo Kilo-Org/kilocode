@@ -9,7 +9,7 @@ import { z } from "zod"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { serveAccount } from "../../src/kilocode/account/serve"
-import { invalidateCatalog } from "../../src/kilocode/provider/uts-gateway"
+import { invalidateCatalog, languageModel } from "../../src/kilocode/provider/uts-gateway"
 import * as ManagedContext from "../../src/kilocode/permission/managed-context"
 import * as SessionBilling from "../../src/kilocode/session/execution"
 import * as Visibility from "../../src/kilocode/session/visibility"
@@ -380,9 +380,10 @@ it.instance(
       expect(filteredErr.suggestions ?? []).not.toContain("training/model:free")
       expect(filteredErr.message).toContain("hidden")
 
-      // Direct Provider.getLanguage consumer must fail closed when KILO_ORG_ID is set while signed out.
+      // Direct Provider.getLanguage and direct UtsGateway.languageModel consumers must fail closed when KILO_ORG_ID is set while signed out.
       const free = yield* Provider.use.getModel(ProviderV2.ID.kilo, ModelV2.ID.make("kilo-auto/free"))
       const lang = yield* Provider.use.getLanguage(free)
+      const directLang = languageModel(free, false)
       process.env.KILO_ORG_ID = crypto.randomUUID()
       const orgErr = yield* Effect.promise(() =>
         Promise.resolve(
@@ -390,6 +391,15 @@ it.instance(
         ).catch((err: unknown) => err),
       )
       expect(orgErr).toBeInstanceOf(Error)
+      const directOrgErr = yield* Effect.promise(() =>
+        Promise.resolve(
+          directLang.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "draft" }] }] }),
+        ).catch((err: unknown) => err),
+      )
+      expect(directOrgErr).toBeInstanceOf(Error)
+      expect(directOrgErr instanceof Error ? directOrgErr.message : "").toContain(
+        "Sign in to Kilo to use the configured organization.",
+      )
       expect(chatCalls).toBe(0)
       delete process.env.KILO_ORG_ID
 
@@ -421,6 +431,14 @@ it.instance(
       )
       const legacyErr = yield* billing.check(legacyOrg).pipe(Effect.flip)
       expect(legacyErr.reason).toBe("session_scope_changed")
+
+      // Legacy v7.9.0 null-pinned session whose visibility record was cleared/lost fails closed with session_scope_unknown.
+      const legacyUnknown = SessionID.make("ses_legacy_null_pin_unknown")
+      yield* db.run(
+        `INSERT INTO kilo_session_billing (id, history, pin) VALUES ('${legacyUnknown}', '{"fresh":true}', '{"binding":null}')`,
+      )
+      const legacyUnknownErr = yield* billing.check(legacyUnknown).pipe(Effect.flip)
+      expect(legacyUnknownErr.reason).toBe("session_scope_unknown")
 
       // Transient local store failure on an org-visible session returns retryable execution_unavailable.
       const admitSpy = spyOn(ManagedContext, "admit")
