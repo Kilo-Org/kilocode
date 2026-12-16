@@ -334,6 +334,10 @@ export type ListInput = {
   start?: number
   search?: string
   limit?: number
+  // kilocode_change - archived: false excludes archived sessions (like listGlobal's
+  // default); leaving it unset keeps the historical include-everything behavior
+  // for existing callers such as the HTTP session list.
+  archived?: boolean
 }
 
 export type GlobalListInput = {
@@ -1257,6 +1261,13 @@ function listByProject(
   if (input.search) {
     conditions.push(like(SessionTable.title, `%${input.search}%`))
   }
+  // kilocode_change start - let list callers (the CLI session list) keep archived
+  // sessions out, matching listGlobal; filtered in SQL so `limit` counts only
+  // sessions that will actually be shown.
+  if (input.archived === false) {
+    conditions.push(isNull(SessionTable.time_archived))
+  }
+  // kilocode_change end
 
   const limit = input.limit ?? 100
 
