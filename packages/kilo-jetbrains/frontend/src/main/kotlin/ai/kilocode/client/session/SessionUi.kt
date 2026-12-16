@@ -817,6 +817,7 @@ class SessionUi(
                 onOpen = ::openSubagent,
                 onCancel = controller::cancelBackgroundAgent,
                 onCancelAll = { jobs -> jobs.forEach(controller::cancelBackgroundAgent) },
+                onClear = controller::clearBackgroundAgents,
                 avatarColor = { id -> AgentAvatarIdentity.palette(controller.model.childSessions())[id] },
             ).also { it.update(controller.model.backgroundAgents) }
         }

@@ -130,7 +130,7 @@ class BranchDockTest : BasePlatformTestCase() {
     }
 
     fun `test hidden agent toolbar leaves the dock hidden`() {
-        val agents = edt { BackgroundAgentToolbar(false, { _, _ -> }, {}, {}) }
+        val agents = edt { BackgroundAgentToolbar(false, { _, _ -> }, {}, {}, {}) }
         val dock = edt { BranchDock(openDiff = {}, onMove = {}, agents = agents) }
         edt { dock.setBranch(BranchStatusDto(branch = "main", worktree = false, availability = GhAvailability.GIT_MISSING)) }
 
@@ -410,7 +410,7 @@ class BranchDockTest : BasePlatformTestCase() {
     }
 
     private fun agentToolbar(): BackgroundAgentToolbar =
-        BackgroundAgentToolbar(false, { _, _ -> }, {}, {}).apply {
+        BackgroundAgentToolbar(false, { _, _ -> }, {}, {}, {}).apply {
             update(
                 listOf(
                     BackgroundAgent(

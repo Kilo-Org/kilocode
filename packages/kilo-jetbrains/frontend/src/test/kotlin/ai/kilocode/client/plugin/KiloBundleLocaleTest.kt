@@ -516,6 +516,7 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
             "session.header.agents.openAll" to emptyList(),
             "session.header.agents.stop" to emptyList(),
             "session.header.agents.stopAll" to listOf("STOP_COUNT"),
+            "session.header.agents.clear" to emptyList(),
             "session.header.agents.status.running" to emptyList(),
             "session.header.agents.status.completed" to emptyList(),
             "session.header.agents.status.cancelled" to emptyList(),

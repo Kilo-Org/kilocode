@@ -113,6 +113,9 @@ class SessionModel {
     var backgroundAgents: List<BackgroundAgent> = emptyList()
         private set
 
+    private var rawBackgroundAgents: List<BackgroundAgent> = emptyList()
+    private var clearedBackgroundAgents: Set<String> = emptySet()
+
     var compactionCount: Int = 0
         private set
 
@@ -435,10 +438,25 @@ class SessionModel {
     /** Replace background-agent rows (already parent-filtered by the caller) and apply display order. */
     @RequiresEdt
     fun setBackgroundAgents(agents: List<BackgroundAgent>) {
-        val ordered = BackgroundAgents.order(agents)
-        if (ordered == backgroundAgents) return
-        backgroundAgents = ordered
-        fire(SessionModelEvent.BackgroundAgentsUpdated(ordered))
+        rawBackgroundAgents = agents
+        applyBackgroundAgents()
+    }
+
+    /** Hide terminal agent rows locally until the job resumes or waits for input. */
+    @RequiresEdt
+    fun clearBackgroundAgents(jobs: Set<String>) {
+        if (jobs.isEmpty()) return
+        clearedBackgroundAgents = clearedBackgroundAgents + jobs
+        applyBackgroundAgents()
+    }
+
+    private fun applyBackgroundAgents() {
+        val visible = BackgroundAgents.order(
+            rawBackgroundAgents.filter { BackgroundAgents.visible(it, clearedBackgroundAgents) },
+        )
+        if (visible == backgroundAgents) return
+        backgroundAgents = visible
+        fire(SessionModelEvent.BackgroundAgentsUpdated(visible))
     }
 
     @RequiresEdt
@@ -473,6 +491,8 @@ class SessionModel {
         state = SessionState.Idle
         diff = emptyList()
         todos = emptyList()
+        rawBackgroundAgents = emptyList()
+        clearedBackgroundAgents = emptySet()
         backgroundAgents = emptyList()
         compactionCount = 0
         for (msg in history) {
@@ -512,6 +532,8 @@ class SessionModel {
         state = SessionState.Idle
         diff = emptyList()
         todos = emptyList()
+        rawBackgroundAgents = emptyList()
+        clearedBackgroundAgents = emptySet()
         backgroundAgents = emptyList()
         compactionCount = 0
         fire(SessionModelEvent.Cleared)

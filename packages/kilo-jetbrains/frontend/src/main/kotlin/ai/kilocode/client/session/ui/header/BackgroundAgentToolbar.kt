@@ -67,6 +67,7 @@ internal class BackgroundAgentToolbar(
     private val onOpen: (String, String) -> Unit,
     private val onCancel: (String) -> Unit,
     private val onCancelAll: (List<String>) -> Unit,
+    private val onClear: (Set<String>) -> Unit,
     /** Sibling color slot for a job's generated avatar. See [AgentAvatar]. */
     private val avatarColor: (String) -> Int? = { null },
 ) : JPanel(BorderLayout()), SessionEditorStyleTarget {
@@ -223,7 +224,12 @@ internal class BackgroundAgentToolbar(
             { KiloBundle.message("session.header.agents.stopAll", running()) },
             ::canStopAll,
         ) { stopAll() }
+        val clear = TextAction(
+            { KiloBundle.message("session.header.agents.clear") },
+            ::canClear,
+        ) { clearAll() }
         val stopBar = toolbar(listOf(stop))
+        val clearBar = toolbar(listOf(clear))
         val openBar = toolbar(listOf(open))
 
         val inner = JBUI.CurrentTheme.Popup.Selection.innerInsets()
@@ -237,9 +243,16 @@ internal class BackgroundAgentToolbar(
             isVisible = !canStopAll()
         }
         stopBar.component.isVisible = canStopAll()
-        val left = JPanel(BorderLayout()).apply {
+        clearBar.component.isVisible = canClear()
+        val info = JPanel(BorderLayout()).apply {
             isOpaque = false
             add(status, BorderLayout.WEST)
+            add(clearBar.component, BorderLayout.EAST)
+            isVisible = !canStopAll()
+        }
+        val left = JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(info, BorderLayout.WEST)
             add(stopBar.component, BorderLayout.CENTER)
         }
         val head = JPanel(BorderLayout()).apply {
@@ -258,7 +271,7 @@ internal class BackgroundAgentToolbar(
             add(list, BorderLayout.CENTER)
             preferredSize = Dimension(width, head.preferredSize.height + height)
         }
-        return PopupContent(component, list, status, stopBar, openBar)
+        return PopupContent(component, list, status, info, stopBar, clearBar, openBar)
     }
 
     @RequiresEdt
@@ -266,10 +279,13 @@ internal class BackgroundAgentToolbar(
         val live = live ?: return
         live.list.update(items())
         live.stopBar.updateActionsImmediately()
+        live.clearBar.updateActionsImmediately()
         live.openBar.updateActionsImmediately()
         live.status.text = headerStatus()
         live.status.isVisible = !canStopAll()
+        live.info.isVisible = !canStopAll()
         live.stopBar.component.isVisible = canStopAll()
+        live.clearBar.component.isVisible = canClear()
         live.component.revalidate()
         live.component.repaint()
     }
@@ -324,9 +340,17 @@ internal class BackgroundAgentToolbar(
         onCancelAll(agents.filter { it.status == BackgroundAgentStatus.RUNNING }.map { it.job })
     }
 
+    @RequiresEdt
+    private fun clearAll() {
+        onClear(agents.map { it.job }.toSet())
+    }
+
     private fun running() = agents.count { it.status == BackgroundAgentStatus.RUNNING }
 
     private fun canStopAll() = !readonly && running() >= 2
+
+    private fun canClear() = !readonly && agents.isNotEmpty() &&
+        agents.all { it.status != BackgroundAgentStatus.RUNNING && !it.waiting }
 
     private fun headerStatus(): String {
         val running = running()
@@ -442,7 +466,9 @@ internal class BackgroundAgentToolbar(
         val component: JComponent,
         val list: ActiveList,
         val status: PlainLabel,
+        val info: JComponent,
         val stopBar: ActionToolbar,
+        val clearBar: ActionToolbar,
         val openBar: ActionToolbar,
     )
 
