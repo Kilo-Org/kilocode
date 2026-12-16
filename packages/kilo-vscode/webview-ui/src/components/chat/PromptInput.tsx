@@ -1058,7 +1058,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         (drafts.get(target) ?? "").trim() ||
         reviewDrafts.get(target)?.length ||
         imageDrafts.get(target)?.length ||
-        references.get(target)?.length
+        references.get(target)?.length ||
+        contextDrafts.get(target)?.length
       )
         return
       saveDraft(target, draft, comments, images, scrollDrafts.get(target) ?? 0, browser, [])

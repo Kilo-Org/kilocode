@@ -71,7 +71,7 @@ const { PromptInput } = await import("../../webview-ui/src/components/chat/Promp
 const { IndexingProvider } = await import("../../webview-ui/src/context/indexing")
 const { MemoryProvider } = await import("../../webview-ui/src/context/memory")
 const { SpeechToTextModelsProvider } = await import("../../webview-ui/src/context/speech-to-text-models")
-const { drafts, imageDrafts, reviewDrafts, browserDrafts, savePromptDraft } = await import(
+const { drafts, imageDrafts, reviewDrafts, browserDrafts, contextDrafts, savePromptDraft } = await import(
   "../../webview-ui/src/utils/draft-store"
 )
 
@@ -1301,17 +1301,27 @@ try {
     assert(request?.type === "importAndSend")
     value.setCurrentSessionID("other-composer")
     await settle()
-    savePromptDraft("acceptance:session:cloud:preview", "Newer cloud draft", [], [])
-    await emit({
+    const cloudKey = "acceptance:session:cloud:preview"
+    const failure = {
       type: "sendMessageFailed",
       error: "The account or workspace changed. Your message was not sent.",
       text: request.text,
       sessionID: "cloud:preview",
       messageID: request.messageID,
       files: request.files,
-    })
-    assert.equal(drafts.get("acceptance:session:cloud:preview"), "Newer cloud draft")
-    assert.equal(imageDrafts.get("acceptance:session:cloud:preview")?.length ?? 0, 0)
+    }
+    savePromptDraft(cloudKey, "Newer cloud draft", [], [])
+    await emit(failure)
+    assert.equal(drafts.get(cloudKey), "Newer cloud draft")
+    assert.equal(imageDrafts.get(cloudKey)?.length ?? 0, 0)
+
+    const context = { id: "context", filePath: "/test/file.ts", startLine: 1, endLine: 2, text: "const kept = true" }
+    savePromptDraft(cloudKey, "", [], [], 0, [], [context])
+    assert.deepEqual(contextDrafts.get(cloudKey), [context])
+    await emit(failure)
+    assert.equal(drafts.get(cloudKey) ?? "", "")
+    assert.deepEqual(contextDrafts.get(cloudKey), [context])
+    assert.equal(imageDrafts.get(cloudKey)?.length ?? 0, 0)
   }
   for (const success of [false, true]) {
     for (const cancel of ["button", "escape"] as const) {
