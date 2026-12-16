@@ -1212,18 +1212,6 @@ class SessionModelTest : BasePlatformTestCase() {
         assertEquals(200L, model.header.tokens?.input)
     }
 
-    fun `test header snapshot tracks todo summary`() {
-        model.upsertMessage(msg("a1", "assistant"))
-        model.setTodos(listOf(
-            TodoDto("Write tests", "completed", "high"),
-            TodoDto("Ship it", "pending", "medium"),
-        ))
-
-        assertEquals(2, model.header.todos.total)
-        assertEquals(1, model.header.todos.completed)
-        assertEquals("Write tests", model.header.todos.items[0].content)
-    }
-
     fun `test header snapshot tracks session title and timeline`() {
         model.setSession(session("Updated title"))
         model.upsertMessage(msg("a1", "assistant"))

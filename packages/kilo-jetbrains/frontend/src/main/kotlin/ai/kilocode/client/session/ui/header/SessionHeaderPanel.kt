@@ -33,7 +33,6 @@ import java.awt.event.MouseWheelEvent
 import javax.swing.Box
 import javax.swing.BoxLayout
 import javax.swing.Icon
-import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JViewport
 import javax.swing.SwingUtilities
@@ -72,7 +71,6 @@ class SessionHeaderPanel(
     }
     private val cost = JBLabel()
     private val context = JBLabel()
-    private val todoStrip = TodoStrip()
     private val compact = HoverIcon().apply {
         icon = COMPRESS_ICON
         cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
@@ -161,14 +159,6 @@ class SessionHeaderPanel(
         add(tokens)
         add(bar)
     }
-    // Always visible regardless of [isExpanded] — to-dos must not require expanding the metrics body
-    // to be seen (they cannot scroll away). See [Strip].
-    private val strips = JPanel().apply {
-        isOpaque = false
-        layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        border = JBUI.Borders.empty(0, UiStyle.Gap.xl(), UiStyle.Gap.md(), UiStyle.Gap.xl())
-        add(todoStrip)
-    }
     private var style = SessionEditorStyle.current()
     private var costValue = ""
 
@@ -180,9 +170,6 @@ class SessionHeaderPanel(
         top.add(title, BorderLayout.CENTER)
         top.add(right, BorderLayout.EAST)
         add(top, BorderLayout.NORTH)
-        // SOUTH, not stacked under `top`, so the expandable stats body (CENTER) opens directly
-        // below the title row and the strips stay pinned beneath it.
-        add(strips, BorderLayout.SOUTH)
         timeline.addMouseListener(object : MouseAdapter() {
             override fun mousePressed(event: MouseEvent) {
                 press = event.point
@@ -269,8 +256,6 @@ class SessionHeaderPanel(
         set(context, contextText(header.context))
         context.toolTipText = contextTip(header.context)
         setTokens(header.tokens)
-        todoStrip.update(header.todos.items)
-
         compact.isVisible = !readonly && compactVisible()
         compact.isEnabled = compact.isVisible && header.canCompact
         board.isVisible = boardVisible()
@@ -301,7 +286,6 @@ class SessionHeaderPanel(
         cost.icon = null
         context.font = style.regularFont
         context.foreground = style.editorForeground
-        todoStrip.applyStyle(style)
         tokenTitle.font = style.smallFont
         tokenTitle.foreground = style.editorForeground
         input.font = style.smallFont
@@ -326,27 +310,12 @@ class SessionHeaderPanel(
 
     internal fun contextText(): String = context.text
 
-    internal fun foregrounds() = listOf(title, cost, context).map { it.foreground } +
-        todoStrip.labelForeground() +
-        listOf(tokenTitle, input, output, cacheWrite, cacheRead).map { it.foreground }
+    internal fun foregrounds() = listOf(title, cost, context, tokenTitle, input, output, cacheWrite, cacheRead)
+        .map { it.foreground }
 
     internal fun tokenText(): String = listOf(tokenTitle, input, output, cacheWrite, cacheRead)
         .filter { it.isVisible }
         .joinToString(" ") { it.text }
-
-    // ------ todo strip test accessors (delegate to TodoStrip; kept for existing tests) ------
-
-    internal fun todoText(): String = todoStrip.labelText()
-
-    internal fun todoVisible(): Boolean = todoStrip.isVisible
-
-    internal fun todoListVisible(): Boolean = todoStrip.bodyAttached()
-
-    internal fun todoRowPanel(): JComponent = todoStrip.rowPanel()
-
-    internal fun todoLabel(): JComponent = todoStrip.labelComponent()
-
-    internal fun todoListPanel(): TodoStrip = todoStrip
 
     internal fun tokenTip(): String = tokens.toolTipText
 

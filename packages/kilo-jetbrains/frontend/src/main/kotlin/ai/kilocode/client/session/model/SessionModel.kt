@@ -432,7 +432,6 @@ class SessionModel {
     fun setTodos(todos: List<TodoDto>) {
         this.todos = todos
         fire(SessionModelEvent.TodosUpdated(todos))
-        updateHeader()
     }
 
     /** Replace background-agent rows (already parent-filtered by the caller) and apply display order. */
@@ -830,7 +829,6 @@ class SessionModel {
             .filter { it.info.role == "assistant" }
             .sumOf { it.info.cost ?: 0.0 }
             .takeIf { it > 0.0 }
-        val done = todos.count { it.status == "completed" }
         return SessionHeaderSnapshot(
             visible = items.isNotEmpty(),
             title = (hostedTitle ?: session?.title)?.takeIf { it.isNotBlank() } ?: "New Session",
@@ -838,7 +836,6 @@ class SessionModel {
             context = context,
             tokens = tokens,
             timeline = timeline(items),
-            todos = TodoSummary(todos.size, done, todos),
             canCompact = !state.isBusy() && model?.let(::parseModelKey) != null,
         )
     }
@@ -989,7 +986,6 @@ private fun emptyHeader() = SessionHeaderSnapshot(
     context = null,
     tokens = null,
     timeline = emptyList(),
-    todos = TodoSummary(0, 0, emptyList()),
     canCompact = false,
 )
 

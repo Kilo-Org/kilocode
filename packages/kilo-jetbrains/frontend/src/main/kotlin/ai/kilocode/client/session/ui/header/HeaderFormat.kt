@@ -34,12 +34,6 @@ internal fun contextTip(value: ContextUsage?): String? {
     return null
 }
 
-internal fun todo(done: Int, total: Int): String? {
-    if (total <= 0) return null
-    if (done >= total) return KiloBundle.message("session.header.todos.done", total)
-    return KiloBundle.message("session.header.todos.progress", done, total)
-}
-
 internal fun num(value: Long): String {
     val abs = kotlin.math.abs(value)
     if (abs < 1_000) return value.toString()

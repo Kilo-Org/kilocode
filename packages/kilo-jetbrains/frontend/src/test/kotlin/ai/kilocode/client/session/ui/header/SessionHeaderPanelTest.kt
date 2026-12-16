@@ -16,7 +16,6 @@ import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.PartTimeDto
 import ai.kilocode.rpc.dto.ProviderDto
-import ai.kilocode.rpc.dto.TodoDto
 import ai.kilocode.rpc.dto.TokensDto
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
@@ -77,8 +76,6 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         assertEquals("2.5K", panel.outputTokenText())
         assertEquals("cache write 25", panel.cacheWriteText())
         assertEquals("cache read 75", panel.cacheReadText())
-        assertEquals("1/2 todos complete", panel.todoText())
-        assertTrue(panel.todoVisible())
         assertEquals(SessionUiStyle.Colors.sessionBackground(), panel.background)
         assertEquals(
             List(panel.foregrounds().size) { style.editorForeground },
@@ -188,7 +185,7 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         assertSame(panel.rightPanel(), panel.compactButton().parent)
     }
 
-    fun `test stats body opens directly below the title row and above the strips`() {
+    fun `test stats body opens directly below the title row`() {
         val c = promptedHeader()
         val panel = SessionHeaderPanel(c, parent)
         val layout = panel.layout as java.awt.BorderLayout
@@ -196,57 +193,9 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         click(panel.expandButton())
         assertTrue(panel.isExpanded())
 
-        val south = layout.getLayoutComponent(java.awt.BorderLayout.SOUTH)
-
-        // Title row, then the expandable stats body, then the always-visible strips.
         assertSame(panel.expandButton().parent, layout.getLayoutComponent(java.awt.BorderLayout.NORTH))
         assertSame(panel.bodyComponents().first().parent, layout.getLayoutComponent(java.awt.BorderLayout.CENTER))
-        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(panel.todoRowPanel(), south))
-    }
-
-    fun `test strips stay attached below the title row while the stats body is collapsed`() {
-        val c = promptedHeader()
-        val panel = SessionHeaderPanel(c, parent)
-        val layout = panel.layout as java.awt.BorderLayout
-        val south = layout.getLayoutComponent(java.awt.BorderLayout.SOUTH)
-
-        assertFalse(panel.isExpanded())
-        assertNull(layout.getLayoutComponent(java.awt.BorderLayout.CENTER))
-        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(panel.todoRowPanel(), south))
-        assertTrue(panel.todoVisible())
-    }
-
-    fun `test todo list starts collapsed and toggles independently`() {
-        val c = promptedHeader()
-        val panel = SessionHeaderPanel(c, parent)
-
-        click(panel.expandButton())
-        assertTrue(panel.isExpanded())
-        assertTrue(panel.todoVisible())
-        assertFalse(panel.todoListVisible())
-
-        click(panel.todoRowPanel())
-
-        assertTrue(panel.isExpanded())
-        assertTrue(panel.todoListVisible())
-        assertEquals(2, panel.todoListPanel().rowCount())
-        assertTrue(panel.todoListPanel().rowText(0).contains("Write tests"))
-        assertTrue(panel.todoListPanel().rowChecked(0))
-        assertFalse(panel.todoListPanel().rowChecked(1))
-
-        click(panel.todoLabel())
-        assertTrue(panel.isExpanded())
-        assertFalse(panel.todoListVisible())
-    }
-
-    fun `test all done todos use success foreground`() {
-        val c = promptedHeader()
-        val panel = SessionHeaderPanel(c, parent)
-
-        emit(ChatEventDto.TodoUpdated("ses_test", listOf(TodoDto("Done", "completed", "high"))))
-
-        assertEquals("All 1 todos complete", panel.todoText())
-        assertEquals(SessionUiStyle.Timeline.SUCCESS, panel.foregrounds()[3])
+        assertNull(layout.getLayoutComponent(java.awt.BorderLayout.SOUTH))
     }
 
     fun `test timeline colors honor semantic named color keys`() {
@@ -896,10 +845,6 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         emit(ChatEventDto.PartUpdated("ses_test", tool("tool_1", "bash", "running", "Run tests", input = mapOf("cmd" to "test", "files" to "src"))), flush = false)
         emit(ChatEventDto.PartUpdated("ses_test", tool("tool_2", "edit", "error", "Edit file", input = mapOf("cmd" to "test", "files" to "src"))), flush = false)
         emit(ChatEventDto.PartUpdated("ses_test", stepFinish()), flush = false)
-        emit(ChatEventDto.TodoUpdated("ses_test", listOf(
-            TodoDto("Write tests", "completed", "high"),
-            TodoDto("Ship it", "pending", "medium"),
-        )), flush = false)
         flush()
         return c
     }
