@@ -85,13 +85,13 @@ Declare the `vora` provider and model limits in `~/.config/kilo/kilo.json` (or `
 ## Model limits and notes
 
 - **Default model (`qwen4-35b-a3b`):** FP8 open-weight model (Apache-2.0) with a `1,000,000`-token context window, `32,768` max output tokens (`8,192` default when omitted), tool calling, streaming, image input (JPEG, PNG, WebP), and `reasoning_effort` levels `none`, `low`, `medium` (default), and `high`.
-- **Concurrency:** Up to 4 concurrent requests per account across all API keys and Chat (at most 2 reserving more than `262,144` input-plus-output tokens), with no daily or monthly token caps on paid plans.
+- **Concurrency.** Individual accounts can run up to 4 requests at a time across Chat and the API. Each paid [Teams](https://inference.voracompute.com/docs/teams) seat adds up to 4 concurrent requests to the team’s shared limit. Fair-use limits apply. Each account can run up to 2 long requests at once. A request is long if the input and reserved output together exceed 262,144 tokens.
 - **Privacy and region:** All chat inference runs on GPUs in the European Union with zero API prompt retention — see [Privacy](https://inference.voracompute.com/docs/privacy) and Vora's [agent setup guides](https://inference.voracompute.com/docs/agents).
 
 ## Troubleshooting
 
 - **`401` or `403` errors:** Verify `VORA_API_KEY` is exported in the active shell (or re-enter it in `auth.json`) and confirm your Vora Compute plan is active.
-- **`503` (`engine_busy` or `queue_timeout`):** Check [Vora Compute Status](https://inference.voracompute.com/status) or wait for the `Retry-After` interval when capacity or the 4-request concurrency limit is reached.
+- **`429 account_concurrency` or `503`.** If you reach your account or team limit, the API returns `429`. If the model is at capacity, it returns `503`. Wait at least the number of seconds in `Retry-After` before retrying. See [Vora Compute Status](https://inference.voracompute.com/status).
 - **Early compaction or truncated answers:** Ensure `limit.context` (`1000000`) and `limit.output` (`32768`) are set in `kilo.json`. Reasoning tokens count toward the output limit.
 - **Image upload rejected:** Use JPEG, PNG, or WebP images (up to 8 images and 10 MiB decoded per request); video and audio inputs are not supported.
 
