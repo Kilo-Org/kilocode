@@ -8,7 +8,7 @@ test.skipIf(!executable)(
   () =>
     withWebview("swarm-board-panel", 1000, async (page, files) => {
       page.setDefaultTimeout(15_000)
-      await page.route("http://webview.test/", (route) =>
+      await page.route(/^http:\/\/webview\.test\/(\?worker)?$/, (route) =>
         route.fulfill({
           contentType: "text/html",
           body: `<!doctype html>
@@ -27,6 +27,13 @@ test.skipIf(!executable)(
         )
       }
       await page.goto("http://webview.test/", { waitUntil: "commit" })
+
+      const routes = page.locator('[data-message="msg_epic"] [data-component="board-route"]')
+      const recipient = '[data-slot="board-route-recipient-icon"] .board-route-parent'
+      const avatar = '[data-component="agent-avatar"]'
+      await routes.locator(recipient).waitFor()
+      expect(await routes.locator(avatar).count()).toBe(1)
+      expect(await page.locator(`[data-message="msg_independent"] ${avatar}`).count()).toBe(2)
 
       await page.locator('[data-component="board-trigger"]:visible').click()
       await page.getByRole("button", { name: "Open board", exact: true }).press("Enter")
@@ -61,6 +68,25 @@ test.skipIf(!executable)(
       await page.getByRole("button", { name: "Cancel", exact: true }).click()
       await page.getByText("Reset this board?", { exact: true }).waitFor({ state: "hidden" })
       expect(await panel.getByText("Board post from main").count()).toBe(1)
+
+      await page.goto("http://webview.test/?worker", { waitUntil: "commit" })
+      const assignment = routes.first()
+      await assignment.locator(".board-route-parent").click()
+      expect(
+        await page.evaluate(() => (window as unknown as { boardCalls: { opened: string[] } }).boardCalls.opened),
+      ).toEqual(["ses_parent"])
+      expect(await assignment.locator(`[data-slot="board-route-recipient-icon"] ${avatar}`).count()).toBe(1)
+      expect(await routes.nth(1).locator(avatar).count()).toBe(2)
+      const pending = page.locator('[data-component="board-route"][data-pending="true"]')
+      await pending.locator(recipient).waitFor()
+      expect(await pending.locator(avatar).count()).toBe(1)
+      await page.locator('[data-component="board-trigger"]:visible').click()
+      const preview = page.locator('[data-slot="board-panel-list"]')
+      await preview.locator(recipient).waitFor()
+      expect(await preview.locator(avatar).count()).toBe(1)
+      await page.getByRole("button", { name: "Open board", exact: true }).press("Enter")
+      await panel.locator(recipient).waitFor()
+      expect(await panel.locator(avatar).count()).toBe(1)
     }),
   40_000,
 )

@@ -1,7 +1,14 @@
-import type { SessionMessageInfo } from "@opencode/client"
+import type { SessionInfo, SessionMessageInfo } from "@opencode/client"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { KiloBoardRpc } from "@opencode/schema/kilocode/board"
 
 export type SwarmBoard = KiloBoardRpc.Board
+
+/** Worktree workers are top-level sessions in their own directory. */
+export function swarmParent(session: SessionInfo | undefined) {
+  const id = session?.metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY]
+  return typeof id === "string" ? id : undefined
+}
 
 const TOOLS: ReadonlySet<string> = new Set(["board_read", "board_post"])
 
