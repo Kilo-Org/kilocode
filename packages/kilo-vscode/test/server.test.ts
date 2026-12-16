@@ -205,7 +205,6 @@ test("manager reports every started and stopped server", async () => {
     const http = require("node:http")
     ${CREDENTIAL}
     const server = http.createServer((request, response) => {
-      if (request.url === "/exit") return response.end("bye", () => setImmediate(() => process.exit(0)))
       if (request.headers.authorization !== authorization) {
         response.writeHead(401, { "content-type": "application/json" })
         return response.end(JSON.stringify({ _tag: "UnauthorizedError" }))
@@ -242,8 +241,14 @@ test("manager reports every started and stopped server", async () => {
   const first = await server.get()
   expect(starts).toBe(1)
   expect(started).toBe(first.url)
-  expect((await fetch(`${first.url}/exit`)).status).toBe(200)
+  const response = await fetch(first.url, { headers: { authorization: first.authorization } })
+  expect(response.status).toBe(200)
+  expect(await response.text()).toBe("ok")
+  // Let the child exit on EOF, independently of manager.stop(), after the client has read the response.
+  first.process.stdin!.end()
   await firstStop.promise
+  expect(stops).toBe(1)
+  expect(first.process.exitCode).toBe(0)
   const second = await server.get()
   expect(starts).toBe(2)
   expect(second.url).not.toBe(first.url)
