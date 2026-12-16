@@ -83,6 +83,28 @@ function fakeClient(pending: Map<string, unknown[]>, replied: string[]) {
 }
 
 describe("host auto-approve sweep", () => {
+  test("an already answered permission neither prompts the user nor retries on a stale event", async () => {
+    const failures: string[] = []
+    setHostAutoApprove({ enabled: () => true, directory: "/ws", failed: (id) => failures.push(id) })
+    const replies: string[] = []
+    const client = fakeClient(new Map(), replies)
+    client.permission.reply = async ({ requestID }) => {
+      replies.push(requestID)
+      throw { _tag: "PermissionNotFoundError", requestID, message: "Permission request not found" }
+    }
+    const auto = createHostAutoApprove({
+      client: async () => client as never,
+      directories: () => [],
+      log: () => undefined,
+    })
+    auto.event(asked("resolved", "/ws"))
+    await tick()
+    auto.event(asked("resolved", "/ws"))
+    await tick()
+    expect(replies).toEqual(["resolved"])
+    expect(failures).toEqual([])
+  })
+
   test("live requests run concurrently and only a rejected reply asks for help", async () => {
     const failed = Promise.withResolvers<string>()
     setHostAutoApprove({ enabled: () => true, directory: "/ws", failed: failed.resolve })

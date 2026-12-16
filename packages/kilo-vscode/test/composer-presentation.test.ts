@@ -70,6 +70,21 @@ test("a failed host reply surfaces only the affected request immediately", () =>
   expect(view.show()).toBeUndefined()
 })
 
+test("out-of-order failures keep the active dock until answered, with human-only prompts taking priority", () => {
+  using view = permissions()
+  const other = { ...shell, id: "per_2", sessionID: "ses_other" }
+  view.setRequests([shell, other])
+  view.setFailed([other.id])
+  expect(view.show()).toBe(other)
+  view.setFailed([shell.id, other.id])
+  expect(view.show()).toBe(other)
+  view.setRequests([shell])
+  expect(view.show()).toBe(shell)
+  const human = { ...other, id: "per_3", metadata: { interactive: true } }
+  view.setRequests([shell, human])
+  expect(view.show()).toBe(human)
+})
+
 test("a fast auto-approval never shows a dock, but an unresponsive host falls back to manual approval", () => {
   using view = permissions()
   view.setRequests([shell])
@@ -84,6 +99,31 @@ test("a fast auto-approval never shows a dock, but an unresponsive host falls ba
   expect(view.show()).toEqual(shell)
   view.setRequests([])
   expect(view.show()).toBeUndefined()
+})
+
+test("a burst that outlasts the fallback does not wait another five seconds between prompts", () => {
+  using view = permissions()
+  const other = { ...shell, id: "per_2", sessionID: "ses_other" }
+  view.setRequests([shell, other])
+  jest.advanceTimersByTime(5_000)
+  expect(view.show()).toBe(shell)
+  view.setRequests([other])
+  expect(view.show()).toBe(other)
+})
+
+test("a later request waits only the remainder of its own fallback", () => {
+  using view = permissions()
+  const other = { ...shell, id: "per_2", sessionID: "ses_other" }
+  view.setRequests([shell])
+  jest.advanceTimersByTime(2_000)
+  view.setRequests([other, shell])
+  jest.advanceTimersByTime(3_000)
+  expect(view.show()).toBe(shell)
+  view.setRequests([other])
+  jest.advanceTimersByTime(1_999)
+  expect(view.show()).toBeUndefined()
+  jest.advanceTimersByTime(1)
+  expect(view.show()).toBe(other)
 })
 
 test("manual requests appear immediately with auto-approve off or when turning it off mid-request", () => {
@@ -140,6 +180,8 @@ test("refreshing the same request does not restart its timer, but switching sess
   view.setRequests([{ ...shell }])
   jest.advanceTimersByTime(3_000)
   expect(view.show()).toEqual(shell)
+  view.setSession("ses_parent")
+  expect(view.show()).toBeUndefined()
 })
 
 test("a brief idle gap does not swap out the running shortcut, but a real finish does", () => {

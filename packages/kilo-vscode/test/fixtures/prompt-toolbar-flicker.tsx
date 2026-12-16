@@ -316,4 +316,38 @@ input.dispatchEvent(new Event("input", { bubbles: true }))
 assert.ok(question.root.querySelector('button[aria-label="Send"][data-icon="send"]:not(:disabled)'), "a question reply offers Send")
 question.dispose()
 
+// History unmounts the session view while the webview provider keeps receiving host messages.
+const { createSignal, Show } = await import("solid-js")
+const { createPermissionPresentation } = await import("../../webview-ui/src/v2/permission-presentation")
+const [chat, setChat] = createSignal(true)
+const [pending, setPending] = createSignal(["per_a"])
+function Dock() {
+  const approval = createAutoApprove()
+  const visible = createPermissionPresentation({
+    session: () => "ses_a",
+    requests: () => pending().map((id) => ({ id, sessionID: "ses_a", action: "shell", resources: ["pwd"] })),
+    autoApprove: approval.enabled,
+    failed: approval.failed,
+  })
+  return <span>{visible()?.id}</span>
+}
+const history = isolate({
+  child: () => (
+    <Show when={chat()}>
+      <Dock />
+    </Show>
+  ),
+})
+assert.equal(history.root.textContent, "")
+post({ type: "autoApproveFailed", requestID: "per_a" }, window)
+assert.equal(history.root.textContent, "per_a")
+setChat(false)
+assert.equal(history.root.textContent, "")
+post({ type: "autoApproveFailed", requestID: "per_b" }, window)
+setChat(true)
+assert.equal(history.root.textContent, "per_a")
+setPending(["per_b"])
+assert.equal(history.root.textContent, "per_b")
+history.dispose()
+
 await window.happyDOM.close()

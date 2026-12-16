@@ -1,7 +1,6 @@
 import type { PermissionRequest } from "@opencode/client"
-import { createMemo, type Accessor } from "solid-js"
+import { createMemo, createSignal, mapArray, onCleanup, type Accessor } from "solid-js"
 import { canAutoApprove } from "../../../src/shared/auto-approve-eligibility"
-import { createSettledValue } from "./settled-value"
 
 // A missed event or unresponsive host must still leave the user a way to reply.
 const AUTO_APPROVE_FALLBACK_MS = 5_000
@@ -13,18 +12,32 @@ export function createPermissionPresentation(input: {
   autoApprove: Accessor<boolean>
   failed: Accessor<readonly string[]>
 }) {
-  const manual = createMemo(() => {
+  // Key timers by identity, not list position or object reference. Removing a request disposes its timer.
+  const timers = createMemo(
+    mapArray(
+      () => input.requests().map((item) => JSON.stringify([input.session(), item.sessionID, item.id])),
+      () => {
+        const [ready, setReady] = createSignal(false)
+        const timer = setTimeout(() => setReady(true), AUTO_APPROVE_FALLBACK_MS)
+        onCleanup(() => clearTimeout(timer))
+        return ready
+      },
+    ),
+  )
+  const selected = createMemo<{ session?: string; request?: PermissionRequest }>((previous) => {
+    const session = input.session()
     const requests = input.requests()
-    if (!input.autoApprove()) return requests[0]
+    if (!input.autoApprove()) return { session, request: requests[0] }
+    const human = requests.find((item) => !canAutoApprove(item))
+    if (human) return { session, request: human }
+    // Keep the keyed dock and any rejection draft when another reply fails out of order.
+    const active = previous?.session === session ? previous?.request : undefined
+    const current = active && requests.find((item) => item.id === active.id && item.sessionID === active.sessionID)
+    if (current) return { session, request: current }
     const failed = input.failed()
-    return requests.find((item) => !canAutoApprove(item)) ?? requests.find((item) => failed.includes(item.id))
+    const ready = timers()
+    const request = requests.find((item) => failed.includes(item.id)) ?? requests.find((_, index) => ready[index]?.())
+    return { session, request }
   })
-  const request = createMemo(() => manual() ?? input.requests()[0])
-  const key = createMemo(() => {
-    const item = request()
-    return item ? JSON.stringify([input.session(), item.sessionID, item.id]) : undefined
-  })
-  const delay = createMemo(() => (request() && !manual() ? AUTO_APPROVE_FALLBACK_MS : 0))
-  const settled = createSettledValue(key, delay, undefined)
-  return createMemo(() => (!delay() || key() === settled() ? request() : undefined))
+  return createMemo(() => selected().request)
 }

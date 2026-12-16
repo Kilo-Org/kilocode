@@ -19,15 +19,9 @@ export function createAutoApprove() {
     if (lastEnabled === undefined) lastEnabled = initial
   }
   const [enabled, setEnabled] = createSignal(lastEnabled ?? false)
-  // The host can report a failure before this view receives permission.asked.
-  const [failed, setFailed] = createSignal<readonly string[]>([])
 
   onCleanup(
     vscode.onMessage((message) => {
-      if (message.type === "autoApproveFailed") {
-        setFailed((ids) => [message.requestID, ...ids.slice(0, 99)])
-        return
-      }
       if (message.type !== "autoApproveStateLoaded") return
       lastEnabled = message.value
       setEnabled(message.value)
@@ -39,7 +33,7 @@ export function createAutoApprove() {
 
   return {
     enabled,
-    failed,
+    failed: vscode.autoApproveFailures,
     toggle() {
       const value = !enabled()
       lastEnabled = value

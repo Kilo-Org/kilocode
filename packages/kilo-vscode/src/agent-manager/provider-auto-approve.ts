@@ -1,7 +1,12 @@
 // The host-side auto-approve sweep. The toggle is one persisted global state, and v1 replied to every permission
 // request in the extension host (src/commands/toggle-auto-approve.ts on main). The webview only renders the toggle and
 // persists it, so sessions in worktrees the panel is not showing are approved while it is closed too.
-import type { OpenCodeClient, OpenCodeEvent, PermissionRequest } from "@opencode/client"
+import {
+  isPermissionNotFoundError,
+  type OpenCodeClient,
+  type OpenCodeEvent,
+  type PermissionRequest,
+} from "@opencode/client"
 import { canAutoApprove } from "../shared/auto-approve-eligibility"
 
 /** Cap on remembered request IDs, so a long-lived host does not grow the set forever. */
@@ -34,8 +39,9 @@ export function createAutoApproveController(reply: AutoApproveReply, failed?: (i
       if (responded.size <= RESPONDED_LIMIT) break
       responded.delete(oldest)
     }
-    // A failed reply leaves the request pending, so allow a later sweep to retry it.
-    void reply(request).catch(() => {
+    void reply(request).catch((error: unknown) => {
+      // Another client may have answered before our reply reached the server.
+      if (isPermissionNotFoundError(error)) return
       responded.delete(request.id)
       failed?.(request.id)
     })
