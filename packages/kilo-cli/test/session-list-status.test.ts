@@ -27,7 +27,11 @@ test("archived sessions do not consume the session list limit", async () => {
   const visible = await create("Visible")
   const archived = await create("QA run")
   await cli("api", "PATCH", `/api/session/${archived}`, "-d", JSON.stringify({ archived: true }))
+  const prompt = ["api", "POST", `/api/session/${archived}/prompt`, "-d", JSON.stringify({ text: "hello", resume: false })]
+  await cli(...prompt, "-H", "x-kilo-preserve-archive:1")
 
   expect((await cli("session", "list", "-n", "1")).trim().split("\t")[0]).toBe(visible)
   expect(JSON.parse(await cli("session", "list", "--format", "json"))).toEqual([expect.objectContaining({ id: visible })])
+  await cli(...prompt)
+  expect((await cli("session", "list", "-n", "1")).trim().split("\t")[0]).toBe(archived)
 }, 60_000)
