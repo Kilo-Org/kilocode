@@ -90,7 +90,7 @@ export namespace KiloCustomRouter {
     const suffix = detail ? ` (${detail})` : ""
     switch (code) {
       case "unauthorized":
-        return "Sign in to Kilo to use a custom auto router. Run `kilo auth login`."
+        return "Sign in to Kilo to use a custom auto router. Run `kilo2 account login`."
       case "forbidden":
         return `You do not have access to this custom auto router${suffix}.`
       case "router_not_found":
