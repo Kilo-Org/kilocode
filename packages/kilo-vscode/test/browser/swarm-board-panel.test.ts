@@ -34,7 +34,9 @@ test.skipIf(!executable)(
       const panel = page.locator(".am-board-panel")
       await panel.waitFor({ state: "visible" })
       expect(await panel.evaluate((element) => element.classList.contains("am-board-panel-visible"))).toBe(true)
-      expect(await panel.getByText("Board post from main").count()).toBe(1)
+      // The panel opens before the post's Markdown finishes rendering.
+      const post = panel.getByText("Board post from main", { exact: true })
+      await post.waitFor({ state: "visible" })
       expect(await page.locator('[data-component="dialog"]').count()).toBe(0)
 
       const boardScroll = panel.locator(".task-board-scroll")
@@ -60,7 +62,7 @@ test.skipIf(!executable)(
       await page.getByText("Reset this board?", { exact: true }).waitFor({ state: "visible" })
       await page.getByRole("button", { name: "Cancel", exact: true }).click()
       await page.getByText("Reset this board?", { exact: true }).waitFor({ state: "hidden" })
-      expect(await panel.getByText("Board post from main").count()).toBe(1)
+      await post.waitFor({ state: "visible" })
     }),
   40_000,
 )
