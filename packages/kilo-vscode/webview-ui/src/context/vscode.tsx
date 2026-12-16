@@ -41,6 +41,7 @@ interface VSCodeContextValue {
   active: () => boolean
   focused: () => boolean
   windowFocused: () => boolean
+  autoApproveFailures: () => readonly string[]
   getModelSelectorExpanded: () => boolean
   setModelSelectorExpanded: (value: boolean) => void
 }
@@ -74,6 +75,8 @@ export const VSCodeProvider: ParentComponent = (props) => {
   // so it is shared across webviews (sidebar + agent-manager panel); a local
   // signal mirrors it for synchronous reads.
   const [expanded, setExpanded] = createSignal(true)
+  // Keep failures across composer remounts, including messages received while History is open.
+  const [autoApproveFailures, setAutoApproveFailures] = createSignal<readonly string[]>([])
 
   // Listen for messages from the extension
   const messageListener = (event: MessageEvent) => {
@@ -110,6 +113,7 @@ export const VSCodeProvider: ParentComponent = (props) => {
   const seededExpanded = readKiloInitialState()?.modelSelectorExpanded
   if (seededExpanded !== undefined) setExpanded(seededExpanded)
   handlers.add((message) => {
+    if (message?.type === "autoApproveFailed") setAutoApproveFailures(message.requestIDs)
     if (message?.type === "modelSelectorExpandedLoaded") setExpanded(message.value)
     if (message?.type === "webviewActiveChanged") setActive(message.active)
     if (message?.type === "windowFocusChanged") setWindowFocused(message.focused)
@@ -142,6 +146,7 @@ export const VSCodeProvider: ParentComponent = (props) => {
     active,
     focused,
     windowFocused: () => windowFocused() && docVisible(),
+    autoApproveFailures,
     getModelSelectorExpanded: expanded,
     setModelSelectorExpanded: (value: boolean) => {
       setExpanded(value)

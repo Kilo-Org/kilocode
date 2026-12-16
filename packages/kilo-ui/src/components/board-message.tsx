@@ -6,9 +6,10 @@ import { AgentAvatar, useAgentAvatarIds } from "./agent-avatar"
 import { Markdown } from "./markdown"
 import { Tooltip } from "./tooltip"
 
-// The parent session keeps the plain spinner grid; only subagents get a glyph.
+// A worktree can navigate to the parent by session ID, while "main" is only a board alias.
 function Member(props: {
   id: string
+  parentID?: string
   label?: string
   onSessionClick?: BoardSessionNavigation
   semantic?: boolean
@@ -33,22 +34,28 @@ function Member(props: {
     activate()
   }
 
+  const avatar = (
+    <Show
+      when={props.id !== "main" && props.id !== props.parentID}
+      fallback={<Icon class="board-route-parent" name="task" size="small" />}
+    >
+      <AgentAvatar id={props.id} status={props.active ? "running" : undefined} />
+    </Show>
+  )
   return (
-    <Show when={props.id !== "main"} fallback={<Icon class="board-route-parent" name="task" size="small" />}>
-      <Show when={clickable()} fallback={<AgentAvatar id={props.id} status={props.active ? "running" : undefined} />}>
-        <span
-          data-slot="board-route-avatar"
-          data-clickable="true"
-          role={semantic() ? "button" : undefined}
-          tabIndex={semantic() ? 0 : undefined}
-          aria-label={semantic() ? label() : undefined}
-          title={label()}
-          onClick={click}
-          onKeyDown={semantic() ? key : undefined}
-        >
-          <AgentAvatar id={props.id} status={props.active ? "running" : undefined} />
-        </span>
-      </Show>
+    <Show when={clickable()} fallback={avatar}>
+      <span
+        data-slot="board-route-avatar"
+        data-clickable="true"
+        role={semantic() ? "button" : undefined}
+        tabIndex={semantic() ? 0 : undefined}
+        aria-label={semantic() ? label() : undefined}
+        title={label()}
+        onClick={click}
+        onKeyDown={semantic() ? key : undefined}
+      >
+        {avatar}
+      </span>
     </Show>
   )
 }
@@ -72,6 +79,7 @@ export function BoardParticipantStack(props: {
 type Route = {
   from?: unknown
   to?: unknown
+  parentID?: string
   fromLabel?: unknown
   toLabel?: unknown
   onSessionClick?: BoardSessionNavigation
@@ -87,8 +95,8 @@ export function BoardRoute(props: Route & { pending?: boolean }) {
   const from = () => text(props.from)
   const to = () => text(props.to)
   const broadcast = createMemo(() => {
-    const values = ids().filter((id) => id !== "main" && id !== from())
-    if (from() !== "main" && values.length > 0) values.unshift("main")
+    const values = ids().filter((id) => id !== "main" && id !== props.parentID && id !== from())
+    if (from() !== "main" && from() !== props.parentID && values.length > 0) values.unshift("main")
     return values
   })
   const label = (id: string, value: unknown) => {
@@ -116,7 +124,14 @@ export function BoardRoute(props: Route & { pending?: boolean }) {
       role="group"
       aria-label={i18n.t("ui.messagePart.board.route", { from: sender(), to: recipient() })}
     >
-      <Member id={from()} label={sender()} onSessionClick={open()} semantic={props.semantic} active={props.pending} />
+      <Member
+        id={from()}
+        parentID={props.parentID}
+        label={sender()}
+        onSessionClick={open()}
+        semantic={props.semantic}
+        active={props.pending}
+      />
       <Tooltip
         class="board-route-member board-route-sender"
         contentClass="board-route-tooltip"
@@ -133,6 +148,7 @@ export function BoardRoute(props: Route & { pending?: boolean }) {
           fallback={
             <Member
               id={to()}
+              parentID={props.parentID}
               label={recipient()}
               onSessionClick={open()}
               semantic={props.semantic}

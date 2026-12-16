@@ -324,7 +324,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               Effect.catchTag("Skill.LoadError", skillLoadFailed),
               locationErrors,
             )
-          yield* unarchiveOnUserInput(ctx.params.sessionID)
+          if (ctx.request.headers["x-kilo-preserve-archive"] !== "1") yield* unarchiveOnUserInput(ctx.params.sessionID) // kilocode_change(cli) - run --archived sends scripted input
           return { data }
         }),
       )

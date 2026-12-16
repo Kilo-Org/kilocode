@@ -16,7 +16,7 @@ import {
 } from "solid-js"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
-import { FACES, type SidebarChild } from "./ChildRows"
+import { FACES, hasFace, type SidebarChild } from "./ChildRows"
 import { prTitle } from "./PRBadge"
 import { partitionPRs, prDisplay, prMeta, type PRCell } from "./pr-status"
 
@@ -86,10 +86,12 @@ export const PRRail: Component<Actions & { rows: SidebarChild[]; onFaces?: (coun
       observer.disconnect()
       cancelAnimationFrame(frame)
     })
-    // A PR or activity change alters the cells or faces without always resizing the rail.
+    // A status refresh replaces the rows, but only these counts affect the fit. Retrying
+    // every layout would unfold the merged button and lose its focus even on a check update.
+    const shape = createMemo(() => `${props.rows.length}:${groups().merged.length}:${props.rows.filter(hasFace).length}`)
     createEffect(
       on(
-        () => props.rows.map((row) => `${row.pr?.state ?? ""}:${row.activity}`).join(),
+        shape,
         () => {
           settled = ""
           cancelAnimationFrame(frame)

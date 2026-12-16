@@ -33,6 +33,7 @@ export function createAutoApprove() {
 
   return {
     enabled,
+    failed: vscode.autoApproveFailures,
     toggle() {
       const value = !enabled()
       lastEnabled = value

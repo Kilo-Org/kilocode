@@ -41,10 +41,40 @@ function setupDelete(overrides: { busy?: boolean; blocked?: boolean; run?: "runn
     })
     return [deletion, dispose] as const
   })
-  return { deletion, calls, dispose }
+  return { deletion, calls, dispose, store }
 }
 
 describe("worktree delete confirmation", () => {
+  it("returns to the parent only when deleting the selected child", () => {
+    const test = setupDelete()
+    const createdAt = "2026-01-01T00:00:00Z"
+    test.store.applyState({
+      type: "agentManager.state",
+      projectId: "p",
+      worktrees: [
+        { id: "wt-parent", branch: "parent", path: "/parent", parentBranch: "main", createdAt },
+        ...test.store.worktrees().map((wt) => ({ ...wt, ownerSessionId: wt.branch })),
+      ],
+      sessions: [
+        { id: "lead", worktreeId: "wt-parent", createdAt },
+        { id: "a", worktreeId: "wt-a", parentSessionId: "lead", createdAt },
+        { id: "b", worktreeId: "wt-b", parentSessionId: "lead", createdAt },
+      ],
+    })
+
+    test.deletion.confirm("p", "wt-a")
+    test.deletion.confirm("p", "wt-b")
+    expect(test.deletion.isPending("p", "wt-a")).toBe(false)
+    expect(test.deletion.isPending("p", "wt-b")).toBe(true)
+    test.deletion.confirm("p", "wt-b")
+    expect(test.calls).toEqual(["reveal:p:wt-a", "reveal:p:wt-b", "remove:p:wt-b"])
+
+    test.deletion.arm("p", "wt-a")
+    test.deletion.confirm("p", "wt-a")
+    expect(test.calls.slice(3)).toEqual(["reveal:p:wt-a", "remove:p:wt-a", "select:p:wt-parent"])
+    test.dispose()
+  })
+
   it("arms the selected worktree without deleting it", () => {
     const test = setupDelete()
 

@@ -1,6 +1,6 @@
 // The selection state of the v1 model picker: the highlighted row (virtual focus), the preview row, collapsed groups,
 // search, scroll anchoring and the keyboard model. ModelSelector renders it; this module owns no markup.
-import { createEffect, createMemo, createSelector, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
+import { batch, createEffect, createMemo, createSelector, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import type { VirtualizerHandle } from "virtua/solid"
 import type { ModelPreferenceRef, ModelUsageMap } from "../../../../src/protocol"
 import { isEnterKeyCommitNotIme } from "../../utils/ime-enter"
@@ -61,7 +61,10 @@ export function createModelTree(env: {
   // Used to reorder favorites so the current model appears first — but only
   // based on the state at open-time, not reactively, to avoid list jumps
   // when the user picks a different model while the popover is still open.
-  const [openSnapshot, setOpenSnapshot] = createSignal<string | null>(null)
+  const openSnapshot = createMemo(() => {
+    const active = env.open() && untrack(env.active)
+    return active ? modelKey(active.providerID, active.id) : null
+  })
   const [virtualizer, setVirtualizer] = createSignal<VirtualizerHandle>()
   const [pointer, setPointer] = createSignal(true)
   const [anchor, setAnchor] = createSignal<ScrollAnchor | null>(null)
@@ -96,8 +99,9 @@ export function createModelTree(env: {
   })
 
   const favoriteModels = createMemo(() => {
+    if (!env.open() || hasSearch()) return []
     const favorites = env.favorites()
-    if (!env.open() || !favorites || hasSearch()) return []
+    if (!favorites?.length) return []
     const map = new Map(env.visible().map((m) => [modelKey(m.providerID, m.id), m]))
     const list = favorites.map((f) => map.get(modelKey(f.providerID, f.modelID))).filter((m): m is PickerModel => !!m)
     return orderFavorites(list, openSnapshot())
@@ -261,13 +265,7 @@ export function createModelTree(env: {
 
   createEffect(() => {
     if (env.open()) {
-      // Capture the active model once per open. A metadata refresh must not refocus or recenter the picker.
-      const active = untrack(env.active)
-      setOpenSnapshot(active ? modelKey(active.providerID, active.id) : null)
-      // Defer key resolution to next microtask so favoriteModels/groups/rows
-      // recompute with the snapshot before we try to resolve the key.
-      queueMicrotask(() => {
-        if (!env.open()) return
+      untrack(() => {
         const next = activeKey(env.active())
         setSelectedKey(next ?? defaultKey())
         setBrowsing(true)
@@ -282,7 +280,6 @@ export function createModelTree(env: {
       })
       return
     }
-    setOpenSnapshot(null)
     setBrowsing(false)
     setNavigating(false)
     setSearch("")
@@ -324,17 +321,16 @@ export function createModelTree(env: {
     })
   }
 
-  function pick(model: PickerModel) {
-    env.onSelect(model.providerID, model.id)
-    env.close()
+  function pick(providerID: string, modelID: string) {
+    // Saving recents invalidates the open tree. Close in the same update so we don't rebuild it just to discard it.
+    batch(() => {
+      env.onSelect(providerID, modelID)
+      env.close()
+    })
   }
 
   function pickClear() {
-    setSelectedKey(CLEAR_KEY)
-    setPreActiveKey(CLEAR_KEY)
-    setPreviewKey(CLEAR_KEY)
-    env.onSelect("", "")
-    env.close()
+    pick("", "")
   }
 
   function setRow(key: string) {
@@ -411,9 +407,7 @@ export function createModelTree(env: {
   function selectRow(row: ModelRow) {
     if (row.kind === "clear") return pickClear()
     if (!row.model) return
-    setRow(row.key)
-    setPreviewKey(row.key)
-    pick(row.model)
+    pick(row.model.providerID, row.model.id)
   }
 
   function toggleFavorite(model: PickerModel, row: ModelRow) {
@@ -527,11 +521,43 @@ export function createModelTree(env: {
 
 export type ModelTree = ReturnType<typeof createModelTree>
 
+export function createPreviewLayout(expanded: Accessor<boolean>, bodyH: Accessor<number | undefined>) {
+  const refs: {
+    wrapper?: HTMLDivElement
+    splitter?: HTMLDivElement
+    body?: HTMLDivElement
+    preview?: HTMLDivElement
+  } = {}
+  const [height, setHeight] = createSignal<number>()
+  const [ready, setReady] = createSignal(false)
+  // The flex split reserves the preview's space. Mount its contents after positioning, before first paint.
+  const frame = requestAnimationFrame(() => setReady(true))
+  onCleanup(() => cancelAnimationFrame(frame))
+  createEffect(() => {
+    if (expanded()) bodyH()
+    setHeight(undefined)
+  })
+
+  return {
+    refs,
+    ready,
+    style: () => (height() === undefined ? {} : { flex: `0 0 ${height()}px` }),
+    drag(e: PointerEvent) {
+      if (!refs.preview) return
+      dragSplitter(e, refs.preview.offsetHeight, setHeight, () => {
+        if (!refs.body) return
+        const chrome = (refs.wrapper?.offsetHeight ?? 0) + (refs.splitter?.offsetHeight ?? 0)
+        return refs.body.offsetHeight - chrome - 80
+      })
+    },
+  }
+}
+
 /**
  * Drags the expanded preview height between 80px and `max` (the list always keeps 80px). Pointer capture keeps the
  * release on the splitter even outside the webview, and `lostpointercapture` ends the drag when the picker closes.
  */
-export function dragSplitter(
+function dragSplitter(
   e: PointerEvent,
   start: number,
   set: (height: number) => void,

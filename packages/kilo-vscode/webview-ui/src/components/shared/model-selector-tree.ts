@@ -93,7 +93,9 @@ export function buildGroups(input: {
       recommended.push(m)
       continue
     }
-    map.set(m.providerID, [...(map.get(m.providerID) ?? []), m])
+    const group = map.get(m.providerID)
+    if (group) group.push(m)
+    else map.set(m.providerID, [m])
   }
   autos.sort(
     (a, b) => (a.recommendedIndex ?? Infinity) - (b.recommendedIndex ?? Infinity) || a.name.localeCompare(b.name),

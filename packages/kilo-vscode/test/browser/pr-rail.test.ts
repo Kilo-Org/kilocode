@@ -84,13 +84,22 @@ test.skipIf(!executable)("the card's PR rail shows merged PRs while they fit and
     await settle(page)
     expect(await card(page, "mixed")).toMatchObject({ cells: mixed, full: true, merged: null })
 
-    // Busy avatars and pending checks can stay on screen for hours. Allow transitions, but no perpetual work.
+    // Busy avatars shimmer without a ring. Keep the loop budget independent of the number of dots.
     const row = page.locator('[data-scenario="mixed"]')
-    expect(await row.locator('[data-component="agent-avatar"][data-status="running"]').count()).toBe(2)
-    const looping = await row.evaluate((element) =>
-      element.getAnimations({ subtree: true }).some((animation) => animation.effect?.getTiming().iterations === Infinity),
+    const avatars = row.locator('[data-component="agent-avatar"][data-status="running"]')
+    const motion = () => avatars.evaluateAll((items) =>
+      items.map((item) => ({
+        ring: getComputedStyle(item).boxShadow,
+        loops: item.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations === Infinity).length,
+      })),
     )
-    expect(looping).toBe(false)
+    expect(await motion()).toEqual([{ ring: "none", loops: 3 }, { ring: "none", loops: 3 }])
+    expect(await row.locator(".am-coord-prs").evaluate((rail) =>
+      rail.getAnimations({ subtree: true }).some((a) => a.effect?.getTiming().iterations === Infinity),
+    )).toBe(false)
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await settle(page)
+    expect(await motion()).toEqual([{ ring: "none", loops: 0 }, { ring: "none", loops: 0 }])
 
     // The hover list shows a small group whole, and folds merged agents out of a long one that scrolls.
     const list = (id: string) =>
@@ -105,6 +114,14 @@ test.skipIf(!executable)("the card's PR rail shows merged PRs while they fit and
       })
     expect(await list("mixed")).toEqual({ lines: 8, bounded: true, scrolls: false, folded: null })
     expect(await list("crowded")).toEqual({ lines: 5, bounded: true, scrolls: false, folded: "25 merged" })
+
+    // A check update on a live PR must not tear down the focused merged group.
+    const merged = page.locator('[data-scenario="workers"] .am-coord-merged-count button')
+    await merged.focus()
+    await page.evaluate(() => document.dispatchEvent(new Event("checks")))
+    await settle(page)
+    expect(await card(page, "workers")).toMatchObject({ cells: ["failing", "open", "open", "open", "none"], merged: "5" })
+    expect(await merged.evaluate((button) => button === document.activeElement)).toBe(true)
   } finally {
     await browser.close()
   }
