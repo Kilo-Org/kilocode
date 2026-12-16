@@ -448,20 +448,44 @@ it.instance(
           account: "acct-1",
           current: () => true,
         })
+        let promotedBinding: ManagedContext.WorkBinding | null = null
         try {
-          // Pre-upgrade null-pinned org session is accepted under its matching org and promoted.
+          // Pre-upgrade null-pinned org session is accepted under its matching org and returns its durable org binding.
           admitSpy.mockReturnValueOnce(Effect.succeed(orgState))
-          expect(yield* billing.check(legacyOrg)).toBeNull()
+          expect(yield* billing.check(legacyOrg)).toEqual({
+            origin: "development",
+            account: "acct-1",
+            organization: legacyOrgId,
+            locked: false,
+          })
 
           // Personal null-pinned session promotes to Org A, then after Visibility clears and logout, anonymous is refused.
           admitSpy.mockReturnValueOnce(Effect.succeed(orgState))
-          expect(yield* billing.check(personalSession)).toBeNull()
+          promotedBinding = yield* billing.check(personalSession)
+          expect(promotedBinding).toEqual({
+            origin: "development",
+            account: "acct-1",
+            organization: legacyOrgId,
+            locked: false,
+          })
           yield* Visibility.forget(storage, personalSession)
         } finally {
           attrSpy.mockRestore()
         }
         const postLogoutErr = yield* billing.check(personalSession).pipe(Effect.flip)
         expect(postLogoutErr.reason).toBe("session_scope_changed")
+
+        // Even an already-admitted org turn that logged out before model lookup must fail closed at dispatch.
+        const orgTurnLang = yield* Provider.use
+          .getLanguage(free)
+          .pipe(Effect.provideService(ManagedContext.Current, promotedBinding))
+        const midTurnErr = yield* Effect.promise(() =>
+          Promise.resolve(
+            orgTurnLang.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "retained org history" }] }] }),
+          ).catch((err: unknown) => err),
+        )
+        expect(midTurnErr).toBeInstanceOf(Error)
+        expect(chatCalls).toBe(0)
       } finally {
         admitSpy.mockRestore()
       }

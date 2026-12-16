@@ -1,7 +1,7 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import { AccountContextError } from "@/kilocode/permission/account-context-wire"
-import { admit, attribution, matches, type WorkPin } from "@/kilocode/permission/managed-context"
+import { activeBinding, admit, matches, type WorkPin } from "@/kilocode/permission/managed-context"
 import * as Visibility from "@/kilocode/session/visibility"
 import type { SessionID } from "@/session/schema"
 import type { Storage } from "@/storage/storage"
@@ -114,10 +114,11 @@ export const make = Effect.fn("SessionBilling.make")(function* (
 
   const check = Effect.fn("SessionBilling.admit")(function* (id: SessionID) {
     const state = yield* admit(auth, cfg)
-    const owner = attribution(state)
     const org = state.status === "active" || state.status === "disabled" ? state.organization : null
-    const binding: WorkPin | null =
-      owner && org !== null ? { origin: owner.origin, account: owner.account, organization: org } : null
+    const active = activeBinding(state) ?? null
+    const binding: WorkPin | null = active
+      ? { origin: active.origin, account: active.account, organization: active.organization }
+      : null
     const row = yield* read(id).pipe(Effect.mapError(unavailable))
     const root = row?.source ?? id
     const saved = row?.source ? yield* read(root).pipe(Effect.mapError(unavailable)) : row
@@ -141,10 +142,10 @@ export const make = Effect.fn("SessionBilling.make")(function* (
         const updated = yield* read(root).pipe(Effect.mapError(unavailable))
         if (!updated?.pin) return yield* unavailable()
         if (!matches(updated.pin.binding, binding)) return yield* changed()
-        return null
+        return active
       }
       if (!matches(saved.pin.binding, binding ?? undefined)) return yield* changed()
-      return null
+      return active
     }
     if (row?.source && !saved) return yield* unknown()
     const prior = saved?.history ?? (yield* history(root))
@@ -160,7 +161,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     const stored = yield* read(root).pipe(Effect.mapError(unavailable))
     if (!stored?.pin) return yield* unavailable()
     if (!matches(stored.pin.binding, binding ?? undefined)) return yield* changed()
-    return null
+    return active
   })
 
   return { create, check }

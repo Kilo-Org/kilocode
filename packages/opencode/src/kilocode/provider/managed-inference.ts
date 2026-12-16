@@ -15,7 +15,7 @@ import {
   resolveKiloOpenRouterBaseUrl,
 } from "@kilocode/kilo-gateway"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
-import { Current, matches, resolve, type PolicyState, type WorkPin } from "@/kilocode/permission/managed-context"
+import { activeBinding, Current, matches, resolve, type PolicyState, type WorkPin } from "@/kilocode/permission/managed-context"
 import type { WorkDenied } from "@/kilocode/permission/account-context-wire"
 import { loopbackGateway } from "./catalog"
 import { vertexOptions } from "./cloud-auth"
@@ -231,7 +231,7 @@ export const check = (auth: Auth.Interface, cfg: Config.Interface): Check =>
     const state = yield* resolve(auth, cfg)
     if (state.status === "unavailable") return yield* Effect.fail(new ManagedInferenceError("policy", state.denial))
     const binding = input.binding === undefined ? yield* Current : input.binding
-    if (binding !== undefined && !matches(binding, state.binding)) {
+    if (binding !== undefined && !matches(binding, activeBinding(state))) {
       return yield* Effect.fail(
         new ManagedInferenceError("scope", {
           reason: "session_scope_changed",

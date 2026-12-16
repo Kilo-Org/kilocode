@@ -674,6 +674,16 @@ export const admit = Effect.fn("ManagedPermission.admit")(function* (auth: Auth.
   return state
 })
 
+export function activeBinding(state: PolicyState): WorkBinding | undefined {
+  if (state.status === "unavailable") return undefined
+  if (state.binding) return state.binding
+  if (state.status === "personal") return undefined
+  const owner = attribution(state)
+  return owner
+    ? { origin: owner.origin, account: owner.account, organization: state.organization, locked: state.locked }
+    : undefined
+}
+
 export function matches(expected: WorkPin | null, current?: WorkPin) {
   return expected === null
     ? current === undefined
