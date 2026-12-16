@@ -76,7 +76,6 @@ it.live("Kilo managed account surface admits only the local socket and its own o
               key: unexpected,
               external: unexpected,
               activate: unexpected,
-              update: unexpected,
               remove: unexpected,
               status: unexpected,
             },

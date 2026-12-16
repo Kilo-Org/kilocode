@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
@@ -44,6 +44,60 @@ test.each(["scratchpads", "session"])("does not expose a missing or linked %s di
     symlinkSync(input.repo, dir, "junction")
     expect(scratchpadDirectory(input.state, "ses_child")).toBeUndefined()
   } finally {
+    await input.dispose()
+  }
+})
+
+test("an open panel discovers the first private note without creating a folder and hands it to the first worker", async () => {
+  const input = fixture()
+  const folder = path.join(input.folder, "..", "ses_other")
+  const note = path.join(folder, "brief.md")
+  const messages: ScratchpadMessage[] = []
+  const added = Promise.withResolvers<ScratchpadMessage>()
+  const pad = new ScratchpadDocuments(
+    (message) => {
+      messages.push(message)
+      if (message.files.includes("brief.md")) added.resolve(message)
+    },
+    () => undefined,
+    added.reject,
+  )
+  const list = {
+    type: "agentManager.scratchpad.list",
+    sessionId: "ses_other",
+    projectId: "planning",
+    watch: true,
+  } as const
+  try {
+    rmSync(path.dirname(folder), { recursive: true })
+    expect(scratchpadDirectory(input.state, "ses_other", true)).toBe(folder)
+    await pad.handle(list, input.state)
+    expect(messages).toMatchObject([{ files: [], directory: undefined }])
+    expect(existsSync(path.dirname(folder))).toBe(false)
+    mkdirSync(input.folder, { recursive: true })
+    writeFileSync(path.join(input.folder, "unrelated.md"), "private")
+    mkdirSync(folder)
+    writeFileSync(note, "Original checklist")
+    expect(await added.promise).toMatchObject({
+      projectId: "planning",
+      sessionId: "ses_other",
+      directory: folder,
+      files: ["brief.md"],
+    })
+    expect(editorPath(input.state, "ses_parent", note)).toBeUndefined()
+    await pad.handle({ ...list, sessionId: "ses_parent", watch: false }, input.state)
+    expect(messages.at(-1)?.files).toEqual(["unrelated.md"])
+    messages.length = 0
+    await pad.handle({ ...list, sessionId: "ses_parent", candidate: "ses_other", watch: false }, input.state)
+    expect(messages).toHaveLength(2)
+    expect(messages.find((message) => message.sessionId === "ses_other")?.files).toEqual(["brief.md"])
+    expect(messages.find((message) => message.sessionId === "ses_parent")?.files).toEqual(["unrelated.md"])
+    input.state.addSession("ses_first", null, "ses_other")
+    await pad.handle({ ...list, sessionId: "ses_first", watch: false }, input.state)
+    expect(messages.at(-1)).toMatchObject({ directory: folder, files: ["brief.md"] })
+    expect(readDocument(input.repo, note, messages.at(-1)?.directory)).toMatchObject({ content: "Original checklist" })
+  } finally {
+    pad.dispose()
     await input.dispose()
   }
 })

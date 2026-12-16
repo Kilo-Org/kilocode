@@ -206,7 +206,7 @@ test("reports an identity snippet that no longer accounts for a finding", async 
 
 test("rejects an identity snippet that is only the product name", async () => {
   // `OpenCode` alone would account for every later use of the name in the file, product text included.
-  const file = "core/src/plugin/provider/nvidia.ts"
+  const file = "core/src/plugin/provider/attribution.ts"
   const source = await read(file)
   const check = (...snippets: string[]) =>
     KiloBrandingAudit.check(file, source, new Map([[file, snippets.map((snippet) => [snippet, "reviewed"] as const)]]))
@@ -249,7 +249,7 @@ test("the command says where a finding is and how to fix it", async () => {
   expect(result.code).toBe(1)
   expect(result.lines.slice(0, 2)).toEqual([
     "\nbranding-audit: 1 unbranded user-visible OpenCode occurrence(s):\n",
-    `  [missing-interception] packages/${file}:12:78  "https://opencode.ai/"`,
+    `  [missing-interception] packages/${file}:18:44  "https://opencode.ai/"`,
   ])
   // Where each kind of text is fixed: Kilo-owned source, the loader's list, or a reviewed snippet.
   const advice = result.lines.at(-1)

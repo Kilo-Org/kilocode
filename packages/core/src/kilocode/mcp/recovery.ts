@@ -11,6 +11,7 @@ import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { Form } from "../../form.js"
 import { Integration } from "../../integration.js"
+import { KV } from "../../kv.js"
 import { Location } from "../../location.js"
 import { Mcp } from "../../mcp/index.js"
 import { McpPool } from "../../mcp/pool.js"
@@ -22,7 +23,7 @@ const localPool = Layer.effect(
   Effect.gen(function* () {
     const pool = yield* McpPool.Service
     return McpPool.Service.of({
-      endpointLoads: pool.endpointLoads,
+      ...pool,
       connection(input) {
         const config = input.spec.target.config
         if (config.type !== "local") return pool.connection(input)
@@ -63,6 +64,7 @@ export const configured = (options?: Mcp.Options) =>
       Form.node,
       Integration.node,
       Credential.node,
+      KV.node,
       httpFetch,
       McpPool.node,
     ],

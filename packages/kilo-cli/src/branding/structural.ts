@@ -76,6 +76,8 @@ const logic: Record<string, ReadonlyArray<readonly [string, string, number]>> = 
     ["opencode_read_mcp_resource", "kilo_read_mcp_resource", 1],
   ],
   "core/src/tool/plugin/mcp-events.ts": [['namespace: "opencode"', 'namespace: "kilo"', 1]],
+  "core/src/codemode/agents.ts": [["tools.opencode.models", "tools.kilo.models", 2]],
+  "core/src/tool/plugin/codemode-agents.md": [["tools.opencode.models", "tools.kilo.models", 1]],
   // Code Mode paths of the tools an automation action may not call.
   "core/src/automation/code.ts": [['"opencode.session.move"', '"kilo.session.move"', 1]],
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Media, Message } from "@opencode/ai/effect"
+import { Media, MediaPart, Message } from "@opencode/ai/effect"
 import { KiloCustomRouter } from "@kilocode/gateway-core"
 import { IntegrationID } from "@opencode/schema/integration-id"
 import { Model } from "@opencode/schema/model"
@@ -44,7 +44,7 @@ describe("openai message conversion", () => {
     const messages = [
       Message.user([
         { type: "text", text: "look" },
-        Message.media(Media.from({ type: "url", url: "https://example.com/a.png", mediaType: "image/png" })),
+        MediaPart.make(Media.from({ type: "url", url: "https://example.com/a.png", mediaType: "image/png" })),
       ]),
       Message.assistant([
         { type: "reasoning", text: "hidden" },
@@ -76,7 +76,7 @@ describe("openai message conversion", () => {
 
   test("converts file attachments the way the gateway provider does, with mapped audio formats", () => {
     const media = (source: Media.Source, filename?: string) =>
-      Message.media(Media.from(source), filename ? { filename } : undefined)
+      MediaPart.make(Media.from(source), filename ? { filename } : undefined)
     const messages = [
       Message.user([
         media({ type: "base64", data: "iVBO", mediaType: "image/png" }, "a.png"),
@@ -109,7 +109,7 @@ describe("openai message conversion", () => {
   })
 
   test("drops unsupported parts and keeps an empty content string", () => {
-    expect(GatewayRouters.openaiMessages([Message.user([Message.media(Media.from({ type: "base64", data: "AAAA", mediaType: "audio/basic" }))])])).toEqual([
+    expect(GatewayRouters.openaiMessages([Message.user([MediaPart.make(Media.from({ type: "base64", data: "AAAA", mediaType: "audio/basic" }))])])).toEqual([
       { role: "user", content: "" },
     ])
   })

@@ -32,7 +32,6 @@ export function hasFace(row: ChildRow) {
   return !!row.sessionId && (running(row.activity) || row.activity === "waiting")
 }
 
-/** The single count is the size of the whole group, including pending and released agents. */
 export const ChildSummary: Component<{
   rows: ChildRow[]
   expanded: boolean
@@ -45,7 +44,7 @@ export const ChildSummary: Component<{
   const counts = createMemo(() => summary(props.rows))
   const label = () => {
     const action = props.t(props.expanded ? "agentManager.coordination.collapse" : "agentManager.coordination.expand")
-    return `${action} (${counts().total})`
+    return `${action} (${counts().unmerged})`
   }
   const title = () =>
     [
@@ -88,7 +87,7 @@ export const ChildSummary: Component<{
           <span class="am-coord-more">+{more()}</span>
         </Show>
       </Show>
-      <span class="am-coord-count">{counts().total}</span>
+      <span class="am-coord-count">{counts().unmerged}</span>
       <Show when={props.shortcut}>{(key) => <kbd class="am-coord-key">{key()}</kbd>}</Show>
     </button>
   )

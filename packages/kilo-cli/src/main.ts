@@ -104,6 +104,7 @@ const Handlers = Runtime.handlers(KiloCommands, {
     add: () => import("@opencode/cli/commands/handlers/machine/add"),
     list: () => import("@opencode/cli/commands/handlers/machine/list"),
     remove: () => import("@opencode/cli/commands/handlers/machine/remove"),
+    update: () => import("@opencode/cli/commands/handlers/machine/update"),
   },
   pair: () => import("@opencode/cli/commands/handlers/pair"),
   reload: () => import("@opencode/cli/commands/handlers/reload"),

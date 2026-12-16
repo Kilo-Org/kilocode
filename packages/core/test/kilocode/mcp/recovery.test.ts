@@ -6,6 +6,7 @@ import { Credential } from "@opencode/core/credential"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
 import { Integration } from "@opencode/core/integration"
+import { KV } from "@opencode/core/kv"
 import { KiloMcpRecovery } from "@opencode/core/kilocode/mcp/recovery"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
@@ -44,6 +45,7 @@ const mcpLayer = KiloMcpRecovery.layer(Mcp.layer()).pipe(
     Layer.mergeAll(
       bus,
       LayerNode.compile(McpPool.node),
+      LayerNode.compile(KV.node),
       Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(import.meta.dir) }))),
       Layer.mock(Form.Service, {}),
       Flag.testLayer([]),
@@ -56,7 +58,6 @@ const mcpLayer = KiloMcpRecovery.layer(Mcp.layer()).pipe(
           key: unused,
           external: unused,
           activate: unused,
-          update: unused,
           remove: unused,
           status: unused,
         },

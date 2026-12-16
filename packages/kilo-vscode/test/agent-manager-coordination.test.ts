@@ -25,7 +25,14 @@ function setup(failures = 0) {
   const refreshed: string[] = []
   const freed: string[] = []
   const hidden = new Set<string>()
-  const project = { loading: false }
+  const nested = new Set<string>()
+  const grandchildren = new Set<string>()
+  const active = new Set<string>()
+  const parents = new Map<string, string>()
+  const reads: string[] = []
+  const directories: string[] = []
+  const answers = new Map<string, string>()
+  const project = { loading: false, jobsOffline: false }
   let dispatch: (event: OpenCodeEvent) => void
   const updates = new AgentUpdates({
     inventory: () => ({
@@ -41,13 +48,30 @@ function setup(failures = 0) {
       return () => undefined
     },
     client: async () => ({
-      session: { synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
-        attempts.push(input.id)
-        if (attempts.length <= failures) throw new Error("offline")
-        prompts.push(input)
-      } },
+      experimental: { job: { list: async (input: { sessionID: string; kind: string; status: string; descendants?: boolean }) => {
+        if (project.jobsOffline) throw new Error("offline")
+        if (input.kind !== "subagent" || input.status !== "running") return []
+        if (input.descendants && grandchildren.has(input.sessionID)) return [{ id: "ses_grandchild", sessionID: "ses_native" }]
+        return nested.has(input.sessionID) ? [{ id: "ses_native" }] : []
+      } } },
+      session: {
+        active: async () => Object.fromEntries([...active].map((id) => [id, { type: "running" }])),
+        get: async ({ sessionID }: { sessionID: string }) => {
+          reads.push(sessionID)
+          return { parentID: parents.get(sessionID), location: { directory: `/work/${sessionID}` } }
+        },
+        list: async ({ directory }: { directory: string }) => {
+          directories.push(directory)
+          return { data: [...parents].map(([id, parentID]) => ({ id, parentID })) }
+        },
+        synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
+          attempts.push(input.id)
+          if (attempts.length <= failures) throw new Error("offline")
+          prompts.push(input)
+        },
+      },
       message: { list: async ({ sessionID }: { sessionID: string }) => ({
-        data: [{ type: "assistant", content: [{ type: "text", text: `**Done** ${sessionID}` }] }],
+        data: [{ type: "assistant", content: [{ type: "text", text: answers.get(sessionID) ?? `**Done** ${sessionID}` }] }],
       }) },
     }) as never,
     free: async (child) => {
@@ -60,8 +84,113 @@ function setup(failures = 0) {
   })
   const emit = (type: string, sessionID: string, data = {}) =>
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
-  return { updates, prompts, attempts, children, hidden, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+  return { updates, prompts, attempts, children, hidden, nested, grandchildren, active, parents, reads, directories, answers, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
 }
+
+test("a descendant stopping without waking the worker releases its result once", async () => {
+  using t = setup()
+  t.parents.set("ses_quiet", "ses_api")
+  t.active.add("ses_quiet")
+  t.updates.delegated("ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(400)
+  expect(t.prompts).toEqual([])
+  t.active.clear()
+  await advance(100)
+  await advance(600)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("Done** ses_api")
+  expect(t.refreshed).toEqual(["app:api"])
+})
+
+test("unrelated active sessions cost one directory listing and no lookups outside the worker", async () => {
+  using t = setup()
+  for (let i = 0; i < 100; i++) t.active.add(`ses_other_${i}`)
+  t.parents.set("ses_other_0", "ses_other_tab")
+  t.updates.delegated("ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.reads.filter((id) => id !== "ses_api")).toHaveLength(0)
+  expect(t.reads.length).toBeLessThanOrEqual(1)
+  expect(t.directories).toEqual(["/work/ses_api"])
+})
+
+for (const stage of ["grandchild job", "resumed child", "resumed grandchild"]) {
+  test(`reports only the final worker answer with a ${stage}`, async () => {
+    using t = setup()
+    t.updates.delegated("ses_api")
+    t.answers.set("ses_api", "Waiting for native results")
+    t.parents.set("ses_unrelated", "ses_web")
+    t.parents.set("ses_native", "ses_api")
+    t.parents.set("ses_grandchild", "ses_native")
+    t.active.add("ses_unrelated")
+    if (stage === "grandchild job") t.grandchildren.add("ses_api")
+    if (stage === "resumed child") t.active.add("ses_native")
+    if (stage === "resumed grandchild") t.active.add("ses_grandchild")
+    t.emit("session.execution.succeeded", "ses_api")
+    await advance(10)
+    await advance(300)
+    expect(t.prompts).toEqual([])
+    t.grandchildren.clear()
+    t.active.delete("ses_native")
+    t.active.delete("ses_grandchild")
+    t.emit("session.execution.started", "ses_api")
+    await advance(100)
+    await advance(300)
+    expect(t.prompts).toEqual([])
+    t.answers.set("ses_api", "Verified nested outcome")
+    t.emit("session.execution.succeeded", "ses_api")
+    await advance(10)
+    await advance(600)
+    expect(t.prompts).toHaveLength(1)
+    expect(t.prompts[0].sessionID).toBe("ses_parent")
+    expect(t.prompts[0].text).toContain("Verified nested outcome")
+    expect(t.prompts[0].text).not.toContain("Waiting")
+    expect(t.refreshed).toEqual(["app:api"])
+  })
+}
+
+test("a worker waiting on native subagents reports only its final result, without holding back its sibling", async () => {
+  using t = setup()
+  t.nested.add("ses_api")
+  for (const id of ["ses_api", "ses_web"]) {
+    t.updates.delegated(id)
+    t.emit("session.execution.succeeded", id)
+  }
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("Done** ses_web")
+  expect(t.prompts[0].text).not.toContain("ses_api")
+  t.nested.clear()
+  t.emit("session.execution.started", "ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain("Done** ses_api")
+  expect(t.refreshed).toEqual(["app:web", "app:api"])
+})
+
+test("a failed job lookup retries a success without hiding an execution failure", async () => {
+  using t = setup()
+  t.project.jobsOffline = true
+  t.updates.delegated("ses_api")
+  t.updates.delegated("ses_web")
+  t.emit("session.execution.succeeded", "ses_api")
+  t.emit("session.execution.failed", "ses_web")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts[0].text).toContain("stopped with an error")
+  expect(t.prompts[0].text).not.toContain("ses_api")
+  t.project.jobsOffline = false
+  await advance(100)
+  await advance(300)
+  expect(t.prompts[1].text).toContain("Done** ses_api")
+})
 
 test("two workers finishing together wake only their parent, once, with separate messages", async () => {
   using t = setup()
@@ -233,6 +362,28 @@ test("a freed worker's merge notice survives a temporarily hidden link with its 
   expect(t.attempts[1]).toBe(t.attempts[0])
 })
 
+test("a reopened worker batches with its siblings instead of inheriting the freed checkout's retry", async () => {
+  using t = setup(1)
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13 })
+  await advance(100)
+  t.prs.set("api", green)
+  await advance(600)
+  expect(t.attempts).toHaveLength(1)
+  t.children[0]!.worktreeId = undefined
+  await advance(600)
+  t.children[0]!.worktreeId = "reopened"
+  t.prs.set("reopened", { ...green, number: 14 })
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(100)
+  expect(t.prompts).toEqual([])
+  await advance(600)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("PR #14")
+  expect(t.prompts[0].text).toContain("PR #13")
+  expect(t.prompts[0].text).not.toContain("PR #12")
+})
+
 test("a sibling snapshot cannot replace an alert's retry ID while its worker or PR is missing", async () => {
   using t = setup(1)
   t.updates.delegated("ses_api")
@@ -253,6 +404,23 @@ test("a sibling snapshot cannot replace an alert's retry ID while its worker or 
   await advance(100)
   expect(t.prompts[0]?.text).toContain("CI failed: unit")
   expect(t.attempts[1]).toBe(t.attempts[0])
+})
+
+test("a missing retry member doesn't hold up an unrelated ready PR", async () => {
+  using t = setup(1)
+  t.prs.set("api", pr)
+  t.prs.set("web", pr)
+  await advance(100)
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(600)
+  t.prs.delete("api")
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(700)
+  expect(t.prompts[0]?.text).toContain("PR #13")
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(700)
+  expect(t.prompts[1]?.text).toContain("CI failed")
+  expect(t.attempts[2]).toBe(t.attempts[0])
 })
 
 test("completions that settle before ownership loads are delivered once, preserving failures", async () => {
@@ -351,13 +519,26 @@ test("retargeting at identical SHAs rechecks readiness, but ordinary base pushes
   expect(t.prompts).toEqual([])
   t.prs.set("web", retargeted)
   await advance(800)
-  expect(t.prompts[0]?.text).toContain("ready to merge: #12")
+  expect(t.prompts[0]?.text).toContain("merge checks satisfied")
   t.prs.set("web", { ...retargeted, baseRefOid: "next" })
   await advance(800)
   expect(t.prompts).toHaveLength(1)
 })
 
-test("green protected PRs report review readiness, then one merge notice after the last approval", async () => {
+test("a replacement head during retry gets a distinct inbox ID and the current revision", async () => {
+  using t = setup(1)
+  t.prs.set("api", pr)
+  await advance(100)
+  t.prs.set("api", { ...green, headRefOid: "old" })
+  await advance(600)
+  t.prs.set("api", { ...green, headRefOid: "new" })
+  await advance(600)
+  expect(t.attempts).toHaveLength(2)
+  expect(t.attempts[1]).not.toBe(t.attempts[0])
+  expect(t.prompts[0].text).toContain("Head: new")
+})
+
+test("protected PRs batch review readiness, then report each approval independently", async () => {
   using t = setup()
   for (const name of ["api", "web"]) {
     t.updates.delegated(`ses_${name}`)
@@ -369,18 +550,25 @@ test("green protected PRs report review readiness, then one merge notice after t
   t.prs.set("api", waiting)
   t.prs.set("web", { ...waiting, number: 13 })
   await advance(800)
-  expect(t.prompts[0]?.text).toContain("Approval required: #12, #13")
-  expect(t.prompts[0]?.text).not.toContain("ready to merge")
-  t.prs.set("api", { ...green, review: "approved", merge: clean })
+  expect(t.prompts[0]?.text.match(/approval required/g)).toHaveLength(2)
+  expect(t.prompts[0]?.text).not.toContain("merge checks satisfied")
+  expect(epicMessages(t.prompts[0].metadata)).toMatchObject([
+    { from: "ses_api", body: expect.stringContaining("PR #12") },
+    { from: "ses_web", body: expect.stringContaining("PR #13") },
+  ])
+  t.prs.set("api", { ...green, review: "approved", merge: clean, reviewers: [{ login: "reviewer", state: "commented" }] })
   await advance(800)
-  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[1]?.text).toContain('PR #12 of "api": merge checks satisfied')
+  expect(t.prompts[1]?.text).toContain("New review feedback")
+  expect(t.prompts[1]?.text).not.toContain("#13")
   t.prs.set("web", { ...green, number: 13, review: "approved", merge: clean })
   await advance(1400)
-  expect(t.prompts).toHaveLength(2)
-  expect(t.prompts[1]?.text).toContain("ready to merge: #12, #13")
+  expect(t.prompts).toHaveLength(3)
+  expect(t.prompts[2]?.text).toContain('PR #13 of "web": merge checks satisfied')
+  expect(t.prompts[2]?.text).not.toContain("#12")
 })
 
-test("a conflict interrupts group readiness and only wakes the parent once before recovery", async () => {
+test("a conflict shares a batch with a ready sibling, and recovery only announces the fixed PR", async () => {
   using t = setup()
   for (const id of ["api", "web"]) {
     t.updates.delegated(`ses_${id}`)
@@ -394,11 +582,15 @@ test("a conflict interrupts group readiness and only wakes the parent once befor
   expect(t.prompts).toMatchObject([
     { sessionID: "ses_parent", text: expect.stringContaining("PR #12: Merge conflicts with the base branch") },
   ])
-  expect(epicMessages(t.prompts[0].metadata)).toMatchObject([{ from: "ses_api", event: true }])
+  expect(epicMessages(t.prompts[0].metadata)).toMatchObject([
+    { from: "ses_api", event: true },
+    { from: "ses_web", body: expect.stringContaining("merge checks satisfied") },
+  ])
   t.prs.set("api", { ...green, headRefOid: "fixed", merge: clean })
   await advance(800)
   expect(t.prompts).toHaveLength(2)
-  expect(t.prompts[1].text).toContain("ready to merge: #12, #13")
+  expect(t.prompts[1].text).toContain('PR #12 of "api": merge checks satisfied')
+  expect(t.prompts[1].text).not.toContain("#13")
 })
 
 test("batches actionable CI and review changes without waking for routine polls", async () => {
@@ -429,9 +621,11 @@ test("rechecks idle workers, batches shared failures, and drops recoveries and u
   t.prs.set("web", { ...pr, number: 13, checks: failed })
   await advance(800)
   t.emit("session.execution.succeeded", "ses_api")
-  await advance(200)
+  await advance(10) // Let the native descendant check settle before the first PR poll.
+  await advance(190)
   t.emit("session.execution.succeeded", "ses_web")
-  await advance(350)
+  await advance(10)
+  await advance(340)
   expect(t.prompts).toEqual([])
   await advance(200)
   expect(t.prompts).toHaveLength(1)
@@ -442,7 +636,9 @@ test("rechecks idle workers, batches shared failures, and drops recoveries and u
   t.prs.set("api", { ...pr, checks: failed })
   t.prs.set("web", { ...green, number: 13 })
   await advance(900)
-  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain("PR #13")
+  expect(t.prompts[1].text).not.toContain("CI failed")
 })
 
 test("delivers a draft without waiting for CI and supervises it once opened", async () => {
@@ -461,7 +657,7 @@ test("delivers a draft without waiting for CI and supervises it once opened", as
   expect(t.prompts[1].text).toContain("CI failed: unit")
 })
 
-test("pending completions wait for one all-ready update, including review resolution", async () => {
+test("a pending sibling cannot hold back readiness, and resolving its review only announces that sibling", async () => {
   using t = setup()
   t.prs.set("api", pr)
   t.prs.set("web", { ...pr, number: 13 })
@@ -473,19 +669,143 @@ test("pending completions wait for one all-ready update, including review resolu
   await advance(800)
   t.prs.set("api", { ...green, review: "approved" })
   await advance(700)
-  expect(t.prompts).toEqual([])
+  expect(t.prompts[0].text).toContain('PR #12 of "api": ready for final review')
+  expect(t.prompts[0].text).not.toContain("#13")
   t.prs.set("web", { ...green, number: 13, unresolvedThreads: 1 })
   await advance(700)
-  expect(t.prompts[0].text).toContain("1 unresolved review thread")
+  expect(t.prompts[1].text).toContain("1 unresolved review thread")
   t.prs.set("web", { ...green, number: 13 })
   await advance(1800)
-  expect(t.prompts).toHaveLength(2)
-  expect(t.prompts[1].text).toContain("ready for final review: #12, #13")
+  expect(t.prompts[2].text).toContain('PR #13 of "web": ready for final review')
+  expect(t.prompts[2].text).not.toContain("#12")
   t.prs.set("api", pr)
   await advance(700)
   t.prs.set("api", green)
   await advance(700)
+  expect(t.prompts).toHaveLength(3)
+})
+
+test("a worker waiting on a grandchild isn't idle for PR fixes and doesn't delay a ready sibling", async () => {
+  using t = setup()
+  t.grandchildren.add("ses_api")
+  t.answers.set("ses_api", "Waiting for native results")
+  t.prs.set("api", { ...pr, checks: failed })
+  t.prs.set("web", { ...green, number: 13, merge: clean })
+  for (const id of ["ses_api", "ses_web"]) {
+    t.updates.delegated(id)
+    t.emit("session.execution.succeeded", id)
+  }
+  await advance(10)
+  await advance(800)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain('PR #13 of "web": merge checks satisfied')
+  expect(t.prompts[0].text).not.toContain("PR #12")
+  t.prs.set("api", green)
+  await advance(800)
+  expect(t.prompts).toHaveLength(1)
+  t.grandchildren.clear()
+  await advance(100)
+  await advance(1000)
   expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain('PR #12 of "api": ready for final review')
+  expect(t.prompts[1].text).not.toMatch(/Waiting for native results|CI failed|#13/)
+})
+
+test("same-head evidence from a resumed native team reaches the coordinator only after the final result", async () => {
+  using t = setup()
+  t.prs.set("api", { ...green, merge: clean })
+  await advance(100)
+  t.updates.prompted("ses_parent", "ses_api")
+  t.parents.set("ses_native", "ses_api")
+  t.active.add("ses_native")
+  t.answers.set("ses_api", "Waiting for native results")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(800)
+  expect(t.prompts).toEqual([])
+  t.active.clear()
+  t.emit("session.execution.started", "ses_api")
+  t.answers.set("ses_api", "Verified evidence on the same head")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(1000)
+  expect(t.prompts).toHaveLength(1)
+  expect(epicMessages(t.prompts[0].metadata)).toMatchObject([
+    { from: "ses_api", to: "ses_parent", body: "Verified evidence on the same head", event: false },
+  ])
+})
+
+test("an idle delegated worker defers readiness until its assignment finishes without blocking a sibling", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13 })
+  await advance(100)
+  t.prs.set("api", green)
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(800)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("PR #13")
+  expect(t.prompts[0].text).not.toContain("PR #12")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(800)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain('PR #12 of "api": ready for final review')
+  expect(t.prompts[1].text).not.toContain("PR #13")
+})
+
+test("busy and user-owned workers stay quiet while siblings advance, including a new head", async () => {
+  using t = setup()
+  t.updates.delegated("ses_web")
+  t.emit("session.execution.started", "ses_web")
+  t.prs.set("web", { ...green, number: 13 })
+  t.prs.set("api", green)
+  await advance(700) // baseline after restart
+  expect(t.prompts).toEqual([])
+  for (const headRefOid of ["first", "second"]) {
+    t.prs.set("api", { ...green, headRefOid })
+    await advance(800)
+    t.updates.userPrompted("ses_web")
+    t.emit("session.execution.succeeded", "ses_web")
+  }
+  await advance(1000)
+  expect(t.prompts).toHaveLength(2)
+  for (const prompt of t.prompts) {
+    expect(prompt.text).toContain("PR #12")
+    expect(prompt.text).not.toContain("#13")
+  }
+})
+
+test("a mixed batch retains readiness alongside a new failure, with no repeat on unchanged snapshots", async () => {
+  using t = setup()
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13 })
+  await advance(100)
+  t.prs.set("api", { ...green, merge: clean })
+  await advance(300)
+  t.prs.set("web", { ...pr, number: 13, checks: failed })
+  await advance(700)
+  await advance(1500)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("merge checks satisfied")
+  expect(t.prompts[0].text).toContain("PR #13: CI failed: unit")
+})
+
+test("a request for evidence on the same green revision returns the worker's result once", async () => {
+  using t = setup()
+  t.prs.set("api", { ...green, headRefOid: "fixed", merge: clean })
+  for (const turn of [1, 2]) {
+    t.updates.prompted("ses_parent", "ses_api")
+    t.emit("session.execution.started", "ses_api")
+    t.emit("session.execution.succeeded", "ses_api")
+    await advance(10)
+    await advance(1200)
+    expect(t.prompts).toHaveLength(turn)
+  }
+  expect(t.prompts[0].text).toContain("merge checks satisfied")
+  expect(t.prompts[1].text).toContain("Done** ses_api")
+  expect(t.prompts[1].text).not.toContain("merge checks satisfied")
 })
 
 test("one wake for a worker that resolved its review before finishing and then merged cleanly", async () => {
@@ -504,7 +824,7 @@ test("one wake for a worker that resolved its review before finishing and then m
   expect(t.prompts).toHaveLength(1)
 })
 
-test("a failure just before an all-ready notice still collects sibling failures", async () => {
+test("a failure just before a readiness notice still collects sibling failures", async () => {
   using t = setup()
   for (const name of ["api", "web"]) {
     t.updates.delegated(`ses_${name}`)

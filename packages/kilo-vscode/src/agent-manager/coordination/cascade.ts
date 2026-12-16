@@ -1,4 +1,5 @@
 import type { Worktree, WorktreeStateManager } from "../WorktreeStateManager"
+import { ownedWorker } from "../../shared/worktree-ownership"
 
 /** Deletions can overlap, so a session stays guarded until the last one finishes. */
 const deleting = new Map<string, number>()
@@ -34,8 +35,8 @@ export function cascade(state: WorktreeStateManager, root: string) {
   for (const session of state.getSessions()) {
     if (!session.worktreeId) continue
     pushMap(residents, session.worktreeId, session.id)
-    const wt = owned.get(session.id)
-    if (session.parentSessionId && wt?.id === session.worktreeId) pushMap(children, session.parentSessionId, wt)
+    const child = ownedWorker(session, owned.get(session.id))
+    if (child) pushMap(children, child.parentSessionId, child.worktree)
   }
 
   const sessions = new Set(residents.get(root))

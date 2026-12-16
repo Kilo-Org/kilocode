@@ -2,6 +2,7 @@
 // AgentManagerProvider so the class file stays readable; the provider supplies itself as the source.
 import type { AgentManagerConnection } from "./connection"
 import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
+import type { WorktreeDeletion } from "../shared/worktree-ownership"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -80,7 +81,7 @@ export interface ProviderHostsSource {
   openPanel(preserveFocus?: boolean): void
   waitForStateReady(where: string): Promise<void>
   onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void>
-  onDeleteWorktree(id: string): Promise<null>
+  onDeleteWorktree(target: WorktreeDeletion): Promise<null>
   onRemoveStaleWorktree(id: string, keepSessions: boolean): Promise<null>
   recover(message: RecoveryMessage): Promise<null>
   requestState(): Promise<void>
@@ -143,7 +144,7 @@ export function messageHost(p: ProviderHostsSource): MessageHost {
     waitForStateReady: (where) => p.waitForStateReady(where),
     openPanel: (preserve) => p.openPanel(preserve),
     onCreateWorktree: (opts) => p.onCreateWorktree(opts),
-    onDeleteWorktree: (id) => p.onDeleteWorktree(id),
+    onDeleteWorktree: (target) => p.onDeleteWorktree(target),
     onRemoveStaleWorktree: (id, keep) => p.onRemoveStaleWorktree(id, keep),
     recover: (message) => p.recover(message),
     projectFor: (m) => p.messageProject(m),

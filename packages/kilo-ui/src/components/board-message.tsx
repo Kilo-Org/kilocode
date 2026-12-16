@@ -180,18 +180,61 @@ export function BoardRoute(props: Route & { pending?: boolean }) {
   )
 }
 
-export function BoardMessage(props: Route & { body: string; route?: boolean }) {
+export function BoardMessage(props: Route & { body: string; route?: boolean; timestamp?: unknown }) {
   const navigation = useBoardNavigation()
   const open = () => props.onSessionClick ?? navigation
 
   return (
     <div data-slot="board-message">
       <Show when={props.route !== false}>
-        <BoardRoute {...props} onSessionClick={open()} semantic />
+        <div data-slot="board-message-header">
+          <BoardRoute {...props} onSessionClick={open()} semantic />
+          <Show when={typeof props.timestamp === "number" && Number.isFinite(props.timestamp) && props.timestamp}>
+            {(at) => <BoardTime at={at()} />}
+          </Show>
+        </div>
       </Show>
       <div data-slot="board-message-body">
         <Markdown text={props.body} />
       </div>
     </div>
+  )
+}
+
+const formats = new Map<string, Intl.DateTimeFormat>()
+
+function format(locale: string, options: Intl.DateTimeFormatOptions) {
+  const key = locale + JSON.stringify(options)
+  const cached = formats.get(key)
+  if (cached) return cached
+  const next = new Intl.DateTimeFormat(locale, options)
+  formats.set(key, next)
+  return next
+}
+
+/**
+ * When a post was stored: the time today, the date and time earlier this year, the date in older years. The full date
+ * and time is the accessible name and the tooltip. It is not relative, so rows never need a timer to stay correct.
+ */
+function BoardTime(props: { at: number }) {
+  const i18n = useI18n()
+  const date = () => new Date(props.at)
+  const short = () => {
+    const now = new Date()
+    if (date().toDateString() === now.toDateString())
+      return format(i18n.locale(), { timeStyle: "short" }).format(date())
+    if (date().getFullYear() === now.getFullYear())
+      return format(i18n.locale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(
+        date(),
+      )
+    return format(i18n.locale(), { dateStyle: "medium" }).format(date())
+  }
+  const full = () => format(i18n.locale(), { dateStyle: "full", timeStyle: "medium" }).format(date())
+  return (
+    <Tooltip class="board-message-time" value={full()} placement="top">
+      <time datetime={date().toISOString()} aria-label={full()}>
+        {short()}
+      </time>
+    </Tooltip>
   )
 }

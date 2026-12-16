@@ -63,7 +63,7 @@ const boot = (body: (env: Env) => Promise<void>, swarm = false) => async () => {
               () => [],
               [
                 ...KiloHost.overrides,
-                LayerNodePlatform.llmClient.replace(Layer.succeedContext(model)),
+                LayerNodePlatform.aiClient.replace(Layer.succeedContext(model)),
                 SessionRunnerModel.node.replace(
                   Layer.succeed(SessionRunnerModel.Service, {
                     select: (session) =>

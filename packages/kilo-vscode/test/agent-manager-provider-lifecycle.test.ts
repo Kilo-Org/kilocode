@@ -138,7 +138,7 @@ describe("Agent Manager worktree lifecycle", () => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   })
 
-  const deleteWorktree = async () => deleteLifecycleWorktree(ctx, host, state.getWorktrees()[0]!.id)
+  const deleteWorktree = async () => deleteLifecycleWorktree(ctx, host, { worktreeId: state.getWorktrees()[0]!.id, scope: "family" })
   const checkout = () => {
     const worktree = state.getWorktrees()[0]!
     return {
@@ -1019,7 +1019,7 @@ describe("Agent Manager worktree lifecycle", () => {
       const child = worker("api")
       const sibling = worker("web")
       client.session.active.mockResolvedValue({ parent: { type: "running" }, web: { type: "running" } })
-      await deleteLifecycleWorktree(ctx, host, child.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: child.id, scope: "worker" })
       const detach = ctx.worktreeManager().detachWorktree
       expect(detach).toHaveBeenCalledTimes(1)
       expect(detach).toHaveBeenCalledWith(child.path, child.branch)
@@ -1031,12 +1031,41 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(state.getFreed()).toEqual([])
     })
 
+    it("rejects mismatched scopes even when the owner session is missing", async () => {
+      const lead = parent()
+      const child = worker("api")
+      const messages: AgentManagerOutMessage[] = []
+      host.post = (message) => messages.push(message)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: child.id, scope: "family" })
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: lead.id, scope: "worker" })
+      state.closeSession("api", child.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: child.id, scope: "family" })
+      expect(messages.map((msg) => msg.type)).toEqual(["error", "error", "error"])
+      expect(client.session.interrupt).not.toHaveBeenCalled()
+      expect(ctx.worktreeManager().detachWorktree).not.toHaveBeenCalled()
+      expect(state.getWorktrees()).toEqual([lead, child])
+    })
+
+    it("keeps individual deletion and dirty checks after the coordinator tab closes", async () => {
+      const lead = parent()
+      const child = worker("api")
+      const sibling = worker("web")
+      state.closeSession("parent", lead.id)
+      const target = { worktreeId: child.id, scope: "worker" } as const
+      host.checkChild = async () => "it has 1 uncommitted file"
+      await deleteLifecycleWorktree(ctx, host, target)
+      expect(ctx.worktreeManager().detachWorktree).not.toHaveBeenCalled()
+      host.checkChild = async () => undefined
+      await deleteLifecycleWorktree(ctx, host, target)
+      expect(state.getWorktrees()).toEqual([lead, sibling])
+    })
+
     it("rejects a busy worker, late edits and nested checkouts without cascading", async () => {
       const child = worker("api")
       const messages: AgentManagerOutMessage[] = []
       host.post = (message) => messages.push(message)
       const attempt = async (reason: string) => {
-        await deleteLifecycleWorktree(ctx, host, child.id)
+        await deleteLifecycleWorktree(ctx, host, { worktreeId: child.id, scope: "worker" })
         expect(messages.pop()).toMatchObject({
           code: "agentManager.worktreeDeleteFailed",
           projectId: ctx.id,
@@ -1065,7 +1094,7 @@ describe("Agent Manager worktree lifecycle", () => {
         client.session.active.mockResolvedValue({ [id]: { type: "running" } })
         return () => calls.push("pty:release")
       }
-      await deleteLifecycleWorktree(ctx, host, lead.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: lead.id, scope: "family" })
       expect(calls).toContain("pty:release")
       expect(ctx.worktreeManager().detachWorktree).not.toHaveBeenCalled()
       expect(state.getWorktree(lead.id)).toBeDefined()
@@ -1079,7 +1108,7 @@ describe("Agent Manager worktree lifecycle", () => {
       client.session.interrupt.mockImplementationOnce(async () => {
         client.session.active.mockResolvedValueOnce(active).mockResolvedValue({})
       })
-      await deleteLifecycleWorktree(ctx, host, lead.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: lead.id, scope: "family" })
       expect(client.session.interrupt).toHaveBeenCalledWith({ sessionID: "api" })
       expect(state.getWorktrees()).toEqual([])
     })
@@ -1089,7 +1118,7 @@ describe("Agent Manager worktree lifecycle", () => {
       worker("api")
       client.session.active.mockResolvedValue({ api: { type: "running" } })
       client.session.interrupt.mockRejectedValueOnce(new Error("offline"))
-      await deleteLifecycleWorktree(ctx, host, lead.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: lead.id, scope: "family" })
       expect(client.session.interrupt).toHaveBeenCalled()
       expect(ctx.worktreeManager().detachWorktree).not.toHaveBeenCalled()
       expect(state.getWorktrees()).toHaveLength(2)
@@ -1100,7 +1129,7 @@ describe("Agent Manager worktree lifecycle", () => {
       const child = worker("api")
       const agents = children({ files: 2, commits: 1 })
       expect(await agents.free(api)).toContain("2 uncommitted files and 1 commit")
-      await deleteLifecycleWorktree(ctx, host, lead.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: lead.id, scope: "family" })
       expect(ctx.worktreeManager().detachWorktree).toHaveBeenCalledWith(child.path, child.branch)
       expect(state.getWorktrees()).toEqual([])
     })
@@ -1117,17 +1146,17 @@ describe("Agent Manager worktree lifecycle", () => {
       const detach = ctx.worktreeManager().detachWorktree
       state.addSession("user-session", other.id)
       client.session.active.mockResolvedValue({ "user-session": { type: "running" } })
-      await deleteLifecycleWorktree(ctx, host, lead.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: lead.id, scope: "family" })
       expect(client.session.interrupt).not.toHaveBeenCalled()
       expect(detach).not.toHaveBeenCalled()
 
       client.session.active.mockResolvedValue({})
       host.clearRun = async (id) => id !== other.id
-      await deleteLifecycleWorktree(ctx, host, lead.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: lead.id, scope: "family" })
       expect(state.getWorktree(lead.id)).toBeDefined()
       expect(state.getWorktree(other.id)).toBeDefined()
       host.clearRun = async () => true
-      await deleteLifecycleWorktree(ctx, host, lead.id)
+      await deleteLifecycleWorktree(ctx, host, { worktreeId: lead.id, scope: "family" })
       expect(detach).toHaveBeenCalledTimes(4)
       for (const [index, wt] of [nested, child, other, lead].entries())
         expect(detach).toHaveBeenNthCalledWith(index + 1, wt.path, wt.branch)
@@ -1437,7 +1466,7 @@ describe("Agent Manager worktree lifecycle", () => {
       await pushProjectSessions(project, list, host.post, host.log)
       expect(project.sessions().find((entry) => entry.id === closed.id)?.worktreeId).toBe(wt.id)
 
-      await deleteLifecycleWorktree(project, host, wt.id)
+      await deleteLifecycleWorktree(project, host, { worktreeId: wt.id, scope: "family" })
       expect(fs.existsSync(tree.path)).toBe(false)
       await pushProjectSessions(project, list, host.post, host.log)
       const history = project.sessions().filter((entry) => entry.worktreeId === null)

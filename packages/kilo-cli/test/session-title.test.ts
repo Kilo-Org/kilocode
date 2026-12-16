@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test"
-import { LLMClient, LLMEvent, LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { StreamEvent, LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { TestAI } from "@opencode/ai/testing"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
@@ -152,14 +153,14 @@ const cost = [
   },
 ]
 
-const client = Layer.mock(LLMClient.Service)({
+const client = TestAI.layer({
   stream: (request: LLMRequest) => {
     requests.push(request)
     const text = replies.shift() ?? "Generated Title"
     const hook = onStream
     const events = Stream.make(
-      LLMEvent.textDelta({ id: "title", text: `${text}\n` }),
-      LLMEvent.finish({ reason: { normalized: "stop" } }),
+      StreamEvent.textDelta({ id: "title", text: `${text}\n` }),
+      StreamEvent.finish({ reason: "stop" }),
     )
     if (!hook) return events
     return Stream.fromEffect(hook(request)).pipe(Stream.flatMap(() => events))
@@ -215,7 +216,7 @@ const it = testEffect(
     [
       SessionStore.node.replace(wrappedStore),
       SessionTitle.node.replace(KiloSessionTitle.node),
-      llmClient.replace(client),
+      aiClient.replace(client),
       Model.node.replace(smallModels),
       SessionRunnerModel.node.replace(runnerModels),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),

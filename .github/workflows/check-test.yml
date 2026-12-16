@@ -76,8 +76,8 @@ jobs:
             echo "app=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # packages/stories hosts the component tests, but no app package depends on it.
-          bun x turbo@2.10.2 ls --affected --filter=@opencode/app --filter=@opencode/stories --output=json > affected.json
+          # packages/lab hosts the component tests, but no app package depends on it.
+          bun x turbo@2.10.2 ls --affected --filter=@opencode/app --filter=@opencode/lab --output=json > affected.json
           bun -e 'const result = await Bun.file("affected.json").json(); console.log(`app=${result.packages.count > 0}`)' >> "$GITHUB_OUTPUT"
 
   unit:
@@ -121,15 +121,10 @@ jobs:
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # Pull requests diff against the merge's first parent; pushes diff against the previous dev head.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          # kilocode_change - only PR units use --affected, against the merge's first parent.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }} # kilocode_change
 
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 # kilocode_change
-        with:
-          node-version: "24"
-          package-manager-cache: false # kilocode_change - job holds checks: write
-
+      # kilocode_change - setup-bun already installs Node 24 with package-manager-cache disabled.
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
         # kilocode_change start - job holds checks: write, so skip the shared caches
@@ -279,7 +274,7 @@ jobs:
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          fetch-depth: 0
+          fetch-depth: ${{ runner.os == 'Windows' && 1 || 0 }} # kilocode_change - only Linux builds libraries with --affected
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -343,7 +338,7 @@ jobs:
         # Playwright splits whole spec files across shards by test count, not duration. Every app-N
         # entry must use the same total, and the entries must cover 1..total. The service worker suite
         # reuses shard 2's production build. Each component suite runs once per OS in its own leg, so the
-        # two suites' story servers and test time are not added up on one runner.
+        # two suites' Lab servers and test time are not added up on one runner.
         suite:
           - id: app-1
             shard: 1/2

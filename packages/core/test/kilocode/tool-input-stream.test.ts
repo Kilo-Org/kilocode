@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
-import { LLMEvent } from "@opencode/ai/effect"
+import { StreamEvent } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
 import { SessionMessage } from "@opencode/core/session/message"
-import { createLLMEventPublisher } from "@opencode/core/session/runner/publish-llm-event"
+import { createStreamEventPublisher } from "@opencode/core/session/runner/publish-stream-event"
 import { SessionStep } from "@opencode/core/session/runner/step"
 import { Event } from "@opencode/schema/event"
 import { it } from "../lib/effect"
@@ -30,7 +30,7 @@ const capture = (streamToolInput?: boolean) => {
   }
   return {
     published,
-    publisher: createLLMEventPublisher(bus, {
+    publisher: createStreamEventPublisher(bus, {
       sessionID,
       agent: Agent.ID.make("build"),
       model: {
@@ -50,9 +50,9 @@ it.effect("batches and publishes tool input deltas when streamToolInput is enabl
     const { published, publisher } = capture(true)
     yield* Effect.forEach(
       [
-        LLMEvent.toolInputStart({ id: "call-write", name: "write" }),
-        LLMEvent.toolInputDelta({ id: "call-write", name: "write", text: '{"path":"a.ts",' }),
-        LLMEvent.toolInputDelta({ id: "call-write", name: "write", text: '"content":"one\\n' }),
+        StreamEvent.toolInputStart({ id: "call-write", name: "write" }),
+        StreamEvent.toolInputDelta({ id: "call-write", name: "write", text: '{"path":"a.ts",' }),
+        StreamEvent.toolInputDelta({ id: "call-write", name: "write", text: '"content":"one\\n' }),
       ],
       publisher.publish,
       { discard: true },
@@ -65,8 +65,8 @@ it.effect("batches and publishes tool input deltas when streamToolInput is enabl
       { id: "call-write", delta: '{"path":"a.ts","content":"one\\n' },
     ])
 
-    yield* publisher.publish(LLMEvent.toolInputDelta({ id: "call-write", name: "write", text: 'two"}' }))
-    yield* publisher.publish(LLMEvent.toolInputEnd({ id: "call-write", name: "write" }))
+    yield* publisher.publish(StreamEvent.toolInputDelta({ id: "call-write", name: "write", text: 'two"}' }))
+    yield* publisher.publish(StreamEvent.toolInputEnd({ id: "call-write", name: "write" }))
 
     expect(published.slice(-2).map((event) => event.type)).toEqual([
       "session.tool.input.delta",
