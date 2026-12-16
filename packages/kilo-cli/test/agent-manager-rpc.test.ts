@@ -307,7 +307,9 @@ test(
       const metadata = { [KiloGatewayRpc.PLATFORM_METADATA_KEY]: "agent-manager" }
       const parent = yield* participant(directory, { metadata })
       const folder = path.join(global.data, "scratchpads", parent.sessionID)
-      expect(yield* parent.prompt).not.toMatch(/Shared scratchpad:|Swarm board across worktrees|## Supervise PRs/)
+      const initial = yield* parent.prompt
+      expect(initial).toContain(`Shared scratchpad: ${folder}`)
+      expect(initial).not.toMatch(/Swarm board across worktrees|## Supervise PRs/)
       const workflow = yield* parent.run("skill", { id: "swarm-worktrees" })
       expect(workflow).toContain("open the requested PR here")
       expect(workflow).toContain("instead of starting another worker")
@@ -320,6 +322,17 @@ test(
       expect(workflow).toContain("## Supervise PRs")
       expect(workflow).toContain("Do not forward the notification itself")
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
+
+      const note = path.join(folder, "contracts", "wire.md")
+      yield* parent.run("write", { path: note, content: "Transport contract" })
+      const open = (file: string, member = parent) =>
+        member.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
+      expect(yield* open(note)).toContain(note)
+      expect(yield* parent.prompt).not.toContain("Swarm board across worktrees")
+      const otherParent = yield* participant(directory, { metadata })
+      expect(yield* otherParent.prompt).not.toContain(folder)
+      expect((yield* otherParent.run("read", { path: note }).pipe(Effect.flip)).message).toContain("another session")
+      expect((yield* otherParent.run("write", { path: note, content: "overwrite" }).pipe(Effect.flip)).message).toContain("another session")
 
       const notes = { ...metadata, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: parent.sessionID }
       const worker = yield* participant(workerDir, {
@@ -334,7 +347,7 @@ test(
         const error = yield* solo.run("agent_manager", { action, sessionID: worker.sessionID }).pipe(Effect.flip)
         expect(error.message).toContain("only in Agent Manager")
       }
-      expect(yield* solo.prompt).not.toContain("swarm-worktrees")
+      expect(yield* solo.prompt).not.toMatch(/swarm-worktrees|Shared scratchpad:/)
       expect(yield* worker.prompt).toContain(folder)
       expect(yield* parent.prompt).toContain("Swarm board across worktrees")
       yield* worker.run("board_post", { to: "main", type: "RESULT", body: "Ready" })
@@ -347,7 +360,6 @@ test(
       const peer = yield* participant(peerDir, {
         metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
       })
-      const otherParent = yield* participant(directory, { metadata })
       const unrelated = yield* participant(peerDir, {
         metadata: { ...metadata, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: otherParent.sessionID },
       })
@@ -390,15 +402,11 @@ test(
       )
       expect(blocked.message).toContain("Do not edit Agent Manager state directly")
       const plan = path.join(folder, "AGENTS.md")
-      const note = path.join(folder, "contracts", "wire.md")
-      yield* parent.run("write", { path: note, content: "Transport contract" })
       expect(yield* worker.run("read", { path: folder })).toContain("contracts")
       expect(yield* worker.run("read", { path: note })).toContain("Transport contract")
       expect(yield* worker.run("glob", { path: folder, pattern: "**/*.md" })).toContain("wire.md")
       expect(yield* worker.run("grep", { path: `local:${folder}`, pattern: "Transport" })).toContain("Transport contract")
-      const open = (file: string, member = worker) =>
-        member.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
-      expect(yield* open(note)).toContain(note)
+      expect(yield* open(note, worker)).toContain(note)
       expect(yield* open(note, solo)).toContain("Cannot open this scratchpad document")
       expect(yield* open("\\\\server\\share\\note.md")).toContain("Cannot open a network path")
       expect(yield* open("//server/share/note.md")).toContain("Cannot open a network path")

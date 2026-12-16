@@ -1,5 +1,5 @@
 import { ScratchpadPath } from "@opencode/util/kilocode/scratchpad"
-import { lstatSync, realpathSync, watch, type FSWatcher } from "node:fs"
+import { lstatSync, realpathSync, watch } from "node:fs"
 import { opendir } from "node:fs/promises"
 import path from "node:path"
 import { isInsideWorktree, plansDir } from "../../documents/document-reader"
@@ -12,13 +12,13 @@ const MAX_ENTRIES = 512
 const MAX_DEPTH = 8
 
 /** Only the host chooses the directory, using the same isolated server profile as plan links. */
-export function scratchpadDirectory(state: WorktreeStateManager | undefined, sessionId: string) {
+export function scratchpadDirectory(state: WorktreeStateManager | undefined, sessionId: string, allowMissing = false) {
   if (!state?.getSession(sessionId) && !state?.getFreedChild?.(sessionId)) return
   const id = rootSession(state, sessionId)
   if (!id) return
   const dir = ScratchpadPath.directory(dataDir(), id)
   try {
-    if (dir && ScratchpadPath.safeDirectory(dir)) return dir
+    if (dir && ScratchpadPath.safeDirectory(dir, allowMissing)) return dir
   } catch {
     // A missing or inaccessible data directory must not break ordinary worktree documents.
     return
@@ -87,11 +87,9 @@ async function filesIn(directory: string, current: () => boolean): Promise<strin
   return files
 }
 
-/** A single subscription for the visible Documents panel. A later selection supersedes any pending scan. */
+/** Watch only the visible reader and, when borrowing a preview, the active chat's first note. */
 export class ScratchpadDocuments {
-  private watcher?: FSWatcher
-  private timer?: ReturnType<typeof setTimeout>
-  private revision = 0
+  private readonly subscriptions: (() => void)[] = []
 
   constructor(
     private readonly post: (message: ScratchpadMessage) => void,
@@ -100,32 +98,48 @@ export class ScratchpadDocuments {
   ) {}
 
   dispose() {
-    this.revision++
-    clearTimeout(this.timer)
-    this.watcher?.close()
-    this.watcher = undefined
+    for (const close of this.subscriptions.splice(0)) close()
   }
 
   async handle(message: ScratchpadRequest, state: WorktreeStateManager | undefined) {
     const sessionId = message.sessionId
     if (message.type === "agentManager.scratchpad.list") this.dispose()
     if (!sessionId) return
-    const directory = scratchpadDirectory(state, sessionId)
     if (message.type === "agentManager.scratchpad.reveal") {
+      const directory = scratchpadDirectory(state, sessionId)
       if (directory) this.reveal(directory)
       return
     }
-    const send = (files: string[], changed?: string[]) =>
-      this.post({ type: "agentManager.scratchpad", sessionId, directory, files, changed })
-    if (!directory) return send([])
+    await Promise.all([sessionId, message.candidate].map((id) => id && this.list(id, message, state)))
+  }
 
+  private async list(
+    sessionId: string,
+    message: Extract<ScratchpadRequest, { type: "agentManager.scratchpad.list" }>,
+    state: WorktreeStateManager | undefined,
+  ) {
+    const directory = scratchpadDirectory(state, sessionId)
+    const send = (files: string[], changed?: string[]) =>
+      this.post({ type: "agentManager.scratchpad", sessionId, projectId: message.projectId, directory, files, changed })
+    if (!directory) {
+      const target = message.watch && scratchpadDirectory(state, sessionId, true)
+      if (target) this.watchCreation(target, () => void this.list(sessionId, message, state))
+      return send([])
+    }
+
+    let revision = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    this.subscriptions.push(() => {
+      revision++
+      clearTimeout(timer)
+    })
     const refresh = async (changed?: string[]) => {
-      const revision = ++this.revision
-      const files = await filesIn(directory, () => revision === this.revision).catch((error) => {
+      const scan = ++revision
+      const files = await filesIn(directory, () => scan === revision).catch((error) => {
         this.log(error)
         return []
       })
-      if (revision === this.revision)
+      if (scan === revision)
         send(
           files.sort((a, b) => priority(a) - priority(b) || a.localeCompare(b)),
           changed,
@@ -134,19 +148,36 @@ export class ScratchpadDocuments {
     if (message.watch) {
       const pending = new Set<string>()
       try {
-        this.watcher = watch(directory, { recursive: true }, (_, name) => {
+        const watcher = watch(directory, { recursive: true }, (_, name) => {
           if (name && pending.size < MAX_ENTRIES) pending.add(name.split(path.sep).join("/"))
-          clearTimeout(this.timer)
-          this.timer = setTimeout(() => {
+          clearTimeout(timer)
+          timer = setTimeout(() => {
             // An empty change list refreshes all open tabs if the batch overflowed.
             void refresh(pending.size === MAX_ENTRIES ? [] : [...pending])
             pending.clear()
           }, 100)
         }).on("error", this.log)
+        this.subscriptions.push(() => watcher.close())
       } catch (error) {
         this.log(error)
       }
     }
     await refresh()
+  }
+
+  // Neither scratchpads/ nor the session directory necessarily exists yet.
+  // Check only this path until it appears. watchFile can miss a first write
+  // that lands before its initial asynchronous stat establishes a baseline.
+  private watchCreation(target: string, reload: () => void) {
+    const timer = setInterval(() => {
+      try {
+        if (!lstatSync(target, { throwIfNoEntry: false })) return
+        reload()
+      } catch (error) {
+        this.log(error)
+      }
+      clearInterval(timer)
+    }, 500)
+    this.subscriptions.push(() => clearInterval(timer))
   }
 }

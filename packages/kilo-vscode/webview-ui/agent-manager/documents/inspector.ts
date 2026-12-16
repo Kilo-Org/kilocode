@@ -21,6 +21,7 @@ export function createAgentDocuments(input: {
   close: () => void
 }) {
   const [choice, setChoice] = createSignal<{ project?: string; worktree: string | null; id: string }>()
+  const [notes, setNotes] = createSignal<{ project?: string; id: string }>()
   const sources = createMemo(() => {
     const state = input.store()
     const selected = choice()
@@ -30,11 +31,12 @@ export function createAgentDocuments(input: {
       managed: state.managedSessions(),
       freed: state.freed(),
       owner: input.owner,
-      multi: (id) => input.sessions.get(id)?.agent === "multi-pr",
+      populated: notes()?.project === input.project() ? notes()?.id : undefined,
       choice:
         selected?.worktree === input.selection() && selected.project === input.project() ? selected.id : undefined,
     })
   })
+  const candidate = createMemo(() => sources().candidate)
   const session = createMemo(() => sources().reader)
   const inspector = createDocumentInspector(
     {
@@ -60,14 +62,23 @@ export function createAgentDocuments(input: {
     input.visible,
     input.open,
     input.close,
-    session,
+    // Keep an open document and its review comments in the same scope when the first note arrives.
+    () => session() ?? candidate(),
     input.target,
   )
-  const scratchpad = createScratchpad({ ...input, inspector, session, activity: input.sessions.activityFor })
+  const scratchpad = createScratchpad({
+    ...input,
+    inspector,
+    session,
+    candidate,
+    activity: input.sessions.activityFor,
+    populated: (id) => setNotes(id ? { project: input.project(), id } : undefined),
+  })
   return {
     ...inspector,
     scratchpad,
-    available: () => inspector.available() || sources().owners.length > 1,
+    available: () =>
+      !!session() || sources().owners.length > 1 || inspector.isOpen() || inspector.documents.tabs().length > 0,
     owners: () => sources().owners,
     title: (id: string) => input.sessions.get(id)?.title,
     choose: (id: string) => setChoice({ project: input.project(), worktree: input.selection(), id }),

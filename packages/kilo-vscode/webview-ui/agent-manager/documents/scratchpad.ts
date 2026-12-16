@@ -28,13 +28,17 @@ export function syncScratchpad(inspector: Inspector, message: ScratchpadMessage,
 export function createScratchpad(input: {
   inspector: Inspector
   session: Accessor<string | undefined>
+  candidate: Accessor<string | undefined>
+  populated: (id: string | undefined) => void
   project: Accessor<string | undefined>
   activity: (id: string) => string
   send: (message: ScratchpadRequest) => void
   subscribe: (handler: (message: ExtensionMessage) => void) => () => void
 }) {
   const [result, setResult] = createSignal<ScratchpadMessage>()
-  const current = createMemo(() => (result()?.sessionId === input.session() ? result() : undefined))
+  const current = createMemo(() =>
+    result()?.projectId === input.project() && result()?.sessionId === input.session() ? result() : undefined,
+  )
   const docs = input.inspector.documents
   const path = (file: string) => absolute(current()?.directory ?? "", file)
   const active = createMemo(() => {
@@ -49,28 +53,42 @@ export function createScratchpad(input: {
 
   onCleanup(
     input.subscribe((message) => {
-      if (message.type !== "agentManager.scratchpad" || message.sessionId !== input.session()) return
+      if (message.type !== "agentManager.scratchpad" || message.projectId !== input.project()) return
+      if (message.sessionId === input.candidate()) {
+        if (!message.files.length) {
+          if (message.sessionId === input.session()) syncScratchpad(input.inspector, message, false)
+          input.populated(undefined)
+          return
+        }
+        if (message.sessionId !== input.session()) input.populated(message.sessionId)
+      }
+      if (message.sessionId !== input.session()) return
       const first = !message.changed || !current()?.files.length
       setResult(message)
       syncScratchpad(input.inspector, message, first)
     }),
   )
 
-  // The plugin creates the directory on the first model request. Recheck at activity boundaries until it exists,
-  // and keep the count current while the panel is closed without keeping a filesystem watcher alive.
+  // Watch the first write during a running request too, so Documents is
+  // available before the agent finishes. Idle, closed panels need only a list.
+  const planning = createMemo(() => {
+    const id = input.candidate()
+    return !!id && input.activity(id) === "busy"
+  })
   const activity = createMemo(() => {
     const id = input.session()
     return id ? input.activity(id) : undefined
   })
-  const ready = createMemo(() => !!current()?.directory)
   createEffect((previous: string | undefined) => {
-    const sessionId = visible() ? input.session() : undefined
+    const candidate = visible() ? input.candidate() : undefined
+    const sessionId = visible() ? input.session() ?? candidate : undefined
     if (!sessionId && !previous) return
-    const watch = !!sessionId && input.inspector.isOpen()
-    if (sessionId && (!watch || !ready())) activity()
+    const watch = !!sessionId && (input.inspector.isOpen() || planning())
+    if (sessionId && !watch) activity()
     input.send({
       type: "agentManager.scratchpad.list",
       sessionId: sessionId ?? null,
+      candidate: candidate !== sessionId ? candidate : undefined,
       projectId: input.project(),
       watch,
     })

@@ -11,7 +11,7 @@ Use Agent Manager worktrees when new work would conflict with an unrelated branc
 - Infer the delivery goal from the conversation. Carry it into clearly related follow-ups and worker prompts without asking again. For example, after "create the PR", a related "also in parallel" fix in another worktree gets its own PR. Respect local-only and draft instructions. Without an established PR goal, default to verified local edits.
 - Identify dependencies, target branches and combined verification. Start independent tasks together. Set `versions` only for alternative solutions to the same task. Use `baseBranch` for a specific existing base; your uncommitted edits are not shared. Wait for prerequisites to land before starting dependent changes unless stacking was requested.
 - Workers do not see your conversation. Give each a short `name` and a self-contained `prompt` with scope, interfaces, verification, target and the delivery goal (e.g. "implement, verify and open a non-draft PR"). Only the parent may merge, with explicit user authorization. Track your own PR separately.
-- Start the workers before using the board or scratchpad. Use the `Shared scratchpad:` path supplied after delegation; never search the environment, profiles or other projects for it.
+- Start the workers before using the board. You can prepare notes before delegation using only the supplied `Shared scratchpad:` path. Never search the environment, profiles or other projects for it.
 
 ## Coordinate
 

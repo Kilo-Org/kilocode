@@ -19,12 +19,13 @@ export interface AgentManagerDocumentMessage extends DocumentPayload {
 }
 
 export type ScratchpadRequest =
-  | { type: "agentManager.scratchpad.list"; sessionId: string | null; watch: boolean; projectId?: string }
+  | { type: "agentManager.scratchpad.list"; sessionId: string | null; watch: boolean; projectId?: string; candidate?: string }
   | { type: "agentManager.scratchpad.reveal"; sessionId: string; projectId?: string }
 
 export interface ScratchpadMessage {
   type: "agentManager.scratchpad"
   sessionId: string
+  projectId?: string
   /** Absent for a session without a scratchpad. File names are relative to this directory. */
   directory?: string
   files: string[]
