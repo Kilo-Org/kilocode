@@ -130,6 +130,47 @@ You can also set the API key via an environment variable instead of putting it i
 {% /tab %}
 {% /tabs %}
 
+### Example: Inference.net
+
+[Inference.net](https://inference.net/) exposes an OpenAI-compatible API at `https://api.inference.net/v1` (with `/v1/models` auto-detection) and an Anthropic Messages endpoint at `https://api.inference.net/v1/messages`, with up to 90% automatic prompt-cache savings and default Zero Data Retention (ZDR) on eligible models.
+
+- **VSCode Custom provider:** Set **Provider API** to `OpenAI Compatible`, **Base URL** to `https://api.inference.net/v1`, paste your `INFERENCE_API_KEY`, and click **Fetch models**.
+- **CLI (`kilo.json`):**
+
+```jsonc
+{
+  "provider": {
+    "inference-net": {
+      "npm": "@ai-sdk/openai-compatible",
+      "env": ["INFERENCE_API_KEY"],
+      "models": {
+        "moonshotai/kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "limit": { "context": 1048576, "output": 1048576 },
+        },
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "limit": { "context": 1040000, "output": 393216 },
+        },
+        "glm-5.3": {
+          "name": "GLM-5.3",
+          "limit": { "context": 1048576, "output": 943718 },
+        },
+        "kimi-k3.1-pro-cyber": {
+          "name": "Kimi K3.1 Pro Cyber",
+          "limit": { "context": 1048576, "output": 1048576 },
+        },
+      },
+      "options": {
+        "baseURL": "https://api.inference.net/v1",
+      },
+    },
+  },
+}
+```
+
+See [https://inference.net/models.json](https://inference.net/models.json) for the live model catalog, context limits, and pricing.
+
 ### Full Endpoint URL Support
 
 Kilo Code supports full endpoint URLs in the Base URL field, providing greater flexibility for provider configuration:
