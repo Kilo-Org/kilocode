@@ -564,16 +564,17 @@ describe("agent manager tool start", () => {
     )
   })
 
-  it("shares notes with local helpers but follows only owned worktree links for Swarm membership", async () => {
+  it("keeps the original board and scratchpad, but delegates only from a direct owner's original checkout", async () => {
     const client = deps().getClient()
     const sessions = [
       { id: "ses_root", worktreeId: null },
       { id: "ses_worker", worktreeId: "wt-existing", parentSessionId: "ses_root" },
       { id: "ses_guest", worktreeId: "wt-existing", parentSessionId: "ses_root" },
+      { id: "ses_nested", worktreeId: "wt-nested", parentSessionId: "ses_worker" },
     ]
     const state = {
       getSession: (id: string) => sessions.find((session) => session.id === id),
-      getWorktree: (id: string) => ({ id, ownerSessionId: "ses_worker" }),
+      getWorktree: (id: string) => ({ id, ownerSessionId: id === "wt-existing" ? "ses_worker" : "ses_nested" }),
       addSession: mock(() => {}),
       ownWorktree: mock(() => {}),
     }
@@ -588,18 +589,40 @@ describe("agent manager tool start", () => {
       },
     })
     const tasks = [{ prompt: "Check" }]
-    for (const sessionID of ["ses_worker", "ses_guest", "ses_unfiled"])
-      await startFromTool(host, { requestID: `am-${sessionID}`, sessionID, swarm: true, mode: "worktree", tasks })
-    await startFromTool(host, { requestID: "am-local", sessionID: "ses_worker", swarm: true, mode: "local", tasks })
+    const request = { sessionID: "ses_root", swarm: true, mode: "worktree", tasks }
+    const grant = { root: "ses_root", worktreeID: "wt-existing" }
+    await startFromTool(host, parseToolRequest({ ...request, tasks: [{ prompt: "Split CI", allowDelegation: true }] })!)
     const shared = { ...PLATFORM_METADATA, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "ses_root" }
-    expect(metadata[0]).toEqual({ ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_root" })
-    expect(metadata[1]).toEqual({ ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_guest" })
-    expect(metadata[2]).toEqual(PLATFORM_METADATA)
+    const swarm = { ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_root" }
+    expect(metadata[0]).toEqual({ ...swarm, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: { ...grant, worktreeID: "wt-1" } })
+    const nested = { ...request, sessionID: "ses_worker", delegation: grant }
+    await startFromTool(host, parseToolRequest(nested)!)
+    expect(metadata[1]).toEqual(swarm)
+    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_2", "wt-1", "ses_worker")
+    expect(client.session.synthetic).toHaveBeenLastCalledWith(expect.objectContaining({
+      sessionID: "ses_child_2", text: assignment("ses_worker", "Check"),
+    }))
+    for (const invalid of [
+      { delegation: undefined },
+      { delegation: { ...grant, root: "ses_other" } },
+      { delegation: { ...grant, worktreeID: "wt-old" } },
+      { sessionID: "ses_guest" },
+      { sessionID: "ses_unfiled" },
+      { sessionID: "ses_nested", delegation: { root: "ses_worker", worktreeID: "wt-nested" } },
+      { tasks: [{ prompt: "Split again", allowDelegation: true }] },
+      { swarm: false },
+      { mode: "local", worktreeID: "wt-existing" },
+    ]) await startFromTool(host, parseToolRequest({ ...nested, ...invalid })!)
+    expect(host.createWorktree).toHaveBeenCalledTimes(2)
+    expect(client.session.create).not.toHaveBeenCalled()
+    await startFromTool(host, { requestID: "am-local", sessionID: "ses_root", swarm: true, mode: "local", tasks })
     expect(client.session.create).toHaveBeenCalledWith(expect.objectContaining({ metadata: shared }))
-    expect(state.addSession).toHaveBeenLastCalledWith("ses-local", null, "ses_worker")
+    expect(state.addSession).toHaveBeenLastCalledWith("ses-local", null, "ses_root")
     expect(host.delegated).toHaveBeenCalledTimes(2)
 
     // A sidebar conversation can already have a Local filing in the same project.
+    await startFromTool(host, parseToolRequest({ ...request, sessionID: "ses_unfiled" })!)
+    expect(metadata[2]).toEqual(PLATFORM_METADATA)
     await startFromTool(host, parseToolRequest({ sessionID: "ses_root", mode: "worktree", swarm: false, tasks })!)
     expect(metadata[3]).toEqual(PLATFORM_METADATA)
     expect(state.addSession).toHaveBeenLastCalledWith("ses_child_4", "wt-1", undefined)

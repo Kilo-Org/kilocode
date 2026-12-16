@@ -43,7 +43,7 @@ const models = [
 
 const runtime: Runtime = {
   permission: { assert: () => Effect.void },
-  session: { model: () => Effect.succeed(undefined), swarm: () => Effect.succeed(false) },
+  session: { get: () => Effect.succeed(undefined), swarm: () => Effect.succeed(false) },
   agents: { list: () => Effect.succeed([]), get: () => Effect.succeed(undefined) },
   models: { list: () => Effect.succeed(models), default: () => Effect.succeed(undefined) },
   manager: {

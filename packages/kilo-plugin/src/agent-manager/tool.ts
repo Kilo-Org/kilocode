@@ -2,6 +2,7 @@ import type { AssertInput } from "@opencode/plugin/permission"
 import { Agent } from "@opencode/schema/agent"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { Model } from "@opencode/schema/model"
+import type { Session } from "@opencode/schema/session"
 import { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
 import MODELS_DESCRIPTION from "./agent-manager-models.txt"
@@ -18,7 +19,7 @@ type WorktreeParams = Extract<Params, { action: "refresh" | "move" | "release" |
 export interface Runtime {
   readonly permission: { readonly assert: (input: AssertInput) => Effect.Effect<void, unknown> }
   readonly session: {
-    readonly model: (sessionID: string) => Effect.Effect<Model.Ref | undefined>
+    readonly get: (sessionID: Tool.Context["sessionID"]) => Effect.Effect<Pick<Session.Info, "model" | "metadata" | "parentID"> | undefined>
     readonly swarm: (sessionID: Tool.Context["sessionID"]) => Effect.Effect<boolean>
   }
   readonly agents: {
@@ -171,9 +172,8 @@ export function makeTools(runtime: Runtime, swarm = false) {
           return yield* worktree(runtime, context, params)
         }
 
-        const invoking =
-          (yield* runtime.session.model(context.sessionID)) ??
-          (yield* runtime.agents.get(context.agent))?.model
+        const caller = yield* startContext(runtime, context, params)
+        const invoking = caller.model
         const source: Source | undefined = invoking
           ? {
               model: { providerID: invoking.providerID, modelID: invoking.id },
@@ -240,7 +240,7 @@ export function makeTools(runtime: Runtime, swarm = false) {
         yield* runtime.start({
           requestID,
           sessionID: context.sessionID,
-          swarm: yield* runtime.session.swarm(context.sessionID),
+          ...caller.scope,
           mode: params.mode,
           ...(params.worktreeID != null ? { worktreeID: params.worktreeID } : {}),
           ...(params.versions != null ? { versions: params.versions } : {}),
@@ -299,6 +299,56 @@ export function makeTools(runtime: Runtime, swarm = false) {
   return { agentManager, models, swarm }
 }
 
+const isGrant = Schema.is(KiloAgentManagerRpc.Delegation)
+
+const startContext = Effect.fnUntraced(function* (
+  runtime: Runtime,
+  context: Tool.Context,
+  params: Extract<Params, { mode: string }>,
+) {
+  const caller = yield* runtime.session.get(context.sessionID)
+  const swarm = yield* runtime.session.swarm(context.sessionID)
+  const delegation = yield* delegationFor(caller, swarm, params)
+  const model = caller?.model ?? (yield* runtime.agents.get(context.agent))?.model
+  return { model, scope: { swarm, ...(delegation && { delegation }) } }
+})
+
+function delegationFor(
+  caller: Pick<Session.Info, "metadata" | "parentID"> | undefined,
+  managed: boolean,
+  params: Extract<Params, { mode: string }>,
+) {
+  const metadata = caller?.metadata
+  const root = metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY]
+  const grant = metadata?.[KiloAgentManagerRpc.DELEGATION_METADATA_KEY]
+  const notes = metadata?.[KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]
+  const granting = params.tasks.some((task) => task.allowDelegation)
+  const fail = (message: string) => Effect.fail(new Tool.Error({ message }))
+  if (!caller || caller.parentID) return fail("Only primary sessions can start Agent Manager sessions.")
+  if (root === undefined && notes === undefined) {
+    const unprompted = params.tasks.some((task) => task.allowDelegation && !task.prompt?.trim())
+    if (granting && (!managed || params.mode !== "worktree" || unprompted))
+      return fail("Only the Swarm root can allow delegation on a prompted worktree assignment.")
+    return Effect.succeed(undefined)
+  }
+  if (!managed || !isGrant(grant) || grant.root !== root || root !== notes)
+    return fail("This assignment does not allow starting Agent Manager sessions. Report conflicts to your parent.")
+  if (granting || params.mode !== "worktree" || params.tasks.some((task) => !task.prompt?.trim()))
+    return fail("Delegate only prompted worktree tasks. Your workers cannot delegate further.")
+  return Effect.succeed(grant)
+}
+
+function taskOptions(task: TaskInput) {
+  return {
+    ...(task.allowDelegation && { allowDelegation: true }),
+    ...(task.prompt != null ? { prompt: task.prompt } : {}),
+    ...(task.name != null ? { name: task.name } : {}),
+    ...(task.branchName != null ? { branchName: task.branchName } : {}),
+    ...(task.baseBranch?.trim() ? { baseBranch: task.baseBranch.trim() } : {}),
+    ...(task.agent?.trim() ? { agent: task.agent.trim() } : {}),
+  }
+}
+
 function select(
   task: TaskInput,
   models: ReadonlyArray<Model.Info>,
@@ -306,13 +356,7 @@ function select(
   preferred: string | undefined,
   index: number,
 ): Selected {
-  const base = {
-    ...(task.prompt != null ? { prompt: task.prompt } : {}),
-    ...(task.name != null ? { name: task.name } : {}),
-    ...(task.branchName != null ? { branchName: task.branchName } : {}),
-    ...(task.baseBranch?.trim() ? { baseBranch: task.baseBranch.trim() } : {}),
-    ...(task.agent?.trim() ? { agent: task.agent.trim() } : {}),
-  }
+  const base = taskOptions(task)
   if (!task.model?.trim() && !task.variant?.trim()) {
     return { task: task.prompt?.trim() && source ? { ...base, ...source } : base }
   }

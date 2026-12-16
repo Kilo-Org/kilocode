@@ -128,8 +128,7 @@ export const KiloAgentManagerPlugin = define<FSUtil.Service | Global.Service | S
       permission: { assert: (input) => ctx.permission.assert(input) },
       session: {
         swarm: (sessionID) => swarmSession(ctx, sessionID),
-        model: (sessionID) =>
-          lookup(SessionID.make(sessionID)).pipe(Effect.map((session) => session?.model)),
+        get: lookup,
       },
       agents: {
         list: () => ctx.agent.list().pipe(Effect.map((result) => result.data), Effect.orDie),

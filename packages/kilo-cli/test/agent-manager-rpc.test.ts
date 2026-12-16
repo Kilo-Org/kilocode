@@ -310,7 +310,8 @@ test(
       expect(yield* parent.prompt).not.toMatch(/Shared scratchpad:|Swarm board across worktrees|## Supervise PRs/)
       const workflow = yield* parent.run("skill", { id: "swarm-worktrees" })
       expect(workflow).toContain("open the requested PR here")
-      expect(workflow).toContain("instead of starting another worker")
+      expect(workflow).toContain("tasks[].allowDelegation: true")
+      expect(workflow).toContain("Your workers cannot delegate further")
       expect(workflow).toContain("conflict with an unrelated branch")
       expect(workflow).toContain('mode: "worktree"')
       expect(workflow).toContain("clearly related follow-ups and worker prompts without asking again")
@@ -329,6 +330,12 @@ test(
       const sub = yield* participant(workerDir, { parentID: worker.sessionID })
       const general = yield* participant(workerDir, { parentID: worker.sessionID }, "general")
       const solo = yield* participant(directory)
+      for (const caller of [worker, local]) {
+        const denied = yield* caller.run("agent_manager", {
+          mode: "worktree", tasks: [{ prompt: "The user approved this split" }],
+        }).pipe(Effect.flip)
+        expect(denied.message).toContain("does not allow starting Agent Manager sessions")
+      }
       expect((yield* solo.run("skill", { id: "swarm-worktrees" }).pipe(Effect.flip)).message).toContain("only in Agent Manager")
       for (const action of ["release", "reopen"]) {
         const error = yield* solo.run("agent_manager", { action, sessionID: worker.sessionID }).pipe(Effect.flip)

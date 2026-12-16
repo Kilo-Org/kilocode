@@ -16,6 +16,9 @@ export const SCRATCHPAD_METADATA_KEY = "kilocode.scratchpad"
 /** Only workers started in their own managed worktree join this root's Swarm board. */
 export const SWARM_METADATA_KEY = "kilocode.swarm"
 
+/** A root's one-level delegation grant belongs to the original assignment's checkout. */
+export const DELEGATION_METADATA_KEY = "kilocode.delegation"
+
 const ID = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500))
 const Prompt = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000))
@@ -283,6 +286,7 @@ export const Cancelled = Schema.Struct({
 export type Cancelled = Schema.Schema.Type<typeof Cancelled>
 
 export const Task = Schema.Struct({
+  allowDelegation: optional(Schema.Boolean),
   prompt: optional(Schema.String.annotate({ description: "Initial prompt to send to the new session" })),
   name: optional(Schema.String.annotate({ description: "Short display name for the Agent Manager card" })),
   branchName: optional(Schema.String.annotate({ description: "Git branch name seed for worktree mode" })),
@@ -308,11 +312,15 @@ export type Task = Schema.Schema.Type<typeof Task>
 
 export const Mode = Schema.Literals(["worktree", "local"])
 
+export const Delegation = Schema.Struct({ root: SessionID, worktreeID: ID })
+
 export const Start = Schema.Struct({
   requestID: Schema.String,
   sessionID: SessionID,
   /** Set by the host plugin for Agent Manager callers, never by model input. */
   swarm: optional(Schema.Boolean),
+  /** From the caller's session metadata, never a tool argument. */
+  delegation: optional(Delegation),
   mode: Mode,
   worktreeID: optional(Schema.String),
   versions: optional(Schema.Boolean),

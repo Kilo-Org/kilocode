@@ -81,6 +81,43 @@ test("two workers finishing together wake only their parent, once, with separate
   expect(epicMessages({ "kilo.epicMessages": [messages![0], null] })).toBeUndefined()
 })
 
+test.each(["succeeded", "failed"])("an idle supervisor reports a nested %s outcome through its own parent", async (result) => {
+  using t = setup()
+  t.children[1]!.parentSessionId = "ses_api"
+  t.updates.delegated("ses_api")
+  t.updates.delegated("ses_web")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts.splice(0)).toMatchObject([{ sessionID: "ses_parent" }])
+
+  t.emit(`session.execution.${result}`, "ses_web")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toMatchObject([{ sessionID: "ses_api" }])
+  expect(t.prompts[0]!.text).toContain(result === "failed" ? "stopped with an error" : "Done")
+  t.prs.set("api", pr)
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts.map((prompt) => prompt.sessionID)).toEqual(["ses_api", "ses_parent"])
+  expect(epicMessages(t.prompts[1]!.metadata)).toMatchObject([{ from: "ses_api", body: "**Done** ses_api" }])
+})
+
+test("nested updates do not restore supervision after the user takes over", async () => {
+  using t = setup()
+  t.children[1]!.parentSessionId = "ses_api"
+  t.updates.delegated("ses_web")
+  t.updates.userPrompted("ses_api")
+  t.emit("session.execution.succeeded", "ses_web")
+  await advance(10)
+  await advance(300)
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts.map((prompt) => prompt.sessionID)).toEqual(["ses_api"])
+})
+
 test("a reply to the parent replaces the completion, but not a subsequent execution error", async () => {
   using t = setup()
   for (const result of ["succeeded", "failed"]) {

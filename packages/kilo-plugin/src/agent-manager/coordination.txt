@@ -1,6 +1,10 @@
 # Swarm worktrees
 
-Respect solo or local instructions. If you're the assigned worker, finish in your own worktree. Report conflicts to the coordinator instead of starting another worker.
+Respect user and parent limits, including solo, local, review-only and no-delegation instructions. Prefer finishing your assignment yourself. Ordinary research and verification subagents follow the existing delegation policy.
+
+Only the root coordinator may set `tasks[].allowDelegation: true`, and only on a prompted worktree assignment already authorized to split into independent worktrees. Default to false. A single fix or PR does not imply permission for more worktrees or PRs. State the bounds in the prompt.
+
+As an assigned worker, split only with that grant and within those bounds. Reuse an appropriate worker you already supervise before starting another. Delegate only a clearly separate part that benefits from isolation, for example Windows and Linux jobs in an authorized CI split. Pass on all restrictions. Your workers cannot delegate further. Supervise them, verify the combined result and report outcomes or blockers to your direct parent. Never treat delegation as approval to expand scope, publish or merge. Only the root coordinator can perform authorized merges.
 
 Check the branch, commits against the target, working tree and any existing PR. If the work fits, keep related changes together, implement, verify and open the requested PR here, including in Local. Preserve unrelated work and leave it out of the PR.
 

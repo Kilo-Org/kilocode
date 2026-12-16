@@ -2,6 +2,12 @@ import { SessionID } from "@opencode/schema/session-id"
 import { Schema } from "effect"
 
 const Task = Schema.Struct({
+  allowDelegation: Schema.optional(
+    Schema.NullOr(Schema.Boolean).annotate({
+      description:
+        "Root Swarm coordinator only. Set true only when this assignment may be split into independent worktrees. Defaults to false. Does not authorize PRs or merging.",
+    }),
+  ),
   prompt: Schema.optional(
     Schema.NullOr(Schema.String).annotate({ description: "Initial prompt to send to the new session" }),
   ),

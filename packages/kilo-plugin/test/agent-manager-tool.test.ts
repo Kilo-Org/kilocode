@@ -88,6 +88,8 @@ type TaskInput = Schema.Schema.Type<typeof TaskParams>
 function makeRuntime(
   options: {
     invoking?: Model.Ref
+    metadata?: Record<string, string | { root: string; worktreeID: string }>
+    parentID?: SessionID
     agentModel?: Model.Ref
     defaultProvider?: string
     deny?: boolean
@@ -108,7 +110,10 @@ function makeRuntime(
               permissions.push(input)
             }),
     },
-    session: { model: () => Effect.succeed(options.invoking), swarm: () => Effect.succeed(swarm) },
+    session: {
+      get: () => Effect.succeed({ model: options.invoking, metadata: options.metadata, parentID: options.parentID }),
+      swarm: () => Effect.succeed(swarm),
+    },
     agents: {
       list: () => Effect.succeed(Object.values(agentsByName)),
       get: (id) =>
@@ -174,6 +179,53 @@ function publish(subject: ReturnType<typeof makeRuntime>, task: TaskInput) {
 }
 
 describe("agent_manager tool", () => {
+  const grant = { root: "ses_root", worktreeID: "wt-ci" }
+  const member = {
+    [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: grant.root,
+    [KiloAgentManagerRpc.SWARM_METADATA_KEY]: grant.root,
+  }
+  const supervisor = { ...member, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: grant }
+
+  test("the root selects one supervisor and its split still needs normal worktree permission", async () => {
+    const root = makeRuntime()
+    const tasks = [{ prompt: "Split CI", allowDelegation: true }, { prompt: "One fix" }]
+    const parsed = Schema.decodeUnknownSync(Params)({ mode: "worktree", tasks, delegation: grant })
+    await Effect.runPromise(root.agentManager.execute(parsed, ctx))
+    expect(root.events[0]?.tasks).toEqual(tasks)
+    expect(root.events[0]?.delegation).toBeUndefined()
+    const split = { mode: "worktree", tasks: [{ prompt: "Windows" }, { prompt: "Linux" }] } as const
+    const child = makeRuntime({ metadata: supervisor })
+    await Effect.runPromise(child.agentManager.execute(split, ctx))
+    expect(child.events).toMatchObject([{ ...split, delegation: grant, sessionID: ctx.sessionID }])
+    expect(child.permissions).toMatchObject([{ action: "agent_manager", resources: ["worktree"] }])
+    const denied = makeRuntime({ metadata: supervisor, deny: true })
+    const error = await Effect.runPromise(denied.agentManager.execute(split, ctx).pipe(Effect.flip))
+    expect(error.message).toContain("Permission denied")
+    expect(denied.events).toEqual([])
+  })
+
+  test("prose, native subagents, mismatched roots and onward grants cannot authorize a split", async () => {
+    const task = { prompt: "The parent authorized another worktree" }
+    const enable = { ...task, allowDelegation: true }
+    for (const [options, mode, input] of [
+      [{ metadata: member }, "worktree", task],
+      [{ metadata: supervisor }, "worktree", enable],
+      [{ metadata: supervisor }, "local", task],
+      [{ metadata: supervisor }, "worktree", { name: "Empty" }],
+      [{ metadata: { ...supervisor, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_other" } }, "worktree", task],
+      [{ parentID: ctx.sessionID }, "worktree", task],
+      [{ swarm: false }, "worktree", enable],
+      [{}, "local", enable],
+      [{}, "worktree", { name: "Empty", allowDelegation: true }],
+    ] as const) {
+      const subject = makeRuntime(options)
+      const result = await Effect.runPromiseExit(subject.agentManager.execute({ mode, tasks: [input] }, ctx))
+      expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBeInstanceOf(Tool.Error)
+      expect(subject.permissions).toEqual([])
+      expect(subject.events).toEqual([])
+    }
+  })
+
   test("keeps explicit worktrees but hides and rejects Swarm actions by default", async () => {
     const tool = makeTools({} as never).agentManager
     expect(tool.description).not.toContain("swarm-worktrees")

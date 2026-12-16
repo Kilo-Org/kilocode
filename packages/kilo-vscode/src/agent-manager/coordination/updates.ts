@@ -66,7 +66,7 @@ const FINISHED = new Set(["session.execution.succeeded", "session.execution.fail
 
 export class AgentUpdates {
   /** Children on a turn their parent gave them. The user prompting a child takes it over until the parent prompts again. */
-  private readonly expecting = new Map<string, "assigned" | "replied">()
+  private readonly expecting = new Map<string, "assigned" | "replied" | "supervising">()
   private readonly completions = new Map<string, Completion>()
   private readonly busy = new Set<string>()
   /** Last acknowledged state. Leave changes unacknowledged while busy or collecting a batch. */
@@ -190,12 +190,12 @@ export class AgentUpdates {
     const failed = completion.failed
     if (!failed) await this.deps.refresh?.(child.projectId, child.worktreeId)
     if (this.completions.get(sessionId) !== completion) return
-    const replied = this.expecting.get(sessionId) === "replied"
+    const assignment = this.expecting.get(sessionId)
     this.expecting.delete(sessionId)
     this.clearWait(sessionId)
     // Let PR supervision report the result once, after CI settles. Always surface execution errors.
     const pr = this.deps.prs(child.projectId).get(child.worktreeId)
-    if (!failed && (replied || (pr && this.tracking(child, pr)))) {
+    if (!failed && (assignment === "replied" || (assignment !== "supervising" && pr && this.tracking(child, pr)))) {
       this.completions.delete(sessionId)
       return
     }
@@ -432,6 +432,9 @@ export class AgentUpdates {
       )
       .then(
         () => {
+          // A supervisor may have gone idle after dispatch. Its response to this update
+          // belongs to its own parent, even when its own PR is already being tracked.
+          if (!this.takenOver.has(parent) && this.child(parent)) this.expecting.set(parent, "supervising")
           for (const item of updates) item.acknowledge?.()
           return undefined
         },
