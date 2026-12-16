@@ -109,7 +109,14 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     },
     async status() { expect(storeState.held).toBe(false); counts.status++; return true },
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
-    async organizations() { throw new Error("unexpected organization discovery") },
+    async organizations() {
+      return {
+        expiresAt: Date.now() + 60_000,
+        account: sub,
+        profile: { ...profile, organizations: [], hasPersonalAccount: true },
+        state: { status: "available", organizations: [], hasPersonalAccount: true, lockedOrganizationId: null },
+      }
+    },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false, scope: "personal" } },
     async gateway() { throw new Error("unexpected Gateway call") },
     async autoRouting() { throw new Error("unexpected auto-routing call") },
@@ -743,6 +750,44 @@ test.each(["context", "policy", "consent"])(
     expect(events).toContain("revoke")
     const snapshot = await account.read()
     expect(snapshot.state).toMatchObject({ state: "failed", reason: fault === "policy" ? "denied" : "unavailable" })
+  },
+)
+
+test.each(["mismatch", "unavailable", "no-org"])(
+  "fresh enrollment fails when the initial account context cannot be verified: %s",
+  async (fault) => {
+    const { account, issuer, issued, storeState, events } = fixture()
+    const expiresAt = Date.now() + 60_000
+    issuer.organizations = async () => {
+      if (fault === "mismatch") throw new AccountError("Unexpected Kilo profile identity", "account_mismatch")
+      if (fault === "unavailable")
+        return {
+          expiresAt,
+          account: sub,
+          state: {
+            status: "unavailable",
+            reason: "context_unavailable",
+            message: "Kilo account context is temporarily unavailable. Try again shortly.",
+          },
+        }
+      return {
+        expiresAt,
+        account: sub,
+        profile: { ...profile, organizations: [], hasPersonalAccount: false },
+        state: { status: "available", organizations: [], hasPersonalAccount: false, lockedOrganizationId: null },
+      }
+    }
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await rejects(account.complete(challenge.attemptID), {
+      reason: fault === "mismatch" ? "account_mismatch" : "unavailable",
+    })
+    expect(storeState.record).toBeUndefined()
+    expect(events).toContain("revoking")
+    expect(events).toContain("revoke")
+    expect(await account.read()).toMatchObject({
+      state: { state: "failed", reason: fault === "mismatch" ? "account_mismatch" : "unavailable" },
+    })
   },
 )
 

@@ -128,13 +128,36 @@ export async function enroll<T>(
 type LoginPolicy = { policy?: PolicyGrant } | { failure: unknown }
 
 async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal): Promise<LoginPolicy> {
-  const context = await oauth.organizations(grant, signal, true).catch(() => undefined)
-  if (!context) return {}
+  let context: Awaited<ReturnType<AccountClient["organizations"]>>
+  try {
+    context = await oauth.organizations(grant, signal, true)
+  } catch (error) {
+    signal.throwIfAborted()
+    return { failure: error }
+  }
   const { state, profile, expiresAt } = context
-  if (state.status !== "available" || !profile || Date.now() >= expiresAt) return {}
+  if (state.status !== "available")
+    return { failure: new AccountContextError({ reason: state.reason, message: state.message }) }
+  if (!profile || Date.now() >= expiresAt)
+    return {
+      failure: new AccountContextError({
+        reason: "context_unavailable",
+        message: "Kilo account context is temporarily unavailable. Try again shortly.",
+      }),
+    }
   if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked") return {}
   const org = state.lockedOrganizationId ?? defaultOrganizationId(profile)
-  if (!org || !state.organizations.some((item) => item.id === org)) return {}
+  if (!org || !state.organizations.some((item) => item.id === org)) {
+    if (state.hasPersonalAccount && !state.lockedOrganizationId) return {}
+    return {
+      failure: new AccountContextError({
+        reason: state.hasPersonalAccount ? "organization_unknown" : "personal_account_disabled",
+        message: state.hasPersonalAccount
+          ? "The selected organization is no longer available."
+          : "Personal account access is disabled.",
+      }),
+    }
+  }
   const required = state.lockedOrganizationId === org || !state.hasPersonalAccount
   let policy: PolicyGrant | undefined
   try {
