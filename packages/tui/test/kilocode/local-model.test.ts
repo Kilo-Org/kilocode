@@ -14,7 +14,10 @@ afterEach(() => {
   else process.env.OPENCODE_APP_DIR_NAME = previous
 })
 
-function launch(state: string, options: { pin?: string; models?: string[]; resume?: boolean; model?: string } = {}) {
+function launch(
+  state: string,
+  options: { pin?: string; models?: string[]; resume?: boolean; model?: string; google?: boolean } = {},
+) {
   const saved = session("ses_saved", { providerID: "provider", id: "durable" })
   const location = { directory }
   return createAppFixture({
@@ -23,6 +26,7 @@ function launch(state: string, options: { pin?: string; models?: string[]; resum
       animations: false,
       keybinds: {
         "agent.cycle": "f6",
+        "provider.connect": "f7",
         "model.list": "f8",
         "model.dialog.favorite": "f9",
         "model.cycle_favorite": "f10",
@@ -36,15 +40,34 @@ function launch(state: string, options: { pin?: string; models?: string[]; resum
           location,
           data: [agent("build", options.pin ? { providerID: "provider", id: options.pin } : undefined), agent("plan")],
         })
-      if (url.pathname === "/api/provider") return json({ location, data: [{ id: "provider", name: "Provider" }] })
-      if (url.pathname === "/api/model")
+      if (options.google && url.pathname === "/api/integration")
         return json({
           location,
-          data: (options.models ?? ["global", "alpha", "beta", "durable"]).map((id) => ({
-            ...model(id),
-            name: `Model ${id}`,
-          })),
+          data: [
+            {
+              id: "google-ai-plan",
+              name: "Google AI Plan",
+              connections: [],
+              methods: [{ id: "sign-in", type: "external", label: "Sign in" }],
+            },
+          ],
         })
+      if (options.google && url.pathname === "/api/integration/google-ai-plan/connect/external")
+        return new Response(null, { status: 204 })
+      if (url.pathname === "/api/provider") {
+        const providers = [{ id: "provider", name: "Provider" }]
+        if (options.google) providers.push({ id: "google-ai-plan", name: "Google AI Plan" })
+        return json({ location, data: providers })
+      }
+      if (url.pathname === "/api/model") {
+        const models = (options.models ?? ["global", "alpha", "beta", "durable"]).map((id) => ({
+          ...model(id),
+          name: `Model ${id}`,
+        }))
+        if (options.google)
+          models.push({ ...model("gemini-4-hydrogen", ["low", "high"]), providerID: "google-ai-plan", name: "Model Hydrogen" })
+        return json({ location, data: models })
+      }
       if (url.pathname === `/api/session/${saved.id}`) return json({ data: saved })
       if (url.pathname === `/api/session/${saved.id}/message`) return json({ data: [], cursor: {} })
       if (url.pathname === `/api/session/${saved.id}/inbox`) return json({ data: [] })
@@ -89,6 +112,23 @@ test("fresh TUI restores each agent's explicit pick ahead of the top-level model
   await expectModel(restarted, "Build", "alpha")
   restarted.mockInput.pressKey("F6")
   await expectModel(restarted, "Plan", "beta")
+})
+
+test("the Google AI Plan sign-in preset replaces the active agent's previous pick across restarts", async () => {
+  await using state = await tmpdir()
+  {
+    await using app = await launch(state.path, { google: true })
+    await expectModel(app, "Build", "global")
+    await pick(app, "Build", "alpha")
+    app.mockInput.pressKey("F7")
+    await app.waitForFrame((frame) => frame.includes("Google AI Plan") && frame.includes("Connect an integration"))
+    app.mockInput.pressEnter()
+    await expectModel(app, "Build", "Hydrogen")
+  }
+  await using restarted = await launch(state.path, { google: true })
+  await expectModel(restarted, "Build", "Hydrogen")
+  restarted.mockInput.pressKey("F6")
+  await expectModel(restarted, "Plan", "global")
 })
 
 test("an explicit --model launch stays per-invocation and does not rewrite the agent's pick", async () => {

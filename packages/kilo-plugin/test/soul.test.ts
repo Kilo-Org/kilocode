@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { SystemPart } from "@opencode/ai/effect"
+import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
 import { Config } from "@opencode/core/config"
@@ -16,10 +17,12 @@ import { ClaudeSystemPrompt } from "@opencode/core/plugin/provider/claude-agent/
 import { ClaudeProvider } from "@opencode/core/plugin/provider/claude-agent/provider"
 import { KiloPlugin } from "@opencode/core/plugin/provider/attribution"
 import { Provider } from "@opencode/core/provider"
+import { Skill } from "@opencode/core/skill"
 import type { SessionContext } from "@opencode/plugin/effect/session"
 import { Agent } from "@opencode/schema/agent"
 import { Document } from "@opencode/schema/config"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { Global } from "@opencode/util/global"
 import { Effect } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
@@ -233,25 +236,66 @@ describe("Kilo delegation", () => {
     })),
   )
 
-  it.live("keeps project guidance and points Code Mode callers to the workflow skill", () =>
+  for (const [path, listed] of [
+    ["skill://codemode-agents/SKILL.md", false],
+    ["/repo/skills/codemode-agents/SKILL.md", true],
+  ] as const) {
+    it.live(`keeps ${path} loadable with generic skill listing ${listed ? "enabled" : "disabled"}`, () =>
+      gateway(Effect.gen(function* () {
+        const skills = yield* Skill.Service
+        yield* skills.transform((editor) => {
+          editor.add(Skill.Info.make({
+            id: Skill.ID.make("codemode-agents"),
+            name: Skill.Name.make("Code Mode agents"),
+            path: AbsolutePath.make(path),
+            description: "Use agent() in Code Mode",
+            content: "Workflow instructions",
+          }))
+        })
+        yield* start()
+        const skill = yield* skills.resolve("codemode-agents")
+        expect(skill?.content).toBe("Workflow instructions")
+        expect(skill?.autoinvoke !== false).toBe(listed)
+      })),
+    )
+  }
+
+  it.live("only advertises the Code Mode workflow skill when the guide permits spawning agents", () =>
     gateway(Effect.gen(function* () {
       const host = yield* start()
+      yield* host.agent.transform((editor) => editor.update("code", (agent) => void (agent.system = undefined)))
       const session = yield* host.session.create({ title: "Discovery" })
       const hooks = yield* PluginHooks.Service
-      const instructions = [
-        { key: "core/codemode-agents", text: "Detailed workflow examples" },
-        { key: "project", text: "Ask before parallel work" },
-      ]
-      const request = yield* hooks.trigger("session", "context", {
-        sessionID: session.id, agent: code, model, tools: { execute: tool }, messages: [], options: {},
-        system: [SystemPart.make("BASE"), {
-          ...SystemPart.make(instructions.map((item) => item.text).join("\n\n")), metadata: { experimental: { instructions } },
-        }],
-      })
-      const text = request.system.map((part) => part.text).join("\n")
-      expect(text).toContain("codemode-agents skill")
-      expect(text).toContain("Ask before parallel work")
-      expect(text).not.toContain("Detailed workflow examples")
+      for (const canSpawn of [false, true]) {
+        const source = CodeModeAgents.instructions(true, canSpawn)[0]!
+        const guide = yield* source.read
+        if (typeof guide !== "string") throw new Error("Missing Code Mode guide")
+        const instructions = [
+          { key: source.key, text: guide },
+          { key: "project", text: "Ask before parallel work" },
+        ]
+        const request = yield* hooks.trigger("session", "context", {
+          sessionID: session.id, agent: code, model: { providerID: ClaudeProvider.ID, id: model.id },
+          tools: { execute: tool }, messages: [], options: {},
+          system: [SystemPart.make("BASE"), {
+            ...SystemPart.make(instructions.map((item) => item.text).join("\n\n")), metadata: { experimental: { instructions } },
+          }],
+        })
+        for (const text of [
+          request.system.map((part) => part.text).join("\n"),
+          request.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION],
+        ]) {
+          expect(text).toContain("Ask before parallel work")
+          if (canSpawn) {
+            expect(text).toContain("codemode-agents skill")
+            expect(text).not.toContain(guide)
+            continue
+          }
+          expect(text).toContain(guide)
+          expect(text).not.toContain("agent()")
+          expect(text).not.toContain("codemode-agents")
+        }
+      }
     })),
   )
 

@@ -29,9 +29,9 @@ function prepareDelegation(event: SessionHooks["context"], managed: boolean) {
       worktrees = true
       replace(event, index, catalog.text, catalog.text.replace(explicitStart, SWARM_START.trim()))
     }
-    // Only replace the keyed, unmodified guide; keep project instructions and other plugins' edits.
+    // The same key carries an llm-only guide when the session denies subagent spawning.
     const guide = meta.value.experimental.instructions.find((item) => item.key === "core/codemode-agents")
-    if (guide?.text) replace(event, index, guide.text, discovery)
+    if (guide?.text.includes("`await agent(")) replace(event, index, guide.text, discovery)
   }
   return managed && worktrees
 }
@@ -76,6 +76,12 @@ Carry the user's established PR goal into worker prompts for clearly related fol
 export const KiloSubagentDelegationPlugin = define({
   id: "kilocode.subagent-delegation",
   effect: Effect.fn("KiloSubagentDelegationPlugin")(function* (ctx) {
+    // Let the permission-aware guide advertise this skill. The generic skill list would offer agent() even when denied.
+    yield* ctx.skill.transform((editor) => {
+      editor.update("codemode-agents", (skill) => {
+        if (skill.path === "skill://codemode-agents/SKILL.md") skill.autoinvoke = false
+      })
+    })
     const config = yield* Effect.serviceOption(Config.Service)
     const hook = (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
