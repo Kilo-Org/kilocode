@@ -35,6 +35,9 @@ const REASONING_OPTIONS: { value: ReasoningDisplay; labelKey: string }[] = [
   { value: "headline", labelKey: "headline" },
 ]
 
+// The slider covers 40–200ch, then full width. The text field accepts any exact width.
+const FULL_WIDTH_POSITION = 201
+
 const DisplayTab: Component = () => {
   const config = useSettingsConfig()
   const display = useDisplaySettings()
@@ -157,7 +160,7 @@ const DisplayTab: Component = () => {
           title={language.t("settings.display.fontSize.title")}
           description={language.t("settings.display.fontSize.description")}
         >
-          <div class="settings-font-size-control">
+          <div class="settings-range-control">
             <input
               type="range"
               min="10"
@@ -175,7 +178,20 @@ const DisplayTab: Component = () => {
           title={language.t("settings.display.chatMaxWidth.title")}
           description={language.t("settings.display.chatMaxWidth.description")}
         >
-          <div style={{ width: "160px" }}>
+          <div class="settings-range-control">
+            <input
+              type="range"
+              min="40"
+              max={FULL_WIDTH_POSITION}
+              step="1"
+              value={width() === 0 ? FULL_WIDTH_POSITION : Math.min(width(), FULL_WIDTH_POSITION - 1)}
+              onInput={(event) => {
+                const position = event.currentTarget.valueAsNumber
+                config.setSetting("chat.maxWidth", position === FULL_WIDTH_POSITION ? 0 : position)
+              }}
+              aria-label={language.t("settings.display.chatMaxWidth.title")}
+              aria-valuetext={width() === 0 ? language.t("profile.usage.status.unlimited") : `${width()}ch`}
+            />
             <TextField
               type="text"
               inputMode="numeric"
