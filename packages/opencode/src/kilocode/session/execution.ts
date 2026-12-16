@@ -1,7 +1,7 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import { AccountContextError } from "@/kilocode/permission/account-context-wire"
-import { admit, attribution, matches, type WorkPin } from "@/kilocode/permission/managed-context"
+import { admit, matches, type WorkPin } from "@/kilocode/permission/managed-context"
 import * as Visibility from "@/kilocode/session/visibility"
 import type { SessionID } from "@/session/schema"
 import type { Storage } from "@/storage/storage"
@@ -114,26 +114,20 @@ export const make = Effect.fn("SessionBilling.make")(function* (
 
   const check = Effect.fn("SessionBilling.admit")(function* (id: SessionID) {
     const state = yield* admit(auth, cfg)
-    const owner = attribution(state)
     const org = state.status === "active" || state.status === "disabled" ? state.organization : null
-    // Bind organization sessions to their account and organization; keep Personal and anonymous pins null
-    // so pre-existing signed-in Personal sessions and V2 assertUnbound remain compatible.
-    const binding: WorkPin | null =
-      owner && org !== null ? { origin: owner.origin, account: owner.account, organization: org } : null
+    const binding: WorkPin | null = null
     const row = yield* read(id).pipe(Effect.mapError(unavailable))
     const root = row?.source ?? id
     const saved = row?.source ? yield* read(root).pipe(Effect.mapError(unavailable)) : row
     const visible = yield* Visibility.organization(storage, root)
     if (visible != null && visible !== org) return yield* changed()
     if (saved?.pin) {
-      // Pre-upgrade organization sessions stored { binding: null } with their org in Visibility;
-      // allow them only while the active organization still matches that recorded visibility org.
-      if (saved.pin.binding === null && binding !== null && visible === org) return null
-      if (!matches(saved.pin.binding, binding ?? undefined)) return yield* changed()
+      if (!matches(saved.pin.binding)) return yield* changed()
       return null
     }
     if (row?.source && !saved) return yield* unknown()
     const prior = saved?.history ?? (yield* history(root))
+    // The managed wire carries no work binding: a historical Personal scope matches, any mismatched organization does not.
     if (!("fresh" in prior) && prior.organization != null && prior.organization !== org) return yield* changed()
     // Do not persist a pin during a local transient unavailability; wait for an attributed read.
     if (state.status === "unavailable") return null
@@ -147,7 +141,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
       .pipe(Effect.mapError(unavailable))
     const stored = yield* read(root).pipe(Effect.mapError(unavailable))
     if (!stored?.pin) return yield* unavailable()
-    if (!matches(stored.pin.binding, binding ?? undefined)) return yield* changed()
+    if (!matches(stored.pin.binding)) return yield* changed()
     return null
   })
 
