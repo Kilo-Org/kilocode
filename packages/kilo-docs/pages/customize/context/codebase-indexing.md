@@ -169,6 +169,32 @@ When indexing is enabled, the CLI shows an indexing status badge at the bottom o
 {% /tab %}
 {% /tabs %}
 
+### Using AssetFeed embeddings
+
+AssetFeed provides an OpenAI-compatible embeddings endpoint. Select **OpenAI-Compatible** as the provider and enter:
+
+- Base URL: `https://api.assetfeed.com/api/v1/models`
+- API key: create one on the [AssetFeed API keys page](https://assetfeed.com/api-keys?utm_source=kilo-org-kilocode&utm_medium=integration)
+- Model: `assetfeed/assetfeed-embed-v1`
+
+The model has a built-in profile with a vector dimension of 1024, so the dimension can stay blank. It also supports 512 and 256 if you set the dimension explicitly. Kilo sends at most 64 inputs per request to this model, which is the endpoint limit. You can try the model in the browser on the [AssetFeed embeddings page](https://assetfeed.com/models/embeddings?utm_source=kilo-org-kilocode&utm_medium=integration).
+
+In `kilo.jsonc`:
+
+```json
+{
+  "indexing": {
+    "enabled": true,
+    "provider": "openai-compatible",
+    "model": "assetfeed/assetfeed-embed-v1",
+    "openai-compatible": {
+      "baseUrl": "https://api.assetfeed.com/api/v1/models",
+      "apiKey": "<your AssetFeed API key>"
+    }
+  }
+}
+```
+
 ## Setting Up Qdrant
 
 If you choose **Qdrant** as your vector store, you need a running Qdrant server.
