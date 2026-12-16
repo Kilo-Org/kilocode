@@ -822,6 +822,15 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.16] - 2026-12-16
+
+### Fixed
+
+- Load managed account profiles after the Kilo Core 7.9.0 response adds `clientContext` metadata, so signed-in JetBrains users no longer hit a core startup error.
+- Scope worktree deletion so only the deleted directory's CLI instance is disposed; agents in other worktrees keep running and Agent Manager no longer flashes a global loading state.
+- Keep sessions in a required organization blocked with an update prompt when the policy endpoint serves an unsupported managed version, instead of treating the account as personal.
+- Restore signed-out anonymous Kilo Gateway access to `kilo-auto/free` and other free models after the 7.9.0 regression.
+
 ## [7.2.1-rc.15] - 2026-12-16
 
 ### Added
