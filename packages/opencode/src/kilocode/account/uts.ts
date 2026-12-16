@@ -928,7 +928,7 @@ export function client(
             throw new AccountError("Kilo refused auto-routing access for this account", "denied")
         }
         if (destination === "session-read" && error instanceof OAuthError) {
-          if (error.code === "invalid_scope") {
+          if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
             throw new AccountError(
               bound !== undefined && !sent
                 ? "Authorize the selected organization again to read cloud sessions."
@@ -1277,6 +1277,12 @@ export function client(
       signal,
       ...utsFetchOptions,
     } satisfies BunFetchRequestInit)
+    if (response.status === 401 || response.status === 403) {
+      const entries = scoped.get((shared ? grant : policy ?? grant).sid)?.entries
+      const slot = policy ? "session-read:" + policy.org : "session-read"
+      const current = entries?.get(slot)
+      if (current?.state === "ready" && current.token === token) entries?.delete(slot)
+    }
     try {
       check()
     } catch (error) {

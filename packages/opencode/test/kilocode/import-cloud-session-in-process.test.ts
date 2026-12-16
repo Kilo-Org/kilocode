@@ -3,7 +3,7 @@ import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Database } from "@opencode-ai/core/database/database"
 import { MessageTable, PartTable, SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionProjector } from "@opencode-ai/core/session/projector"
-import { Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
@@ -51,11 +51,12 @@ it.instance(
     Effect.gen(function* () {
       yield* seedProject
       const { directory } = yield* TestInstance
+      const changedAccount = Object.assign(new Error("account changed"), { reason: "inactive" })
       let checks = 0
       const exit = yield* CloudSessionImportInProcess.importSession(data, null, () => {
-        if (++checks === 2) throw new Error("account changed")
+        if (++checks === 2) throw changedAccount
       }).pipe(Effect.exit)
-      expect(Exit.isFailure(exit)).toBe(true)
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(CloudSessionImportInProcess.AccountChanged)
       expect(checks).toBe(2)
       const { db } = yield* Database.Service
       for (const table of [SessionTable, MessageTable, PartTable]) {
@@ -65,7 +66,7 @@ it.instance(
 
       checks = 0
       const changed = yield* CloudSessionImportInProcess.importSession(data, null, () => {
-        if (++checks === 3) throw new Error("account changed")
+        if (++checks === 3) throw changedAccount
       }).pipe(Effect.flip)
       expect(changed).toBeInstanceOf(CloudSessionImportInProcess.AccountChanged)
       expect(checks).toBe(3)

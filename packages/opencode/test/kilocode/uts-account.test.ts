@@ -90,6 +90,7 @@ test("keeps personal, shared organization and dedicated organization cloud sessi
   const policyRefresh = refreshOf(policySid)
   const mints: Array<string | null> = []
   const reads: Array<string | undefined> = []
+  let refuse = false
   const oauth = client("development", transport(async (request) => {
     const url = new URL(request.url)
     if (url.pathname === "/token") {
@@ -112,7 +113,7 @@ test("keeps personal, shared organization and dedicated organization cloud sessi
     expect(request.redirect).toBe("error")
     const claims = JSON.parse(Buffer.from(request.headers.get("authorization")?.split(".")[1] ?? "", "base64url").toString())
     reads.push(claims.org)
-    return Response.json({})
+    return refuse ? new Response(null, { status: 403 }) : Response.json({})
   }))
   const read = (policy?: typeof grant & { org: string }) =>
     oauth.sessionRead(grant, policy, { procedure: "cliSessionsV2.list", input: { limit: 50 } }, signal, () => {})
@@ -124,13 +125,19 @@ test("keeps personal, shared organization and dedicated organization cloud sessi
   await read({ ...grant, org: orgC, refresh: policyRefresh, sid: policySid })
   expect(mints).toEqual([null, orgA, orgB, null])
   expect(reads).toEqual([undefined, orgA, orgB, orgA, undefined, orgC])
+  refuse = true
+  expect((await read({ ...grant, org: orgA })).status).toBe(403)
+  refuse = false
+  await read({ ...grant, org: orgA })
+  await read()
+  expect(mints).toEqual([null, orgA, orgB, null, orgA])
 })
 
 test("rejects old or incorrectly bound cloud session grants without dispatching to the receiver", async () => {
   const org = randomUUID()
   const policySid = randomUUID()
   const policy = { ...grant, org, sid: policySid, refresh: refreshOf(policySid) }
-  let outcome: "invalid_scope" | "interaction_required" | "wrong_org" = "invalid_scope"
+  let outcome: "invalid_scope" | "invalid_grant" | "interaction_required" | "wrong_org" = "invalid_scope"
   let reads = 0
   const oauth = client("development", transport((request) => {
     if (new URL(request.url).pathname !== "/token") {
@@ -147,6 +154,12 @@ test("rejects old or incorrectly bound cloud session grants without dispatching 
     reason: "reconnect_required",
     message: "Authorize the selected organization again to read cloud sessions.",
   })
+  outcome = "invalid_grant"
+  await expect(run(policy)).rejects.toMatchObject({
+    reason: "reconnect_required",
+    message: "Authorize the selected organization again to read cloud sessions.",
+  })
+  await expect(run()).rejects.toMatchObject({ reason: "inactive" })
   outcome = "interaction_required"
   await expect(run(policy)).rejects.toMatchObject({ reason: "organization_access_blocked" })
   outcome = "wrong_org"

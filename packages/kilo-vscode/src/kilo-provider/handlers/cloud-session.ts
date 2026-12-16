@@ -52,8 +52,14 @@ const failuresByReason: Readonly<Record<string, CloudSessionFailure>> = {
   not_available_in_this_mode: "unsupported",
   organization_access_blocked: "organization_auth",
   reconnect_required: "reconnect",
+  store_inconsistent: "reconnect",
+  store_prerequisite_absent: "reconnect",
   inactive: "sign_in",
+  expired: "sign_in",
+  revocation_pending: "sign_in",
   denied: "denied",
+  invalid_request: "invalid",
+  already_signed_in: "retryable",
   unavailable: "retryable",
   rate_limited: "retryable",
   account_busy: "retryable",
@@ -123,7 +129,8 @@ export async function handleRequestCloudSessions(
       sessions: page.data.cliSessions,
       nextCursor: page.data.nextCursor,
     })
-  } catch {
+  } catch (error) {
+    console.error("[Kilo New] KiloProvider: Failed to fetch cloud sessions:", error)
     fail("retryable")
   }
 }
@@ -174,7 +181,8 @@ export async function handleRequestCloudSessionData(
       title: data.info.title ?? "Untitled",
       messages,
     })
-  } catch {
+  } catch (error) {
+    console.error("[Kilo New] KiloProvider: Failed to load cloud session preview:", error)
     fail(failureMessage.retryable)
   }
 }
@@ -243,7 +251,8 @@ export async function handleImportAndSend(
     if (result.error !== undefined || (status !== undefined && status >= 400))
       return fail(classify(result.error, status))
     session = result.data as Session | undefined
-  } catch {
+  } catch (error) {
+    console.error("[Kilo New] KiloProvider: Cloud session import failed:", error)
     return fail("retryable")
   }
   if (!session?.id || session.id === cloudSessionId) return fail("invalid")

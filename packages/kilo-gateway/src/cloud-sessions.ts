@@ -51,15 +51,22 @@ export function decodeCloudSessionResult(response: { status: number; data: unkno
 }
 
 const missingSnapshot = z.object({ info: z.object({}).strict(), messages: z.tuple([]) })
+// Mirrors Snapshot.FileDiff; workspace restore needs a file and either a patch, the full content, or a deletion.
 const diffRead = z.object({
   kind: z.literal("files"),
-  files: z.array(z.object({
-    file: z.string().min(1),
-    patch: z.string(),
-    additions: z.number().finite(),
-    deletions: z.number().finite(),
-    status: z.string().optional(),
-  })),
+  files: z.array(
+    z
+      .object({
+        file: z.string().min(1),
+        patch: z.string().optional(),
+        before: z.string().optional(),
+        after: z.string().optional(),
+        additions: z.number().finite(),
+        deletions: z.number().finite(),
+        status: z.enum(["added", "deleted", "modified"]).optional(),
+      })
+      .refine((diff) => diff.patch !== undefined || diff.after !== undefined || diff.status === "deleted"),
+  ),
 })
 
 const fileSchema = z

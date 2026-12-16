@@ -50,6 +50,9 @@ describe("cloud session list handler", () => {
     [409, { error: "reconnect_required" }, "reconnect"],
     [409, { error: "organization_access_blocked" }, "organization_auth"],
     [500, {}, "retryable"],
+    [409, { error: "expired" }, "sign_in"],
+    [409, { error: "store_inconsistent" }, "reconnect"],
+    [409, { error: "account_mismatch" }, "retryable"],
   ])("returns sanitized failure for resolved SDK status %d", async (status, error, failure) => {
     const sent: unknown[] = []
     const client = clientFor(async () => ({ error, response: { status } }))

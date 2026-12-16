@@ -83,11 +83,16 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
 
   const unsub = vscode.onMessage((message: ExtensionMessage) => {
     if (message.type === "cloudSessionsLoaded" || message.type === "cloudSessionsFailed") {
-      setState((previous) => settleCloudSessionPage(previous, message))
+      const next = settleCloudSessionPage(untrack(state), message)
+      setState(next)
+      if (next.kind === "failed" && message.type === "cloudSessionsFailed") setNotice(failureText(next.failure))
     }
-    if (message.type === "sessionDollarsInvalidated" && !message.local && initialized()) {
-      if (message.blocked) setState({ kind: "failed", failure: "sign_in", rows: [], cursor: null })
-      else request("reset")
+    // An account, connection or workspace change invalidates the rows and the repository filter.
+    // A blocked change is still in progress; the unblocked invalidation that ends it reloads the list.
+    if (message.type === "sessionDollarsInvalidated" && !message.local) {
+      setState({ kind: "loading", requestID: "", rows: [], cursor: null })
+      setInitialized(false)
+      if (!message.blocked) vscode.postMessage({ type: "requestGitRemoteUrl" })
     }
     if (message.type === "gitRemoteUrlLoaded") {
       setGitUrl(message.gitUrl)
@@ -100,6 +105,8 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
   onMount(() => {
     vscode.postMessage({ type: "requestGitRemoteUrl" })
   })
+
+  const failureText = (failure: CloudSessionFailure) => language.t(failureKey[failure])
 
   function request(intent: "reset" | "continue") {
     const url = repoOnly() ? gitUrl() : null
@@ -151,13 +158,12 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
               </div>
             ) : undefined,
         }}
-        emptyMessage={
-          state().kind === "loading"
-            ? language.t("common.loading")
-            : state().kind === "ready"
-              ? language.t("session.empty")
-              : ""
-        }
+        emptyMessage={(() => {
+          const page = state()
+          if (page.kind === "loading") return language.t("common.loading")
+          if (page.kind === "failed") return failureText(page.failure)
+          return language.t("session.empty")
+        })()}
         groupBy={(s) => language.t(dateGroupKey(s.updatedAt))}
         sortGroupsBy={(a, b) => {
           const rank = Object.fromEntries(DATE_GROUP_KEYS.map((k, i) => [language.t(k), i]))
@@ -183,8 +189,10 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
         })()}
       >
         {(failed) => (
-          <div class="cloud-session-load-more" role="status">
-            <p>{language.t(failureKey[failed().failure])}</p>
+          <div class="cloud-session-load-more">
+            <Show when={failed().rows.length > 0}>
+              <p>{failureText(failed().failure)}</p>
+            </Show>
             <Show when={failed().failure === "retryable"}>
               <button class="cloud-session-load-more-btn" onClick={() => request("continue")}>
                 {language.t("common.retry")}

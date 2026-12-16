@@ -569,7 +569,7 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
   const id = "ses_abcdef012345GHIJKLMNOPQ"
   const cursor = "2026-01-01T00:00:00.000Z"
   const reads: Array<{ procedure: string; input: unknown }> = []
-  let mode: "valid" | "malformed" | "missing" | "large" | "denied" = "valid"
+  let mode: "valid" | "malformed" | "missing" | "large" | "denied" | "untitled" = "valid"
   let sessionMint = 0
   let consent = true
   const allowed = new Map<string, string | undefined>()
@@ -636,7 +636,13 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
             return result({ cliSessions: [{ session_id: id, title, created_at: cursor, updated_at: cursor, version: 1 }], nextCursor: cursor })
           }
           if (procedure === "cliSessionsV2.getSessionMessages")
-            return result(mode === "missing" ? { info: {}, messages: [] } : transcript)
+            return result(
+              mode === "missing"
+                ? { info: {}, messages: [] }
+                : mode === "untitled"
+                  ? { ...transcript, info: { id, time: { created: 7 } } }
+                  : transcript,
+            )
           if (procedure === "cliSessionsV2.getSessionDiff")
             return result(mode === "large" ? { kind: "too_large" } : {
               kind: "files", files: [{
@@ -683,6 +689,10 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
     const preview = await host(`/kilo/cloud/session/${id}`)
     expect(preview.status).toBe(200)
     expect(await preview.json()).toEqual(transcript)
+    mode = "untitled"
+    const untitled = await host(`/kilo/cloud/session/${id}`)
+    expect(untitled.status).toBe(200)
+    expect(await untitled.json()).toMatchObject({ info: { id, title: "", time: { created: 7, updated: 7 } } })
     mode = "malformed"
     expect((await host("/kilo/cloud-sessions")).status).toBe(422)
     mode = "missing"

@@ -798,8 +798,7 @@ export function managedAccount(
     ) => Promise<T>,
   ): Promise<T> {
     const owner = state
-    const timeout = AbortSignal.timeout(timeoutMs)
-    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+    const signal = init.signal ?? AbortSignal.timeout(timeoutMs)
     signal.throwIfAborted()
     const { state: status } = await waitForAccount(read(), signal)
     if (owner !== state) throw fail("inactive")
@@ -809,11 +808,19 @@ export function managedAccount(
     if (status.state !== "signed_in" || (accountVersion !== undefined && status.version !== accountVersion) || !snapshot)
       throw fail("inactive")
     const { grant, oauth, organization, policy, version: stamp } = snapshot.lease
-    const generation = flightGeneration
+    // An unversioned caller binds to the tenant it started with: a refresh of the same lease keeps it current,
+    // while a cleared or switched organization selection does not.
+    const sameTenant = () => {
+      const lease = cached?.lease
+      return lease?.organization === organization && lease.policy?.refresh === policy?.refresh
+    }
     const check = () => {
-      signal.throwIfAborted()
-      if (state !== owner || version() !== stamp || cached?.projection.state.version !== status.version ||
-        (accountVersion === undefined && generation !== flightGeneration)) {
+      if (
+        state !== owner ||
+        version() !== stamp ||
+        snapshot.projection.state.version !== status.version ||
+        (accountVersion === undefined && !sameTenant())
+      ) {
         throw fail("inactive")
       }
     }
@@ -843,7 +850,8 @@ export function managedAccount(
   }
 
   function readSessions(queries: readonly SessionReadRequest[], signal: AbortSignal) {
-    return dispatch(undefined, { signal }, 30_000, async (grant, oauth, organization, signal, check, policy) => {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+    return dispatch(undefined, { signal: bounded }, 30_000, async (grant, oauth, organization, signal, check, policy) => {
       if (organization !== policy?.org) throw fail("inactive")
       const results = await Promise.all(queries.map(async (query) => {
         const response = await oauth.sessionRead(grant, policy, query, signal, check)

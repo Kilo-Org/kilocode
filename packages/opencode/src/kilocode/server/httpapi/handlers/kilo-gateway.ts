@@ -34,7 +34,8 @@ const orgId = z.guid()
 const listQuery = z.object({
   cursor: z.iso.datetime().optional(),
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(200)).optional(),
-  gitUrl: z.union([z.url(), z.string().regex(/^[^\s/:]+@[^\s/:]+:[^\s]+$/)]).optional(),
+  // Remotes may be URLs, scp-style addresses or local paths; the receiver matches them as opaque text.
+  gitUrl: z.string().min(1).max(2048).optional(),
 })
 const sessionID = z.string().min(1)
 
@@ -245,9 +246,19 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       const { results: [messages] } = yield* readSessions([
         { procedure: "cliSessionsV2.getSessionMessages", input: { session_id: id.data } },
       ])
-      return yield* decode(() =>
-        Schema.decodeUnknownSync(CloudSessionData)(decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data)),
-      )
+      return yield* decode(() => {
+        const data = decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data)
+        const created = data.info.time?.created ?? 0
+        // A snapshot may omit the title and timestamps the local session schema requires.
+        return Schema.decodeUnknownSync(CloudSessionData)({
+          ...data,
+          info: {
+            ...data.info,
+            title: typeof data.info.title === "string" ? data.info.title : "",
+            time: { ...data.info.time, created, updated: data.info.time?.updated ?? created },
+          },
+        })
+      })
     })
 
     const cloudSessionImport = Effect.fn("KiloGatewayHttpApi.cloudSessionImport")(function* (ctx: {

@@ -118,7 +118,7 @@ const cloudSessionsPage = z.object({
     updated_at: date,
     version: z.number().int().nullish().transform((value) => value ?? 0),
   })),
-  nextCursor: z.iso.datetime().nullable(),
+  nextCursor: date.nullable(),
 })
 
 export function normalizeCloudSessions(input: unknown) {

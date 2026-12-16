@@ -5619,6 +5619,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       current: () =>
         client === this.client &&
         generation === this.connectionGeneration &&
+        account !== undefined &&
         account === accountScope() &&
         directory === this.getWorkspaceDirectory() &&
         project === this.opts.projectQualifier?.()?.projectId,

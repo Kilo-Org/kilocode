@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Cause, Effect, Schema } from "effect"
+import { Cause, Effect, Exit, Schema } from "effect"
 import { Auth } from "@/auth"
 import { Database } from "@opencode-ai/core/database/database"
 import { Storage } from "@/storage/storage"
@@ -72,7 +72,7 @@ export namespace CloudSessionImportInProcess {
   const importSessionCore = Effect.fn("CloudSessionImportInProcess.importSessionCore")(function* (
     data: unknown,
     organization: Effect.Effect<string | null | undefined>,
-    checkCurrent: Effect.Effect<void, Unauthorized> = Effect.void,
+    checkCurrent: Effect.Effect<void, AccountChanged | Internal> = Effect.void,
   ) {
     const events = yield* EventV2Bridge.Service
     const database = yield* Database.Service
@@ -144,19 +144,23 @@ export namespace CloudSessionImportInProcess {
       )
       return session
     }).pipe(
-      Effect.catchCause((cause) => {
-        const error = Cause.squash(cause)
-        if (error instanceof Unauthorized) return Effect.fail<Unauthorized | Internal>(error)
-        log.error("cloud session import failed", {
-          route: "cloud/session/import",
-          stage: "write",
-          error: name(error),
-          sessionID: session.id,
-          messages: messages.length,
-          parts: parts.length,
-        })
-        return Effect.fail(new Internal())
-      }),
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          // The rolled-back session must not keep the scope remembered before its transaction.
+          yield* Visibility.forget(storage, session.id)
+          const error = Cause.squash(cause)
+          if (error instanceof AccountChanged || error instanceof Internal) return yield* error
+          log.error("cloud session import failed", {
+            route: "cloud/session/import",
+            stage: "write",
+            error: name(error),
+            sessionID: session.id,
+            messages: messages.length,
+            parts: parts.length,
+          })
+          return yield* new Internal()
+        }),
+      ),
     )
 
     // The canonical Session.Info contract is the mutable DeepMutable type, not
@@ -204,16 +208,20 @@ export namespace CloudSessionImportInProcess {
     organization: string | null,
     check: () => void,
   ) {
-    const checkCurrent = Effect.try({ try: check, catch: () => new Unauthorized() })
+    const checkCurrent = Effect.try({
+      try: check,
+      // The managed account read reports a changed account, sign-out, or organization switch as `inactive`.
+      catch: (error) =>
+        typeof error === "object" && error !== null && "reason" in error && error.reason === "inactive"
+          ? new AccountChanged()
+          : new Internal(),
+    })
     const { session, diffs, directory } = yield* importSessionCore(data, Effect.succeed(organization), checkCurrent)
-    const current = yield* checkCurrent.pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    )
-    if (!current) {
+    const current = yield* Effect.exit(checkCurrent)
+    if (Exit.isFailure(current)) {
       const sessions = yield* Session.Service
       yield* sessions.remove(session.id).pipe(Effect.ignore)
-      return yield* new AccountChanged()
+      return yield* current
     }
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
     return session
