@@ -14,6 +14,7 @@ import ai.kilocode.backend.migration.LegacyMigrationStatus
 import ai.kilocode.backend.telemetry.KiloBackendTelemetry
 import ai.kilocode.log.KiloLog
 import ai.kilocode.backend.workspace.KiloBackendWorkspaceManager
+import ai.kilocode.backend.workspace.sameDirectory
 import ai.kilocode.jetbrains.api.client.DefaultApi
 import ai.kilocode.jetbrains.api.infrastructure.ClientError
 import ai.kilocode.jetbrains.api.infrastructure.ClientException
@@ -1017,9 +1018,10 @@ class KiloBackendAppService private constructor(
      * - `global.disposed` — the CLI server's global context was torn down
      *   (e.g. during a restart). Triggers a full reload to re-populate all data.
      *
-     * - `server.instance.disposed` — a specific server instance was disposed.
-     *   Same effect as `global.disposed` — triggers a full reload so downstream
-     *   project services pick up the new state.
+     * - `server.instance.disposed` — a specific server instance was disposed. Only sessions in
+     *   that instance's directory were cancelled, so only they are interrupted; app-level data
+     *   is global and stays valid, and each project workspace reloads itself when its own
+     *   directory is disposed. A payload without a directory keeps the old full-reload fallback.
      *
      * Idempotent — only one watcher runs at a time.
      */
@@ -1045,10 +1047,16 @@ class KiloBackendAppService private constructor(
                             if (current is KiloAppState.Ready) load()
                         }
                         "server.instance.disposed" -> {
-                            reportDisposal("server.instance.disposed")
-                            log.info("SSE server.instance.disposed — triggering full application reload")
-                            val current = _appState.value
-                            if (current is KiloAppState.Ready) load()
+                            val dir = KiloCliDataParser.extractEventDirectory(event.data)
+                            if (dir == null) {
+                                reportDisposal("server.instance.disposed")
+                                log.info("SSE server.instance.disposed without a directory — triggering full application reload")
+                                val current = _appState.value
+                                if (current is KiloAppState.Ready) load()
+                            } else {
+                                reportDisposal("server.instance.disposed", dir)
+                                log.info("SSE server.instance.disposed — scoped to $dir; skipping application reload")
+                            }
                         }
                     }
                 }
@@ -1062,14 +1070,26 @@ class KiloBackendAppService private constructor(
      * Disposing an instance cancels every runner it owns, and the CLI reports that as the same
      * `MessageAbortedError` a user Stop produces. Naming the cause here is the only way the UI can
      * tell the difference and explain itself instead of quietly reporting "Stopped".
+     *
+     * When [directory] is set, only sessions whose own directory matches it were owned by the
+     * disposed instance; a worktree teardown must not badge or interrupt sessions in other
+     * worktrees that are still running.
      */
-    private fun reportDisposal(event: String) {
-        val active = sessions.statuses.value.filterValues { it.type != "idle" }
+    private fun reportDisposal(event: String, directory: String? = null) {
+        val active = sessions.statuses.value.filterValues { it.type != "idle" }.filterKeys { id ->
+            if (directory == null) return@filterKeys true
+            val dir = hosted.directory(id) ?: sessions.sessionDirectory(id)
+            sameDirectory(dir, directory)
+        }
         if (active.isEmpty()) return
-        log.warn("SSE $event while sessions are active; sessions may be cancelled count=${active.size} statuses=${active.values.map { it.type }.distinct()}")
-        // Badged here rather than off the event below, because the reload that follows this restarts the
-        // activity collector and the event could be dropped in the gap. Both still matter: the badge
-        // marks the worktree row, the event lets the open session name its own reason.
+        log.warn(
+            "SSE $event while sessions are active; sessions may be cancelled count=${active.size} " +
+                "statuses=${active.values.map { it.type }.distinct()}" +
+                if (directory != null) " directory=$directory" else "",
+        )
+        // Badged here rather than off the event below, because a global reload restarts the activity
+        // collector and the event could be dropped in the gap. Both still matter: the badge marks the
+        // worktree row, the event lets the open session name its own reason.
         activity.interrupt(active.keys)
         chat.interrupt(active.keys, ChatEventDto.SessionInterrupted.RELOAD)
     }

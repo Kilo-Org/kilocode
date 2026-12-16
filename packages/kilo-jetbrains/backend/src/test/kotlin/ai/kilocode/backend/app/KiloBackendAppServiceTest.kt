@@ -27,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -1839,6 +1840,114 @@ class KiloBackendAppServiceTest {
         assertNull(withTimeoutOrNull(2_000) { received.await() })
         received.cancel()
     }
+
+    /**
+     * Deleting a worktree disposes only that worktree's CLI instance, and the global SSE stream
+     * reports it as `server.instance.disposed` with the worktree's directory. Treating that as a
+     * full app reload put every worktree into Loading and marked every running session interrupted.
+     */
+    @Test
+    fun `instance disposal only interrupts its directory and does not reload the app`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        assertTrue(mock.awaitSseConnection(), "SSE client did not connect")
+
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_wt", "/repo/wt"))
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_main", "/repo/main"))
+        withTimeout(5_000) {
+            while (
+                svc.sessions.sessionDirectory("ses_wt") != "/repo/wt" ||
+                svc.sessions.sessionDirectory("ses_main") != "/repo/main"
+            ) delay(10)
+        }
+
+        mock.pushEvent("session.status", sessionStatus("ses_wt", "busy"))
+        mock.pushEvent("session.status", sessionStatus("ses_main", "busy"))
+        withTimeout(5_000) {
+            svc.sessions.statuses.first { it["ses_wt"]?.type == "busy" && it["ses_main"]?.type == "busy" }
+        }
+
+        val interrupted = Channel<String>(Channel.UNLIMITED)
+        val events = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            svc.chat.events.collect {
+                if (it is ChatEventDto.SessionInterrupted) interrupted.trySend(it.sessionID)
+            }
+        }
+        val states = mutableListOf<KiloAppState>()
+        val watch = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            svc.appState.collect { states.add(it) }
+        }
+        val configBefore = mock.requestCount("/global/config")
+
+        mock.pushEvent(
+            "server.instance.disposed",
+            """{"directory":"/repo/wt","payload":{"type":"server.instance.disposed","properties":{"directory":"/repo/wt"}}}""",
+        )
+
+        assertEquals("ses_wt", withTimeout(5_000) { interrupted.receive() })
+        assertNull(withTimeoutOrNull(300) { interrupted.receive() }, "sessions outside the disposed directory must not be interrupted")
+        assertTrue(
+            log.messages.any { it.contains("scoped to /repo/wt; skipping application reload") },
+            "instance disposal must not trigger an app reload; logs=${log.messages}",
+        )
+        assertEquals(configBefore, mock.requestCount("/global/config"))
+        assertTrue(states.none { it is KiloAppState.Loading }, "instance disposal must not put the app into Loading: $states")
+        assertIs<KiloAppState.Ready>(svc.appState.value)
+
+        events.cancel()
+        watch.cancel()
+    }
+
+    @Test
+    fun `directory-less instance disposal keeps the full reload fallback`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        val initial = ready(svc)
+        assertTrue(mock.awaitSseConnection(), "SSE client did not connect")
+
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_a", "/repo/a"))
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_b", "/repo/b"))
+        withTimeout(5_000) {
+            while (
+                svc.sessions.sessionDirectory("ses_a") != "/repo/a" ||
+                svc.sessions.sessionDirectory("ses_b") != "/repo/b"
+            ) delay(10)
+        }
+        mock.pushEvent("session.status", sessionStatus("ses_a", "busy"))
+        mock.pushEvent("session.status", sessionStatus("ses_b", "busy"))
+        withTimeout(5_000) {
+            svc.sessions.statuses.first { it["ses_a"]?.type == "busy" && it["ses_b"]?.type == "busy" }
+        }
+
+        val interrupted = Channel<String>(Channel.UNLIMITED)
+        val events = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            svc.chat.events.collect {
+                if (it is ChatEventDto.SessionInterrupted) interrupted.trySend(it.sessionID)
+            }
+        }
+        val before = mock.requestCount("/global/config")
+
+        mock.pushEvent("server.instance.disposed", """{"type":"server.instance.disposed"}""")
+
+        val ids = setOf(withTimeout(5_000) { interrupted.receive() }, withTimeout(5_000) { interrupted.receive() })
+        assertEquals(setOf("ses_a", "ses_b"), ids)
+        assertTrue(
+            mock.awaitRequestCount("/global/config", before + 1),
+            "directory-less disposal must trigger a full reload; logs=${log.messages}",
+        )
+        withTimeout(15_000) { svc.appState.first { it is KiloAppState.Ready && it.rev > initial.rev } }
+        events.cancel()
+    }
+
+    /** One wrapped `session.created` GlobalEvent the CLI's global SSE endpoint would send. */
+    private fun sessionLifecycle(type: String, id: String, dir: String): String =
+        """{"directory":"$dir","payload":{"type":"$type","properties":{"sessionID":"$id","info":""" +
+            """{"id":"$id","projectID":"prj","directory":"$dir","title":"T","version":"1",""" +
+            """"time":{"created":1,"updated":2}}}}}"""
+
+    private fun sessionStatus(id: String, type: String): String =
+        """{"payload":{"type":"session.status","properties":{"sessionID":"$id","status":{"type":"$type","message":"Running..."}}}}"""
 
     @Test
     fun `restart lifecycle transitions correctly`() = runBlocking {
