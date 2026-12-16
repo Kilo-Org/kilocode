@@ -2,6 +2,7 @@ import { afterEach, expect } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Database } from "@opencode-ai/core/database/database"
 import { MessageTable, PartTable, SessionTable } from "@opencode-ai/core/session/sql"
+import { SessionProjector } from "@opencode-ai/core/session/projector"
 import { Effect, Exit, Layer } from "effect"
 import { existsSync } from "node:fs"
 import path from "node:path"
@@ -17,6 +18,7 @@ const it = testEffect(
     AppNodeBuilder.build(EventV2Bridge.node),
     AppNodeBuilder.build(Database.node),
     AppNodeBuilder.build(Storage.node),
+    AppNodeBuilder.build(SessionProjector.node),
   ),
 )
 
@@ -58,6 +60,11 @@ it.instance(
         expect(yield* db.select().from(table).all().pipe(Effect.orDie)).toEqual([])
       }
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(false)
+
+      const imported = yield* CloudSessionImportInProcess.importSession(data, null, () => {})
+      expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toMatchObject([{ id: imported.id }])
+      expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(existsSync(path.join(directory, "restored.txt"))).toBe(true)
     }),
   { git: true },
 )
