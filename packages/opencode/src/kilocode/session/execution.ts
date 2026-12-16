@@ -1,12 +1,12 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import { AccountContextError } from "@/kilocode/permission/account-context-wire"
-import { admit, matches, type WorkPin } from "@/kilocode/permission/managed-context"
+import { admit, attribution, matches, type WorkPin } from "@/kilocode/permission/managed-context"
 import * as Visibility from "@/kilocode/session/visibility"
 import type { SessionID } from "@/session/schema"
 import type { Storage } from "@/storage/storage"
 import type { Database } from "@opencode-ai/core/database/database"
-import { and, eq, isNull } from "drizzle-orm"
+import { and, eq, isNull, sql } from "drizzle-orm"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { Effect } from "effect"
 
@@ -114,23 +114,41 @@ export const make = Effect.fn("SessionBilling.make")(function* (
 
   const check = Effect.fn("SessionBilling.admit")(function* (id: SessionID) {
     const state = yield* admit(auth, cfg)
+    const owner = attribution(state)
     const org = state.status === "active" || state.status === "disabled" ? state.organization : null
-    const binding: WorkPin | null = null
+    const binding: WorkPin | null =
+      owner && org !== null ? { origin: owner.origin, account: owner.account, organization: org } : null
     const row = yield* read(id).pipe(Effect.mapError(unavailable))
     const root = row?.source ?? id
     const saved = row?.source ? yield* read(root).pipe(Effect.mapError(unavailable)) : row
     const visible = yield* Visibility.organization(storage, root)
+    // Transient local account-store failure: fail retryably for org-scoped sessions, never claim scope changed or write a pin.
+    if (state.status === "unavailable") {
+      if (saved?.pin?.binding || visible != null) return yield* unavailable()
+      return null
+    }
     if (visible != null && visible !== org) return yield* changed()
     if (saved?.pin) {
-      if (!matches(saved.pin.binding)) return yield* changed()
+      // Promote a Personal or pre-upgrade null pin atomically to the active organization before org inference,
+      // so later mixed-scope visibility clearing can never allow organization history to fall back to anonymous.
+      if (saved.pin.binding === null && binding !== null && (visible === null || visible === org)) {
+        yield* db
+          .update(Table)
+          .set({ pin: { binding } })
+          .where(and(eq(Table.id, root), sql`json_extract(${Table.pin}, '$.binding') IS NULL`))
+          .run()
+          .pipe(Effect.mapError(unavailable))
+        const updated = yield* read(root).pipe(Effect.mapError(unavailable))
+        if (!updated?.pin) return yield* unavailable()
+        if (!matches(updated.pin.binding, binding)) return yield* changed()
+        return null
+      }
+      if (!matches(saved.pin.binding, binding ?? undefined)) return yield* changed()
       return null
     }
     if (row?.source && !saved) return yield* unknown()
     const prior = saved?.history ?? (yield* history(root))
-    // The managed wire carries no work binding: a historical Personal scope matches, any mismatched organization does not.
     if (!("fresh" in prior) && prior.organization != null && prior.organization !== org) return yield* changed()
-    // Do not persist a pin during a local transient unavailability; wait for an attributed read.
-    if (state.status === "unavailable") return null
 
     const pin = { binding }
     yield* db
@@ -141,7 +159,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
       .pipe(Effect.mapError(unavailable))
     const stored = yield* read(root).pipe(Effect.mapError(unavailable))
     if (!stored?.pin) return yield* unavailable()
-    if (!matches(stored.pin.binding)) return yield* changed()
+    if (!matches(stored.pin.binding, binding ?? undefined)) return yield* changed()
     return null
   })
 

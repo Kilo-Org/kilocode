@@ -10,6 +10,7 @@ import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { serveAccount } from "../../src/kilocode/account/serve"
 import { invalidateCatalog } from "../../src/kilocode/provider/uts-gateway"
+import * as ManagedContext from "../../src/kilocode/permission/managed-context"
 import * as SessionBilling from "../../src/kilocode/session/execution"
 import * as Visibility from "../../src/kilocode/session/visibility"
 import { Provider } from "../../src/provider/provider"
@@ -412,13 +413,58 @@ it.instance(
       expect(yield* billing.check(personalSession)).toBeNull()
 
       // Legacy v7.9.0 org session pinned with { binding: null } remains refused after logout.
+      const legacyOrgId = crypto.randomUUID()
       const legacyOrg = SessionID.make("ses_legacy_null_pin_org")
-      yield* Visibility.remember(storage, legacyOrg, crypto.randomUUID())
+      yield* Visibility.remember(storage, legacyOrg, legacyOrgId)
       yield* db.run(
         `INSERT INTO kilo_session_billing (id, history, pin) VALUES ('${legacyOrg}', '{"fresh":true}', '{"binding":null}')`,
       )
       const legacyErr = yield* billing.check(legacyOrg).pipe(Effect.flip)
       expect(legacyErr.reason).toBe("session_scope_changed")
+
+      // Transient local store failure on an org-visible session returns retryable execution_unavailable.
+      const admitSpy = spyOn(ManagedContext, "admit")
+      try {
+        admitSpy.mockReturnValueOnce(
+          Effect.succeed({ status: "unavailable", organization: "unknown", reason: "unavailable", local: true } as const),
+        )
+        const transientErr = yield* billing.check(legacyOrg).pipe(Effect.flip)
+        expect(transientErr.reason).toBe("execution_unavailable")
+
+        // Mixed-scope Personal -> Org promotion: once a Personal session runs under Org A and Visibility is
+        // cleared, logging out must still refuse anonymous continuation via the promoted durable org pin.
+        const orgState = {
+          status: "disabled" as const,
+          organization: legacyOrgId,
+          scope: "org-scope",
+          stamp: "org-stamp",
+          unrestricted: true,
+          expiresAt: Date.now() + 60_000,
+          matchesBearer: () => false,
+          locked: false,
+        }
+        const attrSpy = spyOn(ManagedContext, "attribution").mockReturnValue({
+          origin: "development",
+          account: "acct-1",
+          current: () => true,
+        })
+        try {
+          // Pre-upgrade null-pinned org session is accepted under its matching org and promoted.
+          admitSpy.mockReturnValueOnce(Effect.succeed(orgState))
+          expect(yield* billing.check(legacyOrg)).toBeNull()
+
+          // Personal null-pinned session promotes to Org A, then after Visibility clears and logout, anonymous is refused.
+          admitSpy.mockReturnValueOnce(Effect.succeed(orgState))
+          expect(yield* billing.check(personalSession)).toBeNull()
+          yield* Visibility.forget(storage, personalSession)
+        } finally {
+          attrSpy.mockRestore()
+        }
+        const postLogoutErr = yield* billing.check(personalSession).pipe(Effect.flip)
+        expect(postLogoutErr.reason).toBe("session_scope_changed")
+      } finally {
+        admitSpy.mockRestore()
+      }
     }),
   { config: { formatter: false, lsp: false, hide_prompt_training_models: true } },
 )
