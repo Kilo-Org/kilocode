@@ -233,6 +233,28 @@ test("a freed worker's merge notice survives a temporarily hidden link with its 
   expect(t.attempts[1]).toBe(t.attempts[0])
 })
 
+test("a reopened worker batches with its siblings instead of inheriting the freed checkout's retry", async () => {
+  using t = setup(1)
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13 })
+  await advance(100)
+  t.prs.set("api", green)
+  await advance(600)
+  expect(t.attempts).toHaveLength(1)
+  t.children[0]!.worktreeId = undefined
+  await advance(600)
+  t.children[0]!.worktreeId = "reopened"
+  t.prs.set("reopened", { ...green, number: 14 })
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(100)
+  expect(t.prompts).toEqual([])
+  await advance(600)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("PR #14")
+  expect(t.prompts[0].text).toContain("PR #13")
+  expect(t.prompts[0].text).not.toContain("PR #12")
+})
+
 test("a sibling snapshot cannot replace an alert's retry ID while its worker or PR is missing", async () => {
   using t = setup(1)
   t.updates.delegated("ses_api")
@@ -530,6 +552,26 @@ test("a pending sibling cannot hold back readiness, and resolving its review onl
   t.prs.set("api", green)
   await advance(700)
   expect(t.prompts).toHaveLength(3)
+})
+
+test("an idle delegated worker defers readiness until its assignment finishes without blocking a sibling", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13 })
+  await advance(100)
+  t.prs.set("api", green)
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(800)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("PR #13")
+  expect(t.prompts[0].text).not.toContain("PR #12")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(800)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain('PR #12 of "api": ready for final review')
+  expect(t.prompts[1].text).not.toContain("PR #13")
 })
 
 test("busy and user-owned workers stay quiet while siblings advance, including a new head", async () => {

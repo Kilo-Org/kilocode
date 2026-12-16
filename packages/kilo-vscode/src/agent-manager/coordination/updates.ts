@@ -251,8 +251,15 @@ export class AgentUpdates {
       }
       for (const parent of this.due.keys()) if (!retained.has(parent)) this.due.delete(parent)
     }
-    const children = inventory.children.filter((child) => child.worktreeId)
-    for (const child of children) {
+    const children: Child[] = []
+    for (const child of inventory.children) {
+      if (!child.worktreeId) {
+        // A freed record still receives merge outcomes, but its old PR batch can no longer be replayed.
+        const retry = this.retrying.get(child.sessionId)?.retry
+        if (retry) this.clearRetry(retry)
+        continue
+      }
+      children.push(child)
       const completion = this.completions.get(child.sessionId)
       if (completion?.deferred) void this.finished(child.sessionId, completion)
     }
