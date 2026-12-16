@@ -125,7 +125,7 @@ export namespace CloudSessionImportInProcess {
     const org = yield* organization
     yield* checkCurrent
     const imported = yield* Effect.gen(function* () {
-      yield* Visibility.remember(storage, session.id, org)
+      yield* org === undefined ? Visibility.redact(storage, session.id) : Visibility.remember(storage, session.id, org)
       yield* events.publish(
         Session.Event.Created,
         { sessionID: session.id, info: session },

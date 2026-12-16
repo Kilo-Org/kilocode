@@ -190,7 +190,7 @@ export const storeImportedSession = Effect.fn("Cli.import.store")(function* (
   if (!inserted) {
     return yield* new CliError({ message: `Session ID already exists locally, import skipped: ${row.id}` })
   }
-  yield* Visibility.forget(storage, row.id)
+  yield* Visibility.redact(storage, row.id)
 })
 // kilocode_change end
 
