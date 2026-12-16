@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 219,
-    "markedLines": 5470,
+    "markedLines": 5521,
     "unmarkedLines": 1298,
     "deletedFiles": 1
   },
@@ -757,7 +757,7 @@
     },
     "packages/core/src/session.ts": {
       "rung": 4,
-      "seam": "`Session.Interface.interrupt` accepts the optional `steer` flag and passes it to `SessionExecution`. A client that steers a running turn needs the server to tell 'stop this model call' apart from 'stop everything'; the interrupt options are the only input the execution layer reads, and no plugin hook reaches interruption. Upstream callers never set the flag, so their behavior does not change. `createWithOwnership` accepts the producer-only `ownership` value from a trusted plugin through a Kilo type import and carries it into `SessionEvent.Created`; public `create`, HTTP create, and import never pass it. Rung 4 because the marked lines import a Kilo schema module; no plugin hook reaches internal session creation or durable event fields, and widening public create would expose the field to HTTP and SDK callers."
+      "seam": "`Session.Interface.interrupt` accepts the optional `steer` flag and passes it to `SessionExecution`. A client that steers a running turn needs the server to tell 'stop this model call' apart from 'stop everything'; the interrupt options are the only input the execution layer reads, and no plugin hook reaches interruption. Upstream callers never set the flag, so their behavior does not change. A private `createSession` implementation accepts the producer-only `ownership` value through a Kilo type import; only `createWithOwnership` forwards it, and the public unary `create` wrapper never does. Rung 4 because the marked lines import a Kilo schema module; no plugin hook reaches internal session creation or durable event fields, and widening public create would expose the field to HTTP and SDK callers."
     },
     "packages/core/src/session/execution.ts": {
       "rung": 3,

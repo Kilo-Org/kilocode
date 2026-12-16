@@ -14,13 +14,25 @@ test("Effect SDK create ignores producer-only ownership", async () => {
           models: { fetch: false },
           fs: { filewatcher: false },
         })
+        const ownership = { type: "flow-run" as const, sourceSessionID: Session.ID.create() }
         const input = {
           location: Location.Ref.make({ directory: AbsolutePath.make(directory.path) }),
-          ownership: { type: "flow-run", sourceSessionID: Session.ID.create() },
+          ownership,
         }
         const created = yield* opencode.sessions.create(input)
         expect(created.ownership).toBeUndefined()
         expect(created.metadata).toBeUndefined()
+
+        const createWithExtraArgument: (
+          input: Parameters<typeof opencode.sessions.create>[0],
+          lineage: typeof ownership,
+        ) => ReturnType<typeof opencode.sessions.create> = opencode.sessions.create
+        const extraArgument = yield* createWithExtraArgument(
+          { location: Location.Ref.make({ directory: AbsolutePath.make(directory.path) }) },
+          ownership,
+        )
+        expect(extraArgument.ownership).toBeUndefined()
+        expect(extraArgument.metadata).toBeUndefined()
       }),
     ),
   )

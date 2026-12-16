@@ -316,70 +316,68 @@ const layer = Layer.effect(
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
       Object.hasOwn(SessionEvent.Durable.cases, item.type)
 
-    // kilocode_change start - ownership: trusted creation passes producer-only lineage through a separate argument
-    type OwnedSession = Omit<Interface, "create"> & {
-      create: (input: CreateInput, ownership?: Ownership) => ReturnType<Interface["create"]>
-    }
-    const result: OwnedSession = Service.of({
-      create: Effect.fn("Session.create")(function* (input: CreateInput, ownership?: Ownership) {
-      // kilocode_change end
-        const sessionID = input.id ?? SessionSchema.ID.create()
-        const recorded = yield* store.get(sessionID)
-        if (recorded) return recorded
-        const parent = input.parentID ? yield* store.get(input.parentID) : undefined
-        if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
-        const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
-        if (location === undefined)
-          return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
-        const project = yield* projects.resolve(location.directory)
-        const projected = yield* bus
-          .publish(
-            SessionEvent.Created,
-            {
-              sessionID,
-              slug: Slug.create(),
-              version: app.version,
-              projectID: project.id,
-              parentID: input.parentID,
-              location,
-              subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
-              title: input.title,
-              agent: input.agent,
-              // Children inherit metadata and permissions the way they inherit
-              // location, so host policies that read them treat the family uniformly.
-              metadata: input.metadata ?? parent?.metadata,
-              ownership, // kilocode_change(ownership) - carry trusted lineage into session.created
-              permissions: input.permissions ?? parent?.permissions,
-              model: input.model,
-            },
-            { location },
-          )
-          .pipe(
-            Effect.as({ type: "created" } as const),
-            Effect.catchDefect((defect) => {
-              if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
-                return Effect.die(defect)
-              }
-              // Concurrent creation lost the projection race. The existing Session identity wins.
-              return store
-                .get(sessionID)
-                .pipe(
-                  Effect.flatMap((session) =>
-                    session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
-                  ),
-                )
-            }),
-          )
-        if (projected.type === "existing") return projected.session
-        const inherited =
-          input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
-        const cwd = input.cwd ?? inherited
-        if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
-        // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
-        return yield* result.get(sessionID).pipe(Effect.orDie)
-      }),
-      // kilocode_change start - ownership: trusted creation reuses create with explicit producer-only lineage
-      createWithOwnership: (input) => result.create(input, input.ownership),
+    // kilocode_change start - ownership: private creation carries trusted lineage; public create never forwards it
+    const createSession = Effect.fn("Session.create")(function* (input: CreateInput, ownership?: Ownership) {
+      const sessionID = input.id ?? SessionSchema.ID.create()
+      const recorded = yield* store.get(sessionID)
+      if (recorded) return recorded
+      const parent = input.parentID ? yield* store.get(input.parentID) : undefined
+      if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
+      const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
+      if (location === undefined)
+        return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
+      const project = yield* projects.resolve(location.directory)
+      const projected = yield* bus
+        .publish(
+          SessionEvent.Created,
+          {
+            sessionID,
+            slug: Slug.create(),
+            version: app.version,
+            projectID: project.id,
+            parentID: input.parentID,
+            location,
+            subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
+            title: input.title,
+            agent: input.agent,
+            // Children inherit metadata and permissions the way they inherit
+            // location, so host policies that read them treat the family uniformly.
+            metadata: input.metadata ?? parent?.metadata,
+            ownership, // kilocode_change(ownership) - carry trusted lineage into session.created
+            permissions: input.permissions ?? parent?.permissions,
+            model: input.model,
+          },
+          { location },
+        )
+        .pipe(
+          Effect.as({ type: "created" } as const),
+          Effect.catchDefect((defect) => {
+            if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
+              return Effect.die(defect)
+            }
+            // Concurrent creation lost the projection race. The existing Session identity wins.
+            return store
+              .get(sessionID)
+              .pipe(
+                Effect.flatMap((session) =>
+                  session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
+                ),
+              )
+          }),
+        )
+      if (projected.type === "existing") return projected.session
+      const inherited =
+        input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
+      const cwd = input.cwd ?? inherited
+      if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
+      // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
+      return yield* result.get(sessionID).pipe(Effect.orDie)
+    })
+    // kilocode_change end
+    const result = Service.of({
+      // kilocode_change start - ownership: public create is unary; only createWithOwnership forwards lineage
+      create: (input) => createSession(input),
+      createWithOwnership: (input) => createSession(input, input.ownership),
       // kilocode_change end
       fork: Effect.fn("Session.fork")(function* (input) {
         const parent = yield* result.get(input.sessionID)
