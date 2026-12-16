@@ -53,7 +53,7 @@ async function sharedAccount(org: string, locked: boolean, stored?: PolicyGrant)
       const url = new URL(request.url)
       if (url.pathname !== `/api/organizations/${org}/policy/permission`) return new Response(null, { status: 403 })
       return Response.json(
-        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+        { schema_version: 2, organization_id: org, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
         { headers: { etag: '"window"' } },
       )
     },

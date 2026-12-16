@@ -2,60 +2,90 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 import { readBoundedJson } from "./api/bounded-json.js"
 
-// Cloud b5f22944f226443780a767f9222efc38f8fe6124:
-// packages/web-shared/src/lib/organizations/group-policies/permission-policy/{named-policy,permission-policy}.schema.ts
-// apps/web/src/app/api/organizations/[id]/policy/permission/route.ts
+// Cloud c791e5778d2ae7785270b6276838ac4fff356682: packages/web-shared/src/lib/organizations/group-policies/permission-policy/policy-v2.md
+const VERSION = 2
 const AGE = 300
 const BYTES = 256 * 1024
-const LAYERS = 100 + 1 // Organization groups plus the default layer.
+const LAYERS = 202 // All OS plus the matching OS for each group or default policy.
 const utf8 = new TextEncoder()
 const size = (value: unknown) => utf8.encode(JSON.stringify(value)).length
 
 const action = z.enum(["allow", "ask", "deny"])
-const rules = z
-  .array(
-    z.strictObject({
-      pattern: z
-        .string()
-        .min(1)
-        .max(512)
-        .regex(/\S/)
-        .refine((pattern) => !/\p{Cc}/u.test(pattern)),
-      action,
-    }),
-  )
-  .max(100)
-const profile = z.strictObject({ fallback: z.enum(["ask", "deny"]), rules })
+const pattern = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/\S/)
+  .refine((value) => !/\p{Cc}/u.test(value))
+const rule = z.strictObject({ pattern, action })
+const rules = z.array(rule).max(100)
+const remote = pattern.refine((value) => {
+  const parts = /^(https?:\/\/[^/?#@*\\\s]+)(\/[A-Za-z0-9._~!$&'()*+,;=:@/%-]*)?$/i.exec(value)
+  const origin = parts?.at(1)
+  const path = parts?.at(2) ?? "/"
+  if (!origin || origin.endsWith(":") || /%(?![\da-f]{2})/i.test(value) || /\/(?:\.|%2e){1,2}(?=\/|$)/i.test(path)) {
+    return false
+  }
+  const url = URL.parse(origin)
+  return !!url && !url.hostname.includes("*")
+})
 const permissions = z
   .strictObject({
-    schema_version: z.literal(1),
+    schema_version: z.literal(VERSION),
     unrestricted_mode: z.enum(["allow", "deny"]).optional(),
     tools: z
-      .record(
-        z
-          .string()
-          .min(1)
-          .max(128)
-          .refine((key) => !/[^A-Za-z0-9_.*:-]/.test(key)),
-        z.union([action, z.strictObject({ rules, fallback: action.optional() })]),
+      .unknown()
+      // Zod's record parser drops this key; reject it before parsing instead.
+      .refine((value) => typeof value !== "object" || value === null || !Object.hasOwn(value, "__proto__"))
+      .pipe(
+        z.record(
+          z
+            .string()
+            .min(1)
+            .max(128)
+            .refine((key) => !/[^A-Za-z0-9_.*:-]/.test(key)),
+          z.union([action, z.strictObject({ rules, fallback: action.optional() })]),
+        ),
       )
       .refine((tools) => Object.keys(tools).length <= 100)
-      .refine((tools) => tools.bash === undefined || typeof tools.bash === "string")
+      .refine((tools) => !Object.hasOwn(tools, "bash") || typeof tools.bash === "string")
       .optional(),
-    shell: z.strictObject({ bash: profile.optional(), powershell: profile.optional() }).optional(),
+    shell: z
+      .strictObject({
+        allowed_shells: z
+          .array(z.string().regex(/^[a-z][a-z0-9-]{0,31}$/))
+          .max(16)
+          .refine((ids) => new Set(ids).size === ids.length),
+        fallback: action,
+        rules,
+      })
+      .optional(),
+    mcp_tools: z
+      .strictObject({
+        fallback: action,
+        rules: z.array(rule.extend({ server: z.strictObject({ url: remote }).optional() })).max(100),
+      })
+      .optional(),
+    custom_tools: z
+      .strictObject({
+        fallback: action,
+        rules: z.array(rule.extend({ source: z.enum(["plugin", "project"]).optional() })).max(100),
+      })
+      .optional(),
   })
   .refine((data) => size(data) <= 32 * 1024)
 
-const configuration = z.strictObject({
-  disable_auto_approve: z.literal(true).optional(),
-  disable_telemetry: z.literal(true).optional(),
-  hide_session_dollar_values: z.literal(true).optional(),
-  disable_client_byok: z.literal(true).optional(),
-})
+const configuration = z
+  .strictObject({
+    disable_auto_approve: z.literal(true).optional(),
+    disable_telemetry: z.literal(true).optional(),
+    hide_session_dollar_values: z.literal(true).optional(),
+    disable_client_byok: z.literal(true).optional(),
+  })
+  .refine((flags) => Object.values(flags).includes(true))
 const os = z.enum(["linux", "macos", "windows", "other"])
 const organization = z.guid()
 const envelope = z.strictObject({
-  schema_version: z.literal(1),
   organization_id: organization,
   revision: z.int().nonnegative(),
   max_age_seconds: z.int().positive().max(AGE),
@@ -63,8 +93,9 @@ const envelope = z.strictObject({
 
 export const MemberPolicySchema = z
   .discriminatedUnion("managed", [
-    envelope.extend({ managed: z.literal(false), policy: z.strictObject({}) }),
+    envelope.extend({ schema_version: z.literal(1), managed: z.literal(false), policy: z.strictObject({}) }),
     envelope.extend({
+      schema_version: z.literal(VERSION),
       managed: z.literal(true),
       policy: z.strictObject({
         agent_permissions: z.strictObject({ layers: z.array(permissions).min(1).max(LAYERS) }).optional(),
@@ -101,22 +132,21 @@ function resource(tool: string, input: string) {
   return url ? `${url.host}${url.pathname}${url.search}` : input
 }
 
-function powershell(input: string, pattern: string, match: Match) {
-  // Cmdlet lookup is case-insensitive even on Unix. Do not fold paths or arguments.
-  const name = input.match(/^\S+/)?.at(0)
-  if (!name || /[\\/:.]/.test(name)) return match(input, pattern)
-  return match(
-    name.toLowerCase() + input.slice(name.length),
-    pattern.replace(/^\S+/, (name) => name.toLowerCase()),
+export function enforceable(policy: MemberPolicy): boolean {
+  // The wire reader ships ahead of the shell and tool-category evaluators.
+  return (
+    !policy.managed ||
+    !policy.policy.agent_permissions?.layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)
   )
 }
 
 export function decide(
   policy: MemberPolicy,
-  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
+  input: { tool: string; resources?: readonly string[] },
   match: Match,
 ): PolicyAction | undefined {
   if (!policy.managed) return undefined
+  if (!enforceable(policy)) return "deny"
   const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
   let decision: PolicyAction | undefined
   for (const layer of policy.policy.agent_permissions?.layers ?? []) {
@@ -125,16 +155,6 @@ export function decide(
     if (typeof tool === "object") {
       if (!resources.length) decision = restrict(decision, tool.fallback)
       for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
-    }
-    if (input.tool === "bash" && layer.shell) {
-      const shell = input.shell
-      if (!shell || shell.kind === "unsupported") return "deny"
-      const profile = layer.shell[shell.kind]
-      if (!profile) return "deny"
-      const matcher: Match = shell.kind === "powershell" ? (input, pattern) => powershell(input, pattern, match) : match
-      if (shell.uncertain || !shell.commands.length) decision = restrict(decision, profile.fallback)
-      for (const cmd of shell.commands)
-        decision = restrict(decision, evaluate(profile.rules, cmd, matcher, profile.fallback))
     }
     if (decision === "deny") return decision
   }
@@ -185,12 +205,28 @@ const unavailable = (reason: Extract<PolicyResult, { status: "unavailable" }>["r
   reason,
 })
 
-function future(value: unknown, path: PropertyKey[]) {
+function incompatible(value: unknown, path: PropertyKey[], expected: number) {
   const version = path.reduce(
     (value, key) => (typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined),
     value,
   )
-  return typeof version === "number" && Number.isInteger(version) && version > 1
+  return typeof version === "number" && Number.isInteger(version) && version !== expected
+}
+
+function parse(text: string): unknown {
+  const data: unknown = JSON.parse(text)
+  // JSON.parse validates syntax, but overwrites duplicates. Track keys per object in the original text.
+  const objects: Set<string>[] = []
+  for (const [token, property] of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}]/g)) {
+    if (token === "{") objects.push(new Set())
+    if (token === "}") objects.pop()
+    if (!property) continue
+    const keys = objects.at(-1)
+    const key: unknown = JSON.parse(token.slice(0, -property.length))
+    if (!keys || typeof key !== "string" || keys.has(key)) return undefined
+    keys.add(key)
+  }
+  return data
 }
 
 export function createPolicyClient(opts: Options = {}) {
@@ -267,11 +303,18 @@ export function createPolicyClient(opts: Options = {}) {
           void response.body?.cancel().catch(() => undefined)
           return undefined
         }
-        const data = await readBoundedJson(response, BYTES)
-        if (future(data, ["schema_version"])) return "unsupported-version"
+        const data = await readBoundedJson(response, BYTES, parse)
+        const managed = data !== null && typeof data === "object" ? Reflect.get(data, "managed") : undefined
+        if (typeof managed === "boolean" && incompatible(data, ["schema_version"], managed ? VERSION : 1)) {
+          return "unsupported-version"
+        }
         const parsed = MemberPolicySchema.safeParse(data)
         if (!parsed.success) {
-          if (parsed.error.issues.some(({ path }) => path.at(-1) === "schema_version" && future(data, path))) {
+          if (
+            parsed.error.issues.some(
+              ({ path }) => path.length > 1 && path.at(-1) === "schema_version" && incompatible(data, path, VERSION),
+            )
+          ) {
             return "unsupported-version"
           }
           return undefined
