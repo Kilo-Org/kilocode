@@ -1,4 +1,5 @@
 import { SystemPart } from "@opencode/ai/effect"
+import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { ClaudeSystemPrompt } from "@opencode/core/plugin/provider/claude-agent/language-model/system-prompt"
@@ -13,12 +14,15 @@ const upstreamOptIn = /(?:^|\n{2,})# Delegation\n\nDo not spawn subagents unless
 const sources = Schema.decodeUnknownOption(Schema.Struct({
   experimental: Schema.Struct({ instructions: Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String })) }),
 }))
-const discovery = "Inside execute, llm() makes a tool-free model call without history; agent() runs a child session and waits for it. Use agent() only for requested parallel or multi-agent work or workflows. Load the codemode-agents skill before using either for signatures, limits and examples."
+const discovery = "Inside execute, llm() makes a tool-free model call without history; agent() runs a child session and waits for it. Use agent() or reusable agent.start() workers only for requested parallel or multi-agent work or workflows. Load the available codemode-agents skill for signatures, model variants and examples before using these helpers."
+const skillEntry = /^  <skill>\n    <id>codemode-agents<\/id>\n    <name>Code Mode agents<\/name>\n    <description>.*<\/description>\n  <\/skill>\n?/m
 
-function prepareDelegation(event: SessionHooks["context"], managed: boolean) {
+function prepareDelegation(event: SessionHooks["context"], managed: boolean, guides: Guides, builtin: boolean) {
   const tool = event.tools.agent_manager
   if (tool && managed)
     event.tools.agent_manager = { ...tool, description: tool.description.replace(explicitStart, SWARM_START.trim()) }
+  const guide = currentGuide(event, guides, builtin)
+  let initial = false
   let worktrees = !!tool
   for (const [index, part] of event.system.entries()) {
     const meta = sources(part.metadata)
@@ -29,11 +33,49 @@ function prepareDelegation(event: SessionHooks["context"], managed: boolean) {
       worktrees = true
       replace(event, index, catalog.text, catalog.text.replace(explicitStart, SWARM_START.trim()))
     }
-    // The same key carries an llm-only guide when the session denies subagent spawning.
-    const guide = meta.value.experimental.instructions.find((item) => item.key === "core/codemode-agents")
-    if (guide?.text.includes("`await agent(")) replace(event, index, guide.text, discovery)
+    // This is the session's initial guide, even after an agent or permission change.
+    const baseline = meta.value.experimental.instructions.find((item) => item.key === "core/codemode-agents")
+    if (baseline?.text) {
+      initial = true
+      replace(event, index, baseline.text, guide.text)
+    }
+    const skills = meta.value.experimental.instructions.find((item) => item.key === "core/skill-guidance")
+    if (builtin && skills?.text) replace(event, index, skills.text, skills.text.replace(skillEntry, ""))
   }
+  if (!initial && guide.updated && guide.text) append(event, guide.text)
   return managed && worktrees
+}
+
+type Guides = { full: string; llmOnly: string; removed: string }
+
+// Project one current guide into the request. Core replays previous guides as chronological
+// system messages, sometimes alongside other instructions. Never edit stored history.
+function currentGuide(event: SessionHooks["context"], guides: Guides, builtin: boolean) {
+  let latest: keyof Guides | undefined
+  event.messages = event.messages.flatMap((message) => {
+    if (message.role !== "system" || message.tools || message.content.length !== 1) return [message]
+    const part = message.content[0]
+    if (part?.type !== "text") return [message]
+    const match = (["full", "llmOnly", "removed"] as const).find((key) => part.text.includes(guides[key]))
+    if (match) latest = match
+    const rest = match ? part.text.replace(guides[match], "") : part.text
+    const text = builtin ? rest.replace(skillEntry, "") : rest
+    if (text === part.text) return [message]
+    return text.trim() ? [{ ...message, content: [{ ...part, text: text.trim() }] }] : []
+  })
+  const enabled = "execute" in event.tools && latest !== "removed"
+  const text = "subagent" in event.tools ? discovery : guides.llmOnly
+  return { updated: latest !== undefined, text: enabled ? text : "" }
+}
+
+function append(event: SessionHooks["context"], text: string) {
+  // The Claude Agent driver uses the instructions its provider hook already collected.
+  const instructions = event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION]
+  if (typeof instructions === "string") {
+    event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION] = [instructions, text].filter(Boolean).join("\n\n")
+    return
+  }
+  event.system.push(SystemPart.make(text))
 }
 
 function replace(event: SessionHooks["context"], index: number, before: string, after: string) {
@@ -76,12 +118,11 @@ Carry the user's established PR goal into worker prompts for clearly related fol
 export const KiloSubagentDelegationPlugin = define({
   id: "kilocode.subagent-delegation",
   effect: Effect.fn("KiloSubagentDelegationPlugin")(function* (ctx) {
-    // Let the permission-aware guide advertise this skill. The generic skill list would offer agent() even when denied.
-    yield* ctx.skill.transform((editor) => {
-      editor.update("codemode-agents", (skill) => {
-        if (skill.path === "skill://codemode-agents/SKILL.md") skill.autoinvoke = false
-      })
-    })
+    const source = CodeModeAgents.instructions(true)[0]!
+    const readGuide = Schema.decodeUnknownSync(Schema.NonEmptyString)
+    const full = readGuide(yield* source.read)
+    const llmOnly = readGuide(yield* CodeModeAgents.instructions(true, false)[0]!.read)
+    const guides = { full, llmOnly, removed: source.removed(full)! }
     const config = yield* Effect.serviceOption(Config.Service)
     const hook = (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
@@ -90,7 +131,13 @@ export const KiloSubagentDelegationPlugin = define({
           mode !== "only_when_asked" &&
           ("agent_manager" in event.tools || "execute" in event.tools) &&
           (yield* swarmSession(ctx, event.sessionID))
-        const worktrees = prepareDelegation(event, managed)
+        // Hiding the skill in the registry tells resumed sessions it was removed and must not be used.
+        // Keep it loadable and hide only the duplicate listing in the rendered request.
+        const skills = yield* ctx.skill.list().pipe(Effect.orDie)
+        const builtin = skills.data.some((skill) =>
+          skill.id === "codemode-agents" && skill.path === "skill://codemode-agents/SKILL.md"
+        )
+        const worktrees = prepareDelegation(event, managed, guides, builtin)
         const template = event.system[0]
         // All three request kinds render the same model template, so remove the known conflict everywhere to keep
         // their prompts consistent. A custom agent prompt keeps its own wording either way.
@@ -101,14 +148,7 @@ export const KiloSubagentDelegationPlugin = define({
         }
         // Only offer the policy when this request offers the tool.
         if (!("subagent" in event.tools) && !worktrees) return
-        const guidance = guidanceFor(mode, worktrees)
-        // The Claude Agent driver reads the instructions its provider hook already collected, not the final system parts.
-        const instructions = event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION]
-        if (typeof instructions === "string") {
-          event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION] = [instructions, guidance].filter(Boolean).join("\n\n")
-          return
-        }
-        event.system.push(SystemPart.make(guidance))
+        append(event, guidanceFor(mode, worktrees))
       })
     yield* ctx.session.hook("context", hook)
     yield* ctx.session.hook("compaction", hook)

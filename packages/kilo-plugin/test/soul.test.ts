@@ -1,13 +1,16 @@
 import { describe, expect } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
-import { SystemPart } from "@opencode/ai/effect"
+import { Message, SystemPart } from "@opencode/ai/effect"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
 import { Config } from "@opencode/core/config"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Flag } from "@opencode/core/flag"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Integration } from "@opencode/core/integration"
 import { Model } from "@opencode/core/model"
+import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
@@ -18,15 +21,18 @@ import { ClaudeProvider } from "@opencode/core/plugin/provider/claude-agent/prov
 import { KiloPlugin } from "@opencode/core/plugin/provider/attribution"
 import { Provider } from "@opencode/core/provider"
 import { Skill } from "@opencode/core/skill"
+import { SkillInstructions } from "@opencode/core/skill/instructions"
+import { CodeModeAgentsPlugin } from "@opencode/core/tool/plugin/codemode-agents"
 import type { SessionContext } from "@opencode/plugin/effect/session"
 import { Agent } from "@opencode/schema/agent"
 import { Document } from "@opencode/schema/config"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Global } from "@opencode/util/global"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
+import { readInitial, readUpdate } from "../../core/test/lib/instructions"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { explicitStart } from "../src/agent-manager/enabled"
 import { KiloGatewayPlugin } from "../src/gateway"
@@ -236,67 +242,108 @@ describe("Kilo delegation", () => {
     })),
   )
 
-  for (const [path, listed] of [
-    ["skill://codemode-agents/SKILL.md", false],
-    ["/repo/skills/codemode-agents/SKILL.md", true],
-  ] as const) {
-    it.live(`keeps ${path} loadable with generic skill listing ${listed ? "enabled" : "disabled"}`, () =>
-      gateway(Effect.gen(function* () {
+  for (const override of [false, true]) {
+    it.live(`keeps the ${override ? "project" : "built-in"} workflow skill loadable and lists only project overrides`, () =>
+      Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        const host = yield* PluginHost.make(plugins, "test")
+        yield* CodeModeAgentsPlugin.Plugin.effect(host).pipe(
+          Effect.provide(CodeModeAgents.layer),
+          Effect.provide(Flag.testLayer([], { overrides: "codemode_agents" })),
+        )
         const skills = yield* Skill.Service
-        yield* skills.transform((editor) => {
-          editor.add(Skill.Info.make({
-            id: Skill.ID.make("codemode-agents"),
-            name: Skill.Name.make("Code Mode agents"),
-            path: AbsolutePath.make(path),
-            description: "Use agent() in Code Mode",
-            content: "Workflow instructions",
-          }))
-        })
-        yield* start()
+        if (override) {
+          yield* skills.transform((editor) => {
+            editor.update("codemode-agents", (skill) => {
+              skill.path = AbsolutePath.make("/repo/skills/codemode-agents/SKILL.md")
+              skill.content = "Project workflow"
+            })
+          })
+        }
+        const layer = AppNodeBuilder.build(SkillInstructions.node, [
+          Skill.node.replace(Layer.succeed(Skill.Service, skills)),
+        ])
+        const instructions = yield* SkillInstructions.Service.pipe(Effect.provide(layer))
+        const before = yield* instructions.load(PermissionPolicy.empty).pipe(Effect.flatMap(readInitial))
+        yield* KiloSubagentDelegationPlugin.effect(host)
         const skill = yield* skills.resolve("codemode-agents")
-        expect(skill?.content).toBe("Workflow instructions")
-        expect(skill?.autoinvoke !== false).toBe(listed)
-      })),
+        expect(skill?.content).toContain(override ? "Project workflow" : "agent.start(")
+        const listing = yield* instructions.load(PermissionPolicy.empty)
+        // Existing sessions must not receive a "no longer available and must not be used" delta.
+        expect((yield* readUpdate(listing, before)).changed).toBe(false)
+        const { text } = yield* readInitial(listing)
+        expect(text).toContain("<id>codemode-agents</id>")
+        const session = yield* host.session.create({ title: "Skill discovery" })
+        const hooks = yield* PluginHooks.Service
+        const request = yield* hooks.trigger("session", "context", {
+          sessionID: session.id, agent: code, model, tools: { execute: tool }, messages: [], options: {},
+          system: [SystemPart.make("BASE"), SystemPart.make(text, {
+            metadata: { experimental: { instructions: [{ key: listing[0]!.key, text }] } },
+          })],
+        })
+        expect(request.system[1]?.text.includes("<id>codemode-agents</id>")).toBe(override)
+      }),
     )
   }
 
-  it.live("only advertises the Code Mode workflow skill when the guide permits spawning agents", () =>
+  it.live("uses current tools for Code Mode guidance even when the initial permissions differ", () =>
     gateway(Effect.gen(function* () {
       const host = yield* start()
       yield* host.agent.transform((editor) => editor.update("code", (agent) => void (agent.system = undefined)))
       const session = yield* host.session.create({ title: "Discovery" })
       const hooks = yield* PluginHooks.Service
-      for (const canSpawn of [false, true]) {
-        const source = CodeModeAgents.instructions(true, canSpawn)[0]!
-        const guide = yield* source.read
-        if (typeof guide !== "string") throw new Error("Missing Code Mode guide")
+      const full = yield* readInitial(CodeModeAgents.instructions(true))
+      const llmOnly = yield* readInitial(CodeModeAgents.instructions(true, false))
+      for (const [initial, current] of [
+        [true, "agent"], [false, "llm"], [true, "llm"], [false, "agent"], [true, "off"],
+      ] as const) {
+        const source = CodeModeAgents.instructions(true, initial)
+        const next = CodeModeAgents.instructions(current !== "off", current === "agent")
+        const update = yield* readUpdate(next, initial ? full : llmOnly)
         const instructions = [
-          { key: source.key, text: guide },
+          { key: source[0]!.key, text: initial ? full.text : llmOnly.text },
           { key: "project", text: "Ask before parallel work" },
         ]
         const request = yield* hooks.trigger("session", "context", {
           sessionID: session.id, agent: code, model: { providerID: ClaudeProvider.ID, id: model.id },
-          tools: { execute: tool }, messages: [], options: {},
+          tools: current === "off" ? {} : current === "llm" ? { execute: tool } : { execute: tool, subagent: tool },
+          messages: update.text ? [Message.system(`${update.text}\n\nKeep this update`)] : [], options: {},
           system: [SystemPart.make("BASE"), {
             ...SystemPart.make(instructions.map((item) => item.text).join("\n\n")), metadata: { experimental: { instructions } },
           }],
         })
+        if (update.text) expect(request.messages.map(Message.text)).toEqual(["Keep this update"])
         for (const text of [
           request.system.map((part) => part.text).join("\n"),
-          request.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION],
+          String(request.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION]),
         ]) {
           expect(text).toContain("Ask before parallel work")
-          if (canSpawn) {
-            expect(text).toContain("codemode-agents skill")
-            expect(text).not.toContain(guide)
-            continue
-          }
-          expect(text).toContain(guide)
-          expect(text).not.toContain("agent()")
-          expect(text).not.toContain("codemode-agents")
+          expect(text).not.toContain(full.text)
+          expect(text.includes(llmOnly.text)).toBe(current === "llm")
+          expect(text.includes("agent()")).toBe(current === "agent")
+          expect(text.includes("codemode-agents skill")).toBe(current === "agent")
         }
       }
     })),
+  )
+
+  it.live("discovers Code Mode from instruction updates without editing conversation content", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugins, "test")
+      yield* KiloSubagentDelegationPlugin.effect(host)
+      const hooks = yield* PluginHooks.Service
+      const session = yield* host.session.create({ title: "Code Mode enabled later" })
+      const full = yield* readInitial(CodeModeAgents.instructions(true))
+      const removed = yield* readUpdate(CodeModeAgents.instructions(false), full)
+      const messages = [Message.user(full.text), Message.system(full.text), Message.system(removed.text)]
+      const request = yield* hooks.trigger("session", "context", {
+        sessionID: session.id, agent: code, model, tools: { execute: tool, subagent: tool }, options: {},
+        system: [SystemPart.make("BASE")], messages: [...messages, Message.system(full.text)],
+      })
+      expect(request.messages).toEqual([Message.user(full.text)])
+      expect(request.system.map((part) => part.text).join("\n")).toContain("codemode-agents skill")
+    }),
   )
 
   it.live("prefers background delegation across model templates without carrying the upstream opt-in rule", () =>
