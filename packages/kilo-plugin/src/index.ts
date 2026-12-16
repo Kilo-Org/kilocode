@@ -32,6 +32,7 @@ import { KiloPrivacyPlugin } from "./privacy"
 import { KiloFlowPlugin } from "./flow"
 import { KiloSettingsPlugin } from "./settings"
 import { KiloSkillPlugin } from "./skill"
+import { KiloHomeMemory } from "./home-memory"
 import { KiloProjectRules } from "./project-rules"
 import { KiloSkillConfigPlugin } from "./skill/config"
 import { KiloTodoPlugin } from "./todo"
@@ -97,6 +98,7 @@ export const KiloPlugins = [
   KiloFlowPlugin,
   KiloRemote.plugin,
   KiloSkillPlugin,
+  KiloHomeMemory,
   // Replaces the upstream OpenCode and report built-in skills with Kilo's config guide.
   KiloSkillConfigPlugin.Plugin,
   KiloAgentRemovePlugin,

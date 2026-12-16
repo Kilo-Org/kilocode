@@ -8,18 +8,20 @@
   font-size: var(--kilo-font-size-12);
   line-height: var(--kilo-font-size-16);
 
+  /* Both names grow from zero up to their own width, so a short name stays whole and two long names split the room
+     evenly. */
   .board-route-member {
     display: block;
-    flex: 0 1 auto;
+    flex: 1 1 0;
     min-width: 0;
-    max-width: 50%;
+    max-width: max-content;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   &[data-broadcast="true"] .board-route-member:last-child {
-    flex-shrink: 0;
+    flex: 0 0 auto;
     max-width: none;
   }
 
@@ -112,6 +114,29 @@
   [data-slot="board-message"] + [data-slot="board-message"] {
     padding-top: 12px;
     border-top: 1px solid var(--border-weak-base);
+  }
+
+  /* The route takes the free width and truncates its names, so the time keeps its place at the end of the first
+     route line, also when a narrow container stacks the route on two lines. */
+  [data-slot="board-message-header"] {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+
+    [data-component="board-route"] {
+      flex: 1 1 auto;
+    }
+  }
+
+  .board-message-time {
+    flex: 0 0 auto;
+    color: var(--text-weak);
+    font-size: var(--kilo-font-size-11);
+    font-variant-numeric: tabular-nums;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: default;
   }
 
   [data-slot="board-message-note"] {

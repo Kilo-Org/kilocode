@@ -6,6 +6,7 @@ import type { FreedChildState, ManagedSessionState, PRStatus, WorktreeState } fr
 import { sessionDrop } from "../../src/utils/prompt-mention-drop"
 import type { PendingWorktree } from "../project/store"
 import { running, type Activity } from "../v2/activity"
+import { ownedWorker } from "../../../src/shared/worktree-ownership"
 
 export interface Families {
   /** Child worktrees by the row their parent runs in: its worktree ID, or null for the project's Local item. */
@@ -24,10 +25,7 @@ export interface Families {
 export function ownedChildren(sessions: ManagedSessionState[], worktrees: WorktreeState[]) {
   const byId = new Map(worktrees.map((wt) => [wt.id, wt]))
   return sessions.flatMap((session) => {
-    const parentSessionId = session.parentSessionId
-    const worktree = session.worktreeId ? byId.get(session.worktreeId) : undefined
-    if (!parentSessionId || !worktree || worktree.ownerSessionId !== session.id) return []
-    return [{ session, parentSessionId, worktree }]
+    return ownedWorker(session, session.worktreeId ? byId.get(session.worktreeId) : undefined) ?? []
   })
 }
 
@@ -154,12 +152,13 @@ export function childRow(
   }
 }
 
-/** The visible count covers every agent; activity and merged PR counts belong in the tooltip. */
+/** Only a merged PR removes a worker from the count, regardless of activity or checkout ownership. */
 export function summary(rows: Pick<ChildRow, "activity" | "pr">[]) {
+  const merged = rows.filter((row) => row.pr?.state === "merged").length
   return {
     working: rows.filter((row) => running(row.activity)).length,
     attention: rows.filter((row) => row.activity === "waiting").length,
-    merged: rows.filter((row) => row.pr?.state === "merged").length,
-    total: rows.length,
+    merged,
+    unmerged: rows.length - merged,
   }
 }

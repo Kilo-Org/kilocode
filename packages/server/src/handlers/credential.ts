@@ -46,7 +46,7 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
     return handlers
       .handle(
         "credential.list",
-        Effect.fn(function* () {
+        Effect.fnUntraced(function* () {
           const credential = yield* Credential.Service
           // kilocode_change start - managed-account: never expose a stored credential a plugin owns
           const integrations = yield* integrationService
@@ -57,7 +57,7 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
       )
       .handle(
         "credential.create",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* requireConnectable(ctx.payload.integrationID).pipe(
             Effect.provide(services),
             // The global config directory always exists.
@@ -80,7 +80,7 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
       )
       .handle(
         "credential.update",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const credential = yield* Credential.Service
           // kilocode_change start - managed-account: a managed integration's stored rows stay untouched
           if (yield* managedCredential(yield* integrationService, ctx.params.credentialID))
@@ -92,7 +92,7 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
       )
       .handle(
         "credential.activate",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const credential = yield* Credential.Service
           // kilocode_change start - managed-account: a managed integration owns its selection
           if (yield* managedCredential(yield* integrationService, ctx.params.credentialID))
@@ -104,7 +104,7 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
       )
       .handle(
         "credential.remove",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           // Removal goes through Integration so a sign-in method can revoke the credential remotely first.
           // kilocode_change start - managed-account: never revoke or remove plugin-owned credentials
           const integrations = yield* integrationService

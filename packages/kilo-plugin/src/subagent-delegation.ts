@@ -62,7 +62,7 @@ function guidanceFor(mode: keyof typeof policy, worktrees: boolean) {
 # Agent Manager worktrees
 If one task and its related edits fit the current checkout, implement, verify and open the requested PR here. A worker may start a peer in a separate worktree only when the coordinator allows it. Both report directly to the coordinator. Workers never merge.
 For conflicting work, multiple independent changes or explicitly requested isolation, load \`swarm-worktrees\` before editing or switching branches. Preserve existing work and respect solo or local instructions.
-In worker assignments, give the absolute path and relevant section of existing plans and documents instead of pasting their contents. After delegation, use the shared scratchpad for instructions, skills, decisions or scripts when multiple workers would benefit.
+In worker assignments, give the absolute path and relevant section of existing plans and documents instead of pasting their contents. You can use the supplied shared scratchpad before or after delegation for notes, instructions, skills, decisions or scripts.
 Carry the user's established PR goal into worker prompts for clearly related follow-ups. Honor local-only or draft limits. Merging requires explicit authorization.
 <available_skills>
   <skill>

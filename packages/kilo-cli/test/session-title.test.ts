@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test"
-import { LLMClient, LLMEvent, LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { StreamEvent, LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { TestAI } from "@opencode/ai/testing"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
@@ -152,14 +153,14 @@ const cost = [
   },
 ]
 
-const client = Layer.mock(LLMClient.Service)({
+const client = TestAI.layer({
   stream: (request: LLMRequest) => {
     requests.push(request)
     const text = replies.shift() ?? "Generated Title"
     const hook = onStream
     const events = Stream.make(
-      LLMEvent.textDelta({ id: "title", text: `${text}\n` }),
-      LLMEvent.finish({ reason: { normalized: "stop" } }),
+      StreamEvent.textDelta({ id: "title", text: `${text}\n` }),
+      StreamEvent.finish({ reason: "stop" }),
     )
     if (!hook) return events
     return Stream.fromEffect(hook(request)).pipe(Stream.flatMap(() => events))
@@ -215,7 +216,7 @@ const it = testEffect(
     [
       SessionStore.node.replace(wrappedStore),
       SessionTitle.node.replace(KiloSessionTitle.node),
-      llmClient.replace(client),
+      aiClient.replace(client),
       Model.node.replace(smallModels),
       SessionRunnerModel.node.replace(runnerModels),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
@@ -420,13 +421,15 @@ describe("KiloSessionTitle.node", () => {
       const store = yield* SessionStore.Service
       yield* addUserMessage(sessionID, "Fix flashing permission prompts during auto-approve")
       yield* title.generate(sessionID)
-      yield* addUserMessage(sessionID, "run tests")
+      expect(JSON.stringify(requests[0]?.system)).not.toContain("original objective")
+      yield* addUserMessage(sessionID, `${current}\nrun tests`)
       yield* addUserMessage(sessionID, "open a PR")
       const requested = yield* Deferred.make<void>()
       onStream = () => Deferred.succeed(requested, undefined).pipe(Effect.asVoid)
       yield* completeTurn(sessionID)
       yield* Deferred.await(requested)
       const prompt = JSON.stringify(requests[1]?.messages)
+      expect(prompt).toContain("run tests")
       expect(prompt).toContain(`Current title: ${current}`)
       expect(JSON.stringify(requests[1]?.system)).toContain("Return the current title exactly as written")
       expect(prompt).not.toContain("a different title")
@@ -680,6 +683,8 @@ describe("KiloSessionTitle.node", () => {
       yield* Effect.yieldNow
 
       expect(requests).toHaveLength(2)
+      expect(JSON.stringify(requests[1]?.messages)).toContain("Current title: User title before inner.generate")
+      expect(JSON.stringify(requests[1]?.system)).not.toContain("Return the current title exactly as written")
       expect((yield* store.get(sessionID))?.title).toBe("User title before inner.generate")
     }),
   )

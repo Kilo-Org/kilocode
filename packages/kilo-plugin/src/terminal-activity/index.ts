@@ -1,6 +1,8 @@
 import { Effect, Layer } from "effect"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Bus } from "@opencode/core/bus"
+import { EnvironmentHost } from "@opencode/core/environment/host"
+import { Environment } from "@opencode/core/environment/index"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { Pty } from "@opencode/core/pty"
@@ -140,7 +142,7 @@ export const terminalActivityPty = Pty.node.replace(
         }
       }),
     ).pipe(Layer.provide(Pty.layer)),
-    deps: [Bus.node, Location.node, ShellSelect.node, Flag.node],
+    deps: [Bus.node, Environment.node, EnvironmentHost.node, Location.node, ShellSelect.node, Flag.node],
   }),
 )
 

@@ -3,7 +3,7 @@ export * as KiloSessionTitle from "./session-title"
 import { Message, SystemPart } from "@opencode/ai/effect"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { SessionContext } from "@opencode/core/session/context"
@@ -38,19 +38,25 @@ function titleRequest(request: SessionContext.Interface["request"]): SessionCont
   return {
     ...request,
     title: Effect.fn("KiloSessionTitle.request")(function* (input) {
+      if (!input.session.title || SessionTitle.isUntitled(input.session)) return yield* request.title(input)
+      const call = yield* RenameTracker
+      if (call?.expectedTitle === undefined) {
+        return yield* request.title({ ...input, system: [...input.system, SystemPart.make(intent)] })
+      }
+
+      // Core frames the current title on the line before its regeneration instruction.
+      // Only refinement owns that instruction. Keep the bounded conversation and title intact.
       const message = input.messages[0]
       const part = message?.content[0]
       if (message?.role !== "user" || part?.type !== "text") return yield* request.title(input)
-      // Core asks for a different title on every regeneration. Only manual regeneration requires that.
-      const suffix = "Reply with only a different title."
-      if (!part.text.endsWith(suffix)) return yield* request.title(input)
-      const call = yield* RenameTracker
-      const manual = call?.expectedTitle === undefined
-      const text = manual ? part.text : part.text.slice(0, -suffix.length) + "Reply with only the title."
+      const marker = `${call.expectedTitle}\n`
+      const boundary = part.text.lastIndexOf(marker)
+      if (boundary < 0) return yield* request.title(input)
+      const context = part.text.slice(0, boundary + marker.length)
       return yield* request.title({
         ...input,
-        system: [...input.system, SystemPart.make(manual ? intent : refine)],
-        messages: [Message.user(text)],
+        system: [...input.system, SystemPart.make(refine)],
+        messages: [Message.user(`${context}Reply with only the title.`)],
       })
     }),
   }
@@ -271,5 +277,5 @@ export const cleanupNode = (base: typeof SessionProjector.node) =>
 export const node = makeLocationNode({
   service: SessionTitle.Service,
   layer,
-  deps: [Bus.node, llmClient, SessionContext.node, SessionStore.node, Database.node, Location.node, KV.node],
+  deps: [Bus.node, aiClient, SessionContext.node, SessionStore.node, Database.node, Location.node, KV.node],
 })

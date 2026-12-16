@@ -27,6 +27,7 @@ test("compaction: session hook, upstream plugin that transforms the service, loc
   expect(plugin?.use).toBe("transform")
   expect(plugin?.services).toContain("SessionCompaction.Service")
   expect(plugin?.calls).toEqual(expect.arrayContaining(["compaction.transform", "editor.configure"]))
+  expect(report.plugins.some((item) => item.id === "opencode.config.image")).toBe(false)
   expect(report.nodes.map((item) => [item.name, item.kind])).toEqual([["SessionCompaction.node", "location"]])
   expect(report.seams.entry).toMatchObject({ rung: 4 })
   expect(report.seams.entry?.seam).toContain("SessionUsage.record")

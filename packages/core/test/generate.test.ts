@@ -1,11 +1,11 @@
 import { describe, expect } from "bun:test"
 import {
+  AI,
   AIError,
   AuthenticationError,
   HttpContext,
   InvalidRequestError,
   LanguageModel,
-  LLMClient,
   ProviderInternalError,
   QuotaExceededError,
   RateLimitError,
@@ -59,7 +59,6 @@ const integrations = Layer.mock(Integration.Service, {
     key: () => Effect.die("unused"),
     external: () => Effect.die("unused"),
     activate: () => Effect.die("unused"),
-    update: () => Effect.die("unused"),
     remove: () => Effect.die("unused"),
     status: () => Effect.die("unused"),
   },
@@ -264,7 +263,7 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
       ),
     )
     const executor = RequestExecutor.layer.pipe(Layer.provide(http))
-    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const native = AI.layer.pipe(Layer.provide(executor))
     yield* Effect.gen(function* () {
       const generate = yield* Generate.Service
       for (let index = 0; index < 2; index++) {
@@ -315,7 +314,7 @@ testEffect(tempLocationLayer).live("stateless Kilo text sends the managed bearer
       (release) => Effect.sync(release),
     )
     const executor = RequestExecutor.fetchLayer
-    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const native = AI.layer.pipe(Layer.provide(executor))
     const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
     const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
     expect(yield* generate.text({ model: ref, prompt: "Return OK" })).toBe("OK")
@@ -343,7 +342,7 @@ testEffect(tempLocationLayer).live("a host without the managed capability keeps 
       limit: { context: 10_000, output: 4096 }, settings: { kiloManagedAccountVersion: "one" },
     })
     const executor = RequestExecutor.fetchLayer
-    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const native = AI.layer.pipe(Layer.provide(executor))
     const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
     const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor)))))
     expect(yield* generate.text({ model: ref, prompt: "Return OK" })).toBe("OK")
@@ -365,7 +364,7 @@ testEffect(tempLocationLayer).live("a managed host without a sender fails closed
       limit: { context: 10_000, output: 4096 }, settings: { kiloManagedAccountVersion: "one" },
     })
     const executor = RequestExecutor.fetchLayer
-    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const native = AI.layer.pipe(Layer.provide(executor))
     const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
     const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
     expect(Exit.isFailure(yield* generate.text({ model: ref, prompt: "Refuse" }).pipe(Effect.exit))).toBe(true)
@@ -392,7 +391,7 @@ testEffect(tempLocationLayer).live("a non-Kilo stateless text call fails closed 
       (release) => Effect.sync(release),
     )
     const executor = RequestExecutor.fetchLayer
-    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const native = AI.layer.pipe(Layer.provide(executor))
     const chosen = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
     const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(chosen, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
     const failure = yield* generate.text({ model: ref, prompt: "Return OK" }).pipe(Effect.flip)
@@ -450,7 +449,7 @@ describe("image and decision generation", () => {
         Provider.Info.make({
           ...Provider.Info.empty(providerID),
           activation: "enabled",
-          settings: 
+          settings:
             // A local host like LM Studio is enabled with no key.
             providerID === "lmstudio"
               ? { baseURL: "http://127.0.0.1:1234/v1", provider: "lmstudio", apiKey: "" }
@@ -496,7 +495,6 @@ describe("image and decision generation", () => {
       key: () => Effect.die("unused"),
       external: () => Effect.die("unused"),
       activate: () => Effect.die("unused"),
-      update: () => Effect.die("unused"),
       remove: () => Effect.die("unused"),
       status: () => Effect.die("unused"),
     },
@@ -569,7 +567,9 @@ describe("image and decision generation", () => {
     Layer.provide(Layer.mergeAll(mediaProviders, mediaModels, mediaIntegrations, npm, aisdk)),
   )
   const mediaIt = testEffect(
-    Generate.layer.pipe(Layer.provide(Layer.mergeAll(mediaResolver, client, mediaModels, executor, tempLocationLayer))), // kilocode_change
+    Generate.layer.pipe(
+      Layer.provide(Layer.mergeAll(mediaResolver, AI.layer.pipe(Layer.provide(executor)), mediaModels, executor, tempLocationLayer)), // kilocode_change
+    ), // kilocode_change
   )
   const ref = (providerID: string, id: string, variant?: string) =>
     Ref.make({

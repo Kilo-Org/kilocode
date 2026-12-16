@@ -26,7 +26,6 @@ it.live("socketless account requests are trusted only under embedded composition
             key: unexpected,
             external: unexpected,
             activate: unexpected,
-            update: unexpected,
             remove: unexpected,
             status: unexpected,
           },

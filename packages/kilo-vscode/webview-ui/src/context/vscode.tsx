@@ -41,12 +41,19 @@ interface VSCodeContextValue {
   active: () => boolean
   focused: () => boolean
   windowFocused: () => boolean
-  autoApproveFailures: () => readonly string[]
+  autoApprove: { enabled: () => boolean; failed: () => readonly string[]; toggle: () => void }
   getModelSelectorExpanded: () => boolean
   setModelSelectorExpanded: (value: boolean) => void
 }
 
 const VSCodeContext = createContext<VSCodeContextValue>()
+
+// Keep the last host snapshot across worktree switches, even when the entire provider remounts.
+const [approval, setApproval] = createSignal<Extract<ExtensionMessage, { type: "autoApproveStateLoaded" }>>({
+  type: "autoApproveStateLoaded",
+  value: readKiloInitialState()?.autoApprove ?? false,
+  requestIDs: [],
+})
 
 export const VSCodeProvider: ParentComponent = (props) => {
   const release = protect()
@@ -75,8 +82,6 @@ export const VSCodeProvider: ParentComponent = (props) => {
   // so it is shared across webviews (sidebar + agent-manager panel); a local
   // signal mirrors it for synchronous reads.
   const [expanded, setExpanded] = createSignal(true)
-  // Keep failures across composer remounts, including messages received while History is open.
-  const [autoApproveFailures, setAutoApproveFailures] = createSignal<readonly string[]>([])
 
   // Listen for messages from the extension
   const messageListener = (event: MessageEvent) => {
@@ -113,12 +118,14 @@ export const VSCodeProvider: ParentComponent = (props) => {
   const seededExpanded = readKiloInitialState()?.modelSelectorExpanded
   if (seededExpanded !== undefined) setExpanded(seededExpanded)
   handlers.add((message) => {
-    if (message?.type === "autoApproveFailed") setAutoApproveFailures(message.requestIDs)
+    if (message?.type === "autoApproveStateLoaded") setApproval(message)
     if (message?.type === "modelSelectorExpandedLoaded") setExpanded(message.value)
     if (message?.type === "webviewActiveChanged") setActive(message.active)
     if (message?.type === "windowFocusChanged") setWindowFocused(message.focused)
   })
   if (seededExpanded === undefined) api.postMessage({ type: "requestModelSelectorExpanded" })
+  // Reload Webviews can reuse old HTML. Refresh once per provider, not once per composer.
+  api.postMessage({ type: "requestAutoApproveState" })
 
   onCleanup(() => {
     release()
@@ -146,7 +153,15 @@ export const VSCodeProvider: ParentComponent = (props) => {
     active,
     focused,
     windowFocused: () => windowFocused() && docVisible(),
-    autoApproveFailures,
+    autoApprove: {
+      enabled: () => approval().value,
+      failed: () => approval().requestIDs,
+      toggle() {
+        const value = !approval().value
+        setApproval({ ...approval(), value })
+        api.postMessage({ type: "persistAutoApproveState", value })
+      },
+    },
     getModelSelectorExpanded: expanded,
     setModelSelectorExpanded: (value: boolean) => {
       setExpanded(value)

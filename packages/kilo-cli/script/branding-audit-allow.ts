@@ -144,24 +144,14 @@ export const allow: ReadonlyMap<string, string | readonly Identity[]> = new Map<
       ],
     ],
   ],
-  [
-    "core/src/plugin/provider/kilo.ts",
-    [
-      [
-        REFERER,
-        "Upstream's default referer for a provider on the Kilo Gateway address, a third-party identity. KiloRequestIdentity leaves provider `kilo` alone: the Kilo Gateway plugin writes Kilo's referer over that provider's headers itself (packages/kilo-plugin/src/gateway/index.ts, packages/kilo-gateway-core/src/headers.ts), which packages/kilo-cli/test/request-identity.test.ts pins.",
-      ],
-    ],
-  ],
-  ["core/src/plugin/provider/llmgateway.ts", [REPLACED]],
   ["core/src/plugin/provider/openrouter.ts", [REPLACED]],
-  ["core/src/plugin/provider/zenmux.ts", [REPLACED]],
   [
-    "core/src/plugin/provider/nvidia.ts",
+    "core/src/plugin/provider/attribution.ts",
     [
+      // The Gateway plugin sets its own headers for `kilo`; KiloRequestIdentity handles the other providers.
       REPLACED,
       [
-        '"X-BILLING-INVOKE-ORIGIN": provider.headers?.["X-BILLING-INVOKE-ORIGIN"] ?? "OpenCode"',
+        '"X-BILLING-INVOKE-ORIGIN": "OpenCode"',
         "Billing origin sent to NVIDIA. A third-party identity, tracked in #16219 (NVIDIA).",
       ],
     ],
