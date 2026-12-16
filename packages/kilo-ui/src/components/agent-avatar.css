@@ -9,21 +9,26 @@
   color: color-mix(in oklch, var(--agent-avatar-a), var(--agent-avatar-b));
   fill: currentColor;
 
-  /* Unlit dots stay faintly visible, like the spinner's outer ring, but low
-     enough that the lit glyph stays readable. */
-  circle {
+  g {
     opacity: 0.1;
   }
 
-  circle[data-lit] {
-    opacity: 1;
+  &[data-status="running"] g {
+    opacity: 0.35;
   }
 
-  /* The same worker appears in several surfaces at once. A ring marks it
-     as running without continuously restyling every dot in every copy. */
-  &[data-status="running"] {
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 1px currentColor;
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-status="running"] g {
+      animation: agent-avatar-pulse 1.4s ease-in-out infinite;
+
+      &:nth-of-type(2) {
+        animation-delay: -0.467s;
+      }
+
+      &:nth-of-type(3) {
+        animation-delay: -0.933s;
+      }
+    }
   }
 
   /* Eight well-separated hues: the six VS Code chart colors plus teal and pink,
@@ -67,6 +72,16 @@
   &[data-color="7"] {
     --agent-avatar-a: var(--vscode-charts-purple, var(--icon-info-base));
     --agent-avatar-b: var(--vscode-charts-red, var(--icon-critical-base));
+  }
+}
+
+@keyframes agent-avatar-pulse {
+  0%,
+  100% {
+    opacity: 0.12;
+  }
+  50% {
+    opacity: 0.65;
   }
 }
 
