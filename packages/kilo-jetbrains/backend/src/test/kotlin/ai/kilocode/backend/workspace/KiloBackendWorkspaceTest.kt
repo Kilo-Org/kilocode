@@ -734,10 +734,7 @@ class KiloBackendWorkspaceTest {
         try {
             val ws = manager.get(project.toString())
             loaded(ws)
-            assertTrue(
-                log.awaitMessage(5_000) { it.contains("Started watching global SSE events for workspace $project") },
-                "workspace watcher did not start; logs=${log.messages}",
-            )
+            withTimeout(5_000) { events.subscriptionCount.first { it > 0 } }
             mock.providers = OPENAI_PROVIDERS_JSON
             assertTrue(
                 events.tryEmit(SseEvent("server.instance.disposed", """{"type":"server.instance.disposed"}""")),
@@ -758,17 +755,27 @@ class KiloBackendWorkspaceTest {
 
     @Test
     fun `sameDirectory resolves symlinked leaves and deleted paths`() = runBlocking {
+        val caseInsensitive = System.getProperty("os.name").lowercase().let { it.contains("mac") || it.contains("win") }
         val real = Files.createDirectories(root.resolve("real"))
-        val link = root.resolve("link")
-        val linked = runCatching { Files.createSymbolicLink(link, real) }.isSuccess
-        if (!linked) return@runBlocking
-        assertTrue(sameDirectory(link.toString(), real.toString()))
-
         val child = Files.createDirectories(real.resolve("child"))
+        val viaReal = real.toRealPath().resolve("child")
+
+        if (caseInsensitive) {
+            assertTrue(sameDirectory(child.toString(), real.resolve("CHILD").toString()))
+        }
         Files.delete(child)
-        assertTrue(sameDirectory(link.resolve("child").toString(), child.toString()))
+        assertTrue(sameDirectory(child.toString(), viaReal.toString()))
+        if (caseInsensitive) {
+            assertTrue(sameDirectory(child.toString(), real.resolve("CHILD").toString()))
+        }
         assertFalse(sameDirectory("\u0000", real.toString()))
         assertFalse(sameDirectory(null, real.toString()))
+
+        val link = root.resolve("link")
+        if (runCatching { Files.createSymbolicLink(link, real) }.isSuccess) {
+            assertTrue(sameDirectory(link.toString(), real.toString()))
+            assertTrue(sameDirectory(link.resolve("child").toString(), viaReal.toString()))
+        }
     }
 
     private fun disposedEvent(dir: String?): String = buildJsonObject {
