@@ -221,7 +221,7 @@ export namespace CloudSessionImportInProcess {
     if (Exit.isFailure(current)) {
       const sessions = yield* Session.Service
       yield* sessions.remove(session.id).pipe(Effect.ignore)
-      return yield* current
+      return yield* Effect.failCause(current.cause)
     }
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
     return session

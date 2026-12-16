@@ -812,7 +812,7 @@ export function managedAccount(
     // while a cleared or switched organization selection does not.
     const sameTenant = () => {
       const lease = cached?.lease
-      return lease?.organization === organization && lease.policy?.refresh === policy?.refresh
+      return lease !== undefined && lease.organization === organization && lease.policy?.refresh === policy?.refresh
     }
     const check = () => {
       if (
