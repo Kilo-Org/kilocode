@@ -26,6 +26,7 @@
     "../test/browser/mermaid-preview.tsx",
     "../test/browser/pr-comment-drafts.tsx",
     "../test/browser/pr-rail.tsx",
+    "../test/browser/session-tab.tsx",
     "../test/browser/sidebar-search.tsx",
     "../test/fixtures/agent-manager-preview-render.tsx",
     "../test/fixtures/signed-out-render.tsx",
