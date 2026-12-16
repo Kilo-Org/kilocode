@@ -1,11 +1,14 @@
+import { Database as SQLite } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
-import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
+import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { createHash } from "node:crypto"
-import { readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { copyFile, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
 import { MigrationCleanup } from "../src/migration/cleanup"
+import { MigrationRecord } from "../src/migration/record"
 import { cleanup, closeAll, day, now, sha256, v1Profile } from "./lib/v1-machine"
 
 afterEach(cleanup)
@@ -24,7 +27,7 @@ function service(profile: Profile) {
   })
 }
 
-async function until<A>(read: () => Promise<A>, done: (value: A) => boolean) {
+async function until<A>(read: () => Promise<A> | A, done: (value: A) => boolean) {
   const deadline = Date.now() + 30_000
   while (true) {
     const value = await read()
@@ -45,6 +48,70 @@ async function move(profile: Profile, backup: boolean) {
   return migration
 }
 
+/** A process other than this one holding the store open, as another Kilo app does. */
+async function holder(profile: Profile) {
+  const child = Bun.spawn(
+    [
+      "bun",
+      "-e",
+      `const db = new (require("bun:sqlite").Database)(${JSON.stringify(profile.store)}); db.query("SELECT 1").get(); console.log("open"); setInterval(() => {}, 1000)`,
+    ],
+    { stdout: "pipe" },
+  )
+  await child.stdout.getReader().read()
+  return {
+    async [Symbol.asyncDispose]() {
+      child.kill()
+      await child.exited
+    },
+  }
+}
+
+/**
+ * A moved machine whose cleanup waited, as when another program had the store open at the end of the move: every
+ * original is in place. A move with a backup can't run while a program holds the store, so this moves, then puts the
+ * removed files back from the backup and records the cleanup as waiting.
+ */
+async function waited(profile: Profile) {
+  await move(profile, true)
+  const current = migration(profile)
+  const manifest = JSON.parse(await readFile(path.join(current.backup!.path, "backup.json"), "utf8")) as {
+    files: { path: string; from: string }[]
+  }
+  for (const file of current.report!.removed) {
+    const entry = manifest.files.find((saved) => saved.from === file)!
+    await copyFile(path.join(current.backup!.path, entry.path), file)
+  }
+  await MigrationRecord.update(profile.paths.data, (migration) => ({
+    ...migration,
+    cleanup: { state: "waiting" },
+    report: {
+      ...migration.report!,
+      removed: [],
+      kept: undefined,
+      items: migration.report!.items.map((item) => ({
+        ...item,
+        detail: item.detail?.replace(/ ?\d+ Kilo v1 originals Kilo v2 holds were removed\./, "") || undefined,
+      })),
+    },
+  }))
+  for (const file of removable(profile)) expect(existsSync(file)).toBe(true)
+}
+
+/** Runs a server start on the profile until the record says `done` with the cleanup finished. */
+async function serverStart(profile: Profile) {
+  const next = service(profile)
+  const stop = next.watch()
+  try {
+    await until(
+      () => migration(profile),
+      (current) => current.state === "done" && current.cleanup?.state === "done",
+    )
+  } finally {
+    stop()
+  }
+}
+
 function migration(profile: Profile) {
   const install = KiloDatabase.readInstall(profile.paths.data)
   if (install.kind !== "found") throw new Error(install.kind)
@@ -63,12 +130,12 @@ function input(profile: Profile, change: Partial<MigrationCleanup.Input> = {}): 
   }
 }
 
-/** Every file of the profile outside the store, with its hash: what a check must leave as it is. */
+/** Every file of the profile but the store and the install record, with its hash. */
 async function files(profile: Profile) {
   const entries = await readdir(profile.root, { recursive: true, withFileTypes: true })
   const found = await Promise.all(
     entries
-      .filter((entry) => entry.isFile() && !entry.name.startsWith("kilo.db") && entry.name !== "v2-install.json")
+      .filter((entry) => entry.isFile() && !entry.name.startsWith("kilo.db") && entry.name !== KiloMigrationRpc.InstallFile)
       .map(async (entry) => {
         const file = path.join(entry.parentPath, entry.name)
         return [file, createHash("sha256").update(await readFile(file)).digest("hex")] as const
@@ -87,7 +154,7 @@ const policy = (profile: Profile, id: string) =>
 const preference = (profile: Profile) =>
   path.join(parent(profile), "kilo-sandbox-preference", `${sha256(profile.work)}.json`)
 
-/** The moved sessions' originals Kilo v2 and the backup hold byte for byte: what may be removed. */
+/** The moved sessions' originals Kilo v2 and the backup hold byte for byte: the confirmed list the cleanup removes. */
 function removable(profile: Profile) {
   return [
     ...["ses_recent", "ses_child_of_recent", "ses_grandchild"].map((id) => visibility(profile, id)),
@@ -97,27 +164,40 @@ function removable(profile: Profile) {
   ].sort()
 }
 
-const kept = (plan: { kept: readonly KiloMigrationRpc.Kept[] }, id: string) =>
-  plan.kept.filter((entry) => entry.id === id).map((entry) => [entry.reason, entry.count])
+/** Files the move itself rewrites into v2's format, before any cleanup. */
+const rewritten = (profile: Profile) =>
+  ["prompt-history.jsonl", "prompt-stash.jsonl"].map((name) => path.join(profile.paths.state, name))
 
-test("after a verified move, only the moved sessions' originals v2 and the backup hold are removable", async () => {
+const kept = (plan: { kept?: readonly KiloMigrationRpc.Kept[] }, id: string) =>
+  (plan.kept ?? []).filter((entry) => entry.id === id).map((entry) => [entry.reason, entry.count])
+
+test("after a verified move the cleanup removes only the confirmed list, and every other file stays", async () => {
   const profile = await v1Profile()
   closeAll()
-  await move(profile, true)
   const before = await files(profile)
+  await move(profile, true)
 
-  const plan = await MigrationCleanup.plan(input(profile))
-  expect(plan.waiting).toBe(false)
-  expect(plan.remove.map((candidate) => candidate.path).sort()).toEqual(removable(profile))
-  for (const candidate of plan.remove) {
-    expect(candidate.path.startsWith(profile.root + path.sep)).toBe(true)
-    expect(MigrationCleanup.inside(profile.paths, candidate.path)).toBe(true)
+  const current = migration(profile)
+  expect(current.cleanup).toEqual({ state: "done" })
+  const report = current.report!
+  expect(report.removed).toEqual(removable(profile))
+  for (const file of report.removed) {
+    expect(file.startsWith(profile.root + path.sep)).toBe(true)
+    expect(MigrationCleanup.inside(profile.paths, file)).toBe(true)
+    expect(existsSync(file)).toBe(false)
+  }
+  // Every other file v1 left, the project files and the carried, shared and riskier ones, byte for byte.
+  const after = await files(profile)
+  for (const [file, hash] of Object.entries(before)) {
+    if (report.removed.includes(file) || rewritten(profile).includes(file)) continue
+    expect({ file, hash: after[file] }).toEqual({ file, hash })
   }
   // `ses_unrelated` wasn't moved: its files stay for a later version.
-  expect(kept(plan, "session-organizations")).toEqual([["later_version", 2]])
-  expect(kept(plan, "sandbox-settings")).toEqual([["later_version", 1]])
-  // What v2 reads stays for v2, and every other item waits for a later version.
-  const reasons = Object.fromEntries(plan.kept.filter((entry) => entry.count === undefined).map((entry) => [entry.id, entry.reason]))
+  expect(kept(report, "session-organizations")).toEqual([["later_version", 2]])
+  expect(kept(report, "sandbox-settings")).toEqual([["later_version", 1]])
+  const reasons = Object.fromEntries(
+    (report.kept ?? []).filter((entry) => entry.count === undefined).map((entry) => [entry.id, entry.reason]),
+  )
   expect(reasons).toMatchObject({
     sessions: "later_version",
     "session-billing": "later_version",
@@ -137,28 +217,54 @@ test("after a verified move, only the moved sessions' originals v2 and the backu
     "legacy-config": "later_version",
     "jetbrains-settings": "later_version",
   })
-  // The move recorded the same in the report, and the check changed no file.
-  expect((migration(profile).report?.kept ?? []).slice().sort((a, b) => a.id.localeCompare(b.id))).toEqual(
-    plan.kept.slice().sort((a, b) => a.id.localeCompare(b.id)),
-  )
-  expect(migration(profile).report?.removed).toEqual([])
-  expect(await files(profile)).toEqual(before)
+  const detail = (id: string) => report.items.find((item) => item.id === id)?.detail
+  expect(detail("session-organizations")).toEndWith("4 Kilo v1 originals Kilo v2 holds were removed.")
+  expect(detail("sandbox-settings")).toEndWith("2 Kilo v1 originals Kilo v2 holds were removed.")
+  // The report the clients read says the same as the record.
+  expect(await service(profile).report()).toEqual(report)
 }, 60_000)
 
-test("without a backup nothing is removable", async () => {
+test("without a backup nothing is removed", async () => {
   const profile = await v1Profile()
   closeAll()
+  const before = await files(profile)
   await move(profile, false)
-  const plan = await MigrationCleanup.plan(input(profile))
-  expect(plan.remove).toEqual([])
-  expect(kept(plan, "session-organizations")).toEqual([["no_backup", 6]])
-  expect(kept(plan, "sandbox-settings")).toEqual([["no_backup", 3]])
+  const report = migration(profile).report!
+  expect(report.removed).toEqual([])
+  expect(kept(report, "session-organizations")).toEqual([["no_backup", 6]])
+  expect(kept(report, "sandbox-settings")).toEqual([["no_backup", 3]])
+  for (const file of removable(profile)) expect(await files(profile)).toHaveProperty([file], before[file])
 }, 60_000)
 
-test("a move that isn't verified makes nothing removable", async () => {
+test("while another program has the store open nothing is removed, and a later server start removes it", async () => {
+  if (process.platform === "win32") return
   const profile = await v1Profile()
   closeAll()
-  await move(profile, true)
+  await waited(profile)
+  {
+    await using _ = await holder(profile)
+    const next = service(profile)
+    const stop = next.watch()
+    await until(
+      () => migration(profile).report?.kept,
+      (found) => found !== undefined,
+    )
+    stop()
+  }
+  expect(migration(profile).cleanup).toEqual({ state: "waiting" })
+  for (const file of removable(profile)) expect(existsSync(file)).toBe(true)
+  expect(kept(migration(profile).report!, "session-organizations")).toEqual([["not_verified", 6]])
+
+  await serverStart(profile)
+  expect(migration(profile).report?.removed).toEqual(removable(profile))
+  for (const file of removable(profile)) expect(existsSync(file)).toBe(false)
+}, 60_000)
+
+test("a move that isn't verified, failed or not confirmed removes nothing", async () => {
+  if (process.platform === "win32") return
+  const profile = await v1Profile()
+  closeAll()
+  await waited(profile)
   const report = migration(profile).report!
   const cases: Partial<MigrationCleanup.Input>[] = [
     { report: { ...report, items: report.items.map((item, index) => (index === 0 ? { ...item, result: "failed" } : item)) } },
@@ -166,6 +272,8 @@ test("a move that isn't verified makes nothing removable", async () => {
     // The move ran on another channel's store.
     { store: path.join(profile.paths.data, "kilo-local.db") },
     { backup: { ...migration(profile).backup!, state: "failed" } },
+    // A moved session missing from v2's store.
+    { choices: { sessions: { kind: "all" }, backup: true } },
   ]
   for (const change of cases) {
     const plan = await MigrationCleanup.plan(input(profile, change))
@@ -173,51 +281,103 @@ test("a move that isn't verified makes nothing removable", async () => {
     expect(kept(plan, "session-organizations")).toEqual([["not_verified", 6]])
     expect(kept(plan, "sandbox-settings")).toEqual([["not_verified", 3]])
   }
-  // A moved session missing from v2's store.
-  const choices = { sessions: { kind: "all" }, backup: true } as const
-  expect((await MigrationCleanup.plan(input(profile, { choices }))).remove).toEqual([])
+
+  // A failed move stays failed: a server start removes nothing.
+  await MigrationRecord.update(profile.paths.data, (current) => ({
+    ...current,
+    state: "failed",
+    error: { code: "failed", message: "stopped", during: "converting", resumable: true },
+  }))
+  const stop = service(profile).watch()
+  await Bun.sleep(1_500)
+  stop()
+  for (const file of removable(profile)) expect(existsSync(file)).toBe(true)
+
+  // A machine whose user never confirmed the move has no record, and nothing runs.
+  const pending = await v1Profile()
+  closeAll()
+  const before = await files(pending)
+  const stopPending = service(pending).watch()
+  await Bun.sleep(1_500)
+  stopPending()
+  expect(KiloDatabase.readInstall(pending.paths.data).kind).toBe("missing")
+  expect(await files(pending)).toEqual(before)
 }, 60_000)
 
 test("a file v2 holds differently, or the backup doesn't hold, stays", async () => {
-  const profile = await v1Profile()
-  closeAll()
-  await move(profile, true)
-  await writeFile(path.join(profile.paths.state, "sandbox", "preference", `${sha256(profile.work)}.json`), "false")
-  const backup = migration(profile).backup!.path
-  await rm(path.join(backup, "data", "storage", "session-visibility", `${sha256("ses_recent")}.json`))
-
-  const plan = await MigrationCleanup.plan(input(profile))
-  expect(plan.remove.map((candidate) => candidate.path).sort()).toEqual(
-    removable(profile).filter((file) => file !== preference(profile) && file !== visibility(profile, "ses_recent")),
-  )
-  expect(kept(plan, "sandbox-settings")).toEqual([
-    ["differs_from_v2", 1],
-    ["later_version", 1],
-  ])
-  expect(kept(plan, "session-organizations")).toContainEqual(["not_in_backup", 1])
-}, 60_000)
-
-test("while another program has the store open, nothing is removable and the check waits", async () => {
   if (process.platform === "win32") return
   const profile = await v1Profile()
   closeAll()
-  await move(profile, true)
-  const holder = Bun.spawn(
-    [
-      "bun",
-      "-e",
-      `const db = new (require("bun:sqlite").Database)(${JSON.stringify(profile.store)}); db.query("SELECT 1").get(); console.log("open"); setInterval(() => {}, 1000)`,
-    ],
-    { stdout: "pipe" },
+  await waited(profile)
+  await writeFile(path.join(profile.paths.state, "sandbox", "preference", `${sha256(profile.work)}.json`), "false")
+  await rm(path.join(migration(profile).backup!.path, "data", "storage", "session-visibility", `${sha256("ses_recent")}.json`))
+
+  await serverStart(profile)
+  const report = migration(profile).report!
+  expect(report.removed).toEqual(
+    removable(profile).filter((file) => file !== preference(profile) && file !== visibility(profile, "ses_recent")),
   )
-  try {
-    await holder.stdout.getReader().read()
-    const plan = await MigrationCleanup.plan(input(profile))
-    expect(plan.waiting).toBe(true)
-    expect(plan.remove).toEqual([])
-    expect(kept(plan, "session-organizations")).toEqual([["not_verified", 6]])
-  } finally {
-    holder.kill()
-    await holder.exited
-  }
+  expect(existsSync(preference(profile))).toBe(true)
+  expect(existsSync(visibility(profile, "ses_recent"))).toBe(true)
+  expect(kept(report, "sandbox-settings")).toEqual([
+    ["differs_from_v2", 1],
+    ["later_version", 1],
+  ])
+  expect(kept(report, "session-organizations")).toContainEqual(["not_in_backup", 1])
+}, 60_000)
+
+test("a cleanup stopped halfway finishes at the next server start and reports every file it removed", async () => {
+  if (process.platform === "win32") return
+  const profile = await v1Profile()
+  closeAll()
+  await waited(profile)
+  // The server stopped after recording its list and removing two of the files.
+  const [first, second] = removable(profile)
+  await MigrationRecord.update(profile.paths.data, (current) => ({
+    ...current,
+    state: "cleaning",
+    cleanup: { state: "removing", planned: removable(profile) },
+  }))
+  await rm(first!)
+  await rm(second!)
+  expect((await service(profile).status()).state).toBe("cleaning")
+
+  await serverStart(profile)
+  expect(migration(profile).report?.removed).toEqual(removable(profile))
+  for (const file of removable(profile)) expect(existsSync(file)).toBe(false)
+  // Running it once more changes nothing.
+  await MigrationRecord.update(profile.paths.data, (current) => ({ ...current, state: "cleaning" }))
+  await serverStart(profile)
+  expect(migration(profile).report?.removed).toEqual(removable(profile))
+}, 60_000)
+
+test("the backup's README restore brings every removed file and the v1 store back after the cleanup", async () => {
+  if (process.platform === "win32") return
+  const profile = await v1Profile()
+  closeAll()
+  // Settles the fixture's writer, which finishes its close after `close()` returns.
+  const settle = new SQLite(profile.store)
+  settle.run("PRAGMA wal_checkpoint(TRUNCATE)")
+  settle.close()
+  const before = await files(profile)
+  const store = createHash("sha256")
+    .update(await readFile(profile.store))
+    .digest("hex")
+  await move(profile, true)
+  const report = migration(profile).report!
+  expect(report.removed.length).toBe(6)
+
+  const readme = await readFile(path.join(report.backup!.path, "README.txt"), "utf8")
+  const commands = readme
+    .split("\n")
+    .filter((line) => line.startsWith("   "))
+    .map((line) => line.trim())
+    .join("\n")
+  const shell = Bun.spawnSync(["sh", "-e", "-c", commands], { stderr: "pipe" })
+  expect(shell.stderr.toString()).toBe("")
+  expect(shell.exitCode).toBe(0)
+  const after = await files(profile)
+  for (const file of report.removed) expect({ file, hash: after[file] }).toEqual({ file, hash: before[file] })
+  expect(createHash("sha256").update(await readFile(profile.store)).digest("hex")).toBe(store)
+  expect(KiloDatabase.readInstall(profile.paths.data).kind).toBe("missing")
 }, 60_000)

@@ -263,6 +263,19 @@ export const InstallRecord = Schema.Struct({
     progress: optional(Progress),
     error: optional(Failure),
     report: optional(Report),
+    /**
+     * Where the removal of the v1 originals the move made safe to remove stands:
+     * - `removing`: the files in `planned` are being removed; a stopped removal finishes them.
+     * - `waiting`: the move couldn't be verified yet because another program had the store open; a later server start
+     *   checks again.
+     * - `done`: finished; `report.removed` and `report.kept` say what it did.
+     */
+    cleanup: optional(
+      Schema.Struct({
+        state: Schema.Literals(["removing", "waiting", "done"]),
+        planned: optional(Schema.Array(Schema.String)),
+      }),
+    ),
   }),
 }).annotate({ identifier: "KiloMigration.InstallRecord" })
 export type InstallRecord = typeof InstallRecord.Type

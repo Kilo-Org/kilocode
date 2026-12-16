@@ -105,7 +105,7 @@ stateDiagram-v2
   pending --> restarting: start, no backup
   backing_up --> restarting: backup passed
   restarting --> converting: server back on kilo.db
-  converting --> cleaning: move verified
+  converting --> cleaning: report written
   cleaning --> done
   backing_up --> failed
   converting --> failed
@@ -191,8 +191,9 @@ as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO
   (step 8) unless it passed, checks again that no other process has `kilo.db` open, then writes `restarting`; in
   `restarting`, a server on the in-memory store asks to start again, and a server on `kilo.db` writes `converting`;
   `converting` runs `MigrationConvert.run` (step 9) with the recorded choice and writes progress (about once a second,
-  `sessions` done of total) and a `sessions` event per batch; at the end it writes the report and `done` (step 19 adds
-  `cleaning` before it). Every record change is a `status` event.
+  `sessions` done of total) and a `sessions` event per batch; at the end it writes the report and `cleaning`, and
+  `cleaning` runs the cleanup (step 19, see "Cleaning up after the move (step 19)") and writes `done`. Every record
+  change is a `status` event.
 - **Failures** leave `failed` with the state it failed in, `resumable: true`. Nothing carries on by itself after a
   failure; `resume` puts the move back into that state and the runner goes on (a failed backup folder goes back to
   `pending` and the backup is redone).
@@ -200,7 +201,7 @@ as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO
   lock is released.
 - **Every server watches** `v2-install.json` once a second: it publishes a change another process made as a `status`
   event, asks to start again once the record opens the store while it runs in memory, and runs a move that has work
-  to do in `backing_up`, `restarting` or `converting` when the lock is free. So a server that starts again carries on by
+  to do in `backing_up`, `restarting`, `converting` or `cleaning` when the lock is free. So a server that starts again carries on by
   itself, and another server takes over a move whose process died.
 - **The restart** (Decision, 2026-12-13). `MigrationRestart.request` (`restart.ts`) wakes the host's `server-process.ts`
   mirror, which stops the server, runs `KiloDatabase.select` again and starts the server again on the same port and with
@@ -215,8 +216,8 @@ as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO
   converted sessions from the file and needs no restart.
 - **The report** at `done`: sessions moved (chosen minus skipped), left behind (not chosen), skipped with their reasons
   (the engine's list from the `kv` row `kilocode.migration.v1-v2`), the items (see "The Kilo v1 files beside the
-  sessions (step 10)"), `worktrees` (see "The Agent Manager across the move (step 13)"), the backup, and `removed`
-  (empty until step 19).
+  sessions (step 10)"), `worktrees` (see "The Agent Manager across the move (step 13)"), the backup, `removed` and
+  `kept` (step 19).
 - **Machines without v1 data.** At its start, a server writes `v2-install.json` with `no_v1_data` when there is no
   record and the store is missing or a v2 store (Decision, 2026-12-13), so Kilo v1 apps stop instead of running their
   migrations on the store v2 creates. Only for `kilo.db`: a channel build's own store says nothing about the v1 store.
@@ -539,7 +540,7 @@ are; the backup also holds those under `D` that it copies (step 8).
 | `plans` | `D/plans/` | plan files | `opencode/src/session/session.ts:424-426` | same path (`packages/kilo-plugin/src/plan/plan-file.ts:23-25`) | `carry` |
 | `scheduled-tasks` | `D/storage/wakeup/`, `D/storage/cron/` | pending wakeups and cron tasks | `opencode/src/kilocode/wakeup/index.ts:65-66` | v2 keeps them in the native schedule engine and `kv` (`packages/kilo-plugin/src/wakeup/service.ts:1-3`) | open question, step 21 (convert or drop); `drop` today |
 | `session-diffs` | `D/storage/session_diff/`, `session_diff_base/` | changed-files summary of each session | `opencode/src/session/summary.ts:138,186` | no reader | open question, step 21; `drop` today |
-| `session-organizations` | `D/storage/session-visibility/`, `session-ingest-owner/` | each session's organization (`{ organization }`: an id, `null` for personal, no value for unknown) and the account hash that owns a personal session's sync | `opencode/src/kilocode/session/visibility.ts:22`, `ingest-owner.ts:6` | no reader | `convert`: copied with `session-billing` into each moved session's record (step 21) |
+| `session-organizations` | `D/storage/session-visibility/`, `session-ingest-owner/` | each session's organization (`{ organization }`: an id, `null` for personal, no value for unknown) and the account hash that owns a personal session's sync | `opencode/src/kilocode/session/visibility.ts:22`, `ingest-owner.ts:6` | no reader | `convert`: copied with `session-billing` into each moved session's record (step 21); the moved sessions' files are removed by the cleanup once the record holds their bytes (step 19), the rest is riskier (step 24) |
 | `session-export` | `D/session-export.db` (`-wal`, `-shm`), `session-export-workspace.json` | upload queue of the session export | `opencode/src/kilocode/bootstrap.ts:85-90` | no reader; v2 uses `D/session-sync/spool` | dropped, named (unsent entries) |
 | `managed-permissions` | `D/managed-permissions-v1/` | cached organization permissions | `opencode/src/kilocode/permission/managed-context.ts:105` | no reader; refetched | dropped, named |
 | `retention` | `D/retention/state.json` | last retention run | `opencode/src/kilocode/session/retention.ts:326` | v2 keeps its own in `kv` | dropped, named |
@@ -550,7 +551,7 @@ are; the backup also holds those under `D` that it copies (step 8).
 | `tui-state` | `S/model.json`, `session.json`, `frecency.jsonl` | recent models, pinned sessions, file frecency | `tui/src/context/local.tsx:185,489`, `prompt/frecency.tsx:42` | same paths and formats (`packages/tui/src/context/local.tsx:646-671`, `model-preference.ts:94-142`) | `carry` |
 | `indexing` | `S/indexing/` | codebase index cache | `opencode/src/kilocode/indexing.ts:449` | same path (`packages/kilo-plugin/src/indexing/index.ts:173`) | `carry` |
 | `runtime-state` | `S/plugin-meta.json`, `background-process/`, `session-turn/`, `daemon.json`, `claude-migration.json` | process and runtime records | `opencode/src/plugin/meta.ts:49`, `kilocode/background-process/index.ts:216-254`, `kilocode/session/turn.ts:29-34`, `kilocode/daemon/daemon.ts:89-102`, `kilocode/config/claude-migration.ts:18,115` | no reader | dropped, named |
-| `sandbox-settings` | `kilo-sandbox-policy/`, `kilo-sandbox-preference/` beside `S` (in `D` under v1's fallback) | sandbox policy per session, preference per folder | `opencode/src/kilocode/sandbox/store.ts:10-31`, `preference.ts:8-23` | same formats and file names under `S/sandbox/policy` and `S/sandbox/preference` (`packages/kilo-plugin/src/sandbox/root.ts:15`, `store.ts:18`, `preference.ts:7`) | `convert`: copied as they are for the moved sessions (`MigrationSandbox`, step 21; see "The Kilo v1 files beside the sessions") |
+| `sandbox-settings` | `kilo-sandbox-policy/`, `kilo-sandbox-preference/` beside `S` (in `D` under v1's fallback) | sandbox policy per session, preference per folder | `opencode/src/kilocode/sandbox/store.ts:10-31`, `preference.ts:8-23` | same formats and file names under `S/sandbox/policy` and `S/sandbox/preference` (`packages/kilo-plugin/src/sandbox/root.ts:15`, `store.ts:18`, `preference.ts:7`) | `convert`: copied as they are for the moved sessions (`MigrationSandbox`, step 21; see "The Kilo v1 files beside the sessions"); the copied originals are removed by the cleanup (step 19), the rest is riskier (step 24) |
 | `tui-config` | `C/tui.json`, `S/kv.json` | TUI config and key/value state | `opencode/src/config/tui.ts:203`, `tui/src/context/kv.tsx:15` | turned once into `C/cli.json` (`packages/cli/src/config/migrate.ts:100-107`) | Kilo step `MigrationExtras.tuiConfig` (step 10) with upstream's conversion, also when the TUI never ran; `convert` |
 | `tui-config-jsonc` | `C/tui.jsonc` | TUI config; v1's settings write it when no TUI config exists | `opencode/src/kilocode/tui/config.ts:26,64-70` | v2's migration reads only `tui.json` | Kilo step `MigrationExtras.tuiConfig` (step 10), merged over `tui.json` as v1 does; `convert` |
 | `legacy-config` | `C/config.json`, `opencode.json(c)`, `config`, `.bash-permission-migrated` | older config names and a v1 marker | `opencode/src/config/config.ts:473-503`, `kilocode/config/config.ts:483-496` | no reader (`principles.md` section 4) | the legacy files open question; `drop` today |
@@ -645,9 +646,50 @@ reads v1's three sources yet; the v2 features that will (per-session cost visibi
   reports the same; a different one is kept and counted. The outcome of both `session-billing` and
   `session-organizations` in `Report.items` (in `v2-install.json`) is `converted` with the counts in `detail`, or
   `failed` with the error; that outcome is the record step 19's cleanup checks before it removes the originals.
-- **Left as they are**: the originals (step 19 removes them once the copy is recorded as done); sessions that weren't
-  moved keep their data only in the backup (`storage/` and the store archive).
+- **Left as they are** until the cleanup: the originals. Step 19's cleanup removes each moved session's files once its
+  record holds their exact bytes and the backup holds them too; the `kilo_session_billing` table stays (step 24).
+  Sessions that weren't moved keep their data in place and in the backup (`storage/` and the store archive).
 - Tests: `packages/kilo-cli/test/migration-organizations.test.ts`.
+
+## Cleaning up after the move (step 19)
+
+`MigrationCleanup` (`packages/kilo-cli/src/migration/cleanup.ts`) runs in the `cleaning` state, right after the report
+is written (Decisions, 2026-12-16). v2 works with every original in place; the cleanup removes only what is clearly safe,
+and the rest waits for step 24 after GA or stays.
+
+- **Verified move.** All of: the user chose a backup and it `passed` with a readable `backup.json`; no item `failed` and
+  no session skipped; the store is `kilo.db` in the data folder (not another channel's store); every moved session is in
+  `session_v2`; no other program has `kilo.db` open. Without a backup nothing is removed (`no_backup`). A move that
+  isn't verified removes nothing (`not_verified`). Another program holding the store also fails the check while a
+  second Kilo v2 app is open, because lsof can't tell a v2 server from a v1 app: the cleanup then records
+  `cleanup.state: waiting`, the move still ends `done`, and each later server start checks again, once, until it finds
+  no other program on the store (Decision, 2026-12-16).
+- **Per file**, the file must be a regular file inside the group's folder, Kilo v2 must hold the same bytes (the
+  session's organization record, or the same name under `<state>/sandbox`), and the backup must hold the same bytes:
+  its `backup.json` entry for that path has the file's SHA-256, and the copy in the backup hashes to it again now.
+  Otherwise the file stays (`differs_from_v2`, `not_in_backup`). A path outside the groups' folders is never removed.
+- **Resumable.** Before the first file goes, `v2-install.json` records `cleanup: { state: "removing", planned }`. A stop
+  leaves `cleaning`; the next server checks again and finishes the list, counting files already gone as removed. Running
+  it again after it finished changes nothing. A failure never fails the move: the files stay, the move ends `done` and
+  the cleanup waits for the next start. Empty folders stay.
+- **Recorded** in the report (and so in `v2-install.json`): `removed`, every removed file; `kept`, each item (or the
+  files of one) left in place with its reason (`used_by_v2`, `later_version`, `no_backup`, `not_verified`,
+  `not_in_backup`, `differs_from_v2`, `remove_failed`); and the detail of `session-organizations` and `sandbox-settings`
+  says how many originals were removed. Clients don't show it yet (Follow-up on safety and UX); `report` serves it.
+- **The backup restore** still brings v1 back: the README copies whole folders back, the removed files among them.
+
+The three lists of step 19's re-check (workbook Findings and Decisions, 2026-12-16; `D` data, `S` state, `C` config):
+
+| List | What | Why |
+|---|---|---|
+| safest, removed by step 19 | the moved sessions' `D/storage/session-visibility/<sha256 of id>.json` and `D/storage/session-ingest-owner/<sha256 of id>.json`; the moved sessions' `kilo-sandbox-policy/<sha256 of id>/*.json` and `kilo-sandbox-preference/*.json` in the folder v1 was using | no v2 reader; v2 holds the same bytes; in the backup |
+| riskier, step 24 after GA | every v1 table in `kilo.db` (`session`, `message`, `part` and their 4 Kilo indexes, `kilo_board`, `kilo_board_message`, `kilo_continuation_intent`, `kilo_session_billing`) and their space, with the sessions left behind; the step 21 originals of sessions not moved, in the folder v1 wasn't using, or different from v2's copy; `D/storage/session_diff`, `session_diff_base`, `wakeup`, `cron`, VS Code's v1 storage; `D/mcp-auth.json`; files the backup doesn't hold (`D/session-export.db*`, `session-export-workspace.json`, `managed-permissions-v1/`, `retention/`, `telemetry-profile.json`, `S/plugin-meta.json`, `background-process/`, `session-turn/`, `daemon.json`, `claude-migration.json`); `C/legacy-settings.json`, `legacy-migration-status`, `config.json`, `opencode.json(c)`, `config`, `.bash-permission-migrated`, `tui.jsonc`; v1's `D/state` prompt files; `~/.kilo`, `~/.kilocode`, `~/.kilocodemodes`, `kilo-uts` | v2 code still reads the v1 tables, dropping `session` cascades into the boards, a later step may convert the dropped kinds, or the backup doesn't hold them |
+| keep | `D/auth.json`, `plans/`, `telemetry-id`, `worktree-pool/`, `memory/` (v2's home memory shares it), `S/prompt-history.jsonl`, `prompt-stash.jsonl`, `model.json`, `session.json`, `frecency.jsonl`, `indexing/`, `C/tui.json`, `S/kv.json`, v2's tables, `D/snapshot`, `log`, `repos`, `tool-output`, `worktree`, the cache, Kilo Desktop's config, every file in a project folder, the backup | v2 reads it, or it is shared |
+
+Tests: `packages/kilo-cli/test/migration-cleanup.test.ts` (the removal after a verified move with every other file byte
+for byte; nothing without a backup; nothing while another program holds the store, then a later server start removes
+it; nothing for a move that isn't verified, failed or never confirmed; a file v2 holds differently or the backup
+lacks; a stop halfway, then a resume and a second run; the README restore after the removal).
 
 ## The backup (step 8)
 
@@ -704,7 +746,7 @@ which works offline and without any Kilo app (step 8).
 | `backing_up` | the backup is redone into a clean folder, never reported as complete from a partial copy (step 8) |
 | `restarting` | the server is already on `kilo.db`; the engine starts converting |
 | `converting` | the engine resumes: the journal from its watermark, the sessions from the `kv` cursor, which moves in the same transaction as each session's rows, so no session is converted twice |
-| `cleaning` | the cleanup re-lists what is left and goes on; it only removes files it lists (step 19) |
+| `cleaning` | the cleanup checks again and finishes the files `cleanup.planned` lists; those already gone count as removed (step 19) |
 | `failed` | stays failed until `resume`, which goes back to the state in `Failure.during` when `resumable` is true |
 
 ## Keeping SQLite work away from request handling
@@ -729,7 +771,8 @@ which works offline and without any Kilo app (step 8).
 - Before the restart onto `kilo.db`, the server checks that no v1 process still has `kilo.db` open and refuses with
   `v1_running` (the process names) until the user quits them. A v1 app that was already running when
   `v2-install.json` appeared does not stop by itself; it only checks at start.
-- Nothing is removed before the move is verified and a requested backup has passed (step 19).
+- Nothing is removed before the move is verified and a requested backup has passed, and only the files of the confirmed
+  safest list (step 19, "Cleaning up after the move (step 19)").
 - Tests and self-tests run only on throwaway profiles (`bun dev` with `KILO_V2_PROFILE`), never on the real folders.
 
 ## Later steps
@@ -745,4 +788,5 @@ which works offline and without any Kilo app (step 8).
 | 11 | `kilo migrate` (done; see "`kilo migrate` (step 11)") |
 | 12 | the TUI welcome (done; see "The TUI welcome (step 12)") |
 | 18 | the full item list behind `Inventory.items` and `Report.items` (done; see "Kilo-specific v1 files and assets") |
-| 19 | cleanup and `Report.removed` |
+| 19 | the cleanup of the safest list, `Report.removed` and `Report.kept` (done; see "Cleaning up after the move (step 19)") |
+| 24 | the riskier leftovers after GA (see the riskier list in "Cleaning up after the move (step 19)") |

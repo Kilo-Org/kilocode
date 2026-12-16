@@ -1,4 +1,4 @@
-// The check of what the cleanup after a move may remove (host composition, rung 2; Plan step 19, Decisions of
+// The cleanup of Kilo v1 originals after a move (host composition, rung 2; Plan step 19, Decisions of
 // 2026-12-16). Only one list can ever go: the moved sessions' organization files (`storage/session-visibility`,
 // `storage/session-ingest-owner`) and their sandbox settings (`kilo-sandbox-policy`, `kilo-sandbox-preference`, in the
 // folder Kilo v1 was using), each only when Kilo v2 holds the same bytes (the session's organization record, the file
@@ -8,14 +8,14 @@
 // Nothing is removable unless the move is verified: the user made a backup and it passed, no item failed and no
 // session was skipped, the move ran on `kilo.db` of the data folder, every moved session is in `session_v2`, and no
 // other program has the store open. That last one also fails while another Kilo v2 app is open, so it only waits: a
-// later server start checks again. The check reads only; it opens the store read-only.
+// later server start checks again. The check reads only (the store read-only); `remove` removes what it allowed.
 // Design: migration-tracking/technical-notes/v1-to-v2-migration.md, "Cleaning up after the move (step 19)".
 export * as MigrationCleanup from "./cleanup"
 
 import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { createHash } from "node:crypto"
 import { existsSync, type Dirent } from "node:fs"
-import { lstat, readdir, readFile } from "node:fs/promises"
+import { lstat, readdir, readFile, unlink } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../database"
 import { openReadonly } from "../sqlite-readonly"
@@ -72,6 +72,81 @@ export async function plan(input: Input): Promise<Plan> {
     kept: [...items(input), ...count(kept)],
     waiting: verdict.waiting === true,
   }
+}
+
+export type RunInput = Input & {
+  /** The files an earlier run that stopped was removing. */
+  readonly planned?: readonly string[]
+  /** Records the files about to be removed, before the first one goes. */
+  readonly start: (planned: readonly string[]) => Promise<void>
+  readonly signal?: AbortSignal
+}
+
+export type Outcome = {
+  readonly report: KiloMigrationRpc.Report
+  readonly cleanup: NonNullable<KiloMigrationRpc.InstallRecord["migration"]["cleanup"]>
+}
+
+/**
+ * Checks, removes what the check allows, and returns the report with what was removed and kept. A run that stopped
+ * finishes the files it recorded: those already gone count as removed.
+ */
+export async function run(input: RunInput): Promise<Outcome> {
+  const found = await plan(input)
+  if (found.waiting) return { report: { ...input.report, kept: found.kept }, cleanup: { state: "waiting" } }
+  const planned = [...new Set([...(input.planned ?? []), ...found.remove.map((candidate) => candidate.path)])].filter(
+    (file) => inside(input.paths, file),
+  )
+  if (found.remove.length > 0) await input.start(planned)
+  const failed = await remove(input.paths, found.remove, input.signal)
+  // A run again after a finished one keeps what that one removed, and notes only what this one removed.
+  const before = new Set(input.report.removed)
+  const now = planned.filter((file) => !before.has(file) && !existsSync(file))
+  const kept = [...found.kept, ...count(failed.map((candidate) => ({ id: candidate.id, reason: "remove_failed" as const })))]
+  return {
+    report: {
+      ...input.report,
+      removed: [...before, ...now].sort(),
+      kept,
+      items: noted(input.paths, input.report.items, now),
+    },
+    cleanup: { state: "done" },
+  }
+}
+
+/** The report's items, with the number of originals removed added to the detail of each group. */
+function noted(paths: MigrationBackup.Paths, items: KiloMigrationRpc.Report["items"], removed: readonly string[]) {
+  return items.map((item) => {
+    const count = removed.filter((file) => group(paths, file) === item.id).length
+    if (count === 0) return item
+    const note = `${count} Kilo v1 originals Kilo v2 holds were removed.`
+    return { ...item, detail: item.detail ? `${item.detail} ${note}` : note }
+  })
+}
+
+/**
+ * Removes each candidate the check allowed, and returns the ones it couldn't remove. A path outside the groups' folders
+ * is never removed. Stops before the next file once `signal` is aborted.
+ */
+export async function remove(paths: MigrationBackup.Paths, candidates: readonly Candidate[], signal?: AbortSignal) {
+  const failed: Candidate[] = []
+  for (const candidate of candidates) {
+    signal?.throwIfAborted()
+    if (!inside(paths, candidate.path)) {
+      failed.push(candidate)
+      continue
+    }
+    await unlink(candidate.path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") failed.push(candidate)
+    })
+  }
+  return failed
+}
+
+/** The group a file inside the groups' folders belongs to. */
+export function group(paths: MigrationBackup.Paths, file: string): Group {
+  const storage = MigrationOrganizations.storageFolders(paths.data)
+  return storage.some((folder) => !path.relative(folder, file).startsWith("..")) ? "session-organizations" : "sandbox-settings"
 }
 
 /** The files of the groups, wherever they exist, refusing anything outside their folders. */

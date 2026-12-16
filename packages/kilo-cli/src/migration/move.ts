@@ -1,6 +1,7 @@
 // The move to Kilo v2 once the user confirms it (host composition, rung 2). `start` checks the user's choices against
 // the inventory and writes `v2-install.json`; the runner then carries the move through its states in the background:
-// the backup (when chosen), the restart onto `kilo.db`, the conversion, and the report. Every state lives in
+// the backup (when chosen), the restart onto `kilo.db`, the conversion and the report, then the cleanup of the v1
+// originals a verified move made safe to remove (./cleanup). Every state lives in
 // `v2-install.json`, so a server that starts again (or another server on the machine, if the one running the move is
 // gone) carries on from it by itself, and `resume` carries on after a failure.
 //
@@ -54,7 +55,7 @@ export type Context = {
 const INTERVAL = 1_000
 
 /** The states in which the move has work to do without the user. */
-const active = new Set<KiloMigrationRpc.State>(["backing_up", "restarting", "converting"])
+const active = new Set<KiloMigrationRpc.State>(["backing_up", "restarting", "converting", "cleaning"])
 
 export function make(ctx: Context) {
   const data = ctx.paths.data
@@ -194,6 +195,7 @@ export function make(ctx: Context) {
           if (ctx.held()) return true
           await record((current) => ({ ...current, state: "converting", progress: undefined }))
         } else if (migration.state === "converting") await converting(migration)
+        else if (migration.state === "cleaning") await cleaning(migration)
         else return false
       } catch (error) {
         // A server that stops in the middle leaves the state as it is, so the next start carries on.
@@ -234,7 +236,7 @@ export function make(ctx: Context) {
       },
     })
     const { MigrationInventory } = await import("./inventory")
-    // Read before the conversions add v2's own files beside v1's. The v1 tables keep every session until the cleanup.
+    // Read before the conversions add v2's own files beside v1's. The v1 tables keep every session.
     const store = await MigrationInventory.scan(ctx.store)
     const chosen = MigrationInventory.chosen(store.sessions, migration.choices?.sessions ?? { kind: "none" })
     const skipped = new Set(result.skipped.map((session) => session.sessionID))
@@ -249,27 +251,57 @@ export function make(ctx: Context) {
       backup: migration.backup,
       removed: [],
     }
-    const kept = await cleanupCheck(migration, report)
+    await record((current) => ({ ...current, state: "cleaning", progress: undefined, error: undefined, report }))
+  }
+
+  /**
+   * Removes the v1 originals the cleanup check allows (./cleanup), then records the move done. A failure never fails
+   * the move: the files stay, and the next server start checks again.
+   */
+  async function cleaning(migration: Migration) {
+    const outcome = await tidy(migration).catch((error: unknown) => {
+      if (abort.signal.aborted) throw error
+      return undefined
+    })
     await record((current) => ({
       ...current,
       state: "done",
       progress: undefined,
       error: undefined,
-      report: { ...report, ...(kept ? { kept } : {}) },
+      ...(outcome ? { report: outcome.report, cleanup: outcome.cleanup } : { cleanup: { state: "waiting" as const } }),
     }))
   }
 
-  /** What the cleanup would leave in place, and why; undefined when the check itself failed. */
-  async function cleanupCheck(migration: Migration, report: KiloMigrationRpc.Report) {
+  async function tidy(migration: Migration) {
     const { MigrationCleanup } = await import("./cleanup")
-    const plan = await MigrationCleanup.plan({
+    if (!migration.report) return undefined
+    return MigrationCleanup.run({
       paths: ctx.paths,
       store: ctx.store,
       choices: migration.choices ?? { sessions: { kind: "none" }, backup: false },
       backup: migration.backup,
-      report,
-    }).catch(() => undefined)
-    return plan?.kept
+      report: migration.report,
+      planned: migration.cleanup?.planned,
+      signal: abort.signal,
+      start: (planned) => record((current) => ({ ...current, cleanup: { state: "removing", planned: [...planned] } })),
+    })
+  }
+
+  /** At a server start, the cleanup a busy store kept waiting checks again, once. */
+  async function retry() {
+    const waiting = (install: ReturnType<typeof KiloDatabase.readInstall>) =>
+      install.kind === "found" &&
+      install.record.migration.state === "done" &&
+      install.record.migration.cleanup?.state === "waiting"
+    if (ctx.held() || !waiting(KiloDatabase.readInstall(data))) return
+    const release = await ctx.lock().catch(() => undefined)
+    if (!release) return
+    try {
+      const install = KiloDatabase.readInstall(data)
+      if (install.kind === "found" && waiting(install)) await cleaning(install.record.migration)
+    } finally {
+      await release()
+    }
   }
 
   /** The Agent Manager worktrees with sessions that weren't moved: outside the chosen window, none chosen, or skipped. */
@@ -379,6 +411,7 @@ export function make(ctx: Context) {
     const loop = (async () => {
       await mark().catch(() => {})
       await tick().catch(() => {})
+      await retry().catch(() => {})
     })()
     const timer = setInterval(() => void loop.then(tick).catch(() => {}), INTERVAL)
     timer.unref?.()
