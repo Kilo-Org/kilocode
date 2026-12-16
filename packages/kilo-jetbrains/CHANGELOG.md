@@ -822,6 +822,24 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.15] - 2026-12-16
+
+### Added
+
+- Copy Markdown link addresses directly from the JetBrains chat context menu.
+
+### Fixed
+
+- Keep Kilo sign-in active with managed, short-lived credentials instead of the legacy device bearer that could repeatedly require reauthorization.
+- Preserve the selected and default organization after sign-in, across silent organization switches, and independently in each IDE window.
+- Show the correct personal or organization balance and selected account throughout profile, status, and account flows.
+- Surface account authorization, keyring, and login failures with their useful server-provided details.
+- Use signed macOS Kilo Core binaries to avoid runtime verification failures after download.
+
+### Changed
+
+- Update the pinned Kilo Core runtime from 7.8.40 to 7.9.0, including the managed account and UTS-only authentication architecture.
+
 ## [7.2.1-rc.14] - 2026-12-03
 
 ### Fixed
