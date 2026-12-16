@@ -370,7 +370,9 @@ export class AgentUpdates {
       this.seen.set(id, now)
       return
     }
-    if (this.busy.has(id) || this.asks.has(id) || (update?.ready && this.expecting.has(id))) return
+    // A worker between native results is still handling its assignment, including any CI or review fixes.
+    if (this.busy.has(id) || this.asks.has(id) || this.completions.has(id)) return
+    if (update?.ready && this.expecting.has(id)) return
     if (!update) {
       this.seen.set(id, now)
       return
