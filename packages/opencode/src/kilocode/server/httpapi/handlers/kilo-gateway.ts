@@ -1,9 +1,24 @@
-import { fetchKiloImageModels, fetchKiloTranscriptionModels } from "@kilocode/kilo-gateway"
-import { Effect } from "effect"
+import {
+  CloudSessionReadError,
+  decodeCloudSessionDiff,
+  decodeCloudSessionExport,
+  decodeCloudSessionResult,
+  fetchKiloImageModels,
+  fetchKiloTranscriptionModels,
+  normalizeCloudSessions,
+} from "@kilocode/kilo-gateway"
+import { Effect, Schema } from "effect"
 import { HttpServerRequest } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
-import { AudioTranscriptionsBody } from "../groups/kilo-gateway"
+import {
+  AudioTranscriptionsBody,
+  CloudSessionData,
+  CloudSessionImportError,
+  CloudSessionInvalidResponse,
+} from "../groups/kilo-gateway"
+import { CloudSessionImportInProcess } from "../../import-cloud-session-in-process"
+import type { SessionReadRequest } from "@/kilocode/account/uts"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
 import { serveAccount, accountFailure } from "@/kilocode/account/serve"
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer"
@@ -16,6 +31,34 @@ import { disconnect } from "@/kilocode/server/sse"
 import z from "zod"
 
 const orgId = z.guid()
+const listQuery = z.object({
+  cursor: z.string().min(1).max(256).optional(),
+  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(200)).optional(),
+  // Remotes may be URLs, scp-style addresses or local paths; the receiver matches them as opaque text.
+  gitUrl: z.string().min(1).max(2048).optional(),
+})
+const sessionID = z.string().min(1)
+
+function readSessions(queries: readonly SessionReadRequest[]) {
+  return managedAccountOperation((account, signal) => account.readSessions(queries, signal)).pipe(
+    Effect.mapError((error) => error.error === "inactive" ? new HttpApiError.Unauthorized({}) : error),
+  )
+}
+
+function decode<T>(run: () => T) {
+  return Effect.try({
+    try: run,
+    catch: (error) => {
+      const status = error instanceof CloudSessionReadError ? error.status : 422
+      if (status === 401) return new HttpApiError.Unauthorized({})
+      if (status === 403) return new HttpApiError.Forbidden({})
+      if (status === 404) return new HttpApiError.NotFound({})
+      if (status === 429) return new ManagedAccountApiError({ error: "rate_limited" })
+      if (status >= 500) return new ManagedAccountApiError({ error: "unavailable" })
+      return new CloudSessionInvalidResponse({ error: "invalid_cloud_session_response" })
+    },
+  })
+}
 
 export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo", (handlers) =>
   Effect.gen(function* () {
@@ -186,22 +229,62 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       )
     })
 
-    const cloudSessions = Effect.fn("KiloGatewayHttpApi.cloudSessions")(function* (_ctx: {
+    const cloudSessions = Effect.fn("KiloGatewayHttpApi.cloudSessions")(function* (ctx: {
       query: { cursor?: string; limit?: string; gitUrl?: string }
     }) {
-      return yield* denyUnsupportedKiloOperation
+      const input = listQuery.safeParse(ctx.query)
+      if (!input.success) return yield* new HttpApiError.BadRequest({})
+      const { results: [page] } = yield* readSessions([{ procedure: "cliSessionsV2.list", input: input.data }])
+      return yield* decode(() => normalizeCloudSessions(decodeCloudSessionResult(page)))
     })
 
-    const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (_ctx: {
+    const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (ctx: {
       params: { id: string }
     }) {
-      return yield* denyUnsupportedKiloOperation
+      const id = sessionID.safeParse(ctx.params.id)
+      if (!id.success) return yield* new HttpApiError.BadRequest({})
+      const { results: [messages] } = yield* readSessions([
+        { procedure: "cliSessionsV2.getSessionMessages", input: { session_id: id.data } },
+      ])
+      return yield* decode(() => {
+        const data = decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data)
+        const created = data.info.time?.created ?? 0
+        // A snapshot may omit the title and timestamps the local session schema requires.
+        return Schema.decodeUnknownSync(CloudSessionData)({
+          ...data,
+          info: {
+            ...data.info,
+            title: typeof data.info.title === "string" ? data.info.title : "",
+            time: { ...data.info.time, created, updated: data.info.time?.updated ?? created },
+          },
+        })
+      })
     })
 
-    const cloudSessionImport = Effect.fn("KiloGatewayHttpApi.cloudSessionImport")(function* (_ctx: {
+    const cloudSessionImport = Effect.fn("KiloGatewayHttpApi.cloudSessionImport")(function* (ctx: {
       payload: { sessionId: string }
     }) {
-      return yield* denyUnsupportedKiloOperation
+      const id = sessionID.safeParse(ctx.payload.sessionId)
+      if (!id.success) return yield* new HttpApiError.BadRequest({})
+      const input = { session_id: id.data }
+      const { results: [messages, diff], organization, check } = yield* readSessions([
+        { procedure: "cliSessionsV2.getSessionMessages", input },
+        { procedure: "cliSessionsV2.getSessionDiff", input },
+      ])
+      const data = yield* decode(() => ({
+        ...decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data),
+        sessionDiff: decodeCloudSessionDiff(decodeCloudSessionResult(diff)),
+      }))
+      return yield* CloudSessionImportInProcess.importSession(data, organization, check).pipe(
+        Effect.mapError((error) => {
+          if (error instanceof CloudSessionImportInProcess.Unauthorized) return new HttpApiError.Unauthorized({})
+          if (error instanceof CloudSessionImportInProcess.AccountChanged)
+            return new ManagedAccountApiError({ error: "account_mismatch" })
+          if (error instanceof CloudSessionImportInProcess.BadRequest)
+            return new CloudSessionInvalidResponse({ error: "invalid_cloud_session_response" })
+          return new CloudSessionImportError({ error: "cloud_session_import_failed" })
+        }),
+      )
     })
 
     return handlers

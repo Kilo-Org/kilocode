@@ -19,7 +19,9 @@ export function managedAccountOperation<T>(run: (account: typeof ServeAccount, s
         return new ManagedAccountApiError({
           error: reason,
           ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
-          ...(reason === "denied" && error instanceof AccountError ? { message: error.message } : {}),
+          ...((reason === "denied" || reason === "reconnect_required") && error instanceof AccountError
+            ? { message: error.message }
+            : {}),
         })
       },
     })

@@ -656,6 +656,17 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Arbeitsbaum",
   "session.cloud.repoOnly": "Nur dieses Repository",
+  "session.cloud.failure.retryable": "Cloud-Sitzungen sind vorübergehend nicht verfügbar.",
+  "session.cloud.failure.signIn": "Melde dich bei Kilo an, um Cloud-Sitzungen anzuzeigen.",
+  "session.cloud.failure.reconnect":
+    "Verbinde dein Kilo-Konto erneut oder autorisiere die ausgewählte Organisation erneut.",
+  "session.cloud.failure.organization": "Autorisiere die ausgewählte Organisation, um Cloud-Sitzungen anzuzeigen.",
+  "session.cloud.failure.unsupported":
+    "Aktualisiere Kilo auf eine Version, die Cloud-Sitzungen in diesem Modus unterstützt.",
+  "session.cloud.failure.denied": "Dieses Konto darf diese Cloud-Sitzungen nicht anzeigen.",
+  "session.cloud.failure.invalid":
+    "Kilo hat ungültige Sitzungsdaten erhalten. Aktualisiere Kilo oder kontaktiere den Support.",
+  "session.cloud.failure.notFound": "Diese Cloud-Sitzungen sind nicht mehr verfügbar.",
   "session.cloud.import": "Aus der Cloud importieren",
   "feedback.button": "Feedback & Support",
   "feedback.dialog.message": "Wir würden uns freuen, Ihr Feedback zu hören oder Ihnen bei Problemen zu helfen.",

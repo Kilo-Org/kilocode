@@ -113,6 +113,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false, scope: "personal" } },
     async gateway() { throw new Error("unexpected Gateway call") },
     async autoRouting() { throw new Error("unexpected auto-routing call") },
+    async sessionRead() { throw new Error("unexpected cloud session read") },
     async hostedCredential() { throw new Error("unexpected hosted credential mint") },
     async liveConnectCredential() { throw new Error("unexpected relay mint") },
     async registerRelaySession() { throw new Error("unexpected relay registration") },
@@ -1711,7 +1712,7 @@ test("the organization picker verifies account context and policy before replaci
         const auth = new URL(url)
         expect(auth.origin + auth.pathname).toBe(server.url.origin + "/authorize")
         expect(auth.searchParams.get("client_id")).toBe("kilo-cli")
-        expect(auth.searchParams.get("scope")).toBe(policyScope + " " + profileScope)
+        expect(auth.searchParams.get("scope")).toBe(`${policyScope} ${profileScope} kilo-api:cloud-agent.sessions.read`)
         expect(auth.searchParams.get("org")).toBe(choice.id)
         const callback = new URL(auth.searchParams.get("redirect_uri") ?? "")
         callback.searchParams.set("state", auth.searchParams.get("state") ?? "")

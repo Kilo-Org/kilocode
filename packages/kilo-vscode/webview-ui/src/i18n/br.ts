@@ -605,6 +605,15 @@ export const dict = {
   "session.tab.cloud": "Nuvem",
   "session.tab.worktree": "Árvore de trabalho",
   "session.cloud.repoOnly": "Apenas este repositório",
+  "session.cloud.failure.retryable": "As sessões na nuvem estão temporariamente indisponíveis.",
+  "session.cloud.failure.signIn": "Entre no Kilo para ver as sessões na nuvem.",
+  "session.cloud.failure.reconnect": "Reconecte sua conta do Kilo ou autorize novamente a organização selecionada.",
+  "session.cloud.failure.organization": "Autorize a organização selecionada para ver as sessões na nuvem.",
+  "session.cloud.failure.unsupported": "Atualize o Kilo para uma versão compatível com sessões na nuvem neste modo.",
+  "session.cloud.failure.denied": "Esta conta não tem permissão para ver essas sessões na nuvem.",
+  "session.cloud.failure.invalid":
+    "O Kilo recebeu dados de sessão inválidos. Atualize o Kilo ou entre em contato com o suporte.",
+  "session.cloud.failure.notFound": "Essas sessões na nuvem não estão mais disponíveis.",
   "session.cloud.import": "Importar da nuvem",
   "feedback.button": "Feedback e suporte",
   "feedback.dialog.message":

@@ -31,7 +31,8 @@ const INGEST_SCOPE = "session-ingest:sessions.write"
 const INGEST_AUDIENCE = "session-ingest"
 const EVENT_SCOPE = "event-service:events.subscribe"
 const EVENT_AUDIENCE = "event-service"
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE}`
+const SESSION_READ_SCOPE = "kilo-api:cloud-agent.sessions.read"
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE} ${SESSION_READ_SCOPE}`
 const RELAY_SCOPE = `${LIVE_SCOPE} ${INGEST_SCOPE}`
 const ROSTER_SCOPE = "session-ingest:live.register"
 const ROSTER_GRANT_SCOPE = `${ROSTER_SCOPE} ${INGEST_SCOPE}`
@@ -60,6 +61,11 @@ const ingestTarget = { scope: INGEST_SCOPE, audience: INGEST_AUDIENCE }
 const liveTarget = { scope: LIVE_SCOPE, audience: INGEST_AUDIENCE }
 const rosterTarget = { scope: ROSTER_SCOPE, audience: INGEST_AUDIENCE }
 const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
+const sessionReadTarget = { scope: SESSION_READ_SCOPE, audience: PROFILE_AUDIENCE }
+
+export type SessionReadRequest =
+  | { procedure: "cliSessionsV2.list"; input: { cursor?: string; limit?: number; gitUrl?: string } }
+  | { procedure: "cliSessionsV2.getSessionMessages" | "cliSessionsV2.getSessionDiff"; input: { session_id: string } }
 const autoRoutingReadTarget = { scope: AUTO_ROUTING_READ_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
 const autoRoutingWriteTarget = { scope: AUTO_ROUTING_WRITE_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
 const autoRoutingDecideTarget = { scope: AUTO_ROUTING_WORKER_SCOPES.decide, audience: AUTO_ROUTING_WORKER_AUDIENCE }
@@ -83,6 +89,7 @@ type Target =
   | typeof liveTarget
   | typeof rosterTarget
   | typeof eventTarget
+  | typeof sessionReadTarget
   | typeof autoRoutingReadTarget
   | typeof autoRoutingWriteTarget
   | typeof autoRoutingDecideTarget
@@ -261,6 +268,7 @@ const Access = z.object({
     EVENT_SCOPE,
     LIVE_SCOPE,
     ROSTER_SCOPE,
+    SESSION_READ_SCOPE,
     AUTO_ROUTING_READ_SCOPE,
     AUTO_ROUTING_WRITE_SCOPE,
     AUTO_ROUTING_WORKER_SCOPES.decide,
@@ -508,6 +516,13 @@ export type AccountClient = {
     dispatchSignal?: () => AbortSignal,
   ) => Promise<Response>
   autoRouting: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
+  sessionRead: (
+    grant: Grant,
+    policy: PolicyGrant | undefined,
+    query: SessionReadRequest,
+    signal: AbortSignal,
+    check: () => void,
+  ) => Promise<Response>
   hostedCredential: (grant: Grant, scope: HostedScope, signal: AbortSignal) => Promise<string>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   registerRelaySession: (
@@ -556,6 +571,7 @@ export function client(
     | "profile"
     | "balance"
     | "org-balance"
+    | "session-read"
     | "gateway"
     | "ingest"
     | "policy"
@@ -571,6 +587,7 @@ export function client(
     profile: profileTarget,
     balance: profileTarget,
     "org-balance": profileTarget,
+    "session-read": sessionReadTarget,
     gateway: gatewayTarget,
     ingest: ingestTarget,
     policy: policyTarget,
@@ -787,7 +804,7 @@ export function client(
   ) {
     const device = signer(grant.key)
     // The organization grant also carries the profile scope, so its holder can read the organization balance.
-    const ask = POLICY_SCOPE + " " + PROFILE_SCOPE
+    const ask = `${POLICY_SCOPE} ${PROFILE_SCOPE} ${SESSION_READ_SCOPE}`
     let issued: Issued
     if (kind === "device") {
       issued = await deviceLogin(ask, org, device, display, signal, policyTarget)
@@ -910,6 +927,20 @@ export function client(
           if (error.status === 403 || error.code === "invalid_target")
             throw new AccountError("Kilo refused auto-routing access for this account", "denied")
         }
+        if (destination === "session-read" && error instanceof OAuthError) {
+          if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
+            throw new AccountError(
+              bound !== undefined && !sent
+                ? "Authorize the selected organization again to read cloud sessions."
+                : "Reconnect your Kilo account to read cloud sessions.",
+              "reconnect_required",
+            )
+          }
+          if (error.code === "interaction_required")
+            throw new AccountError("Authorize the selected organization to read cloud sessions.", "organization_access_blocked")
+          if (error.status === 403 || error.code === "invalid_target" || error.code === "access_denied")
+            throw new AccountError("Kilo refused cloud session access", "denied")
+        }
         if (!(destination === "org-balance" && !sent) && error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
         if (
@@ -953,8 +984,8 @@ export function client(
     const slot =
       destination === "policy"
         ? "policy:" + PolicyGrant.parse(grant).org
-        : destination === "org-balance"
-          ? "org-balance:" + org
+        : org !== undefined
+          ? destination + ":" + org
           : destination
     const previous = entries.get(slot)
     if (previous?.state === "ingest-consent-required") throw new SessionIngestReauthorizationRequired()
@@ -1227,6 +1258,40 @@ export function client(
     }
   }
 
+  async function sessionRead(
+    grant: Grant,
+    policy: PolicyGrant | undefined,
+    query: SessionReadRequest,
+    signal: AbortSignal,
+    check: () => void,
+  ) {
+    const shared = policy?.refresh === grant.refresh
+    const token = await scopedToken(shared ? grant : policy ?? grant, "session-read", signal, policy?.org, shared)
+    signal.throwIfAborted()
+    check()
+    const url = new URL(`/api/trpc/${query.procedure}`, new URL(where.api).origin)
+    url.searchParams.set("input", JSON.stringify(query.input))
+    const response = await request(url.href, {
+      headers: { Authorization: `Bearer ${token.access}` },
+      redirect: "error",
+      signal,
+      ...utsFetchOptions,
+    } satisfies BunFetchRequestInit)
+    if (response.status === 401 || response.status === 403) {
+      const entries = scoped.get((shared ? grant : policy ?? grant).sid)?.entries
+      const slot = policy ? "session-read:" + policy.org : "session-read"
+      const current = entries?.get(slot)
+      if (current?.state === "ready" && current.token === token) entries?.delete(slot)
+    }
+    try {
+      check()
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
+    }
+    return response
+  }
+
   async function autoRouting(
     grant: Grant,
     input: string,
@@ -1348,6 +1413,7 @@ export function client(
     balance,
     gateway,
     autoRouting,
+    sessionRead,
     eventTicket,
     ingestCredential,
     hostedCredential: async (grant, scope, signal) => (await mintScopedToken(grant, scope, signal)).access,

@@ -1027,7 +1027,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (failed.sessionID) clearSessionDraftDiscarded(failed.sessionID)
       return
     }
-    if (failed.sessionID && !session.sessions().some((item) => item.id === failed.sessionID)) return
+    if (
+      failed.sessionID &&
+      !failed.sessionID.startsWith("cloud:") &&
+      failed.sessionID !== session.currentSessionID() &&
+      !session.sessions().some((item) => item.id === failed.sessionID)
+    )
+      return
     const target = failed.sessionID
       ? scopeDraftKey(boxKey(), sessionDraftKey(failed.sessionID))
       : failed.draftID
@@ -1047,6 +1053,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         dataUrl: file.url,
       }))
     if (target !== draftKey()) {
+      // Do not overwrite a newer draft saved for that conversation before the failure arrived.
+      if (
+        (drafts.get(target) ?? "").trim() ||
+        reviewDrafts.get(target)?.length ||
+        imageDrafts.get(target)?.length ||
+        references.get(target)?.length ||
+        contextDrafts.get(target)?.length
+      )
+        return
       saveDraft(target, draft, comments, images, scrollDrafts.get(target) ?? 0, browser, [])
       return
     }

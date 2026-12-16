@@ -18,6 +18,7 @@ const MANAGED_FAILURE_REASONS = {
   inactive: true,
   invalid_request: true,
   reconnect_required: true,
+  organization_access_blocked: true,
   revocation_pending: true,
   store_inconsistent: true,
   store_prerequisite_absent: true,

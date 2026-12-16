@@ -16,6 +16,7 @@ export const AccountFailureReason = Schema.Literals([
   "unavailable",
   "sign_in_in_progress",
   "not_available_in_this_mode",
+  "organization_access_blocked",
   "rate_limited",
   "reconnect_required",
 ])

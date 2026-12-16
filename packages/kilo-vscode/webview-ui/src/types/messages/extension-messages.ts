@@ -326,8 +326,26 @@ export interface SessionsLoadedMessage {
 
 export interface CloudSessionsLoadedMessage {
   type: "cloudSessionsLoaded"
+  requestID: string
   sessions: CloudSessionInfo[]
   nextCursor: string | null
+}
+
+export type CloudSessionFailure =
+  | "retryable"
+  | "sign_in"
+  | "reconnect"
+  | "organization_auth"
+  | "unsupported"
+  | "denied"
+  | "invalid"
+  | "not_found"
+
+export interface CloudSessionsFailedMessage {
+  type: "cloudSessionsFailed"
+  requestID: string
+  failure: CloudSessionFailure
+  reset?: true
 }
 
 export interface GitRemoteUrlLoadedMessage {
@@ -1943,6 +1961,7 @@ export type ExtensionMessage =
   | MessageCreatedMessage
   | SessionsLoadedMessage
   | CloudSessionsLoadedMessage
+  | CloudSessionsFailedMessage
   | GitRemoteUrlLoadedMessage
   | ActionMessage
   | ProfileDataMessage

@@ -26,6 +26,7 @@ import {
   type HostedScope,
   type PersonalProfile,
   type PolicyGrant,
+  type SessionReadRequest,
 } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
@@ -783,8 +784,8 @@ export function managedAccount(
     return finished
   }
 
-  async function dispatch(
-    accountVersion: string,
+  async function dispatch<T>(
+    accountVersion: string | undefined,
     init: RequestInit,
     timeoutMs: number,
     call: (
@@ -793,24 +794,38 @@ export function managedAccount(
       organization: string | undefined,
       signal: AbortSignal,
       check: () => void,
-    ) => Promise<Response>,
-  ): Promise<Response> {
+      policy?: PolicyGrant,
+    ) => Promise<T>,
+  ): Promise<T> {
     const owner = state
     const signal = init.signal ?? AbortSignal.timeout(timeoutMs)
     signal.throwIfAborted()
     const { state: status } = await waitForAccount(read(), signal)
     if (owner !== state) throw fail("inactive")
     if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
+    if (status.state === "pending") throw fail("sign_in_in_progress")
     const snapshot = cached
-    if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
-    const { grant, oauth, organization, version: stamp } = snapshot.lease
+    if (status.state !== "signed_in" || (accountVersion !== undefined && status.version !== accountVersion) || !snapshot)
+      throw fail("inactive")
+    const { grant, oauth, organization, policy, version: stamp } = snapshot.lease
+    // An unversioned caller binds to the tenant it started with: a refresh of the same lease keeps it current,
+    // while a cleared or switched organization selection does not.
+    const sameTenant = () => {
+      const lease = cached?.lease
+      return lease !== undefined && lease.organization === organization && lease.policy?.refresh === policy?.refresh
+    }
     const check = () => {
-      if (state !== owner || version() !== stamp || snapshot.projection.state.version !== accountVersion) {
+      if (
+        state !== owner ||
+        version() !== stamp ||
+        cached?.projection.state.version !== status.version ||
+        (accountVersion === undefined && !sameTenant())
+      ) {
         throw fail("inactive")
       }
     }
     check()
-    return call(grant, oauth, organization, signal, check)
+    return call(grant, oauth, organization, signal, check, policy)
   }
 
   function gateway(accountVersion: string, url: string, init: RequestInit, dispatchSignal?: () => AbortSignal) {
@@ -832,6 +847,21 @@ export function managedAccount(
     return dispatch(accountVersion, init, 30_000, (grant, oauth, _organization, signal, check) =>
       oauth.autoRouting(grant, url, init, signal, check),
     )
+  }
+
+  function readSessions(queries: readonly SessionReadRequest[], signal: AbortSignal) {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+    return dispatch(undefined, { signal: bounded }, 30_000, async (grant, oauth, organization, signal, check, policy) => {
+      if (organization !== policy?.org) throw fail("inactive")
+      const results = await Promise.all(queries.map(async (query) => {
+        const response = await oauth.sessionRead(grant, policy, query, signal, check)
+        const data: unknown = await waitForAccount(response.json().catch(() => undefined), signal)
+        check()
+        return { status: response.status, data }
+      }))
+      check()
+      return { results, organization: organization ?? null, check }
+    })
   }
 
   // Observers can detect local account changes without retrying a refused or throttled issuer operation.
@@ -1156,6 +1186,7 @@ export function managedAccount(
     projectedVersion,
     gateway,
     autoRouting,
+    readSessions,
     hostedAccount,
     liveConnectCredential,
     checkLiveConnectBinding,
