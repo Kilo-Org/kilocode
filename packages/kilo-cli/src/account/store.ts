@@ -17,6 +17,7 @@ const Record = z.discriminatedUnion("phase", [
 ])
 type Record = z.infer<typeof Record>
 export const MAX_CACHED_POLICIES = 16
+const MAX_WINDOW_SESSIONS = 32
 const Handle = z.string().uuid()
 const Backend = z.literal(["keyring", "file", "mac-keychain", "windows-credential-manager"])
 type Backend = z.infer<typeof Backend>
@@ -180,6 +181,7 @@ export async function withAccountStore<T>(
         "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
         "CREATE TABLE IF NOT EXISTS window_default (id INTEGER PRIMARY KEY CHECK (id = 1), sub TEXT NOT NULL, org TEXT) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS window_session (window TEXT PRIMARY KEY, sub TEXT NOT NULL, sid TEXT NOT NULL, org TEXT, used_at INTEGER NOT NULL) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -306,9 +308,10 @@ function credentialStore(
       if (verified !== undefined) {
         metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
         metadata.run("DELETE FROM policy_cache WHERE sub <> ?", [verified])
-        // Every active publish is either a new sign-in or a global organization switch; clear the window default
-        // atomically with the pointer so fresh windows follow the newly published shared account state.
+        // Every active publish is either a new sign-in or a global organization switch; clear window defaults and
+        // per-window restart pins atomically with the pointer so windows follow the new shared account state.
         metadata.run("DELETE FROM window_default")
+        metadata.run("DELETE FROM window_session")
       }
       metadata.run("DELETE FROM retired WHERE handle = ?", [next])
       // The retired item's custody, not the new selection's: a backend switch must clean the custody it is leaving.
@@ -327,6 +330,7 @@ function credentialStore(
     metadata.run("UPDATE account SET handle = NULL, revoking = 0, legacy_cleanup = NULL WHERE id = 1")
     metadata.run("DELETE FROM policy_cache")
     metadata.run("DELETE FROM window_default")
+    metadata.run("DELETE FROM window_session")
     if (handle) forgetRetired(handle, backend)
   })
 
@@ -513,6 +517,27 @@ function credentialStore(
     },
     clearWindowOrganization() {
       metadata.run("DELETE FROM window_default")
+    },
+    windowSessionOrganization(window: string, sub: string, sid: string) {
+      const id = z.uuid().safeParse(window).data?.toLowerCase()
+      if (!id) return undefined
+      const row = WindowDefaultRow.safeParse(
+        metadata.query("SELECT org FROM window_session WHERE window = ? AND sub = ? AND sid = ?").get(id, sub, sid),
+      ).data
+      return row ? { org: row.org } : undefined
+    },
+    rememberWindowSessionOrganization(window: string, sub: string, sid: string, org: string | null) {
+      const id = z.uuid().parse(window).toLowerCase()
+      const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      metadata.run(
+        "INSERT INTO window_session (window, sub, sid, org, used_at) VALUES (?, ?, ?, ?, ?) " +
+          "ON CONFLICT(window) DO UPDATE SET sub = excluded.sub, sid = excluded.sid, org = excluded.org, used_at = excluded.used_at",
+        [id, sub, sid, value, Date.now()],
+      )
+      metadata.run(
+        "DELETE FROM window_session WHERE window IN (SELECT window FROM window_session ORDER BY used_at DESC LIMIT -1 OFFSET ?)",
+        [MAX_WINDOW_SESSIONS],
+      )
     },
     async policyRevocations(
       signal: AbortSignal,

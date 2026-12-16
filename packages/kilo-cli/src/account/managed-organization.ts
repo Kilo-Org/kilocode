@@ -244,6 +244,7 @@ export type OrganizationSnapshot = {
   oauth: AccountClient
   record: StoredAccountRecord | undefined
   meta: AccountMetadata
+  windowSession?: { org: string | null }
   windowDefault?: { org: string | null }
 }
 
@@ -284,6 +285,8 @@ export interface OrganizationDeps {
   ): Promise<PolicyRevocations["recovery"]>
   /** Window scope: this process's organization lives only in memory; the shared store record is never rewritten. */
   readonly windowScope: boolean
+  /** Opaque per-window ID so an automatic local server restart restores this window's own session-bound scope. */
+  readonly windowID?: string
   /** Starts one window switch; only the newest switch's ticket may apply. */
   beginWindowSwitch(): number
   /** Whether this switch is still the newest and `sid` is not this window's applied policy grant. */
@@ -478,7 +481,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
   // account never writes after sign-out.
   async function persistWindowState(
     handleVersion: string,
-    sub: string,
+    grant: Pick<Grant, "sub" | "sid">,
     org: string | null,
     interactive?: PolicyGrant,
   ) {
@@ -488,7 +491,8 @@ export function createOrganizationActions(deps: OrganizationDeps) {
           const meta = await store.metadata()
           if (meta.revoking || meta.handle !== handleVersion) return
           if (interactive) await store.cachePolicy?.(interactive)
-          store.rememberWindowOrganization?.(sub, org)
+          if (deps.windowID) store.rememberWindowSessionOrganization?.(deps.windowID, grant.sub, grant.sid, org)
+          store.rememberWindowOrganization?.(grant.sub, org)
         }),
       )
       .catch(() => undefined)
@@ -502,7 +506,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     input.sig.throwIfAborted()
     await deps.durableFence(input.handleVersion, input.owner, input.version)
     deps.applyWindowPolicy(input.ticket, input.handleVersion, input.grant, policy)
-    await persistWindowState(input.handleVersion, input.grant.sub, policy?.org ?? null, interactive)
+    await persistWindowState(input.handleVersion, input.grant, policy?.org ?? null, interactive)
     return { organization: policy?.org ?? null, accountVersion: deps.windowVersion(input.handleVersion, policy) }
   }
 

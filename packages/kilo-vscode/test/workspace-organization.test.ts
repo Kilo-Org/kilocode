@@ -23,6 +23,11 @@ describe("workspaceOrganizationEnv", () => {
     expect(workspaceOrganizationEnv(undefined)).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
     expect(workspaceOrganizationEnv("not-an-org")).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
     expect(workspaceOrganizationEnv("")).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
+    expect(workspaceOrganizationEnv(undefined, org.toUpperCase())).toEqual({
+      KILO_ORGANIZATION_SCOPE: "window",
+      KILO_ORGANIZATION_WINDOW: org,
+    })
+    expect(workspaceOrganizationEnv(undefined, "not-a-window")).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
   })
 
   test("accepts only personal or a UUID as a saved selection", () => {

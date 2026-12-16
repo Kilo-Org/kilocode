@@ -271,6 +271,7 @@ class MemoryStore implements AccountStore {
   policies = new Map<string, { refresh: string; publicationVersion?: string }>()
   cache = new Map<string, PolicyGrant>()
   windowDefault: { sub: string; org: string | null } | undefined
+  windowSessions = new Map<string, { sub: string; sid: string; org: string | null }>()
 
   async metadata() {
     return {
@@ -302,7 +303,10 @@ class MemoryStore implements AccountStore {
     this.record = record
     this.pointer = randomUUID()
     this.revoking = false
-    if (record.phase === "active") this.windowDefault = undefined
+    if (record.phase === "active") {
+      this.windowDefault = undefined
+      this.windowSessions.clear()
+    }
     return this.pointer
   }
 
@@ -312,6 +316,7 @@ class MemoryStore implements AccountStore {
     this.revoking = false
     this.cache.clear()
     this.windowDefault = undefined
+    this.windowSessions.clear()
   }
 
   windowOrganization(sub: string) {
@@ -324,6 +329,15 @@ class MemoryStore implements AccountStore {
 
   clearWindowOrganization() {
     this.windowDefault = undefined
+  }
+
+  windowSessionOrganization(window: string, sub: string, sid: string) {
+    const entry = this.windowSessions.get(window)
+    return entry && entry.sub === sub && entry.sid === sid ? { org: entry.org } : undefined
+  }
+
+  rememberWindowSessionOrganization(window: string, sub: string, sid: string, org: string | null) {
+    this.windowSessions.set(window, { sub, sid, org })
   }
 
   async rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
@@ -485,17 +499,21 @@ function setup() {
 const originalEnv = {
   scope: process.env.KILO_ORGANIZATION_SCOPE,
   id: process.env.KILO_ORGANIZATION_ID,
+  window: process.env.KILO_ORGANIZATION_WINDOW,
 }
 
-function windowEnv(id: string | undefined) {
+function windowEnv(id: string | undefined, window?: string) {
   process.env.KILO_ORGANIZATION_SCOPE = "window"
   if (id === undefined) delete process.env.KILO_ORGANIZATION_ID
   else process.env.KILO_ORGANIZATION_ID = id
+  if (window === undefined) delete process.env.KILO_ORGANIZATION_WINDOW
+  else process.env.KILO_ORGANIZATION_WINDOW = window
 }
 
 function clearWindowEnv() {
   delete process.env.KILO_ORGANIZATION_SCOPE
   delete process.env.KILO_ORGANIZATION_ID
+  delete process.env.KILO_ORGANIZATION_WINDOW
 }
 
 afterEach(() => {
@@ -503,6 +521,8 @@ afterEach(() => {
   else process.env.KILO_ORGANIZATION_SCOPE = originalEnv.scope
   if (originalEnv.id === undefined) delete process.env.KILO_ORGANIZATION_ID
   else process.env.KILO_ORGANIZATION_ID = originalEnv.id
+  if (originalEnv.window === undefined) delete process.env.KILO_ORGANIZATION_WINDOW
+  else process.env.KILO_ORGANIZATION_WINDOW = originalEnv.window
 })
 
 test("a silent switch opens no browser and never revokes or journals the primary grant", async () => {
@@ -915,6 +935,51 @@ test("a new window inherits the last confirmed window organization without chang
   const reenrolled = grantFor("sub-a")
   await fixture.store.write({ phase: "active", grant: reenrolled })
   expect((await fresh.statusSnapshot(signal)).organizationID).toBeNull()
+})
+
+test("a restarted window preserves both Personal and organization scope via its session-bound window ID", async () => {
+  const fixture = setup()
+  const grant = grantFor("sub-a")
+  fixture.store.seed({ phase: "active", grant })
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  fixture.state.members.add(orgA)
+  fixture.state.members.add(orgB)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: false },
+      { id: orgB, managed: false },
+    ],
+  })
+
+  // Window 1 starts on Personal; Window 2 switches to orgA; Window 3 adopts orgA; Window 2 then switches to orgB.
+  const winPersonal = randomUUID()
+  const winOrgA = randomUUID()
+  windowEnv(undefined, winPersonal)
+  const personalFirst = createManagedAccount(fixture.local)
+  expect((await personalFirst.statusSnapshot(signal)).organizationID).toBeNull()
+
+  windowEnv(undefined)
+  const switcher = createManagedAccount(fixture.local)
+  await switcher.setOrganization(orgA, signal)
+
+  windowEnv(undefined, winOrgA)
+  const orgAFirst = createManagedAccount(fixture.local)
+  expect((await orgAFirst.statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  await switcher.setOrganization(orgB, signal)
+
+  // Both windows' servers restart with their opaque window IDs: each keeps its own scope instead of adopting orgB.
+  windowEnv(undefined, winPersonal)
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
+  windowEnv(undefined, winOrgA)
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  // After standalone sign-out + re-enrollment (new sid), the old window ID no longer pins the prior session's org.
+  await fixture.store.clear()
+  await fixture.store.write({ phase: "active", grant: grantFor("sub-a") })
+  windowEnv(undefined, winOrgA)
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
 })
 
 test("window defaults are bound to the account in SQLite and cleared atomically on publish or sign-out", async () => {

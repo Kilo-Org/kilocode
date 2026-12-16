@@ -244,6 +244,8 @@ export interface AccountStore {
   windowOrganization?(sub: string): { org: string | null } | undefined
   rememberWindowOrganization?(sub: string, org: string | null): void
   clearWindowOrganization?(): void
+  windowSessionOrganization?(window: string, sub: string, sid: string): { org: string | null } | undefined
+  rememberWindowSessionOrganization?(window: string, sub: string, sid: string, org: string | null): void
   policyRevocations?(
     signal: AbortSignal,
     options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },

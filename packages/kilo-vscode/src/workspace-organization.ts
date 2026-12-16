@@ -36,11 +36,12 @@ export function validWorkspaceOrganization(saved: string | undefined): saved is 
   return saved === "personal" || (saved !== undefined && UUID.test(saved))
 }
 
-/** The server environment for this window's organization. Window scope is always set; the ID only when saved. */
-export function workspaceOrganizationEnv(saved: string | undefined): Record<string, string> {
+/** The server environment for this window's organization. Window scope is always set; IDs only when valid. */
+export function workspaceOrganizationEnv(saved: string | undefined, windowID?: string): Record<string, string> {
   return {
     KILO_ORGANIZATION_SCOPE: "window",
     ...(validWorkspaceOrganization(saved) ? { KILO_ORGANIZATION_ID: saved } : {}),
+    ...(windowID !== undefined && UUID.test(windowID) ? { KILO_ORGANIZATION_WINDOW: windowID.toLowerCase() } : {}),
   }
 }
 
