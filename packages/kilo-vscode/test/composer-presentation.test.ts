@@ -138,6 +138,18 @@ test("manual requests appear immediately with auto-approve off or when turning i
   expect(view.show()?.id).toBe("per_2")
 })
 
+test.each(["interactive", "failed"])("turning off auto-approve keeps the active %s dock until answered", (kind) => {
+  using view = permissions()
+  const active = { ...shell, id: "per_2", metadata: { interactive: kind === "interactive" } }
+  view.setRequests([shell, active])
+  if (kind === "failed") view.setFailed([active.id])
+  expect(view.show()).toBe(active)
+  view.setAutoApprove(false)
+  expect(view.show()).toBe(active)
+  view.setRequests([shell])
+  expect(view.show()).toBe(shell)
+})
+
 const manualRequests: Partial<PermissionRequest>[] = [
   { action: "sandbox_escalation" },
   { action: "browser_sensitive" },

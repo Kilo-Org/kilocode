@@ -27,12 +27,12 @@ export function createPermissionPresentation(input: {
   const selected = createMemo<{ session?: string; request?: PermissionRequest }>((previous) => {
     const session = input.session()
     const requests = input.requests()
-    if (!input.autoApprove()) return { session, request: requests[0] }
-    const human = requests.find((item) => !canAutoApprove(item))
-    if (human) return { session, request: human }
-    // Keep the keyed dock and any rejection draft when another reply fails out of order.
+    // Keep the keyed dock and rejection draft across toggle changes and out-of-order failures.
     const active = previous?.session === session ? previous?.request : undefined
     const current = active && requests.find((item) => item.id === active.id && item.sessionID === active.sessionID)
+    if (!input.autoApprove()) return { session, request: current ?? requests[0] }
+    const human = requests.find((item) => !canAutoApprove(item))
+    if (human) return { session, request: human }
     if (current) return { session, request: current }
     const failed = input.failed()
     const ready = timers()
