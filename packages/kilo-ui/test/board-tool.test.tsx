@@ -56,22 +56,46 @@ test("a board post renders its route and stored message", async () => {
   expect(card.host.querySelector("time")).toBeNull()
 })
 
-test("a board read shows when each message was stored", async () => {
-  const timestamp = Date.UTC(2021, 2, 3, 12)
+async function readTime(timestamp: number) {
   const card = mountTool("board_read", {
     input: {},
     metadata: {},
-    partID: "board-read-time",
+    partID: `board-read-time-${timestamp}`,
     output: JSON.stringify({ messages: [{ ...posted, timestamp }], hasMore: false }),
     status: "completed",
     forceOpen: true,
   })
   mounted.push(card)
-
   const time = await waitFor(() => card.host.querySelector('[data-slot="board-message-header"] time'))
-  expect(time.getAttribute("datetime")).toBe(new Date(timestamp).toISOString())
-  expect(time.textContent).toBe("Mar 3, 2021")
-  expect(time.getAttribute("aria-label")).toContain("March 3, 2021")
+  // ICU separates the day period with a narrow no-break space.
+  return { time, text: time.textContent?.replace(/\s/g, " ") }
+}
+
+test("a board read shows the date of a message from an earlier year", async () => {
+  // Local noon keeps the calendar date the same in every timezone.
+  const timestamp = new Date(2021, 2, 3, 12).getTime()
+  const result = await readTime(timestamp)
+  expect(result.time.getAttribute("datetime")).toBe(new Date(timestamp).toISOString())
+  expect(result.text).toBe("Mar 3, 2021")
+  expect(result.time.getAttribute("aria-label")).toContain("March 3, 2021")
+})
+
+test("a board read shows only the time of a message from today", async () => {
+  const today = new Date()
+  const result = await readTime(new Date(today.getFullYear(), today.getMonth(), today.getDate(), 9, 5).getTime())
+  expect(result.text).toBe("9:05 AM")
+  expect(result.time.getAttribute("aria-label")).toContain(String(today.getFullYear()))
+})
+
+test("a board read shows the date and time of a message from earlier this year", async () => {
+  // On January 1 no earlier day exists, so a later day of the same year takes the same branch.
+  const today = new Date()
+  const first = today.getMonth() === 0 && today.getDate() === 1
+  const result = await readTime(new Date(today.getFullYear(), first ? 11 : 0, first ? 31 : 1, 9, 5).getTime())
+  // ICU versions join the date and time differently ("Jan 1, 9:05 AM" or "Jan 1 at 9:05 AM").
+  expect(result.text).toContain(first ? "Dec 31" : "Jan 1")
+  expect(result.text).toContain("9:05 AM")
+  expect(result.text).not.toContain(String(today.getFullYear()))
 })
 
 test("a board read renders every returned message as an inline event", async () => {
