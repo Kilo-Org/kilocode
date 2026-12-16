@@ -49,6 +49,28 @@ export function resolve(file: string | undefined, target: Target, data: string) 
   return full
 }
 
+/** Match both spellings against the same root. A symlink in a checkout cannot publish an external file. */
+export function savedMarkdown(file: string, dir: string) {
+  if (!/\.(md|mdx|markdown)$/i.test(file) || !FSUtil.contains(dir, file)) return
+  try {
+    const full = fs.realpathSync(file)
+    if (/\.(md|mdx|markdown)$/i.test(full) && FSUtil.contains(fs.realpathSync(dir), full) && fs.statSync(full).isFile())
+      return full
+  } catch {
+    // A reference can outlive the file or its checkout.
+    return
+  }
+}
+
+export function shareable(file: string, target: Target, data: string) {
+  const full = path.resolve(target.directory, file)
+  const local = savedMarkdown(full, target.directory) ?? savedMarkdown(full, target.project.directory)
+  if (local) return local
+  const plans = directory(target, data)
+  if (plans === path.join(data, "plans") && fs.lstatSync(plans, { throwIfNoEntry: false })?.isDirectory())
+    return savedMarkdown(full, plans)
+}
+
 /**
  * The plan file on disk: the target, else a newer sibling with the same time prefix (the model picks the name
  * suffix), else the last plan file a planning message wrote.

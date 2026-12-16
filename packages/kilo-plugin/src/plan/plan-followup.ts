@@ -15,6 +15,8 @@ import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { dict } from "@kilocode/kilo-i18n/en"
 import { Effect, Option } from "effect"
+import { SwarmDocuments } from "../agent-manager/documents"
+import { swarmWorktreesEnabled } from "../agent-manager/enabled"
 import { hints } from "../question"
 import { PlanFile } from "./plan-file"
 import { PlanHandover } from "./handover"
@@ -175,6 +177,7 @@ const newSession = Effect.fn(function* (
   )
   // Create and show the session first: the summary can take seconds and the client switches on the select event.
   const next = yield* input.ctx.session.create({ agent: code, model })
+  if (swarmWorktreesEnabled()) yield* SwarmDocuments.remember(input.ctx, input.data, next.id, file)
   yield* input.bus.publish(TuiEvent.SessionSelect, { sessionID: next.id })
 
   const handover = yield* summary(input.ctx, history, planning)

@@ -69,6 +69,17 @@ test("a named path must be a file in the workspace, the project or the plan dire
   }
 })
 
+test("a directory link cannot publish an external Markdown file as a finalized plan", async () => {
+  const space = await workspace()
+  try {
+    await Bun.write(path.join(space.root, "private.md"), "outside")
+    await symlink(space.root, path.join(space.project, "linked"), "junction")
+    expect(PlanFile.shareable("linked/private.md", space.location, space.data)).toBeUndefined()
+  } finally {
+    await space.dispose()
+  }
+})
+
 test("a newer generated plan wins over a stale exact target", async () => {
   const space = await workspace()
   try {

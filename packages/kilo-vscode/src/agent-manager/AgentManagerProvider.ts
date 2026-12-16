@@ -69,8 +69,7 @@ import { pruneSubagents, sessionMissing } from "./prune-subagents"
 import { routeSession } from "./route-session"
 import { readTerminalFont, watchTerminalFont } from "./terminal-font"
 import { keybindingsMessage } from "./format-keybinding"
-import { documentExists, readDocument } from "../documents/document-reader"
-import { ScratchpadDocuments, scratchpadDirectory } from "./coordination/scratchpad"
+import { ScratchpadDocuments, sessionDocuments } from "./coordination/scratchpad"
 import { resolveImageDirectory } from "./save-image-directory"
 import {
   createSessionRoots,
@@ -1134,8 +1133,8 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     const root = await resolveSessionRoot(this.fileLookup(sessionId))
     // An unresolved session is not "every path missing": let the client timeout treat it as unknown.
     if (!root) return
-    const scratchpad = scratchpadDirectory(this.getStateManager(), sessionId)
-    const existing = paths.filter((file) => documentExists(root, file, scratchpad))
+    const access = await sessionDocuments(this, root, sessionId, paths)
+    const existing = paths.filter(access.exists)
     this.postToWebview({ type: "agentManager.validateFilesResult", id, existing })
   }
 
@@ -1143,7 +1142,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     await this.waitForStateReady("readDocument")
     const root = await resolveSessionRoot(this.fileLookup(sessionId))
     const result = root
-      ? readDocument(root, file, scratchpadDirectory(this.getStateManager(), sessionId))
+      ? (await sessionDocuments(this, root, sessionId, [file])).read(file)
       : { error: "The document context is no longer available." }
     this.postToWebview({ type: "agentManager.document", sessionId, file, requestedFile: file, contextKey, ...result })
   }

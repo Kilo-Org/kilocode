@@ -66,11 +66,19 @@ function mime(file: string): string | undefined {
   return undefined
 }
 
+type Access = { quiet?: boolean; scratchpad?: string; plan?: string }
+
+function sharedDocument(target: string, resolved: string, options?: Access) {
+  if (target === options?.plan && resolved === target && isMarkdownPath(target)) return true
+  const dir = options?.scratchpad
+  return dir && isInsideWorktree(dir, path.resolve(target)) && isInsideWorktree(fs.realpathSync(dir), resolved)
+}
+
 /** Resolve a document path against the worktree without reading its contents. */
 export function resolveDocumentPath(
   root: string,
   file: string,
-  options?: { quiet?: boolean; scratchpad?: string },
+  options?: Access,
 ): { file: string; resolved: string; size: number } | { error: string } {
   if (!file) return { error: "Invalid document path." }
   // Resolving a UNC path opens an outbound SMB connection on Windows, so reject it before any filesystem call.
@@ -94,10 +102,8 @@ export function resolveDocumentPath(
     }, undefined)
     if (!resolved) return { error: "Document could not be read." }
     const inside = isInsideWorktree(base, resolved)
-    const scratchpad = options?.scratchpad
-    const shared =
-      scratchpad && isInsideWorktree(scratchpad, path.resolve(target)) && isInsideWorktree(fs.realpathSync(scratchpad), resolved)
-    if (!inside && !shared && !isPlan(resolved)) return { error: "Document is outside the worktree." }
+    if (!inside && !sharedDocument(target, resolved, options) && !isPlan(resolved))
+      return { error: "Document is outside the worktree." }
 
     const stat = fs.statSync(resolved)
     if (!stat.isFile()) return { error: "Document is not a file." }
@@ -111,12 +117,12 @@ export function resolveDocumentPath(
 }
 
 /** Whether `file` is a document this session may open, without logging a miss. */
-export function documentExists(root: string, file: string, scratchpad?: string): boolean {
-  return !("error" in resolveDocumentPath(root, file, { quiet: true, scratchpad }))
+export function documentExists(root: string, file: string, scratchpad?: string, plan?: string): boolean {
+  return !("error" in resolveDocumentPath(root, file, { quiet: true, scratchpad, plan }))
 }
 
-export function readDocument(root: string, file: string, scratchpad?: string): DocumentResult {
-  const target = resolveDocumentPath(root, file, { scratchpad })
+export function readDocument(root: string, file: string, scratchpad?: string, plan?: string): DocumentResult {
+  const target = resolveDocumentPath(root, file, { scratchpad, plan })
   if ("error" in target) return target
 
   try {

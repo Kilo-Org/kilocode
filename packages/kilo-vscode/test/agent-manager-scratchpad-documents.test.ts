@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import os from "node:os"
 import path from "node:path"
 import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
-import { ScratchpadDocuments, editorPath, scratchpadDirectory } from "../src/agent-manager/coordination/scratchpad"
+import { documentAccess, ScratchpadDocuments, editorPath, scratchpadDirectory } from "../src/agent-manager/coordination/scratchpad"
 import { documentExists, plansDir, readDocument } from "../src/documents/document-reader"
 import type { ScratchpadMessage } from "../src/shared/agent-documents"
 
@@ -43,6 +43,36 @@ test.each(["scratchpads", "session"])("does not expose a missing or linked %s di
     if (level === "scratchpads") mkdirSync(path.join(input.repo, "ses_parent"))
     symlinkSync(input.repo, dir, "junction")
     expect(scratchpadDirectory(input.state, "ses_child")).toBeUndefined()
+  } finally {
+    await input.dispose()
+  }
+})
+
+test("a worker may preview exactly the finalized Markdown path, not its siblings or a replacement link", async () => {
+  const input = fixture()
+  try {
+    const worker = path.join(input.data, "worker")
+    const plans = path.join(input.repo, "plans")
+    const plan = path.join(plans, "search.md")
+    const unrelated = path.join(plans, "other.md")
+    mkdirSync(worker)
+    mkdirSync(plans)
+    writeFileSync(plan, "# Search")
+    writeFileSync(unrelated, "private")
+    const tree = input.state.addWorktree({ branch: "worker", path: worker, parentBranch: "main" })
+    input.state.addSession("ses_worker", tree.id, "ses_parent")
+    const access = (owner: string) =>
+      documentAccess(input.state, worker, "ses_worker", [plan, unrelated], async () => ({ owner, path: plan }))
+    expect((await access("ses_parent")).exists(plan)).toBe(false)
+    input.state.ownWorktree(tree.id, "ses_worker")
+    expect((await access("ses_other")).exists(plan)).toBe(false)
+    const granted = await access("ses_parent")
+    expect(granted.read(plan)).toEqual({ file: plan, kind: "text", content: "# Search" })
+    expect(granted.exists(unrelated)).toBe(false)
+    rmSync(plans, { recursive: true })
+    writeFileSync(path.join(input.repo, "search.md"), "replacement")
+    symlinkSync(input.repo, plans, "junction")
+    expect(granted.exists(plan)).toBe(false)
   } finally {
     await input.dispose()
   }

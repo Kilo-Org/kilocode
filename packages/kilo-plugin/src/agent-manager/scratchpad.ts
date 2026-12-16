@@ -12,7 +12,7 @@ import { directory, root, safeDirectory, validId } from "@opencode/util/kilocode
 import { Effect, Stream } from "effect"
 import fs from "node:fs"
 import path from "node:path"
-import { MUTATION_TOOLS, mutationTargets } from "./guard"
+import { fileTargets, MUTATION_TOOLS, mutationTargets } from "./guard"
 
 export { directory, root }
 
@@ -89,7 +89,7 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
 /** Keep the workflow in the on-demand skill. Only active collaborators need the path. */
 export function instructions(resolved: Resolved) {
   const peers = resolved.owner ? "every child agent you start" : "your parent session and sibling agents"
-  return `Shared scratchpad: ${resolved.dir}\nTemporary, outside the repository, shared with ${peers}. Use separate files for parallel edits.`
+  return `Shared scratchpad: ${resolved.dir}\nTemporary, outside the repository, shared with ${peers}. Use swarm_documents when a shared plan or note would help. Reuse relevant facts, decisions, prompts and scripts. Root AGENTS.md loads automatically; skills are listed when present. Use separate files for parallel edits.`
 }
 
 /** Loads `<dir>/AGENTS.md` when present inside `dir`, capping size so one file cannot flood child contexts. */
@@ -124,7 +124,7 @@ export function discoverSkills(dir: string): EpicSkill[] {
   if (!safeDirectory(dir) || !isInsideReal(dir, skillsRoot)) return []
   if (!fs.statSync(skillsRoot, { throwIfNoEntry: false })?.isDirectory()) return []
   const found: EpicSkill[] = []
-  for (const entry of skillEntries(skillsRoot)) {
+  for (const entry of entries(skillsRoot)) {
     if (found.length >= MAX_SKILLS) break
     const candidate = resolveSkillCandidate(dir, skillsRoot, entry)
     if (!candidate) continue
@@ -134,11 +134,11 @@ export function discoverSkills(dir: string): EpicSkill[] {
   return found
 }
 
-function skillEntries(dir: string) {
+export function entries(dir: string, limit = MAX_SKILL_ENTRIES) {
   const entries: fs.Dirent[] = []
   const handle = fs.opendirSync(dir)
   try {
-    while (entries.length < MAX_SKILL_ENTRIES) {
+    while (entries.length < limit) {
       const entry = handle.readSync()
       if (!entry) break
       entries.push(entry)
@@ -197,19 +197,21 @@ export const install = Effect.fn("Scratchpad.install")(function* (
     }),
   )
 
-  // Scope only structured file edits to scratchpads. A coordinating agent can still edit its own checkout.
+  // Guard absolute links too: peers can send paths as well as Swarm references.
   yield* ctx.tool.hook("execute.before", (event) => {
-    if (!MUTATION_TOOLS.has(event.tool)) return Effect.void
-    const targets = mutationTargets(event.tool, event.input, ctx.location.directory).filter((target) =>
-      inScratchpads(baseRoot, target),
-    )
+    const read = swarm && event.tool === "read"
+    if (!read && !MUTATION_TOOLS.has(event.tool)) return Effect.void
+    const paths = read
+      ? fileTargets(event.input, ctx.location.directory)
+      : mutationTargets(event.tool, event.input, ctx.location.directory)
+    const targets = paths.filter((target) => inScratchpads(baseRoot, target))
     if (!targets.length) return Effect.void
     return Effect.gen(function* () {
       const resolved = yield* resolve({ lookup, data: global.data, sessionID: event.sessionID })
       if (resolved && targets.every((target) => isInsideReal(resolved.dir, target))) return
       return yield* new Tool.Error({
         message: resolved
-          ? `Cannot edit another session's scratchpad. Use ${resolved.dir}.`
+          ? `Cannot ${read ? "read" : "edit"} another session's scratchpad. Use ${resolved.dir}.`
           : "This session has no shared scratchpad.",
       })
     })
@@ -255,7 +257,7 @@ function readMetadataId(metadata: Record<string, unknown> | undefined): string |
   return validId(value) ? value : undefined
 }
 
-function inScratchpads(baseRoot: string, target: string): boolean {
+export function inScratchpads(baseRoot: string, target: string): boolean {
   if (FSUtil.contains(baseRoot, target)) return true
   if (!fs.lstatSync(baseRoot, { throwIfNoEntry: false })?.isDirectory()) return false
   const existing = nearestExisting(target)

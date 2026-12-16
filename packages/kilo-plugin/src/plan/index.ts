@@ -7,6 +7,8 @@ import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { Global } from "@opencode/util/global"
 import { Cause, Effect, Stream, type Scope } from "effect"
+import { SwarmDocuments } from "../agent-manager/documents"
+import { swarmWorktreesEnabled } from "../agent-manager/enabled"
 import { PlanMode } from "./mode"
 import { PlanFollowup } from "./plan-followup"
 import { openPlan, planExit } from "./plan"
@@ -20,6 +22,8 @@ export const KiloPlanPlugin = define<Bus.Service | Global.Service | SessionStore
     const global = yield* Global.Service
     // The VS Code client opens a plan as a document and answers the follow-up from its main prompt input.
     const document = process.env.OPENCODE_CLIENT === "vscode"
+    const swarm = swarmWorktreesEnabled()
+    if (swarm) yield* SwarmDocuments.install(ctx, store.get, global.data)
     // The last handled turn per session. Bounded by the sessions that had a plan turn, not by turns.
     const handled = new Map<Session.ID, SessionMessage.ID>()
     // Code Mode gives a nested call its own ID, so the enclosing execute cannot be identified by the call ID.
@@ -29,10 +33,11 @@ export const KiloPlanPlugin = define<Bus.Service | Global.Service | SessionStore
     const executing = new Map<Session.ID, number>()
     yield* ctx.event.subscribe({ types: ["session.deleted"] }).pipe(
       Stream.runForEach((event) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           handled.delete(event.data.sessionID)
           opened.delete(event.data.sessionID)
           executing.delete(event.data.sessionID)
+          if (swarm) yield* ctx.storage.remove(SwarmDocuments.key(event.data.sessionID))
         }),
       ),
       Effect.forkScoped({ startImmediately: true }),

@@ -45,7 +45,16 @@ export async function workspace() {
       canonical: AbsolutePath.make(project),
     },
   })
-  return { root, project, data, location, dispose: () => rm(root, { recursive: true, force: true }) }
+  // These fixtures exercise standalone Plan mode even when run from a Swarm worker's shell.
+  const host = process.env.KILO_AGENT_MANAGER_HOST
+  delete process.env.KILO_AGENT_MANAGER_HOST
+  return {
+    root, project, data, location,
+    dispose: () => {
+      if (host !== undefined) process.env.KILO_AGENT_MANAGER_HOST = host
+      return rm(root, { recursive: true, force: true })
+    },
+  }
 }
 
 function tool(name: string, metadata: Record<string, unknown>): SessionMessage.AssistantTool {

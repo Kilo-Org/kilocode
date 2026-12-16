@@ -28,6 +28,10 @@ export const guard = (ctx: Context) =>
 export function mutationTargets(tool: string, input: unknown, directory: string) {
   if (!MUTATION_TOOLS.has(tool)) return []
   if (tool === "patch") return patchTargets(input, directory)
+  return fileTargets(input, directory)
+}
+
+export function fileTargets(input: unknown, directory: string) {
   if (!isRecord(input) || typeof input.path !== "string") return []
   return [resolvePath(directory, input.path)]
 }

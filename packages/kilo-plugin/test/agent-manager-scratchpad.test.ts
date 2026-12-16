@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { SwarmDocuments } from "../src/agent-manager/documents"
 import { Scratchpad } from "../src/agent-manager/scratchpad"
 
 const dirs: string[] = []
@@ -88,6 +89,37 @@ test("indexes skill prefixes and bounds both frontmatter and body summaries", ()
     { name: "large", description: "Epic-specific skill." },
     { name: "long", description: "Epic-specific skill." },
   ])
+})
+
+test("document discovery lists references without reading note contents or indexing working artifacts", () => {
+  const { dir, data } = fixture()
+  fs.mkdirSync(dir, { recursive: true })
+  for (const name of [
+    "AGENTS.md", "skills/check/SKILL.md", "demo.png", "work.log", "logs/check.md", "draft-pr.md",
+    "pr-body.md", "worker-pr42.md", "pull-request.md", "screenshots/notes.md", "test.ts", "notes/contract.md",
+  ]) {
+    const file = path.join(dir, name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, "private body")
+  }
+  fs.writeFileSync(path.join(data, "outside.md"), "outside")
+  fs.symlinkSync(data, path.join(dir, "escape"), "junction")
+  expect(SwarmDocuments.index(dir)).toEqual([
+    { ref: "swarm:notes/notes/contract.md", path: path.join(dir, "notes", "contract.md") },
+  ])
+})
+
+test("the plan leads a byte- and count-bounded index without truncating file references", () => {
+  const { dir } = fixture()
+  fs.mkdirSync(dir, { recursive: true })
+  for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(dir, `${i}-${"界".repeat(55)}.md`), "body")
+  const plan = path.join(dir, "..", "plan.md")
+  const docs = SwarmDocuments.index(dir, plan)
+  expect(docs[0]).toEqual({ ref: "swarm:plan", path: plan })
+  expect(docs.length).toBeGreaterThan(1)
+  expect(docs.length).toBeLessThanOrEqual(12)
+  expect(Buffer.byteLength(JSON.stringify(docs))).toBeLessThanOrEqual(4096)
+  expect(docs.slice(1).every((doc) => fs.existsSync(doc.path))).toBe(true)
 })
 
 test.each([
