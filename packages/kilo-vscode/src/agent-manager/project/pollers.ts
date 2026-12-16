@@ -15,11 +15,10 @@ import type { GitOps } from "../GitOps"
 import type { Host } from "../host"
 import { GitStatsPoller, type LocalStats, type WorktreePresenceResult, type WorktreeStats } from "../GitStatsPoller"
 import { PRStatusBridge } from "../pr-status-bridge"
-import type { PRStatus } from "../types"
+import type { AgentManagerOutMessage, PRStatus } from "../types"
 import type { ProjectContext } from "./context"
 import type { ProjectContexts } from "./contexts"
 import type { Semaphore } from "../semaphore"
-import type { AgentManagerOutMessage } from "../types"
 import type { WorktreeStateManager } from "../WorktreeStateManager"
 import { broken } from "../worktree-reconcile"
 
@@ -73,6 +72,39 @@ function hot(state: WorktreeStateManager | undefined): Set<string> {
   return result
 }
 
+interface ProjectSource {
+  state: () => WorktreeStateManager | undefined
+  root: () => string | undefined
+  projectId: () => string | undefined
+  isUnhealthy?: (worktreeId: string) => boolean
+  expanded?: () => boolean
+  postToWebview: (msg: AgentManagerOutMessage) => void
+}
+
+function createPR(deps: PollerDeps, source: ProjectSource) {
+  return PRStatusBridge.create({
+    dirtyFiles: deps.dirtyFiles,
+    getWorktrees: () => {
+      const worktrees = source.state()?.getWorktrees() ?? []
+      return source.expanded?.() === false ? worktrees.filter((wt) => wt.ownerSessionId) : worktrees
+    },
+    getWorkspaceRoot: source.root,
+    projectId: source.projectId,
+    isUnhealthy: source.isUnhealthy,
+    postToWebview: source.postToWebview,
+    updateWorktreePR: (id, n, u, s) => source.state()?.updateWorktreePR(id, n, u, s),
+    hasPersistedPR: (id) => !!source.state()?.getWorktree(id)?.prNumber,
+    openExternal: deps.openExternal,
+    log: deps.log,
+    semaphore: deps.semaphore,
+    conflicts: (cwd, remote, base, head) => deps.git.conflicts(cwd, remote, base, head),
+    getPRMergeMethod: (repo) => deps.mergeMethods?.getPRMergeMethod?.(repo),
+    savePRMergeMethod: async (repo, method) => {
+      await deps.mergeMethods?.savePRMergeMethod?.(repo, method)
+    },
+  })
+}
+
 /** Create the real poller pair for one project context. */
 function createPollerPair(ctx: ProjectContext, deps: PollerDeps, expanded: () => boolean): PollerPair {
   const state = () => ctx.peekState()
@@ -87,25 +119,12 @@ function createPollerPair(ctx: ProjectContext, deps: PollerDeps, expanded: () =>
     onStats: (stats) => deps.post({ type: "agentManager.worktreeStats", projectId: ctx.id, stats }),
     onLocalStats: (stats) => deps.post({ type: "agentManager.localStats", projectId: ctx.id, stats }),
   })
-  const pr = PRStatusBridge.create({
-    dirtyFiles: deps.dirtyFiles,
-    getWorktrees: () => {
-      const worktrees = state()?.getWorktrees() ?? []
-      return expanded() ? worktrees : worktrees.filter((wt) => wt.ownerSessionId)
-    },
-    getWorkspaceRoot: () => ctx.root,
-    postToWebview: (m) => deps.post({ ...m, projectId: ctx.id } as StatsOutMessage),
-    updateWorktreePR: (id, n, u, s) => state()?.updateWorktreePR(id, n, u, s),
-    hasPersistedPR: (id) => !!state()?.getWorktree(id)?.prNumber,
-    openExternal: deps.openExternal,
-    log: deps.log,
-    semaphore: deps.semaphore,
+  const pr = createPR(deps, {
+    state,
+    expanded,
+    root: () => ctx.root,
     projectId: () => ctx.id,
-    conflicts: (cwd, remote, base, head) => deps.git.conflicts(cwd, remote, base, head),
-    getPRMergeMethod: (repo) => deps.mergeMethods?.getPRMergeMethod?.(repo),
-    savePRMergeMethod: async (repo, method) => {
-      await deps.mergeMethods?.savePRMergeMethod?.(repo, method)
-    },
+    postToWebview: (m) => deps.post({ ...m, projectId: ctx.id } as StatsOutMessage),
     isUnhealthy: (id) => unhealthyWorktree(ctx, id),
   })
   return { stats, pr }
@@ -121,12 +140,29 @@ export class ProjectPollers {
     private readonly create: typeof createPollerPair = createPollerPair,
   ) {}
 
-  get(id: string): PollerPair | undefined {
+  private pair(id: string | undefined): PollerPair | undefined {
+    if (id === undefined) return
     return this.deps.active?.(id) ?? this.pollers.get(id)
   }
 
+  get(id: string): { stats: PollerPair["stats"]; pr: Pick<PRStatusBridge, "snapshot" | "remove"> } | undefined {
+    return this.pair(id)
+  }
+
+  prs(projectId: string | undefined): Map<string, PRStatus> {
+    return this.pair(projectId)?.pr.snapshot() ?? new Map()
+  }
+
+  async refreshChild(projectId: string, id: string) {
+    return this.pair(projectId)?.pr.poller.refreshChild(id)
+  }
+
+  async refreshPRs(projectId: string | undefined, ids: string[]): Promise<Map<string, PRStatus | null>> {
+    return this.pair(projectId)?.pr.poller.refreshPRs(ids) ?? new Map()
+  }
+
   revive(projectId: string, worktreeId: string): void {
-    const pair = this.get(projectId)
+    const pair = this.pair(projectId)
     pair?.stats.revive(worktreeId)
     pair?.pr.poller.refresh(worktreeId, true)
   }
@@ -216,26 +252,20 @@ export class ProjectPollers {
   }
 }
 
-/** Create the provider's poller trio: singleton active-project pollers plus per-project background pollers. */
-export function createPollers(opts: {
+interface ActivePollerDeps extends Omit<PollerDeps, "active" | "post"> {
   supervising: () => boolean
-  dirtyFiles?: () => string[]
-  git: GitOps
-  semaphore: Semaphore
   state: () => WorktreeStateManager | undefined
   root: () => string | undefined
   activeId: () => string | undefined
-  visible: () => boolean
   post: (msg: AgentManagerOutMessage) => void
   cache: (msg: StatsMessage) => void
   presence: (result: WorktreePresenceResult) => void
-  openExternal: (url: string) => void
-  log: (...args: unknown[]) => void
-  hot?: () => Set<string>
-  mergeMethods?: Pick<Host, "getPRMergeMethod" | "savePRMergeMethod">
   /** Worktrees the health reconcile says cannot answer; skipped instead of polled. */
   isUnhealthy?: (worktreeId: string) => boolean
-}): { stats: GitStatsPoller; pr: PRStatusBridge; projects: ProjectPollers } {
+}
+
+/** Create the provider's poller trio: singleton active-project pollers plus per-project background pollers. */
+export function createPollers(opts: ActivePollerDeps) {
   const stats = new GitStatsPoller({
     getWorktrees: () => opts.state()?.getWorktrees() ?? [],
     getWorkspaceRoot: opts.root,
@@ -256,36 +286,16 @@ export function createPollers(opts: {
     log: opts.log,
     git: opts.git,
   })
-  const pr = PRStatusBridge.create({
-    dirtyFiles: opts.dirtyFiles,
-    getWorktrees: () => opts.state()?.getWorktrees() ?? [],
-    getWorkspaceRoot: opts.root,
+  const pr = createPR(opts, {
+    state: opts.state,
+    root: opts.root,
     postToWebview: (m) => opts.post(m.type === "agentManager.prStatus" ? { ...m, projectId: opts.activeId() } : m),
-    updateWorktreePR: (id, n, u, s) => opts.state()?.updateWorktreePR(id, n, u, s),
-    hasPersistedPR: (id) => !!opts.state()?.getWorktree(id)?.prNumber,
-    openExternal: opts.openExternal,
-    log: opts.log,
-    semaphore: opts.semaphore,
     isUnhealthy: opts.isUnhealthy,
     projectId: opts.activeId,
-    conflicts: (cwd, remote, base, head) => opts.git.conflicts(cwd, remote, base, head),
-    getPRMergeMethod: (repo) => opts.mergeMethods?.getPRMergeMethod?.(repo),
-    savePRMergeMethod: async (repo, method) => {
-      await opts.mergeMethods?.savePRMergeMethod?.(repo, method)
-    },
   })
   const projects = new ProjectPollers({
+    ...opts,
     active: (id) => opts.activeId() === id ? { stats, pr } : undefined,
-    supervising: opts.supervising,
-    dirtyFiles: opts.dirtyFiles,
-    git: opts.git,
-    semaphore: opts.semaphore,
-    hot: opts.hot,
-    post: opts.post,
-    openExternal: opts.openExternal,
-    visible: opts.visible,
-    log: opts.log,
-    mergeMethods: opts.mergeMethods,
   })
   return { stats, pr, projects }
 }
