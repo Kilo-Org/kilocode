@@ -8,7 +8,7 @@ import { getWorkStylePreset, WORK_STYLE_CHOICES, type WorkStyle } from "../../..
 import { useLanguage } from "../../context/language"
 import { RichProvider } from "../../context/rich-provider"
 import { useDisplaySettings } from "../../v2/display-settings"
-import { applyFontSize, clampFontSize, fallbackFontSize } from "../../v2/kilo-settings"
+import { applyFontSize, clampFontSize, fallbackFontSize, parseChatWidth } from "../../v2/kilo-settings"
 import { resolveReasoningDisplay } from "../../v2/reasoning-display"
 import { useSettingsConfig, type SettingsScope } from "../../v2/settings-config"
 import SessionPreview from "./SessionPreview"
@@ -43,6 +43,17 @@ const DisplayTab: Component = () => {
   const [draft, setDraft] = createSignal<string>()
 
   const fontSize = () => clampFontSize(config.setting("fontSize")) ?? fallbackFontSize()
+  const [widthDraft, setWidthDraft] = createSignal<string>()
+  const width = () => parseChatWidth(config.setting("chat.maxWidth")) ?? 98
+  const commitWidth = () => {
+    const input = widthDraft()
+    if (input === undefined) return
+    setWidthDraft(undefined)
+    if (input === "") return config.setSetting("chat.maxWidth", null)
+    if (!/^\d+$/.test(input)) return
+    const next = parseChatWidth(Number(input))
+    if (next !== undefined && next !== width()) config.setSetting("chat.maxWidth", next)
+  }
 
   // The display keys are Kilo-only, so the config API drops them. Read them from the raw target files, as the
   // Commit Message tab reads its prompt, and write them back through the same file edit.
@@ -157,6 +168,28 @@ const DisplayTab: Component = () => {
               aria-label={language.t("settings.display.fontSize.title")}
             />
             <span>{fontSize()}px</span>
+          </div>
+        </SettingsRow>
+
+        <SettingsRow
+          title={language.t("settings.display.chatMaxWidth.title")}
+          description={language.t("settings.display.chatMaxWidth.description")}
+        >
+          <div style={{ width: "160px" }}>
+            <TextField
+              type="text"
+              inputMode="numeric"
+              value={widthDraft() ?? String(width())}
+              onChange={setWidthDraft}
+              onBlur={commitWidth}
+              onKeyDown={(event: KeyboardEvent) => {
+                if (event.key !== "Enter") return
+                event.preventDefault()
+                commitWidth()
+              }}
+              hideLabel
+              label={language.t("settings.display.chatMaxWidth.title")}
+            />
           </div>
         </SettingsRow>
 

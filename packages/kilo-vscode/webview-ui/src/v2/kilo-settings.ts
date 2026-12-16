@@ -44,10 +44,13 @@ export function applyKiloSettings(values: Record<string, unknown>) {
   applyFontSize(clampFontSize(values.fontSize) ?? clampFontSize(values.effectiveFontSize) ?? bootSize)
 }
 
+export function parseChatWidth(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
 export function chatMaxWidth(): string {
-  const width = kiloSettings()["chat.maxWidth"]
-  if (width === 0) return "100%"
-  return typeof width === "number" && Number.isInteger(width) && width > 0 ? `${width}ch` : "98ch"
+  const width = parseChatWidth(kiloSettings()["chat.maxWidth"]) ?? 98
+  return width === 0 ? "100%" : `${width}ch`
 }
 
 /** `kilo-code.v2.chat.shiftTabCyclesVariant`, on by default. */

@@ -1351,6 +1351,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Prošireni",
   "settings.display.reasoningDisplay.preview": "Pregled",
   "settings.display.reasoningDisplay.headline": "Naslov",
+  "settings.display.chatMaxWidth.title": "Maksimalna širina sesije",
+  "settings.display.chatMaxWidth.description": "Širina u znakovima (ch). Unesite 0 za punu širinu ili ispraznite polje za vraćanje zadane vrijednosti.",
   "settings.display.shiftTabCycle.title": "Promijeni napor razmišljanja pomoću Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Pritisnite Shift+Tab u polju za unos upita da pređete na sljedeći nivo napora razmišljanja. Onemogućite ovu opciju kako biste zadržali Shift+Tab za navigaciju fokusom putem tastature.",
