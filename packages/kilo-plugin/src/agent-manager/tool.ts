@@ -19,7 +19,7 @@ type WorktreeParams = Extract<Params, { action: "refresh" | "move" | "release" |
 export interface Runtime {
   readonly permission: { readonly assert: (input: AssertInput) => Effect.Effect<void, unknown> }
   readonly session: {
-    readonly get: (sessionID: Tool.Context["sessionID"]) => Effect.Effect<Pick<Session.Info, "model" | "metadata" | "parentID"> | undefined>
+    readonly get: (sessionID: Tool.Context["sessionID"]) => Effect.Effect<Pick<Session.Info, "model" | "metadata" | "parentID" | "fork"> | undefined>
     readonly swarm: (sessionID: Tool.Context["sessionID"]) => Effect.Effect<boolean>
   }
   readonly agents: {
@@ -314,24 +314,24 @@ const startContext = Effect.fnUntraced(function* (
 })
 
 function delegationFor(
-  caller: Pick<Session.Info, "metadata" | "parentID"> | undefined,
+  caller: Pick<Session.Info, "metadata" | "parentID" | "fork"> | undefined,
   managed: boolean,
   params: Extract<Params, { mode: string }>,
 ) {
-  const metadata = caller?.metadata
+  const fail = (message: string) => Effect.fail(new Tool.Error({ message }))
+  if (!caller || caller.parentID) return fail("Only primary sessions can start Agent Manager sessions.")
+  const metadata = caller.metadata
   const root = metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY]
   const grant = metadata?.[KiloAgentManagerRpc.DELEGATION_METADATA_KEY]
   const notes = metadata?.[KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]
   const granting = params.tasks.some((task) => task.allowDelegation)
-  const fail = (message: string) => Effect.fail(new Tool.Error({ message }))
-  if (!caller || caller.parentID) return fail("Only primary sessions can start Agent Manager sessions.")
   if (root === undefined && notes === undefined) {
     const unprompted = params.tasks.some((task) => task.allowDelegation && !task.prompt?.trim())
     if (granting && (!managed || params.mode !== "worktree" || unprompted))
       return fail("Only the Swarm root can allow delegation on a prompted worktree assignment.")
     return Effect.succeed(undefined)
   }
-  if (!managed || !isGrant(grant) || grant.root !== root || root !== notes)
+  if (!managed || caller.fork || !isGrant(grant) || grant.root !== root || root !== notes)
     return fail("This assignment does not allow starting Agent Manager sessions. Report conflicts to your parent.")
   if (granting || params.mode !== "worktree" || params.tasks.some((task) => !task.prompt?.trim()))
     return fail("Delegate only prompted worktree tasks. Your workers cannot delegate further.")

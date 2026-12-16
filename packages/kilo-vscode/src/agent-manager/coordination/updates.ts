@@ -20,8 +20,8 @@ export interface Child {
 }
 
 export interface UpdateDeps {
-  /** Deliverable links, plus all owned sessions when project loading has settled. */
-  inventory: () => { children: Child[]; retained: ReadonlySet<string> | undefined }
+  /** Deliverable links, checkout owners (including closed tabs), and all retained IDs once loading settles. */
+  inventory: () => { children: Child[]; owners: ReadonlySet<string>; retained: ReadonlySet<string> | undefined }
   /** PR status by worktree ID, as the PR poller last saw it. */
   prs: (projectId: string) => Map<string, PRStatus>
   refresh?: (projectId: string, worktreeId: string) => Promise<void>
@@ -67,6 +67,7 @@ const FINISHED = new Set(["session.execution.succeeded", "session.execution.fail
 export class AgentUpdates {
   /** Children on a turn their parent gave them. The user prompting a child takes it over until the parent prompts again. */
   private readonly expecting = new Map<string, "assigned" | "replied" | "supervising">()
+  private readonly wakes = new Map<string, Set<string>>()
   private readonly completions = new Map<string, Completion>()
   private readonly busy = new Set<string>()
   /** Last acknowledged state. Leave changes unacknowledged while busy or collecting a batch. */
@@ -94,6 +95,7 @@ export class AgentUpdates {
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
     this.expecting.clear()
+    this.wakes.clear()
     this.completions.clear()
     this.asks.clear()
   }
@@ -138,6 +140,24 @@ export class AgentUpdates {
   }
 
   private event(event: OpenCodeEvent): void {
+    if (event.type === "session.inbox.enqueued") {
+      const { item, sessionID, inboxID } = event.data
+      if (item.type !== "synthetic" || item.payload.metadata?.["kilo.agentUpdate"] !== true) return
+      const ids = this.wakes.get(sessionID) ?? new Set<string>()
+      this.wakes.set(sessionID, ids.add(inboxID))
+      return
+    }
+    // Delivery, not the HTTP acknowledgement, wakes an idle supervisor. A retry of the
+    // same inbox ID cannot re-arm a supervisor that has already reported its outcome.
+    if (event.type === "session.inbox.delivered" || event.type === "session.inbox.cancelled") {
+      const { sessionID, inboxID } = event.data
+      const ids = this.wakes.get(sessionID)
+      if (!ids?.delete(inboxID)) return
+      if (!ids.size) this.wakes.delete(sessionID)
+      if (event.type === "session.inbox.delivered" && !this.takenOver.has(sessionID) && this.deps.inventory().owners.has(sessionID))
+        this.expecting.set(sessionID, "supervising")
+      return
+    }
     const running = runningFromEvent(event)
     if (running) this.activity(running.sessionID, running.running, event.type)
     const ask = parseSessionRequestEvent(event.type, event.data)
@@ -240,7 +260,7 @@ export class AgentUpdates {
     // PR snapshots and visible links can both disappear temporarily. Only ownership ends supervision.
     const retained = inventory.retained
     if (retained) {
-      const tracked = [this.expecting, this.completions, this.busy, this.seen, this.takenOver, this.asks, this.reported, this.freeing]
+      const tracked = [this.expecting, this.wakes, this.completions, this.busy, this.seen, this.takenOver, this.asks, this.reported, this.freeing]
       for (const state of tracked) {
         for (const id of state.keys()) if (!retained.has(id)) state.delete(id)
       }
@@ -427,14 +447,11 @@ export class AgentUpdates {
           id,
           sessionID: parent,
           text,
-          metadata: { source: "agent-manager", "kilo.epicMessages": updates.map(epicMessage) },
+          metadata: { source: "agent-manager", "kilo.agentUpdate": true, "kilo.epicMessages": updates.map(epicMessage) },
         }),
       )
       .then(
         () => {
-          // A supervisor may have gone idle after dispatch. Its response to this update
-          // belongs to its own parent, even when its own PR is already being tracked.
-          if (!this.takenOver.has(parent) && this.child(parent)) this.expecting.set(parent, "supervising")
           for (const item of updates) item.acknowledge?.()
           return undefined
         },

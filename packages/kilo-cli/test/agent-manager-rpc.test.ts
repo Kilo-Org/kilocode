@@ -212,6 +212,32 @@ test(
 
         yield* roundTrip
 
+        const managed = (metadata: Session.Metadata) =>
+          Effect.promise(() => client.session.create({
+            location,
+            permissions: [{ action: "agent_manager", resource: "worktree", effect: "allow" }],
+            metadata: { ...metadata, [KiloGatewayRpc.PLATFORM_METADATA_KEY]: "agent-manager" },
+          }))
+        const root = yield* managed({})
+        const grant = { root: root.id, worktreeID: "wt-ci" }
+        const supervisor = yield* managed({
+          [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: root.id,
+          [KiloAgentManagerRpc.SWARM_METADATA_KEY]: root.id,
+          [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: grant,
+        })
+        const split = { mode: "worktree", tasks: [{ prompt: "Split CI", allowDelegation: true }] }
+        const owner = { ...toolContext, sessionID: Session.ID.make(supervisor.id) }
+        yield* agentManager.execute(split, { ...toolContext, sessionID: Session.ID.make(root.id) })
+        yield* agentManager.execute({ mode: "worktree", tasks: [{ prompt: "Windows" }] }, owner)
+        const onward = yield* agentManager.execute(split, owner).pipe(Effect.flip)
+        expect(onward.message).toContain("Your workers cannot delegate further")
+        const starts = () => events().filter((event) => event.type === "rpc.kilocode.agent-manager.start" && event.data?.swarm)
+        yield* Effect.promise(() => waitFor(() => starts().length === 2))
+        expect(starts().map((event) => event.data)).toMatchObject([
+          { sessionID: root.id, tasks: split.tasks },
+          { sessionID: supervisor.id, delegation: grant, tasks: [{ prompt: "Windows" }] },
+        ])
+
         const projects = yield* Project.Service
         const global = yield* Global.Service
         const resolved = yield* projects.resolve(AbsolutePath.make(directory))
@@ -317,7 +343,7 @@ test(
       expect(workflow).toContain("clearly related follow-ups and worker prompts without asking again")
       expect(workflow).toMatch(/"create the PR".*"also in parallel".*gets its own PR/)
       expect(workflow).toContain("default to verified local edits")
-      expect(workflow).toContain("Only the parent may merge, with explicit user authorization")
+      expect(workflow).toContain("Only the root coordinator may merge, with explicit user authorization")
       expect(workflow).toContain("## Supervise PRs")
       expect(workflow).toContain("Do not forward the notification itself")
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)

@@ -566,23 +566,27 @@ describe("agent manager tool start", () => {
 
   it("keeps the original board and scratchpad, but delegates only from a direct owner's original checkout", async () => {
     const client = deps().getClient()
-    const sessions = [
+    const sessions: Array<{ id: string; worktreeId: string | null; parentSessionId?: string }> = [
       { id: "ses_root", worktreeId: null },
-      { id: "ses_worker", worktreeId: "wt-existing", parentSessionId: "ses_root" },
-      { id: "ses_guest", worktreeId: "wt-existing", parentSessionId: "ses_root" },
-      { id: "ses_nested", worktreeId: "wt-nested", parentSessionId: "ses_worker" },
+      { id: "ses_guest", worktreeId: "wt-1", parentSessionId: "ses_root" },
     ]
+    const owners = new Map<string, string>()
     const state = {
       getSession: (id: string) => sessions.find((session) => session.id === id),
-      getWorktree: (id: string) => ({ id, ownerSessionId: id === "wt-existing" ? "ses_worker" : "ses_nested" }),
-      addSession: mock(() => {}),
-      ownWorktree: mock(() => {}),
+      getWorktree: (id: string) => ({ id, ownerSessionId: owners.get(id) }),
+      addSession: mock((id: string, worktreeId: string | null, parentSessionId?: string) =>
+        sessions.push({ id, worktreeId, parentSessionId })),
+      ownWorktree: mock((id: string, owner: string) => owners.set(id, owner)),
     }
     const metadata: Array<Record<string, unknown> | undefined> = []
     const host = deps({
       getClient: () => client,
       getState: () => state as never,
       delegated: mock(() => {}),
+      createWorktree: mock(async () => {
+        const id = `wt-${metadata.length + 1}`
+        return { worktree: { id } as never, result: result(`/repo/.kilo/worktrees/${id}`) }
+      }),
       createSessionInWorktree: async (_dir, _branch, _id, _source, boot) => {
         metadata.push(await boot?.metadata())
         return session(`ses_child_${metadata.length}`)
@@ -590,28 +594,38 @@ describe("agent manager tool start", () => {
     })
     const tasks = [{ prompt: "Check" }]
     const request = { sessionID: "ses_root", swarm: true, mode: "worktree", tasks }
-    const grant = { root: "ses_root", worktreeID: "wt-existing" }
+    await startFromTool(host, parseToolRequest({ ...request, tasks: [...tasks, { name: "Prepared", allowDelegation: true }] })!)
+    expect(host.createWorktree).not.toHaveBeenCalled()
     await startFromTool(host, parseToolRequest({ ...request, tasks: [{ prompt: "Split CI", allowDelegation: true }] })!)
     const shared = { ...PLATFORM_METADATA, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "ses_root" }
     const swarm = { ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_root" }
-    expect(metadata[0]).toEqual({ ...swarm, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: { ...grant, worktreeID: "wt-1" } })
-    const nested = { ...request, sessionID: "ses_worker", delegation: grant }
-    await startFromTool(host, parseToolRequest(nested)!)
-    expect(metadata[1]).toEqual(swarm)
-    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_2", "wt-1", "ses_worker")
+    const nested = parseToolRequest({
+      ...request, sessionID: "ses_child_1", delegation: metadata[0]?.[KiloAgentManagerRpc.DELEGATION_METADATA_KEY],
+    })!
+    const grant = nested.delegation
+    expect(grant).toEqual({ root: "ses_root", worktreeID: "wt-1" })
+    expect(metadata[0]).toEqual({ ...swarm, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: grant })
+    const guidance = "This assignment allows one level of scoped worktree delegation"
     expect(client.session.synthetic).toHaveBeenLastCalledWith(expect.objectContaining({
-      sessionID: "ses_child_2", text: assignment("ses_worker", "Check"),
+      sessionID: "ses_child_1", text: expect.stringContaining(guidance),
     }))
+    await startFromTool(host, nested)
+    expect(metadata[1]).toEqual(swarm)
+    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_2", "wt-2", "ses_child_1")
+    expect(client.session.synthetic).toHaveBeenLastCalledWith(expect.objectContaining({
+      sessionID: "ses_child_2", text: assignment("ses_child_1", "Check"),
+    }))
+    expect(client.session.synthetic).not.toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringContaining(guidance) }))
     for (const invalid of [
       { delegation: undefined },
       { delegation: { ...grant, root: "ses_other" } },
       { delegation: { ...grant, worktreeID: "wt-old" } },
       { sessionID: "ses_guest" },
       { sessionID: "ses_unfiled" },
-      { sessionID: "ses_nested", delegation: { root: "ses_worker", worktreeID: "wt-nested" } },
+      { sessionID: "ses_child_2", delegation: { root: "ses_child_1", worktreeID: "wt-2" } },
       { tasks: [{ prompt: "Split again", allowDelegation: true }] },
       { swarm: false },
-      { mode: "local", worktreeID: "wt-existing" },
+      { mode: "local", worktreeID: "wt-1" },
     ]) await startFromTool(host, parseToolRequest({ ...nested, ...invalid })!)
     expect(host.createWorktree).toHaveBeenCalledTimes(2)
     expect(client.session.create).not.toHaveBeenCalled()
@@ -625,13 +639,13 @@ describe("agent manager tool start", () => {
     expect(metadata[2]).toEqual(PLATFORM_METADATA)
     await startFromTool(host, parseToolRequest({ sessionID: "ses_root", mode: "worktree", swarm: false, tasks })!)
     expect(metadata[3]).toEqual(PLATFORM_METADATA)
-    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_4", "wt-1", undefined)
+    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_4", "wt-4", undefined)
     await startFromTool(host, { requestID: "am-sidebar", sessionID: "ses_root", mode: "local", tasks })
     expect(state.addSession).toHaveBeenLastCalledWith("ses-local", null, undefined)
     host.swarmWorktrees = false
     await startFromTool(host, { requestID: "am-off", sessionID: "ses_root", swarm: true, mode: "worktree", tasks })
     expect(metadata[4]).toEqual(PLATFORM_METADATA)
-    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_5", "wt-1", undefined)
+    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_5", "wt-5", undefined)
     expect(state.ownWorktree).toHaveBeenCalledTimes(2)
     expect(host.delegated).toHaveBeenCalledTimes(2)
   })

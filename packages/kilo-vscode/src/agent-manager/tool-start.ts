@@ -391,7 +391,7 @@ async function toolSource(deps: ToolDeps, req: ToolRequest): Promise<ToolSource 
     return { sessionID }
   }
   if ((caller.parentSessionId || req.delegation) && !canDelegate(state, req)) return
-  if (granting && req.mode !== "worktree") return
+  if (granting && (req.mode !== "worktree" || req.tasks.some((task) => task.allowDelegation && !text(task)))) return
   if (req.mode === "local") return { sessionID, localParentID: sessionID }
   const sender = deps.sender ? await deps.sender(caller.id) : { from: caller.id }
   if (!sender) return

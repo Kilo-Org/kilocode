@@ -72,6 +72,7 @@ export function createUpdates(p: Source): AgentUpdates {
 
 function inventory(contexts: ProjectContexts) {
   const children: Child[] = []
+  const owners = new Set<string>()
   const retained = new Set<string>()
   let loading = false
   for (const ctx of contexts.values()) {
@@ -84,6 +85,7 @@ function inventory(contexts: ProjectContexts) {
       if (!wt.ownerSessionId) continue
       const session = state.getSession(wt.ownerSessionId)
       if (!session && !state.isSessionClosed(wt.ownerSessionId)) continue
+      owners.add(wt.ownerSessionId)
       retained.add(wt.ownerSessionId)
       if (!session?.parentSessionId) continue
       retained.add(session.parentSessionId)
@@ -110,5 +112,5 @@ function inventory(contexts: ProjectContexts) {
       })
     }
   }
-  return { children, retained: loading ? undefined : retained }
+  return { children, owners, retained: loading ? undefined : retained }
 }

@@ -1,4 +1,5 @@
 import type { OpenCodeClient, SessionInfo } from "@opencode/client"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { getErrorMessage } from "./errors"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import { recordForkHandoff } from "./fork-handoff"
@@ -76,12 +77,15 @@ export async function forkInto(
       if (!forkEmpty(error)) throw error
       // An empty source has no boundary to copy, so its fork is a new session with the same settings.
       const source = await client.session.get({ sessionID: sessionId })
+      // Unlike a real fork, this session has no fork lineage to invalidate a copied grant.
+      const metadata = { ...source.metadata }
+      delete metadata[KiloAgentManagerRpc.DELEGATION_METADATA_KEY]
       return client.session.create({
         ...(directory ? { location: { directory } } : {}),
         ...(source.title ? { title: source.title } : {}),
         ...(source.agent ? { agent: source.agent } : {}),
         ...(source.model ? { model: source.model } : {}),
-        ...(source.metadata ? { metadata: source.metadata } : {}),
+        ...(source.metadata ? { metadata } : {}),
       })
     })
   if (!directory || samePath(canonicalizePath(forked.location.directory), canonicalizePath(directory))) return forked

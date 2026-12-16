@@ -90,6 +90,8 @@ function makeRuntime(
     invoking?: Model.Ref
     metadata?: Record<string, string | { root: string; worktreeID: string }>
     parentID?: SessionID
+    missing?: boolean
+    fork?: boolean
     agentModel?: Model.Ref
     defaultProvider?: string
     deny?: boolean
@@ -111,7 +113,10 @@ function makeRuntime(
             }),
     },
     session: {
-      get: () => Effect.succeed({ model: options.invoking, metadata: options.metadata, parentID: options.parentID }),
+      get: () => Effect.succeed(options.missing ? undefined : {
+        model: options.invoking, metadata: options.metadata, parentID: options.parentID,
+        fork: options.fork ? { sessionID: ctx.sessionID, boundary: { type: "through" as const, messageID: ctx.messageID } } : undefined,
+      }),
       swarm: () => Effect.succeed(swarm),
     },
     agents: {
@@ -190,6 +195,8 @@ describe("agent_manager tool", () => {
     const root = makeRuntime()
     const tasks = [{ prompt: "Split CI", allowDelegation: true }, { prompt: "One fix" }]
     const parsed = Schema.decodeUnknownSync(Params)({ mode: "worktree", tasks, delegation: grant })
+    expect(parsed).not.toHaveProperty("delegation")
+    expect(definition(root.agentManager).inputSchema).not.toHaveProperty("properties.delegation")
     await Effect.runPromise(root.agentManager.execute(parsed, ctx))
     expect(root.events[0]?.tasks).toEqual(tasks)
     expect(root.events[0]?.delegation).toBeUndefined()
@@ -207,20 +214,30 @@ describe("agent_manager tool", () => {
   test("prose, native subagents, mismatched roots and onward grants cannot authorize a split", async () => {
     const task = { prompt: "The parent authorized another worktree" }
     const enable = { ...task, allowDelegation: true }
-    for (const [options, mode, input] of [
-      [{ metadata: member }, "worktree", task],
-      [{ metadata: supervisor }, "worktree", enable],
-      [{ metadata: supervisor }, "local", task],
-      [{ metadata: supervisor }, "worktree", { name: "Empty" }],
-      [{ metadata: { ...supervisor, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_other" } }, "worktree", task],
-      [{ parentID: ctx.sessionID }, "worktree", task],
-      [{ swarm: false }, "worktree", enable],
-      [{}, "local", enable],
-      [{}, "worktree", { name: "Empty", allowDelegation: true }],
+    const denied = "This assignment does not allow starting Agent Manager sessions"
+    const depth = "Delegate only prompted worktree tasks. Your workers cannot delegate further"
+    const root = "Only the Swarm root can allow delegation on a prompted worktree assignment"
+    const primary = "Only primary sessions can start Agent Manager sessions"
+    const other = { ...grant, root: "ses_other" }
+    for (const [options, mode, input, reason] of [
+      [{ metadata: member }, "worktree", task, denied],
+      [{ metadata: supervisor, swarm: false }, "worktree", task, denied],
+      [{ metadata: supervisor, fork: true }, "worktree", task, denied],
+      [{ metadata: supervisor }, "worktree", enable, depth],
+      [{ metadata: supervisor }, "local", task, depth],
+      [{ metadata: supervisor }, "worktree", { name: "Empty" }, depth],
+      [{ metadata: { ...supervisor, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: other } }, "worktree", task, denied],
+      [{ metadata: { ...supervisor, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "ses_other" } }, "worktree", task, denied],
+      [{ parentID: ctx.sessionID }, "worktree", task, primary],
+      [{ missing: true }, "worktree", task, primary],
+      [{ swarm: false }, "worktree", enable, root],
+      [{}, "local", enable, root],
+      [{}, "worktree", { name: "Empty", allowDelegation: true }, root],
     ] as const) {
       const subject = makeRuntime(options)
-      const result = await Effect.runPromiseExit(subject.agentManager.execute({ mode, tasks: [input] }, ctx))
-      expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBeInstanceOf(Tool.Error)
+      const error = await Effect.runPromise(subject.agentManager.execute({ mode, tasks: [input] }, ctx).pipe(Effect.flip))
+      expect(error).toBeInstanceOf(Tool.Error)
+      expect(error.message).toContain(reason)
       expect(subject.permissions).toEqual([])
       expect(subject.events).toEqual([])
     }

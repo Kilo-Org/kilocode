@@ -112,13 +112,13 @@ describe("agent manager fork session", () => {
     expect(move).not.toHaveBeenCalled()
   })
 
-  it("creates a fresh session when the source has no messages", async () => {
+  it("copies settings but not delegation when the source has no messages", async () => {
     const get = mock(async () => ({
       id: "source",
       title: "Empty",
       agent: "code",
       model: { id: "model", providerID: "provider" },
-      metadata: PLATFORM_METADATA,
+      metadata: { ...PLATFORM_METADATA, "kilocode.delegation": { root: "ses_root", worktreeID: "wt-1" } },
       location: { directory: "/repo" },
     }))
     const create = mock(async () => session("forked"))
