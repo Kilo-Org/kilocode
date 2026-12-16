@@ -1,6 +1,7 @@
 export * as Scratchpad from "./scratchpad"
 
 import { SkillFile } from "@opencode/core/config/plugin/skill-file"
+import { FileAccess } from "@opencode/core/file-access"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { Session } from "@opencode/schema/session"
@@ -9,10 +10,10 @@ import { Tool } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { Global } from "@opencode/util/global"
 import { directory, root, safeDirectory, validId } from "@opencode/util/kilocode/scratchpad"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
 import fs from "node:fs"
 import path from "node:path"
-import { fileTargets, MUTATION_TOOLS, mutationTargets } from "./guard"
+import { guard } from "./guard"
 
 export { directory, root }
 
@@ -171,6 +172,9 @@ export const install = Effect.fn("Scratchpad.install")(function* (
     ctx.session.get({ sessionID }).pipe(Effect.orElseSucceed(() => undefined))
 
   const baseRoot = root(global.data)
+  // The supervisor supplies Location services outside the plugin's global requirements.
+  const access = yield* Effect.serviceOption(FileAccess.Service)
+  if (Option.isNone(access)) return yield* Effect.die(new Error("Agent Manager requires FileAccess"))
 
   yield* ctx.session.hook("context", (event) =>
     Effect.gen(function* () {
@@ -202,24 +206,21 @@ export const install = Effect.fn("Scratchpad.install")(function* (
   )
 
   // A path sent by a peer still has to belong to this session's scratchpad.
-  yield* ctx.tool.hook("execute.before", (event) => {
-    const read = swarm && event.tool === "read"
-    if (!read && !MUTATION_TOOLS.has(event.tool)) return Effect.void
-    const paths = read
-      ? fileTargets(event.input, ctx.location.directory)
-      : mutationTargets(event.tool, event.input, ctx.location.directory)
-    const targets = paths.filter((target) => inScratchpads(baseRoot, target))
-    if (!targets.length) return Effect.void
-    return Effect.gen(function* () {
+  yield* ctx.tool.hook("execute.before", (event) =>
+    Effect.gen(function* () {
+      const checked = yield* guard(access.value, event.tool, event.input, swarm)
+      if (!checked) return
+      const targets = checked.paths.filter((target) => inScratchpads(baseRoot, target))
+      if (!targets.length) return
       const resolved = yield* resolve({ lookup, data: global.data, sessionID: event.sessionID })
       if (resolved && targets.every((target) => isInsideReal(resolved.dir, target))) return
       return yield* new Tool.Error({
         message: resolved
-          ? `Cannot ${read ? "read" : "edit"} another session's scratchpad. Use ${resolved.dir}.`
+          ? `Cannot ${checked.read ? "read" : "edit"} another session's scratchpad. Use ${resolved.dir}.`
           : "This session has no shared scratchpad.",
       })
-    })
-  })
+    }),
+  )
 
   yield* ctx.event.subscribe({ types: ["session.deleted"] }).pipe(
     Stream.runForEach((event) =>
@@ -261,30 +262,38 @@ function readMetadataId(metadata: Record<string, unknown> | undefined): string |
   return validId(value) ? value : undefined
 }
 
+function contains(dir: string, target: string) {
+  return process.platform === "darwin"
+    ? FSUtil.contains(dir.toLowerCase(), target.toLowerCase())
+    : FSUtil.contains(dir, target)
+}
+
 export function inScratchpads(baseRoot: string, target: string): boolean {
-  if (FSUtil.contains(baseRoot, target)) return true
+  if (contains(baseRoot, target)) return true
   if (!fs.lstatSync(baseRoot, { throwIfNoEntry: false })?.isDirectory()) return false
   const existing = nearestExisting(target)
-  return existing !== undefined && FSUtil.contains(real(baseRoot), real(existing))
+  return existing !== undefined && contains(real(baseRoot), real(existing))
 }
 
 export function isMarkdown(dir: string, file: string) {
   const markdown = /\.(md|mdx|markdown)$/i
-  return (
-    safeDirectory(dir) &&
-    markdown.test(file) &&
-    isInsideReal(dir, file) &&
-    markdown.test(real(file)) &&
-    fs.statSync(file, { throwIfNoEntry: false })?.isFile()
-  )
+  try {
+    if (!safeDirectory(dir) || !markdown.test(file) || !isInsideReal(dir, file)) return false
+    const resolved = fs.realpathSync(file)
+    if (!markdown.test(resolved) || !fs.statSync(resolved).isFile()) return false
+    fs.accessSync(resolved, fs.constants.R_OK)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Verifies `target` stays inside `ownDir` lexically and after following symlinks on the nearest existing ancestor. */
 function isInsideReal(ownDir: string, target: string): boolean {
-  if (!FSUtil.contains(ownDir, target)) return false
+  if (!contains(ownDir, target)) return false
   if (!fs.existsSync(ownDir)) return true
   const existing = nearestExisting(target)
-  return existing !== undefined && FSUtil.contains(real(ownDir), real(existing))
+  return existing !== undefined && contains(real(ownDir), real(existing))
 }
 
 function nearestExisting(target: string): string | undefined {

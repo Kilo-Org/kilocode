@@ -101,6 +101,8 @@ const find = Effect.fn(function* (
       return yield* new Tool.Error({ message: "Cannot open a network path." })
     const file = path.resolve(ctx.location.directory, params.path)
     if (Scratchpad.inScratchpads(Scratchpad.root(data), file)) {
+      if (session.parentID)
+        return yield* new Tool.Error({ message: "Use read for shared files. Ask your parent session to open the preview." })
       const pad = yield* Scratchpad.resolve({ lookup: store.get, data, sessionID: session.id })
       if (pad && Scratchpad.isMarkdown(pad.dir, file)) return file
       return yield* new Tool.Error({ message: "Cannot open this scratchpad document." })

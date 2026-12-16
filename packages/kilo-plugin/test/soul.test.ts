@@ -219,6 +219,8 @@ describe("Kilo delegation", () => {
         const routed = caller === session && name === "agent_manager" && !!flag
         expect(guidance?.includes("<id>swarm-worktrees</id>")).toBe(routed)
         expect(guidance?.includes("open the requested PR here")).toBe(routed)
+        expect(guidance?.includes("absolute path and relevant section")).toBe(routed)
+        expect(guidance?.includes("shared scratchpad")).toBe(routed)
         expect(guidance?.includes("PR goal into worker prompts for clearly related follow-ups")).toBe(routed)
         expect(guidance?.includes("multiple independent changes")).toBe(routed)
         expect(guidance?.includes("without delegating their assignment")).toBe(routed)

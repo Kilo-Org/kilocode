@@ -1,49 +1,59 @@
-import type { Context } from "@opencode/plugin/effect/plugin"
+import { Environment } from "@opencode/core/environment/index"
+import type { FileAccess } from "@opencode/core/file-access"
+import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/schema/tool"
 import { Patch } from "@opencode/util/patch"
 import { Effect, Result } from "effect"
-import { resolvePath } from "@opencode/core/file-access"
 import { assertMutablePath, MESSAGE } from "./protection"
 
 // Only these tools expose their write targets. This guard is not a filesystem sandbox:
 // shell commands and the programs they run are subject to their own permissions.
-export const MUTATION_TOOLS = new Set(["patch", "edit", "write"])
+const mutations = new Set(["patch", "edit", "write"])
+const reads = new Set(["read", "grep", "glob"])
 
 /**
- * Rejects a mutation of the Agent Manager state file before the tool runs. The guard lives on a tool hook so the
- * upstream tools stay unchanged.
+ * Resolve once for both guards, using the same session cwd and machine rules as the file tools.
+ * Only local paths can refer to this host's scratchpads.
  */
-export const guard = (ctx: Context) =>
-  ctx.tool.hook("execute.before", (event) => {
-    if (!MUTATION_TOOLS.has(event.tool)) return Effect.void
-    return Effect.try({
-      try: () => {
-        for (const target of mutationTargets(event.tool, event.input, ctx.location.directory))
-          assertMutablePath(target)
-      },
+export const guard = Effect.fn("AgentManager.guard")(function* (
+  access: FileAccess.Interface,
+  tool: string,
+  input: unknown,
+  swarm: boolean,
+) {
+  const read = swarm && reads.has(tool)
+  const paths = read ? readTargets(tool, input) : mutationTargets(tool, input)
+  if (!paths.length) return
+  const targets = yield* Effect.forEach(paths, (file) => access.locate(file)).pipe(
+    Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
+  )
+  if (!read)
+    yield* Effect.try({
+      try: () => targets.forEach((target) => assertMutablePath(target.absolute)),
       catch: () => new Tool.Error({ message: MESSAGE }),
     })
-  })
+  return {
+    read,
+    paths: targets.flatMap((target) => target.environment.id === Environment.localID ? [target.absolute] : []),
+  }
+})
 
-export function mutationTargets(tool: string, input: unknown, directory: string) {
-  if (!MUTATION_TOOLS.has(tool)) return []
-  if (tool === "patch") return patchTargets(input, directory)
-  return fileTargets(input, directory)
+function readTargets(tool: string, input: unknown) {
+  if (!isRecord(input)) return []
+  if (tool === "read") return typeof input.path === "string" && !Skill.isUri(input.path) ? [input.path] : []
+  if (tool === "glob" && (input.path === "undefined" || input.path === "null")) return ["."]
+  return [typeof input.path === "string" ? input.path : "."]
 }
 
-export function fileTargets(input: unknown, directory: string) {
-  if (!isRecord(input) || typeof input.path !== "string") return []
-  return [resolvePath(directory, input.path)]
-}
-
-function patchTargets(input: unknown, directory: string) {
-  if (!isRecord(input) || typeof input.patchText !== "string") return []
+export function mutationTargets(tool: string, input: unknown) {
+  if (!mutations.has(tool) || !isRecord(input)) return []
+  if (tool !== "patch") return typeof input.path === "string" ? [input.path] : []
+  if (typeof input.patchText !== "string") return []
   const parsed = Patch.parse(input.patchText)
   if (Result.isFailure(parsed)) return []
-  return parsed.success.flatMap((hunk) => {
-    const written = hunk.type === "update" && hunk.movePath ? [hunk.path, hunk.movePath] : [hunk.path]
-    return written.map((target) => resolvePath(directory, target))
-  })
+  return parsed.success.flatMap((hunk) =>
+    hunk.type === "update" && hunk.movePath ? [hunk.path, hunk.movePath] : [hunk.path],
+  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

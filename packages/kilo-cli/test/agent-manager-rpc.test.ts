@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { OpenCode, type RpcClient } from "@opencode/client"
 import { Agent } from "@opencode/core/agent"
+import { Environment } from "@opencode/core/environment/index"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -266,10 +267,11 @@ test(
       const participant = Effect.fnUntraced(function* (
         dir: string,
         options: { parentID?: Session.ID; metadata?: Record<string, string> } = {},
+        role = options.parentID ? "explore" : "code",
       ) {
         yield* loadPlugins(context, dir)
         const location = { directory: dir }
-        const agent = Agent.ID.make(options.parentID ? "explore" : "code")
+        const agent = Agent.ID.make(role)
         const session = yield* Effect.promise(() => client.session.create({ location, agent, ...options }))
         const sessionID = Session.ID.make(session.id)
         const ref = Location.Ref.make({ directory: AbsolutePath.make(dir) })
@@ -278,6 +280,7 @@ test(
           const info = yield* agents.get(agent)
           if (!info) throw new Error(`Missing ${agent}`)
           const tools = yield* Tool.Service
+          const environment = yield* Environment.Service
           const snapshot = yield* tools.snapshot(PermissionPolicy.fromRules(info.permissions), { sessionID })
           const hooks = yield* PluginHooks.Service
           const prompt = Effect.gen(function* () {
@@ -295,7 +298,7 @@ test(
               call: { type: "tool-call", id: `call_${crypto.randomUUID()}`, name, input },
             }).pipe(Effect.map((result) => result.content.flatMap((p) => p.type === "text" ? [p.text] : []).join("")))
           const board = Effect.promise(() => client.rpc(KiloBoardRpc.Definition).get({ sessionID }, { location }))
-          return { sessionID, prompt, run, board }
+          return { sessionID, prompt, run, board, environment }
         }).pipe(Effect.provide(LocationServiceMap.Service.get(ref)))
       })
 
@@ -321,6 +324,7 @@ test(
       })
       const local = yield* participant(workerDir, { metadata: notes })
       const sub = yield* participant(workerDir, { parentID: worker.sessionID })
+      const general = yield* participant(workerDir, { parentID: worker.sessionID }, "general")
       const solo = yield* participant(directory)
       expect((yield* solo.run("skill", { id: "swarm-worktrees" }).pipe(Effect.flip)).message).toContain("only in Agent Manager")
       for (const action of ["release", "reopen"]) {
@@ -343,14 +347,19 @@ test(
       yield* parent.run("write", { path: note, content: "Transport contract" })
       expect(yield* worker.run("read", { path: folder })).toContain("contracts")
       expect(yield* worker.run("read", { path: note })).toContain("Transport contract")
-      const open = (file: string) => worker.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
+      const open = (file: string, member = worker) =>
+        member.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
       expect(yield* open(note)).toContain(note)
+      expect(yield* open(note, solo)).toContain("Cannot open this scratchpad document")
+      expect(yield* open("\\\\server\\share\\note.md")).toContain("Cannot open a network path")
+      expect(yield* open("//server/share/note.md")).toContain("Cannot open a network path")
+      expect(yield* open(note, general)).toContain("parent session")
       yield* parent.run("write", { path: plan, content: "Run the smoke test" })
       yield* worker.run("write", { path: path.join(folder, "skills", "ui.md"), content: "UI checks\nDetails here" })
       const skill = path.join(folder, "skills", "epic-testing", "SKILL.md")
       yield* parent.run("write", { path: skill, content: "Epic checks\nRun the local fixture" })
       expect(yield* sub.run("read", { path: plan })).toContain("Run the smoke test")
-      for (const member of [parent, worker, sub]) {
+      for (const member of [parent, worker, sub, general]) {
         const shared = yield* member.prompt
         expect(shared).toContain("Run the smoke test")
         expect(shared).toContain("UI checks")
@@ -369,10 +378,40 @@ test(
       yield* Effect.promise(() => Bun.write(other, "unrelated group"))
       yield* Effect.promise(() => Bun.write(path.join(directory, "private.md"), "outside"))
       yield* Effect.promise(() => Bun.write(path.join(folder, "private.txt"), "not Markdown"))
-      for (const file of [other, path.join(folder, "outside", "private.md"), path.join(folder, "private.txt")]) {
+      const outside = path.join(folder, "outside", "private.md")
+      for (const file of [other, outside, path.join(folder, "private.txt")]) {
         expect(yield* open(file)).toContain("Cannot open this scratchpad document")
       }
-      expect((yield* worker.run("read", { path: other }).pipe(Effect.flip)).message).toContain("another session")
+      if (process.platform !== "win32") {
+        const loop = path.join(folder, "loop.md")
+        yield* Effect.promise(() => symlink(loop, loop))
+        expect(yield* open(loop)).toContain("Cannot open this scratchpad document")
+      }
+      if (process.platform === "darwin") {
+        const mixed = other.replace("scratchpads", "Scratchpads")
+        expect((yield* worker.run("read", { path: mixed }).pipe(Effect.flip)).message).toContain("another session")
+      }
+      for (const file of [other, outside, `local:${other}`]) {
+        expect((yield* worker.run("read", { path: file }).pipe(Effect.flip)).message).toContain(folder)
+      }
+      for (const name of ["grep", "glob"]) {
+        const pattern = name === "grep" ? "unrelated" : "*.md"
+        expect((yield* worker.run(name, { pattern, path: path.dirname(other) }).pipe(Effect.flip)).message).toContain(folder)
+      }
+      const cwd = { absolute: AbsolutePath.make(path.dirname(other)), environment: worker.environment }
+      for (const [name, input] of [
+        ["read", { path: "private.md" }],
+        ["write", { path: "private.md", content: "overwrite" }],
+        ["grep", { pattern: "unrelated" }],
+        ["glob", { pattern: "*.md" }],
+      ] as const) {
+        const error = yield* worker.run(name, input).pipe(
+          Effect.provideService(Environment.CurrentWorkingDirectory, cwd),
+          Effect.flip,
+        )
+        expect(error.message).toContain(folder)
+      }
+      expect(yield* Effect.promise(() => Bun.file(other).text())).toBe("unrelated group")
       const escape = path.join(folder, "outside", "other.ts")
       expect((yield* worker.run("write", { path: escape, content: "escape" }).pipe(Effect.flip)).message).toContain(folder)
 
