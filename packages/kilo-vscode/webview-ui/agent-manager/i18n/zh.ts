@@ -543,7 +543,7 @@ export const dict = {
   "agentManager.coordination.merged": "已合并 {{count}}",
   "agentManager.coordination.needsYou": "需要你",
   "agentManager.coordination.freed": "Worktree 已释放。点击可阅读对话。",
-  "agentManager.coordination.restart": "重启代理",
+  "agentManager.coordination.continueInNewWorktree": "在新 Worktree 中继续会话",
   "agentManager.coordination.prs": "其代理的 Pull request",
   "agentManager.coordination.noPR": "暂无 Pull request",
 }

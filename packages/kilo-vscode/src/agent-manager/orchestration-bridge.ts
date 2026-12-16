@@ -529,7 +529,7 @@ export class AgentManagerOrchestrationBridge {
       if (!restarted || typeof restarted === "string")
         throw new OrchestrationError(
           "unavailable_session",
-          `Could not restart worker: ${restarted ?? "restart is unavailable"}.`,
+          `Could not continue the session in a new worktree: ${restarted ?? "the action is unavailable"}.`,
         )
       return {
         result: {

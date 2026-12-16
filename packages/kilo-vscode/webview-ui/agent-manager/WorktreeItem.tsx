@@ -822,8 +822,8 @@ export function RestartWorkerItem(props: { onSelect: () => void }) {
   const { t } = useLanguage()
   return (
     <ContextMenu.Item onSelect={props.onSelect}>
-      <Icon name="reload" size="small" />
-      <ContextMenu.ItemLabel>{t("agentManager.coordination.restart")}</ContextMenu.ItemLabel>
+      <Icon name="branch" size="small" />
+      <ContextMenu.ItemLabel>{t("agentManager.coordination.continueInNewWorktree")}</ContextMenu.ItemLabel>
     </ContextMenu.Item>
   )
 }

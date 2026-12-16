@@ -30,8 +30,8 @@ export async function restartWorker(
 
   async function prepare() {
     const worker = locate(p, id)
-    if (!worker || (!worker.freed && !worker.worktree)) return "the worker has no owned checkout or release record"
-    if (input.projectId && worker.ctx.id !== input.projectId) return "the worker belongs to another project"
+    if (!worker || (!worker.freed && !worker.worktree)) return "the agent has no owned checkout or release record"
+    if (input.projectId && worker.ctx.id !== input.projectId) return "the agent belongs to another project"
     return p.projectScope.run(worker.ctx, async () => {
       const old = worker.worktree
       const expected = old?.prNumber
@@ -66,20 +66,20 @@ async function verify(
   const old = worker.worktree
   if (input.signal?.aborted || [id, parent].some(isDeletingSession))
     return "the operation was cancelled or a session is being deleted"
-  if (!sameAssignment(locate(p, id), worker, parent)) return "the worker assignment changed"
+  if (!sameAssignment(locate(p, id), worker, parent)) return "the agent’s assignment changed"
   const [session, active, inbox] = await Promise.all([
     client.session.get({ sessionID: id }),
     client.session.active(),
     client.session.inbox.list({ sessionID: id }),
   ])
-  if (inbox.some((item) => item.type === "move")) return "the worker already has a pending move"
+  if (inbox.some((item) => item.type === "move")) return "the agent already has a pending move"
   if (
     session.parentID ||
     session.time.archived ||
     pathKey(session.location.directory) !== pathKey(old?.path ?? worker.ctx.root)
   )
-    return "the worker is no longer in its expected directory"
-  if (input.caller !== id && Object.hasOwn(active, id)) return "the worker is still running"
+    return "the agent is no longer in its expected directory"
+  if (input.caller !== id && Object.hasOwn(active, id)) return "the agent is still running"
   if (!old) return session
   return (await checkCheckout(p, client, worker, id, active, pr)) ?? session
 }
@@ -94,7 +94,7 @@ async function checkCheckout(
 ) {
   const old = worker.worktree
   if (!old || !pr || old.originalBranch || old.branchOwned === false)
-    return "the worker branch changed or is not managed"
+    return "the agent’s branch changed or is not managed"
   if (cascade(worker.state, old.id).descendants.length) return "release its child worktrees first"
   const sessions = worker.state.getSessions(old.id)
   if (sessions.some((s) => s.id !== id)) return "another session shares the checkout"
@@ -164,7 +164,7 @@ async function handoff(
       !available() ||
       !sameAssignment(locate(p, id), worker, parent, result.worktreeId)
     )
-      return rollback("the worker assignment changed before the move completed")
+      return rollback("the agent’s assignment changed before the move completed")
     await finishPromotion(ctx, host, client, id, created, settled, worker.worktree)
     if (worker.worktree && pr && created.worktree.ownerSessionId === id) {
       const kept = await teardownWorktree(ctx, host, worker.worktree.id, {
@@ -177,7 +177,7 @@ async function handoff(
   }
   const session = await host.runSetup(directory, result.branch, result.worktreeId).then(check).catch(getErrorMessage)
   if (typeof session === "string") return rollback(session)
-  if (input.signal?.aborted) return rollback("restart was cancelled")
+  if (input.signal?.aborted) return rollback("the move to the new worktree was cancelled")
   // A self-call cannot wait for its own step to end. Subscribe before admitting the move, reply
   // on admission, and hold the reservation through the server's step-boundary handoff.
   const pending = observeMove(p, id, directory)
@@ -197,10 +197,10 @@ async function handoff(
     .then(async (landed) => {
       if (landed === undefined) {
         // A transport failure does not prove that the queued move was cancelled.
-        host.notify(fail("Could not verify the worker move. Kept the new worktree."))
+        host.notify(fail("Could not confirm that the agent moved. Kept the new worktree."))
         return
       }
-      if (!landed) return rollback("the worker move was cancelled")
+      if (!landed) return rollback("the move to the new worktree was cancelled")
       return finish(false)
     })
     .catch(host.log)

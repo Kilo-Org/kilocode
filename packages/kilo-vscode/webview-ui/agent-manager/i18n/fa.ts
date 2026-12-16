@@ -563,7 +563,7 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} ادغام‌شده",
   "agentManager.coordination.needsYou": "به شما نیاز دارد",
   "agentManager.coordination.freed": "Worktree آزاد شد. برای خواندن گفتگو کلیک کنید.",
-  "agentManager.coordination.restart": "راه‌اندازی مجدد عامل",
+  "agentManager.coordination.continueInNewWorktree": "ادامه جلسه در یک Worktree جدید",
   "agentManager.coordination.prs": "Pull requestهای عامل‌های آن",
   "agentManager.coordination.noPR": "هنوز pull request ندارد",
 }

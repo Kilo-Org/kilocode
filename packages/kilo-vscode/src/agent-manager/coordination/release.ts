@@ -51,7 +51,7 @@ export function createChildren(p: ChildSource): Children {
   const releasing = new Map<string, Promise<string | undefined>>()
   const restarting = new Map<string, Promise<RestartResult>>()
   const changing = new Set<string>()
-  const busy = "the worker is changing worktrees"
+  const busy = "the agent is changing worktrees"
   function exclusive<T>(id: string, operation: () => Promise<T>) {
     if (changing.has(id) || restarting.has(id) || releasing.has(id)) return Promise.resolve(busy)
     changing.add(id)
@@ -70,9 +70,9 @@ export function createChildren(p: ChildSource): Children {
       const found = locate(p, id)
       const parent = found?.session?.parentSessionId ?? found?.freed?.parentSessionId
       if (!parent || (input.caller !== undefined && input.caller !== parent && input.caller !== id))
-        return "only a worker or its direct parent can restart it"
+        return "only the agent or its direct parent can move this session to a new worktree"
       if (changing.has(id)) return busy
-      if (input.projectId && found?.ctx.id !== input.projectId) return "the worker belongs to another project"
+      if (input.projectId && found?.ctx.id !== input.projectId) return "the agent belongs to another project"
       const pending = restarting.get(id)
       if (pending) return pending
       const task = restartWorker(p, input, parent, releasing.get(id), () => restarting.delete(id))
@@ -93,7 +93,7 @@ async function free(p: ChildSource, input: Parameters<Children["free"]>[0]) {
   const worktree = found.worktree
   // A child started in an existing worktree, such as the user's or its parent's, works there as a guest.
   if (!worktree) return "it works in a worktree Agent Manager did not create for it"
-  if (input.worktreeId && input.worktreeId !== worktree.id) return "the worker has already changed worktrees"
+  if (input.worktreeId && input.worktreeId !== worktree.id) return "the agent has already changed worktrees"
   const keepOpen = () => {
     if (!input.caller && focused(p, found.ctx, worktree)) return "the user has it open; it is freed once they leave it"
   }
