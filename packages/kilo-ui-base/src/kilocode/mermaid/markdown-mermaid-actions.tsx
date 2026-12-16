@@ -13,6 +13,8 @@ type Props = {
   onCopyPng: () => Promise<void>
   onDownloadSvg: () => void
   onDownloadPng: () => Promise<void>
+  /** Opens the host's diagram preview and returns true when it handled the zoom. */
+  onZoom?: () => boolean
 }
 
 function Chevron() {
@@ -67,6 +69,10 @@ function Item(props: { label: string; onSelect: () => void }) {
 export function MermaidActions(props: Props) {
   const [copied, setCopied] = createSignal(false)
   const [zoomed, setZoomed] = createSignal(false)
+  const zoom = () => {
+    if (props.onZoom?.()) return
+    setZoomed(true)
+  }
   const copy = (run: () => Promise<void>) => {
     void run()
       .then(() => {
@@ -81,7 +87,7 @@ export function MermaidActions(props: Props) {
 
   return (
     <div data-slot="markdown-mermaid-actions">
-      <Button variant="secondary" size="small" class="markdown-mermaid-trigger" onClick={() => setZoomed(true)}>
+      <Button variant="secondary" size="small" class="markdown-mermaid-trigger" onClick={zoom}>
         <span>{props.labels.zoom}</span>
         <Expand />
       </Button>

@@ -91,7 +91,9 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
   // Enabled, not deprecated models; the Gateway small model only for its own row.
   const usable = createMemo(() => pickerModels(props.models ?? [], props.includeAutoSmall))
   const activeModel = createMemo(() => {
-    const model = (props.models ?? []).find((m) => m.providerID === props.value?.providerID && m.id === props.value?.modelID)
+    // Resolving a draft's default model can itself scan the catalog.
+    const value = props.value
+    const model = value && props.models?.find((m) => m.providerID === value.providerID && m.id === value.modelID)
     return model ? toPickerModels([model], props.providers, props.gateway)[0] : undefined
   })
 

@@ -11,8 +11,10 @@ export enum SidePanel {
   Terminal = "terminal",
   Subagents = "subagents",
   EditPreview = "edit-preview",
+  Preview = "preview",
   Browser = "browser",
   Documents = "documents",
+  Board = "board",
 }
 
 function viewportWidth(viewport: number): number {

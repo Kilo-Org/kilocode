@@ -119,13 +119,14 @@ function git(stats: Pick<WorktreeStats, "additions" | "deletions" | "ahead" | "b
   }
 }
 
-function pr(status: PRStatus): PullRequestSummary {
+export function prSummary(status: PRStatus): PullRequestSummary {
+  const unresolved = status.unresolvedThreads ?? status.comments?.unresolved
   return {
     number: status.number,
     state: status.state,
     checks: status.checks.status,
     ...(status.review ? { review: status.review } : {}),
-    ...(status.comments ? { unresolvedComments: status.comments.unresolved } : {}),
+    ...(unresolved !== undefined ? { unresolvedComments: unresolved } : {}),
   }
 }
 
@@ -150,7 +151,7 @@ function lifecycle(worktree: Worktree): PullRequestSummary["state"] {
 }
 
 function pullRequest(worktree: Worktree, status: PRStatus | undefined): PullRequestSummary | undefined {
-  if (status) return pr(status)
+  if (status) return prSummary(status)
   if (!worktree.prNumber) return undefined
   return { number: worktree.prNumber, state: lifecycle(worktree), checks: "none" }
 }

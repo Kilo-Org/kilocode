@@ -434,7 +434,9 @@ export const dict = {
   "agentManager.documents.title": "Documenten",
   "agentManager.documents.scratchpad": "Gedeeld kladblok",
   "agentManager.documents.scratchpadEmpty": "Er staan nog geen bestanden in het kladblok.",
+  "agentManager.documents.keepOpen": "Dubbelklik om geopend te houden",
   "agentManager.documents.toggle": "Documentenpaneel tonen/verbergen",
+  "agentManager.preview.toggle": "Voorbeeld tonen/verbergen",
   "agentManager.documents.tabs": "Geopende documenten",
   "agentManager.documents.empty": "Open een bestand vanuit de chat of diff om het hier te bekijken.",
   "agentManager.documents.loading": "Document wordt geladen...",
@@ -568,4 +570,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} samengevoegd",
   "agentManager.coordination.needsYou": "Heeft je nodig",
   "agentManager.coordination.freed": "Worktree vrijgegeven. Klik om het gesprek te lezen.",
+  "agentManager.coordination.prs": "Pull requests van de agents",
+  "agentManager.coordination.noPR": "Nog geen pull request",
 }

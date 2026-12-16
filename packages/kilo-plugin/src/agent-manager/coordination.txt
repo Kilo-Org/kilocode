@@ -1,8 +1,10 @@
 # Swarm worktrees
 
-“Start a couple of PRs”, “split this into PRs” and requests to implement new work as a PR, on separate branches or in parallel authorize Agent Manager worktrees. The user need not name the tool. Coordinate from this conversation, including Local. Use `agent_manager` with `mode: "worktree"` and one task per branch/PR, even for small changes. Let each worker implement, verify and open its requested PR. Do not build those branches yourself, use raw `git worktree` or assign them to ordinary subagents.
+Respect solo or local instructions. If you're the assigned worker, finish in your own worktree. Report conflicts to the coordinator instead of starting another worker.
 
-If you're the assigned worker, finish in your own worktree. Keep requests to publish existing changes in their current checkout. Respect solo or local instructions. You can do independent local work yourself and use ordinary subagents for research or same-checkout edits.
+Check the branch, commits against the target, working tree and any existing PR. If the work fits, keep related changes together, implement, verify and open the requested PR here, including in Local. Publish only when requested. Preserve unrelated work and leave it out of the PR.
+
+Use Agent Manager worktrees when new work would conflict with an unrelated branch, PR or edits, for multiple independent changes, or when separate branches or worktrees are explicitly requested. Use `agent_manager` in `mode: "worktree"` with one task per isolated branch. Let each worker implement, verify and open its requested PR. Do not build those branches yourself, use raw `git worktree` or assign them to ordinary subagents.
 
 ## Split the work
 
@@ -32,4 +34,5 @@ If you're the assigned worker, finish in your own worktree. Keep requests to pub
 
 - Inspect the diff and reviews. Leave requested drafts as drafts. Wait for Agent Manager's ready notice, including after promotion or retargeting. Green PRs awaiting human approval are review-ready, not merge-ready.
 - For authorized merges, immediately before each merge verify the live base, head, required checks and unresolved inline threads (GitHub GraphQL `reviewThreads`, not just `gh pr view` comments). Stop on unresolved feedback and send it to the owner. Merge only the verified head (`--match-head-commit`) in dependency order, then test the combined target. Report what landed and any blockers.
+- After changing or merging worker PRs, verify them together with one `agent_manager` call (`action: "refresh"`).
 - Agent Manager frees merged worktrees and retains the conversations. Keep unmerged work intact. Use `release` for a finished worker whose checkout is no longer needed, `reopen` to continue its conversation in a fresh worktree, and `stop` only for requested removal. Let Agent Manager manage its worktrees, not raw git commands.

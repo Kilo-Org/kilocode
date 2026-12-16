@@ -414,7 +414,9 @@ export const dict = {
   "agentManager.documents.title": "文档",
   "agentManager.documents.scratchpad": "共享记事本",
   "agentManager.documents.scratchpadEmpty": "记事本中还没有文件。",
+  "agentManager.documents.keepOpen": "双击以保持打开",
   "agentManager.documents.toggle": "切换文档面板",
+  "agentManager.preview.toggle": "切换预览",
   "agentManager.documents.tabs": "打开的文档",
   "agentManager.documents.empty": "从聊天或 diff 中打开文件，即可在此处预览。",
   "agentManager.documents.loading": "正在加载文档...",
@@ -541,4 +543,6 @@ export const dict = {
   "agentManager.coordination.merged": "已合并 {{count}}",
   "agentManager.coordination.needsYou": "需要你",
   "agentManager.coordination.freed": "Worktree 已释放。点击可阅读对话。",
+  "agentManager.coordination.prs": "其代理的 Pull request",
+  "agentManager.coordination.noPR": "暂无 Pull request",
 }

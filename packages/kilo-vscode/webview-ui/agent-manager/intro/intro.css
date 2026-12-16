@@ -175,11 +175,6 @@
   pointer-events: none;
 }
 
-.am-intro-preview .am-pr-badge-pending {
-  animation: none;
-  opacity: 1;
-}
-
 .am-intro-outcome {
   display: flex;
   align-items: center;

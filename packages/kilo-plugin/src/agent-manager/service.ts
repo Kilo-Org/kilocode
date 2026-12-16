@@ -52,7 +52,7 @@ export interface AgentManagerInterface {
 }
 
 function matches(request: Request, result: Result) {
-  if (request.operation === "overview") return result.operation === "overview"
+  if (!("targetSessionID" in request)) return result.operation === request.operation
   if (!("sessionID" in result)) return false
   return result.operation === request.operation && result.sessionID === request.targetSessionID
 }

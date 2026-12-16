@@ -422,7 +422,9 @@ export const dict = {
   "agentManager.documents.title": "المستندات",
   "agentManager.documents.scratchpad": "المفكرة المشتركة",
   "agentManager.documents.scratchpadEmpty": "لا توجد ملفات في المفكرة بعد.",
+  "agentManager.documents.keepOpen": "انقر نقرًا مزدوجًا لإبقائه مفتوحًا",
   "agentManager.documents.toggle": "إظهار/إخفاء لوحة المستندات",
+  "agentManager.preview.toggle": "إظهار/إخفاء المعاينة",
   "agentManager.documents.tabs": "المستندات المفتوحة",
   "agentManager.documents.empty": "افتح ملفًا من الدردشة أو diff لمعاينته هنا.",
   "agentManager.documents.loading": "جارٍ تحميل المستند...",
@@ -552,4 +554,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} مدموج",
   "agentManager.coordination.needsYou": "يحتاج إليك",
   "agentManager.coordination.freed": "تم تحرير Worktree. انقر لقراءة محادثته.",
+  "agentManager.coordination.prs": "طلبات السحب الخاصة بوكلائها",
+  "agentManager.coordination.noPR": "لا يوجد طلب سحب بعد",
 }

@@ -63,6 +63,13 @@ describe("WorktreeActivity", () => {
 
     activity.event({ type: "form.replied", data: { id: "f1", sessionID: "s1" } }, WT)
     expect(posts.at(-1)).toEqual([WT])
+
+    activity.event({ type: "form.created", data: { form: { id: "f2", sessionID: "s1" } } }, WT)
+    activity.event({ type: "form.replied", data: null }, WT)
+    activity.event({ type: "permission.replied", data: { requestID: 42, sessionID: "s1" } }, WT)
+    expect(posts.at(-1)).toEqual([])
+    activity.event({ type: "form.cancelled", data: { requestID: "f2", sessionID: "s1" } }, WT)
+    expect(posts.at(-1)).toEqual([WT])
   })
 
   it("loads statuses and pending requests from the directory", async () => {

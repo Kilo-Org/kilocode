@@ -429,7 +429,9 @@ export const dict = {
   "agentManager.documents.title": "اسناد",
   "agentManager.documents.scratchpad": "دفترچه یادداشت مشترک",
   "agentManager.documents.scratchpadEmpty": "هنوز فایلی در دفترچه یادداشت نیست.",
+  "agentManager.documents.keepOpen": "برای باز نگه داشتن، دوبار کلیک کنید",
   "agentManager.documents.toggle": "نمایش/پنهان کردن پنل اسناد",
+  "agentManager.preview.toggle": "نمایش/پنهان کردن پیش‌نمایش",
   "agentManager.documents.tabs": "اسناد باز",
   "agentManager.documents.empty": "برای پیش‌نمایش فایل در اینجا، آن را از چت یا diff باز کنید.",
   "agentManager.documents.loading": "در حال بارگذاری سند...",
@@ -561,4 +563,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} ادغام‌شده",
   "agentManager.coordination.needsYou": "به شما نیاز دارد",
   "agentManager.coordination.freed": "Worktree آزاد شد. برای خواندن گفتگو کلیک کنید.",
+  "agentManager.coordination.prs": "Pull requestهای عامل‌های آن",
+  "agentManager.coordination.noPR": "هنوز pull request ندارد",
 }

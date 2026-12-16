@@ -425,7 +425,9 @@ export const dict = {
   "agentManager.documents.title": "문서",
   "agentManager.documents.scratchpad": "공유 메모장",
   "agentManager.documents.scratchpadEmpty": "메모장에 아직 파일이 없습니다.",
+  "agentManager.documents.keepOpen": "두 번 클릭하여 열어 두기",
   "agentManager.documents.toggle": "문서 패널 전환",
+  "agentManager.preview.toggle": "미리보기 전환",
   "agentManager.documents.tabs": "열린 문서",
   "agentManager.documents.empty": "채팅이나 diff에서 파일을 열어 여기에서 미리 보세요.",
   "agentManager.documents.loading": "문서 로드 중...",
@@ -554,4 +556,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}}개 병합됨",
   "agentManager.coordination.needsYou": "확인 필요",
   "agentManager.coordination.freed": "Worktree가 해제되었습니다. 클릭하면 대화를 읽을 수 있습니다.",
+  "agentManager.coordination.prs": "이 세션 에이전트의 Pull request",
+  "agentManager.coordination.noPR": "아직 Pull request가 없습니다",
 }

@@ -2,6 +2,7 @@ import { existsSync } from "fs"
 import { runningFromEvent } from "../session-status"
 import { samePath } from "./project/paths"
 import type { AgentManagerConnection } from "./connection"
+import { parseSessionRequestEvent, record, string, type SessionRequestEvent } from "./session-activity-events"
 
 type Snapshot = {
   /** The sessions of the directory, so events without a location can find it. */
@@ -80,12 +81,9 @@ function matches(a: string, b: string): boolean {
   return samePath(normalize(a), normalize(b))
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined
-}
-
-function string(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined
+function requestChange(event: SessionRequestEvent): Change {
+  const action = event.add ? "add" : "remove"
+  return { kind: `${event.kind}.${action}`, id: event.id, sessionID: event.sessionID }
 }
 
 export class WorktreeActivity {
@@ -297,10 +295,8 @@ export class WorktreeActivity {
     )
       return type === "session.execution.failed" ? this.cleared(value, false) : this.idle(value)
     if (type === "session.deleted") return this.cleared(value, true)
-    if (type === "permission.asked" || type === "form.created") return this.add(type, value)
-    if (type === "permission.replied" || type === "form.replied" || type === "form.cancelled")
-      return this.remove(type, value)
-    return undefined
+    const request = parseSessionRequestEvent(type, value)
+    return request ? requestChange(request) : undefined
   }
 
   private status(value: Record<string, unknown>): Change | undefined {
@@ -324,30 +320,6 @@ export class WorktreeActivity {
   private cleared(value: Record<string, unknown>, deleted: boolean): Change | undefined {
     const sessionID = string(value.sessionID) ?? string(record(value.info)?.id)
     return sessionID ? { kind: "clear", sessionID, deleted } : undefined
-  }
-
-  private add(type: unknown, value: Record<string, unknown>): Change | undefined {
-    if (type === "form.created") {
-      const form = record(value.form)
-      const id = string(form?.id)
-      const sessionID = string(form?.sessionID)
-      return id && sessionID ? { kind: "question.add", id, sessionID } : undefined
-    }
-    const id = string(value.id)
-    const sessionID = string(value.sessionID)
-    if (!id || !sessionID) return undefined
-    return type === "permission.asked"
-      ? { kind: "permission.add", id, sessionID }
-      : { kind: "question.add", id, sessionID }
-  }
-
-  private remove(type: unknown, value: Record<string, unknown>): Change | undefined {
-    const id = string(value.requestID) ?? string(value.id)
-    const sessionID = string(value.sessionID)
-    if (!id || !sessionID) return undefined
-    return type === "permission.replied"
-      ? { kind: "permission.remove", id, sessionID }
-      : { kind: "question.remove", id, sessionID }
   }
 
   private apply(state: State, change: Change): void {

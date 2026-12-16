@@ -3,7 +3,8 @@
  *
  * The board belongs to the session, not to a run, so it outlives the background agents that post on it. The dock
  * shows its button next to the agent stack while agents exist, and alone in the same place after they are cleared or
- * the view reloads. The button opens the latest posts. The full board, with history and reset, opens in a dialog.
+ * the view reloads. The button opens the latest posts. The full board, with history and reset, opens in a dialog, or
+ * in the host's inspector panel when one is provided.
  *
  * A `changed` event for the root checks the newest post, which marks the button unread. An open panel or dialog
  * reads the newest page again.
@@ -17,6 +18,7 @@ import {
   createSignal,
   on,
   onCleanup,
+  untrack,
   type Accessor,
   type Component,
   type ComponentProps,
@@ -38,6 +40,7 @@ import { useLanguage } from "../../context/language"
 import { useV2 } from "../../v2/client"
 import { useViewActive } from "../../v2/view-active"
 import { mergeBoard, usesBoard, type SwarmBoard } from "./swarm-board"
+import { useSwarmBoardHost, type SwarmBoardState } from "./swarm-board-host"
 import { linkedAgents } from "./linked-agents"
 
 /** Posts shown in the dock panel. Older posts are in the full board. */
@@ -55,11 +58,12 @@ export function useSwarmBoard(input: {
   session: Accessor<string | undefined>
   hasWorkers: Accessor<boolean>
   open?: (sessionID: string, title?: string) => void
-}) {
+}): SwarmBoardState {
   const v2 = useV2()
   const viewActive = useViewActive()
   const language = useLanguage()
   const dialog = useDialog()
+  const host = useSwarmBoardHost()
   const rpc = v2.api.rpc(KiloBoardRpc.Definition)
   const location = { directory: v2.directory }
   const [enabled, setEnabled] = createSignal(false)
@@ -258,15 +262,19 @@ export function useSwarmBoard(input: {
 
   const shown = () => allowed() && (epic() || present() || used())
 
+  // The dialog path owns the reader state. A host panel keeps it in sync with its own visibility instead.
   const show = (content: () => JSX.Element, read = false) => {
     const current = scope()
-    const valid = () => current === scope() && shown()
+    const valid = () => current === scope() && shown() && (!host || viewActive())
     void dialog
       .show(
         () => {
-          setOpen(true)
-          setReading(read)
+          if (!host) {
+            setOpen(true)
+            setReading(read)
+          }
           onCleanup(() => {
+            if (host) return
             setOpen(false)
             setReading(false)
           })
@@ -276,7 +284,9 @@ export function useSwarmBoard(input: {
           })
           return content()
         },
-        () => setOpen(false),
+        () => {
+          if (!host) setOpen(false)
+        },
       )
       .then(() => {
         layer = dialog.active?.id
@@ -323,177 +333,259 @@ export function useSwarmBoard(input: {
 
   const openAgent = (id: string, title?: string) => {
     dialog.close()
+    if (host) host.close()
     input.open?.(id, title)
   }
 
   const view = () => {
+    if (host) {
+      if (!shown()) return
+      if (dialog.active) dialog.close()
+      request()
+      host.publish(state)
+      host.open()
+      return
+    }
     request()
-    show(() => {
-      const scroll = createAutoScroll({ working: open, overflowAnchor: "dynamic" })
-      let viewport: HTMLDivElement | undefined
-      let resize: ResizeObserver | undefined
-      let anchor: { element: HTMLElement; top: number } | undefined
-      const more = () => {
-        const current = board()
-        if (
-          !open() ||
-          !viewport ||
-          viewport.scrollTop > 160 ||
-          !current?.hasMore ||
-          !current.cursor ||
-          pending() ||
-          error()
-        )
-          return
-        const element = viewport.querySelector<HTMLElement>('[data-slot="board-message-body"]')
-        if (scroll.userScrolled() && element)
-          anchor = { element, top: element.getBoundingClientRect().top - viewport.getBoundingClientRect().top }
-        request(current.cursor)
-      }
-      createEffect(
-        on(
-          () => board()?.messages,
-          () => {
-            const current = anchor
-            anchor = undefined
-            if (!current) return
-            queueMicrotask(() => {
-              if (!viewport?.isConnected || !current.element.isConnected) return
-              viewport.scrollTop +=
-                current.element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - current.top
-            })
-          },
-        ),
-      )
-      onCleanup(() => resize?.disconnect())
-      return (
-        <Dialog
-          title={language.t("task.swarm.title")}
-          size="large"
-          class="task-board"
-          action={
-            <div class="task-board-actions">
-              <Show when={pending()}>
-                <span
-                  role="status"
-                  aria-label={language.t(pending()?.before ? "session.messages.loadingEarlier" : "task.swarm.loading")}
-                >
-                  <Spinner />
-                </span>
-              </Show>
-              <Tooltip value={language.t("task.swarm.refresh")}>
-                <IconButton
-                  icon="refresh"
-                  size="small"
-                  variant="ghost"
-                  aria-label={language.t("task.swarm.refresh")}
-                  disabled={!!pending()}
-                  onClick={() => {
-                    scroll.resume()
-                    request()
-                  }}
-                />
-              </Tooltip>
-              <Show when={canReset()}>
-                <Tooltip value={language.t("task.swarm.reset")}>
-                  <IconButton
-                    icon="trash"
-                    size="small"
-                    variant="ghost"
-                    aria-label={language.t("task.swarm.reset")}
-                    disabled={!!pending() || !present()}
-                    onClick={reset}
-                  />
-                </Tooltip>
-              </Show>
-              <IconButton
-                icon="close-small"
-                size="small"
-                variant="ghost"
-                aria-label={language.t("common.close")}
-                onClick={() => dialog.close()}
-              />
-            </div>
-          }
-        >
-          <Show when={error()}>{(message) => <p role="alert">{message()}</p>}</Show>
-          <div
-            class="task-board-scroll"
-            tabIndex={0}
-            role="region"
-            aria-label={language.t("task.swarm.title")}
-            ref={(el) => {
-              viewport = el
-              scroll.scrollRef(el)
-            }}
-            onScroll={() => {
-              scroll.handleScroll()
-              if (anchor && pending()?.before && viewport) {
-                anchor = scroll.userScrolled()
-                  ? {
-                      element: anchor.element,
-                      top: anchor.element.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
-                    }
-                  : undefined
-              }
-              more()
-            }}
-            onWheel={(event) => {
-              if (event.deltaY < 0) {
-                scroll.pause()
-                more()
-              }
-            }}
-            onKeyDown={(event) => {
-              if (["ArrowUp", "PageUp", "Home"].includes(event.key)) {
-                scroll.pause()
-                more()
-              }
-            }}
-          >
-            <div
-              class="task-board-list"
-              data-component="board-messages"
-              ref={(el) => {
-                resize?.disconnect()
-                if (!el) return
-                scroll.contentRef(el)
-                resize = new ResizeObserver(() => {
-                  if (viewActive() && viewport && viewport.scrollHeight <= viewport.clientHeight) more()
-                })
-                resize.observe(el)
-              }}
-            >
-              <Show when={!present() && !pending()}>
-                <div data-slot="board-message-note">{language.t("ui.messagePart.board.empty")}</div>
-              </Show>
-              <For each={messages()}>
-                {(message) => <BoardMessage {...message} onSessionClick={openAgent} />}
-              </For>
-            </div>
-          </div>
-        </Dialog>
-      )
-    }, true)
+    show(
+      () => (
+        <SwarmBoardView state={state} active={() => true} dialog onClose={() => dialog.close()} />
+      ),
+      true,
+    )
   }
 
-  return {
+  const state: SwarmBoardState = {
     shown,
     present,
     unread: () => !!latest() && latest() !== seen(),
     messages,
     canReset,
     busy: () => !!pending(),
-    load: () => request(),
+    error,
+    loadingEarlier: () => !!pending()?.before,
+    cursor: () => {
+      const current = board()
+      return current?.hasMore ? current.cursor : undefined
+    },
+    load: (before?: string) => request(before),
     panel: setPanel,
     mark,
     view,
     reset,
+    openAgent,
     navigate: (id: string, title?: string) => input.open?.(id, title),
   }
+
+  if (host) {
+    const owns = () => untrack(host.state) === state
+    const release = () => {
+      if (owns()) host.publish(undefined)
+    }
+    const closeHost = () => {
+      if (owns()) host.close()
+    }
+    // The host panel drives whether the full board is being read while the dock owns the data.
+    createEffect(() => {
+      if (host.visible() && viewActive() && shown()) {
+        setOpen(true)
+        setReading(true)
+        return
+      }
+      if (open()) setOpen(false)
+      if (reading()) setReading(false)
+    })
+    createEffect(() => {
+      if (viewActive() && shown()) {
+        host.publish(state)
+        return
+      }
+      closeHost()
+      release()
+    })
+    createEffect(
+      on(
+        scope,
+        () => {
+          closeHost()
+          release()
+        },
+        { defer: true },
+      ),
+    )
+    onCleanup(() => {
+      closeHost()
+      release()
+    })
+  }
+
+  return state
 }
 
-export type SwarmBoardState = ReturnType<typeof useSwarmBoard>
+/** The full board reader: header actions and the paged, auto-scrolling message list, shared by the dialog and panel. */
+export const SwarmBoardView: Component<{
+  state: SwarmBoardState
+  active: Accessor<boolean>
+  dialog?: boolean
+  onClose: () => void
+}> = (props) => {
+  const language = useLanguage()
+  const viewActive = useViewActive()
+  const scroll = createAutoScroll({ working: props.active, overflowAnchor: "dynamic" })
+  let viewport: HTMLDivElement | undefined
+  let resize: ResizeObserver | undefined
+  let anchor: { element: HTMLElement; top: number } | undefined
+  const more = () => {
+    const cursor = props.state.cursor()
+    if (!props.active() || !viewport || viewport.scrollTop > 160 || !cursor || props.state.busy() || props.state.error())
+      return
+    const element = viewport.querySelector<HTMLElement>('[data-slot="board-message-body"]')
+    if (scroll.userScrolled() && element)
+      anchor = { element, top: element.getBoundingClientRect().top - viewport.getBoundingClientRect().top }
+    props.state.load(cursor)
+  }
+  createEffect(
+    on(
+      () => props.state.messages(),
+      () => {
+        const current = anchor
+        anchor = undefined
+        if (!current) return
+        queueMicrotask(() => {
+          if (!viewport?.isConnected || !current.element.isConnected) return
+          viewport.scrollTop +=
+            current.element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - current.top
+        })
+      },
+    ),
+  )
+  onCleanup(() => resize?.disconnect())
+
+  const actions = (
+    <div class="task-board-actions">
+      <Show when={props.state.busy()}>
+        <span
+          role="status"
+          aria-label={language.t(
+            props.state.loadingEarlier() ? "session.messages.loadingEarlier" : "task.swarm.loading",
+          )}
+        >
+          <Spinner />
+        </span>
+      </Show>
+      <Tooltip value={language.t("task.swarm.refresh")}>
+        <IconButton
+          icon="refresh"
+          size="small"
+          variant="ghost"
+          aria-label={language.t("task.swarm.refresh")}
+          disabled={props.state.busy()}
+          onClick={() => {
+            scroll.resume()
+            props.state.load()
+          }}
+        />
+      </Tooltip>
+      <Show when={props.state.canReset()}>
+        <Tooltip value={language.t("task.swarm.reset")}>
+          <IconButton
+            icon="trash"
+            size="small"
+            variant="ghost"
+            aria-label={language.t("task.swarm.reset")}
+            disabled={props.state.busy() || !props.state.present()}
+            onClick={props.state.reset}
+          />
+        </Tooltip>
+      </Show>
+      <IconButton
+        icon={props.dialog ? "close-small" : "close"}
+        size="small"
+        variant="ghost"
+        aria-label={language.t("common.close")}
+        onClick={props.onClose}
+      />
+    </div>
+  )
+
+  const body = (
+    <>
+      <Show when={props.state.error()}>{(message) => <p role="alert">{message()}</p>}</Show>
+      <div
+        class="task-board-scroll"
+        tabIndex={0}
+        role="region"
+        aria-label={language.t("task.swarm.title")}
+        ref={(el) => {
+          viewport = el
+          scroll.scrollRef(el)
+        }}
+        onScroll={() => {
+          scroll.handleScroll()
+          if (anchor && props.state.loadingEarlier() && viewport) {
+            anchor = scroll.userScrolled()
+              ? {
+                  element: anchor.element,
+                  top: anchor.element.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+                }
+              : undefined
+          }
+          more()
+        }}
+        onWheel={(event) => {
+          if (event.deltaY < 0) {
+            scroll.pause()
+            more()
+          }
+        }}
+        onKeyDown={(event) => {
+          if (["ArrowUp", "PageUp", "Home"].includes(event.key)) {
+            scroll.pause()
+            more()
+          }
+        }}
+      >
+        <div
+          class="task-board-list"
+          data-component="board-messages"
+          ref={(el) => {
+            resize?.disconnect()
+            if (!el) return
+            scroll.contentRef(el)
+            resize = new ResizeObserver(() => {
+              if (viewActive() && viewport && viewport.scrollHeight <= viewport.clientHeight) more()
+            })
+            resize.observe(el)
+          }}
+        >
+          <Show when={!props.state.present() && !props.state.busy()}>
+            <div data-slot="board-message-note">{language.t("ui.messagePart.board.empty")}</div>
+          </Show>
+          <For each={props.state.messages()}>
+            {(message) => <BoardMessage {...message} onSessionClick={props.state.openAgent} />}
+          </For>
+        </div>
+      </div>
+    </>
+  )
+
+  if (props.dialog) {
+    return (
+      <Dialog title={language.t("task.swarm.title")} size="large" class="task-board" action={actions}>
+        {body}
+      </Dialog>
+    )
+  }
+  return (
+    <>
+      <header class="am-board-panel-header">
+        <span class="am-board-panel-title">{language.t("task.swarm.title")}</span>
+        {actions}
+      </header>
+      {body}
+    </>
+  )
+}
 
 /** The dock button: the latest posts in a small panel, with a way to the full board. */
 export const SwarmBoardButton: Component<{ state: SwarmBoardState; rule?: boolean; active: boolean }> = (props) => {

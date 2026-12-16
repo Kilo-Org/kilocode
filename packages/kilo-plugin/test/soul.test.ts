@@ -194,7 +194,7 @@ describe("Kilo delegation", () => {
   )
   const tool = { description: "Tool", input: { type: "object" } } as const
 
-  it.live("routes PRs only in Agent Manager, even with a shared partial Code Mode catalog", () =>
+  it.live("keeps compatible PRs here and routes isolated work only in Agent Manager, even with a partial catalog", () =>
     gateway(Effect.gen(function* () {
       const host = yield* start()
       const session = yield* host.session.create({ title: "Worktree routing", metadata })
@@ -218,9 +218,13 @@ describe("Kilo delegation", () => {
         expect(guidance).toContain("Kilo delegation")
         const routed = caller === session && name === "agent_manager" && !!flag
         expect(guidance?.includes("<id>swarm-worktrees</id>")).toBe(routed)
+        expect(guidance?.includes("open the requested PR here")).toBe(routed)
+        expect(guidance?.includes("multiple independent changes")).toBe(routed)
+        expect(guidance?.includes("without delegating their assignment")).toBe(routed)
         if (budget) {
           const listing = request.system.find((part) => part.text.includes("\n- agent_manager ("))
           expect(listing?.text.includes('mode: "worktree"')).toBe(routed)
+          expect(listing?.text.includes("Handle one compatible PR here")).toBe(routed)
         }
       }
     })),
