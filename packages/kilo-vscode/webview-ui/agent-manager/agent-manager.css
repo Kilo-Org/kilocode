@@ -560,7 +560,8 @@ body.am-project-dragging-active * {
 }
 
 .am-project-item:hover {
-  background: var(--surface-inset-base-hover);
+  /* VS Code's hover color can be translucent. Keep the opaque base underneath. */
+  background-image: linear-gradient(var(--surface-inset-base-hover), var(--surface-inset-base-hover));
 }
 
 .am-project-item .am-sidebar-header-label {
