@@ -306,6 +306,7 @@ test(
       expect(workflow).toContain("instead of starting another worker")
       expect(workflow).toContain("conflict with an unrelated branch")
       expect(workflow).toContain('mode: "worktree"')
+      expect(workflow).toContain("clearly related follow-ups and worker prompts without asking again")
       expect(workflow).toMatch(/"create the PR".*"also in parallel".*gets its own PR/)
       expect(workflow).toContain("default to verified local edits")
       expect(workflow).toContain("Only the parent may merge, with explicit user authorization")

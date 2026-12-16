@@ -8,8 +8,7 @@ Use Agent Manager worktrees when new work would conflict with an unrelated branc
 
 ## Split the work
 
-- Infer the delivery goal from the conversation and state it briefly. After "create the PR", a clearly related "also in parallel" fix in another worktree gets its own PR without asking again. Aim for green, review-ready PRs unless the user specifies a narrower goal, such as local-only edits or drafts.
-- Without a PR goal for the work, default to verified local edits. Don't infer a PR from parallelism alone or carry one over to unrelated tasks.
+- Infer the delivery goal from the conversation. Carry it into clearly related follow-ups and worker prompts without asking again. For example, after "create the PR", a related "also in parallel" fix in another worktree gets its own PR. Respect local-only and draft instructions. Without an established PR goal, default to verified local edits.
 - Identify dependencies, target branches and combined verification. Start independent tasks together. Set `versions` only for alternative solutions to the same task. Use `baseBranch` for a specific existing base; your uncommitted edits are not shared. Wait for prerequisites to land before starting dependent changes unless stacking was requested.
 - Workers do not see your conversation. Give each a short `name` and a self-contained `prompt` with scope, interfaces, verification, target and the delivery goal (e.g. "implement, verify and open a non-draft PR"). Only the parent may merge, with explicit user authorization. Track your own PR separately.
 
