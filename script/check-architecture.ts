@@ -14,6 +14,7 @@
  * 4. kilo-database-constructors: Direct SQLite instantiation in Kilo-owned code is restricted.
  * 5. kilo-tool-process-env: Direct process.env reads in Kilo tools must be classified.
  * 6. kilo-httpapi-handlers: Kilo-owned handlers must not call raw OS or process operations.
+ * 7. kilo-vscode-plugin: The extension and webviews must not load the server plugin.
  */
 
 import path from "node:path"
@@ -22,6 +23,7 @@ import {
   HIGHER_LAYERS,
   importSpecifiers,
   ratchet,
+  vscodePluginImports,
   type Entry,
   type Violation,
 } from "./kilocode/architecture-rules"
@@ -270,6 +272,21 @@ violations.push(
 )
 
 // ---------------------------------------------------------------------------
+// Rule 7: VS Code Plugin Boundary
+// ---------------------------------------------------------------------------
+
+// Parity tests under test/ intentionally compare client behavior with the plugin.
+for (const file of scan("packages/kilo-vscode/{src,webview-ui}/**/*.{ts,tsx}")) {
+  for (const specifier of vscodePluginImports(file, await read(file))) {
+    violations.push({
+      file,
+      rule: "kilo-vscode-plugin",
+      message: `Do not load ${specifier} in VS Code. Use a plugin RPC or share the contract through @opencode/schema/kilocode.`,
+    })
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Output & Exit
 // ---------------------------------------------------------------------------
 
@@ -280,7 +297,6 @@ if (violations.length > 0) {
     console.error(`    ↳ ${violation.message}\n`)
   }
   console.error("Architecture rules protect domain decoupling and enable fast in-process testing.")
-  console.error("To refactor an existing site, update script/kilocode/architecture-allowlist.json.")
   process.exit(1)
 }
 

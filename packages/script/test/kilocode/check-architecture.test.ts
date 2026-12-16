@@ -4,6 +4,7 @@ import {
   HIGHER_LAYERS,
   importSpecifiers,
   ratchet,
+  vscodePluginImports,
 } from "../../../../script/kilocode/architecture-rules"
 
 describe("forbiddenDirection", () => {
@@ -41,6 +42,20 @@ describe("importSpecifiers", () => {
     ].join("\n")
     expect(importSpecifiers(text)).toEqual(["@opencode/core", "@opencode/server/register", "@opencode/client"])
   })
+})
+
+test("VS Code cannot load the plugin by package or relative path, but can use shared contracts", () => {
+  const file = "packages/kilo-vscode/src/shared/browser-permissions.ts"
+  const text = `
+    // import "@kilocode/kilo-plugin"
+    import { KiloFlowRpc } from "@opencode/schema/kilocode/flow"
+    import { BrowserPermission } from "../../../kilo-plugin/src/browser/permission"
+    await import("@kilocode/kilo-plugin")
+  `
+  expect(vscodePluginImports(file, text)).toEqual([
+    "../../../kilo-plugin/src/browser/permission",
+    "@kilocode/kilo-plugin",
+  ])
 })
 
 describe("ratchet", () => {
