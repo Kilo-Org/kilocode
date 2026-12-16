@@ -710,7 +710,7 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(state.getFreed()).toEqual([])
     })
 
-    it("rejects mismatched scopes and unresolved ownership before starting teardown", async () => {
+    it("rejects mismatched scopes even when the owner session is missing", async () => {
       const lead = parent()
       const child = worker("api")
       const messages: AgentManagerOutMessage[] = []
@@ -723,6 +723,20 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(client.session.interrupt).not.toHaveBeenCalled()
       expect(ctx.worktreeManager().detachWorktree).not.toHaveBeenCalled()
       expect(state.getWorktrees()).toEqual([lead, child])
+    })
+
+    it("keeps individual deletion and dirty checks after the coordinator tab closes", async () => {
+      const lead = parent()
+      const child = worker("api")
+      const sibling = worker("web")
+      state.closeSession("parent", lead.id)
+      const target = { worktreeId: child.id, scope: "worker" } as const
+      host.checkChild = async () => "it has 1 uncommitted file"
+      await deleteLifecycleWorktree(ctx, host, target)
+      expect(ctx.worktreeManager().detachWorktree).not.toHaveBeenCalled()
+      host.checkChild = async () => undefined
+      await deleteLifecycleWorktree(ctx, host, target)
+      expect(state.getWorktrees()).toEqual([lead, sibling])
     })
 
     it("rejects a busy worker, late edits and nested checkouts without cascading", async () => {

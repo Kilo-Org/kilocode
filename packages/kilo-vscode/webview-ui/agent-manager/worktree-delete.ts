@@ -4,7 +4,7 @@ import type { ProjectStore } from "./project/store"
 import { LOCAL, nextSelectionAfterDelete } from "./navigate"
 import { buildSidebarOrder } from "./section-helpers"
 import { families } from "./coordination/children"
-import type { WorktreeDeletion } from "../../src/shared/worktree-ownership"
+import { deletionScope, type WorktreeDeletion } from "../../src/shared/worktree-ownership"
 
 const CONFIRM_MS = 2500
 
@@ -63,9 +63,11 @@ export function createWorktreeDelete(opts: {
 
   const request = (projectId: string, worktreeId: string, intent: "arm" | "confirm") => {
     const store = opts.store(projectId)
+    const worktree = store?.worktrees().find((wt) => wt.id === worktreeId)
     const run = store?.runStatuses()[worktreeId]?.state
     if (
-      !store?.worktrees().some((wt) => wt.id === worktreeId) ||
+      !store ||
+      !worktree ||
       opts.busy(projectId, worktreeId) ||
       opts.blocked(projectId, worktreeId) ||
       (run && run !== "idle")
@@ -88,9 +90,8 @@ export function createWorktreeDelete(opts: {
     }
     cancel()
     const family = families(store.managedSessions(), store.worktrees(), [], store.pending())
-    const parent = family.owner.get(worktreeId)
-    opts.reveal(projectId, worktreeId, parent)
-    setPending({ projectId, worktreeId, scope: parent === undefined ? "family" : "worker" })
+    opts.reveal(projectId, worktreeId, family.owner.get(worktreeId))
+    setPending({ projectId, worktreeId, scope: deletionScope(worktree) })
     timer = setTimeout(cancel, CONFIRM_MS)
   }
 

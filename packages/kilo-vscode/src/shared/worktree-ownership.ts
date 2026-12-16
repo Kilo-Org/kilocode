@@ -8,6 +8,11 @@ export interface DeleteWorktreeRequest extends WorktreeDeletion {
   projectId?: string
 }
 
+/** Closing a coordinator tab ungroups its workers but never authorizes a family cascade from them. */
+export function deletionScope(worktree: { ownerSessionId?: string }) {
+  return worktree.ownerSessionId ? "worker" : "family"
+}
+
 /** A guest can have a parent without owning the checkout it runs in. */
 export function ownedWorker<
   S extends { id: string; worktreeId: string | null; parentSessionId?: string },

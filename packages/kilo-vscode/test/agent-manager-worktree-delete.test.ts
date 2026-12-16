@@ -45,6 +45,19 @@ function setupDelete(overrides: { busy?: boolean; blocked?: boolean; run?: "runn
 }
 
 describe("worktree delete confirmation", () => {
+  it("only arms individual deletion for an ungrouped worker", () => {
+    const test = setupDelete()
+    test.store.applyState({
+      type: "agentManager.state",
+      projectId: "p",
+      worktrees: test.store.worktrees().map((wt) => ({ ...wt, ownerSessionId: wt.branch })),
+      sessions: [],
+    })
+    test.deletion.arm("p", "wt-a")
+    expect(test.deletion.pending()?.scope).toBe("worker")
+    test.dispose()
+  })
+
   it("returns to the parent only when deleting the selected child", () => {
     const test = setupDelete()
     const createdAt = "2026-01-01T00:00:00Z"

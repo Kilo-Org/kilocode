@@ -20,7 +20,7 @@ import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { CreateWorktreeResult } from "./WorktreeManager"
 import { cascade, withDeleting } from "./coordination/cascade"
 import { ownedLink } from "./coordination/links"
-import type { WorktreeDeletion } from "../shared/worktree-ownership"
+import { deletionScope, type WorktreeDeletion } from "../shared/worktree-ownership"
 
 export async function runLifecycleSetup(
   input: Parameters<typeof runWorktreeSetupScript>[0],
@@ -276,7 +276,7 @@ async function worktreeSessions(client: OpenCodeClient, directory: string, manag
   return [...listed]
 }
 
-/** Deleting a top-level row includes its descendants. Nested cards only authorize their own checkout. */
+/** Only an unowned checkout can be the root of an explicit family deletion. */
 export async function deleteLifecycleWorktree(
   ctx: ProjectContext,
   host: LifecycleHost,
@@ -292,7 +292,7 @@ export async function deleteLifecycleWorktree(
   }
   const fail = (message: string) =>
     host.post({ type: "error", code: "agentManager.worktreeDeleteFailed", projectId: ctx.id, worktreeId, message })
-  if (!target.scope || target.scope !== deletionScope(state, worktree)) {
+  if (target.scope !== deletionScope(worktree)) {
     host.log(`Rejected ${target.scope} deletion of ${worktreeId}: worktree ownership changed or unavailable`)
     // Cancel a stale confirmation and clear the row's optimistic busy state without attempting teardown.
     fail("")
@@ -304,13 +304,6 @@ export async function deleteLifecycleWorktree(
     : await deleteFamily(ctx, host, state, worktree)
   if (error) fail(child ? childFailure(worktree, error) : error)
   return null
-}
-
-/** An owner whose link is still recovering does not authorize either kind of deletion. */
-function deletionScope(state: WorktreeStateManager, worktree: Worktree) {
-  if (!worktree.ownerSessionId) return "family"
-  const owner = state.getSession(worktree.ownerSessionId)
-  if (owner && ownedLink(state, owner)?.worktree.id === worktree.id) return "worker"
 }
 
 function childFailure(child: Worktree, error: string) {
