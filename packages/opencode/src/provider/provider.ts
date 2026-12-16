@@ -2200,7 +2200,13 @@ const layer = Layer.effect(
         })
         if (UtsGateway.modelVersion(model) !== undefined) return language
         const bridge = yield* EffectBridge.make()
-        return ManagedInference.wrap(language, () => bridge.promise(checkInference({})))
+        return ManagedInference.wrap(language, () =>
+          bridge.promise(
+            checkInference({
+              credential: { local: false, gateway: { bearer: "anonymous", trusted: true } },
+            }),
+          ),
+        )
       }
       // kilocode_change end
       const s = yield* InstanceState.get(state)

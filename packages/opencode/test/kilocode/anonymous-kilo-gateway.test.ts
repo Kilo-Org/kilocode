@@ -475,10 +475,32 @@ it.instance(
         const postLogoutErr = yield* billing.check(personalSession).pipe(Effect.flip)
         expect(postLogoutErr.reason).toBe("session_scope_changed")
 
-        // Even an already-admitted org turn that logged out before model lookup must fail closed at dispatch.
+        // An anonymous model retained on an organization-pinned turn must fail closed both while the
+        // organization is still active (before a later logout) and after logout completes.
         const orgTurnLang = yield* Provider.use
           .getLanguage(free)
           .pipe(Effect.provideService(ManagedContext.Current, promotedBinding))
+        const activeAttrSpy = spyOn(ManagedContext, "attribution").mockReturnValue({
+          origin: "development",
+          account: "acct-1",
+          current: () => true,
+        })
+        const resolveSpy = spyOn(ManagedContext, "resolve")
+        try {
+          resolveSpy.mockReturnValueOnce(Effect.succeed(orgState))
+          const activeOrgErr = yield* Effect.promise(() =>
+            Promise.resolve(
+              orgTurnLang.doGenerate({
+                prompt: [{ role: "user", content: [{ type: "text", text: "retained org history while active" }] }],
+              }),
+            ).catch((err: unknown) => err),
+          )
+          expect(activeOrgErr).toBeInstanceOf(Error)
+          expect((activeOrgErr as Error).message).toContain("organization or account changed")
+        } finally {
+          resolveSpy.mockRestore()
+          activeAttrSpy.mockRestore()
+        }
         const midTurnErr = yield* Effect.promise(() =>
           Promise.resolve(
             orgTurnLang.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "retained org history" }] }] }),
