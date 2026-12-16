@@ -696,7 +696,7 @@ export async function promoteLifecycleSession(
     return created
   }
 
-  await finishPromotion(ctx, host, client, sessionId, created, result.settled)
+  await finishPromotion(ctx, host, sessionId, created, { handoff: result.settled ? client : undefined })
   return created
 }
 
@@ -704,11 +704,9 @@ export async function promoteLifecycleSession(
 export async function finishPromotion(
   ctx: ProjectContext,
   host: LifecycleHost,
-  client: OpenCodeClient,
   sessionId: string,
   created: CreateWorktreeOnDiskResult,
-  recordHandoff: boolean,
-  previous?: Worktree,
+  options: { handoff?: OpenCodeClient; previous?: Worktree },
 ): Promise<void> {
   const state = ctx.peekState()
   if (!state) {
@@ -744,13 +742,13 @@ export async function finishPromotion(
   } else {
     state.moveSession(sessionId, created.worktree.id)
   }
-  if (freed || previous) state.ownWorktree(created.worktree.id, sessionId, previous)
+  if (freed || options.previous) state.ownWorktree(created.worktree.id, sessionId, options.previous)
   host.register(sessionId, created.result.path)
   // A note admitted while a drain still runs is delivered into it and starts a reply, so it waits for a settled move.
   // Without it the model still learns the new directory from the location switch the server records.
-  if (recordHandoff)
+  if (options.handoff)
     await recordPromotionHandoff({
-      client,
+      client: options.handoff,
       sessionId,
       directory: created.result.path,
       branch: created.result.branch,

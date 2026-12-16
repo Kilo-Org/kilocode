@@ -12,7 +12,7 @@ import type { ProjectScope } from "./project/scope"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import type { OpenCodeClient, SessionInfo } from "@opencode/client"
 import type { LifecycleHost } from "./provider-lifecycle"
-import { unsaved } from "./coordination/checkout"
+import { unsaved, type Children } from "./coordination/release"
 import type { MultiVersionHost } from "./provider-multi-version"
 import type { MessageHost } from "./provider-messages"
 import type { BranchNamingController } from "./branch-naming"
@@ -29,7 +29,6 @@ import { clearScriptTerminals } from "./script-terminal-runtime"
 import type { Timing } from "./creation-timing"
 import type { CreationBoot } from "./provider-lifecycle"
 import type { CreateWorktreeResult } from "./WorktreeManager"
-import type { Children } from "./coordination/release"
 
 export interface ProviderHostsSource {
   readonly childWorktrees: Children

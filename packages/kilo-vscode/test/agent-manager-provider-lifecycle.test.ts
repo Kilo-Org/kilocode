@@ -453,6 +453,7 @@ describe("Agent Manager worktree lifecycle", () => {
 
   describe("delegated worktrees", () => {
     const api = { sessionId: "api", caller: "parent" }
+    const self = { sessionId: "api", caller: "api" }
     const parent = () => checkout().worktree
     function worker(id: string, owner = "parent") {
       const dir = path.join(root, id)
@@ -555,7 +556,6 @@ describe("Agent Manager worktree lifecycle", () => {
       old.prNumber = 42
       prs.set(old.id, { number: 42, state: "merged", headRefName: "api", headRefOid: "merged" })
       const work = { files: 0, commits: 0 }
-      const moved = Promise.withResolvers<void>()
       const next = path.join(root, "next")
       const location = { directory: old.path }
       const listeners = new Set<Parameters<ChildSource["connection"]["onEvent"]>[0]>()
@@ -584,9 +584,6 @@ describe("Agent Manager worktree lifecycle", () => {
             }
           },
         },
-        syncWorktrees: async () => {
-          if (state.findWorktreeByPath(next)?.ownerSessionId === "api") moved.resolve()
-        },
       })
       const arrive = (directory: string) => {
         location.directory = directory
@@ -599,7 +596,14 @@ describe("Agent Manager worktree lifecycle", () => {
         const result = { path: next, branch: "next", parentBranch: "release", startPointSource: "remote" } as const
         return { worktree: state.addWorktree({ ...result, label: opts?.label }), result }
       })
-      return { old, agents, prs, work, arrive, next, moved, listeners, states, disposed: disposed.promise }
+      const reconnect = () => states.forEach((listen) => listen("connected"))
+      const cancel = () =>
+        listeners.forEach((listen) => listen({ type: "session.inbox.cancelled", data: { sessionID: "api" } } as never))
+      const queue = async () => {
+        client.session.move.mockImplementation(async () => {})
+        expect(await agents.restart(self)).toMatchObject({ queued: true, branch: "next" })
+      }
+      return { old, agents, prs, work, arrive, next, queue, cancel, reconnect, listeners, states, disposed: disposed.promise }
     }
 
     it("joins user and parent restarts while the merged worker is selected, preserving the link", async () => {
@@ -635,6 +639,10 @@ describe("Agent Manager worktree lifecycle", () => {
 
     it("waits for auto-release in flight, then restarts from the saved base without another PR", async () => {
       const { agents, old, next } = restartFixture()
+      // Completing the release must not clear the reservation for the restart behind it.
+      host.runSetup = async () => {
+        expect(await agents.stop(api)).toContain("changing")
+      }
       const release = agents.free({ sessionId: "api", worktreeId: old.id })
       const restart = agents.restart(api)
       expect(await release).toBeUndefined()
@@ -651,38 +659,33 @@ describe("Agent Manager worktree lifecycle", () => {
     })
 
     it.each([true, false])("moves a running worker only on its own step boundary (released: %s)", async (released) => {
-      const { agents, old, next, moved, arrive, listeners } = restartFixture()
+      const { agents, old, next, queue, arrive, listeners, disposed } = restartFixture()
       if (released) await agents.free(api)
       calls.length = 0
       client.session.active.mockResolvedValue({ api: { type: "running" } })
-      client.session.move.mockImplementation(async () => {})
       expect(await agents.restart(api)).toContain("still running")
-      const self = { sessionId: "api", caller: "api" }
-      expect(await agents.restart(self)).toMatchObject({ branch: "next", queued: true })
+      await queue()
       expect(await agents.restart(self)).toMatchObject({ branch: "next", queued: true })
       expect(host.createOnDisk).toHaveBeenCalledTimes(1)
       expect(state.directoryFor("api")).toBe(released ? undefined : old.path)
       expect(calls).not.toContain("disk")
       arrive(next)
-      await moved.promise
+      await disposed
       expect(state.directoryFor("api")).toBe(next)
       expect(state.findWorktreeByPath(next)?.ownerSessionId).toBe("api")
       expect(state.getSession("api")?.parentSessionId).toBe("parent")
       expect(state.getWorktree(old.id)).toBeUndefined()
       expect(client.session.interrupt).not.toHaveBeenCalled()
       expect(calls).not.toContain("abort:api")
-      await new Promise((resolve) => setImmediate(resolve))
       expect(listeners.size).toBe(0)
     })
 
     it("keeps a checkout with late edits without moving the restarted worker back to Local", async () => {
-      const { agents, old, work, arrive, next, moved } = restartFixture()
-      client.session.move.mockImplementation(async () => {})
-      const self = { sessionId: "api", caller: "api" }
-      expect(await agents.restart(self)).toMatchObject({ queued: true })
+      const { old, work, arrive, next, queue, disposed } = restartFixture()
+      await queue()
       work.files++
       arrive(next)
-      await moved.promise
+      await disposed
       expect(state.getWorktree(old.id)).toBe(old)
       expect(old.ownerSessionId).toBeUndefined()
       expect(state.directoryFor("api")).toBe(next)
@@ -691,14 +694,13 @@ describe("Agent Manager worktree lifecycle", () => {
     })
 
     it("rejects another move and releases the reservation on cancellation of a queued self-move", async () => {
-      const { agents, old, listeners, next } = restartFixture()
+      const { agents, old, listeners, next, queue, cancel, disposed } = restartFixture()
       client.session.inbox.list.mockResolvedValueOnce([{ type: "move" }])
       expect(await agents.restart(api)).toContain("pending move")
-      client.session.move.mockImplementation(async () => {})
-      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      await queue()
       expect(await agents.reopen(api)).toContain("changing")
-      listeners.forEach((listen) => listen({ type: "session.inbox.cancelled", data: { sessionID: "api" } } as never))
-      await new Promise((resolve) => setImmediate(resolve))
+      cancel()
+      await disposed
       expect(listeners.size).toBe(0)
       expect(state.directoryFor("api")).toBe(old.path)
       expect(state.findWorktreeByPath(next)).toBeUndefined()
@@ -706,9 +708,8 @@ describe("Agent Manager worktree lifecycle", () => {
     })
 
     it.each(["api", "parent"])("does not revive a queued assignment after %s was removed", async (id) => {
-      const { agents, arrive, next, old, disposed } = restartFixture()
-      client.session.move.mockImplementation(async () => {})
-      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      const { queue, arrive, next, old, disposed } = restartFixture()
+      await queue()
       state.removeSession(id)
       arrive(next)
       await disposed
@@ -720,10 +721,9 @@ describe("Agent Manager worktree lifecycle", () => {
     })
 
     it.each(["api", "parent"])("does not promote a released worker while %s is being deleted", async (id) => {
-      const { agents, arrive, next, disposed } = restartFixture()
+      const { agents, arrive, next, disposed, queue } = restartFixture()
       await agents.free(api)
-      client.session.move.mockImplementation(async () => {})
-      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      await queue()
       await withDeleting([id], [], async () => {
         arrive(next)
         await disposed
@@ -734,13 +734,13 @@ describe("Agent Manager worktree lifecycle", () => {
     })
 
     it("defers unrelated cancellation checks until the restart is admitted", async () => {
-      const { agents, arrive, next, listeners, disposed } = restartFixture()
+      const { agents, arrive, next, cancel, disposed } = restartFixture()
       client.session.move.mockImplementation(async () => {
-        listeners.forEach((listen) => listen({ type: "session.inbox.cancelled", data: { sessionID: "api" } } as never))
+        cancel()
         await new Promise((resolve) => setImmediate(resolve))
         client.session.inbox.list.mockResolvedValue([{ type: "move", payload: { location: { directory: next } } }])
       })
-      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      expect(await agents.restart(self)).toMatchObject({ queued: true })
       await new Promise((resolve) => setImmediate(resolve))
       expect(state.findWorktreeByPath(next)).toBeDefined()
       expect(await agents.reopen(api)).toContain("changing")
@@ -750,51 +750,47 @@ describe("Agent Manager worktree lifecycle", () => {
     })
 
     it("releases a queued restart when reconnect confirms the session is gone", async () => {
-      const { agents, old, next, states, listeners, disposed } = restartFixture()
-      client.session.move.mockImplementation(async () => {})
-      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      const test = restartFixture()
+      await test.queue()
       client.session.get.mockRejectedValueOnce({ _tag: "SessionNotFoundError" })
-      states.forEach((listen) => listen("connected"))
-      await disposed
-      expect(listeners.size).toBe(0)
-      expect(states.size).toBe(0)
-      expect(await agents.reopen(api)).toContain("not freed")
-      expect(state.directoryFor("api")).toBe(old.path)
-      expect(state.findWorktreeByPath(next)).toBeUndefined()
+      test.reconnect()
+      await test.disposed
+      expect(test.listeners.size).toBe(0)
+      expect(test.states.size).toBe(0)
+      expect(await test.agents.reopen(api)).toContain("not freed")
+      expect(state.directoryFor("api")).toBe(test.old.path)
+      expect(state.findWorktreeByPath(test.next)).toBeUndefined()
     })
 
     it.each(["client", "inbox", "session"])("promotes a late move after %s stayed offline during reconnect", async (failure) => {
-      const { agents, old, next, states, listeners, disposed, arrive } = restartFixture()
-      client.session.move.mockImplementation(async () => {})
-      const self = { ...api, caller: "api" }
-      expect(await agents.restart(self)).toMatchObject({ queued: true })
+      const test = restartFixture()
+      await test.queue()
       const offline = Promise.withResolvers<void>()
       host.log = () => offline.resolve()
       const error = new Error("offline")
       if (failure === "client") host.client = mock(host.client).mockRejectedValueOnce(error).mockRejectedValueOnce(error)
       if (failure === "inbox") client.session.inbox.list.mockRejectedValueOnce(error).mockRejectedValueOnce(error)
       if (failure === "session") client.session.get.mockRejectedValueOnce(error).mockRejectedValueOnce(error)
-      states.forEach((listen) => listen("connected"))
+      test.reconnect()
       await offline.promise
-      expect(await agents.reopen(api)).toContain("changing")
-      expect(state.directoryFor("api")).toBe(old.path)
-      expect(state.findWorktreeByPath(next)?.ownerSessionId).toBeUndefined()
-      arrive(next)
-      await disposed
-      expect(state.findWorktreeByPath(next)?.ownerSessionId).toBe("api")
-      expect(state.getWorktree(old.id)).toBeUndefined()
-      expect(await agents.free({ sessionId: "api", worktreeId: old.id })).toContain("already changed")
-      expect(listeners.size).toBe(0)
-      expect(states.size).toBe(0)
+      expect(await test.agents.reopen(api)).toContain("changing")
+      expect(state.directoryFor("api")).toBe(test.old.path)
+      expect(state.findWorktreeByPath(test.next)?.ownerSessionId).toBeUndefined()
+      test.arrive(test.next)
+      await test.disposed
+      expect(state.findWorktreeByPath(test.next)?.ownerSessionId).toBe("api")
+      expect(state.getWorktree(test.old.id)).toBeUndefined()
+      expect(await test.agents.free({ sessionId: "api", worktreeId: test.old.id })).toContain("already changed")
+      expect(test.listeners.size).toBe(0)
+      expect(test.states.size).toBe(0)
     })
 
     it("recovers a move missed while disconnected when the first reconciliation read fails", async () => {
-      const { agents, old, next, states, disposed } = restartFixture()
-      client.session.move.mockImplementation(async () => {})
-      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      const { old, next, reconnect, queue, disposed } = restartFixture()
+      await queue()
       client.session.inbox.list.mockRejectedValueOnce(new Error("connection reset"))
       client.session.get.mockResolvedValue({ id: "api", location: { directory: next }, time: {} })
-      states.forEach((listen) => listen("connected"))
+      reconnect()
       await disposed
       expect(state.findWorktreeByPath(next)?.ownerSessionId).toBe("api")
       expect(state.getWorktree(old.id)).toBeUndefined()

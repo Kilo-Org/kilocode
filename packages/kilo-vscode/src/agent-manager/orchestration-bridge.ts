@@ -20,7 +20,7 @@ import {
 
 import { agentMessage, agentResult, epicSender, WORKER_GUIDANCE } from "./prompt-attribution"
 import { ownedLink } from "./coordination/links"
-import type { RestartResult } from "./coordination/restart"
+import type { Children } from "./coordination/release"
 
 const RETAINED = 1_000
 const MAX_PROMPT = 100_000
@@ -56,7 +56,7 @@ interface Options {
   stopChild?(input: { sessionID: string; caller: string }): Promise<boolean | string>
   /** Gives a session the caller started whose worktree was freed a new worktree, or says why it could not. */
   reopen?(input: { sessionID: string; caller: string }): Promise<{ worktreeId: string; branch: string } | string>
-  restart?(input: { sessionId: string; caller: string; signal: AbortSignal }): Promise<RestartResult>
+  restart?(input: { sessionId: string; caller: string; signal: AbortSignal }): ReturnType<Children["restart"]>
   log(...args: unknown[]): void
 }
 
@@ -523,7 +523,7 @@ export class AgentManagerOrchestrationBridge {
     if (request.operation === "restart") {
       const restarted = await this.options.restart?.({
         sessionId: sessionID,
-        caller: request.sessionID,
+        caller: input.caller,
         signal: active.controller.signal,
       })
       if (!restarted || typeof restarted === "string")
@@ -531,15 +531,8 @@ export class AgentManagerOrchestrationBridge {
           "unavailable_session",
           `Could not continue the session in a new worktree: ${restarted ?? "the action is unavailable"}.`,
         )
-      return {
-        result: {
-          operation: "restart",
-          sessionID,
-          worktreeID: restarted.worktreeId,
-          branch: restarted.branch,
-          queued: restarted.queued,
-        },
-      }
+      const result = { sessionID, worktreeID: restarted.worktreeId, branch: restarted.branch, queued: restarted.queued }
+      return { result: { operation: "restart", ...result } }
     }
     if (request.operation === "release") {
       const kept = this.options.release
