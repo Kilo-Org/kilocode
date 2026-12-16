@@ -42,6 +42,7 @@ export namespace KiloSessionProcessor {
     usage: boolean
     finished: boolean
     finish?: string
+    framed: boolean
   }
   export const OUTPUT_LENGTH_WARNING = "The model hit its output limit, so this response may be incomplete."
   export const REASONING_LENGTH_WARNING =
@@ -379,7 +380,7 @@ export namespace KiloSessionProcessor {
   }
 
   export function attempt(): Attempt {
-    return { text: false, reasoning: false, tool: false, usage: false, finished: false }
+    return { text: false, reasoning: false, tool: false, usage: false, finished: false, framed: false }
   }
 
   /**
@@ -440,6 +441,7 @@ export namespace KiloSessionProcessor {
   export function observe(attempt: Attempt, event: LLMEvent) {
     if (event.type === "text-delta" && event.text.trim()) attempt.text = true
     if (event.type === "reasoning-delta" && event.text.trim()) attempt.reasoning = true
+    if (event.type === "tool-input-start") attempt.framed = true
     if (event.type === "tool-call" || event.type === "tool-result" || event.type === "tool-error") attempt.tool = true
     if (event.type === "step-finish") {
       attempt.finished = true
@@ -458,7 +460,12 @@ export namespace KiloSessionProcessor {
     reasoning: boolean
     tool: boolean
     usage: boolean
+    framed: boolean
   }) {
+    // A tool call opened and then ended "stop" before its arguments arrived: the
+    // request never ran. Retry it, but only while nothing reached the user —
+    // partial visible text is settled as-is so the transcript never loses output.
+    if (input.framed && !input.tool && !input.text && input.finish === "stop") return true
     if (input.finish !== undefined && input.finish !== "unknown") return false
     if (input.text || input.tool) return false
     // Reasoning without text or tools has no actionable output. Retry it through

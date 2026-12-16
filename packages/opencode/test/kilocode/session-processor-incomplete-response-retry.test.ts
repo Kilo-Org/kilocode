@@ -366,7 +366,11 @@ describe("session processor incomplete response retry", () => {
           expect(yield* ctx.test.calls).toBe(3)
           expect(ctx.handle.message.finish).toBe("unknown")
           expect(MessageV2.APIError.isInstance(ctx.handle.message.error)).toBe(true)
-          expect(yield* MessageV2.parts(ctx.msg.id)).toEqual([])
+          // Reasoning parts belong to failed attempts and are discarded; each attempt still reports
+          // usage, so its settled step-finish part stays behind to keep the spend accounted.
+          const parts = yield* MessageV2.parts(ctx.msg.id)
+          expect(parts.filter((part) => part.type !== "step-finish")).toEqual([])
+          expect(parts.filter((part) => part.type === "step-finish")).toHaveLength(3)
         }),
       { git: true },
     ),
@@ -421,6 +425,164 @@ describe("session processor incomplete response retry", () => {
           const parts = yield* MessageV2.parts(ctx.msg.id)
           expect(parts.some((part) => part.type === "tool")).toBe(false)
           expect(parts.find((part) => part.type === "text")?.text).toBe("Recovered")
+        }),
+      { git: true },
+    ),
+  )
+
+  it.effect("retries a tool call that ends with a deliberate finish before its input arrives", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const ctx = yield* setup(dir)
+          const usage = new Usage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+          yield* ctx.test.reply(
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.toolInputStart({ id: "call", name: "read" }),
+            LLMEvent.stepFinish({ index: 0, reason: "stop", usage }),
+            LLMEvent.finish({ reason: "stop", usage }),
+          )
+          yield* ctx.test.reply(...success())
+          const delay = spyOn(SessionRetry, "delay").mockReturnValue(0)
+
+          try {
+            expect(yield* ctx.handle.process(ctx.input)).toBe("continue")
+          } finally {
+            delay.mockRestore()
+          }
+
+          expect(yield* ctx.test.calls).toBe(2)
+          const parts = yield* MessageV2.parts(ctx.msg.id)
+          expect(parts.some((part) => part.type === "tool" && part.state.status === "error")).toBe(false)
+          expect(parts.find((part) => part.type === "text")?.text).toBe("Recovered")
+        }),
+      { git: true },
+    ),
+  )
+
+  it.effect("bounds retries when every attempt truncates the same tool call", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const ctx = yield* setup(dir)
+          const usage = new Usage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+          const truncated = () => [
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.toolInputStart({ id: "call", name: "read" }),
+            LLMEvent.stepFinish({ index: 0, reason: "stop", usage }),
+            LLMEvent.finish({ reason: "stop", usage }),
+          ]
+          yield* ctx.test.reply(...truncated())
+          yield* ctx.test.reply(...truncated())
+          yield* ctx.test.reply(...truncated())
+          const delay = spyOn(SessionRetry, "delay").mockReturnValue(0)
+
+          try {
+            yield* ctx.handle.process(ctx.input)
+          } finally {
+            delay.mockRestore()
+          }
+
+          expect(yield* ctx.test.calls).toBe(3)
+          expect(ctx.handle.message.finish).toBe("unknown")
+          expect(ctx.handle.message.error).toBeDefined()
+        }),
+      { git: true },
+    ),
+  )
+
+  it.effect("keeps the aborted attempt's spend when the retry succeeds", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const ctx = yield* setup(dir)
+          const aborted = new Usage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+          yield* ctx.test.reply(
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.toolInputStart({ id: "call", name: "read" }),
+            LLMEvent.stepFinish({ index: 0, reason: "stop", usage: aborted }),
+            LLMEvent.finish({ reason: "stop", usage: aborted }),
+          )
+          yield* ctx.test.reply(...success())
+          const delay = spyOn(SessionRetry, "delay").mockReturnValue(0)
+
+          try {
+            expect(yield* ctx.handle.process(ctx.input)).toBe("continue")
+          } finally {
+            delay.mockRestore()
+          }
+
+          expect(yield* ctx.test.calls).toBe(2)
+          const steps = (yield* MessageV2.parts(ctx.msg.id)).filter(
+            (part): part is MessageV2.StepFinishPart => part.type === "step-finish",
+          )
+          // Both attempts were billed; only the settled one carries a snapshot and metrics.
+          expect(steps).toHaveLength(2)
+          expect(steps.map((step) => step.reason)).toEqual(["stop", "stop"])
+          expect(steps[0]?.snapshot).toBeUndefined()
+          expect(steps[0]?.metrics).toBeUndefined()
+          expect(steps[1]?.metrics).toBeDefined()
+          expect(steps.reduce((total, step) => total + step.cost, 0)).toBe(ctx.handle.message.cost)
+        }),
+      { git: true },
+    ),
+  )
+
+  it.effect("keeps every aborted attempt's spend when retries are exhausted", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const ctx = yield* setup(dir)
+          const aborted = new Usage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+          const truncated = [
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.toolInputStart({ id: "call", name: "read" }),
+            LLMEvent.stepFinish({ index: 0, reason: "stop", usage: aborted }),
+            LLMEvent.finish({ reason: "stop", usage: aborted }),
+          ]
+          yield* ctx.test.reply(...truncated)
+          yield* ctx.test.reply(...truncated)
+          yield* ctx.test.reply(...truncated)
+          const delay = spyOn(SessionRetry, "delay").mockReturnValue(0)
+
+          try {
+            expect(yield* ctx.handle.process(ctx.input)).toBe("stop")
+          } finally {
+            delay.mockRestore()
+          }
+
+          expect(yield* ctx.test.calls).toBe(3)
+          const parts = yield* MessageV2.parts(ctx.msg.id)
+          expect(parts.filter((part) => part.type === "step-finish")).toHaveLength(3)
+          const reported = parts.reduce((total, part) => total + (part.type === "step-finish" ? part.cost : 0), 0)
+          expect(reported).toBe(ctx.handle.message.cost)
+        }),
+      { git: true },
+    ),
+  )
+
+  // Live clock: the truncated call leaves a pending tool deferred, and `cleanup` waits for it
+  // through a real 250ms timeout that a virtual clock never reaches.
+  it.live("does not retry a truncated tool call after visible text", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const ctx = yield* setup(dir)
+          const usage = new Usage({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+          yield* ctx.test.reply(
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.textStart({ id: "text" }),
+            LLMEvent.textDelta({ id: "text", text: "Reading the file now." }),
+            LLMEvent.textEnd({ id: "text" }),
+            LLMEvent.toolInputStart({ id: "call", name: "read" }),
+            LLMEvent.stepFinish({ index: 0, reason: "stop", usage }),
+            LLMEvent.finish({ reason: "stop", usage }),
+          )
+
+          expect(yield* ctx.handle.process(ctx.input)).toBe("continue")
+          expect(yield* ctx.test.calls).toBe(1)
+          const parts = yield* MessageV2.parts(ctx.msg.id)
+          expect(parts.find((part) => part.type === "text")?.text).toBe("Reading the file now.")
         }),
       { git: true },
     ),
