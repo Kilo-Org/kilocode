@@ -10,6 +10,7 @@ export type CreateWorktreeOnDiskOptions = {
   checkoutId?: string
   groupId?: string
   baseBranch?: string
+  freshBase?: { remote?: string }
   baseRef?: string
   branchName?: string
   existingBranch?: string
@@ -136,6 +137,7 @@ async function runWorktreeCreate(
     return await manager.createWorktree({
       prompt: opts?.name || "kilo",
       baseBranch: effectiveBase ?? opts?.baseBranch,
+      freshBase: opts?.freshBase,
       baseRef: opts?.baseRef,
       branchName: opts?.branchName,
       existingBranch: opts?.existingBranch,

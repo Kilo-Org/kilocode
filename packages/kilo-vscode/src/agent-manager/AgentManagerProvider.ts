@@ -147,7 +147,6 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
   public readonly prBridge: ReturnType<typeof createPollers>["pr"]
   public readonly orchestration: AgentManagerOrchestrationBridge
   public updates?: AgentUpdates
-  /** Frees and reopens the worktrees of the sessions a session started. */
   public readonly childWorktrees = createChildren(this)
   public readonly gitOps: GitOps
   public readonly diffs: WorktreeDiffController
@@ -373,6 +372,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       release: (input) =>
         this.childWorktrees.free({ sessionId: input.sessionID, caller: input.caller, force: input.force }),
       stopChild: (input) => this.childWorktrees.stop({ sessionId: input.sessionID, caller: input.caller }),
+      restart: (input) => this.backgroundSetup.run(true, () => this.childWorktrees.restart(input)),
       reopen: (input) =>
         this.backgroundSetup.run(true, () => this.childWorktrees.reopen({ sessionId: input.sessionID, caller: input.caller })),
       log: (...args) => this.log(...args),

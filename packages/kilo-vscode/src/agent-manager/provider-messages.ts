@@ -5,6 +5,7 @@ import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type { WorktreeDeletion } from "../shared/worktree-ownership"
 import type { AgentManagerConnection } from "./connection"
 import type { ScratchpadDocuments } from "./coordination/scratchpad"
+import type { Children } from "./coordination/release"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -64,6 +65,7 @@ export interface MessageHost {
   projectFor: (m: AgentManagerInMessage) => ProjectContext | undefined
   requestState: () => Promise<void>
   onPromoteSession: (sessionId: string) => Promise<null>
+  restartWorker: Children["restart"]
   onAddSessionToWorktree: (worktreeId: string, sessionId?: string) => Promise<null>
   onForkSession: (sessionId: string, worktreeId?: string, messageId?: string) => Promise<null>
   onCloseSession: (sessionId: string) => Promise<null>
@@ -160,6 +162,11 @@ async function handleWorktree(m: AgentManagerInMessage, ctx: ProjectContext, hos
   }
   if (m.type === "agentManager.promoteSession") {
     await host.onPromoteSession(m.sessionId)
+    return true
+  }
+  if (m.type === "agentManager.restartWorker") {
+    const result = await host.restartWorker({ sessionId: m.sessionId, projectId: ctx.id })
+    if (typeof result === "string") host.post({ type: "error", message: result })
     return true
   }
   if (m.type === "agentManager.addSessionToWorktree") {

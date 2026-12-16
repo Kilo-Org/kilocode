@@ -13,7 +13,7 @@ import { TaskParams, type Params } from "./params"
 import type { AgentManagerInterface, HostError } from "./service"
 
 type TaskInput = Schema.Schema.Type<typeof TaskParams>
-type WorktreeParams = Extract<Params, { action: "refresh" | "move" | "release" | "reopen" }>
+type WorktreeParams = Extract<Params, { action: "refresh" | "move" | "release" | "reopen" | "restart" }>
 
 export interface Runtime {
   readonly permission: { readonly assert: (input: AssertInput) => Effect.Effect<void, unknown> }
@@ -89,7 +89,7 @@ export function makeTools(runtime: Runtime, swarm = false) {
                 {
                   instructions: [
                     "This overview is the source of truth. Use sections[].id as sectionID and sessions[].id/session.id as sessionID for action=move.",
-                    ...(managed ? ["freed lists the sessions you started whose worktrees were freed; use their id with action=reopen or action=stop."] : []),
+                    ...(managed ? ["freed lists your released workers. Use their id with action=restart for an authorized follow-up, action=reopen or action=stop."] : []),
                     "Do not edit agent-manager.json.",
                   ].join(" "),
                   ...result.overview,
@@ -357,21 +357,24 @@ function worktree(runtime: Runtime, context: Tool.Context, params: WorktreeParam
       }
     }
 
-    if (params.action === "reopen") {
-      yield* ask(runtime, context, "reopen", { action: "reopen", sessionID: params.sessionID })
+    if (params.action === "reopen" || params.action === "restart") {
+      yield* ask(runtime, context, params.action, { action: params.action, sessionID: params.sessionID })
       const result = yield* run(
         runtime.manager.request({
-          operation: "reopen",
+          operation: params.action,
           sessionID: context.sessionID,
           targetSessionID: params.sessionID,
         }),
       )
-      if (result.operation !== "reopen")
+      if (result.operation !== params.action)
         return yield* Effect.die(new Error("Agent Manager returned the wrong result type"))
+      const next = result.operation === "restart" && result.queued
+        ? "The move applies when the current step finishes. Continue only after the directory changes."
+        : "Prompt it to continue."
       return {
-        output: `Session ${result.sessionID} has a new worktree ${result.worktreeID} on branch ${result.branch}, from the latest base branch, with its conversation. Prompt it to continue.`,
+        output: `Session ${result.sessionID} has a new worktree ${result.worktreeID} on branch ${result.branch}, from the latest base branch, with its conversation. ${next}`,
         metadata: {
-          action: "reopen",
+          action: params.action,
           sessionID: result.sessionID,
           worktreeID: result.worktreeID,
           branch: result.branch,

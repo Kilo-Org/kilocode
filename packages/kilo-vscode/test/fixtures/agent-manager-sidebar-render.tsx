@@ -97,7 +97,7 @@ const state: AgentManagerStateMessage = {
     tree("solo"),
     { ...tree("child"), ownerSessionId: "worker", diffBase: "origin/custom" },
   ],
-  worktreeHealth: { child: "unavailable" },
+  worktreeHealth: { child: "unavailable", back: "unavailable" },
   freed: [
     {
       id: "released",
@@ -124,7 +124,7 @@ const child: PRStatus = {
 }
 store.setPrStatuses({ child })
 const [current, setCurrent] = createSignal("other")
-const [activity, setActivity] = createSignal<"idle" | "waiting">("idle")
+const [activity, setActivity] = createSignal<"idle" | "waiting" | "busy" | "retry">("idle")
 const [selection, select] = createSignal("solo")
 const actions: string[] = []
 const conversations: unknown[] = []
@@ -346,7 +346,17 @@ assert.deepEqual(
 assert.match(agents[0]!.textContent, /Label child#2 · Changes requested · Running/)
 
 find(".am-coord-merged").click()
-assert.equal(await context(find(".am-coord-child-freed")), null)
+for (const status of ["busy", "retry", "waiting"] as const) {
+  setActivity(status)
+  assert.equal(await context(find(".am-coord-child-freed")), null)
+}
+setActivity("idle")
+const releasedMenu = await context(find(".am-coord-child-freed"))
+assert.ok(releasedMenu)
+assert.equal(releasedMenu.querySelectorAll('[role="menuitem"]').length, 1)
+choose(releasedMenu, "Continue session in a new worktree")
+await window.happyDOM.waitUntilComplete()
+assert.deepEqual(posted.at(-1), { type: "agentManager.restartWorker", sessionId: "released", projectId: "p" })
 find(".am-coord-child-freed .am-pr-badge-main").click()
 assert.deepEqual(posted.at(-1), { type: "agentManager.openExternal", url })
 find(".am-coord-child-freed > button").click()
@@ -419,8 +429,21 @@ store.applyState({
 assert.equal(summary.textContent, "1")
 find(".am-worktree-branch", card("back")).click()
 assert.equal(actions.at(-1), "session:released")
+const unmergedMenu = await context(card("back"))
+assert.ok(unmergedMenu)
+assert.doesNotMatch(unmergedMenu.textContent, /Continue session in a new worktree/)
+store.setPrStatuses({ child: { ...child, state: "merged" }, back: { ...child, number: 43, state: "merged" } })
+assert.equal(unmergedMenu.isConnected, false)
+assert.ok(find(".am-coord-children-merged").contains(card("back")))
+const restartMenu = await context(card("back"))
+assert.ok(restartMenu)
+choose(restartMenu, "Continue session in a new worktree")
+await window.happyDOM.waitUntilComplete()
+assert.deepEqual(posted.at(-1), { type: "agentManager.restartWorker", sessionId: "released", projectId: "p" })
+store.setPrStatuses({ child: { ...child, state: "merged" }, back: { ...child, number: 44, state: "open" } })
 const reopenedMenu = await context(card("back"))
 assert.ok(reopenedMenu)
+assert.doesNotMatch(reopenedMenu.textContent, /Continue session in a new worktree/)
 choose(reopenedMenu, "Delete worktree")
 assert.deepEqual(deletion.pending(), { projectId: "p", worktreeId: "back", scope: "worker" })
 find(".am-worktree-delete-hint", card("back"))

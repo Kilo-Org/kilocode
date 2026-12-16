@@ -178,6 +178,12 @@ export const ReopenRequest = Schema.Struct({
   targetSessionID: SessionID,
 }).annotate({ identifier: "AgentManagerReopenRequest" })
 
+export const RestartRequest = Schema.Struct({
+  ...Base,
+  operation: Schema.Literal("restart"),
+  targetSessionID: SessionID,
+}).annotate({ identifier: "AgentManagerRestartRequest" })
+
 export const Request = Schema.Union([
   OverviewRequest,
   RefreshRequest,
@@ -187,6 +193,7 @@ export const Request = Schema.Union([
   AnswerRequest,
   ReleaseRequest,
   ReopenRequest,
+  RestartRequest,
 ]).annotate({
   identifier: "AgentManagerRequest",
 })
@@ -241,6 +248,12 @@ export const ReopenResult = Schema.Struct({
   branch: Name,
 }).annotate({ identifier: "AgentManagerReopenResult" })
 
+export const RestartResult = Schema.Struct({
+  ...ReopenResult.fields,
+  operation: Schema.Literal("restart"),
+  queued: Schema.Boolean,
+}).annotate({ identifier: "AgentManagerRestartResult" })
+
 export const Result = Schema.Union([
   OverviewResult,
   RefreshResult,
@@ -250,6 +263,7 @@ export const Result = Schema.Union([
   AnswerResult,
   ReleaseResult,
   ReopenResult,
+  RestartResult,
 ]).annotate({
   identifier: "AgentManagerResult",
 })

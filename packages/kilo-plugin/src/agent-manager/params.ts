@@ -211,7 +211,8 @@ export const IndependentParams = Schema.Union([
   Move,
   Answer,
 ])
-export const Params = Schema.Union([...IndependentParams.members, Release, Reopen])
+const Restart = Schema.Struct({ action: Schema.Literal("restart"), sessionID: SessionID })
+export const Params = Schema.Union([...IndependentParams.members, Release, Reopen, Restart])
 export type Params = Schema.Schema.Type<typeof Params>
 
 // Anthropic rejects a top-level anyOf/oneOf/allOf, so the advertised schema stays one flat object while `Params`
@@ -250,7 +251,9 @@ export const IndependentWire = Schema.Struct({
 
 export const WireParams = Schema.Struct({
   ...IndependentWire.fields,
-  action: Schema.NullOr(Schema.Literals([...actions, "release", "reopen"])).annotate({ description: actionHint }),
+  action: Schema.NullOr(Schema.Literals([...actions, "release", "reopen", "restart"])).annotate({
+    description: `${actionHint} For an authorized follow-up PR, restart yourself or your direct worker after merge or release. Call restart alone; a self-move applies at the next step.`,
+  }),
   force: Schema.NullOr(Schema.Boolean).annotate({
     description:
       "For release: true stops the child if it works and discards its uncommitted changes and unpushed commits instead of refusing. Send null otherwise.",
