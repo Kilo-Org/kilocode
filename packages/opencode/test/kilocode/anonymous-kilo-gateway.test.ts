@@ -1,19 +1,34 @@
 import { afterEach, expect, spyOn } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { Database } from "@opencode-ai/core/database/database"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { z } from "zod"
+import { Auth } from "../../src/auth"
+import { Config } from "../../src/config/config"
 import { serveAccount } from "../../src/kilocode/account/serve"
 import { invalidateCatalog } from "../../src/kilocode/provider/uts-gateway"
+import * as SessionBilling from "../../src/kilocode/session/execution"
+import * as Visibility from "../../src/kilocode/session/visibility"
 import { Provider } from "../../src/provider/provider"
 import { Server } from "../../src/server/server"
+import { SessionID } from "../../src/session/schema"
+import { Storage } from "../../src/storage/storage"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { resetDatabase } from "../fixture/db"
 import { testEffectShared } from "../lib/effect"
 
-const it = testEffectShared(AppNodeBuilder.build(Provider.node))
+const it = testEffectShared(
+  Layer.mergeAll(
+    AppNodeBuilder.build(Provider.node),
+    AppNodeBuilder.build(Database.node),
+    AppNodeBuilder.build(Storage.node),
+    AppNodeBuilder.build(Auth.node),
+    AppNodeBuilder.build(Config.node),
+  ),
+)
 
 const ProviderPayload = z.object({
   all: z.array(z.object({ id: z.string(), models: z.record(z.string(), z.unknown()) })),
@@ -37,16 +52,23 @@ function request(path: string, dir: string, init?: RequestInit) {
   })
 }
 
-function gatewayEnv(url: string) {
+function gatewayEnv(url: string, extra: Record<string, string | undefined> = {}) {
   return Effect.acquireRelease(
     Effect.sync(() => {
       const prior = {
         env: process.env.KILO_CLI_UTS_ENVIRONMENT,
         gateway: process.env.KILO_CLI_UTS_DEV_GATEWAY,
+        org: process.env.KILO_ORG_ID,
         flag: Flag.KILO_DISABLE_MODELS_FETCH,
+        extra: Object.fromEntries(Object.keys(extra).map((key) => [key, process.env[key]])),
       }
       process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
       process.env.KILO_CLI_UTS_DEV_GATEWAY = url
+      delete process.env.KILO_ORG_ID
+      for (const [key, value] of Object.entries(extra)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
       Flag.KILO_DISABLE_MODELS_FETCH = true
       invalidateCatalog()
       return prior
@@ -58,6 +80,12 @@ function gatewayEnv(url: string) {
         else process.env.KILO_CLI_UTS_ENVIRONMENT = prior.env
         if (prior.gateway === undefined) delete process.env.KILO_CLI_UTS_DEV_GATEWAY
         else process.env.KILO_CLI_UTS_DEV_GATEWAY = prior.gateway
+        if (prior.org === undefined) delete process.env.KILO_ORG_ID
+        else process.env.KILO_ORG_ID = prior.org
+        for (const [key, value] of Object.entries(prior.extra)) {
+          if (value === undefined) delete process.env[key]
+          else process.env[key] = value
+        }
         Flag.KILO_DISABLE_MODELS_FETCH = prior.flag
       }),
   )
@@ -70,7 +98,7 @@ afterEach(async () => {
 })
 
 it.instance(
-  "signed-out /provider exposes live anonymous kilo-auto/free and serves an end-to-end anonymous turn",
+  "signed-out /provider exposes live anonymous kilo-auto/free, defaults to it over paid models, and serves an end-to-end anonymous turn",
   () =>
     Effect.gen(function* () {
       const dir = (yield* TestInstance).directory
@@ -91,11 +119,21 @@ it.instance(
                 return Response.json({
                   data: [
                     {
+                      id: "kilo-auto/frontier",
+                      name: "Auto Frontier",
+                      context_length: 128_000,
+                      max_completion_tokens: 4096,
+                      supported_parameters: ["tools"],
+                      pricing: { prompt: "0.000003", completion: "0.000015" },
+                      isFree: false,
+                    },
+                    {
                       id: "kilo-auto/free",
                       name: "Auto Free",
                       context_length: 128_000,
                       max_completion_tokens: 4096,
                       supported_parameters: ["tools"],
+                      pricing: { prompt: "0", completion: "0" },
                       isFree: true,
                     },
                   ],
@@ -128,7 +166,12 @@ it.instance(
       expect(payload.failed).not.toContain("kilo")
       const kilo = payload.all.find((item) => item.id === "kilo")
       expect(kilo).toBeDefined()
-      expect(Object.keys(kilo?.models ?? {})).toEqual(["kilo-auto/free"])
+      expect(Object.keys(kilo?.models ?? {}).sort()).toEqual(["kilo-auto/free", "kilo-auto/frontier"])
+
+      // Implicit signed-out default model must prefer kilo-auto/free over paid kilo-auto/frontier.
+      const fallback = yield* Provider.use.defaultModel()
+      expect(String(fallback.providerID)).toBe("kilo")
+      expect(String(fallback.modelID)).toBe("kilo-auto/free")
 
       const created = yield* request("/session", dir, {
         method: "POST",
@@ -156,7 +199,7 @@ it.instance(
 )
 
 it.instance(
-  "unavailable Kilo catalog leaks no raw models.dev models and never suggests unrelated providers",
+  "unavailable Kilo catalog leaks no raw models.dev models and never suggests confusable providers",
   () =>
     Effect.gen(function* () {
       const dir = (yield* TestInstance).directory
@@ -187,7 +230,7 @@ it.instance(
       expect(outageBody.failures).toContainEqual({ providerID: "kilo", kind: "http", status: 503 })
       expect(outageBody.all.find((item) => item.id === "kilo")?.models).toEqual({})
 
-      // Inactive account: never falls back to anonymous, reports unauthenticated, and getModel gives no unrelated provider typo hint.
+      // Inactive account: never falls back to anonymous, reports unauthenticated, and never suggests kimi-code-plan-global.
       invalidateCatalog()
       spy.mockResolvedValue({ state: { state: "failed", reason: "inactive" } })
       const inactive = yield* request("/provider", dir)
@@ -205,5 +248,150 @@ it.instance(
       expect(err.message).not.toContain("kimi-code-plan-global")
       expect(err.message).toContain("inactive")
     }),
-  { config: { formatter: false, lsp: false } },
+  {
+    config: {
+      formatter: false,
+      lsp: false,
+      provider: {
+        "kimi-code-plan-global": {
+          npm: "@ai-sdk/openai-compatible",
+          options: { apiKey: "confusable-key" },
+          models: { k2: { name: "K2", limit: { context: 128_000, output: 4096 } } },
+        },
+      },
+    },
+  },
+)
+
+it.instance(
+  "unrelated non-Kilo lookups do not hit the anonymous Kilo Gateway",
+  () =>
+    Effect.gen(function* () {
+      let calls = 0
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch() {
+              calls++
+              return new Response(null, { status: 503 })
+            },
+          }),
+        ),
+        (s) => Effect.promise(() => s.stop(true)),
+      )
+      yield* gatewayEnv(new URL("/api/v1", server.url).href)
+      yield* Effect.acquireRelease(
+        Effect.sync(() => spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "signed_out" } })),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      )
+
+      const model = yield* Provider.use.getModel(ProviderV2.ID.make("local-byok"), ModelV2.ID.make("custom"))
+      expect(String(model.id)).toBe("custom")
+      expect(calls).toBe(0)
+    }),
+  {
+    config: {
+      formatter: false,
+      lsp: false,
+      provider: {
+        "local-byok": {
+          npm: "@ai-sdk/openai-compatible",
+          options: { apiKey: "local-key" },
+          models: { custom: { name: "Custom", limit: { context: 32_000, output: 4096 } } },
+        },
+      },
+    },
+  },
+)
+
+it.instance(
+  "privacy-filtered anonymous models are not suggested, direct getLanguage enforces org constraints, and retained org sessions refuse anonymous reuse after logout",
+  () =>
+    Effect.gen(function* () {
+      let chatCalls = 0
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch(req) {
+              const path = new URL(req.url).pathname
+              if (path === "/api/v1/models") {
+                return Response.json({
+                  data: [
+                    {
+                      id: "kilo-auto/free",
+                      name: "Auto Free",
+                      context_length: 128_000,
+                      max_completion_tokens: 4096,
+                      supported_parameters: ["tools"],
+                      isFree: true,
+                      mayTrainOnYourPrompts: false,
+                    },
+                    {
+                      id: "training/model:free",
+                      name: "Training Free",
+                      context_length: 128_000,
+                      max_completion_tokens: 4096,
+                      supported_parameters: ["tools"],
+                      isFree: true,
+                      mayTrainOnYourPrompts: true,
+                    },
+                  ],
+                })
+              }
+              chatCalls++
+              return Response.json({
+                id: "chatcmpl-1",
+                object: "chat.completion",
+                created: 1,
+                model: "kilo-auto/free",
+                choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+              })
+            },
+          }),
+        ),
+        (s) => Effect.promise(() => s.stop(true)),
+      )
+      yield* gatewayEnv(new URL("/api/v1", server.url).href)
+      yield* Effect.acquireRelease(
+        Effect.sync(() => spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "signed_out" } })),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      )
+
+      // Filtered training model must not be suggested back as "Did you mean: training/model:free?".
+      const filteredErr = yield* Provider.use
+        .getModel(ProviderV2.ID.kilo, ModelV2.ID.make("training/model:free"))
+        .pipe(Effect.flip)
+      expect(filteredErr.suggestions ?? []).not.toContain("training/model:free")
+      expect(filteredErr.message).toContain("hidden")
+
+      // Direct Provider.getLanguage consumer must fail closed when KILO_ORG_ID is set while signed out.
+      const free = yield* Provider.use.getModel(ProviderV2.ID.kilo, ModelV2.ID.make("kilo-auto/free"))
+      const lang = yield* Provider.use.getLanguage(free)
+      process.env.KILO_ORG_ID = crypto.randomUUID()
+      const orgErr = yield* Effect.promise(() =>
+        Promise.resolve(
+          lang.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "draft" }] }] }),
+        ).catch((err: unknown) => err),
+      )
+      expect(orgErr).toBeInstanceOf(Error)
+      expect(chatCalls).toBe(0)
+      delete process.env.KILO_ORG_ID
+
+      // Retained org-scoped session must refuse anonymous continuation after logout.
+      const db = (yield* Database.Service).db
+      const storage = yield* Storage.Service
+      const auth = yield* Auth.Service
+      const config = yield* Config.Service
+      const billing = yield* SessionBilling.make(db, storage, auth, config)
+      const orgSession = SessionID.make("ses_org_retained_after_logout")
+      yield* Visibility.remember(storage, orgSession, crypto.randomUUID())
+      yield* billing.create(orgSession)
+      const scopeErr = yield* billing.check(orgSession).pipe(Effect.flip)
+      expect(scopeErr.reason).toBe("session_scope_changed")
+    }),
+  { config: { formatter: false, lsp: false, hide_prompt_training_models: true } },
 )

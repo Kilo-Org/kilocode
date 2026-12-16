@@ -669,8 +669,9 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
 export const admit = Effect.fn("ManagedPermission.admit")(function* (auth: Auth.Interface, cfg: Config.Interface) {
   const state = yield* resolve(auth, cfg)
   if (state.status === "unavailable" && !state.local) {
-    yield* new AccountContextError(state.denial ?? invalid(state))
+    return yield* new AccountContextError(state.denial ?? invalid(state))
   }
+  return state
 })
 
 export function matches(expected: WorkPin | null, current?: WorkPin) {

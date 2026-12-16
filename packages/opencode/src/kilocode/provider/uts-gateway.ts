@@ -14,10 +14,12 @@ import {
   issuerRefusal,
   managedGatewayBase,
 } from "../account/uts"
+import { waitForAccount } from "../account/wait"
 import type { AccountState } from "../account/wire"
 import { fileCredentials, privateDirectory } from "../account/file"
-import { accountLocation } from "../account/local"
-import { serveAccount } from "../account/serve"
+import { accountLocation, localAccountVersion } from "../account/local"
+import { serveAccount, type AccountRead } from "../account/serve"
+import { resolveScope, type ScopeProvider } from "./catalog"
 import { retryable } from "./catalog-recovery"
 import { buildTimeoutSignal, requestTimeout, wrapFirstByte } from "./provider"
 
@@ -25,6 +27,27 @@ const CATALOG_TTL_MS = 60_000
 // While the Gateway is failing, the last valid catalog keeps serving and a refresh retries on this interval.
 const STALE_RETRY_MS = 30_000
 const MAX_CATALOG_BYTES = 4 * 1024 * 1024
+const ANON_HEADERS: Record<string, true> = {
+  accept: true,
+  "accept-encoding": true,
+  "anthropic-beta": true,
+  "anthropic-version": true,
+  "content-type": true,
+  "http-referer": true,
+  "openai-beta": true,
+  "user-agent": true,
+  "x-kilo-session-id": true,
+  "x-kilocode-editorname": true,
+  "x-kilocode-feature": true,
+  "x-kilocode-machineid": true,
+  "x-kilocode-parent-taskid": true,
+  "x-kilocode-projectid": true,
+  "x-kilocode-taskid": true,
+  "x-kilocode-tester": true,
+  "x-opencode-session": true,
+  "x-source": true,
+  "x-title": true,
+}
 export type ManagedCatalog = { status: "managed"; stamp: string; models: Provider["models"] }
 export type AnonymousCatalog = { status: "anonymous"; models: Provider["models"] }
 export type CatalogFailure = {
@@ -36,32 +59,43 @@ type CatalogResult =
   | ManagedCatalog
   | AnonymousCatalog
   | { status: "unavailable"; message: string; failure?: CatalogFailure }
+type Entry = { key: string; expires: number; retry?: number; pending: Promise<CatalogResult | undefined> }
 type Identity = { subject: string; organization: string | null }
 type Provenance = { kind: "managed"; stamp: string } | { kind: "anonymous" }
-let catalog: { key: string; expires: number; pending: Promise<CatalogResult | undefined> } | undefined
+let catalog: Entry | undefined
+let timer: NodeJS.Timeout | undefined
 // The last valid catalog and the account and organization it belongs to.
 let previous: { scope: string; catalog: ManagedCatalog } | undefined
 // The last valid public catalog fetched while signed out.
 let anon: { base: string; catalog: AnonymousCatalog } | undefined
-let problem: CatalogFailure | undefined
 const stale = new WeakSet<ManagedCatalog | AnonymousCatalog>()
 const provenance = new WeakMap<Model, Provenance>()
 const parseJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
 const decodeSnapshot = Schema.decodeUnknownOption(Schema.Struct({ models: CatalogProvider.fields.models }))
 
+function clearTimer() {
+  if (timer === undefined) return
+  clearTimeout(timer)
+  timer = undefined
+}
+
+function storeVersion() {
+  try {
+    return localAccountVersion()
+  } catch {
+    return Symbol("unavailable")
+  }
+}
+
 export function gatewayBase() {
   return managedGatewayBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
 }
 
-export function catalogFailure() {
-  return problem
-}
-
 export function invalidateCatalog() {
+  clearTimer()
   catalog = undefined
   previous = undefined
   anon = undefined
-  problem = undefined
 }
 
 /** The owner-only snapshot of the last valid catalog for one environment, account, and organization. */
@@ -130,38 +164,56 @@ function reason(error: unknown): CatalogFailure {
 
 function blocked(state: AccountState): CatalogResult {
   if (state.state === "pending") {
-    const failure: CatalogFailure = { kind: "unauthenticated" }
-    problem = failure
-    return { status: "unavailable", message: "Kilo sign-in is in progress.", failure }
+    return { status: "unavailable", message: "Kilo sign-in is in progress.", failure: { kind: "unauthenticated" } }
   }
   if (state.state === "failed") {
     const auth = state.reason === "inactive" || state.reason === "reconnect_required"
-    const failure: CatalogFailure = { kind: auth ? "unauthenticated" : "http" }
-    problem = failure
     const message = auth
       ? "Your Kilo sign-in is inactive. Sign in again to use Kilo Gateway."
       : state.reason === "revocation_pending"
         ? "Kilo sign-out is still finishing. Try again in a moment."
         : "Kilo Gateway is unavailable for this account. Check your account and try again."
-    return { status: "unavailable", message, failure }
+    return { status: "unavailable", message, failure: { kind: auth ? "unauthenticated" : "http" } }
   }
-  const failure: CatalogFailure = { kind: "unauthenticated" }
-  problem = failure
-  return { status: "unavailable", message: "The managed Kilo model catalog is unavailable.", failure }
+  return {
+    status: "unavailable",
+    message: "The managed Kilo model catalog is unavailable.",
+    failure: { kind: "unauthenticated" },
+  }
 }
 
-function schedule(entry: { key: string; expires: number; pending: Promise<CatalogResult | undefined> }) {
+function orgRequired(
+  provider?: ScopeProvider,
+): { status: "unavailable"; message: string; failure: CatalogFailure } | undefined {
+  const scope = resolveScope({ provider, env: process.env.KILO_ORG_ID })
+  if (scope.kind === "personal") return undefined
+  return {
+    status: "unavailable",
+    message: "Sign in to Kilo to use the configured organization.",
+    failure: { kind: "unauthenticated" },
+  }
+}
+
+function schedule(entry: Entry, provider?: ScopeProvider) {
   void entry.pending.then(
     (value) => {
       if (catalog !== entry) return
+      const wait = entry.retry === undefined ? undefined : Math.max(entry.retry * 1_000, 1_000)
       if (value?.status !== "managed" && value?.status !== "anonymous") {
-        entry.expires = Date.now() + 1_000
+        entry.expires = Date.now() + (wait ?? 1_000)
         return
       }
       if (stale.has(value)) {
         // Keep the user's models while the Gateway recovers, and refresh again in the background.
-        entry.expires = Date.now() + STALE_RETRY_MS
-        setTimeout(() => void readCatalog().catch(() => undefined), STALE_RETRY_MS).unref()
+        const delay = Math.max(STALE_RETRY_MS, wait ?? 0)
+        entry.expires = Date.now() + delay
+        clearTimer()
+        timer = setTimeout(() => {
+          if (catalog !== entry) return
+          timer = undefined
+          void readCatalog(provider).catch(() => undefined)
+        }, delay)
+        timer.unref()
       }
     },
     () => {
@@ -170,34 +222,49 @@ function schedule(entry: { key: string; expires: number; pending: Promise<Catalo
   )
 }
 
-function anonymous(): Promise<CatalogResult | undefined> {
+function anonymous(provider?: ScopeProvider): Promise<CatalogResult | undefined> {
   // Never keep a signed-in account's catalog across sign-out.
   previous = undefined
   const base = gatewayBase()
   const key = "anonymous\n" + base
   if (catalog?.key === key && catalog.expires > Date.now()) return catalog.pending
-  const fail = (failure: CatalogFailure): CatalogResult => {
-    problem = failure
-    return { status: "unavailable", message: "The Kilo model catalog is unavailable.", failure }
-  }
+  const fail = (item: CatalogFailure): CatalogResult => ({
+    status: "unavailable",
+    message: "The Kilo model catalog is unavailable.",
+    failure: item,
+  })
+  const entry: Entry = { key, expires: Date.now() + CATALOG_TTL_MS, pending: Promise.resolve(undefined) }
   // Drop any in-flight anonymous catalog if an account starts signing in, signs in, or enters a failed state.
   const superseded = async () => {
-    if (catalog?.pending !== pending) return true
+    if (catalog !== entry) return true
     const { state } = await serveAccount.read()
-    if (catalog?.pending !== pending) return true
-    return state.state !== "signed_out"
+    if (catalog !== entry) return true
+    return state.state !== "signed_out" || orgRequired(provider) !== undefined
   }
   const pending = fetchKiloModels({
-    managed: { baseURL: base, fetch: (url, init) => fetch(url, { ...init, redirect: "error" }) },
+    managed: {
+      baseURL: base,
+      // Buffer healthy bodies inside the fetch timeout so body stalls classify as timeout/network rather than schema.
+      fetch: async (url, init) => {
+        const res = await fetch(url, { ...init, redirect: "error" })
+        if (!res.ok) return res
+        const body = await res.text()
+        return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
+      },
+    },
   }).then(
     async (result): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
+      if (catalog !== entry) return undefined
       if (result.error) {
+        entry.retry = result.error.retryAfter
+        if (result.error.kind === "unauthorized") {
+          anon = undefined
+          return fail(failure(result.error))
+        }
         const fallback = retryable(result) && anon?.base === base ? anon.catalog : undefined
-        if (catalog?.pending !== pending) return undefined
         if (fallback) {
           stale.add(fallback)
-          problem = undefined
           return fallback
         }
         return fail(failure(result.error))
@@ -205,35 +272,40 @@ function anonymous(): Promise<CatalogResult | undefined> {
       const known = anon?.base === base ? anon.catalog : undefined
       if (known && isDeepStrictEqual(known.models, result.models)) {
         stale.delete(known)
-        problem = undefined
         return known
       }
       const next: AnonymousCatalog = { status: "anonymous", models: result.models }
       anon = { base, catalog: next }
-      problem = undefined
-      return catalog?.pending === pending ? next : undefined
+      return next
     },
     async (error: unknown): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
+      if (catalog !== entry) return undefined
       const fallback = transient(error) && anon?.base === base ? anon.catalog : undefined
-      if (catalog?.pending !== pending) return undefined
       if (fallback) {
         stale.add(fallback)
-        problem = undefined
         return fallback
       }
       return fail(reason(error))
     },
   )
-  const entry = { key, expires: Date.now() + CATALOG_TTL_MS, pending }
+  entry.pending = pending
+  clearTimer()
   catalog = entry
-  schedule(entry)
+  schedule(entry, provider)
   return pending
 }
 
-export async function readCatalog(): Promise<CatalogResult | undefined> {
+export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResult | undefined> {
   const { state } = await serveAccount.read()
-  if (state.state === "signed_out") return anonymous()
+  if (state.state === "signed_out") {
+    const restricted = orgRequired(provider)
+    if (restricted) {
+      invalidateCatalog()
+      return restricted
+    }
+    return anonymous(provider)
+  }
   if (state.state !== "signed_in" || state.version === undefined) {
     invalidateCatalog()
     return blocked(state)
@@ -245,21 +317,19 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
   const scope = identity ? JSON.stringify([identity.subject, identity.organization]) : stamp
   const key = stamp + "\n" + scope
   if (catalog?.key === key && catalog.expires > Date.now()) return catalog.pending
-  const unavailable = (failure: CatalogFailure, error?: unknown): CatalogResult => {
-    problem = failure
-    return {
-      status: "unavailable",
-      message:
-        error instanceof GatewayReauthorizationRequired ? error.message : "The managed Kilo model catalog is unavailable.",
-      failure,
-    }
-  }
+  const unavailable = (item: CatalogFailure, error?: unknown): CatalogResult => ({
+    status: "unavailable",
+    message:
+      error instanceof GatewayReauthorizationRequired ? error.message : "The managed Kilo model catalog is unavailable.",
+    failure: item,
+  })
+  const entry: Entry = { key, expires: Date.now() + CATALOG_TTL_MS, pending: Promise.resolve(undefined) }
   // A fetch superseded by an account, organization, or reload change publishes nothing, not even a fallback.
   // A transient account-read failure is not a supersession, so the stale-catalog fallback still applies.
   const superseded = async () => {
-    if (catalog?.pending !== pending) return true
+    if (catalog !== entry) return true
     const { state: current } = await serveAccount.read()
-    if (catalog?.pending !== pending) return true
+    if (catalog !== entry) return true
     if (current.state === "failed" && ["unavailable", "rate_limited", "account_busy"].includes(current.reason))
       return false
     return current.state !== "signed_in" || current.version !== stamp
@@ -270,41 +340,34 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
     async (result): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
       if (result.error) {
+        entry.retry = result.error.retryAfter
         const fallback = retryable(result) ? await lastValid(stamp, scope, identity) : undefined
-        if (catalog?.pending !== pending) return undefined
-        if (fallback) {
-          problem = undefined
-          return fallback
-        }
-        return unavailable(failure(result.error))
+        if (catalog !== entry) return undefined
+        return fallback || unavailable(failure(result.error))
       }
+      if (catalog !== entry) return undefined
       const known = previous?.scope === scope ? previous.catalog : undefined
       if (known && known.stamp === stamp && isDeepStrictEqual(known.models, result.models)) {
         stale.delete(known)
-        problem = undefined
         return known
       }
       const next: ManagedCatalog = { status: "managed", stamp, models: result.models }
       previous = { scope, catalog: next }
-      problem = undefined
       if (identity && !isDeepStrictEqual(known?.models, result.models))
         await saveSnapshot(identity, result.models).catch(() => undefined)
-      return catalog?.pending === pending ? next : undefined
+      return catalog === entry ? next : undefined
     },
     async (error: unknown): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
       const fallback = transient(error) ? await lastValid(stamp, scope, identity) : undefined
-      if (catalog?.pending !== pending) return undefined
-      if (fallback) {
-        problem = undefined
-        return fallback
-      }
-      return unavailable(reason(error), error)
+      if (catalog !== entry) return undefined
+      return fallback || unavailable(reason(error), error)
     },
   )
-  const entry = { key, expires: Date.now() + CATALOG_TTL_MS, pending }
+  entry.pending = pending
+  clearTimer()
   catalog = entry
-  schedule(entry)
+  schedule(entry, provider)
   return pending
 }
 
@@ -350,11 +413,12 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
       // remaining deadline bounds the first response byte. They are combined with the caller's cancellation.
       const timeout = buildTimeoutSignal(options)
       const deadlineMs = requestTimeout(options)
+      const deadline = deadlineMs === undefined ? undefined : Date.now() + deadlineMs
       const firstByte = deadlineMs === undefined ? undefined : new AbortController()
       const signals = [req.signal, timeout.signal, firstByte?.signal].filter(
         (signal): signal is AbortSignal => signal !== undefined,
       )
-      const signal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals)
+      const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals)
       const guarded = () => timeout.signal?.aborted === true || firstByte?.signal.aborted === true
       if (source.kind === "anonymous") {
         if (!pinned(req.url, base)) {
@@ -366,16 +430,32 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
             isRetryable: false,
           })
         }
-        const account = await serveAccount.read().catch(() => undefined)
-        if (req.signal.aborted || guarded()) {
+        const restricted = orgRequired()
+        if (restricted) {
           timeout.clear()
-          throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
+          throw new APICallError({
+            message: restricted.message,
+            url: req.url,
+            requestBodyValues: undefined,
+            isRetryable: false,
+          })
         }
-        if (account?.state.state !== "signed_out") {
+        const before = storeVersion()
+        const account = await waitForAccount(serveAccount.read(), signal).catch((cause: unknown): AccountRead => {
+          timeout.clear()
+          if (req.signal.aborted || guarded()) throw cause
+          throw new APICallError({
+            message: "Kilo Gateway is unavailable for this account state. Check your account and try again.",
+            url: req.url,
+            requestBodyValues: undefined,
+            isRetryable: false,
+          })
+        })
+        if (account.state.state !== "signed_out" || storeVersion() !== before) {
           timeout.clear()
           throw new APICallError({
             message:
-              account?.state.state === "signed_in"
+              account.state.state === "signed_in"
                 ? "Your Kilo account changed since this model was selected. Retry with your signed-in account."
                 : "Kilo Gateway is unavailable for this account state. Check your account and try again.",
             url: req.url,
@@ -383,10 +463,12 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
             isRetryable: false,
           })
         }
-        const headers = new Headers(req.headers)
-        headers.delete("x-kilocode-organizationid")
+        const headers = new Headers()
+        req.headers.forEach((value, name) => {
+          if (Object.hasOwn(ANON_HEADERS, name.toLowerCase())) headers.set(name, value)
+        })
         headers.set("authorization", "Bearer anonymous")
-        if (headers.has("x-api-key")) headers.set("x-api-key", "anonymous")
+        if (req.headers.has("x-api-key")) headers.set("x-api-key", "anonymous")
         try {
           const response = await fetch(req.url, {
             method: req.method,
@@ -396,7 +478,16 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
             signal,
           })
           timeout.clear()
-          const remaining = deadlineMs === undefined ? undefined : deadlineMs - Date.now()
+          if (storeVersion() !== before) {
+            void response.body?.cancel().catch(() => undefined)
+            throw new APICallError({
+              message: "Your Kilo account changed while this request was in flight. Retry your request.",
+              url: req.url,
+              requestBodyValues: undefined,
+              isRetryable: false,
+            })
+          }
+          const remaining = deadline === undefined ? undefined : deadline - Date.now()
           return remaining !== undefined && firstByte
             ? wrapFirstByte(response, Math.max(remaining, 1), firstByte)
             : response
@@ -413,7 +504,7 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
           signal,
         })
         timeout.clear()
-        const remaining = deadlineMs === undefined ? undefined : deadlineMs - Date.now()
+        const remaining = deadline === undefined ? undefined : deadline - Date.now()
         return remaining !== undefined && firstByte ? wrapFirstByte(response, Math.max(remaining, 1), firstByte) : response
       } catch (cause) {
         timeout.clear()

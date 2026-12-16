@@ -5,7 +5,6 @@ import { Provider } from "@/provider/provider"
 
 import { mapValues, pickBy } from "remeda" // kilocode_change
 import { ModelCache } from "@/provider/model-cache" // kilocode_change
-import * as UtsGateway from "@/kilocode/provider/uts-gateway" // kilocode_change
 import {
   disposeAllInstancesAfterProviderAuthCallback,
   invalidatePresence,
@@ -85,8 +84,8 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       // Note: connected only contains providers with non-empty models after Provider.Service.list(),
       // so failed must be checked explicitly for providers whose fetch returned an error.
       const failedSet = new Set(failed)
-      const kiloFailure = allowed("kilo") && !("kilo" in connected) ? UtsGateway.catalogFailure() : undefined
-      if (kiloFailure) failedSet.add("kilo")
+      const kilo = allowed("kilo") && !("kilo" in connected) ? Provider.kiloFailure(connected) : undefined
+      if (kilo) failedSet.add("kilo")
       const validProviders = pickBy(
         providers,
         (item, id) => Object.keys(item.models).length > 0 || id in connected || failedSet.has(id),
@@ -111,7 +110,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       }
       const failures: Provider.Failure[] = []
       for (const id of failedSet) {
-        const failure = id === "kilo" && kiloFailure ? kiloFailure : yield* cache.getFailure(id)
+        const failure = id === "kilo" && kilo ? kilo : yield* cache.getFailure(id)
         failures.push({
           providerID: id,
           kind: failure?.kind ?? "http",
