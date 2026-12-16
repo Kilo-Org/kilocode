@@ -293,6 +293,7 @@ export type KiloManagedAccountError = {
     | "unavailable"
     | "sign_in_in_progress"
     | "not_available_in_this_mode"
+    | "organization_access_blocked"
     | "rate_limited"
     | "reconnect_required"
     | "pending"
@@ -3411,6 +3412,7 @@ export type ProviderAuthError1 = {
       | "unavailable"
       | "sign_in_in_progress"
       | "not_available_in_this_mode"
+      | "organization_access_blocked"
       | "rate_limited"
       | "reconnect_required"
   }
@@ -4372,6 +4374,10 @@ export type KiloWorkDenied = {
 
 export type EffectHttpApiErrorUnauthorized = {
   _tag: "Unauthorized"
+}
+
+export type CloudSessionInvalidResponse = {
+  error: "invalid_cloud_session_response"
 }
 
 export type CloudSessionImportError = {
@@ -17701,6 +17707,7 @@ export type KiloAuthStatusResponses = {
             | "unavailable"
             | "sign_in_in_progress"
             | "not_available_in_this_mode"
+            | "organization_access_blocked"
             | "rate_limited"
             | "reconnect_required"
           retryAfterSeconds?: number
@@ -17992,9 +17999,21 @@ export type KiloCloudSessionsErrors = {
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
-   * KiloAccountUnavailable
+   * Forbidden | KiloAccountUnavailable
    */
-  403: KiloAccountUnavailable
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
+  /**
+   * Not found
+   */
+  404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+  /**
+   * CloudSessionInvalidResponse
+   */
+  422: CloudSessionInvalidResponse
 }
 
 export type KiloCloudSessionsError = KiloCloudSessionsErrors[keyof KiloCloudSessionsErrors]
@@ -18031,17 +18050,25 @@ export type KiloCloudSessionGetData = {
 
 export type KiloCloudSessionGetErrors = {
   /**
-   * Bad request
+   * BadRequest | InvalidRequestError
    */
-  400: BadRequestError
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
-   * KiloAccountUnavailable
+   * Forbidden | KiloAccountUnavailable
    */
-  403: KiloAccountUnavailable
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
   /**
    * Not found
    */
   404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+  /**
+   * CloudSessionInvalidResponse
+   */
+  422: CloudSessionInvalidResponse
 }
 
 export type KiloCloudSessionGetError = KiloCloudSessionGetErrors[keyof KiloCloudSessionGetErrors]
@@ -18099,13 +18126,21 @@ export type KiloCloudSessionImportErrors = {
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
-   * KiloAccountUnavailable
+   * Forbidden | KiloAccountUnavailable
    */
-  403: KiloAccountUnavailable
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
   /**
    * Not found
    */
   404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+  /**
+   * CloudSessionInvalidResponse
+   */
+  422: CloudSessionInvalidResponse
   /**
    * CloudSessionImportError
    */

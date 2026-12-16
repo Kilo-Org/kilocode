@@ -548,6 +548,144 @@ linux(
   15_000,
 )
 
+linux("cloud session HTTP reads and import use only the managed session grant", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-cloud-session-http-"))
+  const dir = join(root, "data", "kilo-uts")
+  const sid = randomUUID()
+  const sub = "cloud-session-fixture"
+  const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+    .privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url")
+  const profileScope = "kilo-api:profile.read"
+  const sessionScope = "kilo-api:cloud-agent.sessions.read"
+  const id = "ses_abcdef012345GHIJKLMNOPQ"
+  const cursor = "2026-01-01T00:00:00.000Z"
+  const reads: Array<{ procedure: string; input: unknown }> = []
+  let mode: "valid" | "malformed" | "missing" | "large" | "denied" = "valid"
+  let sessionMint = 0
+  let consent = true
+  const allowed = new Set<string>()
+  const transcript = {
+    info: { id, title: "Managed fixture", time: { created: 1, updated: 2 } },
+    messages: [],
+  }
+  using receiver = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url)
+      const binding = {
+        iss: url.origin, env: "development", sub, sid, client_id: "kilo-cli",
+        exp: Math.floor(Date.now() / 1000) + 600,
+      }
+      switch (url.pathname) {
+        case "/introspect":
+          return Response.json({ ...binding, active: true, token_type: "refresh_token", scope: profileScope })
+        case "/token": {
+          const form = await req.formData()
+          const scope = form.get("scope")
+          if (
+            form.get("refresh_token") !== refresh || form.get("resource") !== "urn:kilo:service:kilo-api" ||
+            (scope !== profileScope && scope !== sessionScope)
+          ) return Response.json({ error: "invalid_request" }, { status: 400 })
+          if (scope === sessionScope) {
+            sessionMint++
+            if (!consent) return Response.json({ error: "invalid_scope" }, { status: 400 })
+          }
+          const aud = "kilo-api"
+          const access_token = "eyJ9." + Buffer.from(JSON.stringify({ ...binding, aud, scope })).toString("base64url") + ".c2ln"
+          if (scope === sessionScope) allowed.add(`Bearer ${access_token}`)
+          const token = { access_token, expires_in: 600, token_type: "Bearer", scope }
+          return Response.json({ ...token, issued_tokens: [{ ...token, audience: aud }] })
+        }
+        case "/api/profile":
+          return Response.json({ user: { id: sub, email: `${sub}@example.invalid`, name: null } })
+        default: {
+          if (!allowed.has(req.headers.get("authorization") ?? "") || req.headers.has("x-kilocode-organizationid"))
+            return new Response(null, { status: 403 })
+          const procedure = url.pathname.replace("/api/trpc/", "")
+          reads.push({ procedure, input: JSON.parse(url.searchParams.get("input") ?? "null") })
+          const result = (data: unknown) => Response.json({ result: { data } })
+          if (mode === "denied") return Response.json({ error: { data: { httpStatus: 403 } } })
+          if (procedure === "cliSessionsV2.list") {
+            if (mode === "malformed") return Response.json({ result: {} })
+            return result({ cliSessions: [{ session_id: id, title: "Managed fixture", created_at: cursor, updated_at: cursor, version: 1 }], nextCursor: cursor })
+          }
+          if (procedure === "cliSessionsV2.getSessionMessages")
+            return result(mode === "missing" ? { info: {}, messages: [] } : transcript)
+          if (procedure === "cliSessionsV2.getSessionDiff")
+            return result(mode === "large" ? { kind: "too_large" } : {
+              kind: "files", files: [{
+                file: "restored.txt", additions: 1, deletions: 0,
+                patch: "diff --git a/restored.txt b/restored.txt\nnew file mode 100644\n--- /dev/null\n+++ b/restored.txt\n@@ -0,0 +1 @@\n+restored content\n",
+              }],
+            })
+          return new Response(null, { status: 404 })
+        }
+      }
+    },
+  })
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+  try {
+    expect(Bun.spawnSync(["git", "init", "-q", root]).exitCode).toBe(0)
+    await withAccountStore(dir, "development", async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant: { sub, sid, key, refresh } })
+    }, undefined, async () => ({ name: "file", factory: fileCredentials(dir) }))
+    child = serve(root, {
+      KILO_SERVER_PASSWORD: password,
+      KILO_CLI_UTS_DEV_ISSUER: receiver.url.origin,
+      KILO_CLI_UTS_DEV_PROFILE: receiver.url.origin + "/api/profile",
+      KILO_API_URL: receiver.url.origin,
+      KILO_API_KEY: "legacy-canary-cloud-session",
+      KILO_PLATFORM: "cli",
+    })
+    const base = await listening(child.stdout)
+    const host = (path: string, method = "GET", payload?: object) => request(base, root, path, method, payload, basic(password))
+    const importCloud = () => host("/kilo/cloud/session/import", "POST", { sessionId: id })
+    consent = false
+    const oldGrant = await host("/kilo/cloud-sessions")
+    expect(oldGrant.status).toBe(409)
+    expect(await oldGrant.json()).toMatchObject({ error: "reconnect_required" })
+    expect(reads).toEqual([])
+    consent = true
+    const params = new URLSearchParams({ cursor, limit: "50", gitUrl: "https://example.invalid/repo.git" })
+    const list = await host(`/kilo/cloud-sessions?${params}`)
+    expect(list.status).toBe(200)
+    expect(await list.json()).toMatchObject({ cliSessions: [{ session_id: id }], nextCursor: cursor })
+    expect(reads).toEqual([{
+      procedure: "cliSessionsV2.list", input: { cursor, limit: 50, gitUrl: "https://example.invalid/repo.git" },
+    }])
+    const preview = await host(`/kilo/cloud/session/${id}`)
+    expect(preview.status).toBe(200)
+    expect(await preview.json()).toEqual(transcript)
+    mode = "malformed"
+    expect((await host("/kilo/cloud-sessions")).status).toBe(422)
+    mode = "missing"
+    expect((await host(`/kilo/cloud/session/${id}`)).status).toBe(404)
+    mode = "large"
+    expect((await importCloud()).status).toBe(422)
+    mode = "denied"
+    expect((await importCloud()).status).toBe(403)
+    expect(await (await host("/session")).json()).toEqual([])
+    expect(await Bun.file(join(root, "restored.txt")).exists()).toBe(false)
+    mode = "valid"
+    const imported = await importCloud()
+    expect(imported.status, await imported.clone().text()).toBe(200)
+    const session = await imported.json()
+    expect(session).toMatchObject({ title: "Managed fixture" })
+    expect(session.id).not.toBe(id)
+    expect(await (await host(`/session/${session.id}`)).json()).toMatchObject({ id: session.id })
+    expect(await readFile(join(root, "restored.txt"), "utf8")).toBe("restored content\n")
+    expect(sessionMint).toBe(2)
+  } finally {
+    child?.kill()
+    await child?.exited
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20_000)
+
 linux("managed HTTP logout retires presence, which follows an external sign-in after revocation failed", async () => {
   const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-presence-"))
   const dir = join(root, "data", "kilo-uts")
