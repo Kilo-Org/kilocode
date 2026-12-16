@@ -345,6 +345,7 @@ export interface CloudSessionsFailedMessage {
   type: "cloudSessionsFailed"
   requestID: string
   failure: CloudSessionFailure
+  reset?: true
 }
 
 export interface GitRemoteUrlLoadedMessage {

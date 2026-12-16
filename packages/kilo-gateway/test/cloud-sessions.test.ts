@@ -11,6 +11,21 @@ import {
 import { normalizeCloudSessions } from "../src/server/handlers"
 
 describe("cloud session read responses", () => {
+  test("normalizes PostgreSQL timestamps before validating the list response", () => {
+    const page = normalizeCloudSessions({
+      cliSessions: [{
+        session_id: "ses_a",
+        created_at: "2026-04-29 01:16:12.945+00",
+        updated_at: "2026-04-29 06:46:12.945001+05:30",
+      }],
+      nextCursor: null,
+    })
+    expect(page.cliSessions).toMatchObject([{
+      created_at: "2026-04-29T01:16:12.945Z",
+      updated_at: "2026-04-29T06:46:12.945001+05:30",
+    }])
+  })
+
   test("normalizes bare and wrapped pages without inventing a missing page", () => {
     const instant = "2026-01-01T00:00:00.000Z"
     const page = { cliSessions: [{ session_id: "ses_a", created_at: Date.parse(instant), updated_at: instant }], nextCursor: instant }

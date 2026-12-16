@@ -106,7 +106,7 @@ describe("cloud session list handler", () => {
     }
   })
 
-  it("does not deliver a page after the account or workspace changes", async () => {
+  it("ends the active loading request without delivering a page from the previous connection", async () => {
     const sent: unknown[] = []
     const loaded = Promise.withResolvers<unknown>()
     let current = true
@@ -116,7 +116,36 @@ describe("cloud session list handler", () => {
     current = false
     loaded.resolve({ data: { cliSessions: [], nextCursor: null } })
     await pending
-    expect(sent).toEqual([])
+    expect(sent).toEqual([{ type: "cloudSessionsFailed", requestID: request.requestID, failure: "retryable", reset: true }])
+  })
+
+  it("treats a resolved SDK transport error without a response as retryable", async () => {
+    const sent: unknown[] = []
+    const client = clientFor(async () => ({ error: new DOMException("private endpoint", "TimeoutError"), response: undefined }))
+    await handleRequestCloudSessions({ ...context(sent), client }, request)
+    expect(sent).toEqual([{ type: "cloudSessionsFailed", requestID: request.requestID, failure: "retryable" }])
+  })
+
+  it("reports an unsent prompt when the scope changes during import", async () => {
+    const sent: unknown[] = []
+    const imported = Promise.withResolvers<unknown>()
+    let current = true
+    let prompts = 0
+    const client = {
+      kilo: { cloud: { session: { import: () => imported.promise } } },
+      session: { promptAsync: async () => { prompts++ } },
+    } as unknown as CloudSessionContext["client"]
+    const ctx = { ...context(sent), client, current: () => current }
+    const pending = handleImportAndSend(ctx, "cloud", "Continue")
+    current = false
+    imported.resolve({ data: { id: "local", time: { created: 1, updated: 1 } } })
+    await pending
+    expect(prompts).toBe(0)
+    expect(ctx.currentSession).toBeNull()
+    expect(sent).toEqual([{
+      type: "cloudSessionImportFailed", cloudSessionId: "cloud",
+      error: "The account or workspace changed. Your message was not sent.",
+    }])
   })
 
   it("does not send a prompt after a resolved import refusal", async () => {

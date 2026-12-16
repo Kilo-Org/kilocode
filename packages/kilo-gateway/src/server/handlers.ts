@@ -101,9 +101,15 @@ export async function setOrganization(deps: OrganizationDeps, organizationId: st
   return true
 }
 
-const date = z.union([z.iso.datetime({ offset: true }), z.number().finite()]).transform((value) =>
-  typeof value === "number" ? new Date(value).toJSON() : value,
-).pipe(z.string())
+const postgresTimestamp = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2})(?::?(\d{2}))?$/
+const date = z.union([z.string(), z.number().finite()])
+  .transform((value) => {
+    if (typeof value === "number") return new Date(value).toJSON()
+    return value.replace(postgresTimestamp, (_match, day: string, time: string, hours: string, minutes = "00") =>
+      `${day}T${time}${hours === "+00" && minutes === "00" ? "Z" : `${hours}:${minutes}`}`,
+    )
+  })
+  .pipe(z.iso.datetime({ offset: true }))
 const cloudSessionsPage = z.object({
   cliSessions: z.array(z.object({
     session_id: z.string().min(1),

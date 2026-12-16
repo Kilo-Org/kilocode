@@ -32,6 +32,17 @@ test("a failed page retains the rows and cursor; its retry merges unique results
   })).toEqual({ kind: "ready", rows: [existing, next], cursor: null })
 })
 
+test("a request from a previous connection clears old rows and allows retry from the first page", () => {
+  const page = { kind: "loading", requestID: "page", rows: [existing], cursor: now } satisfies CloudSessionListState
+  const failed = settleCloudSessionPage(page, {
+    type: "cloudSessionsFailed", requestID: "page", failure: "retryable", reset: true,
+  })
+  expect(failed).toEqual({ kind: "failed", failure: "retryable", rows: [], cursor: null })
+  expect(startCloudSessionPage(failed, "retry", "continue")).toEqual({
+    kind: "loading", requestID: "retry", rows: [], cursor: null,
+  })
+})
+
 test("a permission failure cannot automatically start another request", () => {
   const page = { kind: "loading", requestID: "page", rows: [existing], cursor: now } satisfies CloudSessionListState
   const denied = settleCloudSessionPage(page, { type: "cloudSessionsFailed", requestID: "page", failure: "denied" })

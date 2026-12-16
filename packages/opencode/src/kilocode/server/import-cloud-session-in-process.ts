@@ -68,7 +68,8 @@ export namespace CloudSessionImportInProcess {
   // diffs come only from the kept messages' summaries.
   const importSessionCore = Effect.fn("CloudSessionImportInProcess.importSessionCore")(function* (
     data: unknown,
-    organization: Effect.Effect<string | null | undefined, Unauthorized>,
+    organization: Effect.Effect<string | null | undefined>,
+    checkCurrent: Effect.Effect<void, Unauthorized> = Effect.void,
   ) {
     const events = yield* EventV2Bridge.Service
     const database = yield* Database.Service
@@ -119,6 +120,7 @@ export namespace CloudSessionImportInProcess {
     })
 
     const org = yield* organization
+    yield* checkCurrent
     const imported = yield* Effect.gen(function* () {
       yield* Visibility.remember(storage, session.id, org)
       yield* events.publish(
@@ -133,16 +135,19 @@ export namespace CloudSessionImportInProcess {
               for (const row of parts) {
                 yield* database.db.insert(PartTable).values([row]).run().pipe(Effect.orDie)
               }
+              yield* checkCurrent.pipe(Effect.orDie)
             }),
         },
       )
       return session
     }).pipe(
       Effect.catchCause((cause) => {
+        const error = Cause.squash(cause)
+        if (error instanceof Unauthorized) return Effect.fail<Unauthorized | Internal>(error)
         log.error("cloud session import failed", {
           route: "cloud/session/import",
           stage: "write",
-          error: name(Cause.squash(cause)),
+          error: name(error),
           sessionID: session.id,
           messages: messages.length,
           parts: parts.length,
@@ -196,13 +201,9 @@ export namespace CloudSessionImportInProcess {
     organization: string | null,
     check: () => void,
   ) {
-    const { session, diffs, directory } = yield* importSessionCore(data, Effect.try({
-      try: () => {
-        check()
-        return organization
-      },
-      catch: () => new Unauthorized(),
-    }))
+    const checkCurrent = Effect.try({ try: check, catch: () => new Unauthorized() })
+    const { session, diffs, directory } = yield* importSessionCore(data, Effect.succeed(organization), checkCurrent)
+    yield* checkCurrent
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
     return session
   })

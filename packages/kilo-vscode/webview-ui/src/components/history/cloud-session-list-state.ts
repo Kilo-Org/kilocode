@@ -32,7 +32,12 @@ export function settleCloudSessionPage(
 ): CloudSessionListState {
   if (state.kind !== "loading" || state.requestID !== message.requestID) return state
   if (message.type === "cloudSessionsFailed")
-    return { kind: "failed", rows: state.rows, cursor: state.cursor, failure: message.failure }
+    return {
+      kind: "failed",
+      rows: message.reset ? [] : state.rows,
+      cursor: message.reset ? null : state.cursor,
+      failure: message.failure,
+    }
 
   const rows = new Map(state.rows.map((row) => [row.session_id, row]))
   for (const row of message.sessions) rows.set(row.session_id, row)

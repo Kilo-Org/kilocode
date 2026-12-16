@@ -63,7 +63,8 @@ const failuresByReason: Readonly<Record<string, CloudSessionFailure>> = {
   sign_in_in_progress: "retryable",
 }
 
-function classify(error: unknown, status = 0): CloudSessionFailure {
+function classify(error: unknown, status?: number): CloudSessionFailure {
+  if (status === undefined) return "retryable"
   const reason = typeof error === "object" && error !== null && "error" in error ? error.error : undefined
   const failure = typeof reason === "string" && Object.hasOwn(failuresByReason, reason)
     ? failuresByReason[reason]
@@ -94,7 +95,10 @@ export async function handleRequestCloudSessions(
 ): Promise<void> {
   const { requestID, ...filter } = message
   const fail = (failure: CloudSessionFailure) => {
-    if (ctx.current?.() === false) return
+    if (ctx.current?.() === false) {
+      ctx.postMessage({ type: "cloudSessionsFailed", requestID, failure: "retryable", reset: true })
+      return
+    }
     ctx.postMessage({ type: "cloudSessionsFailed", requestID, failure })
   }
   if (!ctx.client) return fail("retryable")
@@ -104,7 +108,7 @@ export async function handleRequestCloudSessions(
       { cursor: filter.cursor, limit: filter.limit, gitUrl: filter.gitUrl, directory: ctx.getWorkspaceDirectory() },
       { signal: AbortSignal.timeout(TIMEOUT) },
     )
-    if (ctx.current?.() === false) return
+    if (ctx.current?.() === false) return fail("retryable")
     const status = result.response?.status
     if (result.error !== undefined || (status !== undefined && status >= 400)) return fail(classify(result.error, status))
     const page = cloudPage.safeParse(result.data)
@@ -206,8 +210,10 @@ export async function handleImportAndSend(
   const dir = ctx.getWorkspaceDirectory()
 
   const fail = (failure: CloudSessionFailure) => {
-    if (ctx.current?.() === false) return
-    ctx.postMessage({ type: "cloudSessionImportFailed", cloudSessionId, error: failureMessage[failure] })
+    const error = ctx.current?.() === false
+      ? "The account or workspace changed. Your message was not sent."
+      : failureMessage[failure]
+    ctx.postMessage({ type: "cloudSessionImportFailed", cloudSessionId, error })
   }
   let session: Session | undefined
   try {
@@ -218,7 +224,7 @@ export async function handleImportAndSend(
       },
       { signal: AbortSignal.timeout(TIMEOUT) },
     )
-    if (ctx.current?.() === false) return
+    if (ctx.current?.() === false) return fail("retryable")
     const status = result.response?.status
     if (result.error !== undefined || (status !== undefined && status >= 400))
       return fail(classify(result.error, status))
