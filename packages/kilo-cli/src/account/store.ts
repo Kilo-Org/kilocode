@@ -538,6 +538,8 @@ function credentialStore(
     rememberWindowSessionOrganization(window: string, sub: string, sid: string, org: string | null) {
       const id = z.uuid().parse(window).toLowerCase()
       const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      // Prune stale rows from prior sessions, but never evict rows in the active (sub, sid) session:
+      // dropping a live window's pin would let its next watchdog restart adopt another window's default org.
       metadata.run("DELETE FROM window_session WHERE sub != ? OR sid != ?", [sub, sid])
       metadata.run("INSERT OR REPLACE INTO window_session (window, sub, sid, org) VALUES (?, ?, ?, ?)", [
         id,
@@ -545,9 +547,6 @@ function credentialStore(
         sid,
         value,
       ])
-      metadata.run(
-        "DELETE FROM window_session WHERE rowid NOT IN (SELECT rowid FROM window_session ORDER BY rowid DESC LIMIT 64)",
-      )
     },
     async policyRevocations(
       signal: AbortSignal,

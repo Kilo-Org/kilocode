@@ -1096,13 +1096,15 @@ test("window defaults are bound to the account in SQLite and cleared atomically 
         expect(store.windowSessionOrganization(win, grantB.sub, "other-sid")).toBeUndefined()
         store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, first)
         expect(store.windowSessionOrganization(win, grantB.sub, grantB.sid)).toEqual({ org: first })
-        // Writing >64 distinct window pins prunes the oldest rows while keeping the newest ones.
-        const oldest = randomUUID()
-        store.rememberWindowSessionOrganization(oldest, grantB.sub, grantB.sid, second)
-        for (let i = 0; i < 64; i++) {
+        // Active-session window pins are never evicted by other windows, while prior-session pins are pruned on write.
+        const liveWin = randomUUID()
+        store.rememberWindowSessionOrganization(liveWin, grantB.sub, grantB.sid, second)
+        for (let i = 0; i < 70; i++) {
           store.rememberWindowSessionOrganization(randomUUID(), grantB.sub, grantB.sid, first)
         }
-        expect(store.windowSessionOrganization(oldest, grantB.sub, grantB.sid)).toBeUndefined()
+        expect(store.windowSessionOrganization(liveWin, grantB.sub, grantB.sid)).toEqual({ org: second })
+        store.rememberWindowSessionOrganization(randomUUID(), grantA.sub, grantA.sid, first)
+        expect(store.windowSessionOrganization(liveWin, grantB.sub, grantB.sid)).toBeUndefined()
         // Sign-out clears both window_default and window_session.
         store.rememberWindowOrganization(grantB.sub, first)
         store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, first)
