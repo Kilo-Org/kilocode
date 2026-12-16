@@ -730,39 +730,42 @@ linux("managed catalog authorization refusal deletes snapshot and stays refused 
     expect((await readCatalog())?.status).toBe("managed")
     expect(await readdir(dir)).toHaveLength(1)
 
-    // If snapshot deletion fails (read-only directory), refusal stays sticky and blocks disk resurrection.
-    await chmod(dir, 0o500)
-    now += 60_001
-    response = () => new Response("forbidden", { status: 403 })
-    expect((await readCatalog())?.status).toBe("unavailable")
-    expect(await readdir(dir)).toHaveLength(1)
+    // Root ignores 0o500 directory permissions, so only run the read-only failure check for non-root UIDs.
+    if (process.getuid?.() !== 0) {
+      // If snapshot deletion fails (read-only directory), refusal stays sticky and blocks disk resurrection.
+      await chmod(dir, 0o500)
+      now += 60_001
+      response = () => new Response("forbidden", { status: 403 })
+      expect((await readCatalog())?.status).toBe("unavailable")
+      expect(await readdir(dir)).toHaveLength(1)
 
-    invalidateCatalog()
-    response = () => new Response("upstream down", { status: 503 })
-    expect((await readCatalog())?.status).toBe("unavailable")
+      invalidateCatalog()
+      response = () => new Response("upstream down", { status: 503 })
+      expect((await readCatalog())?.status).toBe("unavailable")
 
-    // A fresh authorized catalog serves from memory, but while the directory stays read-only the
-    // replacement snapshot cannot be persisted so reload + 503 must not resurrect the pre-refusal file.
-    const recovered = { ...wireModel, name: "Recovered" }
-    now += 2_000
-    response = () => Response.json({ data: [recovered] })
-    const live = await readCatalog()
-    expect(live?.status === "managed" && live.models[wireModel.id]?.name).toBe("Recovered")
+      // A fresh authorized catalog serves from memory, but while the directory stays read-only the
+      // replacement snapshot cannot be persisted so reload + 503 must not resurrect the pre-refusal file.
+      const recovered = { ...wireModel, name: "Recovered" }
+      now += 2_000
+      response = () => Response.json({ data: [recovered] })
+      const live = await readCatalog()
+      expect(live?.status === "managed" && live.models[wireModel.id]?.name).toBe("Recovered")
 
-    invalidateCatalog()
-    response = () => new Response("upstream down", { status: 503 })
-    expect((await readCatalog())?.status).toBe("unavailable")
+      invalidateCatalog()
+      response = () => new Response("upstream down", { status: 503 })
+      expect((await readCatalog())?.status).toBe("unavailable")
 
-    // Once the directory is writable again, a fresh authorized catalog persists and restores across reload.
-    await chmod(dir, 0o700)
-    now += 2_000
-    response = () => Response.json({ data: [recovered] })
-    expect((await readCatalog())?.status).toBe("managed")
+      // Once the directory is writable again, a fresh authorized catalog persists and restores across reload.
+      await chmod(dir, 0o700)
+      now += 2_000
+      response = () => Response.json({ data: [recovered] })
+      expect((await readCatalog())?.status).toBe("managed")
 
-    invalidateCatalog()
-    response = () => new Response("upstream down", { status: 503 })
-    const restored = await readCatalog()
-    expect(restored?.status === "managed" && restored.models[wireModel.id]?.name).toBe("Recovered")
+      invalidateCatalog()
+      response = () => new Response("upstream down", { status: 503 })
+      const restored = await readCatalog()
+      expect(restored?.status === "managed" && restored.models[wireModel.id]?.name).toBe("Recovered")
+    }
   } finally {
     await chmod(dir, 0o700).catch(() => undefined)
     invalidateCatalog()

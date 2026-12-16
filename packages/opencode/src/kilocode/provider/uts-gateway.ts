@@ -107,11 +107,11 @@ function snapshotKey(identity: Identity) {
   return JSON.stringify([dir, env, identity.subject, identity.organization])
 }
 
-function enqueueSnapshot(identity: Identity, entry: Entry, run: () => Promise<void>) {
+function enqueueSnapshot(identity: Identity, run: () => Promise<void>, entry?: Entry) {
   const key = snapshotKey(identity)
   const prior = snapshotOps.get(key) ?? Promise.resolve()
   const next = prior.then(async () => {
-    if (catalog !== entry) return
+    if (entry !== undefined && catalog !== entry) return
     await run()
   })
   const settled = next.then(
@@ -137,12 +137,16 @@ function snapshot(identity: Identity) {
 
 async function saveSnapshot(identity: Identity, models: Provider["models"], entry: Entry) {
   const key = snapshotKey(identity)
-  await enqueueSnapshot(identity, entry, async () => {
-    const { root, file } = snapshot(identity)
-    await privateDirectory(root)
-    await file.write(JSON.stringify({ models }))
-    untrustedDisk.delete(key)
-  })
+  await enqueueSnapshot(
+    identity,
+    async () => {
+      const { root, file } = snapshot(identity)
+      await privateDirectory(root)
+      await file.write(JSON.stringify({ models }))
+      untrustedDisk.delete(key)
+    },
+    entry,
+  )
 }
 
 async function loadSnapshot(identity: Identity) {
@@ -154,9 +158,11 @@ async function loadSnapshot(identity: Identity) {
   )?.models
 }
 
-async function clearSnapshot(identity: Identity, entry: Entry) {
+async function clearSnapshot(identity: Identity) {
   const key = snapshotKey(identity)
-  await enqueueSnapshot(identity, entry, async () => {
+  // Run refusal-triggered deletes unconditionally in FIFO order behind prior ops so reload/invalidation cannot
+  // leave a pre-refusal snapshot on disk; any newer saveSnapshot queued afterward executes after this clear.
+  await enqueueSnapshot(identity, async () => {
     try {
       await snapshot(identity).file.clear()
       untrustedDisk.delete(key)
@@ -402,7 +408,7 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
           if (previous?.scope === scope) previous = undefined
           if (identity) {
             untrustedDisk.add(snapshotKey(identity))
-            await clearSnapshot(identity, entry)
+            await clearSnapshot(identity)
           }
         }
         const fallback = retryable(result) ? await lastValid(stamp, scope, identity) : undefined
@@ -431,7 +437,7 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
         if (previous?.scope === scope) previous = undefined
         if (identity) {
           untrustedDisk.add(snapshotKey(identity))
-          await clearSnapshot(identity, entry)
+          await clearSnapshot(identity)
         }
       }
       const fallback = transient(error) ? await lastValid(stamp, scope, identity) : undefined
@@ -509,7 +515,11 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
             isRetryable: false,
           })
         }
-        const restricted = orgRequired()
+        const restricted = orgRequired({
+          api: model.api.url,
+          options,
+          models: { [model.id]: { headers: model.headers } },
+        })
         if (restricted) {
           timeout.clear()
           throw new APICallError({

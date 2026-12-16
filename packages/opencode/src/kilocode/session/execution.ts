@@ -129,7 +129,10 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     // Transient local account-store failure: fail retryably for org-scoped sessions, never claim scope changed or write a pin.
     if (state.status === "unavailable") {
       if (saved?.pin?.binding || visible != null || priorOrg != null) return yield* unavailable()
-      if (saved?.pin && !saved.pin.verified && visible === undefined) return { anonymous: false }
+      const unverified = saved?.pin
+        ? !saved.pin.verified && visible === undefined
+        : !(saved?.history && "fresh" in saved.history) && visible === undefined
+      if (unverified) return { anonymous: false }
       return null
     }
     if (visible != null && visible !== org) return yield* changed()
@@ -158,7 +161,8 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     const prior = saved?.history ?? (yield* history(root))
     if (!("fresh" in prior) && prior.organization != null && prior.organization !== org) return yield* changed()
 
-    const pin: Pin = { binding, verified: true }
+    const verified = binding !== null || "fresh" in prior || prior.organization === null || visible === null
+    const pin: Pin = verified ? { binding, verified: true } : { binding }
     yield* db
       .insert(Table)
       .values({ id: root, history: prior, pin })
@@ -168,6 +172,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     const stored = yield* read(root).pipe(Effect.mapError(unavailable))
     if (!stored?.pin) return yield* unavailable()
     if (!matches(stored.pin.binding, binding ?? undefined)) return yield* changed()
+    if (stored.pin.binding === null && !stored.pin.verified && visible === undefined) return { anonymous: false }
     return active
   })
 

@@ -400,8 +400,20 @@ it.instance(
       expect(directOrgErr instanceof Error ? directOrgErr.message : "").toContain(
         "Sign in to Kilo to use the configured organization.",
       )
-      expect(chatCalls).toBe(0)
       delete process.env.KILO_ORG_ID
+
+      // Provider-configured organization options also refuse direct anonymous languageModel dispatch.
+      const optionScopedLang = languageModel(free, false, { kilocodeOrganizationId: crypto.randomUUID() })
+      const optionOrgErr = yield* Effect.promise(() =>
+        Promise.resolve(
+          optionScopedLang.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "draft" }] }] }),
+        ).catch((err: unknown) => err),
+      )
+      expect(optionOrgErr).toBeInstanceOf(Error)
+      expect(optionOrgErr instanceof Error ? optionOrgErr.message : "").toContain(
+        "Sign in to Kilo to use the configured organization.",
+      )
+      expect(chatCalls).toBe(0)
 
       // Retained org-scoped session must refuse anonymous continuation after logout,
       // while a personal/anonymous null-pinned session stays usable.
@@ -460,6 +472,11 @@ it.instance(
       )
       expect(legacyMixedErr).toBeInstanceOf(Error)
       expect(legacyMixedErr instanceof Error ? legacyMixedErr.message : "").toContain("billing scope")
+
+      // Imported or historical session with no billing row and no trusted visibility is also not stamped verified Personal.
+      const importedSession = SessionID.make("ses_imported_no_billing_row")
+      expect(yield* billing.check(importedSession)).toEqual({ anonymous: false })
+      expect(yield* billing.check(importedSession)).toEqual({ anonymous: false })
       expect(chatCalls).toBe(0)
 
       // Transient local store failure on an org-visible session returns retryable execution_unavailable.
@@ -550,6 +567,9 @@ it.instance(
           ).catch((err: unknown) => err),
         )
         expect(midTurnErr).toBeInstanceOf(Error)
+        expect(midTurnErr instanceof Error ? midTurnErr.message : "").toContain(
+          "session's Kilo account or billing organization changed",
+        )
         expect(chatCalls).toBe(0)
       } finally {
         admitSpy.mockRestore()
