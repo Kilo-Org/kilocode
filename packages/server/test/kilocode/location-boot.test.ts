@@ -1,8 +1,38 @@
 import { expect } from "bun:test"
+import fs from "node:fs/promises"
+import path from "node:path"
 import { Effect } from "effect"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
 import { it } from "../../../core/test/lib/effect"
 import { ServerFetch } from "../../src/fetch"
+
+it.live("location.get reports a moved directory even while its services are cached", () =>
+  Effect.gen(function* () {
+    const handler = yield* ServerFetch.make({
+      app: { version: "test" },
+      database: { path: ":memory:" },
+      fs: { filewatcher: false },
+      models: { fetch: false },
+    })
+    const root = yield* tmpdirScoped()
+    const directory = path.join(root.path, "project")
+    const moved = path.join(root.path, "moved")
+    const get = (dir: string) =>
+      Effect.promise(() =>
+        handler(new Request(`http://opencode.local/api/location?location[directory]=${encodeURIComponent(dir)}`)),
+      )
+    yield* Effect.promise(() => fs.mkdir(directory))
+    expect((yield* get(directory)).status).toBe(200)
+    yield* Effect.promise(() => fs.rename(directory, moved))
+    const missing = yield* get(directory)
+    expect(missing.status).toBe(404)
+    expect(yield* Effect.promise(() => missing.json())).toMatchObject({
+      _tag: "LocationNotFoundError",
+      location: { directory },
+    })
+    expect((yield* get(moved)).status).toBe(200)
+  }).pipe(Effect.scoped),
+)
 
 it.live("lists no pending requests for a Location that is not loaded, without loading it", () =>
   Effect.gen(function* () {

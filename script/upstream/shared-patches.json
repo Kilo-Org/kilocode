@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 213,
-    "markedLines": 5377,
+    "markedLines": 5380,
     "unmarkedLines": 1160,
     "deletedFiles": 1
   },
@@ -781,7 +781,7 @@
     },
     "packages/server/src/location.ts": {
       "rung": 4,
-      "seam": "The pending permission and form list endpoints return an empty list for an existing, unloaded location without booting it. Only the server middleware sees both the endpoint and the location cache. Upstream now handles asynchronous plugin activation natively."
+      "seam": "The pending permission and form list endpoints return an empty list for an existing, unloaded location without booting it. For location.get, recheck the local directory so a cached Location reports a moved folder like a cold boot. Only this middleware can target the endpoint inside the Location layer and map its filesystem errors; no plugin hook or host node wraps that lookup."
     },
     "packages/tui/test/session-find.test.tsx": {
       "rung": 4,

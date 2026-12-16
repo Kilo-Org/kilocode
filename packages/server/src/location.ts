@@ -9,6 +9,7 @@ import { Effect, Layer, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http" // kilocode_change(location-boot)
 import { HttpApiMiddleware } from "effect/http-api"
 import { missingSession } from "./handlers/session-error"
+import { checkLocationDirectory } from "./kilocode/location-directory" // kilocode_change(session-recovery)
 
 export type LocationServices = Layer.Success<ReturnType<(typeof LocationServiceMap.Service)["get"]>>
 
@@ -95,7 +96,9 @@ export const layer = Layer.effect(
           existsSync(ref.directory)
         )
           return HttpServerResponse.jsonUnsafe({ location: { directory: ref.directory }, data: [] })
-        return yield* effect.pipe(Effect.provide(locations.get(ref)), locationErrors)
+        const checked =
+          options.endpoint.identifier === "location.get" ? Effect.andThen(checkLocationDirectory, effect) : effect
+        return yield* checked.pipe(Effect.provide(locations.get(ref)), locationErrors)
       }),
     )
     // kilocode_change end
