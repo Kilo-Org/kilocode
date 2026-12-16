@@ -2,6 +2,7 @@
 import { Index, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, type Component } from "solid-js"
 import { DragDropProvider, DragDropSensors, DragOverlay, createDraggable } from "@thisbeyond/solid-dnd"
 import { AgentAvatar } from "@kilocode/kilo-ui/agent-avatar"
+import { ContextMenu } from "@kilocode/kilo-ui/context-menu"
 import { HoverCard } from "@kilocode/kilo-ui/hover-card"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { useBridge } from "../v2/vscode"
@@ -17,13 +18,16 @@ import {
 } from "../../src/utils/prompt-mention-drop"
 import { label, running } from "../v2/activity"
 import {
+  actionable,
   HealthBadge,
   HealthSection,
   WORKTREE_HOVER_DELAY,
   WorktreeDetails,
+  WorktreeMenu,
   WorktreeName,
   WorktreeActions,
   WorktreeSubtitle,
+  type WorktreeCommands,
   type WorktreeHealth,
 } from "../WorktreeItem"
 import type { WorktreeDelete } from "../worktree-delete"
@@ -121,6 +125,8 @@ interface RowActions {
   project: string
   deletion: WorktreeDelete
   rename: WorktreeRename
+  commands: (worktree: WorktreeState) => WorktreeCommands
+  openKeybind: string
   blocked: (id: string) => boolean
   closeKeybind: string
   t: Translate
@@ -195,9 +201,10 @@ export const ChildRows: Component<RowActions & {
     endPromptMentionDrop(source.drop)
     setDragging(undefined)
   }
+  // Index can reuse a slot for another worker. Dispose its open menu when the checkout changes.
   const row = (item: () => SidebarChild) => (
-    <Show when={item().worktree} fallback={<CompactChild {...props} item={item()} drag={drag} />}>
-      {(worktree) => <LiveChild {...props} item={item()} drag={drag} worktree={worktree()} />}
+    <Show keyed when={item().worktree?.id} fallback={<CompactChild {...props} item={item()} drag={drag} />}>
+      <LiveChild {...props} item={item()} drag={drag} worktree={item().worktree!} />
     </Show>
   )
   return (
@@ -260,87 +267,105 @@ const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState }
   const problem = () => props.item.stale || props.item.health !== undefined
   const openPR = () => props.onOpenPR(id())
   return (
-    <HoverCard
-      class="am-worktree-hover-card"
-      openDelay={WORKTREE_HOVER_DELAY}
-      closeDelay={0}
-      placement="right-start"
-      gutter={8}
-      open={hovered() && !dismissed() && !pending() && !props.rename.draft(id())}
-      onOpenChange={setHovered}
-      trigger={
-        <div
-          ref={(el) => props.drag(el, () => props.item)}
-          class="am-worktree-item am-coord-child"
-          classList={{ "am-worktree-item-active": props.item.active, "am-worktree-pending-delete": pending() }}
-          data-sidebar-id={`${props.project}:${id()}`}
-          on:pointerenter={() => setDismissed(false)}
-          on:pointerdown={() => setDismissed(true)}
-          onClick={() => {
-            props.deletion.cancel()
-            props.onView(props.item)
-          }}
-        >
-          <div class="am-wt-icon" data-activity={props.item.activity} aria-label={props.t(label(props.item.activity))}>
-            <AgentAvatar
-              id={props.item.sessionId ?? id()}
-              status={running(props.item.activity) ? "running" : undefined}
-            />
-            <Show when={props.item.activity !== "idle" && !running(props.item.activity)}>
-              <ActivityIcon state={props.item.activity} />
-            </Show>
-          </div>
-          <div class="am-wt-content">
-            <div class="am-wt-row1">
-              <Show when={problem()}>
-                <HealthBadge health={props.item.health} branch={props.worktree.branch} />
-              </Show>
-              <WorktreeName as="button" worktreeId={id()} label={props.item.title} rename={props.rename} />
-              <WorktreeActions
-                stats={props.item.stats}
-                blocked={blocked()}
-                pinned={props.worktree.pinned}
-                pendingDelete={pending()}
-                closeKeybind={props.closeKeybind}
-                onOver={setDismissed}
-                onCancelDelete={props.deletion.cancel}
-                onDelete={() => props.deletion.confirm(props.project, id())}
-              />
-            </div>
-            <WorktreeSubtitle
-              subtitle={props.worktree.branch}
-              stats={props.item.stats}
-              runStatus={props.item.runStatus}
-              pr={props.item.pr}
-              onOpenPR={openPR}
-              onOverComments={setDismissed}
-              onOpenComments={() => props.onOpenComments(id())}
-            />
-          </div>
-        </div>
-      }
+    <WorktreeMenu
+      {...props.commands(props.worktree)}
+      worktree={props.worktree}
+      label={props.item.title}
+      rename={props.rename}
+      openKeybind={props.openKeybind}
+      closeKeybind={props.closeKeybind}
+      stale={!!props.item.stale || actionable(props.item.health)}
+      blocked={blocked() || !!props.worktree.pinned}
+      onDelete={() => props.deletion.arm(props.project, id())}
     >
-      <div class="am-hover-card">
-        <WorktreeDetails
-          worktree={props.worktree}
-          navHint={props.item.navHint}
-          activity={props.item.activity}
-          sessions={props.item.sessions ?? 1}
-          stats={props.item.stats}
-          pr={props.item.pr}
-          onOpenPR={openPR}
-        >
-          <Show when={problem()}>
-            <HealthSection
-              t={props.t}
-              health={props.item.health}
-              branch={props.worktree.branch}
-              sessions={props.item.sessions ?? 1}
-            />
-          </Show>
-        </WorktreeDetails>
-      </div>
-    </HoverCard>
+      <HoverCard
+        class="am-worktree-hover-card"
+        openDelay={WORKTREE_HOVER_DELAY}
+        closeDelay={0}
+        placement="right-start"
+        gutter={8}
+        open={hovered() && !dismissed() && !pending() && !props.rename.draft(id())}
+        onOpenChange={setHovered}
+        trigger={
+          <ContextMenu.Trigger as="div" style={{ display: "contents" }}>
+            <div
+              ref={(el) => props.drag(el, () => props.item)}
+              class="am-worktree-item am-coord-child"
+              classList={{ "am-worktree-item-active": props.item.active, "am-worktree-pending-delete": pending() }}
+              data-sidebar-id={`${props.project}:${id()}`}
+              on:pointerenter={() => setDismissed(false)}
+              on:pointerdown={() => setDismissed(true)}
+              onClick={() => {
+                props.deletion.cancel()
+                props.onView(props.item)
+              }}
+            >
+              <div
+                class="am-wt-icon"
+                data-activity={props.item.activity}
+                aria-label={props.t(label(props.item.activity))}
+              >
+                <AgentAvatar
+                  id={props.item.sessionId ?? id()}
+                  status={running(props.item.activity) ? "running" : undefined}
+                />
+                <Show when={props.item.activity !== "idle" && !running(props.item.activity)}>
+                  <ActivityIcon state={props.item.activity} />
+                </Show>
+              </div>
+              <div class="am-wt-content">
+                <div class="am-wt-row1">
+                  <Show when={problem()}>
+                    <HealthBadge health={props.item.health} branch={props.worktree.branch} />
+                  </Show>
+                  <WorktreeName as="button" worktreeId={id()} label={props.item.title} rename={props.rename} />
+                  <WorktreeActions
+                    stats={props.item.stats}
+                    blocked={blocked()}
+                    pinned={props.worktree.pinned}
+                    pendingDelete={pending()}
+                    closeKeybind={props.closeKeybind}
+                    onOver={setDismissed}
+                    onCancelDelete={props.deletion.cancel}
+                    onDelete={() => props.deletion.confirm(props.project, id())}
+                  />
+                </div>
+                <WorktreeSubtitle
+                  subtitle={props.worktree.branch}
+                  stats={props.item.stats}
+                  runStatus={props.item.runStatus}
+                  pr={props.item.pr}
+                  onOpenPR={openPR}
+                  onOverComments={setDismissed}
+                  onOpenComments={() => props.onOpenComments(id())}
+                />
+              </div>
+            </div>
+          </ContextMenu.Trigger>
+        }
+      >
+        <div class="am-hover-card">
+          <WorktreeDetails
+            worktree={props.worktree}
+            navHint={props.item.navHint}
+            activity={props.item.activity}
+            sessions={props.item.sessions ?? 1}
+            stats={props.item.stats}
+            pr={props.item.pr}
+            onOpenPR={openPR}
+          >
+            <Show when={problem()}>
+              <HealthSection
+                t={props.t}
+                health={props.item.health}
+                branch={props.worktree.branch}
+                sessions={props.item.sessions ?? 1}
+              />
+            </Show>
+          </WorktreeDetails>
+        </div>
+      </HoverCard>
+    </WorktreeMenu>
   )
 }
 
