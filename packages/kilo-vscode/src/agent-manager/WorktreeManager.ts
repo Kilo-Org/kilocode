@@ -35,6 +35,7 @@ import { pathKey } from "./project/paths"
 import { MISSING_GIT } from "./git-errors"
 import { ensureRepoGitExclude } from "./git-exclude"
 import { Semaphore } from "./semaphore"
+import { checkoutWorkers, WorktreeCreationBatch } from "./worktree-batch"
 
 const TEMP_PREFIX = ".kilo-delete-"
 const RM_OPTS: fs.RmOptions = { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }
@@ -91,6 +92,16 @@ interface StartPointResult {
 }
 
 type WorktreeProgressStep = "syncing" | "verifying" | "fetching" | "creating"
+
+interface CreateOptions {
+  prompt?: string
+  existingBranch?: string
+  baseBranch?: string
+  freshBase?: { remote?: string }
+  baseRef?: string
+  branchName?: string
+  onProgress?: (step: WorktreeProgressStep, message: string, detail?: string) => void
+}
 
 export interface CreateWorktreeResult {
   branch: string
@@ -254,17 +265,9 @@ export class WorktreeManager {
   // Public API (acquires git lock)
   // ---------------------------------------------------------------------------
 
-  async createWorktree(params: {
-    prompt?: string
-    existingBranch?: string
-    baseBranch?: string
-    freshBase?: { remote?: string }
-    baseRef?: string
-    branchName?: string
-    onProgress?: (step: WorktreeProgressStep, message: string, detail?: string) => void
-  }): Promise<CreateWorktreeResult> {
+  async createWorktree(params: CreateOptions, batch?: WorktreeCreationBatch): Promise<CreateWorktreeResult> {
     await this.ensureMigrated()
-    return this.withGitLock(() => this.createWorktreeImpl(params))
+    return this.withGitLock(() => this.createWorktreeImpl(params, batch))
   }
 
   /** Start the remote base refresh before creation reaches the git mutex. */
@@ -308,11 +311,9 @@ export class WorktreeManager {
    * Check the ref, commits and LFS in parallel. Only existing branches need their remote here;
    * new branches resolve it when selecting their start point.
    */
-  private async preflight(
-    params: { existingBranch?: string; branchName?: string; baseBranch?: string },
-    requested: string | undefined,
-  ): Promise<{ resolvedRemote: string | undefined }> {
+  private async preflight(params: CreateOptions, batch: WorktreeCreationBatch) {
     // Validate the literal ref first so --branch cannot expand checkout shorthand.
+    const requested = params.existingBranch ?? params.branchName
     const refFormat =
       requested === undefined
         ? Promise.resolve()
@@ -321,19 +322,21 @@ export class WorktreeManager {
             this.git.raw(["check-ref-format", "--branch", requested]),
           ])
     // An explicit base branch skips defaultBranch(), so check repository state here.
-    const commit = params.baseBranch ? this.ensureCommit() : Promise.resolve()
-    const [, , usesLfs, resolvedRemote] = await Promise.all([
+    const commit = params.baseBranch ? batch.once("has-commit", () => this.ensureCommit()) : Promise.resolve()
+    const [, , usesLfs, resolvedRemote, branches] = await Promise.all([
       refFormat,
       commit,
-      this.repoUsesLfs(),
-      params.existingBranch ? this.resolveRemote() : undefined,
+      batch.once("repo-uses-lfs", () => this.repoUsesLfs()),
+      params.existingBranch ? batch.once("remote", () => this.resolveRemote()) : undefined,
+      // Prior workers can have taken a name. Read live branches alongside validation, never from the batch.
+      params.existingBranch ? undefined : this.localBranches(),
     ])
     if (usesLfs && !(await this.checkLfsAvailable())) {
       throw new Error(
         "This repository uses Git LFS, but git-lfs was not found. Please install Git LFS to use this repository.",
       )
     }
-    return { resolvedRemote }
+    return { resolvedRemote, branches }
   }
 
   /** Claim a pooled slot for a new branch. The pool moves it into `.kilo/worktrees/` and warms a replacement. */
@@ -402,27 +405,25 @@ export class WorktreeManager {
     if (!any.trim()) throw new Error(NO_COMMITS_MESSAGE)
   }
 
-  private async createWorktreeImpl(params: Parameters<WorktreeManager["createWorktree"]>[0]): Promise<CreateWorktreeResult> {
+  private async createWorktreeImpl(params: CreateOptions, batch = new WorktreeCreationBatch()) {
     await this.ensureGitAvailable()
-    const repo = await this.git.checkIsRepo()
-    if (!repo)
+    if (!(await batch.once("check-is-repo", () => this.git.checkIsRepo())))
       throw new Error(
         "This folder is not a git repository. Initialize a repository or open a git project to use worktrees.",
       )
 
-    const requested = params.existingBranch ?? params.branchName
-    const { resolvedRemote } = await this.preflight(params, requested)
-    await this.ensureGitExclude()
+    const { resolvedRemote, branches } = await this.preflight(params, batch)
+    await batch.once("git-exclude", () => this.ensureGitExclude())
     await this.ensureDir()
 
-    const { parent, parentRemote, startPoint } = await this.resolveCreationStart(params, resolvedRemote)
+    const { parent, parentRemote, startPoint } = await this.resolveCreationStart(params, resolvedRemote, batch)
 
     // Dereference to commit SHA to prevent upstream tracking for new branches
     const startRef = params.existingBranch ? undefined : `${params.baseRef ?? startPoint.ref}^{commit}`
 
     // Resolve the pool base commit alongside the branch name; both are read-only.
     const [resolved, oid] = await Promise.all([
-      this.resolveBranch(params),
+      this.resolveBranch(params, branches),
       startRef && this.pool.has() ? this.git.raw(["rev-parse", "--verify", startRef]).then((s) => s.trim()) : undefined,
     ])
 
@@ -440,7 +441,7 @@ export class WorktreeManager {
       }
     }
 
-    const { branch, worktreePath } = await this.addWorktree(resolved, startRef, params)
+    const { branch, worktreePath } = await this.addWorktree(resolved, startRef, { ...params, batch })
 
     this.log(
       `Created worktree: ${worktreePath} (branch: ${branch}, base: ${parentRemote ? `${parentRemote}/` : ""}${parent})`,
@@ -456,8 +457,9 @@ export class WorktreeManager {
   }
 
   private async resolveCreationStart(
-    params: Parameters<WorktreeManager["createWorktree"]>[0],
+    params: CreateOptions,
     resolvedRemote: string | undefined,
+    batch: WorktreeCreationBatch,
   ): Promise<{ parent: string; parentRemote: string | undefined; startPoint: StartPointResult }> {
     if (params.existingBranch) {
       // Existing branch provided directly — only attach remote when the
@@ -473,12 +475,14 @@ export class WorktreeManager {
     }
 
     // Resolve best start point for new branch
-    const requestedBase = params.baseBranch || (await this.defaultBranch())
+    const requestedBase = params.baseBranch || (await batch.once("default-branch", () => this.defaultBranch()))
     params.onProgress?.("verifying", `Resolving start point: ${requestedBase}`)
 
+    const resolve = () =>
+      this.resolveStartPoint(requestedBase, params.onProgress, { allowFallback: !params.baseBranch })
     const startPoint = params.freshBase
       ? await this.freshStart(requestedBase, params.freshBase.remote)
-      : await this.resolveStartPoint(requestedBase, params.onProgress, { allowFallback: !params.baseBranch })
+      : await batch.once(`start-point:${requestedBase}:${!params.baseBranch}`, resolve)
     if (params.baseRef && !(await this.refExistsLocally(params.baseRef))) {
       throw new Error(`Could not resolve start point for ref "${params.baseRef}"`)
     }
@@ -488,10 +492,7 @@ export class WorktreeManager {
   private async addWorktree(
     initial: string,
     startRef: string | undefined,
-    params: {
-      existingBranch?: string
-      onProgress?: (step: WorktreeProgressStep, message: string, detail?: string) => void
-    },
+    params: CreateOptions & { batch: WorktreeCreationBatch },
   ): Promise<{ branch: string; worktreePath: string }> {
     let branch = initial
     let worktreePath = await this.prepareWorktreePath(path.join(this.dir, directory(branch)), params.existingBranch)
@@ -502,6 +503,7 @@ export class WorktreeManager {
       await this.runWorktreeAdd(
         this.worktreeAddArgs(branch, worktreePath, startRef, params.existingBranch),
         worktreePath,
+        params.batch,
       )
     } catch (error) {
       const failure = this.classifyAddFailure(error, branch, params.existingBranch)
@@ -512,6 +514,7 @@ export class WorktreeManager {
       await this.runWorktreeAdd(
         this.worktreeAddArgs(branch, worktreePath, startRef, params.existingBranch),
         worktreePath,
+        params.batch,
       )
     }
     return { branch, worktreePath }
@@ -603,21 +606,21 @@ export class WorktreeManager {
     return worktreePath
   }
 
-  private async resolveBranch(params: {
-    prompt?: string
-    existingBranch?: string
-    branchName?: string
-  }): Promise<string> {
+  private localBranches() {
+    return this.git
+      .raw(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"])
+      .then((refs) => refs.trim().split(/\r?\n/).filter(Boolean))
+      .catch(() => [] as string[])
+  }
+
+  private async resolveBranch(params: CreateOptions, branches?: string[]): Promise<string> {
     if (params.existingBranch) {
       const exists = await this.branchExists(params.existingBranch)
       if (!exists) throw new Error(`Branch "${params.existingBranch}" does not exist`)
       return params.existingBranch
     }
 
-    const existing = await this.git
-      .raw(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"])
-      .then((refs) => refs.trim().split(/\r?\n/).filter(Boolean))
-      .catch(() => [] as string[])
+    const existing = branches ?? (await this.localBranches())
     const branch = params.branchName ?? generateBranchName(params.prompt || "agent-task", existing)
     return this.availableBranch(branch, existing)
   }
@@ -643,15 +646,10 @@ export class WorktreeManager {
    * When a hook failure is detected, we verify the worktree was registered
    * via `git worktree list --porcelain` before treating it as a real error.
    */
-  private async runWorktreeAdd(args: string[], wtPath: string): Promise<void> {
+  private async runWorktreeAdd(args: string[], wtPath: string, batch: WorktreeCreationBatch): Promise<void> {
     try {
-      const workers = await this.git.getConfig("checkout.workers").catch((error: unknown) => {
-        this.log(
-          `Failed to inspect checkout worker configuration: ${error instanceof Error ? error.message : String(error)}`,
-        )
-        return undefined
-      })
-      await this.git.raw(workers?.value === null ? ["-c", "checkout.workers=4", ...args] : args)
+      const workers = await checkoutWorkers(batch, this.git, this.log)
+      await this.git.raw(workers === null ? ["-c", "checkout.workers=4", ...args] : args)
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
       if (this.isHookError(msg) && (await this.worktreeRegistered(wtPath))) {

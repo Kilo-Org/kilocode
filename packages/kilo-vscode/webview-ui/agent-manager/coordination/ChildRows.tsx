@@ -160,7 +160,13 @@ export const ChildRows: Component<RowActions & {
   let group!: HTMLDivElement
   let source: { pointer: number; title: string; drop: PromptMentionDrop }
   const [dragging, setDragging] = createSignal<string>()
+  const visibility = new IntersectionObserver((entries) => {
+    for (const entry of entries) entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting)
+  })
+  onCleanup(() => visibility.disconnect())
   const drag = (element: HTMLElement, item: () => SidebarChild) => {
+    visibility.observe(element)
+    onCleanup(() => visibility.unobserve(element))
     // Index reuses the element when workers change. Snapshot the current worker on pickup.
     const draggable = createDraggable(createUniqueId())
     draggable.ref(element)

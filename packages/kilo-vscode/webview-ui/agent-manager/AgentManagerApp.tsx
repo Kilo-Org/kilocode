@@ -2251,7 +2251,6 @@ const AgentManagerContent: Component = () => {
         blocked={(projectId, id) => activity.blocked(id, projectId)}
         stats={projectLive.stats()}
         local={projectLive.local()}
-        prs={projectLive.prs()}
         sessions={projectSessionsLive()}
         selectedProject={activeProjectId()}
         selection={selection() ?? undefined}

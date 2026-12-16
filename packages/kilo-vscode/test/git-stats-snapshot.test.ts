@@ -4,7 +4,7 @@ import * as os from "os"
 import * as path from "path"
 import { GitOps, type ExecBufferResult } from "../src/agent-manager/GitOps"
 import { GitStatsSnapshot, lines, refOID } from "../src/agent-manager/git-stats-snapshot"
-import { canonicalizePath } from "../src/agent-manager/project/paths"
+import { pathKey } from "../src/agent-manager/project/paths"
 import { diffSummary } from "../src/agent-manager/local-diff"
 
 function run(dir: string, args: string[]): string {
@@ -74,6 +74,23 @@ describe("GitStatsSnapshot", () => {
         deletions: legacy.reduce((sum, item) => sum + item.deletions, 0),
       })
       expect(status.untracked).toEqual(["new.txt"])
+    })
+  })
+
+  it("retains the two-command path on Git versions without diff --merge-base", async () => {
+    await repo(async (dir, base) => {
+      await fs.writeFile(path.join(dir, "tracked.txt"), "one\nchanged\n")
+      const git = new GitOps({ log: () => undefined })
+      const exec = git.execGitBuffer.bind(git)
+      git.execGitBuffer = (args, cwd) =>
+        args.includes("--merge-base")
+          ? Promise.resolve({ code: 129, stdout: Buffer.alloc(0), stderr: "unknown option" })
+          : exec(args, cwd)
+      expect(await new GitStatsSnapshot(git).diff(dir, base, [])).toEqual({
+        files: 1,
+        additions: 1,
+        deletions: 1,
+      })
     })
   })
 
@@ -271,7 +288,7 @@ describe("GitStatsSnapshot", () => {
       const refs = await snapshots.refs(dir)
       expect(refOID(refs, "origin/main")).toBe(run(dir, ["rev-parse", "HEAD"]))
       expect(refs.upstreams.get("refs/heads/main")).toBe("refs/remotes/origin/main")
-      expect(refs.worktreePaths?.get(canonicalizePath(dir))).toBe("main")
+      expect(refs.worktreePaths?.get(pathKey(dir))).toBe("main")
     })
   })
 
@@ -293,7 +310,7 @@ describe("GitStatsSnapshot", () => {
 
       const snapshots = roots.map(() => new GitStatsSnapshot(new GitOps({ log: () => undefined })))
       const refs = await Promise.all(roots.map((root, index) => snapshots[index]!.refs(root)))
-      const paths = worktrees.map(canonicalizePath)
+      const paths = worktrees.map((dir) => pathKey(dir))
 
       expect(refs[0]!.worktreePaths?.get(paths[0]!)).toBe("feature")
       expect(refs[0]!.worktreePaths?.has(paths[1]!)).toBe(false)
@@ -312,7 +329,7 @@ describe("GitStatsSnapshot", () => {
       const worktree = path.join(dir, "linked\nworktree")
       run(dir, ["worktree", "add", "-b", "feature", worktree, "main"])
       const refs = await new GitStatsSnapshot(new GitOps({ log: () => undefined })).refs(dir)
-      expect(refs.worktreePaths?.get(canonicalizePath(worktree))).toBe("feature")
+      expect(refs.worktreePaths?.get(pathKey(worktree))).toBe("feature")
     })
   })
 

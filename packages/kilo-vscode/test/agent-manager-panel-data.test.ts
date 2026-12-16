@@ -33,6 +33,7 @@ const { createSessionActivity } = await import("../webview-ui/agent-manager/proj
 const ROOT = "/repo"
 const WORKTREE = "/repo/.kilo/worktrees/one"
 const OTHER = "/other"
+const ALIAS = "/symlink"
 /** A worktree whose folder is gone: the fake server cannot open its Location. */
 const MISSING = "/repo/.kilo/worktrees/missing"
 
@@ -126,7 +127,10 @@ const server = Bun.serve({
       )
     if (url.pathname === "/api/location") {
       const directory = url.searchParams.get("location[directory]") ?? ROOT
-      return json({ directory, project: { id: "prj_1", directory: ROOT, canonical: ROOT } })
+      return json({
+        directory: directory === ALIAS ? ROOT : directory,
+        project: { id: "prj_1", directory: ROOT, canonical: ROOT },
+      })
     }
     if (url.pathname === "/api/vcs")
       return json({ location: { directory: ROOT }, data: { branch: { current: "main", default: "main" } } })
@@ -602,6 +606,32 @@ describe("createPanelData", () => {
       panel.show([WORKTREE])
       await until(() => located().length > 0)
       dispose()
+    })
+  })
+
+  test("routes to both the requested path and the server's canonical directory until release", async () => {
+    const api = OpenCode.make({ baseUrl: `http://127.0.0.1:${server.port}` })
+    await createRoot(async (dispose) => {
+      try {
+        const panel = createPanelData({ post: () => {}, api })
+        const root = panel.store(ROOT)
+        const alias = panel.store(ALIAS)
+        await when("panel connection", () => panel.connection.status() === "connected")
+        await alias.data.location.syncInfo()
+        expect(alias.data.location.default().directory).toBe(ROOT)
+        emit(created("ses_linked", ROOT))
+        emit(created("ses_via_alias", ALIAS))
+        await when("both paths", () => !!alias.data.session.get("ses_via_alias"))
+        expect(alias.data.session.get("ses_linked")).toBeDefined()
+        expect(root.data.session.get("ses_linked")).toBeDefined()
+        expect(root.data.session.get("ses_via_alias")).toBeUndefined()
+        panel.release(ALIAS)
+        emit(created("ses_after_release", ROOT))
+        await when("root after release", () => !!root.data.session.get("ses_after_release"))
+        expect(alias.data.session.get("ses_after_release")).toBeUndefined()
+      } finally {
+        dispose()
+      }
     })
   })
 

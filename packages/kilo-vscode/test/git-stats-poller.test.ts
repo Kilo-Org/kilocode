@@ -2,7 +2,11 @@ import { describe, it, expect } from "bun:test"
 import * as fs from "fs"
 import * as os from "os"
 import * as path from "path"
-import { GitStatsPoller, type WorktreePresenceResult } from "../src/agent-manager/GitStatsPoller"
+import {
+  GitStatsPoller,
+  type WorktreePresenceResult,
+  type WorktreeStats,
+} from "../src/agent-manager/GitStatsPoller"
 import { GitOps, type ExecBufferResult } from "../src/agent-manager/GitOps"
 import type { GitStatsSource } from "../src/agent-manager/git-stats-snapshot"
 import { Semaphore } from "../src/agent-manager/semaphore"
@@ -129,6 +133,7 @@ class RecordingGitOps extends GitOps {
   }
 
   override execGit(...input: Parameters<GitOps["execGit"]>): ReturnType<GitOps["execGit"]> {
+    this.commands.push({ args: input[0], cwd: input[1] })
     return this.track(super.execGit(...input))
   }
 
@@ -840,6 +845,73 @@ describe("GitStatsPoller", () => {
     })
     expect(calls.some((dir) => dir === alias)).toBe(true)
     expect(emitted[0]?.map((item) => item.worktreeId)).toEqual(["a"])
+  })
+
+  it("shares only empty comparisons for clean siblings and refreshes each checkout on demand", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gsp-known-ancestor-"))
+    const trees = ["first", "second", "edited"].map((id) => ({ ...worktree(id), path: path.join(root, id) }))
+    try {
+      run(root, ["init", "-b", "main"])
+      run(root, ["config", "commit.gpgsign", "false"])
+      await fs.promises.writeFile(path.join(root, "file.txt"), "base\n")
+      run(root, ["add", "."])
+      run(root, ["commit", "-m", "base"])
+      run(root, ["remote", "add", "origin", "."])
+      run(root, ["update-ref", "refs/remotes/origin/main", "HEAD"])
+      run(root, ["branch", "--set-upstream-to=origin/main", "main"])
+      for (const tree of trees) run(root, ["worktree", "add", "-b", tree.branch, tree.path, "main"])
+      const alias = path.join(root, "alias")
+      fs.symlinkSync(trees[0]!.path, alias)
+      trees[0]!.path = alias
+      await fs.promises.appendFile(path.join(root, "edited", "file.txt"), "more\n")
+
+      const git = new RecordingGitOps()
+      const emitted: WorktreeStats[][] = []
+      const local: number[] = []
+      const poller = new GitStatsPoller({
+        getWorktrees: () => trees,
+        getWorkspaceRoot: () => root,
+        onStats: (stats) => emitted.push(stats),
+        onLocalStats: (stats) => local.push(stats.files),
+        log: () => undefined,
+        intervalMs: 60_000,
+        git,
+      })
+
+      poller.setEnabled(true)
+      await waitFor(() => emitted.length >= 1 && local.length >= 1, 2_000)
+      const commands = (cmd: string) => git.commands.filter((item) => item.cwd !== root && item.args.includes(cmd))
+      expect(git.worktreeCalls).toBe(0)
+      expect(commands("status")).toHaveLength(3)
+      expect(commands("diff")).toHaveLength(2)
+      expect(commands("merge-base")).toHaveLength(0)
+      expect(emitted[0]?.map((row) => row.additions)).toEqual([0, 0, 1])
+
+      // Refresh after the base diverges. Only the worker's own changes should count.
+      await fs.promises.writeFile(path.join(root, "second", "untracked.txt"), "new\nfile\n")
+      run(path.join(root, "edited"), ["commit", "-am", "work"])
+      await fs.promises.writeFile(path.join(root, "independent.txt"), "new on main\n")
+      run(root, ["add", "independent.txt"])
+      run(root, ["commit", "-m", "independent change"])
+      run(root, ["update-ref", "refs/remotes/origin/main", "HEAD"])
+
+      git.commands.length = 0
+      const refreshed = await poller.snapshot(true)
+      await git.settle(poller)
+      expect(commands("diff")).toHaveLength(3)
+      expect(commands("merge-base")).toHaveLength(0)
+      expect(refreshed.worktrees.map((row) => row.additions)).toEqual([0, 2, 1])
+      expect(refreshed.worktrees[2]).toEqual({
+        worktreeId: "edited",
+        files: 1,
+        additions: 1,
+        deletions: 0,
+        ahead: 1,
+        behind: 1,
+      })
+    } finally {
+      await remove(root)
+    }
   })
 
   it("preserves local stats when diff fails after initial success", async () => {

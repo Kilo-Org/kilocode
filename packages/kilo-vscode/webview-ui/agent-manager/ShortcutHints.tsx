@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js"
+import { createMemo, For, Show } from "solid-js"
 import { useLanguage } from "../src/context/language"
 import { ShortcutKeys } from "../src/components/shared/ShortcutKeys"
 import type { ManagerContext } from "../src/v2/shortcut-hint"
@@ -47,13 +47,22 @@ export function createShortcutHints(opts: {
       panel: opts.sidePanel(),
     })
 
-  const rows = () =>
-    hintRows(opts.kb(), {
-      stats: stats(),
-      pr: !!opts.activePR(),
-      worktrees: worktrees(),
-      worktree: opts.selection() !== null && opts.selection() !== LOCAL,
-    })
+  // A nav or stats update must not remount unchanged hints in every cached transcript and wake auto-scroll.
+  const rows = createMemo(
+    () =>
+      hintRows(opts.kb(), {
+        stats: stats(),
+        pr: !!opts.activePR(),
+        worktrees: worktrees(),
+        worktree: opts.selection() !== null && opts.selection() !== LOCAL,
+      }),
+    [],
+    {
+      equals: (a, b) =>
+        a.length === b.length &&
+        a.every((row, i) => row.label === b[i].label && row.bindings.join(" ") === b[i].bindings.join(" ")),
+    },
+  )
 
   const list = () => (
     <Show when={on() && rows().length > 0}>

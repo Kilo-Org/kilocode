@@ -9,7 +9,6 @@ import { Wildcard } from "@opencode/core/util/wildcard"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Agent } from "@opencode/schema/agent"
 import type { Location } from "@opencode/schema/location"
-import type { SessionEvent } from "@opencode/schema/session-event"
 import { Global } from "@opencode/util/global"
 import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import { KiloOrganizationModes } from "../gateway/modes"
@@ -289,8 +288,7 @@ export const Plugin = define({
 
     // Earlier turns show what the previous agent could do. Tell the model once per switch which
     // agent is active now and whether it may change files. A new session has no previous agent.
-    yield* ctx.event.subscribe().pipe(
-      Stream.filter((event): event is SessionEvent.AgentSelected => event.type === "session.agent.selected"),
+    yield* ctx.event.subscribe({ types: ["session.agent.selected"] }).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           const prior = event.data.previous

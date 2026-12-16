@@ -21,6 +21,11 @@ export function canonicalizePath(dir: string): string {
   }
 }
 
+/** Fold an already canonical path the way {@link samePath} compares it. */
+export function foldPath(canonical: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "darwin" || platform === "win32" ? canonical.toLowerCase() : canonical
+}
+
 /**
  * Canonical map/set key for a path, folded on case-insensitive filesystems.
  *
@@ -30,14 +35,34 @@ export function canonicalizePath(dir: string): string {
  * lexical comparison would call every live worktree unregistered.
  */
 export function pathKey(target: string, platform: NodeJS.Platform = process.platform): string {
-  const canonical = canonicalizePath(target)
-  return platform === "darwin" || platform === "win32" ? canonical.toLowerCase() : canonical
+  return foldPath(canonicalizePath(target), platform)
+}
+
+/** Async {@link pathKey}, for scans that must not block the main thread. */
+export async function pathKeyAsync(target: string, platform: NodeJS.Platform = process.platform): Promise<string> {
+  const resolved = path.resolve(target)
+  const canonical = await fs.promises.realpath(resolved).catch(() => resolved)
+  return foldPath(normalizePath(canonical), platform)
+}
+
+/** Resolve each path once per scan, keeping the first match as in findTrackedBranch. */
+export async function trackedPathIndex(
+  tracked: Map<string, string>,
+  platform: NodeJS.Platform = process.platform,
+): Promise<Map<string, string>> {
+  const entries = await Promise.all(
+    [...tracked].map(async ([key, branch]) => [await pathKeyAsync(key, platform), branch] as const),
+  )
+  const index = new Map<string, string>()
+  for (const [folded, branch] of entries) {
+    if (!index.has(folded)) index.set(folded, branch)
+  }
+  return index
 }
 
 /** Compare two canonical paths. Case-insensitive filesystems compare folded. */
 export function samePath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
-  if (platform === "darwin" || platform === "win32") return a.toLowerCase() === b.toLowerCase()
-  return a === b
+  return foldPath(a, platform) === foldPath(b, platform)
 }
 
 /**

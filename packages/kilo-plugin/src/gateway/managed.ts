@@ -362,8 +362,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
       publish(catalog)
       yield* ctx.provider.reload()
     }).pipe(Effect.catchCause(() => Effect.void))
-    yield* ctx.event.subscribe().pipe(
-      Stream.filter((event) => event.type === "config.updated"),
+    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
       Stream.runForEach(() => revalidate),
       Effect.forkScoped({ startImmediately: true }),
     )

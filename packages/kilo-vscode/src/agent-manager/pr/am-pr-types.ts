@@ -41,6 +41,16 @@ export interface GhThread {
   comments?: { nodes?: GhComment[] }
   latest?: { nodes?: GhComment[] }
 }
+export interface GhThreadData {
+  baseRefOid?: string
+  headRefOid?: string
+  viewerDidAuthor?: boolean
+  reviewThreads?: {
+    totalCount: number
+    pageInfo: { hasNextPage: boolean; endCursor?: string | null }
+    nodes: GhThread[]
+  }
+}
 export interface GhReviewRequest {
   requestedReviewer?: GhAuthor
   login?: string
@@ -134,4 +144,5 @@ export interface PRResult {
   checks?: PRStatus["checks"]
   reviewers?: PRStatus["reviewers"]
   unresolvedThreads?: number
+  reviewActivity?: PRStatus["reviewActivity"]
 }
