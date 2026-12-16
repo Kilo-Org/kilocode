@@ -67,6 +67,23 @@ jobs:
           cache: ${{ github.event_name == 'pull_request' }}
 
       # Linux targets compile the bundled Bubblewrap sandbox helper with Zig.
+      - &minisign
+        name: Get Ubuntu minisign without refreshing apt indexes
+        if: runner.os == 'Linux'
+        run: |
+          if command -v minisign >/dev/null; then exit 0; fi
+          # SHA256 from Ubuntu Noble's signed universe/binary-amd64 index. Use the runner's
+          # libsodium; setup-zig still installs via apt if the download or runtime is unavailable.
+          work=$(mktemp -d "$RUNNER_TEMP/minisign.XXXXXXXX")
+          cd "$work"
+          sha256=854c5f9dddaa99a02915f8cacd41e03442cb6cda25f7bbc53c0a3d297bcd064f
+          if curl -fsS --max-time 10 -o minisign.deb https://archive.ubuntu.com/ubuntu/pool/universe/m/minisign/minisign_0.11-1_amd64.deb &&
+             echo "$sha256  minisign.deb" | sha256sum --check &&
+             dpkg-deb --extract minisign.deb . &&
+             ./usr/bin/minisign -v; then
+            echo "$PWD/usr/bin" >> "$GITHUB_PATH"
+          fi
+
       - name: Setup Zig for Linux sandbox helpers
         if: runner.os == 'Linux'
         uses: ./.github/actions/setup-zig
@@ -290,6 +307,7 @@ jobs:
       # Turborepo runs only the package tests that turbo.json lists. The Kilo packages run here instead, so
       # adding one needs no shared upstream patch. `@kilocode/gateway-core` stays in turbo.json.
       # The sandbox engine, RPC and plugin tests all need the release Bubblewrap and unprivileged user namespaces.
+      - *minisign
       - name: Setup Zig for the Linux sandbox helper
         uses: ./.github/actions/setup-zig
 
@@ -337,7 +355,18 @@ jobs:
 
       # BrowserStream inspects isolated-world listeners through CDP; use full Chromium, not the headless shell.
       - name: Install Chromium for the VS Code browser tests
-        run: bun run playwright-core install --with-deps --no-shell chromium
+        run: |
+          # Playwright installs all required packages (including fonts). Don't upgrade the runner's
+          # installed libraries or fetch translations, app metadata and command-not-found indexes.
+          config=/etc/apt/apt.conf.d/99kilo-playwright
+          trap 'sudo rm -f "$config"' EXIT
+          sudo tee "$config" >/dev/null <<'EOF'
+          APT::Get::Upgrade "false";
+          Acquire::Languages "none";
+          Acquire::IndexTargets::deb::DEP-11::DefaultEnabled "false";
+          Acquire::IndexTargets::deb::CNF::DefaultEnabled "false";
+          EOF
+          bun run playwright-core install --with-deps --no-shell chromium
 
       # Limit file workers to three on four vCPUs to leave room for Chromium and child processes.
       - name: Test the VS Code extension
