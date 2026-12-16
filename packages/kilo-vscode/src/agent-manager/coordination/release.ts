@@ -1,15 +1,14 @@
-// A session owns the worktrees of the children it starts: the user cannot delete them, so they are freed when no
-// longer needed. Agent Manager frees a child's worktree when its pull request merges, and its parent frees one with
-// the agent_manager tool. A freed child stays listed under its parent with its conversation and pull request, and
-// reopen gives it a new worktree from the latest base branch. Stopping a child removes it altogether, worktree and all.
+// Agent Manager can free a child's worktree after a merge, or its parent can free it with the agent_manager tool.
+// A freed child stays listed with its conversation and pull request. Reopen gives it a new worktree from the
+// latest base branch. Stopping the child or manually deleting its worktree removes it from the group.
 import type { GitOps } from "../GitOps"
 import type { ProjectContext } from "../project/context"
 import type { ProjectContexts } from "../project/contexts"
 import type { ProjectScope } from "../project/scope"
-import { promoteLifecycleSession, teardownWorktree, type LifecycleHost, type Teardown } from "../provider-lifecycle"
+import { promoteLifecycleSession, teardownChild, teardownWorktree, type LifecycleHost, type Teardown } from "../provider-lifecycle"
 import type { PRStatus } from "../types"
 import type { Worktree } from "../WorktreeStateManager"
-import { cascade, isDeletingSession, withDeleting } from "./cascade"
+import { isDeletingSession } from "./cascade"
 import { ownedLink } from "./links"
 
 export interface ChildSource {
@@ -90,13 +89,7 @@ async function stop(p: ChildSource, input: { sessionId: string; caller: string }
 }
 
 async function release(p: ChildSource, ctx: ProjectContext, worktree: Worktree, opts: Teardown) {
-  const state = ctx.peekState()
-  if (!state) return "its project is no longer available"
-  const targets = cascade(state, worktree.id)
-  if (targets.descendants.length) return "release its child worktrees first"
-  const kept = await withDeleting(targets.sessions, [worktree], () =>
-    p.projectScope.run(ctx, () => teardownWorktree(ctx, p.lifecycleHost, worktree.id, opts)),
-  )
+  const kept = await p.projectScope.run(ctx, () => teardownChild(ctx, p.lifecycleHost, worktree, opts))
   if (!kept) await p.projectScope.run(ctx, () => p.syncWorktrees())
   return kept
 }
