@@ -255,6 +255,23 @@ test("a sibling snapshot cannot replace an alert's retry ID while its worker or 
   expect(t.attempts[1]).toBe(t.attempts[0])
 })
 
+test("a missing retry member doesn't hold up an unrelated ready PR", async () => {
+  using t = setup(1)
+  t.prs.set("api", pr)
+  t.prs.set("web", pr)
+  await advance(100)
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(600)
+  t.prs.delete("api")
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(700)
+  expect(t.prompts[0]?.text).toContain("PR #13")
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(700)
+  expect(t.prompts[1]?.text).toContain("CI failed")
+  expect(t.attempts[2]).toBe(t.attempts[0])
+})
+
 test("completions that settle before ownership loads are delivered once, preserving failures", async () => {
   using t = setup()
   t.project.loading = true
@@ -351,13 +368,26 @@ test("retargeting at identical SHAs rechecks readiness, but ordinary base pushes
   expect(t.prompts).toEqual([])
   t.prs.set("web", retargeted)
   await advance(800)
-  expect(t.prompts[0]?.text).toContain("ready to merge: #12")
+  expect(t.prompts[0]?.text).toContain("merge checks satisfied")
   t.prs.set("web", { ...retargeted, baseRefOid: "next" })
   await advance(800)
   expect(t.prompts).toHaveLength(1)
 })
 
-test("green protected PRs report review readiness, then one merge notice after the last approval", async () => {
+test("a replacement head during retry gets a distinct inbox ID and the current revision", async () => {
+  using t = setup(1)
+  t.prs.set("api", pr)
+  await advance(100)
+  t.prs.set("api", { ...green, headRefOid: "old" })
+  await advance(600)
+  t.prs.set("api", { ...green, headRefOid: "new" })
+  await advance(600)
+  expect(t.attempts).toHaveLength(2)
+  expect(t.attempts[1]).not.toBe(t.attempts[0])
+  expect(t.prompts[0].text).toContain("Head: new")
+})
+
+test("protected PRs batch review readiness, then report each approval independently", async () => {
   using t = setup()
   for (const name of ["api", "web"]) {
     t.updates.delegated(`ses_${name}`)
@@ -369,18 +399,25 @@ test("green protected PRs report review readiness, then one merge notice after t
   t.prs.set("api", waiting)
   t.prs.set("web", { ...waiting, number: 13 })
   await advance(800)
-  expect(t.prompts[0]?.text).toContain("Approval required: #12, #13")
-  expect(t.prompts[0]?.text).not.toContain("ready to merge")
-  t.prs.set("api", { ...green, review: "approved", merge: clean })
+  expect(t.prompts[0]?.text.match(/approval required/g)).toHaveLength(2)
+  expect(t.prompts[0]?.text).not.toContain("merge checks satisfied")
+  expect(epicMessages(t.prompts[0].metadata)).toMatchObject([
+    { from: "ses_api", body: expect.stringContaining("PR #12") },
+    { from: "ses_web", body: expect.stringContaining("PR #13") },
+  ])
+  t.prs.set("api", { ...green, review: "approved", merge: clean, reviewers: [{ login: "reviewer", state: "commented" }] })
   await advance(800)
-  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[1]?.text).toContain('PR #12 of "api": merge checks satisfied')
+  expect(t.prompts[1]?.text).toContain("New review feedback")
+  expect(t.prompts[1]?.text).not.toContain("#13")
   t.prs.set("web", { ...green, number: 13, review: "approved", merge: clean })
   await advance(1400)
-  expect(t.prompts).toHaveLength(2)
-  expect(t.prompts[1]?.text).toContain("ready to merge: #12, #13")
+  expect(t.prompts).toHaveLength(3)
+  expect(t.prompts[2]?.text).toContain('PR #13 of "web": merge checks satisfied')
+  expect(t.prompts[2]?.text).not.toContain("#12")
 })
 
-test("a conflict interrupts group readiness and only wakes the parent once before recovery", async () => {
+test("a conflict shares a batch with a ready sibling, and recovery only announces the fixed PR", async () => {
   using t = setup()
   for (const id of ["api", "web"]) {
     t.updates.delegated(`ses_${id}`)
@@ -394,11 +431,15 @@ test("a conflict interrupts group readiness and only wakes the parent once befor
   expect(t.prompts).toMatchObject([
     { sessionID: "ses_parent", text: expect.stringContaining("PR #12: Merge conflicts with the base branch") },
   ])
-  expect(epicMessages(t.prompts[0].metadata)).toMatchObject([{ from: "ses_api", event: true }])
+  expect(epicMessages(t.prompts[0].metadata)).toMatchObject([
+    { from: "ses_api", event: true },
+    { from: "ses_web", body: expect.stringContaining("merge checks satisfied") },
+  ])
   t.prs.set("api", { ...green, headRefOid: "fixed", merge: clean })
   await advance(800)
   expect(t.prompts).toHaveLength(2)
-  expect(t.prompts[1].text).toContain("ready to merge: #12, #13")
+  expect(t.prompts[1].text).toContain('PR #12 of "api": merge checks satisfied')
+  expect(t.prompts[1].text).not.toContain("#13")
 })
 
 test("batches actionable CI and review changes without waking for routine polls", async () => {
@@ -442,7 +483,9 @@ test("rechecks idle workers, batches shared failures, and drops recoveries and u
   t.prs.set("api", { ...pr, checks: failed })
   t.prs.set("web", { ...green, number: 13 })
   await advance(900)
-  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain("PR #13")
+  expect(t.prompts[1].text).not.toContain("CI failed")
 })
 
 test("delivers a draft without waiting for CI and supervises it once opened", async () => {
@@ -461,7 +504,7 @@ test("delivers a draft without waiting for CI and supervises it once opened", as
   expect(t.prompts[1].text).toContain("CI failed: unit")
 })
 
-test("pending completions wait for one all-ready update, including review resolution", async () => {
+test("a pending sibling cannot hold back readiness, and resolving its review only announces that sibling", async () => {
   using t = setup()
   t.prs.set("api", pr)
   t.prs.set("web", { ...pr, number: 13 })
@@ -473,19 +516,73 @@ test("pending completions wait for one all-ready update, including review resolu
   await advance(800)
   t.prs.set("api", { ...green, review: "approved" })
   await advance(700)
-  expect(t.prompts).toEqual([])
+  expect(t.prompts[0].text).toContain('PR #12 of "api": ready for final review')
+  expect(t.prompts[0].text).not.toContain("#13")
   t.prs.set("web", { ...green, number: 13, unresolvedThreads: 1 })
   await advance(700)
-  expect(t.prompts[0].text).toContain("1 unresolved review thread")
+  expect(t.prompts[1].text).toContain("1 unresolved review thread")
   t.prs.set("web", { ...green, number: 13 })
   await advance(1800)
-  expect(t.prompts).toHaveLength(2)
-  expect(t.prompts[1].text).toContain("ready for final review: #12, #13")
+  expect(t.prompts[2].text).toContain('PR #13 of "web": ready for final review')
+  expect(t.prompts[2].text).not.toContain("#12")
   t.prs.set("api", pr)
   await advance(700)
   t.prs.set("api", green)
   await advance(700)
+  expect(t.prompts).toHaveLength(3)
+})
+
+test("busy and user-owned workers stay quiet while siblings advance, including a new head", async () => {
+  using t = setup()
+  t.updates.delegated("ses_web")
+  t.emit("session.execution.started", "ses_web")
+  t.prs.set("web", { ...green, number: 13 })
+  t.prs.set("api", green)
+  await advance(700) // baseline after restart
+  expect(t.prompts).toEqual([])
+  for (const headRefOid of ["first", "second"]) {
+    t.prs.set("api", { ...green, headRefOid })
+    await advance(800)
+    t.updates.userPrompted("ses_web")
+    t.emit("session.execution.succeeded", "ses_web")
+  }
+  await advance(1000)
   expect(t.prompts).toHaveLength(2)
+  for (const prompt of t.prompts) {
+    expect(prompt.text).toContain("PR #12")
+    expect(prompt.text).not.toContain("#13")
+  }
+})
+
+test("a mixed batch retains readiness alongside a new failure, with no repeat on unchanged snapshots", async () => {
+  using t = setup()
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13 })
+  await advance(100)
+  t.prs.set("api", { ...green, merge: clean })
+  await advance(300)
+  t.prs.set("web", { ...pr, number: 13, checks: failed })
+  await advance(700)
+  await advance(1500)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("merge checks satisfied")
+  expect(t.prompts[0].text).toContain("PR #13: CI failed: unit")
+})
+
+test("a request for evidence on the same green revision returns the worker's result once", async () => {
+  using t = setup()
+  t.prs.set("api", { ...green, headRefOid: "fixed", merge: clean })
+  for (const turn of [1, 2]) {
+    t.updates.prompted("ses_parent", "ses_api")
+    t.emit("session.execution.started", "ses_api")
+    t.emit("session.execution.succeeded", "ses_api")
+    await advance(10)
+    await advance(1200)
+    expect(t.prompts).toHaveLength(turn)
+  }
+  expect(t.prompts[0].text).toContain("merge checks satisfied")
+  expect(t.prompts[1].text).toContain("Done** ses_api")
+  expect(t.prompts[1].text).not.toContain("merge checks satisfied")
 })
 
 test("one wake for a worker that resolved its review before finishing and then merged cleanly", async () => {
@@ -504,7 +601,7 @@ test("one wake for a worker that resolved its review before finishing and then m
   expect(t.prompts).toHaveLength(1)
 })
 
-test("a failure just before an all-ready notice still collects sibling failures", async () => {
+test("a failure just before a readiness notice still collects sibling failures", async () => {
   using t = setup()
   for (const name of ["api", "web"]) {
     t.updates.delegated(`ses_${name}`)
