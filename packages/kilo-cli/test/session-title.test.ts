@@ -682,6 +682,8 @@ describe("KiloSessionTitle.node", () => {
       yield* Effect.yieldNow
 
       expect(requests).toHaveLength(2)
+      expect(JSON.stringify(requests[1]?.messages)).toContain("Current title: User title before inner.generate")
+      expect(JSON.stringify(requests[1]?.system)).not.toContain("Return the current title exactly as written")
       expect((yield* store.get(sessionID))?.title).toBe("User title before inner.generate")
     }),
   )
