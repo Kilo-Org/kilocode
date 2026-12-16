@@ -98,12 +98,11 @@ test("review from a nested linked worktree falls back to reading the checkout fr
               return item.payload.text
             })
 
-          // The session's view is clean (every change is a sibling), so bare /review picks the branch, read from the
-          // root, which covers the sibling work in progress too; explicit `uncommitted` keeps the working tree.
-          expect(yield* review("")).toContain("target: branch")
+          // Bare /review uses the recorded worktree base even when all changes are outside the session's view.
           for (const text of ["", "uncommitted"]) {
             const prompt = yield* review(text)
-            expect(prompt).toContain(text === "" ? "target: branch" : "target: uncommitted")
+            expect(prompt).toContain(text === "" ? "target: worktree" : "target: uncommitted")
+            if (!text) expect(prompt).toContain("base: main (from worktree)")
             expect(prompt).toContain("visible: only `inside/deeper`")
             expect(prompt).not.toContain("The complete diff is below")
             expect(prompt).toContain(text === "" ? "`git diff <merge-base>`" : "`git diff HEAD`")
@@ -124,7 +123,7 @@ test("review from a nested linked worktree falls back to reading the checkout fr
           // Every change is outside the session's directory, so its view is clean: still no "No changes" failure.
           for (const text of ["branch main", ""]) {
             const prompt = yield* review(text)
-            expect(prompt).toContain("target: branch")
+            expect(prompt).toContain(text === "" ? "target: worktree" : "target: branch")
             expect(prompt).toContain("visible: only `inside/deeper`")
             expect(prompt).not.toContain("The complete diff is below")
           }
