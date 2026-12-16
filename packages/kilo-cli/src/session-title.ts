@@ -1,5 +1,6 @@
 export * as KiloSessionTitle from "./session-title"
 
+import { Message, SystemPart } from "@opencode/ai/effect"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
@@ -26,12 +27,57 @@ const RenameTracker = Context.Reference<RenameCall | undefined>("@kilocode/Sessi
   defaultValue: () => undefined,
 })
 
+const intent = `Name the user's original objective. Use later messages to clarify it, especially if the opening was vague.
+Don't switch to a follow-up like testing, reviewing changes, or opening a PR unless that was the original task.`
+const refine = `You are checking an existing title, not writing a new one. ${intent}
+Return the current title exactly as written if it identifies the task. This takes priority over wording and length preferences.
+Do not rename a reported symptom to a possible cause or suggested fix.
+Only replace a misleading or vague title when the conversation establishes a clearer task, e.g. "Debugging help" becomes "Missing invoices in CSV exports".`
+
+function titleRequest(request: SessionContext.Interface["request"]): SessionContext.Interface["request"] {
+  return {
+    ...request,
+    title: Effect.fn("KiloSessionTitle.request")(function* (input) {
+      const message = input.messages[0]
+      const part = message?.content[0]
+      if (message?.role !== "user" || part?.type !== "text") return yield* request.title(input)
+      // Core asks for a different title on every regeneration. Only manual regeneration requires that.
+      const suffix = "Reply with only a different title."
+      if (!part.text.endsWith(suffix)) return yield* request.title(input)
+      const call = yield* RenameTracker
+      const manual = call?.expectedTitle === undefined
+      const text = manual ? part.text : part.text.slice(0, -suffix.length) + "Reply with only the title."
+      return yield* request.title({
+        ...input,
+        system: [...input.system, SystemPart.make(manual ? intent : refine)],
+        messages: [Message.user(text)],
+      })
+    }),
+  }
+}
+
 const State = Schema.Union([
   Schema.Struct({ status: Schema.tag("initial"), title: Schema.String }),
   Schema.Struct({ status: Schema.tag("done") }),
 ])
 const decodeState = Schema.decodeUnknownOption(State)
 const decodeRenamed = Schema.decodeUnknownOption(SessionEvent.Renamed.data)
+const decodeInjected = Schema.decodeUnknownOption(Schema.Struct({ injected: Schema.Struct({ title: Schema.String }) }))
+
+// An expanded /review can fill the entire recent-history budget. Omit the review
+// and its findings unless the review itself was the original task.
+function titleContext(messages: SessionMessage.Info[]) {
+  let hasRequest = messages[0]?.type === "compaction"
+  let reviewing = false
+  return messages.filter((message) => {
+    if (message.type === "user") {
+      const command = Option.getOrUndefined(decodeInjected(message.metadata?.kilo))?.injected.title
+      reviewing = hasRequest && /^\/review(?:\s|$)/.test(command ?? "")
+      hasRequest = true
+    }
+    return !reviewing
+  })
+}
 
 const key = (sessionID: Session.ID) => `${PREFIX}${sessionID}`
 
@@ -107,10 +153,16 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const store = yield* SessionStore.Service
+    const context = yield* SessionContext.Service
     const location = yield* Location.Service
     const kv = yield* KV.Service
     const inner = yield* Layer.build(SessionTitle.layer).pipe(
       Effect.provideService(Bus.Service, wrapBus(bus, store)),
+      Effect.provideService(SessionContext.Service, { ...context, request: titleRequest(context.request) }),
+      Effect.provideService(SessionStore.Service, {
+        ...store,
+        context: (sessionID) => store.context(sessionID).pipe(Effect.map(titleContext)),
+      }),
       Effect.map(Context.get(SessionTitle.Service)),
     )
     const refinements = yield* FiberMap.make<Session.ID, void, never>()
