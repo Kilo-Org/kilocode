@@ -410,6 +410,15 @@ it.instance(
       yield* billing.create(personalSession)
       expect(yield* billing.check(personalSession)).toBeNull()
       expect(yield* billing.check(personalSession)).toBeNull()
+
+      // Legacy v7.9.0 org session pinned with { binding: null } remains refused after logout.
+      const legacyOrg = SessionID.make("ses_legacy_null_pin_org")
+      yield* Visibility.remember(storage, legacyOrg, crypto.randomUUID())
+      yield* db.run(
+        `INSERT INTO kilo_session_billing (id, history, pin) VALUES ('${legacyOrg}', '{"fresh":true}', '{"binding":null}')`,
+      )
+      const legacyErr = yield* billing.check(legacyOrg).pipe(Effect.flip)
+      expect(legacyErr.reason).toBe("session_scope_changed")
     }),
   { config: { formatter: false, lsp: false, hide_prompt_training_models: true } },
 )

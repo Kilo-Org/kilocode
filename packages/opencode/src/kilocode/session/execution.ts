@@ -126,6 +126,9 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     const visible = yield* Visibility.organization(storage, root)
     if (visible != null && visible !== org) return yield* changed()
     if (saved?.pin) {
+      // Pre-upgrade organization sessions stored { binding: null } with their org in Visibility;
+      // allow them only while the active organization still matches that recorded visibility org.
+      if (saved.pin.binding === null && binding !== null && visible === org) return null
       if (!matches(saved.pin.binding, binding ?? undefined)) return yield* changed()
       return null
     }
