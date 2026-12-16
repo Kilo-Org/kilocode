@@ -20,7 +20,8 @@ describe("cloud session read responses", () => {
       }],
       nextCursor: "2026-04-29 01:16:12.945+00",
     })
-    expect(page.nextCursor).toBe("2026-04-29T01:16:12.945Z")
+    expect(page.nextCursor).toBe("2026-04-29 01:16:12.945+00")
+    expect(normalizeCloudSessions({ cliSessions: [] }).nextCursor).toBeNull()
     expect(page.cliSessions).toMatchObject([{
       created_at: "2026-04-29T01:16:12.945Z",
       updated_at: "2026-04-29T06:46:12.945001+05:30",

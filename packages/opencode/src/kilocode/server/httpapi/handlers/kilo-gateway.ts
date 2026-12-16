@@ -32,7 +32,7 @@ import z from "zod"
 
 const orgId = z.guid()
 const listQuery = z.object({
-  cursor: z.iso.datetime().optional(),
+  cursor: z.string().min(1).max(256).optional(),
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(200)).optional(),
   // Remotes may be URLs, scp-style addresses or local paths; the receiver matches them as opaque text.
   gitUrl: z.string().min(1).max(2048).optional(),

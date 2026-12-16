@@ -88,6 +88,16 @@ function accountMismatch(error: unknown) {
   return typeof error === "object" && error !== null && "error" in error && error.error === "account_mismatch"
 }
 
+/** A fresh local session that the webview can render, not an echo of the cloud session. */
+function importedSession(session: Session, cloudSessionId: string) {
+  return (
+    !!session.id &&
+    session.id !== cloudSessionId &&
+    typeof session.time?.created === "number" &&
+    typeof session.time.updated === "number"
+  )
+}
+
 const sessionDate = z.iso.datetime({ offset: true })
 const cloudPage = z.object({
   cliSessions: z.array(
@@ -98,7 +108,7 @@ const cloudPage = z.object({
       updated_at: sessionDate,
     }),
   ),
-  nextCursor: sessionDate.nullable(),
+  nextCursor: z.string().min(1).nullable(),
 })
 
 /** Fetch cloud sessions list and send to webview. */
@@ -261,7 +271,7 @@ export async function handleImportAndSend(
     console.error("[Kilo New] KiloProvider: Cloud session import failed:", error)
     return fail("retryable")
   }
-  if (!session?.id || session.id === cloudSessionId) return fail("invalid")
+  if (!session || !importedSession(session, cloudSessionId)) return fail("invalid")
 
   // Track the new local session
   ctx.currentSession = session

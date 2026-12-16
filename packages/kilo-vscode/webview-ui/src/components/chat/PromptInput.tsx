@@ -1053,6 +1053,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         dataUrl: file.url,
       }))
     if (target !== draftKey()) {
+      // Do not overwrite a newer draft saved for that conversation before the failure arrived.
+      if (
+        (drafts.get(target) ?? "").trim() ||
+        reviewDrafts.get(target)?.length ||
+        imageDrafts.get(target)?.length ||
+        references.get(target)?.length
+      )
+        return
       saveDraft(target, draft, comments, images, scrollDrafts.get(target) ?? 0, browser, [])
       return
     }

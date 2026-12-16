@@ -818,7 +818,7 @@ export function managedAccount(
       if (
         state !== owner ||
         version() !== stamp ||
-        snapshot.projection.state.version !== status.version ||
+        cached?.projection.state.version !== status.version ||
         (accountVersion === undefined && !sameTenant())
       ) {
         throw fail("inactive")

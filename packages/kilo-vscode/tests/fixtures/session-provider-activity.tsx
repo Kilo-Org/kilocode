@@ -1293,6 +1293,26 @@ try {
     await settle()
     assert.equal(input().value, "Continue after switching away")
   }
+  {
+    await seed("Late failure must not win", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    value.setCurrentSessionID("other-composer")
+    await settle()
+    savePromptDraft("acceptance:session:cloud:preview", "Newer cloud draft", [], [])
+    await emit({
+      type: "sendMessageFailed",
+      error: "The account or workspace changed. Your message was not sent.",
+      text: request.text,
+      sessionID: "cloud:preview",
+      messageID: request.messageID,
+      files: request.files,
+    })
+    assert.equal(drafts.get("acceptance:session:cloud:preview"), "Newer cloud draft")
+    assert.equal(imageDrafts.get("acceptance:session:cloud:preview")?.length ?? 0, 0)
+  }
   for (const success of [false, true]) {
     for (const cancel of ["button", "escape"] as const) {
       await seed("/goal")

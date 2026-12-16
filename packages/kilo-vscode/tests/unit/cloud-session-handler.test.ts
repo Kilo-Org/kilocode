@@ -179,6 +179,28 @@ describe("cloud session list handler", () => {
     ])
   })
 
+  it("rejects an imported session without timestamps before sending", async () => {
+    const sent: unknown[] = []
+    let prompts = 0
+    const client = {
+      kilo: { cloud: { session: { import: async () => ({ data: { id: "local" } }) } } },
+      session: {
+        promptAsync: async () => {
+          prompts++
+        },
+      },
+    } as unknown as CloudSessionContext["client"]
+    await handleImportAndSend({ ...context(sent), client }, "cloud", "Continue")
+    expect(prompts).toBe(0)
+    expect(sent).toEqual([
+      {
+        type: "cloudSessionImportFailed",
+        cloudSessionId: "cloud",
+        error: "Kilo returned invalid cloud session data. Update Kilo or contact support.",
+      },
+    ])
+  })
+
   it("keeps the unsent prompt when the server reports an account change first", async () => {
     const sent: unknown[] = []
     const client = {
