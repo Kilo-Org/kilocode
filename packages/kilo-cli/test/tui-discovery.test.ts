@@ -35,7 +35,7 @@ for (const compiled of [false, true]) {
       )
       await Bun.write(path.join(config, "themes", "global.json"), JSON.stringify({ source: "global" }))
       // A broken project override must neither shadow the global theme nor hide its siblings.
-      await Bun.write(path.join(cwd, ".kilo2", "themes", "global.json"), "{")
+      await Bun.write(path.join(cwd, ".kilo", "themes", "global.json"), "{")
       await Bun.write(path.join(config, "plugins", "global", "tui.ts"), "export default {}\n")
 
       const env = {
