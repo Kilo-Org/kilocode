@@ -52,6 +52,14 @@
         "Theme assets and the v1 types import from `../../tui/src/theme/*` because `@opencode/theme` exports only `./tui` and `./tui/v1`, not the assets."
       ]
     },
+    "packages/tui/src/theme/discovery.ts": {
+      "mirror": "packages/kilo-cli/src/tui-theme-discovery.ts",
+      "sha": "d2bbfa7a819b33b204943208407587d2f188f189",
+      "why": "The TUI parses theme files before plugins can intervene. A single JSON syntax error rejects the entire scan and resets the active theme.",
+      "invariants": [
+        "Skip malformed JSON per file without shadowing an earlier valid theme of the same name. Keep upstream file ordering and filesystem error handling."
+      ]
+    },
     "packages/tui/src/util/config-directories.ts": {
       "mirror": "packages/kilo-cli/src/tui-config-directories.ts",
       "sha": "da61a3451dc5bba7f3dd127d43a5d3b59eed3de3",
