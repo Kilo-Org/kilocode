@@ -92,6 +92,18 @@ class KiloCliDataParserTest {
                     """{"directory":"/wrapper","payload":{"type":"x","properties":{"directory":"/inner"}}}""",
                 ),
             )
+            assertEquals(
+                "/tmp/repo ",
+                KiloCliDataParser.extractEventDirectory(
+                    """{"directory":"/tmp/repo ","payload":{"type":"x","properties":{}}}""",
+                ),
+            )
+            assertEquals(
+                "/tmp/repo ",
+                KiloCliDataParser.extractEventDirectory(
+                    """{"type":"x","properties":{"directory":"/tmp/repo "}}""",
+                ),
+            )
             assertNull(KiloCliDataParser.extractEventDirectory("""{"type":"global.disposed"}"""))
             assertNull(
                 KiloCliDataParser.extractEventDirectory(

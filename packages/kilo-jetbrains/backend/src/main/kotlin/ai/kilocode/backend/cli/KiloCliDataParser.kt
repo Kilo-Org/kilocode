@@ -149,15 +149,14 @@ object KiloCliDataParser {
      */
     fun extractEventDirectory(data: String): String? {
         val obj = tryParseObject(data) ?: return null
-        val outer = (obj["directory"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()
-        if (!outer.isNullOrEmpty()) return outer
+        val outer = (obj["directory"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+        if (outer != null) return outer
         val payload = obj["payload"] as? JsonObject ?: obj
         val props = payload["properties"] as? JsonObject ?: return null
         return (props["directory"] as? JsonPrimitive)
             ?.takeIf { it.isString }
             ?.contentOrNull
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+            ?.takeIf { it.isNotBlank() }
     }
 
     /**

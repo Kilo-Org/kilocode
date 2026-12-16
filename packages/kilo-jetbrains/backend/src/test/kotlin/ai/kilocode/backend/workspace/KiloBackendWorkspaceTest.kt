@@ -26,6 +26,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -696,10 +698,7 @@ class KiloBackendWorkspaceTest {
         assertTrue(mock.awaitSseConnection(), "SSE client did not connect")
         val before = mock.requestCount("/provider")
 
-        mock.pushEvent(
-            "server.instance.disposed",
-            """{"directory":"/repo/other","payload":{"type":"server.instance.disposed","properties":{"directory":"/repo/other"}}}""",
-        )
+        mock.pushEvent("server.instance.disposed", disposedEvent("/repo/other"))
         assertTrue(
             log.awaitMessage(5_000) { it.contains("ignored by workspace ${ws.directory}") },
             "the unrelated instance disposal was not processed; logs=${log.messages}",
@@ -708,10 +707,7 @@ class KiloBackendWorkspaceTest {
         assertIs<KiloWorkspaceState.Ready>(ws.state.value)
 
         mock.providers = OPENAI_PROVIDERS_JSON
-        mock.pushEvent(
-            "server.instance.disposed",
-            """{"directory":"${ws.directory}","payload":{"type":"server.instance.disposed","properties":{"directory":"${ws.directory}"}}}""",
-        )
+        mock.pushEvent("server.instance.disposed", disposedEvent(ws.directory))
         val state = withTimeout(15_000) {
             ws.state.first {
                 it is KiloWorkspaceState.Ready &&
@@ -720,6 +716,70 @@ class KiloBackendWorkspaceTest {
         } as KiloWorkspaceState.Ready
         assertEquals("openai", state.providers.providers[0].id)
     }
+
+    @Test
+    fun `directory-less instance disposal reloads the workspace`() = runBlocking {
+        mock.providers = PROVIDERS_JSON
+        mock.agents = AGENTS_JSON
+        mock.commands = COMMANDS_JSON
+        mock.skills = SKILLS_JSON
+
+        val port = mock.start()
+        val http = KiloBackendHttpClients.api(mock.password)
+        val api = DefaultApi(basePath = "http://127.0.0.1:$port", client = http)
+        val events = MutableSharedFlow<SseEvent>(extraBufferCapacity = 8)
+        val sessions = KiloBackendSessionManager(scope, log)
+        val manager = KiloBackendWorkspaceManager(scope, sessions, log)
+        manager.start(api, http, port, events)
+        try {
+            val ws = manager.get(project.toString())
+            loaded(ws)
+            assertTrue(
+                log.awaitMessage(5_000) { it.contains("Started watching global SSE events for workspace $project") },
+                "workspace watcher did not start; logs=${log.messages}",
+            )
+            mock.providers = OPENAI_PROVIDERS_JSON
+            assertTrue(
+                events.tryEmit(SseEvent("server.instance.disposed", """{"type":"server.instance.disposed"}""")),
+                "failed to emit legacy disposal event",
+            )
+            val state = withTimeout(15_000) {
+                ws.state.first {
+                    it is KiloWorkspaceState.Ready &&
+                        it.providers.providers.firstOrNull()?.id == "openai"
+                }
+            } as KiloWorkspaceState.Ready
+            assertEquals("openai", state.providers.providers[0].id)
+        } finally {
+            manager.stop()
+            KiloBackendHttpClients.shutdown(http)
+        }
+    }
+
+    @Test
+    fun `sameDirectory resolves symlinked leaves and deleted paths`() = runBlocking {
+        val real = Files.createDirectories(root.resolve("real"))
+        val link = root.resolve("link")
+        val linked = runCatching { Files.createSymbolicLink(link, real) }.isSuccess
+        if (!linked) return@runBlocking
+        assertTrue(sameDirectory(link.toString(), real.toString()))
+
+        val child = Files.createDirectories(real.resolve("child"))
+        Files.delete(child)
+        assertTrue(sameDirectory(link.resolve("child").toString(), child.toString()))
+        assertFalse(sameDirectory("\u0000", real.toString()))
+        assertFalse(sameDirectory(null, real.toString()))
+    }
+
+    private fun disposedEvent(dir: String?): String = buildJsonObject {
+        if (dir != null) put("directory", JsonPrimitive(dir))
+        put("payload", buildJsonObject {
+            put("type", JsonPrimitive("server.instance.disposed"))
+            put("properties", buildJsonObject {
+                if (dir != null) put("directory", JsonPrimitive(dir))
+            })
+        })
+    }.toString()
 
     @Test
     fun `SSE global disposed triggers full app reload with new data`() = runBlocking {

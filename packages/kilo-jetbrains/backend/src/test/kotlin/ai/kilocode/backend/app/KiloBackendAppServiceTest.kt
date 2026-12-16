@@ -1899,6 +1899,47 @@ class KiloBackendAppServiceTest {
         watch.cancel()
     }
 
+    @Test
+    fun `directory-less instance disposal keeps the full reload fallback`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        val initial = ready(svc)
+        assertTrue(mock.awaitSseConnection(), "SSE client did not connect")
+
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_a", "/repo/a"))
+        mock.pushEvent("session.created", sessionLifecycle("session.created", "ses_b", "/repo/b"))
+        withTimeout(5_000) {
+            while (
+                svc.sessions.sessionDirectory("ses_a") != "/repo/a" ||
+                svc.sessions.sessionDirectory("ses_b") != "/repo/b"
+            ) delay(10)
+        }
+        mock.pushEvent("session.status", sessionStatus("ses_a", "busy"))
+        mock.pushEvent("session.status", sessionStatus("ses_b", "busy"))
+        withTimeout(5_000) {
+            svc.sessions.statuses.first { it["ses_a"]?.type == "busy" && it["ses_b"]?.type == "busy" }
+        }
+
+        val interrupted = Channel<String>(Channel.UNLIMITED)
+        val events = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            svc.chat.events.collect {
+                if (it is ChatEventDto.SessionInterrupted) interrupted.trySend(it.sessionID)
+            }
+        }
+        val before = mock.requestCount("/global/config")
+
+        mock.pushEvent("server.instance.disposed", """{"type":"server.instance.disposed"}""")
+
+        val ids = setOf(withTimeout(5_000) { interrupted.receive() }, withTimeout(5_000) { interrupted.receive() })
+        assertEquals(setOf("ses_a", "ses_b"), ids)
+        assertTrue(
+            mock.awaitRequestCount("/global/config", before + 1),
+            "directory-less disposal must trigger a full reload; logs=${log.messages}",
+        )
+        withTimeout(15_000) { svc.appState.first { it is KiloAppState.Ready && it.rev > initial.rev } }
+        events.cancel()
+    }
+
     /** One wrapped `session.created` GlobalEvent the CLI's global SSE endpoint would send. */
     private fun sessionLifecycle(type: String, id: String, dir: String): String =
         """{"directory":"$dir","payload":{"type":"$type","properties":{"sessionID":"$id","info":""" +
