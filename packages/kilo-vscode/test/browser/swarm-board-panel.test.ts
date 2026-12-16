@@ -40,7 +40,7 @@ test.skipIf(!executable)(
 
       const panel = page.locator(".am-board-panel")
       // The inspector shell can be visible before the board posts render.
-      const post = panel.getByText("Board post from main")
+      const post = panel.getByText("Board post from main", { exact: true })
       await post.waitFor({ state: "visible" })
       expect(await panel.evaluate((element) => element.classList.contains("am-board-panel-visible"))).toBe(true)
       expect(await post.count()).toBe(1)
@@ -69,6 +69,7 @@ test.skipIf(!executable)(
       await page.getByText("Reset this board?", { exact: true }).waitFor({ state: "visible" })
       await page.getByRole("button", { name: "Cancel", exact: true }).click()
       await page.getByText("Reset this board?", { exact: true }).waitFor({ state: "hidden" })
+      await post.waitFor({ state: "visible" })
       expect(await post.count()).toBe(1)
 
       await page.goto("http://webview.test/?worker", { waitUntil: "commit" })

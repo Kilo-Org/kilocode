@@ -316,4 +316,53 @@ input.dispatchEvent(new Event("input", { bubbles: true }))
 assert.ok(question.root.querySelector('button[aria-label="Send"][data-icon="send"]:not(:disabled)'), "a question reply offers Send")
 question.dispose()
 
+// History unmounts the session view while the webview provider keeps receiving host messages.
+const { createSignal, Show } = await import("solid-js")
+const { createPermissionPresentation } = await import("../../webview-ui/src/v2/permission-presentation")
+const { createAutoApproveFailures } = await import("../../src/auto-approve-state")
+const failures = createAutoApproveFailures()
+const [chat, setChat] = createSignal(true)
+const [pending, setPending] = createSignal(["per_a"])
+function Dock() {
+  const approval = createAutoApprove()
+  const visible = createPermissionPresentation({
+    session: () => "ses_a",
+    requests: () => pending().map((id) => ({ id, sessionID: "ses_a", action: "shell", resources: ["pwd"] })),
+    autoApprove: approval.enabled,
+    failed: approval.failed,
+  })
+  return <span>{visible()?.id}</span>
+}
+const history = isolate({
+  child: () => (
+    <Show when={chat()}>
+      <Dock />
+    </Show>
+  ),
+})
+assert.equal(history.root.textContent, "")
+post(failures.record("per_a"), window)
+assert.equal(history.root.textContent, "per_a")
+setChat(false)
+assert.equal(history.root.textContent, "")
+post(failures.record("per_b"), window)
+setChat(true)
+assert.equal(history.root.textContent, "per_a")
+setPending(["per_b"])
+assert.equal(history.root.textContent, "per_b")
+history.dispose()
+
+// A replacement webview receives failures from both before and during startup.
+failures.record("per_closed")
+const replay = failures.replayOnce((message) => post(message, window))
+failures.record("per_starting")
+setPending(["per_closed", "per_starting"])
+const reopened = isolate({ child: () => <Dock /> })
+assert.equal(reopened.root.textContent, "")
+replay()
+assert.equal(reopened.root.textContent, "per_closed")
+setPending(["per_starting"])
+assert.equal(reopened.root.textContent, "per_starting")
+reopened.dispose()
+
 await window.happyDOM.close()

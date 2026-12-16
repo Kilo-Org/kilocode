@@ -1,7 +1,12 @@
 // The host-side auto-approve sweep. The toggle is one persisted global state, and v1 replied to every permission
 // request in the extension host (src/commands/toggle-auto-approve.ts on main). The webview only renders the toggle and
 // persists it, so sessions in worktrees the panel is not showing are approved while it is closed too.
-import type { OpenCodeClient, OpenCodeEvent, PermissionRequest } from "@opencode/client"
+import {
+  isPermissionNotFoundError,
+  type OpenCodeClient,
+  type OpenCodeEvent,
+  type PermissionRequest,
+} from "@opencode/client"
 import { canAutoApprove } from "../shared/auto-approve-eligibility"
 
 /** Cap on remembered request IDs, so a long-lived host does not grow the set forever. */
@@ -23,7 +28,7 @@ export type AutoApproveReply = (request: PermissionRequest) => Promise<unknown>
  * Framework-free core of the auto-approve reaction. It dedupes requests across the event stream and the pending
  * sweep, so a request picked up by both triggers is still replied to once.
  */
-export function createAutoApproveController(reply: AutoApproveReply) {
+export function createAutoApproveController(reply: AutoApproveReply, failed?: (id: string) => void) {
   const responded = new Set<string>()
   let enabled = false
 
@@ -34,8 +39,12 @@ export function createAutoApproveController(reply: AutoApproveReply) {
       if (responded.size <= RESPONDED_LIMIT) break
       responded.delete(oldest)
     }
-    // A failed reply leaves the request pending, so allow a later sweep to retry it.
-    void reply(request).catch(() => responded.delete(request.id))
+    void reply(request).catch((error: unknown) => {
+      // Another client may have answered before our reply reached the server.
+      if (isPermissionNotFoundError(error)) return
+      responded.delete(request.id)
+      failed?.(request.id)
+    })
   }
 
   return {
@@ -56,6 +65,7 @@ export function createAutoApproveController(reply: AutoApproveReply) {
 export type HostAutoApproveState = {
   /** The persisted toggle. Read at each decision, so a change applies without restarting the sweep. */
   enabled: () => boolean
+  failed?: (id: string) => void
   /** The directory the sidebar works in, which may not be the checkout root the panel uses. */
   directory: string
 }
@@ -88,10 +98,12 @@ export function createHostAutoApprove(input: {
   directories: () => readonly string[]
   log: (message: string) => void
 }) {
-  const controller = createAutoApproveController((request) =>
-    input
-      .client()
-      .then((api) => api.permission.reply({ sessionID: request.sessionID, requestID: request.id, decision: "once" })),
+  const controller = createAutoApproveController(
+    async (request) => {
+      const api = await input.client()
+      return api.permission.reply({ sessionID: request.sessionID, requestID: request.id, decision: "once" })
+    },
+    (id) => hostState?.failed?.(id),
   )
 
   const enabled = () => hostState?.enabled() ?? false
@@ -109,15 +121,16 @@ export function createHostAutoApprove(input: {
     const directories = new Set([...(hostState ? [hostState.directory] : []), ...input.directories()])
     void input
       .client()
-      .then(async (api) => {
-        const lists = await Promise.all(
-          [...directories].map((directory) =>
-            api.permission.request.list({ location: { directory } }).catch(() => undefined),
-          ),
-        )
-        sync()
-        for (const list of lists) if (list) controller.approve(list.data)
-      })
+      .then((api) =>
+        Promise.all(
+          [...directories].map(async (directory) => {
+            const list = await api.permission.request.list({ location: { directory } }).catch(() => undefined)
+            if (!list) return
+            sync()
+            controller.approve(list.data)
+          }),
+        ),
+      )
       .catch((error: unknown) => input.log(`Auto-approve sweep failed: ${String(error)}`))
   }
 

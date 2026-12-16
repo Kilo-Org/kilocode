@@ -569,6 +569,7 @@ export type ToWebview =
   | { type: "modelSelectorExpandedLoaded"; value: boolean }
   | { type: "modelPreferencesLoaded"; value: ModelPreferences }
   | { type: "autoApproveStateLoaded"; value: boolean }
+  | { type: "autoApproveFailed"; requestIDs: readonly string[] }
   | { type: "workStyleLoaded"; style: WorkStyleState }
   | { type: "workStyleApplied"; style: WorkStyle }
   | { type: "workStyleApplyFailed"; message: string; rollbackFailed: boolean }
