@@ -222,8 +222,21 @@ export class AgentUpdates {
   private async hasSubagents(sessionID: string) {
     return this.deps
       .client()
-      .then((client) => client.experimental.job.list({ sessionID, kind: "subagent", status: "running" }))
-      .then((jobs) => jobs.length > 0)
+      .then(async (client) => {
+        const jobs = await client.experimental.job.list({ sessionID, descendants: true, kind: "subagent", status: "running" })
+        if (jobs.length) return true
+
+        // A grandchild's result can wake its parent after both jobs have been consumed.
+        // Follow active sessions up through idle ancestors, visiting shared parents once.
+        const pending = new Set(Object.keys(await client.session.active()))
+        pending.delete(sessionID)
+        for (const id of pending) {
+          const session = await client.session.get({ sessionID: id })
+          if (session.parentID === sessionID) return true
+          if (session.parentID) pending.add(session.parentID)
+        }
+        return false
+      })
       .catch((error: unknown) => {
         this.deps.log("Could not check running subagents:", error)
         return undefined // Retry on the existing deferred completion pass.

@@ -26,6 +26,10 @@ function setup(failures = 0) {
   const freed: string[] = []
   const hidden = new Set<string>()
   const nested = new Set<string>()
+  const grandchildren = new Set<string>()
+  const active = new Set<string>()
+  const parents = new Map<string, string>()
+  const answers = new Map<string, string>()
   const project = { loading: false, jobsOffline: false }
   let dispatch: (event: OpenCodeEvent) => void
   const updates = new AgentUpdates({
@@ -42,17 +46,23 @@ function setup(failures = 0) {
       return () => undefined
     },
     client: async () => ({
-      experimental: { job: { list: async (input: { sessionID: string; kind: string; status: string }) => {
+      experimental: { job: { list: async (input: { sessionID: string; kind: string; status: string; descendants?: boolean }) => {
         if (project.jobsOffline) throw new Error("offline")
-        return input.kind === "subagent" && input.status === "running" && nested.has(input.sessionID) ? [{ id: "ses_native" }] : []
+        if (input.kind !== "subagent" || input.status !== "running") return []
+        if (input.descendants && grandchildren.has(input.sessionID)) return [{ id: "ses_grandchild", sessionID: "ses_native" }]
+        return nested.has(input.sessionID) ? [{ id: "ses_native" }] : []
       } } },
-      session: { synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
-        attempts.push(input.id)
-        if (attempts.length <= failures) throw new Error("offline")
-        prompts.push(input)
-      } },
+      session: {
+        active: async () => Object.fromEntries([...active].map((id) => [id, { type: "running" }])),
+        get: async ({ sessionID }: { sessionID: string }) => ({ parentID: parents.get(sessionID) }),
+        synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
+          attempts.push(input.id)
+          if (attempts.length <= failures) throw new Error("offline")
+          prompts.push(input)
+        },
+      },
       message: { list: async ({ sessionID }: { sessionID: string }) => ({
-        data: [{ type: "assistant", content: [{ type: "text", text: `**Done** ${sessionID}` }] }],
+        data: [{ type: "assistant", content: [{ type: "text", text: answers.get(sessionID) ?? `**Done** ${sessionID}` }] }],
       }) },
     }) as never,
     free: async (child) => {
@@ -65,7 +75,39 @@ function setup(failures = 0) {
   })
   const emit = (type: string, sessionID: string, data = {}) =>
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
-  return { updates, prompts, attempts, children, hidden, nested, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+  return { updates, prompts, attempts, children, hidden, nested, grandchildren, active, parents, answers, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+}
+
+for (const stage of ["grandchild job", "resumed child", "resumed grandchild"]) {
+  test(`reports only the final worker answer with a ${stage}`, async () => {
+    using t = setup()
+    t.updates.delegated("ses_api")
+    t.answers.set("ses_api", "Waiting for native results")
+    t.parents.set("ses_unrelated", "ses_web")
+    t.parents.set("ses_native", "ses_api")
+    t.parents.set("ses_grandchild", "ses_native")
+    t.active.add("ses_unrelated")
+    if (stage === "grandchild job") t.grandchildren.add("ses_api")
+    if (stage === "resumed child") t.active.add("ses_native")
+    if (stage === "resumed grandchild") t.active.add("ses_grandchild")
+    t.emit("session.execution.succeeded", "ses_api")
+    await advance(10)
+    await advance(300)
+    expect(t.prompts).toEqual([])
+    t.grandchildren.clear()
+    t.active.delete("ses_native")
+    t.active.delete("ses_grandchild")
+    t.emit("session.execution.started", "ses_api")
+    t.answers.set("ses_api", "Verified nested outcome")
+    t.emit("session.execution.succeeded", "ses_api")
+    await advance(10)
+    await advance(600)
+    expect(t.prompts).toHaveLength(1)
+    expect(t.prompts[0].sessionID).toBe("ses_parent")
+    expect(t.prompts[0].text).toContain("Verified nested outcome")
+    expect(t.prompts[0].text).not.toContain("Waiting")
+    expect(t.refreshed).toEqual(["app:api"])
+  })
 }
 
 test("a worker waiting on native subagents reports only its final result, without holding back its sibling", async () => {
