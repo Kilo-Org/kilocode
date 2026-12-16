@@ -811,13 +811,12 @@ class SessionUi(
         if (!hosted && !hostedRef) {
             // A read-only subagent transcript stays interactive for Open all: a subagent can start its
             // own background tasks when its task permission allows it, and VS Code lists those in the
-            // subagent's own view. The readonly flag hides stop/dismiss while keeping row navigation.
+            // subagent's own view. The readonly flag hides stop actions while keeping row navigation.
             agentToolbar = BackgroundAgentToolbar(
                 readonly = readonly,
                 onOpen = ::openSubagent,
                 onCancel = controller::cancelBackgroundAgent,
                 onCancelAll = { jobs -> jobs.forEach(controller::cancelBackgroundAgent) },
-                onDismiss = controller::dismissBackgroundAgents,
                 avatarColor = { id -> AgentAvatarIdentity.palette(controller.model.childSessions())[id] },
             ).also { it.update(controller.model.backgroundAgents) }
         }

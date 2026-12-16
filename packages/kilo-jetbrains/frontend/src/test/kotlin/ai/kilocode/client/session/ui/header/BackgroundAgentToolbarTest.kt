@@ -3,23 +3,30 @@ package ai.kilocode.client.session.ui.header
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.session.background.BackgroundAgent
 import ai.kilocode.client.session.background.BackgroundAgentStatus
+import ai.kilocode.client.session.views.SessionViewIcons
 import ai.kilocode.client.testing.fire
+import ai.kilocode.client.ui.PlainLabel
 import ai.kilocode.client.ui.active.ActiveItem
+import ai.kilocode.client.ui.list.ActiveList
 import ai.kilocode.client.ui.list.activeListCellBounds
-import com.intellij.icons.AllIcons
+import ai.kilocode.client.ui.picker.popupBackground
 import com.intellij.openapi.actionSystem.impl.ActionButton
+import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.UiInterceptors
 import com.intellij.ui.components.JBList
+import com.intellij.util.ui.JBUI
+import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
+import javax.swing.SwingUtilities
 
 class BackgroundAgentToolbarTest : BasePlatformTestCase() {
 
@@ -124,22 +131,12 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         assertEquals(listOf("job1"), cancelled)
     }
 
-    fun `test finished row action dismisses only that agent`() {
-        val dismissed = mutableListOf<Set<String>>()
-        val toolbar = toolbar(onDismiss = { dismissed.add(it) })
+    fun `test finished row has no dismiss action`() {
+        val toolbar = toolbar()
 
         toolbar.update(listOf(agent("job1", BackgroundAgentStatus.COMPLETED)))
-        val popup = popup(toolbar)
-        val cell = popup.items().single().cells.single()
 
-        assertEquals(KiloBundle.message("session.header.agents.dismiss"), cell.label)
-        assertEquals(AllIcons.Actions.Close, cell.icon)
-        assertTrue(cell.iconOnly)
-        assertFalse(cell.alwaysVisible)
-        assertNull(cell.action)
-        popup.clickCell("job1", "dismiss")
-
-        assertEquals(listOf(setOf("job1")), dismissed)
+        assertTrue(popup(toolbar).items().single().cells.isEmpty())
     }
 
     fun `test stop all cancels only running jobs`() {
@@ -156,22 +153,6 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         popup(toolbar).buttons().single { it.label() == KiloBundle.message("session.header.agents.stopAll", 2) }.click()
 
         assertEquals(listOf(listOf("job1", "job3")), cancelled)
-    }
-
-    fun `test clear finished dismisses only terminal jobs`() {
-        val dismissed = mutableListOf<Set<String>>()
-        val toolbar = toolbar(onDismiss = { dismissed.add(it) })
-
-        toolbar.update(
-            listOf(
-                agent("job1", BackgroundAgentStatus.RUNNING),
-                agent("job2", BackgroundAgentStatus.COMPLETED),
-                agent("job3", BackgroundAgentStatus.CANCELLED),
-            ),
-        )
-        popup(toolbar).buttons().single { it.label() == KiloBundle.message("session.header.agents.clearFinished") }.click()
-
-        assertEquals(listOf(setOf("job2", "job3")), dismissed)
     }
 
     fun `test open all opens every listed agent`() {
@@ -262,11 +243,9 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         assertTrue(intercepted.isDisposed)
     }
 
-    fun `test waiting agent is prioritized and excluded from clear finished`() {
-        val dismissed = mutableListOf<Set<String>>()
+    fun `test waiting agent is prioritized and uses custom avatar color`() {
         val colors = mutableListOf<String>()
         val toolbar = toolbar(
-            onDismiss = { dismissed.add(it) },
             avatarColor = { id -> colors.add(id).let { 3 } },
         )
         toolbar.update(
@@ -285,9 +264,67 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         assertTrue(popup.items()[1].icon is AnimatedIcon)
         assertEquals(KiloBundle.message("session.header.agents.waiting"), toolbar.triggerAvatar("waiting")?.toolTipText)
         assertTrue("ses_waiting" in colors)
+    }
 
-        popup.buttons().single { it.label() == KiloBundle.message("session.header.agents.clearFinished") }.click()
-        assertEquals(listOf(setOf("done")), dismissed)
+    fun `test popup aligns header actions with padded list`() {
+        val toolbar = toolbar()
+        toolbar.update(
+            listOf(
+                agent("job1", BackgroundAgentStatus.RUNNING),
+                agent("job2", BackgroundAgentStatus.RUNNING),
+                agent("job3", BackgroundAgentStatus.COMPLETED),
+            ),
+        )
+        val popup = popup(toolbar)
+        val root = popup.root
+        val layout = root.layout as BorderLayout
+        val header = layout.getLayoutComponent(BorderLayout.NORTH) as JComponent
+        val active = popup.activeList()
+        val listInsets = active.border.getBorderInsets(active)
+        val headerInsets = header.border.getBorderInsets(header)
+        val status = popup.headerLabels().single { it.text == KiloBundle.message("session.header.agents.runningCount.many", 2) }
+        val statusInsets = status.border.getBorderInsets(status)
+        val buttons = popup.buttons()
+        val stop = buttons.single { it.label() == KiloBundle.message("session.header.agents.stopAll", 2) }
+        val open = buttons.single { it.label() == KiloBundle.message("session.header.agents.openAll") }
+
+        assertNull(layout.getLayoutComponent(BorderLayout.SOUTH))
+        assertNull((header.layout as BorderLayout).getLayoutComponent(BorderLayout.CENTER))
+        assertEquals(JBUI.CurrentTheme.Popup.Selection.LEFT_RIGHT_INSET.get(), listInsets.left)
+        assertEquals(listInsets.left, listInsets.right)
+        assertEquals(0, headerInsets.left)
+        assertEquals(0, headerInsets.right)
+        assertEquals(listInsets.left, statusInsets.left)
+        assertEquals(popupBackground, active.background)
+        assertEquals(popupBackground, active.viewport().background)
+        assertEquals(popupBackground, active.viewport().view.background)
+        assertEquals(popupBackground, popup.list().background)
+        assertTrue(SwingUtilities.isDescendingFrom(stop, (header.layout as BorderLayout).getLayoutComponent(BorderLayout.WEST)))
+        assertTrue(SwingUtilities.isDescendingFrom(open, (header.layout as BorderLayout).getLayoutComponent(BorderLayout.EAST)))
+        assertEquals(true, stop.action.templatePresentation.getClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR))
+        assertNull(open.action.templatePresentation.getClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR))
+        assertEquals(SessionViewIcons.openDiff, open.action.templatePresentation.icon)
+    }
+
+    fun `test popup status uses natural agent wording`() {
+        val toolbar = toolbar()
+
+        toolbar.update(listOf(agent("running", BackgroundAgentStatus.RUNNING)))
+        assertEquals(
+            listOf(KiloBundle.message("session.header.agents.runningCount.one")),
+            popup(toolbar).visibleHeaderLabels().map { it.text },
+        )
+
+        toolbar.update(
+            listOf(
+                agent("done1", BackgroundAgentStatus.COMPLETED),
+                agent("done2", BackgroundAgentStatus.COMPLETED),
+            ),
+        )
+        assertEquals(
+            listOf(KiloBundle.message("session.header.agents.done.many", 2)),
+            popup(toolbar).visibleHeaderLabels().map { it.text },
+        )
     }
 
     private fun popup(toolbar: BackgroundAgentToolbar) = Tree(toolbar.popupContent())
@@ -357,9 +394,8 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         onOpen: (String, String) -> Unit = { _, _ -> },
         onCancel: (String) -> Unit = {},
         onCancelAll: (List<String>) -> Unit = {},
-        onDismiss: (Set<String>) -> Unit = {},
         avatarColor: (String) -> Int? = { null },
-    ) = BackgroundAgentToolbar(readonly, onOpen, onCancel, onCancelAll, onDismiss, avatarColor)
+    ) = BackgroundAgentToolbar(readonly, onOpen, onCancel, onCancelAll, avatarColor)
 
     private fun agent(
         job: String,
@@ -369,7 +405,7 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         waiting: Boolean = false,
     ) = BackgroundAgent(job = job, session = session, title = title, status = status, waiting = waiting)
 
-    private inner class Tree(root: Component) {
+    private inner class Tree(val root: JComponent) {
         private val items = buildList {
             fun visit(component: Component) {
                 add(component)
@@ -379,6 +415,17 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         }
 
         fun list(): JBList<*> = items.filterIsInstance<JBList<*>>().single()
+
+        fun activeList(): ActiveList = items.filterIsInstance<ActiveList>().single()
+
+        fun labels(): List<PlainLabel> = items.filterIsInstance<PlainLabel>()
+
+        fun headerLabels(): List<PlainLabel> = labels().filter { SwingUtilities.isDescendingFrom(it, header()) }
+
+        fun visibleHeaderLabels(): List<PlainLabel> = headerLabels().filter(::shown)
+
+        private fun header(): Component =
+            (root.layout as BorderLayout).getLayoutComponent(BorderLayout.NORTH)
 
         fun items(): List<ActiveItem> {
             val model = list().model

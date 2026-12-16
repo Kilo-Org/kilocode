@@ -7,6 +7,7 @@ import ai.kilocode.client.session.background.BackgroundAgentStatus
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionEditorStyleTarget
 import ai.kilocode.client.session.ui.style.SessionUiStyle
+import ai.kilocode.client.session.views.SessionViewIcons
 import ai.kilocode.client.ui.HoverArea
 import ai.kilocode.client.ui.PlainLabel
 import ai.kilocode.client.ui.UiStyle
@@ -24,7 +25,6 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.ex.ActionUtil
-import com.intellij.icons.AllIcons
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.JBPopupListener
@@ -38,7 +38,6 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.SwingTextTrimmer
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
@@ -68,7 +67,6 @@ internal class BackgroundAgentToolbar(
     private val onOpen: (String, String) -> Unit,
     private val onCancel: (String) -> Unit,
     private val onCancelAll: (List<String>) -> Unit,
-    private val onDismiss: (Set<String>) -> Unit,
     /** Sibling color slot for a job's generated avatar. See [AgentAvatar]. */
     private val avatarColor: (String) -> Int? = { null },
 ) : JPanel(BorderLayout()), SessionEditorStyleTarget {
@@ -137,8 +135,8 @@ internal class BackgroundAgentToolbar(
     override fun applyStyle(style: SessionEditorStyle) {
         this.style = style
         trigger.applyStyle(style)
-        live?.title?.font = style.regularFont
-        live?.title?.foreground = style.editorForeground
+        live?.status?.font = style.regularFont
+        live?.status?.foreground = style.editorForeground
     }
 
     @RequiresEdt
@@ -208,68 +206,70 @@ internal class BackgroundAgentToolbar(
         ).apply {
             setListCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR))
             background = popupBackground
+            viewport().background = popupBackground
+            viewport().view.background = popupBackground
+            (preferredFocus() as? JBList<*>)?.background = popupBackground
             update(items())
             (preferredFocus() as? JBList<*>)?.let(ListUtil::installAutoSelectOnMouseMove)
         }
 
-        val open = TextAction({ KiloBundle.message("session.header.agents.openAll") }, { agents.isNotEmpty() }) {
-            openAll()
-        }
+        val open = IconAction(
+            KiloBundle.message("session.header.agents.openAll"),
+            SessionViewIcons.openDiff,
+            { agents.isNotEmpty() },
+            ::openAll,
+        )
         val stop = TextAction(
             { KiloBundle.message("session.header.agents.stopAll", running()) },
-            { !readonly && running() >= 2 },
+            ::canStopAll,
         ) { stopAll() }
-        val clear = TextAction(
-            { KiloBundle.message("session.header.agents.clearFinished") },
-            { !readonly && agents.any { terminal(it) } },
-        ) { clearFinished() }
+        val stopBar = toolbar(listOf(stop))
         val openBar = toolbar(listOf(open))
-        val closeBar = toolbar(listOf(stop, clear))
 
         val inner = JBUI.CurrentTheme.Popup.Selection.innerInsets()
-        val edge = JBUI.CurrentTheme.Popup.Selection.LEFT_RIGHT_INSET.get()
-        val horizontal = edge + inner.left
+        val horizontal = JBUI.CurrentTheme.Popup.Selection.LEFT_RIGHT_INSET.get()
         val vertical = inner.top
-        val title = PlainLabel(summary(agents)).apply {
+        list.border = JBUI.Borders.empty(0, horizontal, 0, horizontal)
+        val status = PlainLabel(headerStatus()).apply {
+            border = JBUI.Borders.emptyLeft(horizontal)
             font = style.regularFont
             foreground = style.editorForeground
-            putClientProperty(SwingTextTrimmer.KEY, SwingTextTrimmer.ELLIPSIS_AT_RIGHT)
+            isVisible = !canStopAll()
+        }
+        stopBar.component.isVisible = canStopAll()
+        val left = JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(status, BorderLayout.WEST)
+            add(stopBar.component, BorderLayout.CENTER)
         }
         val head = JPanel(BorderLayout()).apply {
             background = popupBackground
-            border = JBUI.Borders.empty(vertical, horizontal, vertical, horizontal)
-            add(title, BorderLayout.CENTER)
+            border = JBUI.Borders.empty(vertical, 0, vertical, 0)
+            add(left, BorderLayout.WEST)
             add(openBar.component, BorderLayout.EAST)
-        }
-        val foot = JPanel(BorderLayout()).apply {
-            background = popupBackground
-            border = JBUI.Borders.empty(vertical, horizontal, vertical, horizontal)
-            add(closeBar.component, BorderLayout.WEST)
-            isVisible = !readonly && (running() >= 2 || agents.any { terminal(it) })
         }
 
         val width = JBUI.scale(POPUP_WIDTH)
         val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
         list.preferredSize = Dimension(width, height)
-        val footHeight = if (foot.isVisible) foot.preferredSize.height else 0
         val component = JPanel(BorderLayout()).apply {
             background = popupBackground
             add(head, BorderLayout.NORTH)
             add(list, BorderLayout.CENTER)
-            add(foot, BorderLayout.SOUTH)
-            preferredSize = Dimension(width, head.preferredSize.height + footHeight + height)
+            preferredSize = Dimension(width, head.preferredSize.height + height)
         }
-        return PopupContent(component, list, foot, openBar, closeBar, title)
+        return PopupContent(component, list, status, stopBar, openBar)
     }
 
     @RequiresEdt
     private fun syncPopup() {
         val live = live ?: return
         live.list.update(items())
-        live.headBar.updateActionsImmediately()
-        live.footBar.updateActionsImmediately()
-        live.title.text = summary(agents)
-        live.foot.isVisible = !readonly && (running() >= 2 || agents.any { terminal(it) })
+        live.stopBar.updateActionsImmediately()
+        live.openBar.updateActionsImmediately()
+        live.status.text = headerStatus()
+        live.status.isVisible = !canStopAll()
+        live.stopBar.component.isVisible = canStopAll()
         live.component.revalidate()
         live.component.repaint()
     }
@@ -287,14 +287,11 @@ internal class BackgroundAgentToolbar(
     }
 
     private fun cells(agent: BackgroundAgent): List<ActiveCell> {
-        if (readonly) return emptyList()
-        val running = agent.status == BackgroundAgentStatus.RUNNING
+        if (readonly || agent.status != BackgroundAgentStatus.RUNNING) return emptyList()
         return listOf(
             ActiveCell(
-                id = if (running) STOP_CELL else DISMISS_CELL,
-                label = KiloBundle.message(if (running) "session.header.agents.stop" else "session.header.agents.dismiss"),
-                icon = if (running) null else AllIcons.Actions.Close,
-                iconOnly = !running,
+                id = STOP_CELL,
+                label = KiloBundle.message("session.header.agents.stop"),
                 alwaysVisible = false,
             ),
         )
@@ -305,7 +302,6 @@ internal class BackgroundAgentToolbar(
         val agent = agents.firstOrNull { it.job == job } ?: return
         when (id) {
             STOP_CELL -> if (agent.status == BackgroundAgentStatus.RUNNING) onCancel(job)
-            DISMISS_CELL -> if (agent.status != BackgroundAgentStatus.RUNNING) onDismiss(setOf(job))
         }
     }
 
@@ -328,17 +324,21 @@ internal class BackgroundAgentToolbar(
         onCancelAll(agents.filter { it.status == BackgroundAgentStatus.RUNNING }.map { it.job })
     }
 
-    @RequiresEdt
-    private fun clearFinished() {
-        onDismiss(agents.filter { terminal(it) }.map { it.job }.toSet())
-    }
-
     private fun running() = agents.count { it.status == BackgroundAgentStatus.RUNNING }
+
+    private fun canStopAll() = !readonly && running() >= 2
+
+    private fun headerStatus(): String {
+        val running = running()
+        if (agents.any { it.waiting }) return KiloBundle.message("session.header.agents.waiting")
+        if (running == 1) return KiloBundle.message("session.header.agents.runningCount.one")
+        if (running > 1) return KiloBundle.message("session.header.agents.runningCount.many", running)
+        if (agents.size == 1) return KiloBundle.message("session.header.agents.done.one")
+        return KiloBundle.message("session.header.agents.done.many", agents.size)
+    }
 
     private fun title(agent: BackgroundAgent): String =
         agent.title?.takeIf { it.isNotBlank() } ?: KiloBundle.message("session.header.agents.untitled")
-
-    private fun terminal(agent: BackgroundAgent) = agent.status != BackgroundAgentStatus.RUNNING && !agent.waiting
 
     private fun order(agents: List<BackgroundAgent>): List<BackgroundAgent> {
         val active = agents.filter { it.status == BackgroundAgentStatus.RUNNING || it.waiting }
@@ -404,6 +404,21 @@ internal class BackgroundAgentToolbar(
         override fun actionPerformed(e: AnActionEvent) = run()
     }
 
+    private inner class IconAction(
+        text: String,
+        icon: Icon,
+        private val visible: () -> Boolean = { true },
+        private val run: () -> Unit,
+    ) : DumbAwareAction(text, null, icon) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabledAndVisible = visible()
+        }
+
+        override fun actionPerformed(e: AnActionEvent) = run()
+    }
+
     @Suppress("DEPRECATION")
     private fun toolbar(actions: List<AnAction>): ActionToolbar =
         ActionManager.getInstance()
@@ -426,10 +441,9 @@ internal class BackgroundAgentToolbar(
     private data class PopupContent(
         val component: JComponent,
         val list: ActiveList,
-        val foot: JComponent,
-        val headBar: ActionToolbar,
-        val footBar: ActionToolbar,
-        val title: PlainLabel,
+        val status: PlainLabel,
+        val stopBar: ActionToolbar,
+        val openBar: ActionToolbar,
     )
 
     private class CachedIcon(val session: String, val slot: Int?) {
@@ -654,6 +668,5 @@ internal class BackgroundAgentToolbar(
         const val MIN_TRIGGER_WIDTH = 20
         const val TERMINAL_ALPHA = 0.4f
         const val STOP_CELL = "stop"
-        const val DISMISS_CELL = "dismiss"
     }
 }

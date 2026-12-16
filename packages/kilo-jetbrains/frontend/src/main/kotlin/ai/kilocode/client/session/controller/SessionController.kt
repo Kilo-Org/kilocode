@@ -1988,14 +1988,6 @@ class SessionController(
         }
     }
 
-    /** Hide finished background-agent rows [jobs] locally. Never deletes the child session or job record. */
-    @RequiresEdt
-    fun dismissBackgroundAgents(jobs: Set<String>) {
-        assertEdt()
-        if (jobs.isEmpty()) return
-        updateModel { model.dismissBackgroundAgents(jobs) }
-    }
-
     /**
      * Continue foreground task [job] (its child session id) in the background. Returns immediately;
      * the strip picks up the promoted job on the next background-jobs poll. Surfaces a notification
