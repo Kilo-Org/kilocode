@@ -162,14 +162,14 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
     })
 
     // Step 2: Wait for callback (blocks until polling completes)
-    await withAccountTransition(async () => {
+    const committed = await withAccountTransition(async () => {
       const settlement = { providerID: "kilo", method: 0, directory: dir }
       try {
         await client.provider.oauth.callback({ ...settlement, attemptID }, { throwOnError: true })
       } finally {
         ctx.clearManagedAttempt?.(attemptID)
       }
-      await commitLogin(
+      return commitLogin(
         ctx,
         client,
         attempt,
@@ -183,6 +183,9 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
         },
       )
     })
+    // Release the account transition before publishing the signed-in profile so an immediate
+    // organization switch from the newly painted UI is never rejected as an in-flight transition.
+    if (committed) await committed()
   } catch (error) {
     await failLogin(
       ctx,
@@ -233,7 +236,7 @@ async function claimAfterCompletedSignOut(
   start: number,
   signOutRequest: number,
   cliVersionAtStart: string | null | undefined,
-): Promise<number | "settled" | undefined> {
+): Promise<number | (() => Promise<boolean>) | undefined> {
   const captured = ctx.accountGeneration?.() ?? start
   const committed = await client.kilo.profile({ scope: "policy" }).catch(() => undefined)
   const version = committed?.data ? profileAccountVersion(committed.data) : undefined
@@ -243,12 +246,13 @@ async function claimAfterCompletedSignOut(
     return ctx.claimAccount?.() ?? captured
   }
   await ctx.awaitSignOuts?.()
-  if (
-    ctx.accountPhase?.().kind === "signed-in" &&
-    (await publishCommitted(ctx, client, attempt, getAttempt, start, signOutRequest)) === "published"
-  )
-    return "settled"
-  return undefined
+  if (ctx.accountPhase?.().kind !== "signed-in") return undefined
+  const snapshot = await readCommitted(ctx, client, start, signOutRequest)
+  if (typeof snapshot === "string") return undefined
+  return async () => {
+    postCommittedProfile(ctx, attempt, getAttempt, snapshot.captured, snapshot.data)
+    return true
+  }
 }
 
 /**
@@ -265,19 +269,19 @@ async function commitLogin(
   signOutRequest: number,
   cliVersionAtStart: string | null | undefined,
   onClaim: (generation: number) => void,
-): Promise<void> {
+): Promise<(() => Promise<boolean>) | undefined> {
   // A replaced backend owns neither the account generation nor the disposal that follows; only CLI truth
   // (the reconcile path) may publish for it, never a late callback here.
   if (ctx.ownsBackend?.() === false) {
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
-    return
+    return undefined
   }
   // A sign-out still at the CLI decides whether the grant this callback committed survives: wait for its
   // confirmed outcome instead of claiming into a request that may already have removed the account.
   await ctx.awaitSignOuts?.()
   if (ctx.ownsBackend?.() === false) {
     if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
-    return
+    return undefined
   }
   let generation: number | undefined
   if ((ctx.signedOutCount?.() ?? 0) !== signOuts) {
@@ -290,10 +294,10 @@ async function commitLogin(
       signOutRequest,
       cliVersionAtStart,
     )
-    if (claimedAfter === "settled") return
+    if (typeof claimedAfter === "function") return claimedAfter
     if (claimedAfter === undefined) {
       if (attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
-      return
+      return undefined
     }
     generation = claimedAfter
   }
@@ -310,11 +314,14 @@ async function commitLogin(
 
   ctx.invalidateProviderUsage()
   ctx.invalidateProviders()
-  await ctx.disposeGlobal(current)
+  // Disposal refreshes config and providers; the profile read below owns the single publication after the
+  // account transition ends, so the webview never paints a signed-in picker while switches are still blocked.
+  await ctx.disposeGlobal(() => false)
 
-  // Step 3: Fetch profile and push to webview
+  // Step 3: Fetch profile; caller publishes after withAccountTransition releases accountScope().
   const { data: profile } = await client.kilo.profile({ scope: "policy" }, { throwOnError: true })
-  await finishCommit(ctx, client, attempt, getAttempt, generation, signOutRequest, signOutEpoch, current, profile)
+  return () =>
+    finishCommit(ctx, client, attempt, getAttempt, generation, signOutRequest, signOutEpoch, current, profile)
 }
 
 function claimForProof(ctx: AuthContext, basis: AccountPhaseSnapshot | undefined) {
@@ -440,6 +447,12 @@ async function finishCommit(
   return postFinalProfile(ctx, attempt, getAttempt, current, phase, profile, profileVersion)
 }
 
+function publishProfile(ctx: AuthContext, data: unknown) {
+  const msg = { type: "profileData", data }
+  ctx.postMessage(msg)
+  if (ctx.broadcastProfile && ctx.broadcastProfile !== ctx.postMessage) ctx.broadcastProfile(msg)
+}
+
 /** Publish a claimed commit's final snapshot if it still owns the account, and settle its card. */
 function postFinalProfile(
   ctx: AuthContext,
@@ -456,7 +469,7 @@ function postFinalProfile(
     ctx.ownsBackend?.() !== false && current() && phase?.kind !== "signed-out" && phase?.kind !== "signing-out"
   if (landed) {
     if (profileVersion !== undefined) ctx.recordCliAccountVersion?.(profileVersion)
-    ctx.postMessage({ type: "profileData", data: profile })
+    publishProfile(ctx, profile)
   }
   if (attempt === getAttempt()) {
     ctx.postMessage(
@@ -499,10 +512,11 @@ function postCommittedProfile(
   ctx: AuthContext,
   attempt: number,
   getAttempt: () => number,
-  capturedCurrent: boolean,
+  captured: number,
   data: unknown,
 ) {
   if (stopped(ctx, attempt, getAttempt)) return
+  const capturedCurrent = ctx.accountCurrent?.(captured) !== false
   const version = profileAccountVersion(data)
   if (capturedCurrent && version !== undefined) ctx.recordCliAccountVersion?.(version)
   // A valid profile captured under a stable generation is CLI truth. If the host still calls that state
@@ -517,26 +531,24 @@ function postCommittedProfile(
   // A sign-out or a newer commit owns the account now, so this flow publishes no account into it. The card is
   // still this attempt's: it must leave the device code, or the committed account stays hidden behind it, and
   // a sign-out settles it without reporting success for the account it dropped.
-  if (capturedCurrent && signedIn) ctx.postMessage({ type: "profileData", data })
+  if (capturedCurrent && signedIn) publishProfile(ctx, data)
   if (attempt === getAttempt()) {
     ctx.postMessage(signedIn ? { type: "deviceAuthComplete" } : { type: "deviceAuthCancelled" })
   }
 }
 
 /**
- * Publish the account a failed flow proved already exists, and settle its card. Whether a recovery read is owed
- * at all is the caller's decision; this owns only the read and its generation guard.
+ * Read the committed account snapshot under its generation guard. Callers that must defer publishing until a
+ * transition closes can read here and call `postCommittedProfile` synchronously right after.
  */
-async function publishCommitted(
+async function readCommitted(
   ctx: AuthContext,
   client: KiloClient,
-  attempt: number,
-  getAttempt: () => number,
   generation: number,
   signOutRequest: number,
   expectedVersion?: string,
   expectedEmail?: string,
-): Promise<"published" | "none" | "stale"> {
+): Promise<{ captured: number; data: unknown } | "none" | "stale"> {
   while (true) {
     if (ctx.ownsBackend?.() === false) return "none"
     // Read under the generation that is current now that any sign-out settled, so a failed sign-out's
@@ -556,9 +568,30 @@ async function publishCommitted(
     )
       return "stale"
     if (ctx.ownsBackend?.() === false) return "stale"
-    postCommittedProfile(ctx, attempt, getAttempt, capturedCurrent, committed.data)
-    return "published"
+    return { captured, data: committed.data }
   }
+}
+
+/**
+ * Publish the account a failed flow proved already exists, and settle its card. Whether a recovery read is owed
+ * at all is the caller's decision; this owns only the read and its generation guard.
+ */
+async function publishCommitted(
+  ctx: AuthContext,
+  client: KiloClient,
+  attempt: number,
+  getAttempt: () => number,
+  generation: number,
+  signOutRequest: number,
+  expectedVersion?: string,
+  expectedEmail?: string,
+): Promise<"published" | "none" | "stale"> {
+  const snapshot = await readCommitted(ctx, client, generation, signOutRequest, expectedVersion, expectedEmail)
+  if (typeof snapshot === "string") return snapshot
+  if (ctx.ownsBackend?.() === false) return "stale"
+  if (expectedVersion !== undefined && ctx.accountCurrent?.(snapshot.captured) === false) return "stale"
+  postCommittedProfile(ctx, attempt, getAttempt, snapshot.captured, snapshot.data)
+  return "published"
 }
 
 /**
@@ -854,6 +887,27 @@ function switchFailure(error: unknown): SwitchFailure {
   return message === undefined ? {} : { error: message }
 }
 
+function transientConflict(error: unknown): boolean {
+  if (!(error instanceof Error) || !record(error.cause) || error.cause.status !== 409) return false
+  const code = errorBody(error)?.error
+  return code === "account_busy" || code === "unavailable"
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false)
+  const waited = Promise.withResolvers<boolean>()
+  const onAbort = () => {
+    clearTimeout(timer)
+    waited.resolve(false)
+  }
+  const timer = setTimeout(() => {
+    signal?.removeEventListener("abort", onAbort)
+    waited.resolve(true)
+  }, ms)
+  signal?.addEventListener("abort", onAbort, { once: true })
+  return waited.promise
+}
+
 async function confirmOrganization(
   ctx: AuthContext,
   client: KiloClient,
@@ -861,26 +915,33 @@ async function confirmOrganization(
   current: () => boolean,
   signal?: AbortSignal,
 ) {
-  const read: { data: ProfileData | null; error?: string } = await client.kilo
-    .profile({ scope: "policy" }, { throwOnError: true, signal })
-    .then(
-      ({ data }) => ({ data: data ?? null }),
+  const load = (): Promise<{ data: ProfileData | null; error?: string; retry: boolean }> =>
+    client.kilo.profile({ scope: "policy" }, { throwOnError: true, signal }).then(
+      ({ data }) => ({ data: data ?? null, retry: false }),
       (error: unknown) => {
-        if (!signal?.aborted)
+        const retry = transientConflict(error)
+        if (!signal?.aborted && !retry)
           console.error("[Kilo New] KiloProvider: Failed to refresh profile after org switch:", error)
-        return { data: null, error: backendText(error) }
+        return { data: null, error: backendText(error), retry }
       },
     )
+  let read = await load()
+  if (read.retry && current() && (await delay(500, signal)) && current()) {
+    read = await load()
+    if (read.retry && !signal?.aborted)
+      console.error("[Kilo New] KiloProvider: Failed to refresh profile after org switch: transient conflict")
+  }
   const profile = read.data
-  if (!profile || !current()) return { ...read, ok: false }
+  if (!profile || !current()) return { data: read.data, error: read.error, ok: false }
   const version = profileAccountVersion(profile)
   if (version !== undefined) ctx.recordCliAccountVersion?.(version)
   const publish = ctx.broadcastProfile ?? ctx.postMessage
   publish({ type: "profileData", data: profile })
   return {
-    ...read,
+    data: read.data,
+    error: read.error,
     ok:
-      profile.currentOrgId === id &&
+      (profile.currentOrgId?.toLowerCase() ?? null) === (id?.toLowerCase() ?? null) &&
       (id !== null || !profile.policyOrganization || profile.profile.hasPersonalAccount === true),
   }
 }
