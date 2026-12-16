@@ -11,7 +11,7 @@ import {
   WORKSPACE_ORGANIZATION_KEY,
 } from "../src/workspace-organization"
 
-const org = "11111111-2222-3333-4444-555555555555"
+const org = "11111111-aaaa-3333-bbbb-555555555555"
 
 describe("workspaceOrganizationEnv", () => {
   test("passes window scope always and the saved organization only when valid", () => {
@@ -23,6 +23,11 @@ describe("workspaceOrganizationEnv", () => {
     expect(workspaceOrganizationEnv(undefined)).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
     expect(workspaceOrganizationEnv("not-an-org")).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
     expect(workspaceOrganizationEnv("")).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
+    expect(workspaceOrganizationEnv(undefined, org.toUpperCase())).toEqual({
+      KILO_ORGANIZATION_SCOPE: "window",
+      KILO_ORGANIZATION_WINDOW: org,
+    })
+    expect(workspaceOrganizationEnv(undefined, "not-a-window")).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
   })
 
   test("accepts only personal or a UUID as a saved selection", () => {

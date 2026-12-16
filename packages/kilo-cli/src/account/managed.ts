@@ -88,8 +88,17 @@ export function createManagedAccount(
   const scope = createWindowScope({
     snapshot,
     cachedPolicy: (org, grant, sig) => queued(() => local.run(async (store) => store.cachedPolicy?.(org, grant, sig))),
+    rememberWindowSession: (window, handle, sub, sid, org) =>
+      queued(() =>
+        local.run(async (store) => {
+          const meta = await store.metadata()
+          if (meta.revoking || meta.handle !== handle) return
+          store.rememberWindowSessionOrganization?.(window, sub, sid, org)
+        }),
+      ).catch(() => undefined),
   })
   const windowScope = scope.enabled
+  const windowID = scope.windowID
 
   function queued<T>(work: () => Promise<T>): Promise<T> {
     const next = tail.then(work)
@@ -186,11 +195,14 @@ export function createManagedAccount(
 
   async function snapshot(signal: AbortSignal) {
     return queued(() =>
-      local.run(async (store, oauth) => ({
-        oauth,
-        record: await store.read(signal),
-        meta: await store.metadata(),
-      })),
+      local.run(async (store, oauth) => {
+        const record = await store.read(signal)
+        const active = windowScope && record?.phase === "active" ? record.grant : undefined
+        const windowSession =
+          active && windowID ? store.windowSessionOrganization?.(windowID, active.sub, active.sid) : undefined
+        const windowDefault = active ? store.windowOrganization?.(active.sub) : undefined
+        return { oauth, record, meta: await store.metadata(), windowSession, windowDefault }
+      }),
     )
   }
 
@@ -947,6 +959,7 @@ export function createManagedAccount(
     activeAccount,
     revokePendingPolicies,
     windowScope,
+    windowID,
     applyWindowPolicy,
     beginWindowSwitch: () => scope.begin(),
     windowEvictable: (ticket, sid) => scope.evictable(ticket, sid),

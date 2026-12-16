@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import {
   ColorThemeKind,
   commands,
@@ -79,6 +80,7 @@ const V1_IMPORT = "kilo-code.v2.importV1"
 
 /** @knipExternal VS Code calls this through the extension's manifest main. */
 export function activate(context: ExtensionContext) {
+  const windowID = randomUUID()
   const output = window.createOutputChannel("Kilo Code (v2)")
   const storage = context.globalStorageUri.fsPath
   const workspaceFolder = workspace.workspaceFolders?.[0]?.uri.fsPath
@@ -199,8 +201,8 @@ export function activate(context: ExtensionContext) {
       ...browser,
       ...notebook,
       ...indexingEnvironment(workspace.workspaceFolders?.length),
-      // This window's organization: the workspace's confirmed choice, read fresh at each server start.
-      ...workspaceOrganizationEnv(savedWorkspaceOrganization(context.workspaceState)?.id),
+      // This window's organization: workspace choice plus an opaque window ID so server restarts keep this window's scope.
+      ...workspaceOrganizationEnv(savedWorkspaceOrganization(context.workspaceState)?.id, windowID),
     }
   }
   const shutdown = createShutdown({ log: (text) => output.appendLine(text) })

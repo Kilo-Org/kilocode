@@ -62,6 +62,7 @@ const MANAGED = [
   // an inherited value must not leak another window's or the shell's selection into this server.
   "KILO_ORGANIZATION_SCOPE",
   "KILO_ORGANIZATION_ID",
+  "KILO_ORGANIZATION_WINDOW",
 ]
 
 /**

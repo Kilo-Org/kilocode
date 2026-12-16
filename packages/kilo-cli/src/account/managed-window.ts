@@ -66,21 +66,26 @@ export function scopeServeOrganization(
   if (org === undefined) throw new Error("Invalid --org value: expected an organization UUID or 'personal'")
   env.KILO_ORGANIZATION_SCOPE = "window"
   env.KILO_ORGANIZATION_ID = org
+  delete env.KILO_ORGANIZATION_WINDOW
 }
 
 export interface WindowDeps {
   snapshot(signal: AbortSignal): Promise<OrganizationSnapshot>
   cachedPolicy(org: string, grant: Grant, signal: AbortSignal): Promise<PolicyGrant | undefined>
+  rememberWindowSession?(window: string, handle: string, sub: string, sid: string, org: string | null): Promise<void>
 }
 
 export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string, string | undefined>> = process.env) {
   const enabled = env.KILO_ORGANIZATION_SCOPE === "window"
   const raw = env.KILO_ORGANIZATION_ID
   const startup = enabled && raw !== undefined ? windowOrganization(raw) : undefined
-  // The window's desired organization: the startup override, then each confirmed in-window switch. `sub` binds it
-  // to the account it was chosen for, so a later account never inherits it; the startup value binds on first use.
-  let desired: { org: string | null; sub?: string } | undefined =
-    startup === undefined ? undefined : { org: startup === "personal" ? null : startup }
+  const rawWindow = env.KILO_ORGANIZATION_WINDOW
+  const windowID = enabled && rawWindow !== undefined && UUID.test(rawWindow) ? rawWindow.toLowerCase() : undefined
+  // The window's desired organization: the startup override, then each confirmed in-window switch or adopted default.
+  // `(sub, sid)` binds it to the exact signed-in session so a sign-out + re-login never carries it across sessions.
+  let desired: { org: string | null; sub?: string; sid?: string; startup?: true } | undefined =
+    startup === undefined ? undefined : { org: startup === "personal" ? null : startup, startup: true }
+  let adopted: { sub: string; sid: string } | undefined
   let scoped: WindowPolicy | undefined
   let pending: Promise<WindowPolicy | undefined> | undefined
   let client: AccountClient | undefined
@@ -157,16 +162,69 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     }
   }
 
-  async function resolve(sig: AbortSignal): Promise<WindowPolicy | undefined> {
-    const { oauth, record, meta } = await deps.snapshot(sig)
+  async function canPinPersonal(oauth: AccountClient, grant: Grant, sig: AbortSignal): Promise<boolean> {
+    try {
+      await verifySelection(oauth, grant, null, sig, false)
+      return true
+    } catch (error) {
+      // Only an authoritative refusal proves an unselected org-only account; transient failures fail closed and retry.
+      if (!sig.aborted && refused(error)) return false
+      throw error
+    }
+  }
+
+  function pickDesired(
+    grant: Grant,
+    windowSession: { org: string | null } | undefined,
+    windowDefault: { org: string | null } | undefined,
+  ): string | null | undefined {
+    if (desired?.sub !== undefined && (desired.sub !== grant.sub || desired.sid !== grant.sid)) {
+      desired = undefined
+    }
+    const first = adopted?.sub !== grant.sub || adopted.sid !== grant.sid
+    // An exact-session CLI-confirmed pin (`windowSession`) always outranks an ownerless startup workspace value,
+    // and keeps an already-open window pinned across same-session global switches.
+    if ((first || !desired) && windowSession !== undefined) {
+      adopted = { sub: grant.sub, sid: grant.sid }
+      desired = { org: windowSession.org, sub: grant.sub, sid: grant.sid }
+    } else if (!desired && first) {
+      adopted = { sub: grant.sub, sid: grant.sid }
+      if (windowDefault !== undefined) desired = { org: windowDefault.org, sub: grant.sub, sid: grant.sid }
+    }
+    if (desired && desired.sub === undefined) desired = { ...desired, sub: grant.sub, sid: grant.sid }
+    return desired?.org
+  }
+
+  async function saveWindowPin(
+    oauth: AccountClient,
+    grant: Grant,
+    handle: string,
+    want: string | null | undefined,
+    policy: PolicyGrant | undefined,
+    skip: boolean,
+    start: number,
+    sig: AbortSignal,
+  ) {
+    // Persist the session pin only for CLI-confirmed scopes, fenced by the resolve epoch so a stale resolve never
+    // overwrites a newer switch or persists an ownerless startup value.
+    if (skip || !windowID || epoch !== start) return
+    const pinOrg = policy?.org ?? null
+    const ok = pinOrg !== null || want === null || (await canPinPersonal(oauth, grant, sig))
+    if (!ok || epoch !== start) return
+    await deps.rememberWindowSession?.(windowID, handle, grant.sub, grant.sid, pinOrg)
+  }
+
+  async function resolve(sig: AbortSignal, start: number): Promise<WindowPolicy | undefined> {
+    const { oauth, record, meta, windowSession, windowDefault } = await deps.snapshot(sig)
     if (meta.revoking || record?.phase !== "active" || meta.handle === null) return undefined
     client = oauth
     const grant = record.grant
     const shared = record.policy
     if (shared && shared.sub !== grant.sub) throw new ManagedAccountError("account_busy")
-    const want = desired && (desired.sub === undefined || desired.sub === grant.sub) ? desired.org : undefined
+    const want = pickDesired(grant, windowSession, windowDefault)
+    const skip = desired?.startup === true || windowSession !== undefined
     const policy = want === undefined ? shared : await settle(oauth, grant, want, shared, sig)
-    if (desired && desired.sub === undefined) desired = { org: desired.org, sub: grant.sub }
+    await saveWindowPin(oauth, grant, meta.handle, want, policy, skip, start, sig)
     return { handle: meta.handle, sub: grant.sub, sid: grant.sid, policy }
   }
 
@@ -188,7 +246,7 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     if (scoped) drop()
     const start = epoch
     // Run the shared resolution under its own bounded signal so one cancelled caller never aborts concurrent waiters.
-    pending ??= resolve(AbortSignal.timeout(30_000)).then(
+    pending ??= resolve(AbortSignal.timeout(30_000), start).then(
       (value) => {
         // A switch, logout or account change landed while resolving: never overwrite it with this older result.
         if (start !== epoch) {
@@ -228,7 +286,8 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
   function apply(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined) {
     if (ticket !== switches || (policy && policy.sub !== grant.sub)) throw new ManagedAccountError("account_busy")
     scoped = { handle, sub: grant.sub, sid: grant.sid, policy }
-    desired = { org: policy?.org ?? null, sub: grant.sub }
+    desired = { org: policy?.org ?? null, sub: grant.sub, sid: grant.sid }
+    adopted = { sub: grant.sub, sid: grant.sid }
     pending = undefined
     epoch++
   }
@@ -237,8 +296,9 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
   function reset() {
     drop()
     desired = undefined
+    adopted = undefined
     switches++
   }
 
-  return { enabled, version, bound, ensure, policyFor, begin, evictable, apply, drop, reset }
+  return { enabled, windowID, version, bound, ensure, policyFor, begin, evictable, apply, drop, reset }
 }
