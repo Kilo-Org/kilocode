@@ -588,6 +588,8 @@ async function publishCommitted(
 ): Promise<"published" | "none" | "stale"> {
   const snapshot = await readCommitted(ctx, client, generation, signOutRequest, expectedVersion, expectedEmail)
   if (typeof snapshot === "string") return snapshot
+  if (ctx.ownsBackend?.() === false) return "stale"
+  if (expectedVersion !== undefined && ctx.accountCurrent?.(snapshot.captured) === false) return "stale"
   postCommittedProfile(ctx, attempt, getAttempt, snapshot.captured, snapshot.data)
   return "published"
 }
