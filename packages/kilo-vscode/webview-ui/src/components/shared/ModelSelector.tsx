@@ -10,6 +10,7 @@
  */
 
 import { createSignal, createMemo, createEffect, createUniqueId, onCleanup, Show, type Component } from "solid-js"
+import { $RAW, unwrap } from "solid-js/store"
 import type { ModelInfo, ProviderInfo } from "@opencode/client"
 import { Virtualizer } from "virtua/solid"
 import { PopupSelector } from "./PopupSelector"
@@ -24,7 +25,7 @@ import type { KiloModelEntry } from "../../v2/kilo-models"
 import { useViewActive } from "../../v2/view-active"
 import { pickerModels } from "./model-selector-filter"
 import { isDataCollectedModel, freeDataLabel, buildTriggerLabel, toPickerModels } from "./model-selector-utils"
-import { createModelTree, dragSplitter } from "./model-selector-state"
+import { createModelTree, createPreviewLayout } from "./model-selector-state"
 import { ModelSelectorNode } from "./ModelSelectorRow"
 import { ModelPreview } from "./ModelPreview"
 
@@ -88,21 +89,22 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
   const previewID = `${uid}-preview`
   const descriptionID = `${uid}-description`
   const optionID = (key: string) => `${uid}-option-${encodeURIComponent(key)}`
-  // Enabled, not deprecated models; the Gateway small model only for its own row.
-  const usable = createMemo(() => pickerModels(props.models ?? [], props.includeAutoSmall))
+  // Location sync replaces the whole catalog. Track that replacement, not every nested cost and capability.
+  const models = createMemo(() => {
+    const list = props.models ?? []
+    return $RAW in list ? unwrap(list) : list
+  })
+  const usable = createMemo(() => pickerModels(models(), props.includeAutoSmall))
   const activeModel = createMemo(() => {
     // Resolving a draft's default model can itself scan the catalog.
     const value = props.value
-    const model = value && props.models?.find((m) => m.providerID === value.providerID && m.id === value.modelID)
+    const model = value && models().find((m) => m.providerID === value.providerID && m.id === value.modelID)
     return model ? toPickerModels([model], props.providers, props.gateway)[0] : undefined
   })
 
   const [open, setOpen] = createSignal(false)
   // The host-persisted expand preference; inline `@` references force the compact layout and never touch it.
   const expanded = () => !props.collapsed && vscode.getModelSelectorExpanded()
-  const [previewHeight, setPreviewHeight] = createSignal(500)
-  const refs: { wrapper?: HTMLDivElement; splitter?: HTMLDivElement; body?: HTMLDivElement } = {}
-  const chrome = () => (refs.wrapper?.offsetHeight ?? 0) + (refs.splitter?.offsetHeight ?? 0)
 
   // Only connected providers and the Kilo Gateway, built only while open; the trigger needs no closed catalog.
   const visibleModels = createMemo(() => (open() ? toPickerModels(usable(), props.providers, props.gateway) : []))
@@ -269,20 +271,15 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
           class={`model-selector-popover${expanded() ? " model-selector-popover--expanded" : ""}`}
         >
           {(bodyH) => {
-            createEffect(() => {
-              if (!expanded()) return
-              const h = bodyH()
-              if (h === undefined) return
-              setPreviewHeight((h - chrome()) / 2)
-            })
+            const layout = createPreviewLayout(expanded, bodyH)
             return (
               <div
                 onKeyDown={tree.handleKeyDown}
                 class={`model-selector-body${expanded() ? " model-selector-body--expanded" : ""}`}
                 style={{ height: `${bodyH()}px` }}
-                ref={(el) => (refs.body = el)}
+                ref={(el) => (layout.refs.body = el)}
               >
-                <div class="model-selector-search-wrapper" ref={(el) => (refs.wrapper = el)}>
+                <div class="model-selector-search-wrapper" ref={(el) => (layout.refs.wrapper = el)}>
                   <input
                     ref={tree.setSearchRef}
                     data-autofocus
@@ -371,22 +368,24 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
                 <Show when={expanded()}>
                   <div
                     class="model-selector-splitter"
-                    ref={(el) => (refs.splitter = el)}
-                    onPointerDown={(e) =>
-                      dragSplitter(e, previewHeight(), setPreviewHeight, () =>
-                        refs.body ? refs.body.offsetHeight - chrome() - 80 : undefined,
-                      )
-                    }
+                    ref={(el) => (layout.refs.splitter = el)}
+                    onPointerDown={layout.drag}
                   />
                 </Show>
                 <div
                   id={previewID}
+                  ref={(el) => (layout.refs.preview = el)}
                   aria-hidden={!expanded()}
                   class={`model-selector-preview${expanded() ? " model-selector-preview--visible" : ""}`}
-                  style={expanded() ? { height: `${previewHeight()}px` } : {}}
+                  style={layout.style()}
                 >
-                  <Show when={expanded()}>
-                    <ModelPreview model={preview()} models={visibleModels()} favorites={stars()} description={props.descriptionRenderer} />
+                  <Show when={expanded() && layout.ready()}>
+                    <ModelPreview
+                      model={preview()}
+                      models={visibleModels()}
+                      favorites={stars()}
+                      description={props.descriptionRenderer}
+                    />
                   </Show>
                 </div>
               </div>
