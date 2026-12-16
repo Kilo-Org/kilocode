@@ -4,7 +4,13 @@ import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUU
 import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
 import { generateText } from "ai"
 import { z } from "zod"
-import { HostedScopes, client, managedEventServiceBase, type PolicyGrant } from "../../src/kilocode/account/uts"
+import {
+  HostedOrganizationRepositoryScope,
+  HostedScopes,
+  client,
+  managedEventServiceBase,
+  type PolicyGrant,
+} from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -166,6 +172,102 @@ test("rejects old or incorrectly bound cloud session grants without dispatching 
   outcome = "wrong_org"
   await expect(run(policy)).rejects.toThrow("Unexpected Kilo grant binding")
   expect(reads).toBe(0)
+})
+
+test("mints fresh hosted credentials from personal, shared, and dedicated organization grants", async () => {
+  const shared = randomUUID()
+  const dedicated = randomUUID()
+  const policySid = randomUUID()
+  const policyRefresh = refreshOf(policySid)
+  const forms: Array<{ refresh: string; scope: string; resource: string; org: string | null }> = []
+  let attempt = 0
+  let failure: "interaction_required" | "invalid_scope" | "wrong_org" | undefined
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      const form = new URLSearchParams(await request.text())
+      const binding = form.get("org")
+      forms.push({
+        refresh: form.get("refresh_token") ?? "",
+        scope: form.get("scope") ?? "",
+        resource: form.get("resource") ?? "",
+        org: binding,
+      })
+      if (failure === "invalid_scope" || failure === "interaction_required") {
+        return Response.json({ error: failure }, { status: 400 })
+      }
+      const dedicatedGrant = form.get("refresh_token") === policyRefresh
+      return tokens(
+        undefined,
+        {
+          scope: form.get("scope"),
+          jti: String(++attempt),
+          ...(binding || dedicatedGrant
+            ? { org: failure === "wrong_org" ? randomUUID() : dedicatedGrant ? dedicated : binding }
+            : {}),
+          ...(dedicatedGrant ? { sid: policySid } : {}),
+        },
+        form.get("resource")?.endsWith(":kilo-api") ? "kilo-api" : "cloud-agent-next",
+      )
+    }),
+  )
+  const sharedPolicy = { ...grant, org: shared }
+  const dedicatedPolicy = { ...grant, org: dedicated, sid: policySid, refresh: policyRefresh }
+
+  const personal = await oauth.hostedCredential(grant, undefined, HostedScopes.read, signal)
+  const first = await oauth.hostedCredential(grant, sharedPolicy, HostedScopes.read, signal)
+  const second = await oauth.hostedCredential(grant, sharedPolicy, HostedScopes.read, signal)
+  const org = await oauth.hostedCredential(grant, dedicatedPolicy, HostedScopes.write, signal)
+  await oauth.hostedCredential(grant, sharedPolicy, HostedOrganizationRepositoryScope, signal)
+
+  expect(new Set([personal, first, second, org]).size).toBe(4)
+  expect(forms).toEqual([
+    {
+      refresh: grant.refresh,
+      scope: HostedScopes.read,
+      resource: "urn:kilo:service:cloud-agent-next",
+      org: null,
+    },
+    {
+      refresh: grant.refresh,
+      scope: HostedScopes.read,
+      resource: "urn:kilo:service:cloud-agent-next",
+      org: shared,
+    },
+    {
+      refresh: grant.refresh,
+      scope: HostedScopes.read,
+      resource: "urn:kilo:service:cloud-agent-next",
+      org: shared,
+    },
+    {
+      refresh: policyRefresh,
+      scope: HostedScopes.write,
+      resource: "urn:kilo:service:cloud-agent-next",
+      org: null,
+    },
+    {
+      refresh: grant.refresh,
+      scope: HostedOrganizationRepositoryScope,
+      resource: "urn:kilo:service:kilo-api",
+      org: shared,
+    },
+  ])
+
+  failure = "wrong_org"
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "account_mismatch",
+  })
+  failure = "invalid_scope"
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "reconnect_required",
+    message: "Authorize the selected organization again to use hosted sessions",
+  })
+  failure = "interaction_required"
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "organization_access_blocked",
+    message: "Authorize the selected organization to use hosted sessions",
+  })
 })
 
 function proof(request: Request) {
@@ -330,16 +432,27 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
       })
     }))
 
-    const selected = oauth.acquirePolicy(org, grant, () => {}, async (url) => {
-      challenge = new URL(url)
-      expect(challenge.searchParams.get("scope")).toBe(`${policyScope} ${scope} ${sessionReadScope}`)
-      expect(challenge.searchParams.get("org")).toBe(org)
-      const callback = new URL(challenge.searchParams.get("redirect_uri") ?? "")
-      callback.searchParams.set("code", "approved_code")
-      callback.searchParams.set("state", challenge.searchParams.get("state") ?? "")
-      callback.searchParams.set("iss", issuer)
-      expect((await fetch(callback)).status).toBe(200)
-    }, signal, async (policy) => { recorded = policy })
+    const selected = oauth.acquirePolicy(
+      org,
+      grant,
+      () => {},
+      async (url) => {
+        challenge = new URL(url)
+        expect(challenge.searchParams.get("scope")).toBe(
+          `${policyScope} ${scope} ${sessionReadScope} ${HostedScopes.read} ${HostedScopes.write} ${HostedScopes.delete}`,
+        )
+        expect(challenge.searchParams.get("org")).toBe(org)
+        const callback = new URL(challenge.searchParams.get("redirect_uri") ?? "")
+        callback.searchParams.set("code", "approved_code")
+        callback.searchParams.set("state", challenge.searchParams.get("state") ?? "")
+        callback.searchParams.set("iss", issuer)
+        expect((await fetch(callback)).status).toBe(200)
+      },
+      signal,
+      async (policy) => {
+        recorded = policy
+      },
+    )
     if (binding !== "match") {
       await rejects(selected, { reason: binding === "wrong-subject" ? "account_mismatch" : "denied" })
       expect(recorded?.sid).toBe(policySid)
@@ -368,7 +481,9 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
         const form = new URLSearchParams(await request.text())
         if (request.url === issuer + "/device_authorization") {
           expect(form.get("client_id")).toBe("kilo-cli")
-          expect(form.get("scope")).toBe(`${policyScope} ${scope} ${sessionReadScope}`)
+          expect(form.get("scope")).toBe(
+            `${policyScope} ${scope} ${sessionReadScope} ${HostedScopes.read} ${HostedScopes.write} ${HostedScopes.delete}`,
+          )
           expect(form.get("org")).toBe(org)
           return device()
         }

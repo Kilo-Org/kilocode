@@ -45,7 +45,7 @@ export type Failure = "unknown" | "expired" | "disposed" | "unavailable" | "too_
 export type Plan =
   | { readonly type: "local"; readonly directory: string }
   | { readonly type: "route"; readonly entry: Attachments.Entry }
-  | { readonly type: "fail"; readonly reason: Failure | "organization_sign_in_required" }
+  | { readonly type: "fail"; readonly reason: Failure | "organization_sign_in_required" | "organization_mismatch" }
 
 export type Routed = Extract<Plan, { type: "route" | "fail" }>
 
@@ -128,12 +128,18 @@ export function resolve(
           ...(entry.organizationID ? { organizationID: entry.organizationID } : {}),
         })
         .pipe(
-          Effect.map((attached) => ({ expiresAt: attached.expiresAt })),
+          Effect.map((attached) => ({
+            expiresAt: attached.expiresAt,
+            ...(attached.organizationID ? { organizationID: attached.organizationID } : {}),
+          })),
           Effect.catch((error) => {
             if (error.code === "not_found") invalidate(entry, store)
-            // The organization refusal keeps its remedy; any other renewal failure is an unavailable session.
+            // Organization failures keep their remedy; any other renewal failure is an unavailable session.
             return Effect.succeed({
-              reason: error.code === "organization_sign_in_required" ? error.code : ("unavailable" as const),
+              reason:
+                error.code === "organization_sign_in_required" || error.code === "organization_mismatch"
+                  ? error.code
+                  : ("unavailable" as const),
             })
           }),
         )
@@ -318,7 +324,7 @@ const MESSAGE: Record<Failure | FailureCode, string> = {
   session_changed: "A session changed during preparation",
   sync_unavailable: "Session sync is unavailable",
   sync_failed: "Sessions did not finish syncing",
-  organization_mismatch: "Selected sessions belong to different accounts",
+  organization_mismatch: "The requested organization does not match the active account scope",
   insufficient_balance: "Kilo Cloud requires additional balance",
   continuation_incomplete: "Kilo Cloud created part of this workspace",
   creation_in_progress: "Kilo Cloud is still completing this workspace",

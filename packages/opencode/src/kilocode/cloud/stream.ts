@@ -1,4 +1,5 @@
 import { HostedScopes } from "@/kilocode/account/uts"
+import { buildKiloHeaders } from "@kilocode/kilo-gateway"
 import { Effect } from "effect"
 import { CloudAuth } from "./auth"
 import { CloudError, ServiceRedirectError, ServiceTransportError } from "./errors"
@@ -42,11 +43,20 @@ export function streamManagedEvents(options: Options): Effect.Effect<void, Cloud
       () =>
         Effect.tryPromise({
           try: async () => {
+            options.auth.account.check()
             const response = await http.request({
               method: "GET",
               path: `/kilo/event?directory=${encodeURIComponent(PUBLIC_DIRECTORY_PREFIX + options.sessionID)}`,
-              headers: { accept: "text/event-stream" },
+              headers: {
+                accept: "text/event-stream",
+                ...buildKiloHeaders(
+                  undefined,
+                  options.auth.organizationID ? { kilocodeOrganizationId: options.auth.organizationID } : undefined,
+                ),
+              },
+              signal: options.auth.account.signal,
             })
+            options.auth.account.check()
             if (!response.ok) {
               await response.body?.cancel().catch(() => undefined)
               throw new CloudError(

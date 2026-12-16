@@ -1,4 +1,9 @@
-import { AccountError, HostedScopes, type HostedScope } from "@/kilocode/account/uts"
+import {
+  AccountError,
+  HostedOrganizationRepositoryScope,
+  HostedScopes,
+  type HostedCredentialScope,
+} from "@/kilocode/account/uts"
 import { provider } from "@/kilocode/session-hosting/kilo-cloud"
 import { expect } from "bun:test"
 import { Effect, Layer } from "effect"
@@ -10,14 +15,22 @@ const worker = "http://127.0.0.1:8794"
 const web = "http://127.0.0.1:3000"
 const org = "22222222-2222-4222-8222-222222222222"
 
-function client(mint: (scope: HostedScope) => Promise<string>, organizationID?: string) {
+function client(mint: (scope: HostedCredentialScope) => Promise<string>, organizationID?: string, selected?: string) {
   const calls: Array<{ url: string; auth: string | null; organization: string | null }> = []
-  const loads: string[] = []
+  const loads: Array<{ personal?: boolean }> = []
   const cloud = provider({
     env: testHostedEnv(worker, web, organizationID),
-    account: async () => {
-      loads.push("account")
-      return { userID: "fixture", ingestOwner: "fixture-owner", signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: mint }
+    account: async (options) => {
+      loads.push(options ?? {})
+      return {
+        userID: "fixture",
+        ...(!options?.personal && selected ? { organizationID: selected } : {}),
+        ingestOwner: "fixture-owner",
+        signal: new AbortController().signal,
+        check() {},
+        hold: () => () => {},
+        credential: mint,
+      }
     },
     fetch: Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
       const h = new Headers(init?.headers)
@@ -47,33 +60,48 @@ it.effect("sends the Worker read and Web repository credentials only to their ow
   }),
 )
 
-it.effect("refuses an organization-selected hosted action before any account read, mint or Cloud request", () =>
+it.effect("binds matching organizations, rejects mismatches, and preserves explicit Personal", () =>
   Effect.gen(function* () {
-    const minted: HostedScope[] = []
-    const mint = async (scope: HostedScope) => {
+    const minted: HostedCredentialScope[] = []
+    const mint = async (scope: HostedCredentialScope) => {
       minted.push(scope)
       return scope
     }
     // The organization selected by configuration, then by the request itself.
     for (const [{ cloud, calls, loads }, input] of [
-      [client(mint, org), {}],
-      [client(mint), { organizationID: org }],
+      [client(mint, org, org), {}],
+      [client(mint, undefined, org), { organizationID: org }],
     ] as const) {
-      const refused = yield* cloud.list(input).pipe(Effect.flip)
-      expect(refused).toMatchObject({
-        code: "organization_sign_in_required",
-        retryable: false,
-        message: expect.stringContaining("Organization hosted sessions need an organization sign-in"),
-      })
-      expect({ calls, loads }).toEqual({ calls: [], loads: [] })
+      expect(yield* cloud.list(input)).toEqual({ items: [] })
+      expect(loads).toEqual([{ personal: false }])
+      expect(calls.map((call) => [call.auth, call.organization])).toEqual([[`Bearer ${HostedScopes.read}`, org]])
     }
-    expect(minted).toEqual([])
+    expect(minted).toEqual([HostedScopes.read, HostedScopes.read])
 
-    // A personal action selects the managed UTS path and mints for its own scope.
-    const { cloud, calls } = client(mint)
-    expect(yield* cloud.list()).toEqual({ items: [] })
-    expect(minted).toEqual([HostedScopes.read])
-    expect(calls.map((call) => [call.auth, call.organization])).toEqual([[`Bearer ${HostedScopes.read}`, null]])
+    const other = "33333333-3333-4333-8333-333333333333"
+    const mismatch = client(mint, undefined, org)
+    expect(yield* mismatch.cloud.list({ organizationID: other }).pipe(Effect.flip)).toMatchObject({
+      code: "organization_mismatch",
+      retryable: false,
+      message: expect.stringContaining(`Requested organization ${other}`),
+    })
+    expect({ calls: mismatch.calls, loads: mismatch.loads }).toEqual({ calls: [], loads: [{ personal: false }] })
+    expect(minted).toEqual([HostedScopes.read, HostedScopes.read])
+
+    const personal = client(mint, org, org)
+    expect(yield* personal.cloud.listWorkspaceRepositoryCatalog!({ personal: true })).toMatchObject({
+      repositories: [],
+    })
+    expect(personal.loads).toEqual([{ personal: true }])
+    expect(personal.calls.map((call) => [call.auth, call.organization])).toEqual([
+      [`Bearer ${HostedScopes.repositories}`, null],
+    ])
+
+    const repositories = client(mint, org, org)
+    expect(yield* repositories.cloud.listWorkspaceRepositoryCatalog!({})).toMatchObject({ repositories: [] })
+    expect(repositories.calls.map((call) => [call.auth, call.organization])).toEqual([
+      [`Bearer ${HostedOrganizationRepositoryScope}`, org],
+    ])
   }),
 )
 

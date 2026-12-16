@@ -78,6 +78,8 @@ function mapFailure(error: HostedFailure) {
       return new InvalidRequestError({ message: error.message })
     case "organization_sign_in_required":
       return new InvalidRequestError({ message: error.message, kind: error.code })
+    case "organization_mismatch":
+      return new InvalidRequestError({ message: error.message, kind: error.code })
     case "rejected":
       return new ConflictError({ message: error.message })
     case "invalid_response":
@@ -247,14 +249,17 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
         ...(organizationID ? { organizationID } : {}),
       }
       const descriptor = yield* provider.attach(input).pipe(Effect.mapError(mapFailure))
+      const scoped = descriptor.organizationID ?? organizationID
       const workspace = provider.membership
-        ? yield* provider.membership(input).pipe(Effect.mapError(mapFailure))
+        ? yield* provider
+            .membership({ ...input, ...(scoped ? { organizationID: scoped } : {}) })
+            .pipe(Effect.mapError(mapFailure))
         : undefined
       const entry = Attachments.store.mint({
         provider,
         session: descriptor.session,
         ...(workspace ? { workspace } : {}),
-        ...(organizationID ? { organizationID } : {}),
+        ...(scoped ? { organizationID: scoped } : {}),
         expiresAt: descriptor.expiresAt,
       })
       yield* announce(entry, "available")

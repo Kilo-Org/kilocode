@@ -1,5 +1,11 @@
 import type { HostedAccount } from "@/kilocode/account/serve"
-import { AccountError, HostedScopes, utsFetchOptions, type HostedScope } from "@/kilocode/account/uts"
+import {
+  AccountError,
+  HostedOrganizationRepositoryScope,
+  HostedScopes,
+  utsFetchOptions,
+  type HostedCredentialScope,
+} from "@/kilocode/account/uts"
 import { CloudAuth } from "@/kilocode/cloud/auth"
 import { AgentStartRequestSchema, AgentStartResponseSchema } from "@/kilocode/cloud/contracts"
 import { createBearerHttpClient, type BearerRequest } from "@/kilocode/cloud/http"
@@ -461,6 +467,9 @@ export function provider(options: Options): Provider {
     if (error.kind === "unavailable") {
       return new HostedFailure({ code: "auth_unavailable", message: error.message, retryable: true })
     }
+    if (error.kind === "mismatch") {
+      return new HostedFailure({ code: "organization_mismatch", message: error.message, retryable: false, status: 409 })
+    }
     return error.kind === "organization"
       ? new HostedFailure({ code: "organization_sign_in_required", message: error.message, retryable: false })
       : new HostedFailure({ code: "unauthorized", message: error.message, retryable: false, status: 403 })
@@ -511,7 +520,7 @@ export function provider(options: Options): Provider {
     catch: () => new HostedFailure({ code: "rejected", message: "Kilo web app URL is invalid", retryable: false }),
   })
 
-  const dispatch = (auth: CloudAuth.Hosted, scope: HostedScope, origin: string, req: BearerRequest) =>
+  const dispatch = (auth: CloudAuth.Hosted, scope: HostedCredentialScope, origin: string, req: BearerRequest) =>
     CloudAuth.hostedBearer(auth, scope).pipe(
       Effect.mapError(authFailure),
       Effect.flatMap((token) =>
@@ -611,6 +620,14 @@ export function provider(options: Options): Provider {
 
   const failure = (response: Response, body: unknown) => {
     const code = errorCode(body)
+    if (code === "organization_mismatch") {
+      return new HostedFailure({
+        code,
+        message: "The requested organization does not match the authenticated Cloud tenant",
+        retryable: false,
+        status: response.status,
+      })
+    }
     if (response.status === 401 || response.status === 403) {
       return new HostedFailure({
         code: "unauthorized",
@@ -870,8 +887,13 @@ export function provider(options: Options): Provider {
   const attach = (raw: AttachInput): Effect.Effect<Attachment, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(AttachInput, raw)
-      const session = yield* get(input)
-      return { session: session.id, expiresAt: clock() + ATTACHMENT_TTL_MS }
+      const auth = yield* resolve(input.organizationID)
+      const session = yield* get({ ...input, organizationID: auth.organizationID })
+      return {
+        session: session.id,
+        ...(auth.organizationID ? { organizationID: auth.organizationID } : {}),
+        expiresAt: clock() + ATTACHMENT_TTL_MS,
+      }
     })
 
   const data = (value: unknown) =>
@@ -935,12 +957,13 @@ export function provider(options: Options): Provider {
     Effect.gen(function* () {
       const base = yield* webOrigin
       const payload = encodeURIComponent(JSON.stringify(input))
-      const response = yield* dispatch(auth, HostedScopes.repositories, base, {
+      const scope = auth.organizationID ? HostedOrganizationRepositoryScope : HostedScopes.repositories
+      const response = yield* dispatch(auth, scope, base, {
         method: "GET",
         path: input.organizationId
           ? `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`
           : `/api/trpc/cloudAgentNext.listGitHubRepositories?input=${payload}`,
-        headers: headers({ account: auth.account }),
+        headers: headers(auth),
       }).pipe(
         Effect.mapError((error) =>
           error.code === "unavailable" ? workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable") : error,
@@ -978,7 +1001,7 @@ export function provider(options: Options): Provider {
     Effect.gen(function* () {
       const payload = encodeURIComponent(
         JSON.stringify({
-          organizationId: input.organizationID,
+          organizationId: auth.organizationID,
           integrationId: pin,
           primaryRepo: input.primaryRepo,
           ...(input.page === undefined ? {} : { page: input.page }),
@@ -1206,7 +1229,7 @@ export function provider(options: Options): Provider {
       const auth = yield* resolve(input.organizationID)
       const body = yield* query(auth, "getHostedWorkspaceStatus", {
         workspaceId: input.id.workspaceID,
-        ...(input.organizationID === undefined ? {} : { kilocodeOrganizationId: input.organizationID }),
+        ...(auth.organizationID === undefined ? {} : { kilocodeOrganizationId: auth.organizationID }),
       })
       const parsed = CloudWorkspaceStatus.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace status"))
@@ -1343,9 +1366,9 @@ export function provider(options: Options): Provider {
       }).pipe(Effect.catch((err) => pullRequestFailure(input.id, err)))
     })
 
-  const workspaceScope = (input: { id: HostedWorkspaceID; organizationID?: string }) => ({
+  const workspaceScope = (auth: CloudAuth.Hosted, input: { id: HostedWorkspaceID }) => ({
     workspaceId: input.id.workspaceID,
-    ...(input.organizationID === undefined ? {} : { kilocodeOrganizationId: input.organizationID }),
+    ...(auth.organizationID === undefined ? {} : { kilocodeOrganizationId: auth.organizationID }),
   })
 
   const providerMismatch = (id: HostedWorkspaceID) =>
@@ -1379,7 +1402,7 @@ export function provider(options: Options): Provider {
       const mismatch = providerMismatch(input.id)
       if (mismatch !== undefined) return yield* Effect.fail(mismatch)
       const auth = yield* resolve(input.organizationID)
-      const body = yield* query(auth, "getHostedWorkspaceChanges", workspaceScope(input))
+      const body = yield* query(auth, "getHostedWorkspaceChanges", workspaceScope(auth, input))
       const parsed = CloudWorkspaceChanges.safeParse(body)
       if (!parsed.success || parsed.data.workspaceId !== input.id.workspaceID) {
         return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace change snapshot"))
@@ -1397,7 +1420,7 @@ export function provider(options: Options): Provider {
       const mismatch = providerMismatch(input.id)
       if (mismatch !== undefined) return yield* Effect.fail(mismatch)
       const auth = yield* resolve(input.organizationID)
-      const body = yield* mutation(auth, "refreshHostedWorkspaceChanges", workspaceScope(input))
+      const body = yield* mutation(auth, "refreshHostedWorkspaceChanges", workspaceScope(auth, input))
       const parsed = CloudWorkspaceChangesRefresh.safeParse(body)
       if (!parsed.success || parsed.data.changes.workspaceId !== input.id.workspaceID) {
         return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace change refresh"))
@@ -1421,7 +1444,7 @@ export function provider(options: Options): Provider {
       if (mismatch !== undefined) return yield* Effect.fail(mismatch)
       const auth = yield* resolve(input.organizationID)
       const body = yield* query(auth, "getHostedWorkspaceChangeFile", {
-        ...workspaceScope(input),
+        ...workspaceScope(auth, input),
         path: input.path,
         ...(input.scope === undefined ? {} : { scope: input.scope }),
         expectedRevision: input.expectedRevision,
@@ -1469,7 +1492,7 @@ export function provider(options: Options): Provider {
       const mismatch = providerMismatch(input.id)
       if (mismatch !== undefined) return yield* Effect.fail(mismatch)
       const auth = yield* resolve(input.organizationID)
-      const body = yield* query(auth, "getHostedWorkspacePullRequest", workspaceScope(input))
+      const body = yield* query(auth, "getHostedWorkspacePullRequest", workspaceScope(auth, input))
       const parsed = CloudWorkspacePullRequestDiff.safeParse(body)
       if (!parsed.success || parsed.data.workspaceId !== input.id.workspaceID) {
         return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace pull request diff"))
@@ -1501,7 +1524,7 @@ export function provider(options: Options): Provider {
       if (mismatch !== undefined) return yield* Effect.fail(mismatch)
       const auth = yield* resolve(input.organizationID)
       const body = yield* query(auth, "getHostedWorkspacePullRequestFile", {
-        ...workspaceScope(input),
+        ...workspaceScope(auth, input),
         path: input.path,
         expectedHeadSha: input.expectedHeadSha,
       })
@@ -1536,7 +1559,7 @@ export function provider(options: Options): Provider {
         headers: { ...headers(auth), "content-type": "application/json" },
         body: JSON.stringify({
           worktreeId: input.id.workspaceID,
-          ...(input.organizationID === undefined ? {} : { kilocodeOrganizationId: input.organizationID }),
+          ...(auth.organizationID === undefined ? {} : { kilocodeOrganizationId: auth.organizationID }),
         }),
       })
       const body = yield* consume(response).pipe(
@@ -1686,7 +1709,7 @@ export function provider(options: Options): Provider {
       const body = yield* query(
         auth,
         "listHostedWorkspaceProfiles",
-        input.organizationID === undefined ? {} : { kilocodeOrganizationId: input.organizationID },
+        auth.organizationID === undefined ? {} : { kilocodeOrganizationId: auth.organizationID },
       )
       const parsed = CloudProfilePage.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned unsupported profile summaries"))
@@ -1771,8 +1794,9 @@ export function provider(options: Options): Provider {
         ...(mapped.remote === "/kilo/event" || mapped.remote === "/kilo/cloud-agent/event" ? { timeoutMs: 0 } : {}),
       })
       if (response.status === 401 || response.status === 403) {
+        const body = yield* decodeErrorBody(response.clone())
         void response.body?.cancel().catch(() => undefined)
-        return yield* failure(response, undefined)
+        return yield* failure(response, body)
       }
       return response
     })
