@@ -484,7 +484,16 @@ it.instance(
       expect(yield* billing.check(v2ImportedSession)).toEqual({ anonymous: false })
       expect(chatCalls).toBe(0)
 
-      // Transient local store failure on an org-visible session returns retryable execution_unavailable.
+      // A verified Personal null pin keeps anonymous access even if visibility is later cleared.
+      const verifiedPersonal = SessionID.make("ses_verified_personal_no_vis")
+      yield* Visibility.remember(storage, verifiedPersonal, null)
+      yield* billing.create(verifiedPersonal)
+      expect(yield* billing.check(verifiedPersonal)).toBeNull()
+      yield* Visibility.remember(storage, verifiedPersonal, undefined)
+      expect(yield* billing.check(verifiedPersonal)).toBeNull()
+
+      // Transient local store failure returns retryable execution_unavailable for org-visible sessions
+      // and { anonymous: false } for ambiguous unverified legacy null pins.
       const admitSpy = spyOn(ManagedContext, "admit")
       try {
         admitSpy.mockReturnValueOnce(
@@ -492,6 +501,11 @@ it.instance(
         )
         const transientErr = yield* billing.check(legacyOrg).pipe(Effect.flip)
         expect(transientErr.reason).toBe("execution_unavailable")
+
+        admitSpy.mockReturnValueOnce(
+          Effect.succeed({ status: "unavailable", organization: "unknown", reason: "unavailable", local: true } as const),
+        )
+        expect(yield* billing.check(legacyMixed)).toEqual({ anonymous: false })
 
         // Mixed-scope Personal -> Org promotion: once a Personal session runs under Org A and Visibility is
         // cleared, logging out must still refuse anonymous continuation via the promoted durable org pin.
