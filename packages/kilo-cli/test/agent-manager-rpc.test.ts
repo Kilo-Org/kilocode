@@ -313,6 +313,7 @@ test(
       expect(workflow).toContain("default to verified local edits")
       expect(workflow).toContain("Only the parent may merge, with explicit user authorization")
       expect(workflow).toContain("## Supervise PRs")
+      expect(workflow).toContain("Do not forward the notification itself")
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
 
       const notes = { ...metadata, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: parent.sessionID }
@@ -347,6 +348,8 @@ test(
       expect(yield* unrelated.prompt).not.toContain("New Swarm activity")
       for (const recipient of [worker, peer]) {
         const prompt = yield* recipient.prompt
+        expect(prompt).toContain('board_post({to: "ALL"')
+        expect(prompt).toContain("Agent Manager notifies the parent")
         expect(prompt).toContain("New Swarm activity")
         expect(prompt).not.toContain("Keep API v1")
         expect(yield* recipient.run("board_read", {})).toContain("Keep API v1")

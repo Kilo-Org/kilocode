@@ -234,9 +234,7 @@ describe("shared board tools", () => {
     // Direct calls keep the client rendering; the tools are also callable inside Code Mode `execute`.
     expect(tools.board_read.options).toEqual({ direct: true })
     expect(tools.board_post.options).toEqual({ direct: true })
-    expect(tools.board_read.description).toStartWith(
-      "Read the shared board for this main session and its subagent children when peer context is relevant",
-    )
+    expect(tools.board_read.description).toContain("including across managed worktrees")
     expect(tools.board_post.description).toEndWith("The complete formatted message must fit within 4 KiB.")
   })
 
@@ -360,7 +358,9 @@ describe("shared board tools", () => {
       messages: [],
     })
     expect(offered.system).toEqual([{ type: "text", text: BoardContext.instructions }])
-    expect(BoardContext.instructions.split("\n")).toHaveLength(11)
+    expect(BoardContext.instructions).toContain('board_post({to: "ALL"')
+    expect(BoardContext.instructions).toContain("Subagents report automatically when idle")
+    expect(BoardContext.instructions).not.toContain("Agent Manager")
     const hidden = await host.trigger("session.context", { sessionID: "ses_sibling", tools: {}, system: [], messages: [] })
     expect(hidden.system).toEqual([])
   })
