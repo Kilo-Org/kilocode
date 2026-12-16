@@ -12,7 +12,7 @@ import {
   type WebviewViewProvider,
 } from "vscode"
 import { getErrorMessage } from "./agent-manager/errors"
-import { createAutoApproveState } from "./auto-approve-state"
+import { createAutoApproveFailures, createAutoApproveState } from "./auto-approve-state"
 import { t } from "./services/i18n"
 import { notifyHostAutoApprove, setHostAutoApprove } from "./agent-manager/provider-auto-approve"
 import type { SettingsHandler } from "./agent-manager/project/settings"
@@ -106,7 +106,10 @@ export function chat(input: {
   // the sweep works before any webview resolves.
   setHostAutoApprove({
     enabled: () => input.context.globalState.get(AUTO_APPROVE, false),
-    failed: (requestID) => surfaces.forEach((post) => post({ type: "autoApproveFailed", requestID })),
+    failed: (requestID) => {
+      const message = failures.record(requestID)
+      surfaces.forEach((post) => post(message))
+    },
     directory: input.directory,
   })
   // One path owns every auto-approve change: the composer toggle, the keyboard command and the Agent Manager write the
@@ -580,8 +583,10 @@ export function wire(input: {
     return false
   }
 
+  const replayFailures = failures.replayOnce(post)
   const subscription = webview.onDidReceiveMessage((message: ToHost) => {
     input.onMessage?.()
+    replayFailures()
     if (isWorkStyleMessage(message)) {
       void workStyle.handle(message)
       return
@@ -665,6 +670,7 @@ export function wire(input: {
 }
 
 const surfaces = new Set<(message: ToWebview) => void>()
+const failures = createAutoApproveFailures()
 // The sidebar host creates the controller at activation, and every composer surface shares it.
 let autoApprove: ReturnType<typeof createAutoApproveState> | undefined
 
@@ -675,6 +681,7 @@ let autoApprove: ReturnType<typeof createAutoApproveState> | undefined
 export function composerState(context: ExtensionContext): ToWebview[] {
   return [
     { type: "autoApproveStateLoaded", value: context.globalState.get(AUTO_APPROVE, false) },
+    failures.snapshot(),
     { type: "modelSelectorExpandedLoaded", value: context.globalState.get(EXPANDED, true) },
     { type: "modelPreferencesLoaded", value: readModelPreferences(context.globalState) },
     { type: "sandboxDefaultLoaded", explicit: context.globalState.get<boolean>(SANDBOX_DEFAULT_KEY) },

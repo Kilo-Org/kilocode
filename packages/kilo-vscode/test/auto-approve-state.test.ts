@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { createAutoApproveState } from "../src/auto-approve-state"
+import { createAutoApproveFailures, createAutoApproveState } from "../src/auto-approve-state"
 
 function harness(stored = false) {
   const state = { stored, updates: [] as boolean[] }
@@ -18,6 +18,22 @@ function harness(stored = false) {
   })
   return { controller, state, calls }
 }
+
+it("replays the latest 100 distinct failures once per webview when it becomes ready", () => {
+  const failures = createAutoApproveFailures()
+  const messages: ReturnType<typeof failures.snapshot>[] = []
+  for (let index = 0; index < 100; index++) failures.record(`per_${index}`)
+  const ready = failures.replayOnce((message) => messages.push(message))
+  failures.record("per_0")
+  failures.record("per_100")
+  ready()
+  ready()
+  expect(messages).toHaveLength(1)
+  expect(messages[0]?.requestIDs).toHaveLength(100)
+  expect(messages[0]?.requestIDs).toContain("per_0")
+  expect(messages[0]?.requestIDs).not.toContain("per_1")
+  expect(messages[0]?.requestIDs).toContain("per_100")
+})
 
 describe("auto-approve state", () => {
   it("toggles the stored value and reports it once", async () => {

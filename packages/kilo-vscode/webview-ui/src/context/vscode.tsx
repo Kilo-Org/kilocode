@@ -113,9 +113,7 @@ export const VSCodeProvider: ParentComponent = (props) => {
   const seededExpanded = readKiloInitialState()?.modelSelectorExpanded
   if (seededExpanded !== undefined) setExpanded(seededExpanded)
   handlers.add((message) => {
-    if (message?.type === "autoApproveFailed") {
-      setAutoApproveFailures((ids) => [message.requestID, ...ids.slice(0, 99)])
-    }
+    if (message?.type === "autoApproveFailed") setAutoApproveFailures(message.requestIDs)
     if (message?.type === "modelSelectorExpandedLoaded") setExpanded(message.value)
     if (message?.type === "webviewActiveChanged") setActive(message.active)
     if (message?.type === "windowFocusChanged") setWindowFocused(message.focused)
