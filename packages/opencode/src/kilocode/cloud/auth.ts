@@ -20,6 +20,7 @@ export namespace CloudAuth {
       switch (error.reason) {
         case "inactive":
         case "expired":
+          if (organizationID) return new ResolutionError({ kind: "organization", message: error.message })
           return new ResolutionError({ kind: "missing", message: "Sign in to Kilo to use hosted sessions" })
         case "reconnect_required":
           return new ResolutionError({ kind: organizationID ? "organization" : "missing", message: error.message })
@@ -52,7 +53,10 @@ export namespace CloudAuth {
     load: LoadHostedAccount = serveAccount.hostedAccount,
   ) {
     const org = input.personal ? undefined : (input.orgID ?? input.env?.KILO_ORG_ID?.trim())?.toLowerCase() || undefined
-    const account = yield* Effect.tryPromise({ try: () => load({ personal: input.personal }), catch: hostedFailure })
+    const account = yield* Effect.tryPromise({
+      try: () => load({ personal: input.personal }),
+      catch: (error) => hostedFailure(error, org),
+    })
     const selected = input.personal ? undefined : account.organizationID?.toLowerCase()
     if (org !== undefined && org !== selected) {
       const active = selected ? `selected organization ${selected}` : "Personal"

@@ -4,6 +4,7 @@ import {
   HostedScopes,
   type HostedCredentialScope,
 } from "@/kilocode/account/uts"
+import { CloudAuth } from "@/kilocode/cloud/auth"
 import { provider } from "@/kilocode/session-hosting/kilo-cloud"
 import { expect } from "bun:test"
 import { Effect, Layer } from "effect"
@@ -114,6 +115,21 @@ it.effect("prompts for managed sign-in without sending a configured legacy key",
     })
     expect(yield* cloud.list().pipe(Effect.flip)).toMatchObject({
       code: "signed_out", retryable: false, message: expect.stringContaining("Sign in to Kilo"),
+    })
+  }),
+)
+
+it.effect("keeps a requested organization in the structured sign-in failure", () =>
+  Effect.gen(function* () {
+    const failure = yield* CloudAuth.hosted(
+      { orgID: org },
+      async () => {
+        throw new AccountError("Sign in to Kilo and select the requested organization", "inactive")
+      },
+    ).pipe(Effect.flip)
+    expect(failure).toMatchObject({
+      kind: "organization",
+      message: "Sign in to Kilo and select the requested organization",
     })
   }),
 )
