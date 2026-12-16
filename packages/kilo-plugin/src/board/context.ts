@@ -32,21 +32,32 @@ export const epic = [
 
 export const pending = "New Swarm activity for you. Use board_read to check decisions before starting affected work."
 
-type Cache = { cursor: number; failed: boolean }
+type Cache = { cursor: number; prepared?: number; failed: boolean }
 
 /**
- * Starts and tool results share one cursor per session. A successful board_read consumes what it returned.
+ * Request preparation can repeat on retry. Only a tool result or successful idle acknowledges a start notice.
+ * A successful board_read consumes what it returned.
  * A failed check reports `unavailable` once, until a check succeeds again.
  */
 export function notifier(runtime: BoardStore.Runtime) {
   const caches = new Map<string, Cache>()
-  const check = (sessionID: string, read?: string): Effect.Effect<BoardNotice.Marker | undefined> => {
+  const settle = (sessionID: string) => {
+    const cache = caches.get(sessionID)
+    if (cache?.prepared === undefined) return
+    cache.cursor = Math.max(cache.cursor, cache.prepared)
+    delete cache.prepared
+  }
+  const check = (sessionID: string, phase: "start" | "tool", read?: string): Effect.Effect<BoardNotice.Marker | undefined> => {
     const cache = caches.get(sessionID) ?? { cursor: 0, failed: false }
     caches.set(sessionID, cache)
     return BoardStore.activity(runtime, { sessionID, after: cache.cursor, read }).pipe(
       Effect.map((activity) => {
         cache.failed = false
         const changed = activity.message > cache.cursor
+        if (phase === "start" && changed) {
+          cache.prepared = activity.cursor
+          return activity.message
+        }
         cache.cursor = Math.max(cache.cursor, activity.cursor)
         return changed ? activity.message : undefined
       }),
@@ -61,14 +72,16 @@ export function notifier(runtime: BoardStore.Runtime) {
     )
   }
   return {
-    check,
+    start: (sessionID: string) => check(sessionID, "start"),
+    settle,
     notify(input: { sessionID: string; tool: string; result: Tool.Result }) {
+      settle(input.sessionID)
       const metadata = input.result.metadata
       const read =
         input.tool === "board_read" && metadata?.truncated === false && typeof metadata.cursor === "string"
           ? metadata.cursor
           : undefined
-      return check(input.sessionID, read)
+      return check(input.sessionID, "tool", read)
     },
     forget: (sessionID: string) => caches.delete(sessionID),
   }

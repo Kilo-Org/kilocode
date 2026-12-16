@@ -236,10 +236,11 @@ export const Plugin = define({
         event.system.push({ type: "text", text: "board_post" in event.tools ? instructions : BoardContext.readOnly })
         // A new or resumed worker can have a decision waiting before it runs its first tool.
         if (!epic || event.messages.at(-1)?.role === "tool") return
-        const marker = yield* notifier.check(event.sessionID)
+        const marker = yield* notifier.start(event.sessionID)
         if (typeof marker === "number") event.system.push({ type: "text", text: BoardContext.pending })
       }),
     )
+    yield* ctx.session.hook("experimental.idle", (event) => Effect.sync(() => notifier.settle(event.sessionID)))
     yield* ctx.session.hook("compaction", annotate)
     yield* ctx.session.hook("generate", annotate)
 
