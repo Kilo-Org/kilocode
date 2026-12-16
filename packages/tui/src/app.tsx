@@ -65,7 +65,7 @@ import { SessionTabsProvider, useSessionTabs } from "./context/session-tabs"
 import { LocationProvider, useLocation } from "./context/location"
 import { LocalProvider, useLocal } from "./context/local"
 import { PermissionProvider } from "./context/permission"
-import { DialogModel } from "./component/dialog-model"
+import { DialogModel, openAfterSignIn } from "./component/dialog-model"
 import { useConnected } from "./component/use-connected"
 import { DialogMcp } from "./component/dialog-mcp"
 import { DialogUsage } from "./component/usage"
@@ -1070,9 +1070,7 @@ function App() {
         slash: { name: "connect", aliases: ["login", "auth"] },
         run: () => {
           dialog.replace(() => (
-            <DialogIntegration
-              onConnected={(integrationID) => dialog.replace(() => <DialogModel integrationID={integrationID} />)}
-            />
+            <DialogIntegration onConnected={(integrationID) => openAfterSignIn(local, dialog, integrationID)} />
           ))
         },
         category: "Integration",

@@ -27,8 +27,7 @@ export function nextPermissionMode(current: PermissionMode): PermissionMode {
 /**
  * True for a request that only a person may answer: auto-approve never replies to it and the permission prompt stays
  * up, as in prompt mode. Kilo plugins set `metadata.interactive` on such requests (a sandbox escalation, a sensitive
- * browser step); `run --auto` rejects them for the same reason. The rule is shared with the VS Code client; `run
- * --auto` still repeats the comparison (`packages/cli/src/run/noninteractive.ts`) and moves here when next touched.
+ * browser step) and managed policy sets `metadata.required`. The CLI, VS Code and TUI share this check.
  */
 export function requiresPerson(request: PermissionRequest | undefined) {
   return KiloPermission.requiresPerson(request?.metadata)

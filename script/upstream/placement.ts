@@ -500,39 +500,53 @@ async function readPlugins(root: string, files: Set<string>, target: string, nam
   const found = await Promise.all(
     list.sort().map(async (file) => {
       const text = await read(root, file)
-      const ids = [...text.matchAll(PLUGIN)].map((item) => item[1])
-      if (ids.length === 0) return []
       if (file !== target && !specifiers(text).some((item) => resolve(item.specifier, file, files) === target))
         return []
-      const bindings = [...text.matchAll(/\bconst (\w+) = yield\* ([A-Z][\w.]*)\.Service\b/g)]
-      const own = bindings.find((item) => item[2] === namespace)?.[1]
-      const use =
-        file === target
-          ? "self"
-          : own && new RegExp(`\\b${own}\\s*\\.\\s*transform\\s*\\(`).test(text)
-            ? "transform"
-            : "import"
-      const usage = {
-        use,
-        ctx: unique(
-          [...text.matchAll(/\bctx\s*\.\s*(\w+)(?:\s*\.\s*(\w+))?/g)].map((item) =>
-            ["ctx", item[1], item[2]].filter(Boolean).join("."),
-          ),
-        ),
-        services: unique([...text.matchAll(/yield\*\s+([A-Z][\w.]*\.Service)\b/g)].map((item) => item[1])),
-        calls: unique(
-          [...bindings.map((item) => item[1]), "editor"].flatMap((name) =>
-            [...text.matchAll(new RegExp(`\\b${name}\\s*\\.\\s*(\\w+)\\s*\\(`, "g"))].map(
-              (item) => `${name}.${item[1]}`,
-            ),
-          ),
-        ),
+      const ids = [...text.matchAll(PLUGIN)]
+      if (!ids.length) return []
+      // Config observers share a factory, but each apply callback sees only its own service.
+      if (file.endsWith("/config/plugin/observers.ts")) {
+        const factory = text.slice(text.indexOf("function observer"), ids[0].index)
+        return ids.flatMap((item, index) => {
+          const body = factory + text.slice(item.index, ids[index + 1]?.index)
+          if (file !== target && namespace && !new RegExp(`\\b${namespace}\\b`).test(body)) return []
+          return [{ id: item[1], file, ...pluginUsage(body, file === target, namespace) }]
+        })
       }
-      return ids.map((id) => ({ id, file, ...usage }))
+      const usage = pluginUsage(text, file === target, namespace)
+      return ids.map((item) => ({ id: item[1], file, ...usage }))
     }),
   )
   const order = ["self", "transform", "import"]
   return found.flat().sort((a, b) => order.indexOf(a.use) - order.indexOf(b.use))
+}
+
+function pluginUsage(text: string, self: boolean, namespace?: string) {
+  const bindings = [...text.matchAll(/\bconst (\w+) = yield\* ([A-Z][\w.]*)\.Service\b/g)].map((item) => ({
+    name: item[1],
+    service: item[2],
+  }))
+  const observer = text.match(/service:\s*\(\) => ([A-Z]\w*)\.Service,\s*apply: \((\w+),/)
+  if (observer) bindings.push({ name: observer[2], service: observer[1] })
+  const own = bindings.find((item) => item.service === namespace)?.name
+  const use = self ? "self" : own && new RegExp(`\\b${own}\\s*\\.\\s*transform\\s*\\(`).test(text) ? "transform" : "import"
+  return {
+    use,
+    ctx: unique(
+      [...text.matchAll(/\bctx\s*\.\s*(\w+)(?:\s*\.\s*(\w+))?/g)].map((item) =>
+        ["ctx", item[1], item[2]].filter(Boolean).join("."),
+      ),
+    ),
+    services: unique([
+      ...[...text.matchAll(/yield\*\s+([A-Z][\w.]*\.Service)\b/g)].map((item) => item[1]),
+      ...(observer ? [`${observer[1]}.Service`] : []),
+    ]),
+    calls: unique(
+      [...bindings.map((item) => item.name), "editor"].flatMap((name) =>
+        [...text.matchAll(new RegExp(`\\b${name}\\s*\\.\\s*(\\w+)\\s*\\(`, "g"))].map((item) => `${name}.${item[1]}`),
+      ),
+    ),
+  }
 }
 
 function readNodes(text: string, owner: string) {

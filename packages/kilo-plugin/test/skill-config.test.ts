@@ -8,10 +8,11 @@ import { Document, Info } from "@opencode/schema/config"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Effect, Layer, Stream } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
+import { hostEnvironmentLayer } from "../../core/test/fixture/environment"
 import { host } from "../../core/test/plugin/host"
 import { KiloSkillConfigPlugin } from "../src/skill/config"
 
-const it = testEffect(AppNodeBuilder.build(Skill.node))
+const it = testEffect(Layer.merge(AppNodeBuilder.build(Skill.node), hostEnvironmentLayer))
 const config = Layer.succeed(
   Config.Service,
   Config.Service.of({

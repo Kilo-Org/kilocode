@@ -249,11 +249,14 @@ test("--auto approves a permission ask and exits 0", async () => {
   expect(result.requests.find((item) => item.path.endsWith("/reply"))?.body).toEqual({ decision: "once" })
 }, 30_000)
 
-test("--auto rejects a request only a person can approve without failing the run", async () => {
-  const result = await run({ asks: [{ ...bash, metadata: { interactive: true } }], auto: true })
+test.each(["interactive", "required"])("--auto rejects a %s request without failing the run", async (flag) => {
+  const result = await run({ asks: [{ ...bash, metadata: { [flag]: true } }], auto: true })
   expect(result.exitCode).toBe(0)
   expect(result.stderr).not.toContain(AUTO_REJECTED)
-  expect(result.requests.find((item) => item.path.endsWith("/reply"))?.body).toEqual({ decision: "reject" })
+  expect(result.requests.find((item) => item.path.endsWith("/reply"))?.body).toEqual({
+    decision: "reject",
+    message: REJECTED_FEEDBACK,
+  })
 }, 30_000)
 
 test("does not fail a run whose permission reply failed because another client answered first", async () => {

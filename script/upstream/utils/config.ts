@@ -119,6 +119,7 @@ export const defaultConfig: MergeConfig = {
     "packages/session-ui/**",
     "packages/storybook/**",
     "packages/stories/**", // upstream v2.2 name of packages/storybook
+    "packages/lab/**", // upstream v2.4.4 name of packages/stories
     "script/sdk-docs.ts",
     "script/ast-grep/gui-extensions/**",
     "script/ast-grep/gui-plugins/**", // upstream v2.2 name of script/ast-grep/gui-extensions

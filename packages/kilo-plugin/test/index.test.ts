@@ -17,6 +17,7 @@ test("Gateway modes override built-in agents before config, and post-config step
     "kilocode.flow",
     "kilocode.remote",
     "kilocode.skill",
+    "kilocode.home-memory",
     "kilocode.skill-config",
     "kilocode.agent",
     "kilocode.read",

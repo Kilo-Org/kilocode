@@ -1,10 +1,28 @@
 # Pinned upstream v2 baseline
 
-Status: living. The latest capture is for the `v2.4.2` and `v2.4.3` sync (#16726), stacked on `v2.4.1` (#16724). Re-measure after each sync. Earlier captures are below; the 2026-08-13 capture at `76dbaf20` survives in git history only.
+Status: living. The latest capture is for the `v2.4.4` sync. Re-measure after each sync. Earlier captures are below; the 2026-08-13 capture at `76dbaf20` survives in git history only.
 
 This file records the upstream release `origin/v2` is synced to, the validation commands that this tree defines, and the result of running them. Compare any failing check against this file, and against `origin/v2` before your change, before you attribute it to a change.
 
-## Current capture: `v2.4.2` and `v2.4.3` (2026-12-01)
+## Current capture: `v2.4.4` (2026-12-16)
+
+The sync merged upstream release parent `00599646774` into `3ccba7bfdaf` (previous pin `45b0c952cf3`) in `5f582e74446`. The table compares the pre-sync base with the adapted tree on macOS, Bun 1.4.4. Core, CLI, server and TUI ran through each package's `bun run test` with fresh home, temp and XDG directories and no inherited Kilo or OpenCode settings. No tests were newly skipped.
+
+| Suite | Pre-sync pass / fail | Sync pass / fail | Comparison |
+|---|---|---|---|
+| Core | 8,379 / 29 | 8,641 / 29 | Identical failing names. |
+| CLI | 481 / 2 | 510 / 2 | Same two port-owner PID failures. Both also failed alone on pristine v2.4.4. |
+| Server | 229 / 4 | 239 / 4 | Same artifact and three Git project initialization/provider failures. |
+| TUI | 2,168 / 25 | 2,172 / 27 | Two additional usage-limit cases hit `NativeSession is closing or disposed` during mouse setup. Both passed alone, and all 43 tests in `test/app-lifecycle.test.tsx` passed on both the sync and pristine v2.4.4. |
+| Gateway core / upstream plugin | 179 / 0; 38 / 0 | 179 / 0; 38 / 0 | Both suites passed. |
+
+After integrating `v2` at `bc8fe358578`, `bun run check` passed 34/34 tasks and `bun run typecheck:tsc` passed 30/30. The workflow, annotation, shared-patch, mirror and metrics checks passed. Gateway coverage includes authoritative zero charges, BYOK, missing-cost fallback, context sizing, compaction and persistence across restart.
+
+The first request grew from 6,616 to 7,176 tokens locally (7,189 in CI). `dd36a8183c1` shortened the built-in personal workspace reference and todo instructions. The integrated capture measured 6,553 tokens with the same eight direct tools and a 6,700-token ceiling. The startup check measured 0 ms median activation for `kilocode.home-memory` across 25 boots.
+
+The signed-out TUI listed Kilo Gateway and Auto Free and answered `ok` at `$0.00`. Cold standalone model listings returned zero `kilo/` rows on both refs, and initial runs timed out waiting for Auto Free. A fresh standalone retry on the sync returned `ok` and persisted zero cost. VS Code Auto Free retried with `Provider returned error`; selecting the free Nemotron 3.5 Super VL model in the same chat returned `green`.
+
+## Previous capture: `v2.4.2` and `v2.4.3` (2026-12-01)
 
 Release parents `55b3550c77d` and `45b0c952cf3` were merged separately. The intermediate v2.4.2 tree passed lint and all 33 workspace typechecks, 86 core conflict-area tests and 60 Solid history tests. The table compares full package suites on the v2.4.1 stack base (`8cf117e26db1`) and the first integrated v2.4.3 tree (`a2eb1a8aaa0c`), using Bun 1.4.4 on macOS with clean per-suite home, tmp and XDG directories. These are measurements, not skips.
 

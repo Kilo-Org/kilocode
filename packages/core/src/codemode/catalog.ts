@@ -6,7 +6,7 @@ export type Tool = {
   readonly type: "tool"
   readonly name: string
   readonly description: string
-  /** Read only for the tools the catalog shows. */
+  /** Read only when the tool can still fit in the remaining inline budget or is looked up. */
   readonly signature: string
   readonly pinned?: boolean
   readonly direct?: boolean // kilocode_change(codemode-direct) - also a provider-native tool call
@@ -53,8 +53,8 @@ const DESCRIPTION_LIMIT = 2_000
 const CHARACTERS_PER_TOKEN = 4
 const INLINE_BUDGET = 2_000
 
-// Keep every namespace visible, then select full listings one per namespace per round, in path order, until the
-// inline budget is exhausted. The selection depends only on the tools, and only selected signatures are rendered.
+// Keep every namespace visible, then select full listings one per namespace per round, in path order, skipping
+// candidates that exceed the remaining inline budget until the budget is exhausted or no candidates remain.
 export function summarize(inventory: Inventory, options: Options = {}): Summary {
   const budget = options.budget ?? INLINE_BUDGET
   const flattened = flatten(inventory.tools)
@@ -107,18 +107,23 @@ export function summarize(inventory: Inventory, options: Options = {}): Summary 
     namespaces
       .flatMap((namespace) => namespace.selectedListings)
       .reduce((total, listing) => total + cost(listing.line), 0)
-  while (active.size > 0) {
+  while (remaining > 0 && active.size > 0) {
     for (const namespace of active) {
+      if (remaining <= 0) break
       const entry = namespace.selectionOrder[namespace.selectionIndex]
-      const candidate = entry && listing(entry)
-      if (!candidate || cost(candidate.line) > remaining) {
+      if (!entry) {
         active.delete(namespace)
         continue
       }
-      namespace.selectedListings.push(candidate)
       namespace.selectionIndex += 1
-      remaining -= cost(candidate.line)
       if (namespace.selectionIndex === namespace.selectionOrder.length) active.delete(namespace)
+      const suffix = unpinnedSuffix(entry.tool.description, entry.tool.direct) // kilocode_change(codemode-direct)
+      if (cost(`  - ${suffix}`) > remaining) continue
+      const candidate = { path: entry.path, line: `  - ${entry.tool.signature}${suffix}` }
+      const candidateCost = cost(candidate.line)
+      if (candidateCost > remaining) continue
+      namespace.selectedListings.push(candidate)
+      remaining -= candidateCost
     }
   }
 
@@ -156,14 +161,14 @@ function listing(entry: { readonly path: string; readonly tool: Tool }) {
     const continuation = rest.map((line) => `    // ${line}`.trimEnd())
     return { path: entry.path, line: [`  - ${entry.tool.signature}${suffix}`, ...continuation].join("\n") }
   }
-  const firstLine = entry.tool.description.split("\n", 1)[0]?.trim() ?? ""
-  const description =
-    firstLine.length > DESCRIPTION_LIMIT ? firstLine.slice(0, DESCRIPTION_LIMIT - 3) + "..." : firstLine
-  // kilocode_change start - codemode-direct: mark a tool that is also a normal tool call
-  const parts = [entry.tool.direct === true ? "[direct]" : "", description].filter((part) => part.length > 0)
-  const suffix = parts.length === 0 ? "" : ` // ${parts.join(" ")}`
-  // kilocode_change end
-  return { path: entry.path, line: `  - ${entry.tool.signature}${suffix}` }
+  return { path: entry.path, line: `  - ${entry.tool.signature}${unpinnedSuffix(entry.tool.description, entry.tool.direct)}` } // kilocode_change(codemode-direct)
+}
+
+function unpinnedSuffix(description: string, direct?: boolean) { // kilocode_change(codemode-direct)
+  const firstLine = description.split("\n", 1)[0]?.trim() ?? ""
+  const text = firstLine.length > DESCRIPTION_LIMIT ? firstLine.slice(0, DESCRIPTION_LIMIT - 3) + "..." : firstLine
+  if (direct) return text ? ` // [direct] ${text}` : " // [direct]" // kilocode_change(codemode-direct)
+  return text.length === 0 ? "" : ` // ${text}`
 }
 
 function flatten(entries: ReadonlyArray<Tool | Namespace>, path: ReadonlyArray<string> = []) {

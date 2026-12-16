@@ -208,7 +208,7 @@ export function schedulingEnabled(overrides: string | undefined) {
 export const overrides: LayerNode.Replacements = [
   terminalActivityPty,
   KiloWorkflowDelivery.override,
-  LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
+  LayerNodePlatform.aiClient.replace(LayerNodePlatform.aiClient.mapLayer(KiloGatewayErrors.layer)),
   ModelResolver.node.replace(KiloGatewayModel.resolverNode),
   SessionRunnerModel.node.replace(KiloGatewayModel.node),
   // Publish batched tool-input deltas so clients can show live file paths and diff counts while a write, edit, or patch streams.

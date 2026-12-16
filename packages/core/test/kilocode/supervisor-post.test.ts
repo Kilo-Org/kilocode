@@ -14,6 +14,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Database } from "../../src/database/database"
 import { Bus } from "../../src/bus"
 import { tempGlobalLayer } from "../fixture/global"
+import { makeLocationServiceMap } from "../fixture/location-service-map"
 import { offlineModels } from "../fixture/models"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { advance } from "../lib/clock"
@@ -32,7 +33,7 @@ const sourceLayer = Layer.succeed(
 const instances = Layer.effect(
   LocationServiceMap.Service,
   Effect.gen(function* () {
-    const map = yield* LocationServiceMap.make(
+    const map = yield* makeLocationServiceMap(
       (ref: Location.Ref) => Instance.layer(ref, { discovery: false, replacements: bindings }),
       { idleTimeToLive: Duration.infinity },
     )

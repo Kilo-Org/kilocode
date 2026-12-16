@@ -2,6 +2,8 @@ export * as KiloGatewayErrors from "./gateway-errors"
 
 import { KiloErrors } from "@kilocode/gateway-core"
 import {
+  AI,
+  type AIService,
   AIError,
   AIErrorReason,
   CompactionCheckpointResponse,
@@ -9,12 +11,10 @@ import {
   HttpContext,
   type LLMRequest,
 } from "@opencode/ai/effect"
-import { LLMClient } from "@opencode/ai/route"
 import type {
   CheckpointRequest,
   CompactionRequest,
   EndpointCompactOptions,
-  LLMClientService,
   TriggerCompactOptions,
 } from "@opencode/ai/route"
 import { Effect, Layer, Stream } from "effect"
@@ -24,11 +24,11 @@ type EndpointRequest = LLMRequest & Pick<CompactionRequest, "model">
 
 // The native provider classifier keeps the complete normalized frame, including Kilo's retry decision.
 // Known Kilo terminal errors and top-up use the existing override across stream, generate, and compact.
-export const layer = <E, R>(base: Layer.Layer<LLMClientService, E, R>) =>
+export const layer = <E, R>(base: Layer.Layer<AIService, E, R>) =>
   Layer.effect(
-    LLMClient.Service,
+    AI.Service,
     Effect.gen(function* () {
-      const client = yield* LLMClient.Service
+      const client = yield* AI.Service
       function compact(
         request: TriggerRequest,
         options: TriggerCompactOptions,
@@ -48,7 +48,7 @@ export const layer = <E, R>(base: Layer.Layer<LLMClientService, E, R>) =>
             : client.compact(request as EndpointRequest, options)
         return request.model.provider === "kilo" ? result.pipe(Effect.mapError(normalize)) : result
       }
-      return LLMClient.Service.of({
+      return AI.Service.of({
         ...client,
         compact,
         stream: (request, options) =>
