@@ -25,7 +25,8 @@ function setup(failures = 0) {
   const refreshed: string[] = []
   const freed: string[] = []
   const hidden = new Set<string>()
-  const project = { loading: false }
+  const nested = new Set<string>()
+  const project = { loading: false, jobsOffline: false }
   let dispatch: (event: OpenCodeEvent) => void
   const updates = new AgentUpdates({
     inventory: () => ({
@@ -41,6 +42,10 @@ function setup(failures = 0) {
       return () => undefined
     },
     client: async () => ({
+      experimental: { job: { list: async (input: { sessionID: string; kind: string; status: string }) => {
+        if (project.jobsOffline) throw new Error("offline")
+        return input.kind === "subagent" && input.status === "running" && nested.has(input.sessionID) ? [{ id: "ses_native" }] : []
+      } } },
       session: { synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
         attempts.push(input.id)
         if (attempts.length <= failures) throw new Error("offline")
@@ -60,8 +65,47 @@ function setup(failures = 0) {
   })
   const emit = (type: string, sessionID: string, data = {}) =>
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
-  return { updates, prompts, attempts, children, hidden, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+  return { updates, prompts, attempts, children, hidden, nested, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
 }
+
+test("a worker waiting on native subagents reports only its final result, without holding back its sibling", async () => {
+  using t = setup()
+  t.nested.add("ses_api")
+  for (const id of ["ses_api", "ses_web"]) {
+    t.updates.delegated(id)
+    t.emit("session.execution.succeeded", id)
+  }
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("Done** ses_web")
+  expect(t.prompts[0].text).not.toContain("ses_api")
+  t.nested.clear()
+  t.emit("session.execution.started", "ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain("Done** ses_api")
+  expect(t.refreshed).toEqual(["app:web", "app:api"])
+})
+
+test("a failed job lookup retries a success without hiding an execution failure", async () => {
+  using t = setup()
+  t.project.jobsOffline = true
+  t.updates.delegated("ses_api")
+  t.updates.delegated("ses_web")
+  t.emit("session.execution.succeeded", "ses_api")
+  t.emit("session.execution.failed", "ses_web")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts[0].text).toContain("stopped with an error")
+  expect(t.prompts[0].text).not.toContain("ses_api")
+  t.project.jobsOffline = false
+  await advance(100)
+  await advance(300)
+  expect(t.prompts[1].text).toContain("Done** ses_api")
+})
 
 test("two workers finishing together wake only their parent, once, with separate messages", async () => {
   using t = setup()

@@ -186,7 +186,15 @@ export class AgentUpdates {
     }
     completion.deferred = false
     const failed = completion.failed
-    if (!failed) await this.deps.refresh?.(child.projectId, child.worktreeId)
+    // A worker can go idle between native child results. Keep the assignment until the
+    // last child wakes it again, rather than forwarding "waiting" as its final answer.
+    if (!failed) {
+      const running = await this.hasSubagents(sessionId)
+      if (this.completions.get(sessionId) !== completion) return
+      completion.deferred = running === undefined
+      if (running !== false) return
+      await this.deps.refresh?.(child.projectId, child.worktreeId)
+    }
     if (this.completions.get(sessionId) !== completion) return
     const replied = this.expecting.get(sessionId) === "replied"
     this.expecting.delete(sessionId)
@@ -209,6 +217,17 @@ export class AgentUpdates {
       body: text || (failed ? "Stopped with an error." : "Finished."),
       event: !text,
     })
+  }
+
+  private async hasSubagents(sessionID: string) {
+    return this.deps
+      .client()
+      .then((client) => client.experimental.job.list({ sessionID, kind: "subagent", status: "running" }))
+      .then((jobs) => jobs.length > 0)
+      .catch((error: unknown) => {
+        this.deps.log("Could not check running subagents:", error)
+        return undefined // Retry on the existing deferred completion pass.
+      })
   }
 
   private tracking(child: Child, pr: PRStatus) {
