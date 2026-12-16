@@ -14,6 +14,7 @@ import type { AssistantMessage, Event, KiloClient } from "@kilocode/sdk/v2"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { Effect } from "effect"
+import * as McpSession from "@/kilocode/mcp/session" // kilocode_change
 import * as ACPService from "@/acp/service"
 import * as ACPError from "@/acp/error"
 import { UsageService } from "@/acp/usage"
@@ -660,6 +661,10 @@ describe("ACP service sessions", () => {
 
   it("registers same-name MCP servers again for different sessions or configs", async () => {
     const adds: unknown[] = []
+    // kilocode_change start
+    const scopes: string[] = []
+    const disconnects: string[] = []
+    // kilocode_change end
     let nextSession = 0
     const sdk = {
       config: {
@@ -678,13 +683,21 @@ describe("ACP service sessions", () => {
           nextSession++
           return Promise.resolve({ data: { id: `ses_${nextSession}` } })
         },
+        abort: () => Promise.resolve({ data: true }), // kilocode_change
         list: () => Promise.resolve({ data: [] }),
       },
       mcp: {
-        add: (input: unknown) => {
+        // kilocode_change start
+        add: (input: unknown, options: { headers: Record<string, string> }) => {
           adds.push(input)
+          scopes.push(options.headers[McpSession.header])
           return Promise.resolve({ data: {} })
         },
+        disconnect: (input: { name: string }, options: { headers: Record<string, string> }) => {
+          disconnects.push(options.headers[McpSession.header] + "/" + input.name)
+          return Promise.resolve({ data: true })
+        },
+        // kilocode_change end
       },
     } as unknown as KiloClient
     const service = ACPService.make({ sdk })
@@ -705,6 +718,11 @@ describe("ACP service sessions", () => {
     expect(adds).toHaveLength(2)
     expect(JSON.stringify(adds[0])).toContain("one.js")
     expect(JSON.stringify(adds[1])).toContain("two.js")
+    // kilocode_change start
+    expect(scopes).toEqual(["ses_1", "ses_2"])
+    await Effect.runPromise(service.closeSession({ sessionId: "ses_1" }))
+    expect(disconnects).toEqual(["ses_1/tools"])
+    // kilocode_change end
   })
 
   it("uses the configured model as the new session default", async () => {

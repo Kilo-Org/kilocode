@@ -33,6 +33,7 @@ import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import type { AssistantMessage, Message, KiloClient, SessionMessageResponse } from "@kilocode/sdk/v2"
 import { Context, Effect, Layer, ManagedRuntime } from "effect"
+import * as McpSession from "@/kilocode/mcp/session" // kilocode_change
 import * as ACPError from "./error"
 import { buildConfigOptions, parseModelSelection } from "./config-option"
 import { promptContentToParts } from "./content"
@@ -82,7 +83,7 @@ export function make(input: {
 }): Interface {
   const session = input.session ?? makeSessionService()
   const directoryService = input.directory ?? makeDirectoryService(input.sdk)
-  const registeredMcp = new Map<string, Set<string>>()
+  const registeredMcp = new Map<string, Map<string, string>>() // kilocode_change
   const sessionSnapshots = new Map<string, Directory.Snapshot>()
   const events = input.connection
     ? ACPEvent.start({ sdk: input.sdk, connection: input.connection, session })
@@ -342,11 +343,27 @@ export function make(input: {
 
   const closeSession = Effect.fn("ACP.closeSession")(function* (params: CloseSessionRequest) {
     const removed = yield* session.remove(params.sessionId)
+    const servers = registeredMcp.get(params.sessionId) // kilocode_change
     registeredMcp.delete(params.sessionId)
     sessionSnapshots.delete(params.sessionId)
     if (!removed) return {}
 
     yield* abortBackingSession(removed)
+    // kilocode_change start - release session clients without disconnecting workspace servers
+    yield* Effect.forEach(
+      servers?.keys() ?? [],
+      (name) =>
+        request(
+          () =>
+            input.sdk.mcp.disconnect(
+              { directory: removed.cwd, name },
+              { headers: { [McpSession.header]: removed.id }, throwOnError: true },
+            ),
+          "mcp",
+        ).pipe(Effect.ignore),
+      { concurrency: "unbounded", discard: true },
+    )
+    // kilocode_change end
     return {}
   })
 
@@ -959,13 +976,13 @@ function sendAvailableCommands(
 
 function registerMcpServers(
   sdk: KiloClient,
-  registered: Map<string, Set<string>>,
+  registered: Map<string, Map<string, string>>, // kilocode_change
   directory: string,
   sessionId: string,
   servers: readonly McpServer[],
 ) {
   const started = performance.now()
-  const current = registered.get(sessionId) ?? new Set<string>()
+  const current = registered.get(sessionId) ?? new Map<string, string>() // kilocode_change
   registered.set(sessionId, current)
   const pending = new Set<string>()
 
@@ -974,7 +991,7 @@ function registerMcpServers(
       .map((server) => ({ server, config: mcpConfig(server) }))
       .filter((entry) => {
         const key = mcpRegistrationKey(entry.server.name, entry.config)
-        if (current.has(key) || pending.has(key)) return false
+        if (current.get(entry.server.name) === key || pending.has(key)) return false // kilocode_change
         pending.add(key)
         return true
       })
@@ -987,11 +1004,15 @@ function registerMcpServers(
                 name: entry.server.name,
                 config: entry.config,
               },
-              { throwOnError: true },
+              { headers: { [McpSession.header]: sessionId }, throwOnError: true }, // kilocode_change
             ),
           "mcp",
         ).pipe(
-          Effect.tap(() => Effect.sync(() => current.add(mcpRegistrationKey(entry.server.name, entry.config)))),
+          // kilocode_change start
+          Effect.tap(() =>
+            Effect.sync(() => current.set(entry.server.name, mcpRegistrationKey(entry.server.name, entry.config))),
+          ),
+          // kilocode_change end
           Effect.ignore,
         ),
       ),
@@ -1017,6 +1038,7 @@ function mcpConfig(server: McpServer) {
     return {
       type: "remote" as const,
       url: server.url,
+      oauth: false as const, // kilocode_change - ACP provides headers, never use the workspace OAuth cache
       headers: Object.fromEntries(server.headers.map((header) => [header.name, header.value])),
     }
   }

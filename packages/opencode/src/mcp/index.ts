@@ -36,6 +36,7 @@ import { McpAuth } from "./auth"
 import { probe } from "@/kilocode/mcp/sse-probe" // kilocode_change - normalize the optional GET stream probe
 import { oauthGuard } from "@/kilocode/mcp/oauth-fetch" // kilocode_change - bind automatic invalidation to the rejected credential
 import { refreshExpired } from "@/kilocode/mcp/refresh" // kilocode_change - refresh an expired token the SDK would otherwise report as needs_auth
+import * as McpSession from "@/kilocode/mcp/session" // kilocode_change
 import * as KiloMcpCleanup from "@/kilocode/mcp/cleanup" // kilocode_change
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { TuiEvent } from "@/server/tui-event"
@@ -209,7 +210,8 @@ function oauthReason(error: unknown): string {
 
 // --- Effect Service ---
 
-interface State {
+export interface State { // kilocode_change
+  sessions?: Map<string, State> // kilocode_change - private ACP registrations
   config: Record<string, ConfigMCPV1.Info>
   status: Record<string, Status>
   clients: Record<string, MCPClient>
@@ -618,6 +620,7 @@ const layer = Layer.effect(
           defs: {},
           instructions: {},
         }
+        yield* Effect.addFinalizer(() => McpSession.dispose(s, descendants)) // kilocode_change
         yield* Effect.addFinalizer(() => KiloMcpCleanup.release(s, descendants)) // kilocode_change - close servers if this lookup is interrupted
 
         yield* Effect.forEach(
@@ -677,6 +680,12 @@ const layer = Layer.effect(
       }),
     )
 
+    // kilocode_change start - read only the session's MCP overlay and shared workspace servers
+    const visible = Effect.gen(function* () {
+      return McpSession.view(yield* InstanceState.get(state), yield* McpSession.Current)
+    })
+    // kilocode_change end
+
     function closeClient(s: State, name: string) {
       const client = s.clients[name]
       delete s.clients[name]
@@ -726,12 +735,12 @@ const layer = Layer.effect(
     })
 
     const clients = Effect.fn("MCP.clients")(function* () {
-      const s = yield* InstanceState.get(state)
+      const s = yield* visible // kilocode_change
       return s.clients
     })
 
     const instructions = Effect.fn("MCP.instructions")(function* () {
-      const s = yield* InstanceState.get(state)
+      const s = yield* visible // kilocode_change
       return Object.entries(s.instructions)
         .filter(([name]) => s.status[name]?.status === "connected")
         .sort(([a], [b]) => a.localeCompare(b))
@@ -742,8 +751,10 @@ const layer = Layer.effect(
         }))
     })
 
-    const createAndStore = Effect.fn("MCP.createAndStore")(function* (name: string, mcp: ConfigMCPV1.Info) {
-      const s = yield* InstanceState.get(state)
+    // kilocode_change start - ACP registrations use a private client cache
+    const createAndStore = Effect.fn("MCP.createAndStore")(function* (name: string, mcp: ConfigMCPV1.Info, target?: State) {
+      const s = target ?? (yield* InstanceState.get(state))
+      // kilocode_change end
       const result = yield* create(name, mcp)
 
       s.status[name] = result.status
@@ -757,9 +768,11 @@ const layer = Layer.effect(
     })
 
     const add = Effect.fn("MCP.add")(function* (name: string, mcp: ConfigMCPV1.Info) {
-      const s = yield* InstanceState.get(state)
+      // kilocode_change start
+      const s = McpSession.registration(yield* InstanceState.get(state), yield* McpSession.Current)
       s.config[name] = mcp
-      yield* createAndStore(name, mcp)
+      yield* createAndStore(name, mcp, s)
+      // kilocode_change end
       return { status: s.status }
     })
 
@@ -769,6 +782,10 @@ const layer = Layer.effect(
     })
 
     const disconnect = Effect.fn("MCP.disconnect")(function* (name: string) {
+      // kilocode_change start
+      const session = yield* McpSession.Current
+      if (session) return yield* McpSession.disconnect(yield* InstanceState.get(state), session, name)
+      // kilocode_change end
       yield* requireMcpConfig(name)
       const s = yield* InstanceState.get(state)
       yield* closeClient(s, name)
@@ -795,7 +812,7 @@ const layer = Layer.effect(
 
     const tools = Effect.fn("MCP.tools")(function* () {
       const result: Record<string, McpTool> = {}
-      const s = yield* InstanceState.get(state)
+      const s = yield* visible // kilocode_change
 
       const cfg = yield* cfgSvc.get()
       const config = cfg.mcp ?? {}
@@ -804,7 +821,7 @@ const layer = Layer.effect(
       for (const [clientName, client] of Object.entries(s.clients)) {
         if (s.status[clientName]?.status !== "connected") continue
         const mcpConfig = config[clientName]
-        const entry = mcpConfig && isMcpConfigured(mcpConfig) ? mcpConfig : s.config[clientName]
+        const entry = s.config[clientName] ?? (mcpConfig && isMcpConfigured(mcpConfig) ? mcpConfig : undefined) // kilocode_change
         const listed = s.defs[clientName]
         if (!listed) {
           yield* Effect.logWarning("missing cached tools for connected server", { clientName })
@@ -850,12 +867,12 @@ const layer = Layer.effect(
     }
 
     const prompts = Effect.fn("MCP.prompts")(function* () {
-      return yield* collectFromConnected(yield* InstanceState.get(state), McpCatalog.prompts, "prompts")
+      return yield* collectFromConnected(yield* visible, McpCatalog.prompts, "prompts") // kilocode_change
     })
 
     const resources = Effect.fn("MCP.resources")(function* (clientName?: string) {
       return yield* collectFromConnected(
-        yield* InstanceState.get(state),
+        yield* visible, // kilocode_change
         McpCatalog.resources,
         "resources",
         (resource) => resource.uri,
@@ -865,7 +882,7 @@ const layer = Layer.effect(
 
     const resourceTemplates = Effect.fn("MCP.resourceTemplates")(function* (clientName?: string) {
       return yield* collectFromConnected(
-        yield* InstanceState.get(state),
+        yield* visible, // kilocode_change
         McpCatalog.resourceTemplates,
         "resource templates",
         (template) => template.uriTemplate,
@@ -879,7 +896,7 @@ const layer = Layer.effect(
       label: string,
       meta?: Record<string, unknown>,
     ) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* visible // kilocode_change
       const client = s.clients[clientName]
       if (!client) {
         yield* Effect.logWarning(`client not found for ${label}`, { clientName })
