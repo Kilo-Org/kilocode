@@ -13,6 +13,7 @@ import { directory, root, safeDirectory, validId } from "@opencode/util/kilocode
 import { Effect, Option, Stream } from "effect"
 import fs from "node:fs"
 import path from "node:path"
+import { managedRoot } from "./enabled"
 import { guard } from "./guard"
 
 export { directory, root }
@@ -62,13 +63,14 @@ export function remove(data: string, id: string): boolean {
 }
 
 /**
- * Agent Manager creates the folder at delegation time and links workers via session metadata.
- * Walk `parentID` so native subagents can use their parent's folder too.
+ * A managed root can write its first note before delegation. Workers use the
+ * explicit link instead, and native subagents can inherit an existing folder.
  */
 export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
   readonly lookup: SessionLookup
   readonly data: string
   readonly sessionID: SessionID
+  readonly planning?: boolean
 }): Effect.fn.Return<Resolved | undefined> {
   const seen = new Set<string>()
   let cursor: SessionID | undefined = input.sessionID
@@ -79,7 +81,8 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
     const explicit = readMetadataId(info?.metadata)
     if (explicit) return make(input.data, explicit, input.sessionID, true)
 
-    const existing = make(input.data, cursor, input.sessionID)
+    const planning = input.planning && cursor === input.sessionID && info && managedRoot(info)
+    const existing = make(input.data, cursor, input.sessionID, planning)
     if (existing) return existing
 
     cursor = info?.parentID
@@ -87,7 +90,7 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
   return undefined
 })
 
-/** Keep the workflow in the on-demand skill. Only active collaborators need the path. */
+/** Keep the workflow in the on-demand skill. */
 export function instructions(resolved: Resolved) {
   const peers = resolved.owner ? "every child agent you start" : "your parent session and sibling agents"
   return [
@@ -183,8 +186,16 @@ export const install = Effect.fn("Scratchpad.install")(function* (
         lookup,
         data: global.data,
         sessionID: event.sessionID,
+        planning: true,
       })
       if (!resolved) return
+      if (resolved.owner && !fs.existsSync(resolved.dir)) {
+        event.system.push({
+          type: "text",
+          text: `Shared scratchpad: ${resolved.dir}\nOptional session notes before delegation. The first write creates the folder. Future workers share it. Respect your mode's write restrictions.`,
+        })
+        return
+      }
       const ready = yield* Effect.sync(() => ensure(resolved.dir)).pipe(
         Effect.catchCause((cause) => Effect.logWarning("failed to create epic scratchpad directory", { cause })),
       )
@@ -212,7 +223,7 @@ export const install = Effect.fn("Scratchpad.install")(function* (
       if (!checked) return
       const targets = checked.paths.filter((target) => inScratchpads(baseRoot, target))
       if (!targets.length) return
-      const resolved = yield* resolve({ lookup, data: global.data, sessionID: event.sessionID })
+      const resolved = yield* resolve({ lookup, data: global.data, sessionID: event.sessionID, planning: swarm })
       if (resolved && targets.every((target) => isInsideReal(resolved.dir, target))) return
       return yield* new Tool.Error({
         message: resolved
