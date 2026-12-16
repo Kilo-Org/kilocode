@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import {
   handleImportAndSend,
+  handleRequestCloudSessions,
   handleRequestCloudSessionData,
   type CloudSessionContext,
 } from "../../src/kilo-provider/handlers/cloud-session"
@@ -36,6 +37,67 @@ function context(sent: unknown[]) {
     gatherEditorContext: async () => ({}),
   } as unknown as CloudSessionContext
 }
+
+describe("cloud session list handler", () => {
+  const request = { requestID: "list-1", limit: 50 }
+  const clientFor = (cloudSessions: () => Promise<unknown>) =>
+    ({ kilo: { cloudSessions } }) as unknown as CloudSessionContext["client"]
+
+  it.each([
+    [401, {}, "sign_in"],
+    [403, {}, "denied"],
+    [403, { error: "not_available_in_this_mode" }, "unsupported"],
+    [409, { error: "reconnect_required" }, "reconnect"],
+    [409, { error: "organization_access_blocked" }, "organization_auth"],
+    [500, {}, "retryable"],
+  ])("returns sanitized failure for resolved SDK status %d", async (status, error, failure) => {
+    const sent: unknown[] = []
+    const client = clientFor(async () => ({ error, response: { status } }))
+    await handleRequestCloudSessions({ ...context(sent), client }, request)
+    expect(sent).toEqual([{ type: "cloudSessionsFailed", requestID: request.requestID, failure }])
+  })
+
+  it("distinguishes a valid empty page from missing success data", async () => {
+    const sent: unknown[] = []
+    for (const data of [{ cliSessions: [], nextCursor: null }, undefined]) {
+      await handleRequestCloudSessions({ ...context(sent), client: clientFor(async () => ({ data })) }, request)
+    }
+    expect(sent).toEqual([
+      { type: "cloudSessionsLoaded", requestID: request.requestID, sessions: [], nextCursor: null },
+      { type: "cloudSessionsFailed", requestID: request.requestID, failure: "invalid" },
+    ])
+  })
+
+  it("does not deliver a page after the account or workspace changes", async () => {
+    const sent: unknown[] = []
+    const loaded = Promise.withResolvers<unknown>()
+    let current = true
+    const pending = handleRequestCloudSessions({
+      ...context(sent), current: () => current, client: clientFor(() => loaded.promise),
+    }, request)
+    current = false
+    loaded.resolve({ data: { cliSessions: [], nextCursor: null } })
+    await pending
+    expect(sent).toEqual([])
+  })
+
+  it("does not send a prompt after a resolved import refusal", async () => {
+    const sent: unknown[] = []
+    let prompts = 0
+    const client = {
+      kilo: { cloud: { session: { import: async () => ({
+        error: { error: "not_available_in_this_mode" }, response: { status: 403 },
+      }) } } },
+      session: { promptAsync: async () => { prompts++ } },
+    } as unknown as CloudSessionContext["client"]
+    await handleImportAndSend({ ...context(sent), client }, "cloud", "Continue")
+    expect(prompts).toBe(0)
+    expect(sent).toEqual([{
+      type: "cloudSessionImportFailed", cloudSessionId: "cloud",
+      error: "Update Kilo to a version that supports cloud sessions in this mode.",
+    }])
+  })
+})
 
 describe("cloud session preview handler", () => {
   it.each(["", "pause", "clear", "resume"])("only shows bare goal status after cloud import: %j", async (args) => {
@@ -94,7 +156,7 @@ describe("cloud session preview handler", () => {
           type: "cloudSessionImportFailed",
           cloudSessionId: "cloud-session",
           requestID: "preview",
-          error: "The operation timed out",
+          error: "Cloud sessions are temporarily unavailable. Try again.",
         },
       ])
     } finally {
@@ -182,7 +244,7 @@ describe("cloud session preview handler", () => {
         {
           type: "cloudSessionImportFailed",
           cloudSessionId: "cloud-session",
-          error: "The operation timed out",
+          error: "Cloud sessions are temporarily unavailable. Try again.",
         },
       ])
     } finally {

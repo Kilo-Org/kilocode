@@ -140,6 +140,7 @@ export type RequestSessionDollarsMessage = SessionDollarTarget & {
 
 export interface RequestCloudSessionsMessage {
   type: "requestCloudSessions"
+  requestID: string
   cursor?: string
   limit?: number
   gitUrl?: string

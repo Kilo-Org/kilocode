@@ -1869,7 +1869,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           )
           break
         case "requestCloudSessions":
-          await handleRequestCloudSessions(this.cloudSessionCtx, message)
+          if (typeof message.requestID === "string") await handleRequestCloudSessions(this.cloudSessionCtx, message)
           break
         case "requestGitRemoteUrl":
           void this.getGitRemoteUrl().then((url) => {
@@ -5609,8 +5609,16 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   private get cloudSessionCtx(): CloudSessionContext {
     const self = this
+    const client = this.client
+    const generation = this.connectionGeneration
+    const account = accountScope()
+    const directory = this.getWorkspaceDirectory()
+    const project = this.opts.projectQualifier?.()?.projectId
     return {
-      client: this.client,
+      client,
+      current: () =>
+        client === this.client && generation === this.connectionGeneration && account === accountScope() &&
+        directory === this.getWorkspaceDirectory() && project === this.opts.projectQualifier?.()?.projectId,
       get currentSession() {
         return self.currentSession
       },

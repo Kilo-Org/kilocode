@@ -4,7 +4,33 @@ import {
   fetchCloudSessionForImport,
   prepareSessionImport,
   SessionImportValidationError,
+  CloudSessionReadError,
+  decodeCloudSessionResult,
+  decodeCloudSessionDiff,
 } from "../src/cloud-sessions"
+import { normalizeCloudSessions } from "../src/server/handlers"
+
+describe("cloud session read responses", () => {
+  test("normalizes bare and wrapped pages without inventing a missing page", () => {
+    const instant = "2026-01-01T00:00:00.000Z"
+    const page = { cliSessions: [{ session_id: "ses_a", created_at: Date.parse(instant), updated_at: instant }], nextCursor: instant }
+    const normalized = { cliSessions: [{ session_id: "ses_a", created_at: instant, updated_at: instant, title: null, version: 0 }], nextCursor: instant }
+    expect(normalizeCloudSessions(decodeCloudSessionResult({ status: 200, data: [{ result: { data: { json: page } } }] }))).toEqual(normalized)
+    expect(normalizeCloudSessions(decodeCloudSessionResult({ status: 200, data: { result: { data: page } } }))).toEqual(normalized)
+    expect(() => normalizeCloudSessions({ nextCursor: null })).toThrow(CloudSessionReadError)
+    expect(() => decodeCloudSessionResult({ status: 200, data: { result: {} } })).toThrow(CloudSessionReadError)
+  })
+
+  test("rejects embedded tRPC errors and incomplete workspace diffs", () => {
+    expect(() => decodeCloudSessionResult({
+      status: 200,
+      data: { error: { json: { data: { httpStatus: 403 } } } },
+    })).toThrow(expect.objectContaining({ status: 403 }))
+    expect(() => decodeCloudSessionDiff({ kind: "too_large" })).toThrow(CloudSessionReadError)
+    expect(() => decodeCloudSessionDiff({ kind: "files", files: [{ file: "a" }] })).toThrow(CloudSessionReadError)
+    expect(decodeCloudSessionDiff({ kind: "files", files: [] })).toEqual([])
+  })
+})
 
 async function expectStalledFetchToTimeOut(run: () => Promise<unknown>) {
   const fetch = globalThis.fetch

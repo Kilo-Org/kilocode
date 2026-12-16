@@ -13,12 +13,14 @@ import { type ReviewMessageData } from "../../shared/review-comments"
 import { feedbackMetadata, type BrowserFeedbackData } from "../../shared/browser-feedback"
 import { mergeInjected } from "../../shared/injected-prompt"
 import { completesWithoutStatus } from "../command-completion"
+import type { CloudSessionFailure } from "../../../webview-ui/src/types/messages/extension-messages"
 
 const TIMEOUT = 30_000
 
 export interface CloudSessionContext {
   readonly client: KiloClient | null
   currentSession: Session | null
+  current?(): boolean
   readonly trackedSessionIds: Set<string>
   readonly connectionService: {
     recordMessageSessionId(messageId: string, sessionId: string): void
@@ -34,34 +36,65 @@ export interface CloudSessionContext {
   ): Promise<T | undefined>
 }
 
+const failureMessage = {
+  retryable: "Cloud sessions are temporarily unavailable. Try again.",
+  sign_in: "Sign in to Kilo to access cloud sessions.",
+  reconnect: "Reconnect your Kilo account, or reauthorize the selected organization, to access cloud sessions.",
+  organization_auth: "Authorize the selected organization to access cloud sessions.",
+  unsupported: "Update Kilo to a version that supports cloud sessions in this mode.",
+  denied: "This account does not have permission to access these cloud sessions.",
+  invalid: "Kilo returned invalid cloud session data. Update Kilo or contact support.",
+  not_found: "This cloud session is no longer available.",
+} satisfies Record<CloudSessionFailure, string>
+
+function classify(error: unknown, status?: number): CloudSessionFailure {
+  const reason = typeof error === "object" && error !== null && "error" in error ? error.error : undefined
+  if (reason === "not_available_in_this_mode") return "unsupported"
+  if (reason === "organization_access_blocked") return "organization_auth"
+  if (reason === "reconnect_required") return "reconnect"
+  if (reason === "inactive" || status === 401) return "sign_in"
+  if (reason === "denied" || status === 403) return "denied"
+  if (status === 404) return "not_found"
+  if (
+    status === 429 || (status !== undefined && status >= 500) ||
+    reason === "unavailable" || reason === "rate_limited" || reason === "account_busy" ||
+    reason === "store_unavailable" || reason === "cancelled" || reason === "pending"
+  ) return "retryable"
+  return "invalid"
+}
+
 /** Fetch cloud sessions list and send to webview. */
 export async function handleRequestCloudSessions(
   ctx: CloudSessionContext,
-  message: { cursor?: string; limit?: number; gitUrl?: string },
+  message: { requestID: string; cursor?: string; limit?: number; gitUrl?: string },
 ): Promise<void> {
-  if (!ctx.client) {
-    ctx.postMessage({ type: "error", message: "Not connected to CLI backend" })
-    return
+  const { requestID, ...filter } = message
+  const fail = (failure: CloudSessionFailure) => {
+    if (ctx.current?.() === false) return
+    ctx.postMessage({ type: "cloudSessionsFailed", requestID, failure })
   }
+  if (!ctx.client) return fail("retryable")
 
   try {
-    const result = await ctx.client.kilo.cloudSessions({
-      cursor: message.cursor,
-      limit: message.limit,
-      gitUrl: message.gitUrl,
-    })
+    const result = await ctx.client.kilo.cloudSessions(
+      { cursor: filter.cursor, limit: filter.limit, gitUrl: filter.gitUrl, directory: ctx.getWorkspaceDirectory() },
+      { signal: AbortSignal.timeout(TIMEOUT) },
+    )
+    if (ctx.current?.() === false) return
+    const status = result.response?.status
+    if (result.error !== undefined || (status !== undefined && status >= 400)) return fail(classify(result.error, status))
+    const page = result.data
+    if (!Array.isArray(page?.cliSessions) || (page.nextCursor !== null && typeof page.nextCursor !== "string"))
+      return fail("invalid")
 
     ctx.postMessage({
       type: "cloudSessionsLoaded",
-      sessions: result.data?.cliSessions ?? [],
-      nextCursor: result.data?.nextCursor ?? null,
+      requestID,
+      sessions: page.cliSessions,
+      nextCursor: page.nextCursor,
     })
-  } catch (error) {
-    console.error("[Kilo New] KiloProvider: Failed to fetch cloud sessions:", error)
-    ctx.postMessage({
-      type: "error",
-      message: error instanceof Error ? error.message : "Failed to fetch cloud sessions",
-    })
+  } catch {
+    fail("retryable")
   }
 }
 
@@ -91,8 +124,11 @@ export async function handleRequestCloudSessionData(
       { signal: AbortSignal.timeout(TIMEOUT) },
     )
     if (!input.current()) return
+    const status = result.response?.status
+    if (result.error !== undefined || (status !== undefined && status >= 400))
+      return fail(failureMessage[classify(result.error, status)])
     const data = result.data as CloudSessionData | undefined
-    if (!data) return fail("Failed to fetch cloud session")
+    if (!data) return fail(failureMessage.invalid)
 
     // The export can invert same-millisecond ties; order by time, then id, like the CLI DB.
     const messages = (data.messages ?? [])
@@ -108,8 +144,8 @@ export async function handleRequestCloudSessionData(
       title: data.info.title ?? "Untitled",
       messages,
     })
-  } catch (err) {
-    fail(err instanceof Error ? err.message : "Failed to load cloud session")
+  } catch {
+    fail(failureMessage.retryable)
   }
 }
 
@@ -146,7 +182,10 @@ export async function handleImportAndSend(
   const client = ctx.client
   const dir = ctx.getWorkspaceDirectory()
 
-  // Step 1: Import the cloud session with fresh IDs
+  const fail = (failure: CloudSessionFailure) => {
+    if (ctx.current?.() === false) return
+    ctx.postMessage({ type: "cloudSessionImportFailed", cloudSessionId, error: failureMessage[failure] })
+  }
   let session: Session | undefined
   try {
     const result = await ctx.client.kilo.cloud.session.import(
@@ -156,24 +195,15 @@ export async function handleImportAndSend(
       },
       { signal: AbortSignal.timeout(TIMEOUT) },
     )
+    if (ctx.current?.() === false) return
+    const status = result.response?.status
+    if (result.error !== undefined || (status !== undefined && status >= 400))
+      return fail(classify(result.error, status))
     session = result.data as Session | undefined
-  } catch (error) {
-    console.error("[Kilo New] KiloProvider: ❌ Cloud session import failed:", error)
-    ctx.postMessage({
-      type: "cloudSessionImportFailed",
-      cloudSessionId,
-      error: getErrorMessage(error) || "Failed to import session from cloud",
-    })
-    return
+  } catch {
+    return fail("retryable")
   }
-  if (!session) {
-    ctx.postMessage({
-      type: "cloudSessionImportFailed",
-      cloudSessionId,
-      error: "Failed to import session from cloud",
-    })
-    return
-  }
+  if (!session?.id) return fail("invalid")
 
   // Track the new local session
   ctx.currentSession = session

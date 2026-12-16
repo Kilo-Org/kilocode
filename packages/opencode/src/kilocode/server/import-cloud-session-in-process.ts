@@ -16,6 +16,8 @@ import {
   fetchCloudSessionForImport,
   getToken,
   prepareSessionImport,
+  type CloudSessionExport,
+  type CloudSessionDiff,
 } from "@kilocode/kilo-gateway"
 import { baseKey } from "@/kilocode/session-portability/cumulative-diff"
 import { extractSessionDiffs, restoreSessionDiffs } from "@/kilocode/session-portability/session-diff-restore"
@@ -65,34 +67,17 @@ export namespace CloudSessionImportInProcess {
   // keeps messages up to and including that message and drops sessionDiff, so
   // diffs come only from the kept messages' summaries.
   const importSessionCore = Effect.fn("CloudSessionImportInProcess.importSessionCore")(function* (
-    sessionId: string,
-    opts?: { upToMessageId?: string },
+    data: unknown,
+    organization: Effect.Effect<string | null | undefined, Unauthorized>,
   ) {
-    const auth = yield* Auth.Service
     const events = yield* EventV2Bridge.Service
     const database = yield* Database.Service
     const storage = yield* Storage.Service
     const workspaceID = yield* WorkspaceRef
-
-    const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new Unauthorized()))
-    const token = getToken(info)
-    if (!token) return yield* Effect.fail(new Unauthorized())
-
-    const fetched = yield* Effect.tryPromise({
-      try: () => fetchCloudSessionForImport(token, sessionId, opts),
-      catch: (err) => {
-        log.error("cloud session import failed", { route: "cloud/session/import", stage: "fetch", error: name(err) })
-        return new Internal()
-      },
-    })
-    if (!fetched.ok && fetched.code === "clone_cut_not_found") return yield* Effect.fail(new CutNotFound())
-    if (!fetched.ok) return yield* Effect.fail(new Upstream({ status: fetched.status, error: fetched.error }))
-    if (!fetched.data?.info?.id) return yield* Effect.fail(new BadRequest())
-
-    const diffs = extractSessionDiffs(fetched.data)
+    const diffs = extractSessionDiffs(data)
     const subdir = path.relative(path.resolve(Instance.worktree), Instance.directory).replaceAll("\\", "/")
     const prepared = yield* Effect.try({
-      try: () => prepareSessionImport(fetched.data, { Instance, Identifier, workspaceID, path: subdir }),
+      try: () => prepareSessionImport(data, { Instance, Identifier, workspaceID, path: subdir }),
       catch: (err) => {
         if (err instanceof SessionImportValidationError) return new BadRequest()
         log.error("cloud session import failed", {
@@ -133,8 +118,8 @@ export namespace CloudSessionImportInProcess {
       catch: () => new BadRequest(),
     })
 
+    const org = yield* organization
     const imported = yield* Effect.gen(function* () {
-      const org = yield* Visibility.cloudScope(sessionId, token)
       yield* Visibility.remember(storage, session.id, org)
       yield* events.publish(
         Session.Event.Created,
@@ -206,8 +191,18 @@ export namespace CloudSessionImportInProcess {
     },
   )
 
-  export const importSession = Effect.fn("CloudSessionImportInProcess.importSession")(function* (sessionId: string) {
-    const { session, diffs, directory } = yield* importSessionCore(sessionId)
+  export const importSession = Effect.fn("CloudSessionImportInProcess.importSession")(function* (
+    data: CloudSessionExport & { sessionDiff: CloudSessionDiff },
+    organization: string | null,
+    check: () => void,
+  ) {
+    const { session, diffs, directory } = yield* importSessionCore(data, Effect.try({
+      try: () => {
+        check()
+        return organization
+      },
+      catch: () => new Unauthorized(),
+    }))
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
     return session
   })
@@ -215,7 +210,22 @@ export namespace CloudSessionImportInProcess {
   // Persist only: no workspace restore and no session_diff storage writes.
   export const importSessionWithoutRestore = Effect.fn("CloudSessionImportInProcess.importSessionWithoutRestore")(
     function* (sessionId: string, opts?: { upToMessageId?: string }) {
-      return yield* importSessionCore(sessionId, opts)
+      const auth = yield* Auth.Service
+      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new Unauthorized()))
+      const token = getToken(info)
+      if (!token) return yield* Effect.fail(new Unauthorized())
+
+      const fetched = yield* Effect.tryPromise({
+        try: () => fetchCloudSessionForImport(token, sessionId, opts),
+        catch: (err) => {
+          log.error("cloud session import failed", { route: "cloud/session/import", stage: "fetch", error: name(err) })
+          return new Internal()
+        },
+      })
+      if (!fetched.ok && fetched.code === "clone_cut_not_found") return yield* Effect.fail(new CutNotFound())
+      if (!fetched.ok) return yield* Effect.fail(new Upstream({ status: fetched.status, error: fetched.error }))
+      if (!fetched.data?.info?.id) return yield* Effect.fail(new BadRequest())
+      return yield* importSessionCore(fetched.data, Visibility.cloudScope(sessionId, token))
     },
   )
 }

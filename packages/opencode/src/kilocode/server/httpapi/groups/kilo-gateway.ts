@@ -103,6 +103,20 @@ export class CloudSessionImportError extends Schema.ErrorClass<CloudSessionImpor
   { httpApiStatus: 500 },
 ) {}
 
+export class CloudSessionInvalidResponse extends Schema.ErrorClass<CloudSessionInvalidResponse>("CloudSessionInvalidResponse")(
+  { error: Schema.Literal("invalid_cloud_session_response") },
+  { httpApiStatus: 422 },
+) {}
+
+const CloudSessionReadErrors = [
+  HttpApiError.Unauthorized,
+  HttpApiError.Forbidden,
+  HttpApiError.NotFound,
+  CloudSessionInvalidResponse,
+  ManagedAccountApiError,
+  AccountUnavailable,
+] as const
+
 const GroupEntry = Schema.Union([
   Schema.String,
   Schema.Tuple([
@@ -331,7 +345,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
             gitUrl: Schema.optional(Schema.String),
           },
           success: described(CloudSessions, "Cloud sessions list"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable],
+          error: [HttpApiError.BadRequest, ...CloudSessionReadErrors],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloudSessions",
@@ -343,7 +357,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           params: { id: Schema.String },
           query: WorkspaceRoutingQuery,
           success: described(CloudSessionData, "Cloud session data"),
-          error: [HttpApiError.Unauthorized, HttpApiError.NotFound, AccountUnavailable],
+          error: [HttpApiError.BadRequest, ...CloudSessionReadErrors],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloud.session.get",
@@ -355,7 +369,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           query: WorkspaceRoutingQuery,
           payload: CloudSessionImportBody,
           success: described(CloudSessionData.fields.info, "Imported session info"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, HttpApiError.NotFound, CloudSessionImportError, AccountUnavailable],
+          error: [HttpApiError.BadRequest, CloudSessionImportError, ...CloudSessionReadErrors],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.cloud.session.import",

@@ -37,6 +37,7 @@ const liveScope = "session-ingest:live.connect"
 const policyScope = "kilo-api:permission-policy.read"
 const ingestScope = "session-ingest:sessions.write"
 const eventScope = "event-service:events.subscribe"
+const sessionReadScope = "kilo-api:cloud-agent.sessions.read"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -80,6 +81,50 @@ function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience 
 function transport(fn: (request: Request) => Response | Promise<Response>) {
   return async (url: string, init: RequestInit) => fn(new Request(url, init))
 }
+
+test("keeps personal, shared organization and dedicated organization cloud session credentials separate", async () => {
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  const orgC = randomUUID()
+  const policySid = randomUUID()
+  const policyRefresh = refreshOf(policySid)
+  const mints: Array<string | null> = []
+  const reads: Array<string | undefined> = []
+  const oauth = client("development", transport(async (request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/token") {
+      const form = await request.formData()
+      expect(form.get("scope")).toBe(sessionReadScope)
+      expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
+      const org = form.get("org")
+      expect(typeof org === "string" || org === null).toBe(true)
+      mints.push(typeof org === "string" ? org : null)
+      const dedicated = form.get("refresh_token") === policyRefresh
+      return tokens(undefined, {
+        scope: sessionReadScope,
+        org: dedicated ? orgC : org ?? undefined,
+        sid: dedicated ? policySid : sid,
+      })
+    }
+    expect(url.origin).toBe(process.env.KILO_API_URL ? new URL(process.env.KILO_API_URL).origin : "http://localhost:3000")
+    expect(url.pathname).toBe("/api/trpc/cliSessionsV2.list")
+    expect(JSON.parse(url.searchParams.get("input") ?? "")).toEqual({ limit: 50 })
+    expect(request.redirect).toBe("error")
+    const claims = JSON.parse(Buffer.from(request.headers.get("authorization")?.split(".")[1] ?? "", "base64url").toString())
+    reads.push(claims.org)
+    return Response.json({})
+  }))
+  const read = (policy?: typeof grant & { org: string }) =>
+    oauth.sessionRead(grant, policy, { procedure: "cliSessionsV2.list", input: { limit: 50 } }, signal, () => {})
+  await read()
+  await read({ ...grant, org: orgA })
+  await read({ ...grant, org: orgB })
+  await read({ ...grant, org: orgA })
+  await read()
+  await read({ ...grant, org: orgC, refresh: policyRefresh, sid: policySid })
+  expect(mints).toEqual([null, orgA, orgB, null])
+  expect(reads).toEqual([undefined, orgA, orgB, orgA, undefined, orgC])
+})
 
 function proof(request: Request) {
   const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
@@ -179,6 +224,7 @@ test("validates callback origin and state, then retries an explicit issuer outag
     scope,
     gatewayScope,
     eventScope,
+    sessionReadScope,
     liveScope,
     ingestScope,
     ...Object.values(HostedScopes),
@@ -244,7 +290,7 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
 
     const selected = oauth.acquirePolicy(org, grant, () => {}, async (url) => {
       challenge = new URL(url)
-      expect(challenge.searchParams.get("scope")).toBe(policyScope + " " + scope)
+      expect(challenge.searchParams.get("scope")).toBe(`${policyScope} ${scope} ${sessionReadScope}`)
       expect(challenge.searchParams.get("org")).toBe(org)
       const callback = new URL(challenge.searchParams.get("redirect_uri") ?? "")
       callback.searchParams.set("code", "approved_code")
@@ -280,7 +326,7 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
         const form = new URLSearchParams(await request.text())
         if (request.url === issuer + "/device_authorization") {
           expect(form.get("client_id")).toBe("kilo-cli")
-          expect(form.get("scope")).toBe(policyScope + " " + scope)
+          expect(form.get("scope")).toBe(`${policyScope} ${scope} ${sessionReadScope}`)
           expect(form.get("org")).toBe(org)
           return device()
         }
@@ -443,6 +489,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
           scope,
           gatewayScope,
           eventScope,
+          sessionReadScope,
           liveScope,
           ingestScope,
           ...Object.values(HostedScopes),
