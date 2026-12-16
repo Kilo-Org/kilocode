@@ -1946,19 +1946,30 @@ const layer = Layer.effect(
     const list = Effect.fn("Provider.list")(function* () {
       let s = yield* current()
       let restricted = yield* ManagedInference.clientByokDisabled(auth, config)
-      // Revalidate after async policy lookup so logout/org-switch cannot emit a stale catalog or policy snapshot.
-      const after = yield* modelsDevSvc.member()
-      if (!sameMember(s.member, after)) {
+      // Revalidate after every async policy lookup so logout/org-switch cannot pair a stale catalog with a newer policy.
+      let coherent = false
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const after = yield* modelsDevSvc.member()
+        if (sameMember(s.member, after)) {
+          coherent = true
+          break
+        }
         s = yield* current()
         restricted = yield* ManagedInference.clientByokDisabled(auth, config)
       }
-      const result = restricted
-        ? ManagedInference.withoutClientCredentials(s.providers, yield* env.all(), (npm) =>
-            Object.hasOwn(BUNDLED_PROVIDERS, npm),
-          )
-        : s.providers
+      if (!coherent) {
+        const after = yield* modelsDevSvc.member()
+        coherent = sameMember(s.member, after)
+      }
+      const providers = coherent ? s.providers : omit(s.providers, [ProviderV2.ID.kilo])
+      const result =
+        restricted || !coherent
+          ? ManagedInference.withoutClientCredentials(providers, yield* env.all(), (npm) =>
+              Object.hasOwn(BUNDLED_PROVIDERS, npm),
+            )
+          : providers
       const snapshot = { ...result }
-      if (s.member.status === "unavailable" && s.member.failure) listFailures.set(snapshot, s.member.failure)
+      if (coherent && s.member.status === "unavailable" && s.member.failure) listFailures.set(snapshot, s.member.failure)
       return snapshot
     })
     // kilocode_change end

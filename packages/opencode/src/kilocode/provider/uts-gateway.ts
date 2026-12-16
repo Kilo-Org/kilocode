@@ -71,6 +71,8 @@ let previous: { scope: string; catalog: ManagedCatalog } | undefined
 let anon: { base: string; catalog: AnonymousCatalog } | undefined
 const stale = new WeakSet<ManagedCatalog | AnonymousCatalog>()
 const provenance = new WeakMap<object, Provenance>()
+const refused = new Set<string>()
+const snapshotOps = new Map<string, Promise<void>>()
 const parseJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
 const decodeSnapshot = Schema.decodeUnknownOption(Schema.Struct({ models: CatalogProvider.fields.models }))
 
@@ -99,6 +101,29 @@ export function invalidateCatalog() {
   anon = undefined
 }
 
+function snapshotKey(identity: Identity) {
+  const { dir, env } = accountLocation()
+  return JSON.stringify([dir, env, identity.subject, identity.organization])
+}
+
+function enqueueSnapshot(identity: Identity, entry: Entry, run: () => Promise<void>) {
+  const key = snapshotKey(identity)
+  const prior = snapshotOps.get(key) ?? Promise.resolve()
+  const next = prior.then(async () => {
+    if (catalog !== entry) return
+    await run()
+  })
+  const settled = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  snapshotOps.set(key, settled)
+  void settled.finally(() => {
+    if (snapshotOps.get(key) === settled) snapshotOps.delete(key)
+  })
+  return next
+}
+
 /** The owner-only snapshot of the last valid catalog for one environment, account, and organization. */
 function snapshot(identity: Identity) {
   const { dir, env } = accountLocation()
@@ -109,10 +134,12 @@ function snapshot(identity: Identity) {
   return { root, file: fileCredentials(root, { name: (_env, name) => name + ".json", max: MAX_CATALOG_BYTES })(env, key) }
 }
 
-async function saveSnapshot(identity: Identity, models: Provider["models"]) {
-  const { root, file } = snapshot(identity)
-  await privateDirectory(root)
-  await file.write(JSON.stringify({ models }))
+async function saveSnapshot(identity: Identity, models: Provider["models"], entry: Entry) {
+  await enqueueSnapshot(identity, entry, async () => {
+    const { root, file } = snapshot(identity)
+    await privateDirectory(root)
+    await file.write(JSON.stringify({ models }))
+  })
 }
 
 async function loadSnapshot(identity: Identity) {
@@ -124,10 +151,12 @@ async function loadSnapshot(identity: Identity) {
   )?.models
 }
 
-async function clearSnapshot(identity: Identity) {
-  await snapshot(identity)
-    .file.clear()
-    .catch(() => undefined)
+async function clearSnapshot(identity: Identity, entry: Entry) {
+  await enqueueSnapshot(identity, entry, async () => {
+    await snapshot(identity)
+      .file.clear()
+      .catch(() => undefined)
+  })
 }
 
 // A refresh that failed for a reason that can pass: the network, a timeout, throttling, or a Gateway 5xx. An issuer
@@ -146,6 +175,7 @@ function transient(error: unknown) {
 }
 
 async function lastValid(stamp: string, scope: string, identity: Identity | undefined) {
+  if (identity && refused.has(snapshotKey(identity))) return undefined
   const models =
     previous?.scope === scope
       ? previous.catalog.models
@@ -346,17 +376,21 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
   }).then(
     async (result): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
+      if (catalog !== entry) return undefined
       if (result.error) {
         entry.retry = result.error.retryAfter
         if (result.error.kind === "unauthorized") {
           if (previous?.scope === scope) previous = undefined
-          if (identity) await clearSnapshot(identity)
+          if (identity) {
+            refused.add(snapshotKey(identity))
+            await clearSnapshot(identity, entry)
+          }
         }
         const fallback = retryable(result) ? await lastValid(stamp, scope, identity) : undefined
         if (catalog !== entry) return undefined
         return fallback || unavailable(failure(result.error))
       }
-      if (catalog !== entry) return undefined
+      if (identity) refused.delete(snapshotKey(identity))
       const known = previous?.scope === scope ? previous.catalog : undefined
       if (known && known.stamp === stamp && isDeepStrictEqual(known.models, result.models)) {
         stale.delete(known)
@@ -365,16 +399,20 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
       const next: ManagedCatalog = { status: "managed", stamp, models: result.models }
       previous = { scope, catalog: next }
       if (identity && !isDeepStrictEqual(known?.models, result.models))
-        await saveSnapshot(identity, result.models).catch(() => undefined)
+        await saveSnapshot(identity, result.models, entry).catch(() => undefined)
       return catalog === entry ? next : undefined
     },
     async (error: unknown): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
+      if (catalog !== entry) return undefined
       entry.retry = error instanceof AccountError ? error.retryAfterSeconds : undefined
       const item = reason(error)
       if (item.kind === "unauthorized") {
         if (previous?.scope === scope) previous = undefined
-        if (identity) await clearSnapshot(identity)
+        if (identity) {
+          refused.add(snapshotKey(identity))
+          await clearSnapshot(identity, entry)
+        }
       }
       const fallback = transient(error) ? await lastValid(stamp, scope, identity) : undefined
       if (catalog !== entry) return undefined

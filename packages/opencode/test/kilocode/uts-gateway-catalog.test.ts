@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises"
+import { chmod, mkdtemp, readdir, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { APICallError } from "ai"
@@ -614,9 +614,7 @@ test("anonymous languageModel strips unsafe headers, honors remaining first-byte
   }
 })
 
-test("managed catalog invalidates fallback after authorization refusal and honors AccountError retryAfterSeconds", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-refusal-"))
-  const restore = env({ KILO_CLI_ACCOUNT_DIR: dir, KILO_CLI_UTS_ENVIRONMENT: "development" })
+test("managed catalog honors AccountError retryAfterSeconds and clears in-memory fallback on refusal", async () => {
   const realNow = Date.now
   let now = realNow()
   const clock = spyOn(Date, "now").mockImplementation(() => now)
@@ -624,8 +622,7 @@ test("managed catalog invalidates fallback after authorization refusal and honor
     state,
     profile: { email: "fixture@example.invalid", name: null },
   })
-  const identity = { subject: "subject-refusal", organization: null }
-  const readIdentity = spyOn(serveAccount, "identity").mockReturnValue(identity)
+  const readIdentity = spyOn(serveAccount, "identity").mockReturnValue(undefined)
   let step = 0
   const gateway = spyOn(serveAccount, "gateway").mockImplementation(async () => {
     step++
@@ -647,7 +644,7 @@ test("managed catalog invalidates fallback after authorization refusal and honor
     expect(await readCatalog()).toBe(throttled)
     expect(gateway).toHaveBeenCalledTimes(2)
 
-    // After 60s, a 403 authorization refusal clears both in-memory fallback and the on-disk snapshot.
+    // After 60s, a 403 authorization refusal clears in-memory fallback.
     now += 30_000
     const refused = await readCatalog()
     expect(refused?.status).toBe("unavailable")
@@ -664,7 +661,65 @@ test("managed catalog invalidates fallback after authorization refusal and honor
     readIdentity.mockRestore()
     read.mockRestore()
     clock.mockRestore()
+  }
+})
+
+linux("managed catalog authorization refusal deletes snapshot and stays refused if deletion fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-managed-refusal-"))
+  const restore = env({ XDG_DATA_HOME: root, KILO_CLI_UTS_ENVIRONMENT: "development" })
+  const realNow = Date.now
+  let now = realNow()
+  const clock = spyOn(Date, "now").mockImplementation(() => now)
+  const read = spyOn(serveAccount, "read").mockResolvedValue({
+    state,
+    profile: { email: "fixture@example.invalid", name: null },
+  })
+  const identity = { subject: "subject-refusal", organization: null }
+  const readIdentity = spyOn(serveAccount, "identity").mockReturnValue(identity)
+  let response: () => Response = () => Response.json({ data: [wireModel] })
+  const gateway = spyOn(serveAccount, "gateway").mockImplementation(async () => response())
+  const dir = join(root, "kilo-uts", "catalog")
+  try {
+    invalidateCatalog()
+    const first = await readCatalog()
+    expect(first?.status).toBe("managed")
+    expect(await readdir(dir)).toHaveLength(1)
+
+    // A 403 refusal removes the on-disk snapshot so a subsequent transient 503 cannot resurrect it.
+    now += 60_001
+    response = () => new Response("forbidden", { status: 403 })
+    const refused = await readCatalog()
+    expect(refused?.status).toBe("unavailable")
+    expect(await readdir(dir)).toEqual([])
+
+    now += 2_000
+    response = () => new Response("upstream down", { status: 503 })
+    expect((await readCatalog())?.status).toBe("unavailable")
+
+    // A fresh authorized catalog clears the refusal and writes a new snapshot.
+    now += 2_000
+    response = () => Response.json({ data: [wireModel] })
+    expect((await readCatalog())?.status).toBe("managed")
+    expect(await readdir(dir)).toHaveLength(1)
+
+    // If snapshot deletion fails (read-only directory), refusal stays sticky and blocks disk resurrection.
+    await chmod(dir, 0o500)
+    now += 60_001
+    response = () => new Response("forbidden", { status: 403 })
+    expect((await readCatalog())?.status).toBe("unavailable")
+    expect(await readdir(dir)).toHaveLength(1)
+
+    invalidateCatalog()
+    response = () => new Response("upstream down", { status: 503 })
+    expect((await readCatalog())?.status).toBe("unavailable")
+  } finally {
+    await chmod(dir, 0o700).catch(() => undefined)
+    invalidateCatalog()
+    gateway.mockRestore()
+    readIdentity.mockRestore()
+    read.mockRestore()
+    clock.mockRestore()
     restore()
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
