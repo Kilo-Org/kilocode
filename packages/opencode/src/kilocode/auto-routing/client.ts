@@ -24,7 +24,7 @@ export async function operation(): Promise<AutoRoutingOperation> {
         ? "Kilo rate-limited the account read. Retry shortly."
         : state.state === "pending"
           ? "Kilo sign-in is still pending. Finish signing in and try again."
-          : "Sign in to Kilo to use custom auto routers. Run `kilo account login`.",
+          : "Sign in to Kilo to use custom auto routers. Run `kilo2 account login`.",
     )
   }
   const version = state.version
