@@ -474,13 +474,9 @@ describe("KiloProvider disposal reconciliation", () => {
     const later = handleLogin(fixture.internal.authCtx, ++attempt, () => attempt)
     await until(() => reads.length === 2)
     reads[1].resolve({ data: second })
-    await until(() => reads.length === 3)
-    reads[2].resolve({ data: second })
     await later
     // The older sign-in answers only now: its generation is superseded, so its account must not replace the newer one.
     reads[0].resolve({ data: first })
-    await until(() => reads.length === 4)
-    reads[3].resolve({ data: first })
     await earlier
 
     expect(fixture.broadcasts).toEqual([{ type: "profileData", data: second }])
@@ -527,8 +523,6 @@ describe("KiloProvider disposal reconciliation", () => {
     await handleLogin(panel.internal.authCtx, 1, () => 1)
 
     reads[0].resolve({ data: sidebarAccount })
-    await until(() => reads.length === 2)
-    reads[1].resolve({ data: sidebarAccount })
     await held
 
     expect(sidebar.broadcasts).toEqual([])
@@ -569,8 +563,6 @@ describe("KiloProvider disposal reconciliation", () => {
     expect(fixture.messages.some((message) => message.type === "deviceAuthFailed")).toBe(false)
 
     reads[0].resolve({ data: account })
-    await until(() => reads.length === 3)
-    reads[2].resolve({ data: account })
     await first
   })
 
