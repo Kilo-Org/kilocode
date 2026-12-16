@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import type { UiI18nParams } from "@kilocode/kilo-ui/context"
 import { Window } from "happy-dom"
+import { handleImportAndSend, type CloudSessionContext } from "../../src/kilo-provider/handlers/cloud-session"
+import { parseMessageFiles } from "../../src/kilo-provider/message-files"
 import type { ModelSelection, WebviewMessage } from "../../webview-ui/src/types/messages"
 
 const window = new Window({ url: "http://localhost" })
@@ -1253,14 +1255,41 @@ try {
     const request = requests().at(-1)
     assert(request?.type === "importAndSend")
     assert.equal(input().value, "")
-    await emit({
-      type: "sendMessageFailed",
-      error: "The account or workspace changed. Your message was not sent.",
-      text: request.text,
-      sessionID: "cloud:preview",
-      messageID: request.messageID,
-      files: request.files,
-    })
+    let imports = 0
+    const client = {
+      kilo: {
+        cloud: {
+          session: {
+            import: async () => {
+              imports++
+              return { error: { error: "unavailable" }, response: { status: 503 } }
+            },
+          },
+        },
+      },
+    } as unknown as CloudSessionContext["client"]
+    await handleImportAndSend(
+      {
+        client,
+        current: () => true,
+        currentSession: null,
+        trackedSessionIds: new Set(),
+        connectionService: { recordMessageSessionId: () => {} },
+        postMessage: (message) => post(structuredClone(message)),
+        getWorkspaceDirectory: () => "/test",
+        gatherEditorContext: async () => ({}),
+      },
+      request.cloudSessionId,
+      request.text,
+      request.messageID,
+      request.providerID,
+      request.modelID,
+      request.agent,
+      request.variant,
+      parseMessageFiles(request.files),
+    )
+    await settle()
+    assert.equal(imports, 1)
     assert.equal(value.currentSessionID(), "cloud:preview")
     assert.equal(input().value, "Continue from the cloud preview")
     assert(host.querySelector(`img[src="${image.dataUrl}"]`))

@@ -223,27 +223,13 @@ export async function handleImportAndSend(
   browserFeedback?: BrowserFeedbackData,
   injectedTitle?: string,
 ): Promise<void> {
-  if (!ctx.client) {
-    ctx.postMessage({
-      type: "cloudSessionImportFailed",
-      cloudSessionId,
-      error: "Not connected to CLI backend",
-    })
-    return
-  }
-
-  const client = ctx.client
-  const dir = ctx.getWorkspaceDirectory()
-
-  const fail = (failure: CloudSessionFailure, accountChanged = false) => {
-    if (!accountChanged && ctx.current?.() !== false) {
-      ctx.postMessage({ type: "cloudSessionImportFailed", cloudSessionId, error: failureMessage[failure] })
-      return
-    }
-    // Stale import: report the unsent prompt without clearing a preview opened in the new scope.
+  const fail = (error: string, accountChanged = false) => {
     ctx.postMessage({
       type: "sendMessageFailed",
-      error: "The account or workspace changed. Your message was not sent.",
+      error:
+        accountChanged || ctx.current?.() === false
+          ? "The account or workspace changed. Your message was not sent."
+          : error,
       text,
       sessionID: `cloud:${cloudSessionId}`,
       messageID,
@@ -252,26 +238,29 @@ export async function handleImportAndSend(
       browserFeedback: command ? undefined : browserFeedback,
     })
   }
+  const client = ctx.client
+  if (!client) return fail("Not connected to CLI backend")
+  const dir = ctx.getWorkspaceDirectory()
   let session: Session | undefined
   try {
-    const result = await ctx.client.kilo.cloud.session.import(
+    const result = await client.kilo.cloud.session.import(
       {
         sessionId: cloudSessionId,
         directory: dir,
       },
       { signal: AbortSignal.timeout(TIMEOUT) },
     )
-    if (ctx.current?.() === false) return fail("retryable")
+    if (ctx.current?.() === false) return fail(failureMessage.retryable)
     const status = result.response?.status
     if (result.error !== undefined || (status !== undefined && status >= 400)) {
-      return fail(classify(result.error, status), accountMismatch(result.error))
+      return fail(failureMessage[classify(result.error, status)], accountMismatch(result.error))
     }
     session = result.data as Session | undefined
   } catch (error) {
     console.error("[Kilo New] KiloProvider: Cloud session import failed:", error)
-    return fail("retryable")
+    return fail(failureMessage.retryable)
   }
-  if (!session || !importedSession(session, cloudSessionId)) return fail("invalid")
+  if (!session || !importedSession(session, cloudSessionId)) return fail(failureMessage.invalid)
 
   // Track the new local session
   ctx.currentSession = session

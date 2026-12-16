@@ -194,8 +194,9 @@ describe("cloud session list handler", () => {
     expect(prompts).toBe(0)
     expect(sent).toEqual([
       {
-        type: "cloudSessionImportFailed",
-        cloudSessionId: "cloud",
+        type: "sendMessageFailed",
+        sessionID: "cloud:cloud",
+        text: "Continue",
         error: "Kilo returned invalid cloud session data. Update Kilo or contact support.",
       },
     ])
@@ -246,8 +247,9 @@ describe("cloud session list handler", () => {
     expect(prompts).toBe(0)
     expect(sent).toEqual([
       {
-        type: "cloudSessionImportFailed",
-        cloudSessionId: "cloud",
+        type: "sendMessageFailed",
+        sessionID: "cloud:cloud",
+        text: "Continue",
         error: "Update Kilo to a version that supports cloud sessions in this mode.",
       },
     ])
@@ -397,8 +399,9 @@ describe("cloud session preview handler", () => {
       expect(outcome).toBe("resolved")
       expect(sent).toEqual([
         {
-          type: "cloudSessionImportFailed",
-          cloudSessionId: "cloud-session",
+          type: "sendMessageFailed",
+          sessionID: "cloud:cloud-session",
+          text: "Continue",
           error: "Cloud sessions are temporarily unavailable. Try again.",
         },
       ])
