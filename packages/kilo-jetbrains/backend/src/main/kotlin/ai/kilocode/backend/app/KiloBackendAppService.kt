@@ -723,7 +723,12 @@ class KiloBackendAppService private constructor(
                         else -> {
                             val json = Serializer.kotlinxSerializationJson
                             val wire = json.parseToJsonElement(body)
-                            val profile = json.decodeFromJsonElement<KiloProfile200Response>(wire)
+                            // The Kotlin generator flattens ClientContext's mutually exclusive union branches.
+                            // Neither metadata field is consumed here, so keep it out of generated-model decoding.
+                            val payload = if (wire is JsonObject) {
+                                JsonObject(wire.filterKeys { it != "clientContext" && it != "workDenied" })
+                            } else wire
+                            val profile = json.decodeFromJsonElement<KiloProfile200Response>(payload)
                             val version = activeAccountVersion((wire as? JsonObject)?.get("accountVersion"))
                             log.info("Profile: ${profile.profile.email}")
                             FetchResult.ok(ProfileSnapshot(profile, version))

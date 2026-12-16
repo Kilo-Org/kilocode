@@ -606,6 +606,31 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `profile ignores unconsumed client context union`() = runBlocking {
+        mock.profile = """{
+            "profile":{"email":"alice@test.com","name":"Alice","organizations":[],"hasPersonalAccount":true},
+            "balance":null,
+            "kiloPass":null,
+            "currentOrgId":null,
+            "accountVersion":"version-alice",
+            "clientContext":{
+                "status":"available",
+                "organizations":[{"id":"org_1","managed":true}],
+                "hasPersonalAccount":true,
+                "lockedOrganizationId":null
+            }
+        }"""
+        mock.authStatus = """{"authenticated":true,"uts":{"state":"signed_in","version":"version-alice"}}"""
+        val svc = create()
+        svc.connect()
+
+        ready(svc)
+
+        assertEquals("alice@test.com", svc.profile?.profile?.email)
+        assertEquals("version-alice", svc.profile?.accountVersion)
+    }
+
+    @Test
     fun `set organization sends explicit null body for personal account`() = runBlocking {
         val svc = create()
         svc.connect()
