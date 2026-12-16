@@ -683,6 +683,45 @@ class KiloBackendWorkspaceTest {
     }
 
     @Test
+    fun `SSE instance disposed is scoped to its own directory`() = runBlocking {
+        mock.providers = PROVIDERS_JSON
+        mock.agents = AGENTS_JSON
+        mock.commands = COMMANDS_JSON
+        mock.skills = SKILLS_JSON
+
+        val app = setup()
+        val ws = ready(app)
+        loaded(ws)
+
+        assertTrue(mock.awaitSseConnection(), "SSE client did not connect")
+        val before = mock.requestCount("/provider")
+
+        mock.pushEvent(
+            "server.instance.disposed",
+            """{"directory":"/repo/other","payload":{"type":"server.instance.disposed","properties":{"directory":"/repo/other"}}}""",
+        )
+        assertTrue(
+            log.awaitMessage(5_000) { it.contains("ignored by workspace ${ws.directory}") },
+            "the unrelated instance disposal was not processed; logs=${log.messages}",
+        )
+        assertEquals(before, mock.requestCount("/provider"), "unrelated instance disposal must not reload this workspace")
+        assertIs<KiloWorkspaceState.Ready>(ws.state.value)
+
+        mock.providers = OPENAI_PROVIDERS_JSON
+        mock.pushEvent(
+            "server.instance.disposed",
+            """{"directory":"${ws.directory}","payload":{"type":"server.instance.disposed","properties":{"directory":"${ws.directory}"}}}""",
+        )
+        val state = withTimeout(15_000) {
+            ws.state.first {
+                it is KiloWorkspaceState.Ready &&
+                    it.providers.providers.firstOrNull()?.id == "openai"
+            }
+        } as KiloWorkspaceState.Ready
+        assertEquals("openai", state.providers.providers[0].id)
+    }
+
+    @Test
     fun `SSE global disposed triggers full app reload with new data`() = runBlocking {
         mock.providers = PROVIDERS_JSON
         mock.agents = AGENTS_JSON

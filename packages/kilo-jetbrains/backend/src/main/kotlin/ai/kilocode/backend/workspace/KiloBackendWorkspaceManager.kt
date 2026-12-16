@@ -83,19 +83,23 @@ class KiloBackendWorkspaceManager(
      * and leave a deleted worktree cached as Ready — still producing backend errors.
      */
     fun remove(dir: String) {
-        val target = canonical(dir)
-        workspaces.keys.filter { canonical(it) == target }.forEach { key ->
+        val target = canonicalDirectory(dir)
+        workspaces.keys.filter { canonicalDirectory(it) == target }.forEach { key ->
             log.info("Removing cached workspace for $key")
             workspaces.remove(key)?.stop()
         }
     }
-
-    /** Resolve symlinks on the parent so `/var/...` and `/private/var/...` compare equal even after the leaf is deleted. */
-    private fun canonical(dir: String): String {
-        val path = Path.of(dir).normalize()
-        val parent = path.parent ?: return path.toString()
-        val name = path.fileName ?: return path.toString()
-        val root = runCatching { if (Files.exists(parent)) parent.toRealPath() else parent }.getOrDefault(parent)
-        return root.resolve(name).toString()
-    }
 }
+
+/** Resolve symlinks on the parent so `/var/...` and `/private/var/...` compare equal even after the leaf is deleted. */
+internal fun canonicalDirectory(dir: String): String {
+    val path = Path.of(dir).normalize()
+    val parent = path.parent ?: return path.toString()
+    val name = path.fileName ?: return path.toString()
+    val root = runCatching { if (Files.exists(parent)) parent.toRealPath() else parent }.getOrDefault(parent)
+    return root.resolve(name).toString()
+}
+
+/** Whether two paths name the same directory, resolving symlinked parents before comparing. */
+internal fun sameDirectory(a: String?, b: String?): Boolean =
+    a != null && b != null && canonicalDirectory(a) == canonicalDirectory(b)
