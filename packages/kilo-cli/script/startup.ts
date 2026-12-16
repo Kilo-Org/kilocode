@@ -8,10 +8,9 @@
 //   them. The runs alternate in one process, so a runner that slows down affects both medians. Single boots still
 //   vary by about 15 ms (a GC pause, a slow activation), so the medians need many runs: with 5, one disturbed sample
 //   moved the difference by 30 ms and failed unchanged code;
-// - the module load cost of the Kilo host: fresh processes import the upstream server routes, with and without the
-//   host, which imports every Kilo server plugin (`KiloPlugins`) and their dependencies, and the ratchet compares
-//   the medians. A ported feature that loads heavy modules or runs slow top-level code shows up here, also when its
-//   activation is fast.
+// - the module load cost of the Kilo host: each fresh process imports the upstream server routes, then times the
+//   host import, including every Kilo server plugin (`KiloPlugins`) and its dependencies. Timing that import directly
+//   keeps variation in the much larger upstream load out of the host measurement.
 // The first runs of each kind warm up the process and store the Gateway catalog; they are not measured. A single
 // warm-up boot left the next one about 10% slower than the rest. The measured runs are later starts with the same
 // database, as a user's second start is.
@@ -80,12 +79,12 @@ const boot = (overrides: LayerNode.Replacements) =>
     }),
   ).pipe(Effect.provideService(References.MinimumLogLevel, "Error"), Effect.runPromise)
 
-// Module load cost, measured before the boots. One warm-up of each kind fills the transpiler cache.
-const load = async (host: boolean) => {
+// Module load cost, measured before the boots. One warm-up fills the transpiler cache.
+const load = async () => {
   const script = [
-    "const start = performance.now()",
     'await import("@opencode/server/routes")',
-    host ? `await import(${JSON.stringify(path.join(import.meta.dir, "../src/host.ts"))})` : "",
+    "const start = performance.now()",
+    `await import(${JSON.stringify(path.join(import.meta.dir, "../src/host.ts"))})`,
     "console.log(performance.now() - start)",
   ].join("\n")
   const child = Bun.spawn([process.execPath, "-e", script], {
@@ -98,15 +97,14 @@ const load = async (host: boolean) => {
   if (code !== 0) throw new Error(`module load run exited with ${code}`)
   // An import-time log or empty output must fail the ratchet, not turn into a passing NaN.
   const value = Number(output.trim())
-  if (!Number.isFinite(value)) throw new Error(`module load run printed ${JSON.stringify(output)} instead of a number`)
+  if (!Number.isFinite(value) || value <= 0)
+    throw new Error(`module load run printed ${JSON.stringify(output)} instead of a positive duration`)
   return value
 }
-await load(false)
-await load(true)
-const loads: { upstream: number; host: number }[] = []
-for (const _ of Array.from({ length: budget.loadRuns }))
-  loads.push({ upstream: await load(false), host: await load(true) })
-const modules = median(loads.map((sample) => sample.host)) - median(loads.map((sample) => sample.upstream))
+await load()
+const loads: number[] = []
+for (const _ of Array.from({ length: budget.loadRuns })) loads.push(await load())
+const modules = median(loads)
 
 for (const _ of Array.from({ length: budget.warmups })) {
   await boot([])
@@ -160,8 +158,7 @@ console.log(`  upstream: ${samples.map((sample) => Math.round(sample.upstream)).
 console.log(`  host:     ${samples.map((sample) => Math.round(sample.host)).join(", ")}`)
 for (const id of ids)
   console.log(`  ${id}: ${samples.map((sample) => Math.round(sample.plugins.get(id) ?? 0)).join(", ")}`)
-console.log(`  module load, upstream: ${loads.map((sample) => Math.round(sample.upstream)).join(", ")}`)
-console.log(`  module load, host:     ${loads.map((sample) => Math.round(sample.host)).join(", ")}`)
+console.log(`  host module load: ${loads.map(Math.round).join(", ")}`)
 if (failures.length > 0) {
   console.error(`\nStartup ratchet failed:\n${failures.map((failure) => `- ${failure}`).join("\n")}`)
   console.error(
