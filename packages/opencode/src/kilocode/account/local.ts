@@ -103,8 +103,10 @@ export async function enroll<T>(
     const { result, subject } = await beforePublish(grant)
     signal.throwIfAborted()
     // A preference is optional. Never start a second consent flow or publish an unverified policy.
-    const policy = await loginPolicy(oauth, grant, signal).catch(() => undefined)
+    const login = await loginPolicy(oauth, grant, signal)
     signal.throwIfAborted()
+    if ("failure" in login) throw login.failure
+    const policy = login.policy
     // Only a callback that verified the issuer profile names the subject that may be published.
     store.verify(subject)
     await store.write({ phase: "active", grant, policy }, signal)
@@ -123,28 +125,41 @@ export async function enroll<T>(
   }
 }
 
-async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal) {
-  const { state, profile, expiresAt } = await oauth.organizations(grant, signal, true)
-  if (state.status !== "available" || !profile || Date.now() >= expiresAt) return
-  if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked") return
+type LoginPolicy = { policy?: PolicyGrant } | { failure: unknown }
+
+async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal): Promise<LoginPolicy> {
+  const context = await oauth.organizations(grant, signal, true).catch(() => undefined)
+  if (!context) return {}
+  const { state, profile, expiresAt } = context
+  if (state.status !== "available" || !profile || Date.now() >= expiresAt) return {}
+  if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked") return {}
   const org = state.lockedOrganizationId ?? defaultOrganizationId(profile)
-  if (!org || !state.organizations.some((item) => item.id === org)) return
-  const policy = await oauth.silentPolicy(org, grant, signal)
-  if (!policy) return
+  if (!org || !state.organizations.some((item) => item.id === org)) return {}
   const required = state.lockedOrganizationId === org || !state.hasPersonalAccount
+  let policy: PolicyGrant | undefined
+  try {
+    policy = await oauth.silentPolicy(org, grant, signal)
+  } catch (error) {
+    if (required) return { failure: error }
+    return {}
+  }
+  if (!policy) {
+    if (!required) return {}
+    return {
+      failure: new AccountContextError({
+        reason: "policy_unavailable",
+        message: "Could not verify the selected organization's policy. Try again.",
+      }),
+    }
+  }
   try {
     await verifyOrganizationSelection(org, signal)(oauth, grant, policy)
   } catch (error) {
-    if (!required || !policyRefusal(error)) throw error
-    return policy
+    if (!required) return {}
+    if (error instanceof AccountContextError && error.reason === "policy_update_required") return { policy }
+    return { failure: error }
   }
-  return policy
-}
-
-function policyRefusal(error: unknown) {
-  if (error instanceof AccountContextError)
-    return ["policy_unavailable", "policy_update_required", "policy_invalid"].includes(error.reason)
-  return error instanceof AccountError && error.reason === "unavailable"
+  return { policy }
 }
 
 async function withPolicyStore<T>(run: LocalAccount, use: (store: AccountStore) => Promise<T>) {
@@ -226,14 +241,15 @@ export function verifyOrganizationSelection(
           reason: "policy_update_required",
           message: "Update Kilo to use this organization's permission policy.",
         })
-      if (
-        Date.now() >= expiresAt ||
-        result.status !== "ok" ||
-        (enrollment?.managed && !result.entry.policy.managed)
-      )
+      if (Date.now() >= expiresAt || result.status !== "ok")
         throw new AccountContextError({
           reason: "policy_unavailable",
           message: "Could not verify the selected organization's policy. Try again.",
+        })
+      if (enrollment?.managed && !result.entry.policy.managed)
+        throw new AccountContextError({
+          reason: "policy_invalid",
+          message: "The organization permission policy could not be validated. Work is blocked.",
         })
     }
     check()
