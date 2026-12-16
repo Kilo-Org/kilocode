@@ -488,6 +488,29 @@ describe("Agent Manager worktree lifecycle", () => {
       }))
     })
 
+    it("keeps the assigned worker linked on tab close but still closes a sibling and allows release", async () => {
+      const wt = worker("api")
+      state.addSession("side", wt.id)
+      state.setTabOrder(wt.id, ["side", "api"])
+
+      await closeLifecycleSession(ctx, host, "api")
+      await closeLifecycleSession(ctx, host, "side")
+
+      expect(calls).toEqual(["abort:side", "push"])
+      expect(state.getTabOrder()[wt.id]).toEqual(["api"])
+      expect(state.getSession("api")?.parentSessionId).toBe("parent")
+      expect(state.isSessionClosed("api")).toBe(false)
+      expect(await children().free(api)).toBeUndefined()
+      expect(state.getFreedChild("api")?.parentSessionId).toBe("parent")
+    })
+
+    it("still prunes an assigned tab when its transcript no longer exists", async () => {
+      worker("api")
+      client.session.get.mockRejectedValueOnce({ _tag: "SessionNotFoundError" })
+      await closeLifecycleSession(ctx, host, "api")
+      expect(state.getSession("api")).toBeUndefined()
+    })
+
     it("releases a merged worktree after the user leaves and reopens the same conversation", async () => {
       await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))
       const wt = worker("api")

@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { createRoot } from "solid-js"
+import { createProjectStore } from "../webview-ui/agent-manager/project/store"
+import { createTabDrag } from "../webview-ui/agent-manager/tab-drag"
+import { createTabPersistence } from "../webview-ui/agent-manager/tab-persistence"
 import type { FreedChildState, ManagedSessionState, PRStatus, WorktreeState } from "../webview-ui/src/types/messages/agent-manager"
 import { childDrop, childRow, families, freedRow, ownedChildren } from "../webview-ui/agent-manager/coordination/children"
 
@@ -23,6 +27,41 @@ function lookup<T>(expected: Record<string, T>) {
 }
 
 describe("child row mapping", () => {
+  it("keeps the assigned worker ahead of saved pins without changing the user's order", () => {
+    createRoot((dispose) => {
+      const store = createProjectStore("project")
+      const selection = () => "wt-child"
+      const sessions = [
+        session("child", { parentSessionId: "lead" }),
+        session("side", { worktreeId: selection() }),
+        session("guest", { worktreeId: selection(), parentSessionId: "lead" }),
+      ]
+      store.setWorktrees([worktree(selection(), { ownerSessionId: "child" })])
+      store.setManagedSessions([session("lead", { worktreeId: null }), ...sessions])
+      store.setPinnedTabs({ [selection()]: ["side", "child"] })
+      const state = createTabPersistence(() => store, selection, "review", () => {
+        throw new Error("The assigned tab must not write user pins")
+      })
+      const drag = createTabDrag({
+        ...state.drag,
+        selection,
+        sessions: () => sessions.map((item) => ({ id: item.id, time: { updated: 0 } })),
+        review: { id: "review", open: () => true, title: () => "Review" },
+        order: () => ({ [selection()]: ["guest", "side", "child"] }),
+        setOrder: store.setTabOrder,
+        setLocal: () => {},
+        terms: { current: () => [], title: () => undefined, reorder: () => {} },
+        namespace: (id) => id,
+        persist: state.persistOrder,
+      })
+      expect(drag.ids()).toEqual(["child", "side", "guest", "review"])
+      expect(state.tab.isPinned("guest")).toBe(false)
+      state.tab.togglePinned("child")
+      expect(store.pinnedTabs()[selection()]).toEqual(["side", "child"])
+      dispose()
+    })
+  })
+
   it("does not start a mention for a reservation or an unavailable worker", () => {
     const pending = { title: "Worker", activity: "busy" as const, active: false }
     const live = { ...pending, sessionId: "child", worktreeId: "wt-child" }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test"
 import { closeSessionTab } from "../webview-ui/agent-manager/app-tabs"
-import { nextTabAfterClose } from "../webview-ui/src/utils/local-tabs"
 
 function close(input: {
   sessionId: string
@@ -16,7 +15,6 @@ function close(input: {
     notify: input.notify,
     order: input.order,
     isActive: (input.active ?? input.sessionId) === input.sessionId,
-    next: nextTabAfterClose(input.order, input.sessionId),
     isPending: (id) => (input.pending ?? []).includes(id),
     setActivePending: (id) => calls.push(`pending:${id ?? "none"}`),
     clearSession: () => calls.push("clear"),

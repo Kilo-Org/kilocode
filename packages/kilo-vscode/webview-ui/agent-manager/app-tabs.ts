@@ -4,7 +4,7 @@
  * the v2 store of their directory.
  */
 import { batch } from "solid-js"
-import { addPendingTab, openSessionTab, replacePendingTab } from "../src/utils/local-tabs"
+import { addPendingTab, nextTabAfterClose, openSessionTab, replacePendingTab } from "../src/utils/local-tabs"
 import { LOCAL } from "./navigate"
 import { PENDING_PREFIX } from "./tab-ids"
 
@@ -116,7 +116,6 @@ export function closeSessionTab(opts: {
   notify?: boolean
   order: string[]
   isActive: boolean
-  next: string | undefined
   isPending: (id: string) => boolean
   setActivePending: (id: string | undefined) => void
   clearSession: () => void
@@ -132,7 +131,7 @@ export function closeSessionTab(opts: {
     // Remember the close before clearing the shown session: a state push that still lists the tab must not restore it.
     if (!pending) opts.dismiss(opts.sessionId)
     if (opts.isActive) {
-      const next = opts.next
+      const next = nextTabAfterClose(opts.order, opts.sessionId)
       if (next && opts.isPending(next)) {
         opts.setActivePending(next)
         opts.clearSession()
