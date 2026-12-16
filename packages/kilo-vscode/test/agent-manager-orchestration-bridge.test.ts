@@ -51,6 +51,7 @@ type Overrides = Partial<{
   release: (input: { sessionID: string; caller: string; force: boolean }) => Promise<string | undefined>
   stopChild: (input: { sessionID: string; caller: string }) => Promise<boolean | string>
   reopen: (input: { sessionID: string; caller: string }) => Promise<{ worktreeId: string; branch: string } | string>
+  restart: (input: { sessionId: string; caller: string }) => Promise<{ worktreeId: string; branch: string; queued: boolean } | string>
 }>
 
 describe("AgentManagerOrchestrationBridge", () => {
@@ -163,6 +164,7 @@ describe("AgentManagerOrchestrationBridge", () => {
       release: overrides?.release,
       stopChild: overrides?.stopChild,
       reopen: overrides?.reopen,
+      restart: overrides?.restart,
       log: () => undefined,
     })
     let sequence = 0
@@ -576,6 +578,20 @@ describe("AgentManagerOrchestrationBridge", () => {
     test.request({ ...target, id: "amr_reopen", operation: "reopen" })
     await waitFor(() => test.replies.length === 2)
     expect(test.replies[1]).toMatchObject({ result: { worktreeID: "wt-2", branch: "api-again" } })
+    test.bridge.dispose()
+  })
+
+  it("returns self-restart admission to the original location without sending a new prompt", async () => {
+    const restart = mock(async () => ({ worktreeId: "next", branch: "next", queued: true }))
+    const test = harness({ restart })
+    test.request({ id: "amr_restart", sessionID: "ses_target", targetSessionID: "ses_target", operation: "restart" }, dir)
+    await waitFor(() => test.replies.length === 1)
+    expect(restart).toHaveBeenCalledWith(expect.objectContaining({ caller: "ses_target", sessionId: "ses_target" }))
+    expect(test.replies[0]).toMatchObject({
+      directory: dir,
+      result: { operation: "restart", sessionID: "ses_target", worktreeID: "next", queued: true },
+    })
+    expect(test.delivered).not.toHaveBeenCalled()
     test.bridge.dispose()
   })
 

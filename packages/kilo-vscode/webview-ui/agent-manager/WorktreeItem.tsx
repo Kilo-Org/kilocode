@@ -139,6 +139,7 @@ export interface WorktreeCommands {
 }
 
 interface MenuProps extends WorktreeCommands {
+  onRestart?: () => void
   worktree: WorktreeState
   /** Display label (resolved from label, first session title, or branch). */
   label: string
@@ -776,6 +777,16 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
   )
 }
 
+export function RestartWorkerItem(props: { onSelect: () => void }) {
+  const { t } = useLanguage()
+  return (
+    <ContextMenu.Item onSelect={props.onSelect}>
+      <Icon name="reload" size="small" />
+      <ContextMenu.ItemLabel>{t("agentManager.coordination.restart")}</ContextMenu.ItemLabel>
+    </ContextMenu.Item>
+  )
+}
+
 export function WorktreeMenu(props: ParentProps<MenuProps>) {
   const { t } = useLanguage()
   // The closing menu would otherwise take focus back from the inline editor.
@@ -799,6 +810,7 @@ export function WorktreeMenu(props: ParentProps<MenuProps>) {
             <Icon name="edit" size="small" />
             <ContextMenu.ItemLabel>{t("agentManager.worktree.rename")}</ContextMenu.ItemLabel>
           </ContextMenu.Item>
+          <Show when={props.onRestart}>{(restart) => <RestartWorkerItem onSelect={restart()} />}</Show>
           <Show when={!props.blocked}>
             <ContextMenu.Item
               onSelect={() => {

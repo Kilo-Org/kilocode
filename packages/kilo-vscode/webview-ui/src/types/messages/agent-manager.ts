@@ -819,7 +819,7 @@ export interface RevealPathRequest {
 
 /** Create a worktree and move a session into it. */
 export interface PromoteSessionRequest {
-  type: "agentManager.promoteSession"
+  type: "agentManager.promoteSession" | "agentManager.restartWorker"
   projectId?: string
   sessionId: string
 }

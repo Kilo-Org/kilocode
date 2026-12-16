@@ -1,4 +1,5 @@
 export const dict = {
+  "agentManager.coordination.restart": "エージェントを再起動",
   "session.model.connecting": "モデルに接続しています…",
   "session.model.switch": "モデルを切り替え…",
   "session.provider.unavailable": "プロバイダーを一時的に利用できません",

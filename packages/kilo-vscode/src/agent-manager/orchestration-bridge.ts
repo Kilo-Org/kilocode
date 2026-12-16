@@ -20,11 +20,15 @@ import {
 
 import { agentMessage, agentResult, epicSender, WORKER_GUIDANCE } from "./prompt-attribution"
 import { ownedLink } from "./coordination/links"
+import type { RestartResult } from "./coordination/restart"
 
 const RETAINED = 1_000
 const MAX_PROMPT = 100_000
 
 type Request = KiloAgentManagerRpc.Request
+function childRequest(request: Request): request is Extract<Request, { operation: "release" | "reopen" | "restart" }> {
+  return request.operation === "release" || request.operation === "reopen" || request.operation === "restart"
+}
 type Result = KiloAgentManagerRpc.Result
 type ErrorCode = KiloAgentManagerRpc.ErrorCode
 
@@ -52,6 +56,7 @@ interface Options {
   stopChild?(input: { sessionID: string; caller: string }): Promise<boolean | string>
   /** Gives a session the caller started whose worktree was freed a new worktree, or says why it could not. */
   reopen?(input: { sessionID: string; caller: string }): Promise<{ worktreeId: string; branch: string } | string>
+  restart?(input: { sessionId: string; caller: string; signal: AbortSignal }): Promise<RestartResult>
   log(...args: unknown[]): void
 }
 
@@ -239,6 +244,7 @@ function parseRequest(value: unknown): Request | undefined {
   if (value.operation === "release")
     return { id, sessionID, operation: "release", targetSessionID, ...(value.force === true ? { force: true } : {}) }
   if (value.operation === "reopen") return { id, sessionID, operation: "reopen", targetSessionID }
+  if (value.operation === "restart") return { id, sessionID, operation: "restart", targetSessionID }
   return
 }
 
@@ -424,7 +430,7 @@ export class AgentManagerOrchestrationBridge {
 
   private async execute(request: Request, origin: Origin, active: Active): Promise<Outcome | undefined> {
     try {
-      if (request.operation === "release" || request.operation === "reopen") return await this.child(request, active)
+      if (childRequest(request)) return await this.child(request, active)
       const state = await this.options.ready(origin.directory)
       const root = this.options.root(origin.directory)
       if (!state || !root)
@@ -505,15 +511,36 @@ export class AgentManagerOrchestrationBridge {
     return { result: { operation: "refresh", branches } }
   }
 
-  /** Frees or reopens the worktree of a session the caller started. */
+  /** Child lifecycle operations verify ownership across projects, including a worker's self-restart. */
   private async child(
-    request: Extract<Request, { operation: "release" | "reopen" }>,
+    request: Extract<Request, { operation: "release" | "reopen" | "restart" }>,
     active: Active,
   ): Promise<Outcome | undefined> {
     if (!this.options.swarmWorktrees())
       throw new OrchestrationError("unavailable_session", "Swarm worktrees are disabled.")
     const input = { sessionID: request.targetSessionID, caller: request.sessionID }
     const sessionID = request.targetSessionID
+    if (request.operation === "restart") {
+      const restarted = await this.options.restart?.({
+        sessionId: sessionID,
+        caller: request.sessionID,
+        signal: active.controller.signal,
+      })
+      if (!restarted || typeof restarted === "string")
+        throw new OrchestrationError(
+          "unavailable_session",
+          `Could not restart worker: ${restarted ?? "restart is unavailable"}.`,
+        )
+      return {
+        result: {
+          operation: "restart",
+          sessionID,
+          worktreeID: restarted.worktreeId,
+          branch: restarted.branch,
+          queued: restarted.queued,
+        },
+      }
+    }
     if (request.operation === "release") {
       const kept = this.options.release
         ? await this.options.release({ ...input, force: request.force === true })

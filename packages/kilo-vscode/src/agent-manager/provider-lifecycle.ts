@@ -322,7 +322,7 @@ async function deleteFamily(ctx: ProjectContext, host: LifecycleHost, state: Wor
 }
 
 /** Verify a worktree has no active or waiting sessions. Returns retained session IDs or why it must stay. */
-async function inspectWorktree(
+export async function inspectWorktree(
   client: OpenCodeClient,
   worktree: Worktree,
   managed: ManagedSession[],
@@ -384,6 +384,8 @@ async function preflightCascade(
 }
 
 export interface Teardown {
+  /** Restart may retire a checkout only once every session has left it. */
+  requireEmpty?: boolean
   /** Keep the children filed under the worktree listed under their parents instead of dropping them. */
   free?: boolean
   /** Runs once nothing works in the worktree and says why it must stay. */
@@ -400,6 +402,7 @@ async function prepareTeardown(host: LifecycleHost, worktree: Worktree, managed:
     const active = await client.session.active()
     const checked = await inspectWorktree(client, worktree, managed, active, opts)
     if ("error" in checked) return checked.error
+    if (opts.requireEmpty && (managed.length || checked.retained.length)) return "the worktree still contains sessions"
     if (opts.interrupt) {
       await Promise.all(checked.retained.map((sessionID) => client.session.interrupt({ sessionID })))
       // Interrupt only acknowledges the request. Finalizers can still write to the checkout.
@@ -692,13 +695,14 @@ export async function promoteLifecycleSession(
 }
 
 /** File a promoted session under its worktree and report the worktree ready. */
-async function finishPromotion(
+export async function finishPromotion(
   ctx: ProjectContext,
   host: LifecycleHost,
   client: OpenCodeClient,
   sessionId: string,
   created: CreateWorktreeOnDiskResult,
   settled: boolean,
+  previous?: Worktree,
 ): Promise<void> {
   const state = ctx.peekState()
   if (!state) {
@@ -734,7 +738,7 @@ async function finishPromotion(
   } else {
     state.moveSession(sessionId, created.worktree.id)
   }
-  if (freed) state.ownWorktree(created.worktree.id, sessionId)
+  if (freed || previous) state.ownWorktree(created.worktree.id, sessionId, previous)
   host.register(sessionId, created.result.path)
   // A note admitted while a drain still runs is delivered into it and starts a reply, so it waits for a settled move.
   // Without it the model still learns the new directory from the location switch the server records.

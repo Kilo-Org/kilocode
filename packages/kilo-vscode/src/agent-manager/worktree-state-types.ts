@@ -84,7 +84,25 @@ export interface ManagedSession {
  * gets a worktree back.
  */
 export interface FreedChild extends Pick<Worktree, "branch" | "label" | "prNumber" | "prUrl" | "prState"> {
+  /** Older releases recorded only the worker branch. */
+  parentBranch?: string
+  remote?: string
   parentSessionId: string
   createdAt: string
   freedAt: string
+}
+
+export function freedChild(wt: Worktree, parentSessionId: string, createdAt: string, freedAt: string): FreedChild {
+  return {
+    parentSessionId,
+    createdAt,
+    freedAt,
+    branch: wt.branch,
+    parentBranch: wt.parentBranch,
+    remote: wt.remote,
+    label: wt.label,
+    prNumber: wt.prNumber,
+    prUrl: wt.prUrl,
+    prState: wt.prState,
+  }
 }

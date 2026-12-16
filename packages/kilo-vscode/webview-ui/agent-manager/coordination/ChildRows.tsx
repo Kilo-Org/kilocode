@@ -21,6 +21,7 @@ import {
   actionable,
   HealthBadge,
   HealthSection,
+  RestartWorkerItem,
   WORKTREE_HOVER_DELAY,
   WorktreeDetails,
   WorktreeMenu,
@@ -201,10 +202,36 @@ export const ChildRows: Component<RowActions & {
     endPromptMentionDrop(source.drop)
     setDragging(undefined)
   }
+  const vscode = useBridge()
+  const restart = (sessionId: string) =>
+    vscode.postMessage({ type: "agentManager.restartWorker", sessionId, projectId: props.project })
   // Index can reuse a slot for another worker. Dispose its open menu when the checkout changes.
   const row = (item: () => SidebarChild) => (
-    <Show keyed when={item().worktree?.id} fallback={<CompactChild {...props} item={item()} drag={drag} />}>
-      <LiveChild {...props} item={item()} drag={drag} worktree={item().worktree!} />
+    <Show
+      keyed
+      when={item().worktree?.id}
+      fallback={
+        <Show
+          keyed
+          when={item().freedBranch && item().sessionId}
+          fallback={<CompactChild {...props} item={item()} drag={drag} />}
+        >
+          {(id) => (
+            <ContextMenu>
+              <ContextMenu.Trigger as="div" style={{ display: "contents" }}>
+                <CompactChild {...props} item={item()} drag={drag} />
+              </ContextMenu.Trigger>
+              <ContextMenu.Portal>
+                <ContextMenu.Content class="am-ctx-menu">
+                  <RestartWorkerItem onSelect={() => restart(id)} />
+                </ContextMenu.Content>
+              </ContextMenu.Portal>
+            </ContextMenu>
+          )}
+        </Show>
+      }
+    >
+      <LiveChild {...props} item={item()} drag={drag} worktree={item().worktree!} restart={restart} />
     </Show>
   )
   return (
@@ -253,7 +280,7 @@ export const ChildRows: Component<RowActions & {
 }
 
 /** Only children with their own checkout have worktree actions. */
-const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState }> = (props) => {
+const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState; restart: (id: string) => void }> = (props) => {
   const [hovered, setHovered] = createSignal(false)
   const [dismissed, setDismissed] = createSignal(false)
   const id = () => props.worktree.id
@@ -276,6 +303,7 @@ const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState }
       closeKeybind={props.closeKeybind}
       stale={!!props.item.stale || actionable(props.item.health)}
       blocked={blocked() || !!props.worktree.pinned}
+      onRestart={!blocked() && !problem() && props.item.sessionId ? () => props.restart(props.item.sessionId!) : undefined}
       onDelete={() => props.deletion.arm(props.project, id())}
     >
       <HoverCard

@@ -65,7 +65,7 @@ export function createUpdates(p: Source): AgentUpdates {
     refresh: async (projectId, id) => p.projectPollers.get(projectId)?.pr.poller.refreshChild(id),
     client: () => p.connection.client(),
     onEvent: (listener) => p.connection.onEvent(listener),
-    free: (child) => p.childWorktrees.free({ sessionId: child.sessionId }),
+    free: (child) => p.childWorktrees.free({ sessionId: child.sessionId, worktreeId: child.worktreeId }),
     log: (...args) => p.log(...args),
   })
 }

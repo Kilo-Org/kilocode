@@ -720,7 +720,7 @@ interface RevealPathIn {
 }
 
 interface PromoteSessionIn {
-  type: "agentManager.promoteSession"
+  type: "agentManager.promoteSession" | "agentManager.restartWorker"
   projectId?: string
   sessionId: string
 }

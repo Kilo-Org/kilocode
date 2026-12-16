@@ -1,4 +1,5 @@
 export const dict = {
+  "agentManager.coordination.restart": "Перезапустить агента",
   "session.model.connecting": "Подключение к модели…",
   "session.model.switch": "Сменить модель…",
   "session.provider.unavailable": "Провайдер временно недоступен",

@@ -258,6 +258,7 @@ export class WorktreeManager {
     prompt?: string
     existingBranch?: string
     baseBranch?: string
+    freshBase?: { remote?: string }
     baseRef?: string
     branchName?: string
     onProgress?: (step: WorktreeProgressStep, message: string, detail?: string) => void
@@ -401,14 +402,7 @@ export class WorktreeManager {
     if (!any.trim()) throw new Error(NO_COMMITS_MESSAGE)
   }
 
-  private async createWorktreeImpl(params: {
-    prompt?: string
-    existingBranch?: string
-    baseBranch?: string
-    baseRef?: string
-    branchName?: string
-    onProgress?: (step: WorktreeProgressStep, message: string, detail?: string) => void
-  }): Promise<CreateWorktreeResult> {
+  private async createWorktreeImpl(params: Parameters<WorktreeManager["createWorktree"]>[0]): Promise<CreateWorktreeResult> {
     await this.ensureGitAvailable()
     const repo = await this.git.checkIsRepo()
     if (!repo)
@@ -462,12 +456,7 @@ export class WorktreeManager {
   }
 
   private async resolveCreationStart(
-    params: {
-      existingBranch?: string
-      baseBranch?: string
-      baseRef?: string
-      onProgress?: (step: WorktreeProgressStep, message: string, detail?: string) => void
-    },
+    params: Parameters<WorktreeManager["createWorktree"]>[0],
     resolvedRemote: string | undefined,
   ): Promise<{ parent: string; parentRemote: string | undefined; startPoint: StartPointResult }> {
     if (params.existingBranch) {
@@ -487,9 +476,9 @@ export class WorktreeManager {
     const requestedBase = params.baseBranch || (await this.defaultBranch())
     params.onProgress?.("verifying", `Resolving start point: ${requestedBase}`)
 
-    const startPoint = await this.resolveStartPoint(requestedBase, params.onProgress, {
-      allowFallback: !params.baseBranch, // Only fallback if user didn't explicitly request a specific base
-    })
+    const startPoint = params.freshBase
+      ? await this.freshStart(requestedBase, params.freshBase.remote)
+      : await this.resolveStartPoint(requestedBase, params.onProgress, { allowFallback: !params.baseBranch })
     if (params.baseRef && !(await this.refExistsLocally(params.baseRef))) {
       throw new Error(`Could not resolve start point for ref "${params.baseRef}"`)
     }
@@ -1214,6 +1203,13 @@ export class WorktreeManager {
     }
   }
 
+  private async freshStart(branch: string, remote?: string): Promise<StartPointResult> {
+    const source = remote ?? (await this.resolveRemote())
+    if (!source) return this.resolveStartPoint(branch, undefined, { allowFallback: false })
+    await this.refreshBase(branch, source, true)
+    return { ref: `${source}/${branch}`, branch, remote: source, source: "remote" }
+  }
+
   async resolveStartPoint(
     branch: string,
     onProgress?: (step: WorktreeProgressStep, message: string, detail?: string) => void,
@@ -1299,14 +1295,14 @@ export class WorktreeManager {
     throw new Error(`Could not resolve start point for branch "${branch}"`)
   }
 
-  private async refreshBase(branch: string, requested?: string): Promise<void> {
+  private async refreshBase(branch: string, requested?: string, force = false): Promise<void> {
     const remote = requested ?? (await this.resolveRemote())
     if (!remote) return
     validateGitRef(remote, "remote")
     validateGitRef(branch, "branch")
     const key = `${this.root}:${remote}:${branch}`
     const cached = WorktreeManager.fetchCache.get(key)
-    if (cached && Date.now() - cached < WorktreeManager.FETCH_CACHE_TTL) return
+    if (!force && cached && Date.now() - cached < WorktreeManager.FETCH_CACHE_TTL) return
 
     // Only fetch with the fixed SSH command Kilo injects. An inherited one
     // could be attacker-controlled, and dropping it would let ssh prompt.

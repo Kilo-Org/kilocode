@@ -2,21 +2,35 @@
 // A freed child stays listed with its conversation and pull request. Reopen gives it a new worktree from the
 // latest base branch. Stopping the child or manually deleting its worktree removes it from the group.
 import type { GitOps } from "../GitOps"
+import type { AgentManagerConnection } from "../connection"
+import type { PRStatusPoller } from "../PRStatusPoller"
 import type { ProjectContext } from "../project/context"
 import type { ProjectContexts } from "../project/contexts"
 import type { ProjectScope } from "../project/scope"
-import { promoteLifecycleSession, teardownChild, teardownWorktree, type LifecycleHost, type Teardown } from "../provider-lifecycle"
+import {
+  promoteLifecycleSession,
+  teardownChild,
+  teardownWorktree,
+  type LifecycleHost,
+  type Teardown,
+} from "../provider-lifecycle"
 import type { PRStatus } from "../types"
 import type { Worktree } from "../WorktreeStateManager"
 import { isDeletingSession } from "./cascade"
-import { ownedLink } from "./links"
+import { locate, unsaved } from "./checkout"
+import { restartWorker, type Restart, type RestartResult } from "./restart"
 
 export interface ChildSource {
   readonly contexts: ProjectContexts
   readonly projectScope: ProjectScope
   readonly lifecycleHost: LifecycleHost
-  readonly gitOps: Pick<GitOps, "unsaved" | "currentBranch">
-  readonly projectPollers: { get(id: string): { pr: { snapshot(): Map<string, PRStatus> } } | undefined }
+  readonly gitOps: Pick<GitOps, "unsaved" | "currentBranch" | "head">
+  readonly connection: Pick<AgentManagerConnection, "onEvent" | "onState">
+  readonly projectPollers: {
+    get(
+      id: string,
+    ): { pr: { snapshot(): Map<string, PRStatus>; poller?: Pick<PRStatusPoller, "refreshPRs"> } } | undefined
+  }
   readonly panel: { readonly visible: boolean } | undefined
   syncWorktrees(): Promise<void>
   pushState(ctx?: ProjectContext): void
@@ -27,7 +41,8 @@ export interface Children {
    * Frees a child's worktree. A parent names itself as `caller`; without one, Agent Manager frees a merged child and
    * waits while the user has it open. Resolves with why the worktree was kept, or nothing once it is freed.
    */
-  free(input: { sessionId: string; caller?: string; force?: boolean }): Promise<string | undefined>
+  free(input: { sessionId: string; caller?: string; force?: boolean; worktreeId?: string }): Promise<string | undefined>
+  restart(input: Restart): Promise<RestartResult>
   /** Gives a freed child of `caller` a new worktree, or says why it could not. */
   reopen(input: { sessionId: string; caller: string }): Promise<{ worktreeId: string; branch: string } | string>
   /**
@@ -38,14 +53,43 @@ export interface Children {
 }
 
 export function createChildren(p: ChildSource): Children {
+  const releasing = new Map<string, Promise<string | undefined>>()
+  const restarting = new Map<string, Promise<RestartResult>>()
+  const changing = new Set<string>()
+  const busy = "the worker is changing worktrees"
+  function exclusive<T>(id: string, operation: () => Promise<T>) {
+    if (changing.has(id) || restarting.has(id) || releasing.has(id)) return Promise.resolve(busy)
+    changing.add(id)
+    return operation().finally(() => changing.delete(id))
+  }
   return {
-    free: (input) => free(p, input),
-    reopen: (input) => reopen(p, input),
-    stop: (input) => stop(p, input),
+    async free(input) {
+      const id = input.sessionId
+      if (changing.has(id) || restarting.has(id) || releasing.has(id)) return busy
+      const task = free(p, input).finally(() => releasing.delete(id))
+      releasing.set(id, task)
+      return task
+    },
+    async restart(input) {
+      const id = input.sessionId
+      const found = locate(p, id)
+      const parent = found?.session?.parentSessionId ?? found?.freed?.parentSessionId
+      if (!parent || (input.caller !== undefined && input.caller !== parent && input.caller !== id))
+        return "only a worker or its direct parent can restart it"
+      if (changing.has(id)) return busy
+      if (input.projectId && found?.ctx.id !== input.projectId) return "the worker belongs to another project"
+      const pending = restarting.get(id)
+      if (pending) return pending
+      const task = restartWorker(p, input, parent, releasing.get(id), () => restarting.delete(id))
+      restarting.set(id, task)
+      return task
+    },
+    reopen: (input) => exclusive(input.sessionId, () => reopen(p, input)),
+    stop: (input) => exclusive(input.sessionId, () => stop(p, input)),
   }
 }
 
-async function free(p: ChildSource, input: { sessionId: string; caller?: string; force?: boolean }) {
+async function free(p: ChildSource, input: Parameters<Children["free"]>[0]) {
   const found = locate(p, input.sessionId)
   if (!found) return "it is not a session Agent Manager manages"
   const parent = found.session?.parentSessionId ?? found.freed?.parentSessionId
@@ -54,6 +98,7 @@ async function free(p: ChildSource, input: { sessionId: string; caller?: string;
   const worktree = found.worktree
   // A child started in an existing worktree, such as the user's or its parent's, works there as a guest.
   if (!worktree) return "it works in a worktree Agent Manager did not create for it"
+  if (input.worktreeId && input.worktreeId !== worktree.id) return "the worker has already changed worktrees"
   const keepOpen = () => {
     if (!input.caller && focused(p, found.ctx, worktree)) return "the user has it open; it is freed once they leave it"
   }
@@ -115,21 +160,6 @@ async function reopen(p: ChildSource, input: { sessionId: string; caller: string
   return { worktreeId: created.worktree.id, branch: created.result.branch }
 }
 
-/** The project of a session, with its filing and worktree, or its record as a freed child. */
-function locate(p: ChildSource, sessionId: string) {
-  for (const ctx of p.contexts.values()) {
-    const state = ctx.peekState()
-    if (!state) continue
-    const session = state.getSession(sessionId)
-    const freed = state.getFreedChild(sessionId)
-    if (!session && !freed) continue
-    if (freed && !state.getSession(freed.parentSessionId)) continue
-    const worktree = session && ownedLink(state, session)?.worktree
-    return { ctx, session, freed, worktree }
-  }
-  return undefined
-}
-
 /** Whether the user looks at the worktree in Agent Manager right now. */
 function focused(p: ChildSource, ctx: ProjectContext, worktree: Worktree): boolean {
   if (!p.panel?.visible || p.contexts.active()?.id !== ctx.id) return false
@@ -137,28 +167,4 @@ function focused(p: ChildSource, ctx: ProjectContext, worktree: Worktree): boole
   const target = state?.getActiveTarget()
   if (target?.kind === "worktree") return target.worktreeId === worktree.id
   return target?.kind === "session" && state?.getSession(target.sessionId)?.worktreeId === worktree.id
-}
-
-/** A saved badge alone cannot establish which commits the merge included. */
-export async function unsaved(
-  p: Pick<ChildSource, "gitOps" | "projectPollers">,
-  wt: Worktree,
-  projectId: string,
-  automatic = false,
-): Promise<string | undefined> {
-  const pr = p.projectPollers.get(projectId)?.pr.snapshot().get(wt.id)
-  // Teardown runs this check both before stopping services and immediately before detach.
-  if (automatic) {
-    const branch = await p.gitOps.currentBranch(wt.path)
-    if (!branch || branch === "HEAD" || branch !== wt.branch || pr?.state !== "merged" || branch !== pr.headRefName)
-      return "the checkout could not be matched to the merged PR"
-  }
-  const work = await p.gitOps.unsaved(wt.path, pr?.state === "merged" ? pr.headRefOid : undefined).catch(() => undefined)
-  if (!work) return "Agent Manager could not check it for uncommitted work"
-  const commits = work.commits
-  const parts = [
-    ...(work.files > 0 ? [`${work.files} uncommitted ${work.files === 1 ? "file" : "files"}`] : []),
-    ...(commits > 0 ? [`${commits} ${commits === 1 ? "commit" : "commits"} that were never pushed`] : []),
-  ]
-  return parts.length > 0 ? `it has ${parts.join(" and ")}` : undefined
 }
