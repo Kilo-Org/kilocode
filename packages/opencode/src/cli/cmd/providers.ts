@@ -17,6 +17,7 @@ import { Process } from "@/util/process"
 import { errorMessage } from "@/util/error"
 import { text } from "node:stream/consumers"
 import { Effect, Option } from "effect"
+import { API_KEYS_URL as FLUENCE_API_KEYS_URL, DOCS_URL as FLUENCE_DOCS_URL, overlay as overlayFluence } from "@/kilocode/fluence/catalog" // kilocode_change
 // kilocode_change - @/kilocode/auth/remove is dynamically imported in the logout handler to keep startup fast
 
 type PluginAuth = NonNullable<Hooks["auth"]>
@@ -264,7 +265,7 @@ export const ProvidersListCommand = effectCmd({
     const displayPath = authPath.startsWith(homedir) ? authPath.replace(homedir, "~") : authPath
     yield* Prompt.intro(`Credentials ${UI.Style.TEXT_DIM}${displayPath}`)
     const results = Object.entries(yield* Effect.orDie(authSvc.all()))
-    const database = yield* modelsDev.get()
+    const database = overlayFluence(yield* modelsDev.get()) // kilocode_change
 
     for (const [providerID, result] of results) {
       const name = database[providerID]?.name || providerID
@@ -380,7 +381,7 @@ export const ProvidersLoginCommand = effectCmd({
     const disabled = new Set(config.disabled_providers ?? [])
     const enabled = config.enabled_providers ? new Set(config.enabled_providers) : undefined
 
-    const allProviders = yield* modelsDev.get()
+    const allProviders = overlayFluence(yield* modelsDev.get()) // kilocode_change
     const providers: Record<string, (typeof allProviders)[string]> = {}
     for (const [key, value] of Object.entries(allProviders)) {
       if ((enabled ? enabled.has(key) : true) && !disabled.has(key)) providers[key] = value
@@ -501,6 +502,14 @@ export const ProvidersLoginCommand = effectCmd({
       yield* Prompt.log.info("You can create an api key at https://vercel.link/ai-gateway-token")
     }
 
+    // kilocode_change start
+    if (provider === "fluence") {
+      yield* Prompt.log.info(
+        `You can create a Fluence API key at ${FLUENCE_API_KEYS_URL} (docs: ${FLUENCE_DOCS_URL})`,
+      )
+    }
+    // kilocode_change end
+
     if (["cloudflare", "cloudflare-ai-gateway"].includes(provider)) {
       yield* Prompt.log.info(
         "Cloudflare AI Gateway can be configured with CLOUDFLARE_GATEWAY_ID, CLOUDFLARE_ACCOUNT_ID, and CLOUDFLARE_API_TOKEN environment variables. Read more: https://kilo.ai/docs/ai-providers/cloudflare", // kilocode_change
@@ -539,7 +548,7 @@ export const ProvidersLogoutCommand = effectCmd({
       yield* Prompt.log.error("No credentials found")
       return
     }
-    const database = yield* modelsDev.get()
+    const database = overlayFluence(yield* modelsDev.get()) // kilocode_change
     const options = credentials.map(([key, value]) => ({
       label: (database[key]?.name || key) + UI.Style.TEXT_DIM + " (" + value.type + ")",
       value: key,

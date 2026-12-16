@@ -128,6 +128,11 @@ export const dict = {
     "به سرور محلی {{provider}} خود متصل شوید. اگر سرور نیازی به کلید API ندارد، آن را خالی بگذارید (پیش‌فرض برای localhost).",
   "provider.connect.atomicChat.description":
     "به Atomic Chat روی دستگاه خود متصل شوید (پیش‌فرض http://127.0.0.1:1337). برای سرور محلی نیازی به کلید API نیست — Atomic Chat را راه‌اندازی کنید، یک مدل بارگذاری کنید، سپس متصل شوید.",
+  "provider.connect.fluence.description.prefix": "یک کلید API در ",
+  "provider.connect.fluence.description.keysLink": "Fluence",
+  "provider.connect.fluence.description.middle": " بسازید یا ",
+  "provider.connect.fluence.description.docsLink": "مستندات Fluence",
+  "provider.connect.fluence.description.suffix": " را ببینید.",
   "provider.connect.apiKey.label": "کلید API {{provider}}",
   "provider.connect.apiKey.label.optional": "کلید API {{provider}} (اختیاری)",
   "provider.connect.apiKey.placeholder": "کلید API",

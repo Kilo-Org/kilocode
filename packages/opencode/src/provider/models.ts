@@ -1,4 +1,5 @@
 // kilocode_change - new file
+import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import { ModelCache } from "./model-cache"
 import * as Core from "@opencode-ai/core/models-dev"
@@ -6,6 +7,14 @@ import { Context, Effect, Layer } from "effect"
 import { AI_SDK_PROVIDERS, PROMPTS } from "@kilocode/kilo-gateway"
 import { overlay } from "@/kilocode/anaconda-desktop/provider"
 import { overlay as overlayTinker } from "@/kilocode/tinker/provider"
+import {
+  BASE_URL as FLUENCE_BASE_URL,
+  buildProvider as buildFluenceProvider,
+  ENV_KEY as FLUENCE_ENV_KEY,
+  ENV_URL as FLUENCE_ENV_URL,
+  PROVIDER_ID as FLUENCE_ID,
+} from "@/kilocode/fluence/catalog"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // kilocode_change
 import * as UtsGateway from "@/kilocode/provider/uts-gateway"
@@ -32,13 +41,14 @@ export interface Interface extends Core.Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ModelsDev") {}
 
-export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | ModelCache.Service> =
+export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | ModelCache.Service | Auth.Service> =
   Layer.effect(
     Service,
     Effect.gen(function* () {
       const core = yield* Core.Service
       const config = yield* Config.Service
       const cache = yield* ModelCache.Service
+      const auth = yield* Auth.Service
 
       const member = Effect.fn("ModelsDev.member")(function* (): Effect.fn.Return<Member> {
         const cfg = yield* config.get()
@@ -87,8 +97,33 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
             yield* cache.refresh("apertis", aptOpts).pipe(Effect.ignore, Effect.forkDetach)
         })
 
+        const fl = cfg.provider?.[FLUENCE_ID]
+        const flURL = fl?.options?.baseURL ?? process.env[FLUENCE_ENV_URL] ?? FLUENCE_BASE_URL
+        const flOpts = fl?.options?.baseURL ? { baseURL: fl.options.baseURL } : {}
+        const flAllowed = (!enabled || enabled.has(FLUENCE_ID)) && !disabled.has(FLUENCE_ID)
+
+        const addFluence = Effect.fnUntraced(function* () {
+          if (providers[FLUENCE_ID]) return
+          const cached = yield* cache.get(FLUENCE_ID).pipe(Effect.catch(() => Effect.succeed(undefined)))
+          if (Flag.KILO_DISABLE_MODELS_FETCH || !flAllowed) {
+            providers[FLUENCE_ID] = buildFluenceProvider(flURL, cached)
+            return
+          }
+          const stored = yield* auth.get(FLUENCE_ID).pipe(Effect.catch(() => Effect.succeed(undefined)))
+          const configured = Boolean(stored || fl || process.env[FLUENCE_ENV_KEY] || process.env[FLUENCE_ENV_URL])
+          if (!configured) {
+            providers[FLUENCE_ID] = buildFluenceProvider(flURL, cached)
+            return
+          }
+          const models = yield* cache.fetch(FLUENCE_ID, flOpts).pipe(Effect.catch(() => Effect.succeed({})))
+          providers[FLUENCE_ID] = buildFluenceProvider(flURL, models)
+          if (Object.keys(models).length === 0)
+            yield* cache.refresh(FLUENCE_ID, flOpts).pipe(Effect.ignore, Effect.forkDetach)
+        })
+
         if (!allowed) {
           yield* addApertis()
+          yield* addFluence()
           return providers
         }
 
@@ -103,6 +138,7 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
             models: scoped.models,
           }
         yield* addApertis()
+        yield* addFluence()
         return providers
       })
 
@@ -115,7 +151,7 @@ export const defaultLayer: Layer.Layer<Service> = Layer.suspend(() => AppNodeBui
 export const node = LayerNode.make({
   service: Service,
   layer,
-  deps: [Core.node, Config.node, ModelCache.node],
+  deps: [Core.node, Config.node, ModelCache.node, Auth.node],
 })
 
 export { AI_SDK_PROVIDERS, PROMPTS }
