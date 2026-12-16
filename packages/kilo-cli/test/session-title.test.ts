@@ -326,6 +326,20 @@ const addAssistantToolTurn = (sessionID: Session.ID, replyText: string) =>
     })
   })
 
+const compact = (sessionID: Session.ID) =>
+  Effect.gen(function* () {
+    const bus = yield* Bus.Service
+    yield* bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
+    yield* bus.publish(SessionEvent.Compaction.Ended, {
+      sessionID,
+      reason: "auto",
+      model: { providerID: Provider.ID.make("test"), id: Model.ID.make("title-model") },
+      text: "Summary of earlier turns.",
+      cost: Money.USD.zero,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    })
+  })
+
 const waitForRename = (sessionID: Session.ID, expected: string) =>
   Effect.gen(function* () {
     const bus = yield* Bus.Service
@@ -454,6 +468,7 @@ describe("KiloSessionTitle.node", () => {
       }
       expect(JSON.stringify(requests[2]?.messages)).toContain("Check parallel agents too")
       expect(JSON.stringify(requests[2]?.messages)).toContain("Reply with only a different title.")
+      expect(JSON.stringify(requests[2]?.system)).not.toContain("Return the current title exactly as written")
     }),
   )
 
@@ -704,6 +719,27 @@ describe("KiloSessionTitle.node", () => {
     }),
   )
 
+  it.effect("excludes a follow-up review even when it is the first visible request after compaction", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      const sessionID = Session.ID.make("ses_title_compacted_review")
+      yield* insertSession(sessionID, { title: "Permission prompts" })
+      const title = yield* SessionTitle.Service
+      yield* addUserMessage(sessionID, "Fix flashing permission prompts")
+      yield* compact(sessionID)
+      yield* addUserMessage(sessionID, "Review policy", KiloPromptInjected.command("review", "quick"))
+      yield* addAssistantToolTurn(sessionID, "Review findings")
+      yield* addUserMessage(sessionID, "Handle simultaneous requests")
+      yield* title.generate(sessionID, { source: "manual" })
+
+      const prompt = JSON.stringify(requests[0]?.messages)
+      expect(prompt).toContain("Fix flashing permission prompts")
+      expect(prompt).toContain("Handle simultaneous requests")
+      expect(prompt).not.toContain("Review policy")
+      expect(prompt).not.toContain("Review findings")
+    }),
+  )
+
   it.effect("evaluates 3-turn eligibility against uncompacted history after compaction", () =>
     Effect.gen(function* () {
       yield* enableTitleAgent
@@ -711,7 +747,6 @@ describe("KiloSessionTitle.node", () => {
       const sessionID = Session.ID.make("ses_title_compacted")
       yield* insertSession(sessionID)
 
-      const bus = yield* Bus.Service
       const store = yield* SessionStore.Service
       const title = yield* SessionTitle.Service
 
@@ -724,15 +759,7 @@ describe("KiloSessionTitle.node", () => {
       yield* completeTurn(sessionID)
 
       // Compact the session so store.context omits the first two user messages.
-      yield* bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
-      yield* bus.publish(SessionEvent.Compaction.Ended, {
-        sessionID,
-        reason: "auto",
-        model: { providerID: Provider.ID.make("test"), id: Model.ID.make("title-model") },
-        text: "Summary of earlier turns.",
-        cost: Money.USD.zero,
-        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-      })
+      yield* compact(sessionID)
 
       const refined = yield* waitForRename(sessionID, "OAuth refresh race after compaction")
       yield* addUserMessage(sessionID, "fix the OAuth refresh token race")
