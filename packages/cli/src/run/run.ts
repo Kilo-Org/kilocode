@@ -131,7 +131,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
 
   await runNonInteractivePrompt({
     client,
-    unarchive: process.env.OPENCODE_APP_DIR_NAME === "kilo2" && target.resume && !input.fork && target.session.time.archived !== undefined, // kilocode_change(cli) - explicit resume
+    unarchive: process.env.OPENCODE_APP_DIR_NAME === "kilo" && target.resume && !input.fork && target.session.time.archived !== undefined, // kilocode_change(cli) - explicit resume
     sessionID: target.session.id,
     location: target.location,
     message: [prepared.message, ...prepared.files.flatMap((file) => ("text" in file ? [file.text] : []))].join("\n\n"),
