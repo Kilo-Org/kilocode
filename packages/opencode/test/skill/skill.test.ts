@@ -89,6 +89,56 @@ describe("skill", () => {
   )
 
   // kilocode_change start
+  it.live("hides disable-model-invocation skills from available() but keeps them loadable", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(dir, ".kilo", "skill", "manual-only", "SKILL.md"),
+              `---
+name: manual-only
+description: Only invokable explicitly.
+disable-model-invocation: true
+---
+
+# Manual Only
+`,
+            ),
+          )
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(dir, ".kilo", "skill", "auto-ok", "SKILL.md"),
+              `---
+name: auto-ok
+description: Auto-invokable.
+disable-model-invocation: false
+---
+
+# Auto OK
+`,
+            ),
+          )
+
+          const skill = yield* Skill.Service
+          const all = discovered(yield* skill.all()).map((item) => item.name).sort()
+          expect(all).toEqual(["auto-ok", "manual-only"])
+
+          const available = (yield* skill.available()).map((item) => item.name)
+          expect(available).toContain("auto-ok")
+          expect(available).not.toContain("manual-only")
+
+          const manual = yield* skill.get("manual-only")
+          expect(manual?.disableModelInvocation).toBe(true)
+          const auto = yield* skill.get("auto-ok")
+          expect(auto?.disableModelInvocation).toBe(false)
+        }),
+      { git: true },
+    ),
+  )
+  // kilocode_change end
+
+  // kilocode_change start
   it.live("discovers skills from .kilo/skill/ directory", () =>
     // kilocode_change end
     provideTmpdirInstance(
