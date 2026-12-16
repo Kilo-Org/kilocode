@@ -12,7 +12,8 @@ function absolute(directory: string, file: string) {
 /** Refresh tabs without selecting them. Closing the last tab should not immediately reopen it. */
 export function syncScratchpad(inspector: Inspector, message: ScratchpadMessage, selectFirst: boolean) {
   const directory = message.directory
-  if (!directory || !inspector.isOpen()) return
+  // An empty scratchpad can lose its reader before the panel reopens. Drop its tabs now.
+  if (!directory || (!inspector.isOpen() && message.files.length)) return
   const docs = inspector.documents
   const files = new Set(message.files.map((file) => absolute(directory, file)))
   const changed = new Set(message.changed?.map((file) => absolute(directory, file)))
@@ -56,7 +57,10 @@ export function createScratchpad(input: {
       if (message.type !== "agentManager.scratchpad" || message.projectId !== input.project()) return
       if (message.sessionId === input.candidate()) {
         if (!message.files.length) {
-          if (message.sessionId === input.session()) syncScratchpad(input.inspector, message, false)
+          if (message.sessionId === input.session()) {
+            syncScratchpad(input.inspector, message, false)
+            setResult(undefined)
+          }
           input.populated(undefined)
           return
         }
@@ -81,7 +85,7 @@ export function createScratchpad(input: {
   })
   createEffect((previous: string | undefined) => {
     const candidate = visible() ? input.candidate() : undefined
-    const sessionId = visible() ? input.session() ?? candidate : undefined
+    const sessionId = visible() ? (input.session() ?? candidate) : undefined
     if (!sessionId && !previous) return
     const watch = !!sessionId && (input.inspector.isOpen() || planning())
     if (sessionId && !watch) activity()

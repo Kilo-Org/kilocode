@@ -11,7 +11,7 @@ export function createAgentDocuments(input: {
   session: Accessor<string | undefined>
   target: Accessor<string | undefined>
   owner: (id: string) => string | null | undefined
-  sessions: ReturnType<typeof createSessions>
+  sessions: Pick<ReturnType<typeof createSessions>, "activityFor" | "get">
   store: Accessor<ReturnType<typeof createProjectStore>>
   project: Accessor<string | undefined>
   send: (message: WebviewMessage) => void
