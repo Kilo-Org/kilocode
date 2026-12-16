@@ -205,7 +205,7 @@ describe("ProjectPollers", () => {
     expect(made.get("prj-extra")!.stopped.stats).toBe(true)
   })
 
-  it("keeps collapsed workers on their own PR bridge until release, even across project switches", () => {
+  it("keeps collapsed workers on their own PR bridge until release, even across project switches", async () => {
     const workers = [{ ownerSessionId: "ses_worker" }]
     const contexts = setup([stored("extra")], workers)
     expand(contexts, "extra")
@@ -224,6 +224,8 @@ describe("ProjectPollers", () => {
     expect(background.enabled).toEqual({ stats: false, pr: true })
     expect(pollers.get("extra")).toBe(background.pair)
     expect(pollers.get(PINNED)).toBe(foreground)
+    background.pair.pr.poller.refreshPRs = async () => new Map([["wt", null]])
+    expect(await pollers.refreshPRs("extra", ["wt"])).toEqual(new Map([["wt", null]]))
     contexts.expand("extra")
     pollers.sync(contexts)
     pollers.sync(contexts)
@@ -235,6 +237,7 @@ describe("ProjectPollers", () => {
     pollers.sync(contexts)
     expect(background.stopped.pr).toBe(true)
     expect(pollers.get("extra")).toBe(foreground)
+    expect((await pollers.refreshPRs("extra", ["wt"])).has("wt")).toBe(false)
     expect(pollers.get(PINNED)).toBe(made.get(PINNED)!.pair)
     contexts.activate(PINNED)
     pollers.sync(contexts)
