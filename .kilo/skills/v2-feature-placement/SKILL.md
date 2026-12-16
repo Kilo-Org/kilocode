@@ -101,7 +101,7 @@ Only when steps 2 and 3 found nothing. A seam is the knob or dispatch point upst
 Only when a seam makes no sense (a defect fix, or a Kilo-specific decision no knob can express).
 
 - One line thick. If the behavior is more than a fix, the line calls into a Kilo-owned module (`if (yield* KiloPolicy.x(...)) ...`) and the policy lives there. Never write policy inline in an upstream file.
-- `// kilocode_change(<feature>) - <reason>`. If a fix truly needs more than one line, use the block form from step 4 (`kilocode_change start - <feature>: <reason>` ... `kilocode_change end`) and put any `<feature>:<id>` proof on one of its lines.
+- `// kilocode_change(<feature>) - <reason>`. If a fix truly needs more than one line, use the block form from step 4 (`kilocode_change start - <feature>: <reason>` ... `kilocode_change end`).
 - `shared-patches.json` entry with `rung: 4` and the reason rungs 1 to 3 do not work. The PR repeats the reason.
 - A patch adds, it never changes an upstream default. Run the upstream test files of the module you touched, byte-identical from the pin, against the code without the host: they must pass. Never edit an upstream test file to make a Kilo change pass; put the Kilo behavior test under `test/kilocode/` and compose the host's values there.
 
