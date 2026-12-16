@@ -118,13 +118,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
-        # kilocode_change start - use all four CPUs for the initial checkout, not for Git in the tests.
-        env: &checkout-env
-          BLACKSMITH_VM_ID: ""
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: checkout.workers
-          GIT_CONFIG_VALUE_0: "4"
-        # kilocode_change end
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           # kilocode_change - only PR units use --affected, against the merge's first parent.
@@ -277,7 +271,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
-        env: *checkout-env # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: ${{ runner.os == 'Windows' && 1 || 0 }} # kilocode_change - only Linux builds libraries with --affected
