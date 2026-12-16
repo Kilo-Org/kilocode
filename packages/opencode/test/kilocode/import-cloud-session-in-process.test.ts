@@ -1,4 +1,4 @@
-import { afterEach, expect } from "bun:test"
+import { afterEach, expect, spyOn } from "bun:test"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Database } from "@opencode-ai/core/database/database"
 import { MessageTable, PartTable, SessionTable } from "@opencode-ai/core/session/sql"
@@ -7,7 +7,10 @@ import { Cause, Effect, Exit, Layer } from "effect"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
+import { Identifier } from "../../src/id/id"
 import { CloudSessionImportInProcess } from "../../src/kilocode/server/import-cloud-session-in-process"
+import * as Visibility from "../../src/kilocode/session/visibility"
+import { SessionID } from "../../src/session/schema"
 import { Storage } from "../../src/storage/storage"
 import { Session } from "../../src/session/session"
 import { resetDatabase } from "../fixture/db"
@@ -79,6 +82,28 @@ it.instance(
       expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toMatchObject([{ id: imported.id }])
       expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(1)
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(true)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "a duplicate cloud session import does not overwrite or clear an existing session's visibility marker",
+  () =>
+    Effect.gen(function* () {
+      yield* seedProject
+      const storage = yield* Storage.Service
+      const org = "11111111-1111-4111-8111-111111111111"
+      const imported = yield* CloudSessionImportInProcess.importSession(data, org, () => {})
+      expect(yield* Visibility.organization(storage, SessionID.make(imported.id))).toBe(org)
+
+      const spy = spyOn(Identifier, "descending").mockReturnValue(imported.id)
+      try {
+        const duplicate = yield* CloudSessionImportInProcess.importSession(data, null, () => {}).pipe(Effect.flip)
+        expect(duplicate).toBeInstanceOf(CloudSessionImportInProcess.Internal)
+        expect(yield* Visibility.organization(storage, SessionID.make(imported.id))).toBe(org)
+      } finally {
+        spy.mockRestore()
+      }
     }),
   { git: true },
 )

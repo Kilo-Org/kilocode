@@ -49,18 +49,25 @@ const inspect = (storage: Storage.Interface, id: SessionID): Effect.Effect<State
     }),
   )
 
-const persist = (
+const write = (
   storage: Storage.Interface,
   id: SessionID,
   payload: { organization: string | null } | { mixed: true },
 ) =>
   storage.write(key(id), payload).pipe(
     Effect.tap(() => Effect.sync(() => uncertain.delete(id))),
-    Effect.catch((err) => {
-      uncertain.add(id)
-      return Effect.logWarning("Could not persist session visibility scope", { id, error: err._tag })
-    }),
+    Effect.tapError((err) =>
+      Effect.sync(() => {
+        uncertain.add(id)
+      }).pipe(Effect.andThen(Effect.logWarning("Could not persist session visibility scope", { id, error: err._tag }))),
+    ),
   )
+
+const persist = (
+  storage: Storage.Interface,
+  id: SessionID,
+  payload: { organization: string | null } | { mixed: true },
+) => write(storage, id, payload).pipe(Effect.catch(() => Effect.void))
 
 export const organization = (storage: Storage.Interface, id: SessionID) =>
   inspect(storage, id).pipe(Effect.map((state) => (state.kind === "known" ? state.organization : undefined)))
@@ -73,14 +80,32 @@ export const remember = (storage: Storage.Interface, id: SessionID, organization
 }
 
 // Permanently hide totals for mixed-scope or untrusted imported sessions so observe() cannot repair them.
-export const redact = (storage: Storage.Interface, id: SessionID) => persist(storage, id, { mixed: true })
+// Propagates storage write failures so callers can abort before committing an unmarked session.
+export const redact = (storage: Storage.Interface, id: SessionID) => write(storage, id, { mixed: true })
+
+// Propagate trusted scope or permanent redaction from a parent/source session to a derived child or fork.
+export const inherit = Effect.fn("SessionVisibility.inherit")(function* (
+  storage: Storage.Interface,
+  source: SessionID,
+  target: SessionID,
+) {
+  const state = yield* inspect(storage, source)
+  if (state.kind === "known") {
+    yield* remember(storage, target, state.organization)
+    return state.organization
+  }
+  if (state.kind === "mixed" || state.kind === "unreadable") {
+    yield* redact(storage, target)
+  }
+  return undefined
+})
 
 export const capture = (auth: Auth.Interface, cfg: Config.Interface) => ManagedPermission.sessionOrganization(auth, cfg)
 
 export const forget = (storage: Storage.Interface, id: SessionID) =>
   storage.remove(key(id)).pipe(
     Effect.tap(() => Effect.sync(() => uncertain.delete(id))),
-    Effect.catch(() => redact(storage, id)),
+    Effect.catch(() => persist(storage, id, { mixed: true })),
   )
 
 export const observe = Effect.fn("SessionVisibility.observe")(function* (
@@ -89,6 +114,11 @@ export const observe = Effect.fn("SessionVisibility.observe")(function* (
   auth: Auth.Interface,
   cfg: Config.Interface,
 ) {
+  if (uncertain.has(id)) {
+    // Retry persisting a previously failed redaction so it survives process restart.
+    yield* persist(storage, id, { mixed: true })
+    return
+  }
   const state = yield* inspect(storage, id)
   if (state.kind === "mixed" || state.kind === "unreadable") return
   const current = yield* capture(auth, cfg)
@@ -98,7 +128,7 @@ export const observe = Effect.fn("SessionVisibility.observe")(function* (
   }
   if (current === undefined || state.organization === current) return
   // One stored total cannot be safely shown once it mixes scopes.
-  yield* redact(storage, id)
+  yield* persist(storage, id, { mixed: true })
 })
 
 export const cloudScope = Effect.fn("SessionVisibility.cloudScope")(function* (id: string, bearer: string) {
@@ -147,26 +177,21 @@ export const forSessions = Effect.fn("SessionVisibility.forSessions")(function* 
   auth: Auth.Interface,
   cfg: Config.Interface,
 ): Effect.fn.Return<SessionVisibility> {
-  // Repair sessions with no recorded scope (pre-7.9.0 or legacy `{}`) from the
-  // current account so opening one shows its cost without waiting for a message.
-  // Mixed/unreadable records stay unavailable; observe() applies the same rule.
-  const orgs = new Set(
-    yield* Effect.forEach(
-      ids,
-      (id) =>
-        Effect.gen(function* () {
-          const state = yield* inspect(storage, id)
-          if (state.kind === "known") return state.organization
-          if (state.kind === "mixed" || state.kind === "unreadable") return undefined
-          const current = yield* capture(auth, cfg)
-          if (current === undefined) return undefined
-          yield* remember(storage, id, current)
-          return current
-        }),
-      { concurrency: 16 },
-    ),
+  // Evaluate sessions with no recorded scope (pre-7.9.0 or legacy `{}`) against the
+  // current account on read without persisting, so read paths (UI view / `kilo stats`)
+  // show cost without permanently stamping legacy org or pre-PR imported sessions as
+  // personal. `observe()` persists the scope once the session actually runs a turn.
+  // Mixed/unreadable records stay unavailable.
+  const states = yield* Effect.forEach(ids, (id) => inspect(storage, id), { concurrency: 16 })
+  if (states.some((state) => state.kind === "mixed" || state.kind === "unreadable")) return unavailable
+  const orgs = new Set<string | null>(
+    states.flatMap((state) => (state.kind === "known" ? [state.organization] : [])),
   )
-  if (orgs.has(undefined)) return unavailable
+  if (states.some((state) => state.kind === "missing" || state.kind === "unresolved")) {
+    const current = yield* capture(auth, cfg)
+    if (current === undefined) return unavailable
+    orgs.add(current)
+  }
   const results = yield* Effect.forEach(orgs, (org) => decide(org, auth, cfg), { concurrency: 4 })
   if (results.some((item) => item.status === "restricted")) return { status: "restricted" }
   if (results.some((item) => item.status === "unavailable")) return unavailable
