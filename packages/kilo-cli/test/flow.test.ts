@@ -367,9 +367,10 @@ test("lists local schedules and creates managed definitions through the Kilo Flo
             expect(execution.directory).not.toBe(nested)
             expect(execution.directory?.endsWith(path.join("packages", "app"))).toBeTrue()
             if (!execution.sessionID || !execution.directory) throw new Error("Expected a started Flow run")
-            expect(await client.session.get({ sessionID: execution.sessionID })).toMatchObject({
+            const runSession = await client.session.get({ sessionID: execution.sessionID })
+            expect(runSession).toMatchObject({
               id: execution.sessionID,
-              parentID: first.id,
+              ownership: { type: "flow-run", sourceSessionID: first.id },
               title: "Flow: Weekly maintenance",
               location: { directory: execution.directory },
               metadata: {
@@ -380,6 +381,7 @@ test("lists local schedules and creates managed definitions through the Kilo Flo
                 ...permissions.map((permission) => ({ ...permission, effect: "allow" })),
               ],
             })
+            expect(runSession.parentID).toBeUndefined()
             const withRun = await rpc.list({}, { location: { directory: nested } })
             expect(withRun.flows).toContainEqual(
               expect.objectContaining({

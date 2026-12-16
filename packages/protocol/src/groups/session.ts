@@ -55,6 +55,12 @@ const PublicSessionTransfer = Schema.Struct({
   messages: Schema.Array(PublicSessionMessage),
 }).annotate({ identifier: "SessionTransfer.Data" })
 
+// kilocode_change start - ownership: imports cannot accept the producer-only ownership link
+const ImportSessionInfo = Schema.Struct(Struct.omit(PublicSessionInfo.fields, ["ownership"])).annotate({
+  identifier: "Session.ImportInfo",
+})
+// kilocode_change end
+
 const PublicMovePayload = Schema.Struct({
   ...Struct.omit(SessionInbox.MovePayload.fields, ["location"]),
   location: Location.PublicRef,
@@ -228,7 +234,9 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
     .add(
       HttpApiEndpoint.post("session.import", "/api/experimental/session/import", {
         payload: Schema.Struct({
-          info: PublicSessionTransfer.fields.info,
+          // kilocode_change start - ownership: omit ownership from the public import input
+          info: ImportSessionInfo,
+          // kilocode_change end
           messages: ImportedMessages,
           location: Location.PublicRef.pipe(Schema.optional),
         }),

@@ -10,6 +10,7 @@ import type { SessionMessage } from "@opencode/schema/session-message"
 import type { Tool } from "@opencode/schema/tool" // kilocode_change(sandbox) seam - snapshot registration type
 import type { Automation } from "@opencode/schema/automation" // kilocode_change(flows) seam - due automation hook payload
 import type { TokenUsage } from "@opencode/schema/token-usage"
+import type { Ownership } from "@opencode/schema/kilocode/session-ownership" // kilocode_change(ownership) - trusted producer-only session create input
 import type { JsonSchema, Types } from "effect"
 import type { ModelHooks } from "./registration.js"
 
@@ -255,7 +256,7 @@ export interface SessionHooks {
   readonly "experimental.automation": SessionAutomation // kilocode_change(flows) seam - due automation claim hook
 }
 
-export type SessionDomain = Pick<
+export type SessionDomain = Omit<Pick< // kilocode_change(ownership) - replace create input with trusted ownership form
   SessionApi<unknown>,
   | "list"
   | "create"
@@ -272,7 +273,12 @@ export type SessionDomain = Pick<
   | "update"
   | "move"
   | "context"
-> &
+>, "create"> & // kilocode_change(ownership) - replaced below
   Pick<ExperimentalSessionApi<unknown>, "wait" | "instructions"> & {
+    // kilocode_change start - ownership: let a trusted plugin pass producer-only Flow-run ownership at creation
+    readonly create: (
+      input?: Parameters<SessionApi<unknown>["create"]>[0] & { readonly ownership?: Ownership },
+    ) => ReturnType<SessionApi<unknown>["create"]>
+    // kilocode_change end
     readonly hook: ModelHooks<SessionHooks>
   }

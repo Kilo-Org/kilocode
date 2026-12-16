@@ -78,11 +78,8 @@ export type Target = typeof Target.Type
 /** The child Session a `{ subagent }` run starts, derived from the run so a retry adopts it instead of starting another. */
 export const runSessionID = (id: ID, run: number) => SessionID.make(`ses_${id}_${run}`)
 
-// kilocode_change start - flow: Flow run children also finish without reporting to or waking their source Session
-/** Whether a Session is a run's child, which finishes without reporting to or waking its parent. */
-export const isRunSession = (sessionID: SessionID) =>
-  sessionID.startsWith("ses_aut_") || sessionID.startsWith("ses_flow_")
-// kilocode_change end
+/** Whether a Session is a `{ subagent }` run's child, which finishes without reporting to or waking its parent. */
+export const isRunSession = (sessionID: SessionID) => sessionID.startsWith("ses_aut_")
 
 export const PromptAction = Schema.Struct({ type: Schema.tag("prompt"), prompt: Schema.String, to: Target }).annotate({
   identifier: "Automation.Action.Prompt",

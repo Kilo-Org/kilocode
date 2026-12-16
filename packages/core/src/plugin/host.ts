@@ -632,7 +632,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
     session: {
       hook: (name, callback, options) => hooks.register("session", name, callback, options),
       list: sessions.list,
-      // kilocode_change start - flow: carry a child run's own location through to core
+      // kilocode_change start - ownership: forward trusted plugin ownership to internal session creation
       create: (input) =>
         sessions.create({
           id: input?.id,
@@ -647,10 +647,8 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
                   input?.location ??
                   Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
               }
-            : {
-                parentID: input.parentID,
-                ...(input.location === undefined ? {} : { childLocation: input.location }),
-              }),
+            : { parentID: input.parentID }),
+          ...(input?.ownership === undefined ? {} : { ownership: input.ownership }),
         }),
       // kilocode_change end
       get: (input) => sessions.get(input.sessionID),

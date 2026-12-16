@@ -15,6 +15,9 @@ import { Permission } from "./permission.js"
 import { TokenUsage } from "./token-usage.js"
 import { Revert } from "./session-revert.js"
 import { SessionFork } from "./session-fork.js"
+// kilocode_change start - ownership: producer-emitted Flow-run ownership lineage
+import { Ownership } from "./kilocode/session-ownership.js"
+// kilocode_change end
 
 export const ID = SessionID
 export type ID = SessionID
@@ -56,6 +59,9 @@ export const Info = Schema.Struct({
   title: Schema.String.pipe(optional),
   location: Location.Ref,
   subpath: RelativePath.pipe(optional),
+  // kilocode_change start - ownership: Flow-run ownership lineage, absent on ordinary Sessions
+  ownership: Ownership.pipe(optional),
+  // kilocode_change end
   metadata: Metadata.pipe(optional),
   /** Evaluated after the agent's rules; the last matching rule wins. */
   permissions: Permission.Ruleset.pipe(optional),

@@ -1339,7 +1339,7 @@
                 "type": "object",
                 "properties": {
                   "info": {
-                    "$ref": "#/components/schemas/Session.Info"
+                    "$ref": "#/components/schemas/Session.ImportInfo"
                   },
                   "messages": {
                     "type": "array"
@@ -27139,6 +27139,94 @@
         "type": "string",
         "pattern": "^ses"
       },
+      "Session.ImportInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "parentID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "fork": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "boundary": {
+                "$ref": "#/components/schemas/Session.ForkBoundary"
+              }
+            },
+            "required": ["sessionID", "boundary"],
+            "additionalProperties": false
+          },
+          "projectID": {
+            "$ref": "#/components/schemas/Project.ID"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/Agent.ID"
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/TokenUsage.Info"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["succeeded", "failed", "interrupted"]
+          },
+          "time": {
+            "type": "object",
+            "properties": {
+              "created": {
+                "type": "number"
+              },
+              "updated": {
+                "type": "number"
+              },
+              "busy": {
+                "type": "number"
+              },
+              "idle": {
+                "type": "number"
+              },
+              "viewed": {
+                "type": "number"
+              },
+              "archived": {
+                "type": "number"
+              }
+            },
+            "required": ["created", "updated"],
+            "additionalProperties": false
+          },
+          "title": {
+            "type": "string"
+          },
+          "subpath": {
+            "$ref": "#/components/schemas/RelativePath"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Session.Metadata"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/Permission.Ruleset"
+          },
+          "revert": {
+            "$ref": "#/components/schemas/Session.Revert"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.PublicRef"
+          }
+        },
+        "required": ["id", "projectID", "cost", "tokens", "time", "location"],
+        "additionalProperties": false
+      },
       "Session.Inbox.Compaction": {
         "type": "object",
         "properties": {
@@ -27534,6 +27622,9 @@
           },
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
+          },
+          "ownership": {
+            "$ref": "#/components/schemas/Session.Ownership"
           },
           "metadata": {
             "$ref": "#/components/schemas/Session.Metadata"
@@ -28448,6 +28539,20 @@
       },
       "Session.Metadata": {
         "type": "object"
+      },
+      "Session.Ownership": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["flow-run"]
+          },
+          "sourceSessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          }
+        },
+        "required": ["type", "sourceSessionID"],
+        "additionalProperties": false
       },
       "Session.Revert": {
         "type": "object",
@@ -32184,6 +32289,9 @@
               },
               "parentID": {
                 "$ref": "#/components/schemas/Session.ID"
+              },
+              "ownership": {
+                "$ref": "#/components/schemas/Session.Ownership"
               },
               "slug": {
                 "type": "string"

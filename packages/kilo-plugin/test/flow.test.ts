@@ -1027,9 +1027,10 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
       { action: "shell", resource: "taskctl *", effect: "allow" as const },
       { action: "edit", resource: "reports/*", effect: "allow" as const },
     ]
-    expect(yield* context.session.get({ sessionID: execution.output.sessionID })).toMatchObject({
+    const runSession = yield* context.session.get({ sessionID: execution.output.sessionID })
+    expect(runSession).toMatchObject({
       id: execution.output.sessionID,
-      parentID: source.id,
+      ownership: { type: "flow-run", sourceSessionID: source.id },
       title: "Flow: Nightly check",
       location: source.location,
       metadata: {
@@ -1037,6 +1038,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
       },
       permissions,
     })
+    expect(runSession.parentID).toBeUndefined()
     const hooks = yield* PluginHooks.Service
     const request = yield* hooks.trigger("session", "context", {
       sessionID: execution.output.sessionID,

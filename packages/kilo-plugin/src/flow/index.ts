@@ -1067,7 +1067,7 @@ function start(
       yield* persistRun(ctx, admitting)
       const sessionResult = yield* ctx.session.create({
         id: admitting.sessionID,
-        parentID: record.execution.sourceSessionID, // lineage from the admitted Flow record; the run stays quiet
+        ownership: { type: "flow-run", sourceSessionID: record.execution.sourceSessionID },
         title: `Flow: ${record.name}`,
         agent,
         model,

@@ -25,6 +25,9 @@ import { SessionInbox } from "./session-inbox.js"
 import { Project } from "./project.js"
 import { SessionFork } from "./session-fork.js"
 import { Permission } from "./permission.js"
+// kilocode_change start - ownership: creation event carries producer-emitted Flow-run ownership
+import { Ownership } from "./kilocode/session-ownership.js"
+// kilocode_change end
 
 const Base = {
   sessionID: SessionID,
@@ -45,6 +48,9 @@ export const Created = Event.durable({
     location: Location.Ref,
     subpath: RelativePath.pipe(optional),
     parentID: SessionID.pipe(optional),
+    // kilocode_change start - ownership: Flow-run lineage in session.created
+    ownership: Ownership.pipe(optional),
+    // kilocode_change end
     slug: Schema.String,
     title: Schema.String.pipe(optional),
     agent: Agent.ID.pipe(optional),

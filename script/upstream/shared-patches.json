@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 215,
-    "markedLines": 5395,
-    "unmarkedLines": 1155,
+    "files": 219,
+    "markedLines": 5437,
+    "unmarkedLines": 1298,
     "deletedFiles": 1
   },
   "files": {
@@ -65,7 +65,7 @@
     },
     "packages/core/src/plugin/host.ts": {
       "rung": 4,
-      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins. It also maps a child session's explicit plugin location to core's `childLocation`, so a Flow run can be a child of its source Session while starting in its own worktree."
+      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins. It also forwards a trusted plugin's optional `ownership` value to internal session creation; public session inputs do not carry it."
     },
     "packages/core/test/plugin/host.ts": {
       "rung": 4,
@@ -210,12 +210,12 @@
     },
     "packages/client/src/promise/generated/types.ts": {
       "rung": 3,
-      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regeneration against v2.4.0 adds four counted lines to the existing delta.",
+      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regeneration against v2.4.0 adds four counted lines to the existing delta. It also carries `Session.Ownership` on `SessionInfo` and `SessionCreated`.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/protocol/openapi.json": {
       "rung": 3,
-      "seam": "Generated OpenAPI document for the optional command template and model metadata exposed by the command list API, the optional PTY create size exposed by packages/schema/src/pty.ts, the optional `workspace` restoration outcome on `Session.Revert`, and the `hook` action variant of `Automation.Action` that lets a Kilo-owned plugin own an automation row without admitting a native prompt. The document is generated from the public schema; editing it by hand is not supported. Its unmarked growth in the 2.3.1 sync is this regeneration: the net +12 lines are the `Automation.Action.Hook` component with the removed `Schedule.Action` components. It also documents the optional `steer` query parameter of `session.interrupt` and the `interrupted: false` outcome it can produce. Regenerated for the declared 403 ForbiddenError responses on rpc.call and integration.oauth.{connect,status,complete} (the managed account local-peer refusal): +40 generated lines.",
+      "seam": "Generated OpenAPI document for the optional command template and model metadata exposed by the command list API, the optional PTY create size exposed by packages/schema/src/pty.ts, the optional `workspace` restoration outcome on `Session.Revert`, and the `hook` action variant of `Automation.Action` that lets a Kilo-owned plugin own an automation row without admitting a native prompt. The document is generated from the public schema; editing it by hand is not supported. Its unmarked growth in the 2.3.1 sync is this regeneration: the net +12 lines are the `Automation.Action.Hook` component with the removed `Schedule.Action` components. It also documents the optional `steer` query parameter of `session.interrupt` and the `interrupted: false` outcome it can produce. Regenerated for the declared 403 ForbiddenError responses on rpc.call and integration.oauth.{connect,status,complete} (the managed account local-peer refusal): +40 generated lines. Regenerated for the optional `Session.Ownership` field on `Session.Info` and the `Session.ImportInfo` import payload that omits it.",
       "unmarked": "Generated JSON cannot carry marker comments; bun run generate in packages/protocol owns this file."
     },
     "packages/core/package.json": {
@@ -233,7 +233,7 @@
     },
     "packages/schema/src/automation.ts": {
       "rung": 3,
-      "seam": "Add a generic hook-owned automation action alongside the native prompt and code actions, and widen only the service create input (`ServiceCreateInput`) so a plugin can write it; the public tool, RPC and OpenAPI create schemas stay prompt-and-code, without hook. The scheduler advances a hook row without native prompt admission even when its plugin owner is unavailable. A plugin hook cannot make the stored action safe before plugin activation, and host composition cannot persist ownership in the shared automation model. `isRunSession` also recognizes Kilo Flow run sessions (`ses_flow_`), which must be quiet run children: they carry source-session lineage without reporting to or waking their source Session or appearing as subagents. Only this shared helper is visible to both core and the Flow plugin."
+      "seam": "Add a generic hook-owned automation action alongside the native prompt and code actions, and widen only the service create input (`ServiceCreateInput`) so a plugin can write it; the public tool, RPC and OpenAPI create schemas stay prompt-and-code, without hook. The scheduler advances a hook row without native prompt admission even when its plugin owner is unavailable. A plugin hook cannot make the stored action safe before plugin activation, and host composition cannot persist ownership in the shared automation model."
     },
     "packages/core/src/config/discovery.ts": {
       "rung": 3,
@@ -605,7 +605,7 @@
     },
     "packages/plugin/src/effect/session.ts": {
       "rung": 3,
-      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. The `experimental.tool.snapshot` hook exposes the captured registrations and session-local visibility and direct placement sets; the request hook cannot add a native definition that was absent from the snapshot. These are generic type-only hooks with no Kilo values."
+      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. The `experimental.tool.snapshot` hook exposes the captured registrations and session-local visibility and direct placement sets; the request hook cannot add a native definition that was absent from the snapshot. These are generic type-only hooks with no Kilo values. The plugin-facing `session.create` type accepts an optional producer-only `ownership` field so the Flow plugin can pass it without widening public session create."
     },
     "packages/core/src/session/model-request.ts": {
       "rung": 3,
@@ -705,7 +705,7 @@
     },
     "packages/client/src/effect/api/api.ts": {
       "rung": 3,
-      "seam": "Generated Effect client types for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
+      "seam": "Generated Effect client types for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. It also carries the optional `Session.Ownership` field on `Session.Info` and the creation event log.",
       "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/client/src/effect/generated/client.ts": {
@@ -757,7 +757,7 @@
     },
     "packages/core/src/session.ts": {
       "rung": 3,
-      "seam": "`Session.Interface.interrupt` accepts the optional `steer` flag and passes it to `SessionExecution`. A client that steers a running turn needs the server to tell 'stop this model call' apart from 'stop everything'; the interrupt options are the only input the execution layer reads, and no plugin hook reaches interruption. Upstream callers never set the flag, so their behavior does not change. `Session.create` also accepts an optional `childLocation` on a parented session, which takes precedence over the inherited parent location so a Flow run child can start in its own worktree. Upstream callers omit it and child sessions still inherit their parent's location."
+      "seam": "`Session.Interface.interrupt` accepts the optional `steer` flag and passes it to `SessionExecution`. A client that steers a running turn needs the server to tell 'stop this model call' apart from 'stop everything'; the interrupt options are the only input the execution layer reads, and no plugin hook reaches interruption. Upstream callers never set the flag, so their behavior does not change. `Session.create` also accepts an internal `ownership` value from a trusted plugin and carries it into `SessionEvent.Created`; public create and import never pass it."
     },
     "packages/core/src/session/execution.ts": {
       "rung": 3,
@@ -773,7 +773,7 @@
     },
     "packages/protocol/src/groups/session.ts": {
       "rung": 3,
-      "seam": "Optional `steer` query parameter on `session.interrupt`, with descriptions for it and its response, so a client can mark an interruption issued to deliver a prompt. Omitted, the endpoint behaves as upstream."
+      "seam": "Optional `steer` query parameter on `session.interrupt`, with descriptions for it and its response, so a client can mark an interruption issued to deliver a prompt. Omitted, the endpoint behaves as upstream. The experimental session import payload omits the optional `ownership` field so public imports cannot set Flow-run lineage."
     },
     "packages/server/src/handlers/session.ts": {
       "rung": 4,
@@ -886,6 +886,22 @@
     "packages/protocol/src/groups/rpc.ts": {
       "rung": 4,
       "seam": "`rpc.call` declares ForbiddenError so the generated SDK surfaces the managed account dispatch's local-peer refusal as a typed error instead of an unexpected status. The refusal decision lives in the server handler; a plugin cannot extend the shared endpoint error schema."
+    },
+    "packages/core/src/session/info.ts": {
+      "rung": 4,
+      "seam": "`fromRow` reads producer-emitted Flow-run ownership from the internal session metadata key and removes that key from public metadata. `Session.Info` is built from projection rows, and no plugin hook or host seam can add a response field or split metadata there."
+    },
+    "packages/core/src/session/projector.ts": {
+      "rung": 4,
+      "seam": "Projection writes trusted `session.created` ownership into internal session metadata, keeps public metadata updates from setting or clearing it, and strips it from forks. Only the projector owns `session_v2.metadata` writes; no plugin hook or host seam can intercept projection."
+    },
+    "packages/schema/src/session-event.ts": {
+      "rung": 4,
+      "seam": "The durable `session.created` event carries the optional producer-emitted `ownership` field so hosted consumers get lineage with the creation event. The event schema is the shared wire contract and has no generic extension field; a plugin cannot add a field to an upstream durable event definition."
+    },
+    "packages/schema/src/session.ts": {
+      "rung": 4,
+      "seam": "`Session.Info` exposes the optional `ownership` field emitted by the Flow producer so API consumers can read it. The upstream session struct has no extension field and a plugin cannot add response fields."
     }
   }
 }

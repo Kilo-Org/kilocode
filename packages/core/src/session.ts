@@ -23,6 +23,7 @@ import { SessionSchema } from "./session/schema.js"
 import { RelativePath } from "./schema.js"
 import { Agent } from "@opencode/schema/agent"
 import type { Permission } from "@opencode/schema/permission"
+import type { Ownership } from "@opencode/schema/kilocode/session-ownership" // kilocode_change(ownership) - internal create field for Flow-run lineage
 import { App } from "./app.js"
 import { Slug } from "./util/slug.js"
 import path from "path"
@@ -99,11 +100,12 @@ type CreateBaseInput = {
   permissions?: Permission.Ruleset
   /** Experimental: a working directory for bare paths and commands; a child inherits its parent's when omitted. */
   cwd?: Environment.Place
+  // kilocode_change start - ownership: producer-only lineage; public create and import never pass it
+  ownership?: Ownership
+  // kilocode_change end
 }
-// kilocode_change start - flow: a run child may start in its own location while keeping its parent lineage
 type CreateInput = CreateBaseInput &
-  ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never; childLocation?: Location.Ref })
-// kilocode_change end
+  ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never })
 
 type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: SessionSchema.ID }
 
@@ -318,10 +320,7 @@ const layer = Layer.effect(
         if (recorded) return recorded
         const parent = input.parentID ? yield* store.get(input.parentID) : undefined
         if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
-        // kilocode_change start - flow: prefer an explicit child location over the parent's so a run can start in its own worktree
-        const requested = "childLocation" in input ? input.childLocation : input.location
-        const location = (requested && LocationServiceMap.canonical(requested)) ?? parent?.location
-        // kilocode_change end
+        const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
         const project = yield* projects.resolve(location.directory)
@@ -341,6 +340,7 @@ const layer = Layer.effect(
               // Children inherit metadata and permissions the way they inherit
               // location, so host policies that read them treat the family uniformly.
               metadata: input.metadata ?? parent?.metadata,
+              ownership: input.ownership, // kilocode_change(ownership) - carry trusted lineage into session.created
               permissions: input.permissions ?? parent?.permissions,
               model: input.model,
             },

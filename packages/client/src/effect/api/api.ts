@@ -559,7 +559,36 @@ export type ExperimentalSessionStatsOperation<E = never> = (
 ) => Effect.Effect<ExperimentalSessionStatsOutput, E>
 
 export type ExperimentalSessionImportInput = {
-  readonly info: Session.Info
+  readonly info: {
+    readonly id: Session.ID
+    readonly parentID?: Session.ID | undefined
+    readonly fork?: { readonly sessionID: Session.ID; readonly boundary: Session.ForkBoundary } | undefined
+    readonly projectID: Project.ID
+    readonly agent?: Agent.ID | undefined
+    readonly model?: Model.Ref | undefined
+    readonly cost: Money.USD
+    readonly tokens: {
+      readonly input: number
+      readonly output: number
+      readonly reasoning: number
+      readonly cache: { readonly read: number; readonly write: number }
+    }
+    readonly outcome?: "succeeded" | "failed" | "interrupted" | undefined
+    readonly time: {
+      readonly created: DateTime.Utc
+      readonly updated: DateTime.Utc
+      readonly busy?: DateTime.Utc | undefined
+      readonly idle?: DateTime.Utc | undefined
+      readonly viewed?: DateTime.Utc | undefined
+      readonly archived?: DateTime.Utc | undefined
+    }
+    readonly title?: string | undefined
+    readonly subpath?: RelativePath | undefined
+    readonly metadata?: Session.Metadata | undefined
+    readonly permissions?: Permission.Ruleset | undefined
+    readonly revert?: Session.Revert | undefined
+    readonly location: Location.PublicRef
+  }
   readonly messages: ReadonlyArray<SessionMessage.Info>
   readonly location?: Location.PublicRef | undefined
 }
@@ -640,6 +669,7 @@ export type ExperimentalSessionLogOutput =
             readonly location: { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
             readonly subpath?: RelativePath | undefined
             readonly parentID?: Session.ID | undefined
+            readonly ownership?: { readonly type: "flow-run"; readonly sourceSessionID: Session.ID } | undefined
             readonly slug: string
             readonly title?: string | undefined
             readonly agent?: Agent.ID | undefined

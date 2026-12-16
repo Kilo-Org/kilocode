@@ -3,6 +3,9 @@ import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { AbsolutePath, RelativePath } from "../schema.js"
 import { SessionCwdStore } from "./cwd-store.js"
+// kilocode_change start - ownership: read Flow-run lineage from internal session metadata
+import { SessionOwnershipStore } from "../kilocode/session/ownership.js"
+// kilocode_change end
 import { SessionSchema } from "./schema.js"
 import type { SessionTable } from "./sql.js"
 import { PersistedRevert } from "@opencode/schema/session-revert"
@@ -11,6 +14,9 @@ import { Money } from "@opencode/schema/money"
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
 
 export function fromRow(row: typeof SessionTable.$inferSelect): SessionSchema.Info {
+  // kilocode_change start - ownership: split internal lineage from the public metadata map
+  const stored = SessionOwnershipStore.readStored(row.metadata)
+  // kilocode_change end
   return SessionSchema.Info.make({
     id: row.id,
     projectID: row.project_id,
@@ -46,7 +52,10 @@ export function fromRow(row: typeof SessionTable.$inferSelect): SessionSchema.In
       workspaceID: row.workspace_id ?? undefined,
     },
     subpath: row.path ? RelativePath.make(row.path) : undefined,
-    metadata: SessionCwdStore.readStored(row.metadata).metadata,
+    // kilocode_change start - ownership: expose lineage and remove its internal storage key from metadata
+    ownership: stored.ownership,
+    metadata: SessionCwdStore.readStored(stored.metadata).metadata,
+    // kilocode_change end
     permissions: row.permission ?? undefined,
     revert: row.revert ? decodeRevert(row.revert) : undefined,
     outcome: row.idle_outcome ?? undefined,
