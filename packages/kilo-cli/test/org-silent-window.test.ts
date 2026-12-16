@@ -305,7 +305,9 @@ class MemoryStore implements AccountStore {
     this.revoking = false
     if (record.phase === "active") {
       this.windowDefault = undefined
-      this.windowSessions.clear()
+      for (const [id, entry] of this.windowSessions) {
+        if (entry.sub !== record.grant.sub || entry.sid !== record.grant.sid) this.windowSessions.delete(id)
+      }
     }
     return this.pointer
   }
@@ -969,13 +971,36 @@ test("a restarted window preserves both Personal and organization scope via its 
 
   await switcher.setOrganization(orgB, signal)
 
-  // Both windows' servers restart with their opaque window IDs: each keeps its own scope instead of adopting orgB.
+  // A global organization switch on the same session clears window_default but keeps existing window pins.
+  clearWindowEnv()
+  await createManagedAccount(fixture.local).setOrganization(orgB, signal)
+
+  // Both windows' servers restart with their opaque window IDs: each keeps its own scope (even if a stale
+  // workspace override is also present in env, the exact-session pin takes precedence).
   windowEnv(undefined, winPersonal)
   expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
-  windowEnv(undefined, winOrgA)
+  windowEnv(orgB, winOrgA)
   expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBe(orgA)
 
+  // An unselected org-only account does not pin Personal across a restart.
+  const winUnselected = randomUUID()
+  fixture.state.context = issuerContext({
+    hasPersonalAccount: false,
+    enrolled: [{ id: orgA, managed: false }],
+  })
+  await fixture.store.write({ phase: "active", grant: grantFor("sub-org-only") })
+  windowEnv(undefined, winUnselected)
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
+  expect(fixture.store.windowSessions.has(winUnselected)).toBe(false)
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
+
   // After standalone sign-out + re-enrollment (new sid), the old window ID no longer pins the prior session's org.
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: false },
+      { id: orgB, managed: false },
+    ],
+  })
   await fixture.store.clear()
   await fixture.store.write({ phase: "active", grant: grantFor("sub-a") })
   windowEnv(undefined, winOrgA)

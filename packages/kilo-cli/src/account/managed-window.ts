@@ -161,6 +161,15 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     }
   }
 
+  async function canPinPersonal(oauth: AccountClient, grant: Grant, sig: AbortSignal): Promise<boolean> {
+    try {
+      await verifySelection(oauth, grant, null, sig, false)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   async function resolve(sig: AbortSignal): Promise<WindowPolicy | undefined> {
     const { oauth, record, meta, windowSession, windowDefault } = await deps.snapshot(sig)
     if (meta.revoking || record?.phase !== "active" || meta.handle === null) return undefined
@@ -171,17 +180,27 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     if (desired && desired.sub !== undefined && (desired.sub !== grant.sub || desired.sid !== grant.sid)) {
       desired = undefined
     }
-    // A restarted window restores its own session-bound pin (both org and Personal) before falling back to the
-    // account's window default; already-running windows never flip when another window switches later.
-    if (!desired && (adopted?.sub !== grant.sub || adopted.sid !== grant.sid)) {
+    const firstForSession = adopted?.sub !== grant.sub || adopted.sid !== grant.sid
+    // An exact-session CLI-confirmed pin (`windowSession`) always outranks an ownerless startup workspace value.
+    if (firstForSession && windowSession !== undefined) {
       adopted = { sub: grant.sub, sid: grant.sid }
-      const initial = windowSession ?? windowDefault
-      if (initial !== undefined) desired = { org: initial.org, sub: grant.sub, sid: grant.sid }
+      desired = { org: windowSession.org, sub: grant.sub, sid: grant.sid }
+    } else if (!desired && firstForSession) {
+      adopted = { sub: grant.sub, sid: grant.sid }
+      if (windowDefault !== undefined) desired = { org: windowDefault.org, sub: grant.sub, sid: grant.sid }
     }
-    if (desired && desired.sub === undefined) desired = { org: desired.org, sub: grant.sub, sid: grant.sid }
+    const fromStartup = desired !== undefined && desired.sub === undefined
+    if (fromStartup) desired = { org: desired.org, sub: grant.sub, sid: grant.sid }
     const want = desired ? desired.org : undefined
     const policy = want === undefined ? shared : await settle(oauth, grant, want, shared, sig)
-    if (windowID) await deps.rememberWindowSession?.(windowID, meta.handle, grant.sub, grant.sid, policy?.org ?? null)
+    // Persist the session pin only for CLI-confirmed scopes (never from an ownerless host startup value, and never
+    // turning an unselected organization-only account into a Personal pin).
+    if (windowID && !fromStartup && windowSession === undefined) {
+      const pinOrg = policy?.org ?? null
+      if (pinOrg !== null || want === null || (await canPinPersonal(oauth, grant, sig))) {
+        await deps.rememberWindowSession?.(windowID, meta.handle, grant.sub, grant.sid, pinOrg)
+      }
+    }
     return { handle: meta.handle, sub: grant.sub, sid: grant.sid, policy }
   }
 
