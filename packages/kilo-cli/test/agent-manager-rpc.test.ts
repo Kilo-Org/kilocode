@@ -342,11 +342,22 @@ test(
       const own = path.join(directory, "parent.ts")
       yield* parent.run("write", { path: own, content: "export const x = 1\n" })
       expect(yield* Effect.promise(() => Bun.file(own).text())).toContain("export const x = 1")
+      const state = path.join(workerDir, ".kilo2")
+      const blocked = yield* worker.run("write", { path: "agent-manager.json", content: "{}" }).pipe(
+        Effect.provideService(Environment.CurrentWorkingDirectory, {
+          absolute: AbsolutePath.make(state),
+          environment: worker.environment,
+        }),
+        Effect.flip,
+      )
+      expect(blocked.message).toContain("Do not edit Agent Manager state directly")
       const plan = path.join(folder, "AGENTS.md")
       const note = path.join(folder, "contracts", "wire.md")
       yield* parent.run("write", { path: note, content: "Transport contract" })
       expect(yield* worker.run("read", { path: folder })).toContain("contracts")
       expect(yield* worker.run("read", { path: note })).toContain("Transport contract")
+      expect(yield* worker.run("glob", { path: folder, pattern: "**/*.md" })).toContain("wire.md")
+      expect(yield* worker.run("grep", { path: `local:${folder}`, pattern: "Transport" })).toContain("Transport contract")
       const open = (file: string, member = worker) =>
         member.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
       expect(yield* open(note)).toContain(note)
