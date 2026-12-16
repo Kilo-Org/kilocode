@@ -11,7 +11,7 @@ import {
   WORKSPACE_ORGANIZATION_KEY,
 } from "../src/workspace-organization"
 
-const org = "11111111-2222-3333-4444-555555555555"
+const org = "11111111-aaaa-3333-bbbb-555555555555"
 
 describe("workspaceOrganizationEnv", () => {
   test("passes window scope always and the saved organization only when valid", () => {

@@ -989,26 +989,39 @@ test("a restarted window preserves both Personal and organization scope via its 
     ],
   })
 
-  // Window 1 starts on Personal; Window 2 switches to orgA; Window 3 adopts orgA; Window 2 then switches to orgB.
+  // `serve --org` clears any inherited KILO_ORGANIZATION_WINDOW so an explicit CLI flag wins.
+  const serveEnv: Record<string, string | undefined> = { KILO_ORGANIZATION_WINDOW: randomUUID() }
+  scopeServeOrganization(orgA, serveEnv)
+  expect(serveEnv.KILO_ORGANIZATION_WINDOW).toBeUndefined()
+  expect(serveEnv.KILO_ORGANIZATION_ID).toBe(orgA)
+
+  // Window 1 starts on Personal; Window 2 switches to orgA (recording its window pin); Window 3 adopts orgA;
+  // Window 2 then switches to orgB (updating its window pin).
   const winPersonal = randomUUID()
+  const winSwitcher = randomUUID()
   const winOrgA = randomUUID()
   windowEnv(undefined, winPersonal)
   const personalFirst = createManagedAccount(fixture.local)
   expect((await personalFirst.statusSnapshot(signal)).organizationID).toBeNull()
 
-  windowEnv(undefined)
+  windowEnv(undefined, winSwitcher)
   const switcher = createManagedAccount(fixture.local)
   await switcher.setOrganization(orgA, signal)
+  expect(fixture.store.windowSessionOrganization(winSwitcher, grant.sub, grant.sid)).toEqual({ org: orgA })
 
   windowEnv(undefined, winOrgA)
   const orgAFirst = createManagedAccount(fixture.local)
   expect((await orgAFirst.statusSnapshot(signal)).organizationID).toBe(orgA)
 
   await switcher.setOrganization(orgB, signal)
+  expect(fixture.store.windowSessionOrganization(winSwitcher, grant.sub, grant.sid)).toEqual({ org: orgB })
 
-  // A global organization switch on the same session clears window_default but keeps existing window pins.
+  // A global organization switch on the same session clears window_default, keeps existing window pins, and leaves
+  // already-open windows (including one that started on Personal) on their own pinned scope.
   clearWindowEnv()
   await createManagedAccount(fixture.local).setOrganization(orgB, signal)
+  expect(fixture.store.windowOrganization(grant.sub)).toBeUndefined()
+  expect((await personalFirst.statusSnapshot(signal)).organizationID).toBeNull()
 
   // Both windows' servers restart with their opaque window IDs: each keeps its own scope (even if a stale
   // workspace override is also present in env, the exact-session pin takes precedence).
@@ -1033,15 +1046,15 @@ test("a restarted window preserves both Personal and organization scope via its 
   expect(restartedUnselected.state).toBe("signed_in")
   expect(restartedUnselected.organizationID).toBeNull()
 
-  // After standalone sign-out + re-enrollment (new sid), the old window ID no longer pins the prior session's org.
+  // Replacing the active grant with a new sid for the same subject (without clear()) isolates the old session's pin.
   fixture.state.context = issuerContext({
     enrolled: [
       { id: orgA, managed: false },
       { id: orgB, managed: false },
     ],
   })
-  await fixture.store.clear()
-  await fixture.store.write({ phase: "active", grant: grantFor("sub-a") })
+  const nextSession = grantFor("sub-a")
+  await fixture.store.write({ phase: "active", grant: nextSession })
   windowEnv(undefined, winOrgA)
   expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
 })
@@ -1075,10 +1088,27 @@ test("window defaults are bound to the account in SQLite and cleared atomically 
         await store.write({ phase: "active", grant: grantB })
         expect(store.windowOrganization(grantA.sub)).toBeUndefined()
         expect(store.windowOrganization(grantB.sub)).toBeUndefined()
-        // Sign-out clears it.
+        // Real SQLite window_session: round-trip, (sub, sid) isolation, bounded retention, and atomic clear.
+        const win = randomUUID()
+        store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, null)
+        expect(store.windowSessionOrganization(win, grantB.sub, grantB.sid)).toEqual({ org: null })
+        expect(store.windowSessionOrganization(win, grantA.sub, grantA.sid)).toBeUndefined()
+        expect(store.windowSessionOrganization(win, grantB.sub, "other-sid")).toBeUndefined()
+        store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, first)
+        expect(store.windowSessionOrganization(win, grantB.sub, grantB.sid)).toEqual({ org: first })
+        // Writing >64 distinct window pins prunes the oldest rows while keeping the newest ones.
+        const oldest = randomUUID()
+        store.rememberWindowSessionOrganization(oldest, grantB.sub, grantB.sid, second)
+        for (let i = 0; i < 64; i++) {
+          store.rememberWindowSessionOrganization(randomUUID(), grantB.sub, grantB.sid, first)
+        }
+        expect(store.windowSessionOrganization(oldest, grantB.sub, grantB.sid)).toBeUndefined()
+        // Sign-out clears both window_default and window_session.
         store.rememberWindowOrganization(grantB.sub, first)
+        store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, first)
         await store.clear()
         expect(store.windowOrganization(grantB.sub)).toBeUndefined()
+        expect(store.windowSessionOrganization(win, grantB.sub, grantB.sid)).toBeUndefined()
       },
       undefined,
       "file",

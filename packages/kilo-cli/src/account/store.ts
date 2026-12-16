@@ -538,10 +538,15 @@ function credentialStore(
     rememberWindowSessionOrganization(window: string, sub: string, sid: string, org: string | null) {
       const id = z.uuid().parse(window).toLowerCase()
       const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      metadata.run("DELETE FROM window_session WHERE sub != ? OR sid != ?", [sub, sid])
+      metadata.run("INSERT OR REPLACE INTO window_session (window, sub, sid, org) VALUES (?, ?, ?, ?)", [
+        id,
+        sub,
+        sid,
+        value,
+      ])
       metadata.run(
-        "INSERT INTO window_session (window, sub, sid, org) VALUES (?, ?, ?, ?) " +
-          "ON CONFLICT(window) DO UPDATE SET sub = excluded.sub, sid = excluded.sid, org = excluded.org",
-        [id, sub, sid, value],
+        "DELETE FROM window_session WHERE rowid NOT IN (SELECT rowid FROM window_session ORDER BY rowid DESC LIMIT 64)",
       )
     },
     async policyRevocations(
