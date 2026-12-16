@@ -53,7 +53,9 @@ export const ScratchpadFiles: Component<{
       }}
     >
       <div class="am-scratchpad-header">
-        <span>{t("agentManager.documents.scratchpad")}</span>
+        <span>
+          {props.inspector.owners().length ? t("agentManager.hoverCard.files") : t("agentManager.documents.scratchpad")}
+        </span>
         <span class="am-document-count">{pad.files().length}</span>
         <Show when={pad.directory()}>
           <Tooltip value={t(label)} placement="bottom">

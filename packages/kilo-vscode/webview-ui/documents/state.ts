@@ -227,15 +227,17 @@ export function createDocumentInspector(
   openPanel: () => void,
   closePanel: () => void,
   epicSession?: Accessor<string | undefined>,
+  target?: Accessor<string | undefined>,
 ) {
-  // Local and worktree tabs can host unrelated sessions. Keep scratchpad previews and their comments with the reader.
+  // Sibling chats can inspect the same scratchpad, but each sends its comments to its own composer.
   const scope = () => {
     const session = epicSession?.()
     return `${project() ?? "single"}:${context() ?? ""}${session ? `:${session}` : ""}`
   }
   const reader = () => epicSession?.() ?? context()
   const documents = createDocuments(scope, reader, transport.send)
-  const comments = createDocumentComments(scope)
+  const commentScope = () => (epicSession?.() && target ? `${scope()}:${target() ?? ""}` : scope())
+  const comments = createDocumentComments(commentScope)
   const open = (file?: string, sessionId?: string, line?: number, column?: number) => {
     if (!file) {
       openPanel()
@@ -279,6 +281,7 @@ export function createDocumentInspector(
   return {
     documents,
     comments,
+    commentScope,
     open,
     openFile,
     copyPath,
