@@ -1,13 +1,12 @@
 export * as SessionCompaction from "./compaction.js"
 
 import {
+  AI,
   ai,
   AIError,
   type ContentPart,
   InvalidProviderOutputError,
-  isContextOverflowFailure,
-  LLMClient,
-  LLMEvent,
+  isContextOverflow,
   type LLMRequest,
   Message,
   type ToolEntry,
@@ -23,7 +22,7 @@ import { Cause, Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Sc
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
-import { llmClient } from "../effect/app-node-platform.js"
+import { aiClient } from "../effect/app-node-platform.js"
 import { Flag } from "../flag.js"
 import { Job } from "../job.js"
 import { Model } from "../model.js"
@@ -262,7 +261,7 @@ export const layer = Layer.effect(
     const bus = yield* Bus.Service
     const flags = yield* Flag.Service
     const jobs = yield* Job.Service
-    const llm = yield* LLMClient.Service
+    const llm = yield* AI.Service
     const catalog = yield* Model.Service
     const models = yield* SessionRunnerModel.Service
     const db = (yield* Database.Service).db
@@ -721,7 +720,7 @@ export const layer = Layer.effect(
           continue
         }
 
-        if (tooLarge || isContextOverflowFailure(cause)) {
+        if (tooLarge || isContextOverflow(cause)) {
           const step = SHRINK_STEPS[rejections]
           if (step === undefined) return yield* Effect.fail<Failure>({ error })
           rejected ??= size ? total(size) : estimateRequest(request)
@@ -842,47 +841,41 @@ export const layer = Layer.effect(
         Stream.runFoldEffect(
           (): Streamed => ({ text: "" }),
           (streamed, event): Effect.Effect<Streamed, AIError | Failure> => {
-            if (LLMEvent.is.textDelta(event)) {
+            if (event.type === "text-delta") {
               const next = { ...streamed, text: streamed.text + event.text }
               if (background) return Effect.succeed(next)
               return bus.publish(SessionEvent.Compaction.Delta, { sessionID, text: event.text }).pipe(Effect.as(next))
             }
 
-            if (LLMEvent.is.stepFinish(event)) {
-              // kilocode_change start - gateway: streamed compaction uses the same reported billing policy.
-              return spend(
-                sessionID,
-                SessionUsage.record(event.usage, context.model.cost, context.model.ref.providerID),
-                background?.usage,
-              ).pipe(Effect.as(streamed))
-              // kilocode_change end
-            }
-
-            if (!LLMEvent.is.finish(event)) return Effect.succeed(streamed)
-            switch (event.reason.normalized) {
-              case "unknown":
-                return Effect.fail(
-                  new AIError({
-                    reason: new InvalidProviderOutputError({
-                      message: "The provider response ended with an unknown finish reason.",
-                      classification: "incomplete-stream",
-                    }),
-                  }),
-                )
-              case "error":
-                return Effect.fail(
-                  new AIError({ reason: new UnknownProviderError({ message: "Compaction generation failed" }) }),
-                )
-              case "length":
-                return unusable({
-                  type: "compaction.failed",
-                  message: "Compaction summary reached the output token limit",
-                })
-              case "content-filter":
-                return unusable(contentFilterError("Compaction summary was blocked by the provider", event.reason))
-              default:
-                return Effect.succeed(streamed)
-            }
+            if (event.type !== "finish") return Effect.succeed(streamed)
+            return spend(sessionID, SessionUsage.record(event.usage, context.model.cost, context.model.ref.providerID), background?.usage).pipe( // kilocode_change(gateway)
+              Effect.andThen((): Effect.Effect<Streamed, AIError | Failure> => {
+                switch (event.reason) {
+                  case "unknown":
+                    return Effect.fail(
+                      new AIError({
+                        reason: new InvalidProviderOutputError({
+                          message: "The provider response ended with an unknown finish reason.",
+                          classification: "incomplete-stream",
+                        }),
+                      }),
+                    )
+                  case "error":
+                    return Effect.fail(
+                      new AIError({ reason: new UnknownProviderError({ message: "Compaction generation failed" }) }),
+                    )
+                  case "length":
+                    return unusable({
+                      type: "compaction.failed",
+                      message: "Compaction summary reached the output token limit",
+                    })
+                  case "content-filter":
+                    return unusable(contentFilterError("Compaction summary was blocked by the provider", event.detail))
+                  default:
+                    return Effect.succeed(streamed)
+                }
+              }),
+            )
           },
         ),
       )
@@ -1023,7 +1016,7 @@ export const node = makeLocationNode({
     Database.node,
     Flag.node,
     Job.node,
-    llmClient,
+    aiClient,
     Model.node,
     SessionModelRequest.node,
     SessionRunnerModel.node,

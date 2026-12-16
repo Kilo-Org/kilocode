@@ -3023,8 +3023,9 @@ function useToolPermission(part: () => SessionMessageAssistantTool | undefined) 
   const data = useData()
   const local = useLocal()
   return createMemo(() => {
-    const request = data.session.permission.list(ctx.sessionID)?.[0]
-    if (local.permission.mode === "autoaccept" && !requiresPerson(request)) return false // kilocode_change(sandbox) - a human-only request is still awaited
+    const request = data.session.permission
+      .list(ctx.sessionID)
+      ?.find((item) => local.permission.mode !== "autoaccept" || requiresPerson(item)) // kilocode_change(sandbox)
     return request?.source?.type === "tool" && request.source.id === part()?.id
   })
 }

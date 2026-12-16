@@ -3,7 +3,7 @@
   "mirrors": {
     "packages/cli/src/index.ts": {
       "mirror": "packages/kilo-cli/src/main.ts",
-      "sha": "e5a47e6c3d874e88b520748edc36ad593fbb6e04",
+      "sha": "e18e4d7db0f93f86dc57e5478de7b0e03bff1b86",
       "why": "The host owns the CLI entry: it must run upstream's CLI with Kilo's plugins, service replacements, product identity and extra commands, and upstream's entry exposes no hook for any of that.",
       "invariants": [
         "Everything upstream's entry does to start a command still runs here, and upstream fixes to this file (teardown and exit codes, the shutdown deadline, observability, heap and CPU profiling) are taken as-is.",
@@ -24,7 +24,7 @@
     },
     "packages/cli/src/server-process.ts": {
       "mirror": "packages/kilo-cli/src/server-process.ts",
-      "sha": "131b23fd3c54a4229063a4cb0f9d3346dffb1a4b",
+      "sha": "883a4d19f283aaa133b0de4c4830834404a6c4f6",
       "why": "Kilo starts the server with its own service replacements and authenticated remote HTTP aliases; upstream's `ServerProcess.run` has no option for either.",
       "invariants": [
         "`Options.overrides` stays optional and reaches the server launch as its last argument, so a caller that omits it gets upstream's behavior.",

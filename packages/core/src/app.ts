@@ -7,8 +7,13 @@ export interface Info {
   readonly name: string
   readonly version: string
   readonly channel: string
-  // kilocode_change start - oauth seam: how an embedder names its product in third-party sign-in (OAuth originator, request user agent, callback page)
-  readonly product?: { readonly id: string; readonly name: string; readonly wordmark?: string }
+  // kilocode_change start - product identity for third-party sign-in and model discovery
+  readonly product?: {
+    readonly id: string
+    readonly name: string
+    readonly wordmark?: string
+    readonly discoveryHeaders?: Readonly<Record<string, string>>
+  }
   // kilocode_change end
 }
 
