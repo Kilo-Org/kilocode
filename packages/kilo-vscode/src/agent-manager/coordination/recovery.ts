@@ -4,8 +4,7 @@ import { epicMessages } from "../../shared/epic-messages"
 import type { AgentManagerConnection } from "../connection"
 import type { ProjectContext } from "../project/context"
 import { pathKey } from "../project/paths"
-import { pruneManaged } from "../prune-subagents"
-import { Semaphore } from "../semaphore"
+import { pruneManaged, sessionGate, sessionLookup } from "../prune-subagents"
 import type { Worktree, WorktreeStateManager } from "../WorktreeStateManager"
 import { isDeletingSession, isDeletingWorktree } from "./cascade"
 import { ownedLink } from "./links"
@@ -23,7 +22,6 @@ const checked = new WeakMap<
   ProjectContext,
   { client: OpenCodeClient; updates: object; panel: object; generation: number }
 >()
-const gate = new Semaphore(4)
 
 /** Project hydration, enabling Swarm and reconnecting after the settings change can arrive in any order. */
 export function recoverProject(host: Host, ctx: ProjectContext, push: () => void) {
@@ -45,12 +43,13 @@ export function recoverProject(host: Host, ctx: ProjectContext, push: () => void
     host.updates === pass.updates &&
     host.connection.current() === client &&
     ctx.isCurrent(pass.generation)
+  const get = sessionLookup(client)
   // Active project initialization already prunes tabs. Collapsed projects can start supervision without ever opening.
   const pruned = host.contexts.isActive(ctx.id)
     ? Promise.resolve(false)
-    : pruneManaged(ctx.stateManager(), client, (message) => host.log(message), true)
+    : pruneManaged(ctx.stateManager(), get, (message) => host.log(message), true)
   return pruned
-    .then(async (hidden) => current() && ((await recoverLinks(ctx, client, current, host.removedSessions)) || hidden))
+    .then(async (hidden) => current() && ((await recoverLinks(ctx, client, current, host.removedSessions, get)) || hidden))
     .then((changed) => {
       if (changed && current()) push()
     })
@@ -65,6 +64,7 @@ export async function recoverLinks(
   client: OpenCodeClient,
   current: () => boolean,
   removed: ReadonlySet<string>,
+  get = sessionLookup(client),
 ) {
   const state = ctx.stateManager()
   const worktrees = state.getWorktrees()
@@ -80,18 +80,10 @@ export async function recoverLinks(
   })
   if (!candidates.length) return false
   const locate = locations(ctx, worktrees)
-  const reads = new Map<string, Promise<SessionInfo | undefined>>()
-  const get = (sessionID: string) => {
-    const saved = reads.get(sessionID)
-    if (saved) return saved
-    const read = client.session.get({ sessionID }).catch(() => undefined)
-    reads.set(sessionID, read)
-    return read
-  }
   const links = new Map<string, Link>()
   await Promise.all(
     candidates.map(([owner, rows]) =>
-      gate.run(async () => {
+      sessionGate.run(async () => {
         const worktree = rows[0]!
         if (!current() || !available(state, owner, removed)) return
         const child = await get(owner)
@@ -170,7 +162,7 @@ function unchanged(link: Link, state: WorktreeStateManager) {
   return !parent || parent.worktreeId === link.target
 }
 
-function valid(info: SessionInfo | undefined, id: string): info is SessionInfo {
+function valid(info: SessionInfo | null | undefined, id: string): info is SessionInfo {
   return info?.id === id && !info.parentID && info.time.archived === undefined
 }
 

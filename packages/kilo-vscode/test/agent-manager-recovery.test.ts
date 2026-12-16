@@ -8,7 +8,7 @@ import type { AgentManagerConnection } from "../src/agent-manager/connection"
 import { recoverLinks, recoverProject } from "../src/agent-manager/coordination/recovery"
 import { ProjectContext } from "../src/agent-manager/project/context"
 import { agentMessage } from "../src/agent-manager/prompt-attribution"
-import { pruneManaged } from "../src/agent-manager/prune-subagents"
+import { pruneManaged, sessionLookup } from "../src/agent-manager/prune-subagents"
 import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
 
 const rootID = "ses_lead"
@@ -125,7 +125,7 @@ test("a profile with none of the sessions hides tabs without persisting the loss
   f.state.addSession(worker.info.id, worker.wt.id, rootID)
   f.state.setTabOrder(worker.wt.id, [worker.info.id])
   f.sessions.clear()
-  expect(await pruneManaged(f.state, f.client, () => {})).toBe(true)
+  expect(await pruneManaged(f.state, sessionLookup(f.client), () => {})).toBe(true)
   expect(f.state.getSessions()).toEqual([])
   expect(f.state.getTabOrder()[worker.wt.id]).toEqual([])
   f.state.addSession("ses_unrelated", null)
@@ -135,28 +135,32 @@ test("a profile with none of the sessions hides tabs without persisting the loss
   expect(saved.getTabOrder()[worker.wt.id]).toEqual([worker.info.id])
 })
 
-test("background supervision hides absent workers without probing unrelated sessions", async () => {
+test("background supervision probes each linked session once and retries on reconnect", async () => {
   await using f = await fixture()
   const worker = f.worker("ses_api")
   f.state.addSession(rootID, f.lead.id)
   f.state.addSession(worker.info.id, worker.wt.id, rootID)
   f.state.addSession("ses_other", null)
   f.sessions.clear()
-  await recoverProject(
-    {
-      panel: {},
-      updates: {},
-      removedSessions: new Set<string>(),
-      contexts: { isActive: () => false },
-      connection: { current: () => f.client, state: () => "connected" } as AgentManagerConnection,
-      log: () => {},
-    },
-    f.ctx,
-    () => {},
-  )
+  const host = {
+    panel: {},
+    updates: {},
+    removedSessions: new Set<string>(),
+    contexts: { isActive: () => false },
+    connection: { current: () => f.client, state: () => "connected" } as AgentManagerConnection,
+    log: () => {},
+  }
+  await recoverProject(host, f.ctx, () => {})
   expect(f.state.getSessions().map((row) => row.id)).toEqual(["ses_other"])
-  expect(f.reads).not.toContain("ses_other")
+  expect(f.reads.sort()).toEqual([worker.info.id, rootID])
   expect((await f.reload()).getSession(worker.info.id)?.parentSessionId).toBe(rootID)
+
+  f.client = { ...f.client }
+  f.sessions.set(rootID, f.parent)
+  f.sessions.set(worker.info.id, worker.info)
+  await recoverProject(host, f.ctx, () => {})
+  expect(f.state.getSession(worker.info.id)?.parentSessionId).toBe(rootID)
+  expect(f.state.getSession(rootID)?.worktreeId).toBe(f.lead.id)
 })
 
 test("recover direct senders through missing intermediate owners without flattening nested work", async () => {
