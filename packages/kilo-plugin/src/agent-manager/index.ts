@@ -12,7 +12,6 @@ import { Global } from "@opencode/util/global"
 import { Effect, Ref, Schema, type Scope } from "effect"
 import COORDINATION from "./coordination.txt"
 import { swarmDescription, swarmSession, swarmWorktreesEnabled } from "./enabled"
-import { guard } from "./guard"
 import { installPermission } from "./permission"
 import { createService, type Emit } from "./service"
 import { Scratchpad } from "./scratchpad"
@@ -164,7 +163,6 @@ export const KiloAgentManagerPlugin = define<FSUtil.Service | Global.Service | S
         }),
       )
     yield* installPermission(ctx)
-    yield* guard(ctx)
     yield* Scratchpad.install(ctx, global, swarm)
     yield* Effect.addFinalizer(() => manager.dispose)
   }),

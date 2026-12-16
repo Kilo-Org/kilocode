@@ -5,6 +5,9 @@ import type { SessionStore } from "@opencode/core/session/store"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
+import path from "node:path"
+import { swarmWorktreesEnabled } from "../agent-manager/enabled"
+import { Scratchpad } from "../agent-manager/scratchpad"
 import EXIT_DESCRIPTION from "./exit.txt"
 import { PlanFile } from "./plan-file"
 
@@ -21,7 +24,7 @@ const OpenParameters = Schema.Struct({
   path: Schema.optional(
     Schema.NullOr(
       Schema.String.annotate({
-        description: "Optional workspace-local path to the plan file. Omit this to open the current plan.",
+        description: "Path to a workspace or shared scratchpad Markdown file. Omit this to open the current plan.",
       }),
     ),
   ),
@@ -93,6 +96,18 @@ const find = Effect.fn(function* (
 ) {
   const session = yield* store.get(context.sessionID)
   if (!session) return yield* Effect.fail(new Tool.Error({ message: "Session not found" }))
+  if (tool === "open_plan" && params.path && swarmWorktreesEnabled()) {
+    if (params.path.startsWith("\\\\") || params.path.startsWith("//"))
+      return yield* new Tool.Error({ message: "Cannot open a network path." })
+    const file = path.resolve(ctx.location.directory, params.path)
+    if (Scratchpad.inScratchpads(Scratchpad.root(data), file)) {
+      if (session.parentID)
+        return yield* new Tool.Error({ message: "Use read for shared files. Ask your parent session to open the preview." })
+      const pad = yield* Scratchpad.resolve({ lookup: store.get, data, sessionID: session.id })
+      if (pad && Scratchpad.isMarkdown(pad.dir, file)) return file
+      return yield* new Tool.Error({ message: "Cannot open this scratchpad document." })
+    }
+  }
   const messages = yield* store
     .messages({ sessionID: context.sessionID, order: "asc" })
     .pipe(Effect.mapError((error) => new Tool.Error({ message: error.message, error })))
