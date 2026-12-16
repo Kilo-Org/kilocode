@@ -410,6 +410,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
             setShowMerged={(open) => expanded.setMerged(key, open)}
             project={props.project.id}
             deletion={props.deletion}
+            busy={props.busy}
             blocked={(id) => props.busy(id) || props.blocked(id)}
             closeKeybind={props.bindings.closeWorktree ?? ""}
             t={props.t}
