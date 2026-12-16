@@ -109,7 +109,14 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     },
     async status() { expect(storeState.held).toBe(false); counts.status++; return true },
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
-    async organizations() { throw new Error("unexpected organization discovery") },
+    async organizations() {
+      return {
+        expiresAt: Date.now() + 60_000,
+        account: sub,
+        profile: { ...profile, organizations: [], hasPersonalAccount: true },
+        state: { status: "available", organizations: [], hasPersonalAccount: true, lockedOrganizationId: null },
+      }
+    },
     async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false, scope: "personal" } },
     async gateway() { throw new Error("unexpected Gateway call") },
     async autoRouting() { throw new Error("unexpected auto-routing call") },
@@ -604,6 +611,183 @@ test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "
     const snapshot = await account.read()
     expect(snapshot.state).toEqual(signedIn)
     expect("organization" in snapshot ? snapshot.organization : undefined).toBe(expected)
+  },
+)
+
+test.each(["locked", "disabled"])(
+  "fresh enrollment keeps a required organization blocked when its policy endpoint serves managed v1: %s",
+  async (scenario) => {
+    const { account, issuer, issued, storeState } = fixture()
+    const org = randomUUID()
+    const organizations = [{ id: org, name: org, role: "member", managed: true }]
+    const hasPersonalAccount = scenario === "locked"
+    const expiresAt = Date.now() + 60_000
+    issuer.organizations = async () => ({
+      expiresAt,
+      account: sub,
+      profile: { ...profile, organizations, selectedOrganizationId: org, hasPersonalAccount },
+      state: {
+        status: "available",
+        organizations,
+        hasPersonalAccount,
+        ...(scenario === "locked"
+          ? { lockedOrganizationId: org, lockedOrganization: { name: org, status: "available" as const } }
+          : { lockedOrganizationId: null }),
+      },
+    })
+    issuer.silentPolicy = async (target) => ({ ...grant, org: target })
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const pathOrg = new URL(req.url).pathname.split("/")[3]
+        return Response.json(
+          { schema_version: 1, organization_id: pathOrg, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+          { headers: { etag: '"managed-v1"' } },
+        )
+      },
+    })
+    issuer.policy = async () => ({ origin: server.url.origin, access: randomUUID(), expiresAt })
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await account.complete(challenge.attemptID)
+    expect(storeState.record).toMatchObject({ phase: "active", policy: { org } })
+    const snapshot = await account.read()
+    expect(snapshot.state).toEqual(signedIn)
+    expect("organization" in snapshot ? snapshot.organization : undefined).toBe(org)
+  },
+)
+
+test.each(["locked", "disabled"])(
+  "fresh enrollment fails instead of publishing a required organization serving an unmanaged policy: %s",
+  async (scenario) => {
+    const { account, issuer, issued, storeState, events } = fixture()
+    const org = randomUUID()
+    const organizations = [{ id: org, name: org, role: "member", managed: true }]
+    const hasPersonalAccount = scenario === "locked"
+    const expiresAt = Date.now() + 60_000
+    issuer.organizations = async () => ({
+      expiresAt,
+      account: sub,
+      profile: { ...profile, organizations, selectedOrganizationId: org, hasPersonalAccount },
+      state: {
+        status: "available",
+        organizations,
+        hasPersonalAccount,
+        ...(scenario === "locked"
+          ? { lockedOrganizationId: org, lockedOrganization: { name: org, status: "available" as const } }
+          : { lockedOrganizationId: null }),
+      },
+    })
+    issuer.silentPolicy = async (target) => ({ ...grant, org: target })
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const pathOrg = new URL(req.url).pathname.split("/")[3]
+        return Response.json(
+          { schema_version: 1, organization_id: pathOrg, revision: 1, max_age_seconds: 60, managed: false, policy: {} },
+          { headers: { etag: '"contradiction"' } },
+        )
+      },
+    })
+    issuer.policy = async () => ({ origin: server.url.origin, access: randomUUID(), expiresAt })
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await rejects(account.complete(challenge.attemptID), { reason: "unavailable" })
+    expect(storeState.record).toBeUndefined()
+    expect(events).toContain("revoking")
+    expect(events).toContain("revoke")
+    expect(await account.read()).toEqual({ state: { state: "failed", reason: "unavailable", version: null } })
+  },
+)
+
+test.each(["context", "policy", "consent"])(
+  "fresh enrollment fails instead of publishing a policy-less account for a required organization: %s",
+  async (fault) => {
+    const { account, issuer, issued, storeState, events } = fixture()
+    const org = randomUUID()
+    const organizations = [{ id: org, name: org, role: "member", managed: true }]
+    const expiresAt = Date.now() + 60_000
+    let organizationCalls = 0
+    issuer.organizations = async () => {
+      organizationCalls++
+      if (fault === "context" && organizationCalls > 1)
+        return {
+          expiresAt,
+          account: sub,
+          state: {
+            status: "unavailable",
+            reason: "context_unavailable",
+            message: "Kilo account context is temporarily unavailable. Try again shortly.",
+          },
+        }
+      return {
+        expiresAt,
+        account: sub,
+        profile: { ...profile, organizations, selectedOrganizationId: org, hasPersonalAccount: false },
+        state: {
+          status: "available",
+          organizations,
+          hasPersonalAccount: false,
+          lockedOrganizationId: org,
+          lockedOrganization: { name: org, status: "available" },
+        },
+      }
+    }
+    if (fault === "consent") issuer.silentPolicy = async () => undefined
+    else issuer.silentPolicy = async (target) => ({ ...grant, org: target })
+    if (fault === "policy")
+      issuer.policy = async () => {
+        throw new AccountError("Kilo token service refused the policy request", "denied")
+      }
+    else issuer.policy = async () => ({ origin: "http://127.0.0.1:1", access: randomUUID(), expiresAt })
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await rejects(account.complete(challenge.attemptID), { reason: fault === "policy" ? "denied" : "unavailable" })
+    expect(storeState.record).toBeUndefined()
+    expect(events).toContain("revoking")
+    expect(events).toContain("revoke")
+    const snapshot = await account.read()
+    expect(snapshot.state).toMatchObject({ state: "failed", reason: fault === "policy" ? "denied" : "unavailable" })
+  },
+)
+
+test.each(["mismatch", "unavailable", "no-org"])(
+  "fresh enrollment fails when the initial account context cannot be verified: %s",
+  async (fault) => {
+    const { account, issuer, issued, storeState, events } = fixture()
+    const expiresAt = Date.now() + 60_000
+    issuer.organizations = async () => {
+      if (fault === "mismatch") throw new AccountError("Unexpected Kilo profile identity", "account_mismatch")
+      if (fault === "unavailable")
+        return {
+          expiresAt,
+          account: sub,
+          state: {
+            status: "unavailable",
+            reason: "context_unavailable",
+            message: "Kilo account context is temporarily unavailable. Try again shortly.",
+          },
+        }
+      return {
+        expiresAt,
+        account: sub,
+        profile: { ...profile, organizations: [], hasPersonalAccount: false },
+        state: { status: "available", organizations: [], hasPersonalAccount: false, lockedOrganizationId: null },
+      }
+    }
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await rejects(account.complete(challenge.attemptID), {
+      reason: fault === "mismatch" ? "account_mismatch" : "unavailable",
+    })
+    expect(storeState.record).toBeUndefined()
+    expect(events).toContain("revoking")
+    expect(events).toContain("revoke")
+    expect(await account.read()).toMatchObject({
+      state: { state: "failed", reason: fault === "mismatch" ? "account_mismatch" : "unavailable" },
+    })
   },
 )
 

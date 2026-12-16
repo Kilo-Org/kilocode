@@ -807,7 +807,17 @@ linux("managed HTTP logout retires presence, which follows an external sign-in a
             ...(signIn ? { refresh_token: current.refresh, refresh_token_expires_in: 3_600 } : {}),
           })
         }
-        case "/api/profile": return Response.json({ user: { id: current.sub, email: `${current.sub}@example.invalid`, name: null } })
+        case "/api/profile": {
+          const user = { id: current.sub, email: `${current.sub}@example.invalid`, name: null }
+          if (url.searchParams.get("client_context") === "v1")
+            return Response.json({
+              user,
+              organizations: [],
+              hasPersonalAccount: true,
+              clientContext: { status: "available", organizations: [], lockedOrganizationId: null },
+            })
+          return Response.json({ user })
+        }
         case "/connect-ticket":
           if (!expectedBearer || req.headers.get("Authorization") !== expectedBearer) return new Response(null, { status: 403 })
           if (eventMints === 1) await Bun.sleep(5_250)
