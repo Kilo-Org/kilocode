@@ -5,7 +5,7 @@
  * Header/back button/import button are owned by the parent HistoryView.
  */
 
-import { Component, Show, createSignal, createEffect, onMount, onCleanup } from "solid-js"
+import { Component, Show, createSignal, createEffect, untrack, onMount, onCleanup } from "solid-js"
 import { List } from "@kilocode/kilo-ui/list"
 import { Checkbox } from "@kilocode/kilo-ui/checkbox"
 import { useVSCode } from "../../context/vscode"
@@ -13,7 +13,7 @@ import { useLanguage } from "../../context/language"
 import { formatRelativeDate } from "../../utils/date"
 import type { CloudSessionInfo, ExtensionMessage } from "../../types/messages"
 import type { CloudSessionFailure } from "../../types/messages/extension-messages"
-import { settleCloudSessionPage, type CloudSessionListState } from "./cloud-session-list-state"
+import { settleCloudSessionPage, startCloudSessionPage, type CloudSessionListState } from "./cloud-session-list-state"
 
 const failureKey = {
   retryable: "session.cloud.failure.retryable",
@@ -50,7 +50,6 @@ interface DisplaySession {
   id: string
   title: string
   updatedAt: string
-  createdAt: string
 }
 
 function toDisplay(s: CloudSessionInfo): DisplaySession {
@@ -58,7 +57,6 @@ function toDisplay(s: CloudSessionInfo): DisplaySession {
     id: s.session_id,
     title: s.title ?? "Untitled",
     updatedAt: s.updated_at,
-    createdAt: s.created_at,
   }
 }
 
@@ -89,7 +87,7 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
     }
     if (message.type === "sessionDollarsInvalidated" && !message.local && initialized()) {
       if (message.blocked) setState({ kind: "failed", failure: "sign_in", rows: [], cursor: null })
-      else request([], null, repoOnly() ? gitUrl() : null)
+      else request("reset")
     }
     if (message.type === "gitRemoteUrlLoaded") {
       setGitUrl(message.gitUrl)
@@ -103,20 +101,22 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
     vscode.postMessage({ type: "requestGitRemoteUrl" })
   })
 
-  function request(rows: CloudSessionInfo[], cursor: string | null, url: string | null) {
-    const requestID = crypto.randomUUID()
-    setState({ kind: "loading", requestID, rows, cursor })
+  function request(intent: "reset" | "continue") {
+    const url = repoOnly() ? gitUrl() : null
+    const next = startCloudSessionPage(untrack(state), crypto.randomUUID(), intent)
+    if (!next) return
+    setState(next)
     vscode.postMessage({
       type: "requestCloudSessions",
-      requestID,
-      cursor: cursor ?? undefined,
+      requestID: next.requestID,
+      cursor: next.cursor ?? undefined,
       limit: 50,
       gitUrl: url ?? undefined,
     })
   }
 
   createEffect(() => {
-    if (initialized()) request([], null, repoOnly() ? gitUrl() : null)
+    if (initialized()) request("reset")
   })
 
   function announce(s: DisplaySession | undefined) {
@@ -127,14 +127,6 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
       if (id !== seq) return
       setNotice(s.title)
     })
-  }
-
-  function loadMore() {
-    const page = state()
-    if (
-      (page.kind === "ready" && page.cursor !== null) ||
-      (page.kind === "failed" && page.failure === "retryable")
-    ) request(page.rows, page.cursor, repoOnly() ? gitUrl() : null)
   }
 
   return (
@@ -189,7 +181,7 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
           <div class="cloud-session-load-more" role="status">
             <p>{language.t(failureKey[failed().failure])}</p>
             <Show when={failed().failure === "retryable"}>
-              <button class="cloud-session-load-more-btn" onClick={loadMore}>
+              <button class="cloud-session-load-more-btn" onClick={() => request("continue")}>
                 {language.t("common.retry")}
               </button>
             </Show>
@@ -198,7 +190,7 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
       </Show>
       <Show when={state().kind === "ready" && state().cursor}>
         <div class="cloud-session-load-more">
-          <button class="cloud-session-load-more-btn" onClick={loadMore}>
+          <button class="cloud-session-load-more-btn" onClick={() => request("continue")}>
             {language.t("common.loadMore") ?? "Load more"}
           </button>
         </div>

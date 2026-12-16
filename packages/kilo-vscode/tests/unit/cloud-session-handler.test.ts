@@ -57,13 +57,22 @@ describe("cloud session list handler", () => {
     expect(sent).toEqual([{ type: "cloudSessionsFailed", requestID: request.requestID, failure }])
   })
 
-  it("distinguishes a valid empty page from missing success data", async () => {
+  it("accepts valid empty and populated pages but rejects missing data and malformed rows", async () => {
     const sent: unknown[] = []
-    for (const data of [{ cliSessions: [], nextCursor: null }, undefined]) {
+    const time = "2026-01-01T00:00:00.000Z"
+    const row = { session_id: "cloud", title: null, created_at: time, updated_at: time }
+    for (const data of [
+      { cliSessions: [], nextCursor: null },
+      { cliSessions: [row], nextCursor: time },
+      undefined,
+      { cliSessions: [null], nextCursor: null },
+    ]) {
       await handleRequestCloudSessions({ ...context(sent), client: clientFor(async () => ({ data })) }, request)
     }
     expect(sent).toEqual([
       { type: "cloudSessionsLoaded", requestID: request.requestID, sessions: [], nextCursor: null },
+      { type: "cloudSessionsLoaded", requestID: request.requestID, sessions: [row], nextCursor: time },
+      { type: "cloudSessionsFailed", requestID: request.requestID, failure: "invalid" },
       { type: "cloudSessionsFailed", requestID: request.requestID, failure: "invalid" },
     ])
   })

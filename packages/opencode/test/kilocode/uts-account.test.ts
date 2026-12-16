@@ -126,6 +126,34 @@ test("keeps personal, shared organization and dedicated organization cloud sessi
   expect(reads).toEqual([undefined, orgA, orgB, orgA, undefined, orgC])
 })
 
+test("rejects old or incorrectly bound cloud session grants without dispatching to the receiver", async () => {
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policy = { ...grant, org, sid: policySid, refresh: refreshOf(policySid) }
+  let outcome: "invalid_scope" | "interaction_required" | "wrong_org" = "invalid_scope"
+  let reads = 0
+  const oauth = client("development", transport((request) => {
+    if (new URL(request.url).pathname !== "/token") {
+      reads++
+      return Response.json({})
+    }
+    if (outcome === "wrong_org") return tokens(undefined, { scope: sessionReadScope, sid: policySid })
+    return Response.json({ error: outcome }, { status: 400 })
+  }))
+  const run = (selected?: typeof policy) =>
+    oauth.sessionRead(grant, selected, { procedure: "cliSessionsV2.list", input: {} }, signal, () => {})
+  await expect(run()).rejects.toMatchObject({ reason: "reconnect_required" })
+  await expect(run(policy)).rejects.toMatchObject({
+    reason: "reconnect_required",
+    message: "Authorize the selected organization again to read cloud sessions.",
+  })
+  outcome = "interaction_required"
+  await expect(run(policy)).rejects.toMatchObject({ reason: "organization_access_blocked" })
+  outcome = "wrong_org"
+  await expect(run(policy)).rejects.toThrow("Unexpected Kilo grant binding")
+  expect(reads).toBe(0)
+})
+
 function proof(request: Request) {
   const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
   if (!header || !claims || !signature) throw new Error("Missing DPoP proof")

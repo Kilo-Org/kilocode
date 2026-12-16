@@ -6,6 +6,7 @@
  */
 
 import type { KiloClient, Session, TextPartInput, FilePartInput } from "@kilocode/sdk/v2/client"
+import { z } from "zod"
 import type { CloudSessionData, EditorContext } from "../../services/cli-backend/types"
 import { getErrorMessage, sessionToWebview, mapCloudSessionMessageToWebviewMessage } from "../../kilo-provider-utils"
 import type { MessageFile } from "../message-files"
@@ -47,21 +48,44 @@ const failureMessage = {
   not_found: "This cloud session is no longer available.",
 } satisfies Record<CloudSessionFailure, string>
 
-function classify(error: unknown, status?: number): CloudSessionFailure {
+const failuresByReason: Readonly<Record<string, CloudSessionFailure>> = {
+  not_available_in_this_mode: "unsupported",
+  organization_access_blocked: "organization_auth",
+  reconnect_required: "reconnect",
+  inactive: "sign_in",
+  denied: "denied",
+  unavailable: "retryable",
+  rate_limited: "retryable",
+  account_busy: "retryable",
+  store_unavailable: "retryable",
+  cancelled: "retryable",
+  pending: "retryable",
+  sign_in_in_progress: "retryable",
+}
+
+function classify(error: unknown, status = 0): CloudSessionFailure {
   const reason = typeof error === "object" && error !== null && "error" in error ? error.error : undefined
-  if (reason === "not_available_in_this_mode") return "unsupported"
-  if (reason === "organization_access_blocked") return "organization_auth"
-  if (reason === "reconnect_required") return "reconnect"
-  if (reason === "inactive" || status === 401) return "sign_in"
-  if (reason === "denied" || status === 403) return "denied"
+  const failure = typeof reason === "string" && Object.hasOwn(failuresByReason, reason)
+    ? failuresByReason[reason]
+    : undefined
+  if (failure) return failure
+  if (status === 401) return "sign_in"
+  if (status === 403) return "denied"
   if (status === 404) return "not_found"
-  if (
-    status === 429 || (status !== undefined && status >= 500) ||
-    reason === "unavailable" || reason === "rate_limited" || reason === "account_busy" ||
-    reason === "store_unavailable" || reason === "cancelled" || reason === "pending" || reason === "sign_in_in_progress"
-  ) return "retryable"
+  if (status === 429 || status >= 500) return "retryable"
   return "invalid"
 }
+
+const sessionDate = z.iso.datetime({ offset: true })
+const cloudPage = z.object({
+  cliSessions: z.array(z.object({
+    session_id: z.string().min(1),
+    title: z.string().nullable(),
+    created_at: sessionDate,
+    updated_at: sessionDate,
+  })),
+  nextCursor: sessionDate.nullable(),
+})
 
 /** Fetch cloud sessions list and send to webview. */
 export async function handleRequestCloudSessions(
@@ -83,15 +107,14 @@ export async function handleRequestCloudSessions(
     if (ctx.current?.() === false) return
     const status = result.response?.status
     if (result.error !== undefined || (status !== undefined && status >= 400)) return fail(classify(result.error, status))
-    const page = result.data
-    if (!Array.isArray(page?.cliSessions) || (page.nextCursor !== null && typeof page.nextCursor !== "string"))
-      return fail("invalid")
+    const page = cloudPage.safeParse(result.data)
+    if (!page.success) return fail("invalid")
 
     ctx.postMessage({
       type: "cloudSessionsLoaded",
       requestID,
-      sessions: page.cliSessions,
-      nextCursor: page.nextCursor,
+      sessions: page.data.cliSessions,
+      nextCursor: page.data.nextCursor,
     })
   } catch {
     fail("retryable")
@@ -128,7 +151,7 @@ export async function handleRequestCloudSessionData(
     if (result.error !== undefined || (status !== undefined && status >= 400))
       return fail(failureMessage[classify(result.error, status)])
     const data = result.data as CloudSessionData | undefined
-    if (!data) return fail(failureMessage.invalid)
+    if (data?.info?.id !== sessionId || !Array.isArray(data.messages)) return fail(failureMessage.invalid)
 
     // The export can invert same-millisecond ties; order by time, then id, like the CLI DB.
     const messages = (data.messages ?? [])
@@ -203,7 +226,7 @@ export async function handleImportAndSend(
   } catch {
     return fail("retryable")
   }
-  if (!session?.id) return fail("invalid")
+  if (!session?.id || session.id === cloudSessionId) return fail("invalid")
 
   // Track the new local session
   ctx.currentSession = session

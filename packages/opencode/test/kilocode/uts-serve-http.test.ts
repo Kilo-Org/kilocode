@@ -559,13 +559,20 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
     .privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url")
   const profileScope = "kilo-api:profile.read"
   const sessionScope = "kilo-api:cloud-agent.sessions.read"
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policyRefresh = "kilo_rt_" + Buffer.from(policySid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const holding = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let holdNextList = false
   const id = "ses_abcdef012345GHIJKLMNOPQ"
   const cursor = "2026-01-01T00:00:00.000Z"
   const reads: Array<{ procedure: string; input: unknown }> = []
   let mode: "valid" | "malformed" | "missing" | "large" | "denied" = "valid"
   let sessionMint = 0
   let consent = true
-  const allowed = new Set<string>()
+  const allowed = new Map<string, string | undefined>()
   const transcript = {
     info: { id, title: "Managed fixture", slug: "managed-fixture", version: "1", time: { created: 1, updated: 2 } },
     messages: [{
@@ -591,24 +598,28 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
         case "/token": {
           const form = await req.formData()
           const scope = form.get("scope")
+          const credential = form.get("refresh_token")
+          const dedicated = credential === policyRefresh && scope === sessionScope
           if (
-            form.get("refresh_token") !== refresh || form.get("resource") !== "urn:kilo:service:kilo-api" ||
-            (scope !== profileScope && scope !== sessionScope)
+            (!dedicated && credential !== refresh) || form.has("org") ||
+            form.get("resource") !== "urn:kilo:service:kilo-api" || (scope !== profileScope && scope !== sessionScope)
           ) return Response.json({ error: "invalid_request" }, { status: 400 })
           if (scope === sessionScope) {
             sessionMint++
             if (!consent) return Response.json({ error: "invalid_scope" }, { status: 400 })
           }
           const aud = "kilo-api"
-          const access_token = "eyJ9." + Buffer.from(JSON.stringify({ ...binding, aud, scope })).toString("base64url") + ".c2ln"
-          if (scope === sessionScope) allowed.add(`Bearer ${access_token}`)
+          const claims = { ...binding, aud, scope, ...(dedicated && { sid: policySid, org }) }
+          const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
+          if (scope === sessionScope) allowed.set(`Bearer ${access_token}`, dedicated ? org : undefined)
           const token = { access_token, expires_in: 600, token_type: "Bearer", scope }
           return Response.json({ ...token, issued_tokens: [{ ...token, audience: aud }] })
         }
         case "/api/profile":
           return Response.json({ user: { id: sub, email: `${sub}@example.invalid`, name: null } })
         default: {
-          if (!allowed.has(req.headers.get("authorization") ?? "") || req.headers.has("x-kilocode-organizationid"))
+          const bearer = req.headers.get("authorization") ?? ""
+          if (!allowed.has(bearer) || req.headers.has("x-kilocode-organizationid"))
             return new Response(null, { status: 403 })
           const procedure = url.pathname.replace("/api/trpc/", "")
           reads.push({ procedure, input: JSON.parse(url.searchParams.get("input") ?? "null") })
@@ -616,7 +627,13 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
           if (mode === "denied") return Response.json({ error: { data: { httpStatus: 403 } } })
           if (procedure === "cliSessionsV2.list") {
             if (mode === "malformed") return Response.json({ result: {} })
-            return result({ cliSessions: [{ session_id: id, title: "Managed fixture", created_at: cursor, updated_at: cursor, version: 1 }], nextCursor: cursor })
+            if (holdNextList) {
+              holdNextList = false
+              holding.resolve()
+              await release.promise
+            }
+            const title = allowed.get(bearer) === org ? "Organization fixture" : "Managed fixture"
+            return result({ cliSessions: [{ session_id: id, title, created_at: cursor, updated_at: cursor, version: 1 }], nextCursor: cursor })
           }
           if (procedure === "cliSessionsV2.getSessionMessages")
             return result(mode === "missing" ? { info: {}, messages: [] } : transcript)
@@ -692,7 +709,25 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
     expect(history[0].parts[0].id).not.toBe("prt_fixture")
     expect(await readFile(join(root, "restored.txt"), "utf8")).toBe("restored content\n")
     expect(sessionMint).toBe(2)
+    holdNextList = true
+    const previousList = host("/kilo/cloud-sessions")
+    await holding.promise
+    await withAccountStore(dir, "development", async (store) => {
+      store.verify(sub)
+      await store.write({
+        phase: "active",
+        grant: { sub, sid, key, refresh },
+        policy: { sub, sid: policySid, key, refresh: policyRefresh, org },
+      })
+    }, undefined, async () => ({ name: "file", factory: fileCredentials(dir) }))
+    release.resolve()
+    expect((await previousList).status).toBe(401)
+    const organizationList = await host("/kilo/cloud-sessions")
+    expect(organizationList.status).toBe(200)
+    expect(await organizationList.json()).toMatchObject({ cliSessions: [{ title: "Organization fixture" }] })
+    expect(sessionMint).toBe(3)
   } finally {
+    release.resolve()
     child?.kill()
     await child?.exited
     await rm(root, { recursive: true, force: true })
