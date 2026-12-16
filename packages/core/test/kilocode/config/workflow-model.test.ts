@@ -347,7 +347,7 @@ const workflows = testEffect(
       ConfigDiscovery.node.replace(layout),
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
-      LayerNodePlatform.llmClient.replace(llmLayer),
+      LayerNodePlatform.aiClient.replace(llmLayer),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
           select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),

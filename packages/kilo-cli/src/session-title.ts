@@ -3,7 +3,7 @@ export * as KiloSessionTitle from "./session-title"
 import { Message, SystemPart } from "@opencode/ai/effect"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { SessionContext } from "@opencode/core/session/context"
@@ -271,5 +271,5 @@ export const cleanupNode = (base: typeof SessionProjector.node) =>
 export const node = makeLocationNode({
   service: SessionTitle.Service,
   layer,
-  deps: [Bus.node, llmClient, SessionContext.node, SessionStore.node, Database.node, Location.node, KV.node],
+  deps: [Bus.node, aiClient, SessionContext.node, SessionStore.node, Database.node, Location.node, KV.node],
 })

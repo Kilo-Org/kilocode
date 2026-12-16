@@ -1,8 +1,8 @@
 import { expect, setSystemTime } from "bun:test"
 import { KiloErrors } from "@kilocode/gateway-core"
-import { ai } from "@opencode/ai/effect"
+import { ai, AI } from "@opencode/ai/effect"
 import { OpenRouter } from "@opencode/ai/providers"
-import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+import { RequestExecutor } from "@opencode/ai/route"
 import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
 import { ACCOUNT_VERSION_SETTING, Routing } from "@opencode/core/kilocode/managed-gateway-transport"
 import { OpenAIChat } from "@opencode/ai/protocols"
@@ -631,7 +631,7 @@ it.live("managed OpenRouter receives terminal Gateway SSE errors instead of an i
     const http = ManagedGatewaySend.middleware({
       location, ref: Model.Ref.make({ providerID, id }), outboundModelID: id, accountVersion: site.state.version,
     })
-    const llm = LLMClient.layer.pipe(Layer.provide(RequestExecutor.fetchLayer))
+    const llm = AI.layer.pipe(Layer.provide(RequestExecutor.fetchLayer))
     const error = { code: "PAID_MODEL_AUTH_REQUIRED", message: "Fixture model refused" }
     for (const frame of [{ type: "response.failed", response: { error } }, error]) {
       site.state.respond = () => new Response("data: " + JSON.stringify(frame) + "\n\n", {
@@ -659,7 +659,7 @@ it.live("managed OpenRouter receives the typed Gateway error for an HTTP failure
     const http = ManagedGatewaySend.middleware({
       location, ref: Model.Ref.make({ providerID, id }), outboundModelID: id, accountVersion: site.state.version,
     })
-    const llm = LLMClient.layer.pipe(Layer.provide(RequestExecutor.fetchLayer))
+    const llm = AI.layer.pipe(Layer.provide(RequestExecutor.fetchLayer))
     site.state.respond = () => new Response(
       JSON.stringify({ error: { code: KiloErrors.CODES.INSUFFICIENT_CREDITS, message: "Fixture credits" } }),
       { status: 402, headers: { "content-type": "application/json" } },
