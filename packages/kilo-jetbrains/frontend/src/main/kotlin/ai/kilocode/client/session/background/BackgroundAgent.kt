@@ -18,4 +18,6 @@ data class BackgroundAgent(
     val error: String? = null,
     /** True when [session] has a pending permission request. See [BackgroundAgents.rows]. */
     val waiting: Boolean = false,
-)
+) {
+    val active: Boolean get() = status == BackgroundAgentStatus.RUNNING || waiting
+}

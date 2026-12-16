@@ -4,6 +4,7 @@ import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.session.AgentAvatar
 import ai.kilocode.client.session.background.BackgroundAgent
 import ai.kilocode.client.session.background.BackgroundAgentStatus
+import ai.kilocode.client.session.background.BackgroundAgents
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionEditorStyleTarget
 import ai.kilocode.client.session.ui.style.SessionUiStyle
@@ -56,7 +57,7 @@ import javax.swing.SwingUtilities
  * Collapsed, it shows up to three generated [AgentAvatar]s and an overflow count. Clicking anywhere
  * on it opens a native [JBPopup] above the control: the rows use the shared [ActiveList] surface (the
  * same insets, row height, and click behavior as the model/history/worktree pickers), and the header
- * and footer actions are standard text [ActionToolbar]s rather than hand-built buttons.
+ * uses standard [ActionToolbar] actions.
  *
  * Pure UI over [BackgroundAgent]: no RPC and no services. The owning session feeds [update] from
  * [ai.kilocode.client.session.model.SessionModel.backgroundAgents].
@@ -79,7 +80,7 @@ internal class BackgroundAgentToolbar(
     private var popup: JBPopup? = null
     private var live: PopupContent? = null
 
-    val active: Boolean get() = agents.any { it.status == BackgroundAgentStatus.RUNNING || it.waiting }
+    val active: Boolean get() = agents.any { it.active }
 
     /** The last job can finish without the trigger disappearing. */
     var onDockChange: (() -> Unit)? = null
@@ -225,26 +226,16 @@ internal class BackgroundAgentToolbar(
         val clear = TextAction(
             { KiloBundle.message("session.header.agents.clear") },
             ::canClear,
-        ) { clearAll() }
-        val stopBar = toolbar(listOf(stop))
-        val clearBar = toolbar(listOf(clear))
+        ) { clearFinished() }
+        val actions = toolbar(listOf(stop, clear))
         val openBar = toolbar(listOf(open))
 
-        val status = PopupChrome.Label(headerStatus(), style).apply {
-            isVisible = !canStopAll()
-        }
-        stopBar.component.isVisible = canStopAll()
-        clearBar.component.isVisible = canClear()
-        val info = JPanel(BorderLayout()).apply {
-            isOpaque = false
-            add(status, BorderLayout.WEST)
-            add(clearBar.component, BorderLayout.EAST)
-            isVisible = !canStopAll()
-        }
+        val status = PopupChrome.Label(headerStatus(), style)
+        status.isVisible = showStatus()
         val left = JPanel(BorderLayout()).apply {
             isOpaque = false
-            add(info, BorderLayout.WEST)
-            add(stopBar.component, BorderLayout.CENTER)
+            add(status, BorderLayout.WEST)
+            add(actions.component, BorderLayout.CENTER)
         }
         val head = PopupChrome.header(left, openBar.component)
 
@@ -257,26 +248,22 @@ internal class BackgroundAgentToolbar(
             add(list, BorderLayout.CENTER)
             preferredSize = Dimension(width, head.preferredSize.height + height)
         }
-        return PopupContent(component, list, status, info, stopBar, clearBar, openBar)
+        return PopupContent(component, list, status, actions, openBar)
     }
 
     @RequiresEdt
     private fun syncPopup() {
         val live = live ?: return
         live.list.update(items())
-        live.stopBar.updateActionsImmediately()
-        live.clearBar.updateActionsImmediately()
+        live.actions.updateActionsImmediately()
         live.openBar.updateActionsImmediately()
         live.status.text = headerStatus()
-        live.status.isVisible = !canStopAll()
-        live.info.isVisible = !canStopAll()
-        live.stopBar.component.isVisible = canStopAll()
-        live.clearBar.component.isVisible = canClear()
+        live.status.isVisible = showStatus()
         live.component.revalidate()
         live.component.repaint()
     }
 
-    private fun items(): List<ActiveItem> = order(agents).map { agent ->
+    private fun items(): List<ActiveItem> = BackgroundAgents.order(agents).map { agent ->
         val value = title(agent)
         Row(
             key = agent.job,
@@ -327,19 +314,25 @@ internal class BackgroundAgentToolbar(
     }
 
     @RequiresEdt
-    private fun clearAll() {
-        onClear(agents.map { it.job }.toSet())
+    private fun clearFinished() {
+        if (!canClear()) return
+        onClear(agents.filterNot { it.active }.mapTo(mutableSetOf()) { it.job })
     }
 
     private fun running() = agents.count { it.status == BackgroundAgentStatus.RUNNING }
 
     private fun canStopAll() = !readonly && running() >= 2
 
-    private fun canClear() = !readonly && agents.isNotEmpty() && !active
+    private fun canClear() = !readonly && agents.any { !it.active }
+
+    private fun showStatus() = !canStopAll() || agents.any { it.waiting }
 
     private fun headerStatus(): String {
         val running = running()
-        if (agents.any { it.waiting }) return KiloBundle.message("session.header.agents.waiting")
+        if (agents.any { it.waiting }) {
+            return if (canStopAll()) KiloBundle.message("session.header.agents.needsInput")
+            else KiloBundle.message("session.header.agents.waiting")
+        }
         if (running == 1) return KiloBundle.message("session.header.agents.runningCount.one")
         if (running > 1) return KiloBundle.message("session.header.agents.runningCount.many", running)
         if (agents.size == 1) return KiloBundle.message("session.header.agents.done.one")
@@ -349,14 +342,9 @@ internal class BackgroundAgentToolbar(
     private fun title(agent: BackgroundAgent): String =
         agent.title?.takeIf { it.isNotBlank() } ?: KiloBundle.message("session.header.agents.untitled")
 
-    private fun order(agents: List<BackgroundAgent>): List<BackgroundAgent> {
-        val active = agents.filter { it.status == BackgroundAgentStatus.RUNNING || it.waiting }
-        return active + agents.filter { it !in active }
-    }
-
     /** Only reorder the collapsed trigger on overflow; with three or fewer slots, avatars stay put. */
     private fun triggerOrder(agents: List<BackgroundAgent>): List<BackgroundAgent> =
-        if (agents.size <= MAX_TRIGGER_AVATARS) agents else order(agents)
+        if (agents.size <= MAX_TRIGGER_AVATARS) agents else BackgroundAgents.order(agents)
 
     private fun summary(agents: List<BackgroundAgent>): String {
         val running = agents.count { it.status == BackgroundAgentStatus.RUNNING }
@@ -451,9 +439,7 @@ internal class BackgroundAgentToolbar(
         val component: JComponent,
         val list: ActiveList,
         val status: PopupChrome.Label,
-        val info: JComponent,
-        val stopBar: ActionToolbar,
-        val clearBar: ActionToolbar,
+        val actions: ActionToolbar,
         val openBar: ActionToolbar,
     )
 

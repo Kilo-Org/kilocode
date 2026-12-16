@@ -170,7 +170,7 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         assertEquals(listOf("ses1", "ses2"), opened)
     }
 
-    fun `test readonly hides stop and dismiss but keeps open all`() {
+    fun `test readonly hides stop and clear but keeps open all`() {
         val toolbar = toolbar(readonly = true)
 
         toolbar.update(
@@ -325,6 +325,36 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
             listOf(KiloBundle.message("session.header.agents.done.many", 2)),
             popup(toolbar).visibleHeaderLabels().map { it.text },
         )
+    }
+
+    fun `test live popup keeps needs input beside stop and clears only finished jobs`() {
+        val cleared = mutableListOf<Set<String>>()
+        val toolbar = toolbar(onClear = { cleared.add(it) })
+        val running = listOf(agent("a", BackgroundAgentStatus.RUNNING), agent("b", BackgroundAgentStatus.RUNNING))
+        toolbar.update(running)
+        layout(toolbar, 400)
+        val popup = checkNotNull(capturePopup { click(checkNotNull(toolbar.triggerAvatar("a"))) })
+        try {
+            val clear = KiloBundle.message("session.header.agents.clear")
+            val stop = KiloBundle.message("session.header.agents.stopAll", 2)
+            val waiting = agent("waiting", BackgroundAgentStatus.COMPLETED, waiting = true)
+            toolbar.update(running + waiting)
+            assertFalse(Tree(popup.content).buttons().any { it.label() == clear })
+
+            toolbar.update(running + waiting + agent("done", BackgroundAgentStatus.COMPLETED))
+            val tree = Tree(popup.content)
+            val notice = tree.labels().single { it.text == KiloBundle.message("session.header.agents.needsInput") }
+            assertTrue(notice.isVisible && notice.parent.isVisible)
+            assertTrue(tree.buttons().any { it.label() == stop })
+            tree.buttons().single { it.label() == clear }.click()
+            assertEquals(listOf(setOf("done")), cleared)
+            assertFalse(popup.isDisposed)
+
+            toolbar.update(running)
+            assertFalse(notice.isVisible)
+        } finally {
+            toolbar.closePopup()
+        }
     }
 
     fun `test clear beside done label clears every agent`() {
