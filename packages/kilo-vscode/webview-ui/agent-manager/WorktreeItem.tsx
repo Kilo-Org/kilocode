@@ -3,6 +3,7 @@
  * Extracted from AgentManagerApp for reuse and visual-regression testing via Storybook.
  */
 import { Component, For, Show, createEffect, createSignal, onCleanup, type JSX, type ParentProps } from "solid-js"
+import { Dynamic } from "solid-js/web"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { Tooltip, TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
@@ -17,6 +18,7 @@ import { description, label, running, strongest, type Activity } from "./v2/acti
 import { colorCss } from "./section-colors"
 import { useLanguage } from "../src/context/language"
 import { comparisonBase } from "../../src/agent-manager/worktree-base"
+import type { WorktreeRename } from "./worktree-rename"
 import { formatRelativeDate } from "../src/utils/date"
 
 import { parseBindingTokens } from "../src/utils/keybind-tokens"
@@ -175,10 +177,7 @@ interface WorktreeItemProps {
   groupEnd: boolean
   /** Group size (only used when groupStart is true). */
   groupSize: number
-  /** Whether renaming is active on this item. */
-  renaming: boolean
-  /** Current rename input value. */
-  renameValue: string
+  rename?: WorktreeRename
   /** Keybinding string for the close/delete action. */
   closeKeybind: string
   /** Keybinding string for the open-in-vscode action. */
@@ -209,10 +208,6 @@ interface WorktreeItemProps {
   onClick: () => void
   onDelete: (e: MouseEvent) => void
   onCancelDelete?: () => void
-  onStartRename: (current: string) => void
-  onRenameInput: (value: string) => void
-  onCommitRename: () => void
-  onCancelRename: () => void
   onRemoveStale: () => void
   onCopyPath: () => void
   onOpen: () => void
@@ -598,6 +593,59 @@ export const WorktreeActions: Component<ActionProps> = (props) => {
   )
 }
 
+export const WorktreeName: Component<{
+  as: "button" | "span"
+  worktreeId: string
+  label: string
+  rename?: WorktreeRename
+}> = (props) => {
+  const { t } = useLanguage()
+  return (
+    <Show
+      keyed
+      when={props.rename?.draft(props.worktreeId)}
+      fallback={
+        <Dynamic
+          component={props.as}
+          type={props.as === "button" ? "button" : undefined}
+          class="am-worktree-branch"
+          onDblClick={(e: MouseEvent) => {
+            e.stopPropagation()
+            props.rename?.start(props.worktreeId, props.label)
+          }}
+          title={t("agentManager.worktree.doubleClickRename")}
+        >
+          <span class="am-wt-name">{props.label}</span>
+        </Dynamic>
+      }
+    >
+      {(draft) => (
+        <input
+          class="am-worktree-rename-input"
+          aria-label={t("agentManager.worktree.rename")}
+          value={draft.label}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== "Escape") return
+            e.preventDefault()
+            props.rename?.finish(draft, e.key === "Enter" ? e.currentTarget.value : undefined)
+          }}
+          onBlur={(e) => props.rename?.finish(draft, e.currentTarget.value)}
+          on:pointerdown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          ref={(el) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                el.focus()
+                el.select()
+              }),
+            )
+          }
+        />
+      )}
+    </Show>
+  )
+}
+
 export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
   const { t } = useLanguage()
   const [hovered, setHovered] = createSignal(false)
@@ -675,48 +723,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                     <Show when={problem()}>
                       <HealthBadge health={props.health} branch={props.worktree.branch} />
                     </Show>
-                    <Show
-                      when={props.renaming}
-                      fallback={
-                        <span
-                          class="am-worktree-branch"
-                          onDblClick={(e) => {
-                            e.stopPropagation()
-                            props.onStartRename(props.label)
-                          }}
-                          title={t("agentManager.worktree.doubleClickRename")}
-                        >
-                          {/* Inner span keeps the finish strikethrough tight to the text. */}
-                          <span class="am-wt-name">{props.label}</span>
-                        </span>
-                      }
-                    >
-                      <input
-                        class="am-worktree-rename-input"
-                        value={props.renameValue}
-                        onInput={(e) => props.onRenameInput(e.currentTarget.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault()
-                            props.onCommitRename()
-                          }
-                          if (e.key === "Escape") {
-                            e.preventDefault()
-                            props.onCancelRename()
-                          }
-                        }}
-                        onBlur={() => props.onCommitRename()}
-                        onClick={(e) => e.stopPropagation()}
-                        ref={(el) =>
-                          requestAnimationFrame(() =>
-                            requestAnimationFrame(() => {
-                              el.focus()
-                              el.select()
-                            }),
-                          )
-                        }
-                      />
-                    </Show>
+                    <WorktreeName as="span" worktreeId={props.worktree.id} label={props.label} rename={props.rename} />
                     <WorktreeActions {...props} blocked={blocked()} onOver={setOverAction} />
                   </div>
                   <WorktreeSubtitle
@@ -764,7 +771,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
         <ContextMenu.Portal>
           <ContextMenu.Content class="am-ctx-menu">
             <PinItem t={t} pinned={props.pinned} onToggle={props.onTogglePin} />
-            <ContextMenu.Item onSelect={() => props.onStartRename(props.label)}>
+            <ContextMenu.Item onSelect={() => props.rename?.start(props.worktree.id, props.label)}>
               <Icon name="edit" size="small" />
               <ContextMenu.ItemLabel>{t("agentManager.worktree.rename")}</ContextMenu.ItemLabel>
             </ContextMenu.Item>
