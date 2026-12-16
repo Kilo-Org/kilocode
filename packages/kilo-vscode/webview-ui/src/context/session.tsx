@@ -74,7 +74,8 @@ import {
   removeSessionToolPart,
   removeSessionToolPartsForMessage,
   revertPromptState,
-  upsertSessionToolPart,
+  toSessionToolPart,
+  upsertSessionToolPartInPlace,
   type MessagePageState,
 } from "./session-utils"
 import { Identifier } from "../utils/id"
@@ -1233,9 +1234,18 @@ export const SessionProvider: ParentComponent = (props) => {
   function patchToolPart(sessionID: string | undefined, messageID: string, part: Part) {
     const sid = sessionID ?? part.sessionID
     if (!sid) return
-    if (part.type !== "tool") return
-    const tools = upsertSessionToolPart(store.toolParts[sid] ?? [], part, { id: messageID, sessionID: sid })
-    setTools(sid, tools)
+    const next = toSessionToolPart(part, { id: messageID, sessionID: sid })
+    if (!next) return
+    const tools = store.toolParts[sid]
+    if (!tools) {
+      setTools(sid, [next])
+      return
+    }
+    setStore(
+      "toolParts",
+      sid,
+      produce((tools: ToolPart[]) => upsertSessionToolPartInPlace(tools, next)),
+    )
   }
 
   function dropToolPart(sessionID: string | undefined, partID: string) {

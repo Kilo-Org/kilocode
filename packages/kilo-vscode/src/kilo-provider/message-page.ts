@@ -5,6 +5,10 @@ export const MESSAGE_PAGE_LIMIT = 80
 
 export const MESSAGE_PAGE_MAX_CHARACTERS = 2_000_000
 
+export const MESSAGE_PART_COUNT_LIMIT = 128
+
+export const MESSAGE_PARTS_CHARACTER_LIMIT = 100_000
+
 // Bound assistant-boundary backfill so corrupt histories cannot load an entire session.
 const FILL_LIMIT = 2
 
@@ -42,6 +46,38 @@ export function boundMessagePage<T extends PageMessage>(input: {
 function synthesizeCursor(oldest: { info: { id: string; time: { created: number } } }): string {
   const payload = JSON.stringify({ id: oldest.info.id, time: oldest.info.time.created })
   return Buffer.from(payload, "utf8").toString("base64url")
+}
+
+export function boundMessageParts<T>(
+  parts: T[],
+  options: { maxCharacters?: number; maxParts?: number } = {},
+): { parts: T[]; omitted: number } {
+  const maxCharacters = options.maxCharacters ?? MESSAGE_PARTS_CHARACTER_LIMIT
+  const maxParts = options.maxParts ?? MESSAGE_PART_COUNT_LIMIT
+  let start = parts.length
+  let count = 0
+  let size = 0
+  for (let index = parts.length - 1; index >= 0 && count < maxParts; index--) {
+    const next = size + (JSON.stringify(parts[index])?.length ?? 0)
+    if (next > maxCharacters) break
+    size = next
+    count++
+    start = index
+  }
+  return { parts: parts.slice(start), omitted: start }
+}
+
+export async function fetchMessageJSON(
+  client: KiloClient,
+  input: { sessionID: string; messageID: string; workspaceDir: string },
+) {
+  const result = await retry(() =>
+    client.session.message(
+      { sessionID: input.sessionID, messageID: input.messageID, directory: input.workspaceDir },
+      { throwOnError: true },
+    ),
+  )
+  return JSON.stringify(result.data, null, 2)
 }
 
 export async function fetchMessagePage(

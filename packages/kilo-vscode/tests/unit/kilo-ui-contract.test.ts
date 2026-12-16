@@ -380,9 +380,9 @@ describe("Assistant transcript spacing contract (source)", () => {
     expect(css).toMatch(/\.vscode-session-turn\[data-row="assistant"\]\s*\{\s*padding-bottom: 6px;/)
   })
 
-  it("removes spacing from assistant rows without visible content", () => {
+  it("removes spacing from assistant rows without visible content or an omission notice", () => {
     expect(css).toMatch(
-      /\.vscode-session-turn\[data-row="assistant"\]:has\(> \.vscode-session-turn-assistant:empty\)\s*\{\s*padding-bottom: 0;/,
+      /\.vscode-session-turn\[data-row="assistant"\]:has\(> \.vscode-session-turn-assistant:empty\):not\(\s*:has\(\[data-slot="transcript-large-message"\]\)\s*\)\s*\{\s*padding-bottom: 0;/,
     )
   })
 })

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "bun:test"
-import { boundMessagePage, fetchMessagePage } from "../../src/kilo-provider/message-page"
+import {
+  boundMessageParts,
+  boundMessagePage,
+  fetchMessageJSON,
+  fetchMessagePage,
+} from "../../src/kilo-provider/message-page"
 
 type Message = {
   info: { id: string; role: "user" | "assistant"; parentID?: string; summary?: boolean; time: { created: number } }
@@ -388,5 +393,62 @@ describe("boundMessagePage", () => {
       maxCharacters: 1,
     })
     expect(full.items.map((item) => item.info.id)).toEqual(["m1", "m2"])
+  })
+})
+
+describe("boundMessageParts", () => {
+  const parts = Array.from({ length: 10 }, (_, index) => ({ id: `p${index}`, text: `${index}` }))
+
+  it("keeps the newest parts up to the count limit", () => {
+    expect(boundMessageParts(parts, { maxParts: 3, maxCharacters: Number.POSITIVE_INFINITY })).toEqual({
+      parts: parts.slice(-3),
+      omitted: 7,
+    })
+  })
+
+  it("stops before the first older part that exceeds the character budget", () => {
+    const sized = [
+      { id: "old", text: "x".repeat(100) },
+      { id: "new", text: "y".repeat(20) },
+    ]
+    const newestSize = JSON.stringify(sized[1]).length
+    const bounded = boundMessageParts(sized, { maxParts: 10, maxCharacters: newestSize })
+    expect(bounded).toEqual({ parts: [sized[1]], omitted: 1 })
+  })
+
+  it("omits every part when even the newest exceeds the character budget", () => {
+    const bounded = boundMessageParts(parts, { maxParts: 10, maxCharacters: 1 })
+    expect(bounded).toEqual({ parts: [], omitted: parts.length })
+  })
+
+  it("returns all parts without an omission count within both limits", () => {
+    expect(boundMessageParts(parts, { maxParts: 10, maxCharacters: 100_000 })).toEqual({ parts, omitted: 0 })
+  })
+})
+
+describe("fetchMessageJSON", () => {
+  it("requests the complete message from its owning session and formats the result", async () => {
+    let request: Record<string, unknown> | undefined
+    const full = { info: { id: "m1" }, parts: [{ id: "p1", text: "complete" }] }
+    const client = {
+      session: {
+        message: async (params: Record<string, unknown>, options: Record<string, unknown>) => {
+          request = { params, options }
+          return { data: full }
+        },
+      },
+    }
+
+    const content = await fetchMessageJSON(client as never, {
+      sessionID: "s1",
+      messageID: "m1",
+      workspaceDir: "/repo",
+    })
+
+    expect(request).toEqual({
+      params: { sessionID: "s1", messageID: "m1", directory: "/repo" },
+      options: { throwOnError: true },
+    })
+    expect(content).toBe(JSON.stringify(full, null, 2))
   })
 })

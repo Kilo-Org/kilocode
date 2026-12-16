@@ -261,6 +261,7 @@ type ProviderInternals = {
   currentSession: { id: string; directory?: string; cost?: number; revert?: { messageID: string } } | null
   contextSessionID: string | undefined
   sessionDirectories: Map<string, string>
+  sessionGitDirectories: Map<string, string>
   sessionStatusMap: Map<string, string>
   owners: Map<string, { dir: string; project: string }>
   trackedSessionIds: Set<string>
@@ -291,11 +292,13 @@ type ProviderInternals = {
   handleSetSandboxDefault: (enabled: boolean, requestID: string, directory?: string) => Promise<void>
   handleToggleSandbox: (input: { sessionID: string; requestID: string }) => Promise<void>
   refreshGitStatus: (directory?: string, sessionID?: string) => Promise<void>
+  refreshGitStatusFromParts: (parts: Iterable<unknown>, sessionID?: string, recover?: boolean) => Promise<boolean>
   handleLoadMessages: (
     sid: string,
     opts?: { mode?: string; before?: string; limit?: number; focus?: boolean },
   ) => Promise<void>
   handleSyncSession: (sid: string, parent?: string) => Promise<void>
+  handleOpenMessageInEditor: (sid: string, mid: string) => Promise<void>
   releaseChildSession: (sid: string) => void
   handleDeleteSession: (sid: string) => Promise<void>
   handleDeleteMessage: (sid: string, mid: string, rid?: string) => Promise<void>
@@ -1262,6 +1265,17 @@ describe("KiloProvider.handleLoadMessages / focus mode freshness", () => {
     expect(calls).toContainEqual({ directory: "/repo/frontend/src", sessionID: "s1" })
   })
 
+  it("skips scanning message parts when the session Git directory is already known", async () => {
+    const { internal } = makeProvider(createClient())
+    internal.sessionGitDirectories.set("s1", "/repo")
+    internal.refreshGitStatus = async () => {}
+    const parts = (function* () {
+      throw new Error("parts should not be scanned")
+    })()
+
+    await expect(internal.refreshGitStatusFromParts(parts, "s1", true)).resolves.toBe(true)
+  })
+
   it("stops background processes for the previous session when switching sessions", async () => {
     const client = createClient({
       sessionData: { id: "s2", directory: "/repo/worktree", time: { created: 1, updated: 1 } },
@@ -2134,6 +2148,71 @@ describe("KiloProvider.handleLoadMessages / prepend into deleted session", () =>
       (msg) => typeof msg === "object" && msg && (msg as { type?: unknown }).type === "messagesLoaded",
     )
     expect(loaded).toEqual([])
+  })
+})
+
+describe("KiloProvider large message payloads", () => {
+  it("bounds an 8,806-part message to the newest 128 parts with an omission count", async () => {
+    const total = 8_806
+    const omitted = total - 128
+    const historical = {
+      ...mkMessage("m1", "user", 10),
+      parts: Array.from({ length: total }, (_, index) => ({
+        id: `p${index}`,
+        sessionID: "s1",
+        messageID: "m1",
+        type: "text",
+        text: `${index}`,
+      })),
+    }
+    const client = createClient({ messagesData: [historical] })
+    const { provider, internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    try {
+      await internal.handleLoadMessages("s1", { mode: "prepend", limit: 80 })
+
+      const loaded = sent.find(
+        (msg): msg is { type: "messagesLoaded"; messages: Array<Record<string, unknown>> } =>
+          typeof msg === "object" && msg !== null && (msg as { type?: unknown }).type === "messagesLoaded",
+      )
+      expect(loaded?.messages).toHaveLength(1)
+      const message = loaded!.messages[0]!
+      expect(message.partsTruncated).toBe(omitted)
+      expect((message.parts as Array<{ id: string }>).map((part) => part.id)).toEqual(
+        historical.parts.slice(omitted).map((part) => part.id),
+      )
+      expect(JSON.stringify(message.parts).length).toBeLessThan(100_000)
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  it("opens the complete fetched message in a JSON editor instead of sending it to the webview", async () => {
+    const full = { info: { id: "m1", sessionID: "s1" }, parts: [{ id: "p1", text: "full" }] }
+    const requests: Array<Record<string, unknown>> = []
+    const client = createClient()
+    Object.assign(client.session, {
+      message: async (params: Record<string, unknown>) => {
+        requests.push(params)
+        return { data: full }
+      },
+    })
+    const { provider, internal } = makeProvider(client)
+    const opened = spyOn(vscode.workspace, "openTextDocument")
+    const shown = spyOn(vscode.window, "showTextDocument")
+
+    try {
+      await internal.handleOpenMessageInEditor("s1", "m1")
+
+      expect(requests).toEqual([{ sessionID: "s1", messageID: "m1", directory: "/repo" }])
+      expect(opened).toHaveBeenCalledWith({ content: JSON.stringify(full, null, 2), language: "json" })
+      expect(shown).toHaveBeenCalledOnce()
+    } finally {
+      opened.mockRestore()
+      shown.mockRestore()
+      provider.dispose()
+    }
   })
 })
 

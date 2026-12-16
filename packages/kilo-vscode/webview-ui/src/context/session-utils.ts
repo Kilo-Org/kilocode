@@ -263,18 +263,29 @@ export function reconcileSessionToolParts(tools: ToolPart[]) {
   return reconcile(tools, { key: "id" })
 }
 
+export function toSessionToolPart(part: Part, msg: { id: string; sessionID?: string }): ToolPart | undefined {
+  if (part.type !== "tool") return undefined
+  return withMessage(part, msg)
+}
+
 export function upsertSessionToolPart(
   current: ToolPart[],
   part: Part,
   msg: { id: string; sessionID?: string },
 ): ToolPart[] {
-  if (part.type !== "tool") return current
-  const next = withMessage(part, msg)
+  const next = toSessionToolPart(part, msg)
+  if (!next) return current
   const index = current.findIndex((item) => item.id === part.id)
   if (index < 0) return [...current, next]
   const tools = current.slice()
   tools[index] = next
   return tools
+}
+
+export function upsertSessionToolPartInPlace(tools: ToolPart[], next: ToolPart) {
+  const index = tools.findIndex((item) => item.id === next.id)
+  if (index < 0) tools.push(next)
+  else tools[index] = next
 }
 
 export function removeSessionToolPart(current: readonly ToolPart[], partID: string): ToolPart[] {
