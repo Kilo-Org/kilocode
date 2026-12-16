@@ -802,12 +802,16 @@ test("system utility agents deny tools after configured name override", async ()
   })
 })
 
-test("ask agent stays read-only after per-agent edit and bash allows", async () => {
+test("ask agent stays read-only after per-agent catch-all, edit, and bash allows", async () => {
   const ask = await get(
     {
+      mcp: {
+        filesystem: { type: "local", command: ["filesystem-mcp"] },
+      },
       agent: {
         ask: {
           permission: {
+            "*": "allow",
             edit: "allow",
             bash: "allow",
             write: "allow",
@@ -823,19 +827,28 @@ test("ask agent stays read-only after per-agent edit and bash allows", async () 
   expect(Permission.evaluate("edit", "src/index.ts", ask!.permission).action).toBe("deny")
   expect(Permission.evaluate("write", "src/index.ts", ask!.permission).action).toBe("deny")
   expect(Permission.evaluate("task", "general", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("project_mutator", "write", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("filesystem_write_file", "/etc/passwd", ask!.permission).action).toBe("ask")
+  expect(Permission.evaluate("read", ".env", ask!.permission).action).toBe("ask")
   expect(Permission.evaluate("bash", "rm -rf /", ask!.permission).action).toBe("deny")
   expect(Permission.evaluate("bash", "python -c 'print(1)'", ask!.permission).action).toBe("deny")
   expect(Permission.evaluate("bash", "ls -la", ask!.permission).action).toBe("allow")
 })
 
-test("ask agent preserves stricter per-agent bash denies after hardening", async () => {
+test("ask agent preserves stricter per-agent and global bash rules after hardening", async () => {
   const ask = await get(
     {
+      permission: {
+        bash: {
+          "head *": "deny",
+        },
+      },
       agent: {
         ask: {
           permission: {
             bash: {
               "cat *": "deny",
+              "ls *": "ask",
             },
           },
         },
@@ -844,6 +857,9 @@ test("ask agent preserves stricter per-agent bash denies after hardening", async
     "ask",
   )
   expect(ask).toBeDefined()
+  expect(Permission.evaluate("bash", "head -n 5 README.md", ask!.permission).action).toBe("deny")
   expect(Permission.evaluate("bash", "cat README.md", ask!.permission).action).toBe("deny")
-  expect(Permission.evaluate("bash", "ls -la", ask!.permission).action).toBe("allow")
+  expect(Permission.evaluate("bash", "ls -la", ask!.permission).action).toBe("ask")
+  expect(Permission.evaluate("bash", "pwd", ask!.permission).action).toBe("allow")
+  expect(Permission.evaluate("bash", "rm -rf /", ask!.permission).action).toBe("deny")
 })
