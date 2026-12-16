@@ -21,7 +21,7 @@ import { useModelPreferences } from "../context/model-preferences"
 import { useWorkStyleOptional } from "../context/work-style"
 import { getVSCodeAPI } from "../context/vscode"
 import { movePromptHistory } from "../hooks/usePromptHistory"
-import { kiloSettings } from "./kilo-settings"
+import { chatMaxWidth, kiloSettings } from "./kilo-settings"
 import { TaskHeader } from "../components/chat/TaskHeader"
 import { SessionDock } from "../components/chat/SessionDockWorking"
 import {
@@ -678,7 +678,7 @@ export function SessionView(props: {
   return (
     <TranscriptSearchProvider>
       <AgentAvatarPalette ids={siblings()}>
-        <div class="chat-view" data-session-id={session()}>
+        <div class="chat-view" data-session-id={session()} style={{ "--chat-readable-width": chatMaxWidth() }}>
           {props.tabStrip}
           <Show when={session()} keyed>
             {(id) => (
