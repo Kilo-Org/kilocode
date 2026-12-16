@@ -19,7 +19,7 @@ import java.awt.event.MouseEvent
 class BackgroundAgentToolbarStressTest : BasePlatformTestCase() {
 
     fun `test agent churn retains stable avatar controls and stays bounded`() {
-        val toolbar = BackgroundAgentToolbar(false, { _, _ -> }, {}, {})
+        val toolbar = BackgroundAgentToolbar(false, { _, _ -> }, {}, {}, {})
         toolbar.update(listOf(agent("job1"), agent("job2"), agent("job3")))
         val first = toolbar.triggerAvatar("job1")
         val second = toolbar.triggerAvatar("job2")
@@ -48,7 +48,7 @@ class BackgroundAgentToolbarStressTest : BasePlatformTestCase() {
 
     fun `test unique job churn keeps trigger and live popup bounded`() {
         var slot = 1
-        val toolbar = BackgroundAgentToolbar(false, { _, _ -> }, {}, {}, avatarColor = { slot })
+        val toolbar = BackgroundAgentToolbar(false, { _, _ -> }, {}, {}, {}, avatarColor = { slot })
         toolbar.update(listOf(agent("job0")))
         layout(toolbar)
         val retained = checkNotNull(toolbar.triggerAvatar("job0")) as JBLabel

@@ -1988,6 +1988,14 @@ class SessionController(
         }
     }
 
+    /** Hide terminal background-agent rows locally without deleting their sessions or job records. */
+    @RequiresEdt
+    fun clearBackgroundAgents(jobs: Set<String>) {
+        assertEdt()
+        if (jobs.isEmpty()) return
+        updateModel { model.clearBackgroundAgents(jobs) }
+    }
+
     /**
      * Continue foreground task [job] (its child session id) in the background. Returns immediately;
      * the strip picks up the promoted job on the next background-jobs poll. Surfaces a notification

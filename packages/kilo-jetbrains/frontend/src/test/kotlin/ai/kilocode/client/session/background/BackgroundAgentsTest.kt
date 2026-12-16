@@ -52,6 +52,14 @@ class BackgroundAgentsTest : TestCase() {
         assertEquals(BackgroundAgentStatus.ERROR, rows["error"]!!.status)
     }
 
+    fun `test clear hides terminal agents but resumed and waiting agents remain visible`() {
+        val cleared = setOf("done", "running", "waiting")
+
+        assertFalse(BackgroundAgents.visible(agent("done", BackgroundAgentStatus.COMPLETED), cleared))
+        assertTrue(BackgroundAgents.visible(agent("running", BackgroundAgentStatus.RUNNING), cleared))
+        assertTrue(BackgroundAgents.visible(agent("waiting", BackgroundAgentStatus.COMPLETED, waiting = true), cleared))
+    }
+
     fun `test order puts running and waiting agents first, stable within each group`() {
         val done = agent("done1", status = BackgroundAgentStatus.COMPLETED)
         val running = agent("running1", status = BackgroundAgentStatus.RUNNING)

@@ -6,7 +6,7 @@ enum class BackgroundAgentStatus { RUNNING, COMPLETED, CANCELLED, ERROR }
 /**
  * One row in the background-agent toolbar and popup, derived from a [ai.kilocode.rpc.dto.BackgroundJobDto].
  *
- * [job] is the job id — the cancellation key. [session] is the child session id — the key used to
+ * [job] is the job id — the cancellation/clear key. [session] is the child session id — the key used to
  * open its transcript. For a `task`-tool job the CLI uses the child session id as the job id, so the
  * two are equal in practice, but they are kept distinct to match the wire shape.
  */

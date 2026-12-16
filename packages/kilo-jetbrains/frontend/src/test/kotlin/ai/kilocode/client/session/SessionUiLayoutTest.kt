@@ -172,6 +172,23 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(toolbar!!.isVisible)
         assertTrue(javax.swing.SwingUtilities.isDescendingFrom(toolbar, dock))
         assertSame(toolbar, dock.agentToolbar())
+
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setBackgroundAgents(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.COMPLETED,
+                    ),
+                ),
+            )
+            controller().clearBackgroundAgents(setOf("job1"))
+        }
+        pumpEdt()
+
+        assertFalse(toolbar.isVisible)
     }
 
     fun `test readonly session omits dock`() {

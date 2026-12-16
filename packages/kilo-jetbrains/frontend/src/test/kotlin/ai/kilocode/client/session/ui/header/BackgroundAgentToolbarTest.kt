@@ -327,6 +327,27 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         )
     }
 
+    fun `test clear beside done label clears every agent`() {
+        val cleared = mutableListOf<Set<String>>()
+        val toolbar = toolbar(onClear = { cleared.add(it) })
+        toolbar.update(
+            listOf(
+                agent("done1", BackgroundAgentStatus.COMPLETED),
+                agent("done2", BackgroundAgentStatus.CANCELLED),
+                agent("done3", BackgroundAgentStatus.ERROR),
+            ),
+        )
+        val popup = popup(toolbar)
+        val label = popup.visibleHeaderLabels().single()
+        val clear = popup.buttons().single { it.label() == KiloBundle.message("session.header.agents.clear") }
+
+        assertEquals(KiloBundle.message("session.header.agents.done.many", 3), label.text)
+        assertTrue(SwingUtilities.isDescendingFrom(clear, label.parent))
+        clear.click()
+
+        assertEquals(listOf(setOf("done1", "done2", "done3")), cleared)
+    }
+
     private fun popup(toolbar: BackgroundAgentToolbar) = Tree(toolbar.popupContent())
 
     private fun clickRow(tree: Tree) {
@@ -394,8 +415,9 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         onOpen: (String, String) -> Unit = { _, _ -> },
         onCancel: (String) -> Unit = {},
         onCancelAll: (List<String>) -> Unit = {},
+        onClear: (Set<String>) -> Unit = {},
         avatarColor: (String) -> Int? = { null },
-    ) = BackgroundAgentToolbar(readonly, onOpen, onCancel, onCancelAll, avatarColor)
+    ) = BackgroundAgentToolbar(readonly, onOpen, onCancel, onCancelAll, onClear, avatarColor)
 
     private fun agent(
         job: String,
