@@ -73,7 +73,7 @@ apple_intermediate DeveloperIDG2CA f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd
 
 GITHUB_ACTION_PATH="$PWD/.github/actions/kilo-credentials" \
   INPUT_WORKLOAD=ci-kilocode-release-macos \
-  INPUT_STS_URL=https://sts.kiloapps.io \
+  INPUT_STS_URL=https://sts.kilo-sts.dev \
   INPUT_SECRETS=$'OSX_BUILD_CERTIFICATE_BASE64\nOSX_P12_PASSWORD' \
   bash .github/actions/kilo-credentials/kilo-credentials.sh --files-to "$temp"
 base64 --decode -i "$temp/OSX_BUILD_CERTIFICATE_BASE64" -o "$temp/certificate.p12"

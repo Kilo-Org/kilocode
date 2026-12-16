@@ -101,7 +101,7 @@ function run(
         ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-token-value",
         INPUT_REPOSITORIES: "Kilo-Org/kilocode",
         INPUT_PERMISSIONS: "contents: write\npull_requests: write\n",
-        INPUT_STS_URL: "https://sts.kiloapps.io",
+        INPUT_STS_URL: "https://sts.kilo-sts.dev",
         ...inputs,
       },
     })

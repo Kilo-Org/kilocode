@@ -17,6 +17,10 @@ inputs:
     description: "Workflows permission for the token (read or write)"
     required: false
     default: ""
+  app-slug:
+    description: "GitHub App slug for local git user identity (must match the App STS mints for this job; STS selects the App from OIDC claims)"
+    required: false
+    default: "kilo-maintainer"
   # kilocode_change end
 outputs:
   token:
@@ -24,7 +28,7 @@ outputs:
     value: ${{ steps.apptoken.outputs.token }}
   app-slug:
     description: "GitHub App slug"
-    value: "kilo-maintainer" # kilocode_change
+    value: ${{ inputs['app-slug'] }} # kilocode_change
 runs:
   using: "composite"
   steps:
@@ -38,8 +42,13 @@ runs:
         PERM_CONTENTS: ${{ inputs['permission-contents'] }}
         PERM_PULL_REQUESTS: ${{ inputs['permission-pull-requests'] }}
         PERM_WORKFLOWS: ${{ inputs['permission-workflows'] }}
+        APP_SLUG: ${{ inputs['app-slug'] }}
       run: |
         set -euo pipefail
+        if [[ ! "$APP_SLUG" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          echo "::error::setup-git-committer requires a valid app-slug (got '${APP_SLUG}')"
+          exit 1
+        fi
         repos=()
         while IFS= read -r item || [ -n "$item" ]; do
           item=$(printf '%s' "$item" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -82,7 +91,7 @@ runs:
     - name: Configure git user
       # kilocode_change start
       env:
-        APP_SLUG: kilo-maintainer
+        APP_SLUG: ${{ inputs['app-slug'] }}
       run: |
         git config --global user.name "${APP_SLUG}[bot]"
         git config --global user.email "${APP_SLUG}[bot]@users.noreply.github.com"

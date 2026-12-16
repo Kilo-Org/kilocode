@@ -10,9 +10,9 @@ inputs:
     description: "Newline-separated name: level pairs (for example contents: write, pull_requests: write) to request (must be a subset of the policy github-app-token grant)"
     required: true
   sts-url:
-    description: "STS origin, https://sts.kiloapps.io or https://sts-staging.kiloapps.io; also the audience of the GitHub OIDC token"
+    description: "STS origin, https://sts.kilo-sts.dev or https://sts-staging.kiloapps.io; also the audience of the GitHub OIDC token"
     required: false
-    default: "https://sts.kiloapps.io"
+    default: "https://sts.kilo-sts.dev"
 outputs:
   token:
     description: "Short-lived GitHub App installation token (masked in the job log)"
