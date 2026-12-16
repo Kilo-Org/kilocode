@@ -477,6 +477,25 @@ Add the [Context7](https://github.com/upstash/context7) MCP server for documenta
 }
 ```
 
+### Floo
+
+Add the [Floo](https://getfloo.com/docs/guides/mcp) MCP server to build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP. Set `FLOO_KEY` to your Floo API key, or omit the `headers` block and Kilo Code will start the OAuth flow when you connect:
+
+```json
+{
+  "mcp": {
+    "floo": {
+      "type": "remote",
+      "url": "https://api.getfloo.com/mcp",
+      "enabled": true,
+      "headers": {
+        "Authorization": "Bearer {env:FLOO_KEY}"
+      }
+    }
+  }
+}
+```
+
 ### Everything Test Server
 
 Add the test MCP server for development:
