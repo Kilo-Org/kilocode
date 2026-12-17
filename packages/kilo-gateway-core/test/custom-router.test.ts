@@ -472,7 +472,7 @@ describe("per-purpose access", () => {
     const denied = await Effect.runPromise(Effect.flip(KiloCustomRouter.list(account)))
     expect(denied).toMatchObject({ code: "unauthorized", status: 401 })
     expect(KiloCustomRouter.describe(denied)).toBe(
-      "Sign in to Kilo to use a custom auto router. Run `kilo account login`.",
+      "Sign in to Kilo to use a custom auto router. Run `kilo2 account login`.",
     )
     worker.state.decideStatus = 403
     const forbidden = await Effect.runPromise(Effect.flip(KiloCustomRouter.decide(account, ask)))
