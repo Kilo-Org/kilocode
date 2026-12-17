@@ -24,14 +24,17 @@ export const HostedScopes = {
   repositories: "kilo-api:cloud-agent.repositories.read",
 } as const
 export type HostedScope = (typeof HostedScopes)[keyof typeof HostedScopes]
+export const HostedOrganizationRepositoryScope = "kilo-api:cloud-agent.sessions.read" as const
+export type HostedCredentialScope = HostedScope | typeof HostedOrganizationRepositoryScope
 const CLOUD_AGENT_AUDIENCE = "cloud-agent-next"
 const hostedScopes = Object.values(HostedScopes)
+const hostedWorkerScopes = [HostedScopes.read, HostedScopes.write, HostedScopes.delete]
 const LIVE_SCOPE = "session-ingest:live.connect"
 const INGEST_SCOPE = "session-ingest:sessions.write"
 const INGEST_AUDIENCE = "session-ingest"
 const EVENT_SCOPE = "event-service:events.subscribe"
 const EVENT_AUDIENCE = "event-service"
-const SESSION_READ_SCOPE = "kilo-api:cloud-agent.sessions.read"
+const SESSION_READ_SCOPE = HostedOrganizationRepositoryScope
 const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE} ${SESSION_READ_SCOPE}`
 const RELAY_SCOPE = `${LIVE_SCOPE} ${INGEST_SCOPE}`
 const ROSTER_SCOPE = "session-ingest:live.register"
@@ -523,7 +526,12 @@ export type AccountClient = {
     signal: AbortSignal,
     check: () => void,
   ) => Promise<Response>
-  hostedCredential: (grant: Grant, scope: HostedScope, signal: AbortSignal) => Promise<string>
+  hostedCredential: (
+    grant: Grant,
+    policy: PolicyGrant | undefined,
+    scope: HostedCredentialScope,
+    signal: AbortSignal,
+  ) => Promise<string>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   registerRelaySession: (
     grant: Grant,
@@ -804,7 +812,7 @@ export function client(
   ) {
     const device = signer(grant.key)
     // The organization grant also carries the profile scope, so its holder can read the organization balance.
-    const ask = `${POLICY_SCOPE} ${PROFILE_SCOPE} ${SESSION_READ_SCOPE}`
+    const ask = [POLICY_SCOPE, PROFILE_SCOPE, SESSION_READ_SCOPE, ...(where.ingest ? hostedWorkerScopes : [])].join(" ")
     let issued: Issued
     if (kind === "device") {
       issued = await deviceLogin(ask, org, device, display, signal, policyTarget)
@@ -873,7 +881,7 @@ export function client(
 
   async function mintScopedToken(
     grant: Grant,
-    destination: Destination | "events" | "roster" | HostedScope,
+    destination: Destination | "events" | "roster" | HostedCredentialScope,
     signal: AbortSignal,
     org?: string,
     sent = false,
@@ -888,7 +896,10 @@ export function client(
             ? rosterTarget
             : {
                 scope: destination,
-                audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
+                audience:
+                  destination === HostedScopes.repositories || destination === SESSION_READ_SCOPE
+                    ? PROFILE_AUDIENCE
+                    : CLOUD_AGENT_AUDIENCE,
               }
     // The account grant names the organization it mints for; an organization grant repeats its own binding.
     const params = tokenParams(
@@ -899,68 +910,92 @@ export function client(
       },
       target,
     )
-    const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
-      (error: unknown) => {
-        if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
-          throw new GatewayReauthorizationRequired()
-        }
-        if (error instanceof OAuthError && hostedScopes.some((scope) => scope === destination)) {
-          if (error.code === "invalid_scope") {
-            throw new AccountError("Sign out of Kilo and sign in again to authorize hosted sessions", "reconnect_required")
-          }
-          if (error.status === 403 || error.code === "invalid_target") {
-            throw new AccountError("Kilo refused hosted session access", "denied")
-          }
-        }
-        if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
-          throw new SessionIngestReauthorizationRequired()
-        }
-        if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
-          throw new EventsReauthorizationRequired()
-        }
-        if (
-          typeof destination === "string" &&
-          destination.startsWith("auto-routing") &&
-          error instanceof OAuthError
-        ) {
-          if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
-          if (error.status === 403 || error.code === "invalid_target")
-            throw new AccountError("Kilo refused auto-routing access for this account", "denied")
-        }
-        if (destination === "session-read" && error instanceof OAuthError) {
+    const {
+      answer,
+      sub,
+      sid,
+      org: issuedOrg,
+      expiresAt,
+    } = await tokens(params, signer(grant.key), signal, target).catch((error: unknown) => {
+      if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
+        throw new GatewayReauthorizationRequired()
+      }
+      if (
+        error instanceof OAuthError &&
+        (hostedScopes.some((scope) => scope === destination) || destination === SESSION_READ_SCOPE)
+      ) {
           if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
-            throw new AccountError(
-              bound !== undefined && !sent
-                ? "Authorize the selected organization again to read cloud sessions."
-                : "Reconnect your Kilo account to read cloud sessions.",
-              "reconnect_required",
-            )
-          }
-          if (error.code === "interaction_required")
-            throw new AccountError("Authorize the selected organization to read cloud sessions.", "organization_access_blocked")
-          if (error.status === 403 || error.code === "invalid_target" || error.code === "access_denied")
-            throw new AccountError("Kilo refused cloud session access", "denied")
+          throw new AccountError(
+            bound === undefined
+              ? "Sign out of Kilo and sign in again to authorize hosted sessions"
+              : "Authorize the selected organization again to use hosted sessions",
+            "reconnect_required",
+          )
         }
-        if (!(destination === "org-balance" && !sent) && error instanceof OAuthError && error.code === "invalid_grant")
-          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
-        if (
-          (destination === "live" || destination === "roster" || destination === "registration") &&
-          error instanceof OAuthError &&
-          error.status >= 400 &&
-          error.status < 500 &&
-          error.status !== 429
-        )
-          throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
-        throw scopedRequestFailure(error)
-      },
-    )
+        if (error.code === "interaction_required") {
+          throw new AccountError(
+            "Authorize the selected organization to use hosted sessions",
+            "organization_access_blocked",
+          )
+        }
+        if (error.status === 403 || error.code === "invalid_target" || error.code === "access_denied") {
+          throw new AccountError("Kilo refused hosted session access", "denied")
+        }
+      }
+      if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
+        throw new SessionIngestReauthorizationRequired()
+      }
+      if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
+        throw new EventsReauthorizationRequired()
+      }
+      if (
+        typeof destination === "string" &&
+        destination.startsWith("auto-routing") &&
+        error instanceof OAuthError
+      ) {
+        if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
+        if (error.status === 403 || error.code === "invalid_target")
+          throw new AccountError("Kilo refused auto-routing access for this account", "denied")
+      }
+      if (destination === "session-read" && error instanceof OAuthError) {
+        if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
+          throw new AccountError(
+            bound !== undefined && !sent
+              ? "Authorize the selected organization again to read cloud sessions."
+              : "Reconnect your Kilo account to read cloud sessions.",
+            "reconnect_required",
+          )
+        }
+        if (error.code === "interaction_required")
+          throw new AccountError("Authorize the selected organization to read cloud sessions.", "organization_access_blocked")
+        if (error.status === 403 || error.code === "invalid_target" || error.code === "access_denied")
+          throw new AccountError("Kilo refused cloud session access", "denied")
+      }
+      if (!(destination === "org-balance" && !sent) && error instanceof OAuthError && error.code === "invalid_grant")
+        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
+      if (
+        (destination === "live" || destination === "roster" || destination === "registration") &&
+        error instanceof OAuthError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 429
+      )
+        throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
+      throw scopedRequestFailure(error)
+    })
     if (
       answer.refresh_token !== undefined ||
       answer.refresh_token_expires_in !== undefined ||
       sub !== grant.sub ||
-      issuedOrg !== bound ||
       sid !== grant.sid
     ) {
+      if (destination === "org-balance") throw new OrgBalanceMismatch()
+      throw new AccountError("Unexpected Kilo grant binding")
+    }
+    if (issuedOrg !== bound) {
+      if (hostedScopes.some((scope) => scope === destination) || destination === SESSION_READ_SCOPE) {
+        throw new AccountError("Kilo issued a hosted credential for a different organization", "account_mismatch")
+      }
       if (destination === "org-balance") throw new OrgBalanceMismatch()
       throw new AccountError("Unexpected Kilo grant binding")
     }
@@ -1416,7 +1451,11 @@ export function client(
     sessionRead,
     eventTicket,
     ingestCredential,
-    hostedCredential: async (grant, scope, signal) => (await mintScopedToken(grant, scope, signal)).access,
+    hostedCredential: async (grant, policy, scope, signal) => {
+      const shared = policy?.refresh === grant.refresh
+      const source = shared ? grant : (policy ?? grant)
+      return (await mintScopedToken(source, scope, signal, policy?.org.toLowerCase(), shared)).access
+    },
     liveConnectCredential,
     registerRelaySession,
     acquireRoster,

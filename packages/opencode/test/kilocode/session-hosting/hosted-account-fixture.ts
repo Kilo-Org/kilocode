@@ -1,13 +1,22 @@
 import type { CloudAuth } from "@/kilocode/cloud/auth"
-import { AccountError, type HostedScope } from "@/kilocode/account/uts"
+import { AccountError, type HostedCredentialScope } from "@/kilocode/account/uts"
 
 export function testAccount(
-  token: string | ((scope: HostedScope) => string) | undefined,
+  token: string | ((scope: HostedCredentialScope) => string) | undefined,
   userID = "local-fixture-user",
+  organizationID?: string,
 ): CloudAuth.LoadHostedAccount {
   return async () => {
     if (!token) throw new AccountError("No managed account", "inactive")
-    return { userID, ingestOwner: "fixture-owner", signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: async (scope) => typeof token === "function" ? token(scope) : token }
+    return {
+      userID,
+      ...(organizationID ? { organizationID } : {}),
+      ingestOwner: "fixture-owner",
+      signal: new AbortController().signal,
+      check() {},
+      hold: () => () => {},
+      credential: async (scope) => (typeof token === "function" ? token(scope) : token),
+    }
   }
 }
 

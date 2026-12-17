@@ -23,7 +23,7 @@ import {
   type AccountClient,
   type Environment,
   type Grant,
-  type HostedScope,
+  type HostedCredentialScope,
   type PersonalProfile,
   type PolicyGrant,
   type SessionReadRequest,
@@ -33,6 +33,7 @@ import { waitForAccount } from "./wait"
 
 export interface HostedAccount {
   userID: string
+  organizationID?: string
   /** The Session Ingest owner of this account; acknowledged ingest for its hosted work uploads only as this owner. */
   ingestOwner: string
   signal: AbortSignal
@@ -42,14 +43,7 @@ export interface HostedAccount {
    * polled so a change by another process aborts `signal`; with none held, nothing polls.
    */
   hold(): () => void
-  credential(scope: HostedScope, signal: AbortSignal): Promise<string>
-}
-
-/** The account has an organization selected (`kilo account select-organization`), which hosted sessions cannot use yet. */
-export class HostedOrganizationSelected extends AccountError {
-  constructor() {
-    super("Hosted sessions do not support the selected organization", "not_available_in_this_mode")
-  }
+  credential(scope: HostedCredentialScope, signal: AbortSignal): Promise<string>
 }
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
@@ -233,9 +227,14 @@ export function managedAccount(
     return lease.version === null ? undefined : projectedVersion(lease.version, lease.organization)
   }
   let cached: Snapshot | undefined
-  let hostedLease:
-    | { stamp: string | null; cancel: AbortController; held: number; timer: NodeJS.Timeout | undefined }
-    | undefined
+  type HostedLease = {
+    key: string
+    stamp: string | null
+    cancel: AbortController
+    held: number
+    timer: NodeJS.Timeout | undefined
+  }
+  const hostedLeases = new Map<string, HostedLease>()
   let refreshing: Flight | undefined
   let flightGeneration = 0
   let throttled: { stamp: string | null; until: number } | undefined
@@ -256,12 +255,16 @@ export function managedAccount(
     }
   }
 
-  function retireHostedLease() {
-    if (!hostedLease) return
-    const { cancel, timer } = hostedLease
-    hostedLease = undefined
+  function retireHostedLease(lease: HostedLease) {
+    if (hostedLeases.get(lease.key) !== lease) return
+    hostedLeases.delete(lease.key)
+    const { cancel, timer } = lease
     clearInterval(timer)
     cancel.abort(fail("inactive"))
+  }
+
+  function retireHostedLeases() {
+    for (const lease of hostedLeases.values()) retireHostedLease(lease)
   }
 
   async function waitForStoreRead(released: Promise<void>, signal: AbortSignal) {
@@ -432,7 +435,7 @@ export function managedAccount(
       ...(reconnect ? { reconnect } : {}),
     } satisfies FlowState
     cached = undefined
-    retireHostedLease()
+    retireHostedLeases()
     state = owner
     return challenge.promise
   }
@@ -573,7 +576,9 @@ export function managedAccount(
       let readGeneration = flightGeneration
       try {
         stamp = version()
-        if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
+        for (const lease of hostedLeases.values()) {
+          if (lease.stamp !== stamp) retireHostedLease(lease)
+        }
         const force = refresh && retry === 0
         let snapshot = cached
         if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
@@ -703,6 +708,7 @@ export function managedAccount(
     published = undefined
     selection = undefined
     flightGeneration++
+    retireHostedLeases()
     return true
   }
 
@@ -1048,15 +1054,8 @@ export function managedAccount(
     return selection.org
   }
 
-  /**
-   * The managed account for hosted work. Unless the action is explicitly personal, a stored organization selection
-   * refuses it: the local selection is checked before any account validation, and the validated snapshot's own record
-   * is checked again, so a selection published while validating never yields a personal credential.
-   */
+  /** The managed account for hosted work, bound to either Personal or the selected organization policy. */
   async function hostedAccount(options?: { personal?: boolean }): Promise<HostedAccount> {
-    if (!options?.personal && state.phase === "idle" && (await selectedOrganization())) {
-      throw new HostedOrganizationSelected()
-    }
     const { state: status } = await read()
     const owner = state
     const snapshot = cached
@@ -1064,29 +1063,49 @@ export function managedAccount(
     if (status.state !== "signed_in" || !snapshot) {
       throw fail(status.state === "pending" ? "sign_in_in_progress" : "inactive")
     }
-    const { grant, oauth, version: stamp, organization } = snapshot.lease
-    if (!options?.personal && organization) throw new HostedOrganizationSelected()
+    const { grant, oauth, version: stamp, organization, policy } = snapshot.lease
+    if (!options?.personal && organization !== policy?.org) {
+      throw fail("organization_access_blocked", undefined, "Authorize the selected organization to use hosted sessions")
+    }
+    const tenant = { organization, policy }
+    const bound = options?.personal ? undefined : organization
+    const credentialPolicy = options?.personal ? undefined : policy
     const check = () => {
-      if (state !== owner || version() !== stamp) throw fail("inactive")
+      const current = cached?.lease
+      if (
+        !current ||
+        state !== owner ||
+        version() !== stamp ||
+        current.organization !== tenant.organization ||
+        current.policy?.refresh !== tenant.policy?.refresh
+      ) {
+        throw fail("inactive")
+      }
     }
     check()
     const ingestOwner = ingestOwnerId(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), grant.sub)
-    if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
-    hostedLease ??= { stamp, cancel: new AbortController(), held: 0, timer: undefined }
-    const lease = hostedLease
+    const key = [stamp, options?.personal ? "personal" : "organization", organization, policy?.sid].join(":")
+    const lease =
+      hostedLeases.get(key) ??
+      (() => {
+        const created: HostedLease = { key, stamp, cancel: new AbortController(), held: 0, timer: undefined }
+        hostedLeases.set(key, created)
+        return created
+      })()
     const leaseSignal = lease.cancel.signal
     return {
       userID: grant.sub,
+      ...(bound ? { organizationID: bound } : {}),
       ingestOwner,
       signal: leaseSignal,
       check,
       hold() {
-        if (lease.held++ === 0 && hostedLease === lease) {
+        if (lease.held++ === 0 && hostedLeases.get(key) === lease) {
           lease.timer = setInterval(() => {
             try {
               check()
             } catch {
-              retireHostedLease()
+              retireHostedLease(lease)
             }
           }, 500).unref()
         }
@@ -1099,9 +1118,14 @@ export function managedAccount(
           lease.timer = undefined
         }
       },
-      async credential(scope: HostedScope, signal: AbortSignal) {
+      async credential(scope: HostedCredentialScope, signal: AbortSignal) {
         check()
-        const token = await oauth.hostedCredential(grant, scope, AbortSignal.any([signal, leaseSignal]))
+        const token = await oauth.hostedCredential(
+          grant,
+          credentialPolicy,
+          scope,
+          AbortSignal.any([signal, leaseSignal]),
+        )
         check()
         return token
       },
@@ -1204,7 +1228,7 @@ export function managedAccount(
     cached = undefined
     published = undefined
     resolved = undefined
-    retireHostedLease()
+    retireHostedLeases()
     state = { phase: "logging_out", finished }
     retirePresence()
     if (previous.phase === "enrolling") previous.cancel.abort()

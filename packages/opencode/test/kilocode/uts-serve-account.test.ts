@@ -900,61 +900,64 @@ test.each(["logout", "replace"] as const)("retires a held hosted response and op
   }
 })
 
-test("a stored organization selection refuses hosted work before any issuer or Worker call, but not personal work", async () => {
-  const { account, issued, issuer, storeState, counts } = fixture()
+test("a stored organization selection binds hosted work while explicit Personal bypasses it", async () => {
+  const { account, issued, issuer, storeState } = fixture()
   const challenge = await account.start("device")
   issued.resolve(grant)
   await account.complete(challenge.attemptID)
-  const mints: string[] = []
-  issuer.hostedCredential = async (_grant, scope) => {
-    mints.push(scope)
+  const org = randomUUID()
+  const mints: Array<{ org?: string; scope: string }> = []
+  issuer.hostedCredential = async (_grant, policy, scope) => {
+    mints.push({ ...(policy ? { org: policy.org } : {}), scope })
     return "fixture-hosted-bearer"
   }
-  const paths: string[] = []
+  const paths: Array<{ path: string; org: string | null }> = []
   using peer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
-      paths.push(new URL(request.url).pathname)
-      return Response.json({ result: { data: { integrationInstalled: false, repositories: [] } } })
+      const path = new URL(request.url).pathname
+      paths.push({ path, org: request.headers.get("x-kilocode-organizationid") })
+      return path === "/kilo/session"
+        ? Response.json([])
+        : Response.json({ result: { data: { integrationInstalled: false, repositories: [] } } })
     },
   })
   // `kilo account select-organization` in another process stores the selection with the account.
   const active = storeState.record
   if (active?.phase !== "active") throw new Error("expected an active fixture account")
-  storeState.record = { ...active, policy: { ...grant, org: randomUUID() } }
+  storeState.record = { ...active, policy: { ...grant, org } }
   storeState.version = randomUUID()
-  const before = { ...counts }
   const env = testHostedEnv(peer.url.origin)
   expect(env.KILO_ORG_ID).toBeUndefined()
   const cloud = provider({ env, account: account.hostedAccount })
 
-  expect(await Effect.runPromise(Effect.flip(cloud.list()))).toMatchObject({
-    code: "organization_sign_in_required",
-    message: expect.stringContaining("Clear the selected organization"),
-  })
-  expect({ status: counts.status, profile: counts.profile, mints, paths }).toEqual({
-    status: before.status,
-    profile: before.profile,
-    mints: [],
-    paths: [],
-  })
+  expect(await Effect.runPromise(cloud.list())).toEqual({ items: [] })
+  expect(mints).toEqual([{ org, scope: "cloud-agent-next:sessions.read" }])
+  expect(paths).toEqual([{ path: "/kilo/session", org }])
 
   expect(await Effect.runPromise(cloud.listWorkspaceRepositoryCatalog!({ personal: true }))).toMatchObject({
     repositories: [],
   })
-  expect(mints).toEqual(["kilo-api:cloud-agent.repositories.read"])
-  expect(paths).toHaveLength(1)
+  expect(mints).toEqual([
+    { org, scope: "cloud-agent-next:sessions.read" },
+    { scope: "kilo-api:cloud-agent.repositories.read" },
+  ])
+  expect(paths).toEqual([
+    { path: "/kilo/session", org },
+    { path: "/api/trpc/cloudAgentNext.listGitHubRepositories", org: null },
+  ])
 })
 
-test("an organization selection published while the account is validated refuses hosted work", async () => {
+test("an organization published while account validation is in flight never dispatches a Personal credential", async () => {
   const { account, issued, issuer, storeState, clock } = fixture()
   const challenge = await account.start("device")
   issued.resolve(grant)
   await account.complete(challenge.attemptID)
-  const mints: string[] = []
-  issuer.hostedCredential = async (_grant, scope) => {
-    mints.push(scope)
+  const org = randomUUID()
+  const mints: Array<{ org?: string; scope: string }> = []
+  issuer.hostedCredential = async (_grant, policy, scope) => {
+    mints.push({ ...(policy ? { org: policy.org } : {}), scope })
     return "fixture-hosted-bearer"
   }
   const introspecting = Promise.withResolvers<void>()
@@ -964,28 +967,29 @@ test("an organization selection published while the account is validated refuses
     await release.promise
     return true
   }
-  const paths: string[] = []
+  const paths: Array<{ path: string; org: string | null }> = []
   using peer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
-      paths.push(new URL(request.url).pathname)
+      paths.push({ path: new URL(request.url).pathname, org: request.headers.get("x-kilocode-organizationid") })
       return Response.json([])
     },
   })
   const cloud = provider({ env: testHostedEnv(peer.url.origin), account: account.hostedAccount })
   // The validated profile has expired, so the hosted request re-validates the account with the issuer.
   clock.now = 1_000
-  const listed = Effect.runPromise(Effect.flip(cloud.list()))
+  const listed = Effect.runPromise(cloud.list())
   await introspecting.promise
   // `kilo account select-organization` in another process publishes a selection during introspection.
   const active = storeState.record
   if (active?.phase !== "active") throw new Error("expected an active fixture account")
-  storeState.record = { ...active, policy: { ...grant, org: randomUUID() } }
+  storeState.record = { ...active, policy: { ...grant, org } }
   storeState.version = randomUUID()
   release.resolve()
-  expect(await listed).toMatchObject({ code: "organization_sign_in_required" })
-  expect({ mints, paths }).toEqual({ mints: [], paths: [] })
+  expect(await listed).toEqual({ items: [] })
+  expect(mints).toEqual([{ org, scope: "cloud-agent-next:sessions.read" }])
+  expect(paths).toEqual([{ path: "/kilo/session", org }])
 })
 
 test("polls the account store only while hosted work is in flight", async () => {
@@ -1033,7 +1037,7 @@ for (const [operation, outcome] of [
   test(`replacing the account retires a ${operation} mint held at the issuer`, async () => {
     const { account, issued, issuer, storeState } = fixture()
     const minting = Promise.withResolvers<void>()
-    issuer.hostedCredential = (_grant, _scope, signal) => {
+    issuer.hostedCredential = (_grant, _policy, _scope, signal) => {
       minting.resolve()
       const { promise, reject } = Promise.withResolvers<string>()
       signal.addEventListener("abort", () => reject(signal.reason), { once: true })
@@ -1899,7 +1903,9 @@ test("the organization picker verifies account context and policy before replaci
         const auth = new URL(url)
         expect(auth.origin + auth.pathname).toBe(server.url.origin + "/authorize")
         expect(auth.searchParams.get("client_id")).toBe("kilo-cli")
-        expect(auth.searchParams.get("scope")).toBe(`${policyScope} ${profileScope} kilo-api:cloud-agent.sessions.read`)
+        expect(auth.searchParams.get("scope")).toBe(
+          `${policyScope} ${profileScope} kilo-api:cloud-agent.sessions.read cloud-agent-next:sessions.read cloud-agent-next:sessions.write cloud-agent-next:sessions.delete`,
+        )
         expect(auth.searchParams.get("org")).toBe(choice.id)
         const callback = new URL(auth.searchParams.get("redirect_uri") ?? "")
         callback.searchParams.set("state", auth.searchParams.get("state") ?? "")
