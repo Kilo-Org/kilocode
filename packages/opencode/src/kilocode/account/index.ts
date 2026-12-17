@@ -107,24 +107,20 @@ export async function runAccount(args: string[], binary: string): Promise<number
           )
           console.log(`Signed in to Kilo organization ${org}`)
         } catch (error) {
-          if (error instanceof AccountError && error.reason === "revocation_pending") {
-            const summary = await readLocalManagedAccountSummary()
-            if (summary?.state === "active" && summary.organizationId === org) {
-              console.log(`Signed in to Kilo organization ${org}`)
-              console.error(error.message)
-              return 0
-            }
+          const detail =
+            error instanceof AccountError || error instanceof AccountContextError
+              ? error.message
+              : error instanceof Error
+                ? error.message
+                : String(error)
+          const summary = await readLocalManagedAccountSummary()
+          if (summary?.state === "active" && summary.organizationId === org) {
+            console.log(`Signed in to Kilo organization ${org}`)
+            if (!signal.aborted && detail) console.error(detail)
+            return 0
           }
           console.log("Signed in to the Kilo personal account")
-          if (!signal.aborted) {
-            const detail =
-              error instanceof AccountError || error instanceof AccountContextError
-                ? error.message
-                : error instanceof Error
-                  ? error.message
-                  : String(error)
-            if (detail) console.error(detail)
-          }
+          if (!signal.aborted && detail) console.error(detail)
           console.error(
             `Kilo organization ${formatOrgLabel(org, name)} is not authorized yet; run ${selectCommand(org)} to use it.`,
           )

@@ -187,12 +187,18 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
       }),
     }
   if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked") return { organizations: [] }
-  const organizations = state.organizations.map(({ id }) => ({
-    id,
-    name:
-      profile.organizations?.find((item) => item.id === id)?.name ??
-      (state.lockedOrganizationId === id ? state.lockedOrganization.name : undefined),
-  }))
+  const organizations = state.lockedOrganizationId
+    ? [
+        {
+          id: state.lockedOrganizationId,
+          name:
+            profile.organizations?.find((item) => item.id === state.lockedOrganizationId)?.name ??
+            state.lockedOrganization.name,
+        },
+      ]
+    : (profile.organizations ?? [])
+        .filter((item) => state.organizations.some((enrolled) => enrolled.id === item.id))
+        .map(({ id, name }) => ({ id, name }))
   const org = state.lockedOrganizationId ?? defaultOrganizationId(profile)
   if (!org || !state.organizations.some((item) => item.id === org)) {
     if (state.hasPersonalAccount && !state.lockedOrganizationId) return { organizations }
