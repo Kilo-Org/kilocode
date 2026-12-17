@@ -94,22 +94,156 @@ describe("member policy schema and evaluator", () => {
     }
   })
 
-  test("does not give a tool decision that could authorize an unsupported policy", () => {
-    for (const id of ["shared-managed", "future-wire-shell", "deny-shell-fallback", "ask-shell-fallback"]) {
+  test("keeps failed-closed tool categories until their evaluators exist", () => {
+    for (const id of ["shared-managed"]) {
       const parsed = MemberPolicySchema.parse(vector(id))
       expect(decide(parsed, { tool: "edit" }, match)).toBe("deny")
     }
-  })
-
-  test("refuses unsupported sections in later layers despite an earlier tool allow", () => {
     for (const section of [
-      { shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
       { mcp_tools: { fallback: "allow", rules: [] } },
       { custom_tools: { fallback: "allow", rules: [] } },
     ]) {
       const parsed = policy({ schema_version: 2, tools: { edit: "allow" } }, { schema_version: 2, ...section })
       expect(decide(parsed, { tool: "edit" }, match)).toBe("deny")
     }
+  })
+
+  test("evaluates the shared shell block across enabled interpreters and refuses unsupported ones", () => {
+    const shell = (id: string) => MemberPolicySchema.parse(vector(id))
+    const bash = (commands: string[], uncertain = false) => ({
+      kind: "bash" as const,
+      commands,
+      uncertain,
+    })
+    const shared = shell("deny-shell-fallback")
+    expect(decide(shared, { tool: "bash", shell: bash(["git status -s"]) }, match)).toBe("allow")
+    expect(decide(shared, { tool: "bash", shell: bash(["pwd"]) }, match)).toBe("deny")
+    expect(decide(shared, { tool: "bash", shell: bash(["git status -s"], true) }, match)).toBe("deny")
+    expect(decide(shared, { tool: "bash", shell: bash([], true) }, match)).toBe("deny")
+    expect(decide(shared, { tool: "bash" }, match)).toBe("deny")
+    expect(decide(shared, { tool: "bash", shell: { kind: "unsupported", commands: [], uncertain: true } }, match)).toBe(
+      "deny",
+    )
+
+    const ps = (id: string) => shell(id)
+    const psShell = (commands: string[], uncertain = false) => ({
+      kind: "powershell" as const,
+      commands,
+      uncertain,
+    })
+    expect(decide(ps("deny-shell-fallback"), { tool: "bash", shell: psShell(["git status"]) }, match)).toBe("deny")
+    const allowPs = MemberPolicySchema.parse({
+      ...vector("managed-empty"),
+      policy: {
+        agent_permissions: {
+          layers: [
+            {
+              schema_version: 2,
+              shell: {
+                allowed_shells: ["powershell"],
+                fallback: "allow",
+                rules: [{ pattern: "Get-ChildItem Internal *", action: "deny" }],
+              },
+            },
+          ],
+        },
+      },
+    })
+    expect(decide(allowPs, { tool: "bash", shell: psShell(["Get-ChildItem"]) }, match)).toBe("allow")
+    expect(decide(allowPs, { tool: "bash", shell: psShell(["Get-ChildItem Internal"]) }, match)).toBe("deny")
+    expect(decide(allowPs, { tool: "bash", shell: bash(["Get-ChildItem"]) }, match)).toBe("deny")
+
+    const askFallback = shell("ask-shell-fallback")
+    expect(decide(askFallback, { tool: "bash", shell: bash(["printf hi"]) }, match)).toBe("allow")
+    expect(decide(askFallback, { tool: "bash", shell: bash(["pwd"]) }, match)).toBe("ask")
+    expect(decide(askFallback, { tool: "bash", shell: bash(["printf hi"], true) }, match)).toBe("ask")
+
+    const future = shell("future-wire-shell")
+    expect(decide(future, { tool: "bash", shell: bash(["pwd"]) }, match)).toBe("deny")
+  })
+
+  test.each([
+    ["*Secret*", "Get-Content Secret", "deny"],
+    ["*Secret*", "Get-Content secret", "allow"],
+    ["Get-ChildItem*Internal *", "GET-CHILDITEM Internal", "deny"],
+    ["Get-ChildItem*Internal *", "get-childitem internal", "allow"],
+    ["get-?ontent?Secret", "Get-Content Secret", "deny"],
+    ["*Get-ChildItem*", "Microsoft.PowerShell.Management\\GET-CHILDITEM Internal", "deny"],
+    ["*Get-ChildItem*", ".\\GET-CHILDITEM Internal", "allow"],
+    ["*Get-Widget*", "GET-WIDGET Internal", "deny"],
+    ["Get-Content C:/Data/*", "GET-CONTENT C:\\Data\\Secret", "deny"],
+    ["Get-Content C:/Data/*", "GET-CONTENT C:\\data\\Secret", "allow"],
+  ])("PowerShell rule %s matches by input position in %s", (pattern, command, expected) => {
+    const parsed = policy({
+      schema_version: 2,
+      shell: { allowed_shells: ["powershell"], fallback: "allow", rules: [{ pattern, action: "deny" }] },
+    })
+    const shell = { kind: "powershell" as const, commands: [command], uncertain: false }
+    expect(decide(parsed, { tool: "bash", shell }, match)).toBe(expected)
+  })
+
+  test("shell rules preserve native executable and argument case even with a case-insensitive resource matcher", () => {
+    const parsed = policy({
+      schema_version: 2,
+      shell: {
+        allowed_shells: ["bash", "powershell"],
+        fallback: "deny",
+        rules: ["git branch -d *", "head *", "my-tool *", "Get-Content File", "*\\Get-Content File"].map((pattern) => ({
+          pattern,
+          action: "allow",
+        })),
+      },
+    })
+    for (const kind of ["bash", "powershell"] as const) {
+      const run = (command: string) =>
+        decide(parsed, { tool: "bash", shell: { kind, commands: [command], uncertain: false } }, (input, pattern) =>
+          match(input, pattern, true),
+        )
+      expect(run("git branch -d feature")).toBe("allow")
+      expect(run("git branch -D feature")).toBe("deny")
+      expect(run("HEAD file")).toBe("deny")
+      expect(run("MY-TOOL file")).toBe("deny")
+      expect(run("GET-CONTENT File")).toBe(kind === "powershell" ? "allow" : "deny")
+      expect(run("Get-Content file")).toBe("deny")
+      expect(run("Microsoft.PowerShell.Management\\GET-CONTENT File")).toBe(kind === "powershell" ? "allow" : "deny")
+      expect(run("bin\\GET-CONTENT File")).toBe("deny")
+    }
+  })
+
+  test("combines shell layers with strictest-wins and keeps explicit tool rules independent", () => {
+    const parsed = policy(
+      {
+        schema_version: 2,
+        shell: { allowed_shells: ["bash"], fallback: "allow", rules: [{ pattern: "git *", action: "allow" }] },
+      },
+      {
+        schema_version: 2,
+        shell: { allowed_shells: ["bash"], fallback: "allow", rules: [{ pattern: "git status *", action: "deny" }] },
+      },
+    )
+    const shell = { kind: "bash" as const, commands: ["git status"], uncertain: false }
+    expect(decide(parsed, { tool: "bash", shell }, match)).toBe("deny")
+    expect(decide(parsed, { tool: "bash", shell: { ...shell, commands: ["git log"] } }, match)).toBe("allow")
+    expect(decide(parsed, { tool: "bash", shell: { kind: "unsupported", commands: [], uncertain: true } }, match)).toBe(
+      "deny",
+    )
+
+    const mixed = policy(
+      { schema_version: 2, tools: { bash: "ask", edit: "allow" } },
+      {
+        schema_version: 2,
+        shell: { allowed_shells: ["bash"], fallback: "allow", rules: [{ pattern: "git *", action: "deny" }] },
+      },
+    )
+    expect(decide(mixed, { tool: "bash", shell }, match)).toBe("deny")
+    expect(decide(mixed, { tool: "bash", shell: { ...shell, commands: ["pwd"] } }, match)).toBe("ask")
+    expect(decide(mixed, { tool: "edit" }, match)).toBe("allow")
+    expect(decide(mixed, { tool: "external_directory" }, match)).toBeUndefined()
+    const veto = policy(
+      { schema_version: 2, tools: { bash: "deny" } },
+      { schema_version: 2, shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
+    )
+    expect(decide(veto, { tool: "bash", shell }, match)).toBe("deny")
   })
 
   test("matches layered decisions without changing local matcher input", () => {
