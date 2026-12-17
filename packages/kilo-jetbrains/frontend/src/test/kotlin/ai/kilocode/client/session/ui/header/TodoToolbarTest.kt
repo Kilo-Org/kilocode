@@ -7,7 +7,10 @@ import ai.kilocode.client.session.background.BackgroundAgentStatus
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.session.views.todo.TodoListPanel
 import ai.kilocode.client.testing.fire
+import ai.kilocode.client.testing.lineColor
+import ai.kilocode.client.testing.rowTitle
 import ai.kilocode.client.ui.PlainLabel
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveItem
 import ai.kilocode.client.ui.list.ActiveList
 import ai.kilocode.client.ui.picker.popupBackground
@@ -20,6 +23,7 @@ import com.intellij.ui.UiInterceptors
 import com.intellij.ui.components.JBList
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.NamedColorUtil
+import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
@@ -62,7 +66,7 @@ class TodoToolbarTest : BasePlatformTestCase() {
             ),
         )
 
-        val colors = pixels(checkNotNull(toolbar.ringIcon()))
+        val colors = paint(checkNotNull(toolbar.ringIcon())).colors()
 
         assertTrue(SessionUiStyle.Timeline.SUCCESS.rgb in colors)
         assertTrue(JBUI.CurrentTheme.Link.Foreground.ENABLED.rgb in colors)
@@ -84,6 +88,22 @@ class TodoToolbarTest : BasePlatformTestCase() {
         assertEquals(SessionUiStyle.Timeline.SUCCESS, toolbar.countForeground())
         assertEquals("All 2 todos complete", toolbar.ringComponent().toolTipText)
         assertSame(toolbar.ringIcon(), Tree(toolbar.popupContent()).labels().last().icon)
+        val image = paint(checkNotNull(toolbar.ringIcon()))
+        val green = SessionUiStyle.Timeline.SUCCESS.rgb
+        assertTrue(green in image.colors())
+        val middle = image.width / 3 until image.width * 2 / 3
+        assertTrue("checkmark inside ring", middle.any { x -> middle.any { y -> image.getRGB(x, y) == green } })
+    }
+
+    fun `test more than twelve todos paint a continuous progress arc over the track`() {
+        val toolbar = TodoToolbar()
+        toolbar.update(List(7) { todo("Done $it", "completed") } + List(7) { todo("Working $it", "in_progress") })
+        val image = paint(checkNotNull(toolbar.ringIcon()))
+        val colors = image.colors()
+        assertTrue(SessionUiStyle.Timeline.SUCCESS.rgb in colors)
+        assertTrue(NamedColorUtil.getInactiveTextColor().rgb in colors)
+        assertFalse(JBUI.CurrentTheme.Link.Foreground.ENABLED.rgb in colors)
+        assertEquals(0, image.getRGB(image.width / 2, image.height / 2))
     }
 
     fun `test popup uses transcript checkboxes and retains activity indicators`() {
@@ -146,7 +166,11 @@ class TodoToolbarTest : BasePlatformTestCase() {
 
     fun `test hover selects completed rows and assigned todo opens its agent`() {
         val opened = mutableListOf<Pair<String, String>>()
-        val toolbar = TodoToolbar { session, title -> opened.add(session to title) }
+        lateinit var popup: JBPopup
+        val toolbar = TodoToolbar { session, title ->
+            assertTrue("close before navigating", popup.isDisposed)
+            opened.add(session to title)
+        }
         toolbar.update(
             listOf(
                 todo("Research and summarize Apple", "in_progress"),
@@ -170,15 +194,60 @@ class TodoToolbarTest : BasePlatformTestCase() {
             ),
             emptyList(),
         )
-        val tree = Tree(toolbar.popupContent())
-
-        tree.hoverRow("Research and summarize Apple")
-        assertEquals("Research and summarize Apple", (tree.list().selectedValue as ActiveItem).title)
-        tree.clickRow("Research and summarize Apple")
-        assertEquals(listOf("ses_apple" to "Research Apple company overview"), opened)
+        layout(toolbar)
+        popup = checkNotNull(capturePopup { click(toolbar.ringComponent()) })
+        val tree = Tree(popup.content)
 
         tree.clickRow("Verify all artifacts")
-        assertEquals(1, opened.size)
+        assertTrue(opened.isEmpty())
+        assertFalse(popup.isDisposed)
+        val tip = tree.hoverRow("Research and summarize Apple")
+        assertTrue(tip.orEmpty().contains(KiloBundle.message("session.header.agents.open", "Research Apple company overview")))
+        assertEquals("Research and summarize Apple", (tree.list().selectedValue as ActiveItem).title)
+        tree.clickRow("Research and summarize Apple")
+        tree.clickRow("Research and summarize Apple")
+        assertEquals(listOf("ses_apple" to "Research Apple company overview"), opened)
+    }
+
+    fun `test muted todo titles use the selection foreground only while selected`() {
+        val toolbar = TodoToolbar()
+        toolbar.update(listOf(todo("Done", "completed"), todo("Cancelled", "cancelled")))
+        val tree = Tree(toolbar.popupContent())
+        @Suppress("UNCHECKED_CAST")
+        val list = tree.list() as JBList<ActiveItem>
+        tree.items().forEachIndexed { index, item ->
+            fun color(selected: Boolean) = lineColor(rowTitle(
+                list.cellRenderer.getListCellRendererComponent(list, item, index, selected, selected),
+            ))
+            assertEquals(UiStyle.Colors.weak(), color(false))
+            assertEquals(UIUtil.getListForeground(true, true), color(true))
+            assertEquals(UiStyle.Colors.weak(), color(false))
+        }
+    }
+
+    fun `test live popup grows to the scroll cap and shrinks back to one row`() {
+        val toolbar = TodoToolbar()
+        val one = listOf(todo("Working", "in_progress"))
+        toolbar.update(one)
+        layout(toolbar)
+        val popup = checkNotNull(capturePopup { click(toolbar.ringComponent()) })
+        try {
+            val list = Tree(popup.content).activeList()
+            val initial = list.preferredSize.height
+            val height = list.parent.preferredSize.height
+            val many = List(30) { todo("Task $it", "pending") }
+            toolbar.update(many.take(3))
+            assertTrue(list.preferredSize.height > initial)
+            assertTrue(popup.size.height > height)
+            toolbar.update(many)
+            assertEquals(JBUI.scale(260), list.preferredSize.height)
+            assertEquals(list.parent.preferredSize, popup.size)
+            toolbar.update(one)
+            assertEquals(initial, list.preferredSize.height)
+            assertEquals(height, popup.size.height)
+        } finally {
+            toolbar.closePopup()
+        }
     }
 
     fun `test live popup updates and closes when todos clear`() {
@@ -259,7 +328,7 @@ class TodoToolbarTest : BasePlatformTestCase() {
         }
     }
 
-    private fun pixels(icon: Icon): Set<Int> {
+    private fun paint(icon: Icon): BufferedImage {
         val image = BufferedImage(icon.iconWidth, icon.iconHeight, BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
         try {
@@ -267,12 +336,14 @@ class TodoToolbarTest : BasePlatformTestCase() {
         } finally {
             g.dispose()
         }
-        return buildSet {
-            repeat(image.height) { y -> repeat(image.width) { x ->
-                val rgb = image.getRGB(x, y)
-                if (rgb ushr 24 != 0) add(rgb)
-            } }
-        }
+        return image
+    }
+
+    private fun BufferedImage.colors() = buildSet {
+        repeat(height) { y -> repeat(width) { x ->
+            val rgb = getRGB(x, y)
+            if (rgb ushr 24 != 0) add(rgb)
+        } }
     }
 
     private inner class Tree(val root: JComponent) {
@@ -297,27 +368,18 @@ class TodoToolbarTest : BasePlatformTestCase() {
 
         fun labels() = items.filterIsInstance<PopupChrome.Label>()
 
-        fun hoverRow(title: String) {
+        fun hoverRow(title: String): String? {
             val list = list()
             list.setSize(300, 300)
             list.doLayout()
             val index = items().indexOfFirst { it.title == title }
             val bounds = checkNotNull(list.getCellBounds(index, index))
-            repeat(2) {
-                list.dispatchEvent(
-                    MouseEvent(
-                        list,
-                        MouseEvent.MOUSE_MOVED,
-                        System.currentTimeMillis(),
-                        0,
-                        bounds.x + 8,
-                        bounds.y + bounds.height / 2,
-                        0,
-                        false,
-                        MouseEvent.NOBUTTON,
-                    ),
-                )
-            }
+            val event = MouseEvent(
+                list, MouseEvent.MOUSE_MOVED, 0, 0, bounds.x + 8, bounds.y + bounds.height / 2,
+                0, false, MouseEvent.NOBUTTON,
+            )
+            repeat(2) { list.dispatchEvent(event) }
+            return list.getToolTipText(event)
         }
 
         fun clickRow(title: String) {

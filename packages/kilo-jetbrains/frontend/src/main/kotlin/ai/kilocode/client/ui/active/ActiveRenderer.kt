@@ -280,7 +280,7 @@ internal class ActiveRenderer(
         val value = state.item
         inline = value.inlineBadges
         val weak = UiStyle.Colors.weak()
-        val titleFg = if (value.progress != null || value.muted) weak else state.foreground
+        val titleFg = if (value.progress != null || (value.muted && !state.selected)) weak else state.foreground
 
         isOpaque = state.opaque
         background = state.background

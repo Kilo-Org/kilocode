@@ -995,11 +995,16 @@ class SessionScrollTest : SessionUiTestBase() {
         drainScroll()
         val bar = scrollBar()
         setBottom(bar)
+        val dock = find<BranchDock>(ui)
+        assertFalse(dock.isVisible)
+        val height = bar.visibleAmount
 
         controller().model.setTodos(listOf(TodoDto("Assign agent to task", "in_progress", "high")))
         drainScroll()
 
         assertTrue(ui.todoToolbar()?.isVisible == true)
+        assertTrue(dock.isVisible)
+        assertTrue(bar.visibleAmount < height)
         assertBottom(bar)
         assertTrue(ui.scroll.following())
 
@@ -1007,6 +1012,8 @@ class SessionScrollTest : SessionUiTestBase() {
         drainScroll()
 
         assertFalse(ui.todoToolbar()?.isVisible == true)
+        assertFalse(dock.isVisible)
+        assertEquals(height, bar.visibleAmount)
         assertBottom(bar)
         assertTrue(ui.scroll.following())
     }
@@ -1020,14 +1027,17 @@ class SessionScrollTest : SessionUiTestBase() {
         setValue(bar, bottom(bar) / 2)
         drainScroll()
         val value = bar.value
+        val height = bar.visibleAmount
 
         controller().model.setTodos(listOf(TodoDto("Assign agent to task", "in_progress", "high")))
         drainScroll()
+        assertTrue(bar.visibleAmount < height)
         assertEquals(value, bar.value)
         assertFalse(ui.scroll.following())
 
         controller().model.setTodos(emptyList())
         drainScroll()
+        assertEquals(height, bar.visibleAmount)
         assertEquals(value, bar.value)
         assertFalse(ui.scroll.following())
     }

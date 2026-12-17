@@ -12,7 +12,6 @@ import ai.kilocode.client.ui.PlainLabel
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveConfig
 import ai.kilocode.client.ui.active.ActiveItem
-import ai.kilocode.client.ui.active.ActiveRowHeight
 import ai.kilocode.client.ui.active.ActiveWeight
 import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.client.ui.list.ActiveList
@@ -191,12 +190,15 @@ internal class TodoToolbar(
         val rows = rows()
         val list = ActiveList(
             emptyText = "",
-            cfg = ActiveConfig(height = ActiveRowHeight.EQUAL, description = false, title = ActiveWeight.PLAIN),
+            cfg = ActiveConfig(title = ActiveWeight.PLAIN),
             showSearch = false,
             openOnClick = true,
             onCell = { _, _ -> },
-            onOpen = { item, _ ->
-                (item as? Row)?.assignment?.let { onOpenAgent(it.session, it.title) }
+            onOpen = open@{ item, _ ->
+                val assignment = (item as? Row)?.assignment ?: return@open
+                if (popup == null) return@open
+                closePopup()
+                onOpenAgent(assignment.session, assignment.title)
             },
         ).apply {
             update(rows)
@@ -209,26 +211,43 @@ internal class TodoToolbar(
             icon = ring.icon.takeIf { stats().all }
         }
         val head = PopupChrome.header(title, progress)
-        val width = JBUI.scale(POPUP_WIDTH)
-        val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
-        list.preferredSize = Dimension(width, height)
+        sizeList(list)
         val component = JPanel(BorderLayout()).apply {
             background = popupBackground
             add(head, BorderLayout.NORTH)
             add(list, BorderLayout.CENTER)
-            preferredSize = Dimension(width, head.preferredSize.height + height)
         }
         return PopupContent(component, list, title, progress)
     }
 
     @RequiresEdt
-    private fun syncPopup(stats: Stats = stats()) {
+    private fun sizeList(list: ActiveList) {
+        val width = JBUI.scale(POPUP_WIDTH)
+        val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
+        list.preferredSize = Dimension(width, height)
+    }
+
+    @RequiresEdt
+    private fun syncPopup(stats: Stats) {
         val live = live ?: return
+        val open = popup ?: return
+        val before = live.component.preferredSize
         val rows = rows()
         live.list.update(rows)
-        selectCurrent(live.list, rows)
         live.count.text = count.text
         live.count.icon = ring.icon.takeIf { stats.all }
+        sizeList(live.list)
+        val size = live.component.preferredSize
+        if (size != before) {
+            // Grow upward when shown above the trigger; the platform may have placed it below instead.
+            val location = if (area.isShowing && open.isVisible) open.locationOnScreen else null
+            if (location != null && location.y < area.locationOnScreen.y) {
+                location.y += live.component.height - size.height
+            }
+            open.setSize(location, size)
+            open.moveToFitScreen()
+        }
+        selectCurrent(live.list, rows)
         live.component.revalidate()
         live.component.repaint()
     }

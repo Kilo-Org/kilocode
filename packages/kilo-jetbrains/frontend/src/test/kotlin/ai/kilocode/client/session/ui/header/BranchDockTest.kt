@@ -168,30 +168,28 @@ class BranchDockTest : BasePlatformTestCase() {
     }
 
     fun `test action row centers agents todos then worktree actions`() {
-        val agents = edt { agentToolbar() }
-        val todos = edt { todoToolbar() }
-        val dock = edt { BranchDock(openDiff = {}, onMove = {}, agents = agents, todos = todos) }
         edt {
+            val agents = agentToolbar()
+            val todos = todoToolbar()
+            val dock = BranchDock(openDiff = {}, onMove = {}, agents = agents, todos = todos)
             agents.update(listOf(BackgroundAgent("job1", "ses_child1", "Explore", BackgroundAgentStatus.COMPLETED)))
             dock.setBranch(BranchStatusDto(branch = "feature-x", worktree = false, availability = GhAvailability.OK))
             dock.setHasMessages(true)
             dock.setSize(600, 80)
             layout(dock)
-        }
 
-        assertTrue(edt { dock.isVisible })
-        assertSame(todos, edt { dock.todoToolbar() })
-        val agentX = edt { SwingUtilities.convertPoint(agents, 0, 0, dock).x }
-        val todoX = edt { SwingUtilities.convertPoint(todos, 0, 0, dock).x }
-        assertTrue("todo control should trail the agent control", todoX > agentX)
-        val stack = edt { agents.parent }
-        assertSame(stack, edt { todos.parent })
-        assertEquals(0, edt { stack.getComponentZOrder(agents) })
-        assertEquals(1, edt { stack.getComponentZOrder(todos) })
-        assertEquals(3, edt { stack.components.size })
-        assertTrue(edt { stack.getComponent(2).isVisible })
-        val left = edt { SwingUtilities.convertPoint(stack, 0, 0, dock).x }
-        assertTrue(kotlin.math.abs(left + stack.width / 2 - dock.width / 2) <= 1)
+            assertTrue(dock.isVisible)
+            assertSame(todos, dock.todoToolbar())
+            val stack = agents.parent
+            assertSame(stack, todos.parent)
+            assertTrue("todo control should trail the agent control", todos.x > agents.x)
+            assertEquals(0, stack.getComponentZOrder(agents))
+            assertEquals(1, stack.getComponentZOrder(todos))
+            assertEquals(3, stack.componentCount)
+            assertTrue(stack.getComponent(2).isVisible)
+            val left = SwingUtilities.convertPoint(stack, 0, 0, dock).x
+            assertTrue(kotlin.math.abs(left + stack.width / 2 - dock.width / 2) <= 1)
+        }
     }
 
     fun `test long todo expands with dock and yields space to worktree controls`() {
