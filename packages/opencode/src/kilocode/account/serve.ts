@@ -712,23 +712,44 @@ export function managedAccount(
   async function organization(org: string | null, open: (url: string) => Promise<unknown>, signal: AbortSignal) {
     const owner = state
     if (owner.phase !== "idle" || organizationSwitch) throw fail("account_busy")
+    signal.throwIfAborted()
+    const attemptID = randomUUID()
+    const cancel = new AbortController()
     const check = () => {
-      signal.throwIfAborted()
+      cancel.signal.throwIfAborted()
       if (state !== owner) throw fail("account_busy")
     }
-    const selected = await selectPolicyOrganization(
+    const done = selectPolicyOrganization(
       run,
       org,
       () => undefined,
       open,
-      signal,
-      verifyOrganizationSelection(org, signal, check),
+      cancel.signal,
+      verifyOrganizationSelection(org, cancel.signal, check),
       "browser",
       scope.window ? "window" : "global",
+    ).then(
+      (selected) => {
+        check()
+        adoptOrganization(org, selected)
+      },
+      (error: unknown) => {
+        if (!cancel.signal.aborted || error instanceof AccountError || error instanceof AccountContextError) throw error
+        throw fail("cancelled")
+      },
     )
-    check()
-    adoptOrganization(org, selected)
-    return true
+    done.catch(() => undefined)
+    organizationSwitch = { phase: "completing", attemptID, cancel, done }
+    const stop = () => cancel.abort(fail("cancelled"))
+    signal.addEventListener("abort", stop, { once: true })
+    if (signal.aborted) stop()
+    try {
+      await done
+      return true
+    } finally {
+      signal.removeEventListener("abort", stop)
+      releaseOrganizationSwitch(attemptID)
+    }
   }
 
   /**

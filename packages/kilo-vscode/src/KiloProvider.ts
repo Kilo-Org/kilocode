@@ -2,6 +2,7 @@ import * as path from "path"
 import { homedir } from "node:os"
 import { existsSync, readFileSync } from "fs"
 import * as vscode from "vscode"
+import { isWebLink } from "./browser-links"
 import { TRANSIENT as MEMORY_TRANSIENT } from "@kilocode/kilo-memory/schema"
 import type {
   KiloClient,
@@ -5859,7 +5860,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       postMessage: (msg) => this.postMessage(msg),
       notifyLegacyLogin: () => this.notifyLegacyLogin(),
       getWorkspaceDirectory: () => this.getWorkspaceDirectory(),
-      openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
+      openExternal: (url) => (isWebLink(url) ? vscode.env.openExternal(vscode.Uri.parse(url)) : undefined),
       isRemote: () => Boolean(vscode.env.remoteName),
       disposeGlobal: (canPublishProfile) => this.disposeGlobal(canPublishProfile),
       invalidateProviderUsage: () => this.invalidateProviderUsage(),

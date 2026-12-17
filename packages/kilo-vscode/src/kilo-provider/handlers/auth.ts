@@ -993,9 +993,20 @@ async function requestOrganization(
       ({ data }) => ({ data }),
       (error: unknown) => ({ error }),
     )
+  const cancelSwitch = (attemptID?: string) => {
+    void client.kilo.organization
+      .cancel({ ...(attemptID === undefined ? {} : { attemptID }), scope: "policy" })
+      .catch((error: unknown) =>
+        console.error("[Kilo New] KiloProvider: Failed to cancel the organization switch:", error),
+      )
+  }
   if ("error" in started) {
     const { error } = started
-    if (!signal?.aborted && error instanceof Error && record(error.cause) && error.cause.status === 404)
+    if (signal?.aborted) {
+      cancelSwitch()
+      return failedWrite(error, signal)
+    }
+    if (error instanceof Error && record(error.cause) && error.cause.status === 404)
       return client.kilo.organization.set({ organizationId: id, scope: "policy" }, { throwOnError: true, signal }).then(
         ({ data }) => ({ ok: data === true }),
         (error: unknown) => failedWrite(error, signal),
@@ -1004,6 +1015,10 @@ async function requestOrganization(
   }
   const start = started.data
   if (start.status === "completed") return { ok: true }
+  if (signal?.aborted) {
+    cancelSwitch(start.attemptID)
+    return { ok: false, cancelled: true }
+  }
   if (start.kind === "device") {
     void Promise.resolve(ctx.openExternal?.(start.completeUrl ?? start.url)).catch((error: unknown) =>
       console.error("[Kilo New] KiloProvider: Failed to open the organization approval page:", error),
@@ -1025,12 +1040,7 @@ async function requestOrganization(
     ({ data }) => ({ ok: data === true }),
     (error: unknown) => {
       // The CLI also cancels when this request disconnects; the explicit cancel covers a connection kept open.
-      if (signal?.aborted)
-        void client.kilo.organization
-          .cancel({ attemptID, scope: "policy" })
-          .catch((error: unknown) =>
-            console.error("[Kilo New] KiloProvider: Failed to cancel the organization switch:", error),
-          )
+      if (signal?.aborted) cancelSwitch(attemptID)
       return failedWrite(error, signal)
     },
   )
