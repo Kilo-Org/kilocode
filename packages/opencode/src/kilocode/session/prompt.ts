@@ -475,6 +475,26 @@ export namespace KiloSessionPrompt {
   }
 
   /**
+   * The workspace root implied by a session path.
+   *
+   * `session.path` is relative to the project worktree. Climbing one level per
+   * segment from `directory` lands on that worktree. A folder outside version
+   * control is stored on the global project, whose worktree is the filesystem
+   * root, so the same climb reports `/` (or a drive root) instead of the
+   * folder the user opened. That folder is the workspace.
+   */
+  function workspaceRoot(directory: string, sessionPath: string | undefined): string {
+    const climbed = path.resolve(directory, ...(sessionPath?.split("/").filter(Boolean).map(() => "..") ?? []))
+    if (isFilesystemRoot(climbed) && !isFilesystemRoot(directory)) return path.resolve(directory)
+    return climbed
+  }
+
+  function isFilesystemRoot(value: string): boolean {
+    const resolved = path.resolve(value)
+    return resolved === path.parse(resolved).root
+  }
+
+  /**
    * Reconstructs dynamic editor context on every user message without
    * persisting synthetic prompt scaffolding. Using each message's creation
    * time keeps historical blocks byte-identical, so later turns only append
@@ -488,13 +508,7 @@ export namespace KiloSessionPrompt {
   }) {
     const route = {
       directory: input.session.directory,
-      worktree: path.resolve(
-        input.session.directory,
-        ...(input.session.path
-          ?.split("/")
-          .filter(Boolean)
-          .map(() => "..") ?? []),
-      ),
+      worktree: workspaceRoot(input.session.directory, input.session.path),
     }
     input.cache.blocks ??= new Map()
     for (const msg of input.msgs) {
