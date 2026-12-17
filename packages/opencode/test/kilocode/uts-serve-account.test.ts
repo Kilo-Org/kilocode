@@ -2783,8 +2783,11 @@ test("an abandoned pending switch times out and releases the organization switch
     30,
   )
   const start = await managed.startOrganization(org, "device", async () => {}, AbortSignal.timeout(5_000))
-  expect(start.status).toBe("pending")
+  if (start.status !== "pending") throw new Error("expected a pending switch")
   await stopped.promise
+  await rejects(managed.completeOrganization(start.attemptID, AbortSignal.timeout(5_000)), (error: unknown) =>
+    error instanceof AccountError && ["cancelled", "invalid_request"].includes(error.reason),
+  )
   issuer.silentPolicy = async (target, owner) => ({ ...owner, org: target })
   expect(await managed.startOrganization(org, "auto", async () => {}, AbortSignal.timeout(5_000))).toEqual({
     status: "completed",

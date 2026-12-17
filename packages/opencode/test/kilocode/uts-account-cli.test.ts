@@ -1141,7 +1141,7 @@ linux(
       await store.write({ phase: "revoking", refresh: record.grant.refresh })
     }, fileCredentials(storeDir))
     const revoking = await list()
-    expect(revoking).toContain("managed account (sign-out pending)")
+    expect(revoking).toContain("managed account (sign-out pending; run kilo account logout)")
     expect(revoking).toContain("0 credentials")
 
     await withAccountStore(storeDir, "development", async (store) => {
