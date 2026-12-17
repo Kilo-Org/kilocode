@@ -18,10 +18,13 @@ Open **Settings → Tools → Kilo Code** to configure the plugin. Shared agent 
 - **Agent Behavior → Skills** — inspect loaded skills, add extra skill sources (local paths or remote URLs), edit or remove custom skills, and open skill files in the editor. See [Skills](/docs/customize/skills) for the skill format and discovery rules.
 - **Integrations** - enable or disable the GitHub integration for pull request badges and imports. It requires the GitHub CLI (`gh`) to be installed and authenticated.
 - **Advanced → Index agent worktrees** - include `.kilo/worktrees` in the containing project's index. Worktrees are excluded by default to avoid duplicate search results. Files opened from an excluded worktree in the main IDE window lack code resolution and inspections; open the worktree as its own project for full indexing.
+- **Advanced → Privacy → Send usage data** - control Kilo product telemetry. Turning it off saves `experimental.openTelemetry: false` in the shared global `kilo.jsonc`, applies immediately to the running Kilo backend, and also applies to the standalone CLI.
 
 ## Product telemetry
 
-Product telemetry is currently always on in the JetBrains plugin. See [Product telemetry and crash reports](/docs/getting-started/settings/product-telemetry#jetbrains).
+Product telemetry is enabled by default. To turn it off, open **Settings > Tools > Kilo Code > Advanced**, turn off **Send usage data** under **Privacy**, and click **Apply** or **OK**. This saves `experimental.openTelemetry: false` in the global `kilo.jsonc`, which the standalone CLI shares, and takes effect immediately without restarting the IDE.
+
+To disable telemetry for the plugin and its managed CLI backend through the environment instead, set `KILO_TELEMETRY_LEVEL=off` in the environment used to launch the IDE and restart the IDE. The JetBrains IDE's own data-sharing and usage statistics settings do not control Kilo product telemetry. See [Product telemetry and crash reports](/docs/getting-started/settings/product-telemetry#jetbrains) for details and precedence.
 
 ## Chat and worktrees
 
