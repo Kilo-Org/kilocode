@@ -118,6 +118,8 @@ const allowed = [
   "cat $" + q + "a>b" + q,
   "cat <<'EOF'\nhello | world\nEOF",
   "cat <<EOF\nplain text > here\nEOF",
+  // A quoted delimiter disables expansion, so substitutions stay literal.
+  "cat <<'EOF'\n`rm -rf x` and $(rm -rf x)\nEOF",
   'jq \'.data[] | select(.id == "x")\' file.json',
   'rg -n "app.exit|permission.prompt.fullscreen" packages/tui/src/config/keybind.ts',
   'rg -l -i "permission" packages/tui/test packages/opencode/test/cli 2>/dev/null',
@@ -147,6 +149,9 @@ const denied = [
   "cat <(rm -rf x)",
   "cat > file.txt <<EOF\ntext\nEOF",
   "cat <<EOF\n$(rm -rf x)\nEOF",
+  // Backticks in an unquoted heredoc body have no child node in the parse,
+  // but bash still executes them.
+  "cat <<EOF\n`rm -rf x`\nEOF",
   "rm file.txt 2>/dev/null",
   "printf 'x->y\\n'",
   'python -c "print(1)"',
@@ -178,6 +183,8 @@ describe("shell pattern masking", () => {
       "cat _" + q + "a\\" + q + "b" + q + " > out.txt",
     ])
     expect(await patterns(tmp.path, "cat <<'EOF'\na|b\nEOF")).toEqual(["cat <<'EOF'_a_b_EOF"])
+    expect(await patterns(tmp.path, "cat <<EOF\n`id`\nEOF")).toEqual(["cat <<EOF_`id`_EOF"])
+    expect(await patterns(tmp.path, "cat <<'EOF'\n`id`\nEOF")).toEqual(["cat <<'EOF'__id__EOF"])
   })
 
   test("falls back to the raw source for non-bash grammars", async () => {
