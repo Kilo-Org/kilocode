@@ -70,7 +70,7 @@ The default Windows location is `%USERPROFILE%\.config\kilo\kilo.jsonc`. If you 
 
 Despite its name, `experimental.openTelemetry` controls the CLI's **product telemetry** default. Telemetry initialization reads global config, so putting this setting only in a project config, a custom `KILO_CONFIG` file, or `KILO_CONFIG_CONTENT` is not sufficient.
 
-`KILO_TELEMETRY_LEVEL` takes precedence: `off` disables product telemetry and `all` enables it even when global config says `false`. Leave the variable unset if you want global config to decide. `DO_NOT_TRACK` is not a supported opt-out for this CLI.
+`KILO_TELEMETRY_LEVEL=off` disables product telemetry even when global config enables it. `KILO_TELEMETRY_LEVEL=all` does not override `experimental.openTelemetry: false` in global config; both must allow telemetry for it to be enabled. Leave the variable unset if you want global config to decide. `DO_NOT_TRACK` is not a supported opt-out for this CLI.
 
 Restart existing CLI and server processes after changing the environment or config. If you attach to an already-running server, apply the setting to that server's environment or global config and restart it; changing only the attaching client's environment does not change the running server.
 
