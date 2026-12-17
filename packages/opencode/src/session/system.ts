@@ -31,6 +31,7 @@ import { KilocodeSystemPrompt } from "../kilocode/system-prompt"
 import { isLing } from "../kilocode/model-match"
 import { Config } from "@/config/config"
 import * as KiloReference from "@/kilocode/reference"
+import * as SkillListing from "@/kilocode/skill/listing"
 // kilocode_change end
 
 // kilocode_change start
@@ -154,13 +155,14 @@ const layer = Layer.effect(
         if (Permission.disabled(["skill"], agent.permission).has("skill")) return
 
         const list = yield* skill.available(agent)
+        const cfg = yield* config.get() // kilocode_change
 
         return [
           "Skills provide specialized instructions and workflows for specific tasks.",
           "Use the skill tool to load a skill when a task matches its description.",
           // the agents seem to ingest the information about skills a bit better if we present a more verbose
           // version of them here and a less verbose version in tool description, rather than vice versa.
-          Skill.fmt(list, { verbose: true }),
+          SkillListing.format(list, cfg.skills?.listing_budget), // kilocode_change - verbose when it fits the budget
         ].join("\n")
       }),
 

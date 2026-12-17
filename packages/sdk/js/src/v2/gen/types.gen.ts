@@ -2593,6 +2593,7 @@ export type Config = {
   skills?: {
     paths?: Array<string>
     urls?: Array<string>
+    listing_budget?: number
   }
   references?: {
     [key: string]: string | ConfigV2ReferenceGit | ConfigV2ReferenceLocal
