@@ -303,6 +303,19 @@ export const dict = {
     "Worktrees de l'Agent Manager dont les sessions n'ont pas été transférées (leurs fichiers restent) :",
   "migration.report.worktree": "{{name}} ({{path}}), sessions non transférées : {{count}}",
   "migration.kept.v2ValueKept": "Conservé dans Kilo v1, car Kilo v2 avait déjà une valeur différente : {{items}}",
+  "migration.backup.damaged": "La sauvegarde dans {{path}} est endommagée : certains de ses fichiers manquent ou ne correspondent pas à backup.json.",
+  "migration.backup.files": "Manquants ou endommagés : {{files}}",
+  "migration.backup.outdated": "Vos données Kilo v1 ont changé après la sauvegarde du {{date}}.",
+  "migration.backup.updated": "Conversations mises à jour depuis : {{count}}",
+  "migration.backup.outdatedWhy": "Cela arrive souvent sans vrai changement, par exemple après avoir ouvert ou quitté Kilo v1.",
+  "migration.backup.wrong": "La sauvegarde dans {{path}} provient d'un autre stockage de sessions ({{found}}, pas {{expected}}). La migration s'est arrêtée pour ne pas migrer les mauvaises données.",
+  "migration.backup.choice.new": "Faire une nouvelle sauvegarde (recommandé). L'ancien dossier est mis de côté, pas supprimé.",
+  "migration.backup.choice.retry": "Je la répare, puis je réessaie",
+  "migration.backup.choice.none": "Continuer sans sauvegarde. Vous ne pourrez pas revenir à Kilo v1, et Kilo ne supprime aucun fichier de Kilo v1 après la migration.",
+  "migration.backup.choice.keep": "Garder l'ancienne sauvegarde. Toutes vos conversations actuelles sont quand même migrées ; seule une restauration ramènerait l'état plus ancien.",
+  "migration.report.backupDeclined": "Vous avez choisi de continuer sans sauvegarde après qu'elle a été trouvée endommagée.",
+  "migration.report.backupOutdated": "Vous avez choisi de garder une sauvegarde faite avant vos dernières modifications.",
+  "migration.report.backupAside": "La sauvegarde endommagée a été mise de côté dans {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -343,6 +356,8 @@ export const dict = {
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint":
     "Exécutez {{command}} pour le reprendre, ou {{yes}} pour le reprendre sans confirmation.",
+  "cli.migrate.ask.backupChoice": "Que doit faire la migration ?",
+  "cli.migrate.backupChoice.hint": "Lancez {{command}} dans un terminal pour choisir.",
   "cli.migrate.error.invalidChoice": "Le serveur Kilo a refusé les choix : {{message}}",
   "cli.migrate.error.space":
     "Espace disque insuffisant pour la sauvegarde : {{required}} nécessaires, {{available}} disponibles.",

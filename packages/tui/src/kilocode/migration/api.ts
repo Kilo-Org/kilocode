@@ -11,7 +11,8 @@ export type Api = {
   readonly status: () => Promise<KiloMigrationRpc.Status>
   readonly inspect: (input: { readonly since?: string }) => Promise<KiloMigrationRpc.Inventory>
   readonly start: (input: { readonly choices: KiloMigrationRpc.Choices }) => Promise<KiloMigrationRpc.Status>
-  readonly resume: () => Promise<KiloMigrationRpc.Status>
+  /** `backup` is the user's choice after a failed backup check; without one the server checks again. */
+  readonly resume: (input?: { readonly backup?: KiloMigrationRpc.BackupChoice }) => Promise<KiloMigrationRpc.Status>
   readonly report: () => Promise<KiloMigrationRpc.Report>
 }
 
@@ -23,7 +24,7 @@ export function make(client: () => OpenCodeClient, directory: string): Api {
     status: () => rpc().status({}, options),
     inspect: (input) => rpc().inspect(input, options),
     start: (input) => rpc().start({ choices: input.choices, client: "tui" }, options),
-    resume: () => rpc().resume({}, options),
+    resume: (input = {}) => rpc().resume(input, options),
     report: () => rpc().report({}, options),
   }
 }

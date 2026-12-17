@@ -245,10 +245,28 @@ function Progress(props: { status: KiloMigrationRpc.Status }) {
 function Failed(props: { flow: MigrationFlow.Flow; status: KiloMigrationRpc.Status; onQuit: () => void }) {
   const theme = useTheme()
   const error = () => props.status.error
-  const options = createMemo<Option[]>(() => [
-    ...(error()?.resumable ? [{ label: MigrationCopy.text("tui.migration.resume"), run: props.flow.resume }] : []),
-    { label: MigrationCopy.text("tui.migration.quit"), run: props.onQuit },
-  ])
+  const options = createMemo<Option[]>(() => {
+    const check = error()?.backup
+    const resume = (backup?: KiloMigrationRpc.BackupChoice) => () => props.flow.resume(backup)
+    const choice = (key: MigrationCopy.Key, backup?: KiloMigrationRpc.BackupChoice) => ({
+      label: MigrationCopy.text(key),
+      run: resume(backup),
+    })
+    // After a failed backup check the user chooses what happens (Decision, 2026-12-16), the recommended choice first.
+    const choices =
+      !error()?.resumable
+        ? []
+        : check?.case === "damaged"
+          ? [
+              choice("migration.backup.choice.new", "new"),
+              choice("migration.backup.choice.retry"),
+              choice("migration.backup.choice.none", "none"),
+            ]
+          : check?.case === "outdated"
+            ? [choice("migration.backup.choice.new", "new"), choice("migration.backup.choice.keep", "keep")]
+            : [choice("tui.migration.resume")]
+    return [...choices, { label: MigrationCopy.text("tui.migration.quit"), run: props.onQuit }]
+  })
   return (
     <box flexDirection="column" gap={1}>
       <text fg={theme.text.feedback.error.base} wrapMode="word">
@@ -257,6 +275,13 @@ function Failed(props: { flow: MigrationFlow.Flow; status: KiloMigrationRpc.Stat
           message: error()?.message ?? "",
         })}
       </text>
+      <For each={checkLines(error()?.backup)}>
+        {(line) => (
+          <text fg={theme.text.feedback.error.base} wrapMode="word">
+            {line}
+          </text>
+        )}
+      </For>
       <Show when={!error()?.resumable}>
         <text fg={theme.text.feedback.error.base}>{MigrationCopy.text("migration.notResumable")}</text>
       </Show>
@@ -439,13 +464,35 @@ export function reportLines(report: KiloMigrationRpc.Report) {
           count: worktree.sessions,
         })}`,
     ),
+    ...(backup?.aside ?? []).map((aside) => MigrationCopy.text("migration.report.backupAside", { path: aside })),
+    ...(backup?.declined ? [MigrationCopy.text("migration.report.backupDeclined")] : []),
     backup?.state === "passed"
       ? MigrationCopy.text("migration.report.backup", {
           path: backup.path,
           size: MigrationCopy.size(backup.bytes ?? 0),
         })
       : MigrationCopy.text("migration.report.noBackup"),
+    ...(backup?.state === "passed" && backup.outdated ? [MigrationCopy.text("migration.report.backupOutdated")] : []),
     ...(backup?.state === "passed" ? [restore(backup)] : []),
+  ]
+}
+
+/** What a failed backup check found, in the user's words. */
+export function checkLines(check: KiloMigrationRpc.BackupCheck | undefined) {
+  if (!check) return []
+  if (check.case === "wrong")
+    return [
+      MigrationCopy.text("migration.backup.wrong", { path: check.path, found: check.found ?? "", expected: check.expected ?? "" }),
+    ]
+  if (check.case === "damaged")
+    return [
+      MigrationCopy.text("migration.backup.damaged", { path: check.path }),
+      MigrationCopy.text("migration.backup.files", { files: (check.files ?? []).join(", ") }),
+    ]
+  return [
+    MigrationCopy.text("migration.backup.outdated", { date: MigrationCopy.day(check.backedUpAt ?? "") }),
+    MigrationCopy.text("migration.backup.updated", { count: check.updated ?? 0 }),
+    MigrationCopy.text("migration.backup.outdatedWhy"),
   ]
 }
 

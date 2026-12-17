@@ -16,7 +16,8 @@ export type Api = {
   readonly inspect: (input: { readonly since?: string }) => Promise<KiloMigrationRpc.Inventory>
   readonly status: () => Promise<Status>
   readonly start: (input: { readonly choices: KiloMigrationRpc.Choices; readonly client: string }) => Promise<Status>
-  readonly resume: () => Promise<Status>
+  /** `backup` is the user's choice after a failed backup check; without one the server checks again. */
+  readonly resume: (input?: { readonly backup?: KiloMigrationRpc.BackupChoice }) => Promise<Status>
   readonly report: () => Promise<KiloMigrationRpc.Report>
 }
 
@@ -240,20 +241,40 @@ export async function migrate(api: Api, flags: Flags, io: Io, options: Options =
         message: error?.message ?? "",
       }),
     )
+    if (error?.backup) checked(error.backup, io)
     if (!error?.resumable) {
       io.error(MigrateCopy.text("migration.notResumable"))
       restore(status.backup, io)
       return 1
     }
+    if (error.backup) return choose(status, error.backup, offer)
     const resume = offer && (flags.yes || (await io.ask?.confirm(MigrateCopy.text("cli.migrate.ask.resume"), true)))
     if (!resume) {
       io.out(MigrateCopy.text("cli.migrate.resume.hint", { command, yes: `${command} --yes` }))
       restore(status.backup, io)
       return 1
     }
+    return resumeWith({})
+  }
+
+  /**
+   * After a failed backup check the user chooses; a script never does (Decision, 2026-12-17): with `--yes` or without
+   * a terminal, the flow stops and says how to choose.
+   */
+  async function choose(status: Status, check: KiloMigrationRpc.BackupCheck, offer: boolean): Promise<number> {
+    const value = offer && !flags.yes ? await io.ask?.select(MigrateCopy.text("cli.migrate.ask.backupChoice"), choices(check)) : undefined
+    if (!value) {
+      io.out(MigrateCopy.text("cli.migrate.backupChoice.hint", { command }))
+      restore(status.backup, io)
+      return 1
+    }
+    return resumeWith(value === "retry" ? {} : { backup: value as KiloMigrationRpc.BackupChoice })
+  }
+
+  async function resumeWith(input: { readonly backup?: KiloMigrationRpc.BackupChoice }): Promise<number> {
     io.out(MigrateCopy.text("cli.migrate.resuming"))
     io.warn(MigrateCopy.text("migration.warning.clients"))
-    const resumed = await patient(api.resume).catch((cause: unknown) => {
+    const resumed = await patient(() => api.resume(input)).catch((cause: unknown) => {
       // Another client resumed it first.
       if (cause instanceof Refused && cause.refusal.type === "not_resumable") return patient(api.status)
       throw cause
@@ -268,6 +289,33 @@ export async function migrate(api: Api, flags: Flags, io: Io, options: Options =
     if (error instanceof Refused) return stop(io, refusal(error.refusal))
     throw error
   }
+}
+
+/** What the backup check found, in the user's words. */
+function checked(check: KiloMigrationRpc.BackupCheck, io: Io) {
+  if (check.case === "wrong")
+    return io.error(
+      MigrateCopy.text("migration.backup.wrong", { path: check.path, found: check.found ?? "", expected: check.expected ?? "" }),
+    )
+  if (check.case === "damaged") {
+    io.error(MigrateCopy.text("migration.backup.damaged", { path: check.path }))
+    return io.error(`  ${MigrateCopy.text("migration.backup.files", { files: (check.files ?? []).join(", ") })}`)
+  }
+  io.error(MigrateCopy.text("migration.backup.outdated", { date: MigrateCopy.day(check.backedUpAt ?? "") }))
+  io.out(`  ${MigrateCopy.text("migration.backup.updated", { count: check.updated ?? 0 })}`)
+  io.out(`  ${MigrateCopy.text("migration.backup.outdatedWhy")}`)
+}
+
+/** The choices after a failed backup check, the recommended one first. */
+function choices(check: KiloMigrationRpc.BackupCheck) {
+  const choice = (value: string, key: MigrateCopy.Key) => ({ value, label: MigrateCopy.text(key) })
+  if (check.case === "damaged")
+    return [
+      choice("new", "migration.backup.choice.new"),
+      choice("retry", "migration.backup.choice.retry"),
+      choice("none", "migration.backup.choice.none"),
+    ]
+  return [choice("new", "migration.backup.choice.new"), choice("keep", "migration.backup.choice.keep")]
 }
 
 /** Ends the flow with a message for the user. */
@@ -409,8 +457,11 @@ export function printReport(report: KiloMigrationRpc.Report, io: Io) {
       })}`,
     )
   const backup = report.backup
+  for (const aside of backup?.aside ?? []) io.out(MigrateCopy.text("migration.report.backupAside", { path: aside }))
+  if (backup?.declined) io.out(MigrateCopy.text("migration.report.backupDeclined"))
   if (backup?.state !== "passed") return io.out(MigrateCopy.text("migration.report.noBackup"))
   io.out(MigrateCopy.text("migration.report.backup", { path: backup.path, size: MigrateCopy.size(backup.bytes ?? 0) }))
+  if (backup.outdated) io.out(MigrateCopy.text("migration.report.backupOutdated"))
   restore(backup, io)
 }
 

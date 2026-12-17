@@ -289,6 +289,19 @@ export const dict = {
   "migration.report.worktrees": "worktree ของ Agent Manager ที่เซสชันไม่ได้ถูกย้าย (ไฟล์ยังคงอยู่):",
   "migration.report.worktree": "{{name}} ({{path}}), เซสชันที่ไม่ได้ย้าย: {{count}}",
   "migration.kept.v2ValueKept": "เก็บไว้ใน Kilo v1 เนื่องจาก Kilo v2 มีค่าอื่นอยู่แล้ว: {{items}}",
+  "migration.backup.damaged": "ข้อมูลสำรองใน {{path}} เสียหาย: ไฟล์บางไฟล์หายไปหรือไม่ตรงกับ backup.json",
+  "migration.backup.files": "หายไปหรือเสียหาย: {{files}}",
+  "migration.backup.outdated": "ข้อมูล Kilo v1 ของคุณเปลี่ยนแปลงหลังจากการสำรองข้อมูลเมื่อ {{date}}",
+  "migration.backup.updated": "บทสนทนาที่อัปเดตตั้งแต่นั้น: {{count}}",
+  "migration.backup.outdatedWhy": "เรื่องนี้มักเกิดขึ้นโดยไม่มีการเปลี่ยนแปลงจริง เช่น หลังจากคุณเปิดหรือปิด Kilo v1",
+  "migration.backup.wrong": "ข้อมูลสำรองใน {{path}} มาจากที่เก็บเซสชันอื่น ({{found}} ไม่ใช่ {{expected}}) การย้ายหยุดลงเพื่อไม่ให้ย้ายข้อมูลผิด",
+  "migration.backup.choice.new": "สร้างข้อมูลสำรองใหม่ (แนะนำ) โฟลเดอร์เก่าจะถูกแยกไว้ ไม่ถูกลบ",
+  "migration.backup.choice.retry": "ฉันจะแก้ไขแล้วลองอีกครั้ง",
+  "migration.backup.choice.none": "ดำเนินการต่อโดยไม่มีข้อมูลสำรอง คุณจะกลับไปใช้ Kilo v1 ไม่ได้ และ Kilo จะไม่ลบไฟล์ Kilo v1 ใดๆ หลังการย้าย",
+  "migration.backup.choice.keep": "เก็บข้อมูลสำรองเดิมไว้ บทสนทนาปัจจุบันทั้งหมดยังคงถูกย้าย มีเพียงการกู้คืนเท่านั้นที่จะนำสถานะเดิมกลับมา",
+  "migration.report.backupDeclined": "คุณเลือกดำเนินการต่อโดยไม่มีข้อมูลสำรองหลังจากพบว่าข้อมูลสำรองเสียหาย",
+  "migration.report.backupOutdated": "คุณเลือกเก็บข้อมูลสำรองที่สร้างก่อนการเปลี่ยนแปลงล่าสุดของคุณ",
+  "migration.report.backupAside": "ข้อมูลสำรองที่เสียหายถูกแยกไว้ที่ {{path}}",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -327,6 +340,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "เรียกใช้ {{command}} เพื่อดำเนินการต่อ หรือ {{yes}} เพื่อดำเนินการต่อโดยไม่ถาม",
+  "cli.migrate.ask.backupChoice": "ต้องการให้การย้ายทำอะไร",
+  "cli.migrate.backupChoice.hint": "เรียกใช้ {{command}} ในเทอร์มินัลเพื่อเลือก",
   "cli.migrate.error.invalidChoice": "เซิร์ฟเวอร์ Kilo ปฏิเสธตัวเลือก: {{message}}",
   "cli.migrate.error.space": "พื้นที่ดิสก์ว่างไม่พอสำหรับข้อมูลสำรอง: ต้องใช้ {{required}} และมีพื้นที่ว่าง {{available}}",
   "cli.migrate.error.running": "ปิดโปรแกรมเหล่านี้ที่เปิดที่เก็บเซสชันของ Kilo v1 อยู่ แล้วเรียกใช้ {{command}} อีกครั้ง:",

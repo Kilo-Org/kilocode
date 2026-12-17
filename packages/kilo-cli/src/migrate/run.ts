@@ -32,7 +32,7 @@ export default Runtime.handler(
       inspect: (request) => call(() => rpc.inspect(request, options)),
       status: () => call(() => rpc.status({}, options)),
       start: (request) => call(() => rpc.start(request, options)),
-      resume: () => call(() => rpc.resume({}, options)),
+      resume: (request = {}) => call(() => rpc.resume(request, options)),
       report: () => call(() => rpc.report({}, options)),
     }
     process.exitCode = yield* Effect.promise(() => MigrateFlow.migrate(api, parsed.flags, terminal()))

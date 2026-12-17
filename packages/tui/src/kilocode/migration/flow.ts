@@ -181,7 +181,8 @@ export function create(options: Options) {
     answer,
     back,
     start,
-    resume: () => act(() => options.api.resume()),
+    /** Resumes; after a failed backup check, with the user's choice (none checks again). */
+    resume: (backup?: KiloMigrationRpc.BackupChoice) => act(() => options.api.resume(backup ? { backup } : {})),
     /** The move finished and the user moves on to the app. */
     finish: () => options.onMoved(),
   }

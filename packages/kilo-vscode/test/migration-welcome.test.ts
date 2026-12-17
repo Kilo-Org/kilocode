@@ -50,7 +50,14 @@ const report: KiloMigrationRpc.Report = {
 
 /** A fake server: the status the watch reads, and the calls the welcome makes. */
 function server(first: Status) {
-  const state = { status: first, starts: [] as KiloMigrationRpc.Choices[], resumes: 0, reports: 0, inspects: 0 }
+  const state = {
+    status: first,
+    starts: [] as KiloMigrationRpc.Choices[],
+    resumes: 0,
+    resumed: [] as unknown[],
+    reports: 0,
+    inspects: 0,
+  }
   const refusals: { start?: unknown; resume?: unknown; inspect?: unknown } = {}
   const api: MigrationApi = {
     inspect: async (input) => {
@@ -65,8 +72,9 @@ function server(first: Status) {
       state.starts.push(choices)
       return { state: "backing_up" }
     },
-    resume: async () => {
+    resume: async (input) => {
       state.resumes++
+      state.resumed.push(input)
       if (refusals.resume) throw refusals.resume
       return { state: "converting" }
     },
@@ -246,6 +254,25 @@ test("a failed move offers resume; another window resuming first is not an error
   expect(view.phase === "card" ? view.error : "none").toBeUndefined()
   run.fake.state.status = { state: "converting" }
   await until(() => kind(run.card.view()) === "running", "the progress")
+})
+
+test("after a failed backup check the card sends the user's choice with resume", async () => {
+  const failed: Status = {
+    state: "failed",
+    error: {
+      code: "backup_outdated",
+      message: "outdated",
+      during: "backing_up",
+      resumable: true,
+      backup: { case: "outdated", path: "/m/kilo-legacy-v1", updated: 2, backedUpAt: "2026-12-10T10:00:00.000Z" },
+    },
+  }
+  const run = welcome({ first: failed })
+  run.card.start()
+  await until(() => kind(run.card.view()) === "failed", "the failure")
+  run.card.act({ kind: "resume", backup: "keep" })
+  await until(() => run.fake.state.resumes === 1, "resume")
+  expect(run.fake.state.resumed).toEqual([{ backup: "keep" }])
 })
 
 test("asks again when inspect fails while the server is away", async () => {

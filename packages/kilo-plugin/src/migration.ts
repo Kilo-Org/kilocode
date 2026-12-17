@@ -24,7 +24,10 @@ interface Interface {
     readonly choices: KiloMigrationRpc.Choices
     readonly client?: string
   }) => Effect.Effect<KiloMigrationRpc.Status, Failure>
-  readonly resume: () => Effect.Effect<KiloMigrationRpc.Status, Failure>
+  /** Carries on after a resumable failure; `backup` is the user's choice after a failed backup check. */
+  readonly resume: (input: {
+    readonly backup?: KiloMigrationRpc.BackupChoice
+  }) => Effect.Effect<KiloMigrationRpc.Status, Failure>
   readonly report: () => Effect.Effect<KiloMigrationRpc.Report, Failure>
   /** Every status change this server makes or sees; the plugin forwards them as `status` events. */
   readonly changes: Stream.Stream<KiloMigrationRpc.Status>
@@ -62,16 +65,15 @@ export const plugin = define<Service | Scope.Scope>({
               return context.error("failed", error.message, { code: error.code, message: error.message })
             }),
           ),
-        resume: (_, context) =>
-          migration
-            .resume()
-            .pipe(
-              Effect.mapError((error) =>
-                error.code === "not_resumable"
-                  ? context.error("not_resumable", error.message, undefined)
-                  : context.error("failed", error.message, { code: error.code, message: error.message }),
-              ),
-            ),
+        resume: (input, context) =>
+          migration.resume(input).pipe(
+            Effect.mapError((error) => {
+              if (error.code === "not_resumable") return context.error("not_resumable", error.message, undefined)
+              if (error.code === "invalid_choice")
+                return context.error("invalid_choice", error.message, String(error.data ?? error.message))
+              return context.error("failed", error.message, { code: error.code, message: error.message })
+            }),
+          ),
         report: (_, context) =>
           migration
             .report()

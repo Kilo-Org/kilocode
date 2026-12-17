@@ -19,6 +19,7 @@ import { MigrationFlow } from "../../src/kilocode/migration/flow"
 import {
   KiloMigrationWelcome,
   Welcome,
+  checkLines,
   progressLine,
   reportLines,
   warnings,
@@ -73,8 +74,8 @@ function server(first: Status | Error) {
       state.status = { state: "backing_up" }
       return state.status
     },
-    resume: async () => {
-      state.calls.push({ method: "resume" })
+    resume: async (input) => {
+      state.calls.push({ method: "resume", input })
       state.status = { state: "converting" }
       return state.status
     },
@@ -194,6 +195,59 @@ test("a failed move offers resume; a machine without v1 data goes straight to th
   const second = flowOf(none.api, lease().take, () => moved.count++)
   await until(() => moved.count > 0)
   second.dispose()
+})
+
+test("a failed backup check shows what it found and the user's choices; the choice reaches the server", async () => {
+  const fake = server({
+    state: "failed",
+    error: {
+      code: "backup_damaged",
+      message: "damaged",
+      during: "backing_up",
+      resumable: true,
+      backup: { case: "damaged", path: "/m/kilo-legacy-v1", files: ["data/kilo.db.tar.gz"] },
+    },
+  })
+  const holder = {} as { flow?: MigrationFlow.Flow }
+  function Mount() {
+    holder.flow = MigrationFlow.create({ api: fake.api, lease: lease().take, onMoved: () => {}, interval: 1 })
+    return <Welcome flow={holder.flow} onQuit={() => {}} />
+  }
+  const app = await testRender(
+    () => (
+      <TestTuiContexts>
+        <Screen>
+          <Mount />
+        </Screen>
+      </TestTuiContexts>
+    ),
+    { width: 120, height: 40, kittyKeyboard: true },
+  )
+  app.renderer.start()
+  const choice = MigrationCopy.text("migration.backup.choice.new")
+  await app.waitForFrame((frame) => frame.includes(choice.slice(0, 40)))
+  const frame = app.captureCharFrame()
+  expect(frame).toContain(MigrationCopy.text("migration.backup.files", { files: "data/kilo.db.tar.gz" }))
+  expect(frame).toContain(MigrationCopy.text("migration.backup.choice.retry"))
+  expect(frame).not.toContain(MigrationCopy.text("tui.migration.resume"))
+  app.mockInput.pressEnter()
+  await until(() => fake.state.calls.some((call) => call.method === "resume"))
+  expect(fake.state.calls.find((call) => call.method === "resume")?.input).toEqual({ backup: "new" })
+  app.renderer.destroy()
+
+  expect(
+    checkLines({ case: "outdated", path: "/m/kilo-legacy-v1", updated: 3, backedUpAt: "2026-12-10T10:00:00.000Z" }),
+  ).toEqual([
+    MigrationCopy.text("migration.backup.outdated", { date: "2026-12-10" }),
+    MigrationCopy.text("migration.backup.updated", { count: 3 }),
+    MigrationCopy.text("migration.backup.outdatedWhy"),
+  ])
+  const lines = reportLines({
+    ...report,
+    backup: { path: "/m/kilo-legacy-v1", state: "skipped", declined: true, aside: ["/m/kilo-legacy-v1-set-aside-x"] },
+  })
+  expect(lines).toContain(MigrationCopy.text("migration.report.backupDeclined"))
+  expect(lines).toContain(MigrationCopy.text("migration.report.backupAside", { path: "/m/kilo-legacy-v1-set-aside-x" }))
 })
 
 test("start's refusals are explained; another window that started first is not an error", () => {

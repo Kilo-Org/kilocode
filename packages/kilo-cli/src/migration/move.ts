@@ -52,6 +52,9 @@ export type Context = {
   readonly free?: (folder: string) => Promise<number>
 }
 
+/** The codes of a failed backup check (./backup `check`). */
+const checks = new Set(["backup_damaged", "backup_outdated", "backup_wrong"])
+
 /** How often the conversion records its progress, and how often a server looks at `v2-install.json`, in ms. */
 const INTERVAL = 1_000
 
@@ -147,20 +150,35 @@ export function make(ctx: Context) {
     return status
   }
 
-  async function resume() {
+  async function resume(input: { readonly backup?: KiloMigrationRpc.BackupChoice } = {}) {
     const install = KiloDatabase.readInstall(data)
     const migration = install.kind === "found" ? install.record.migration : undefined
     if (migration?.state !== "failed" || !migration.error?.resumable)
       throw new MigrationFailure("not_resumable", "The move to Kilo v2 has not stopped with an error it can resume.")
     const during = migration.error.during
-    await record((current) => ({
-      ...current,
-      state: during,
-      error: undefined,
-      backup: current.backup?.state === "failed" ? { ...current.backup, state: "pending" } : current.backup,
-    }))
+    const backup = await chosen(migration, input.backup)
+    await record((current) => ({ ...current, state: during, error: undefined, backup }))
     void drive()
     return ctx.status()
+  }
+
+  /**
+   * The backup a resume goes on with. Without a choice it is checked again; after a failed backup check the user may
+   * set the folder aside for a new backup (`new`), continue without one when it is damaged (`none`), or keep one that
+   * is out of date (`keep`). No backup folder is ever deleted.
+   */
+  async function chosen(migration: Migration, choice: KiloMigrationRpc.BackupChoice | undefined) {
+    const backup = migration.backup
+    if (choice === undefined) return backup?.state === "failed" ? { ...backup, state: "pending" as const } : backup
+    const found = migration.error?.backup?.case
+    const allowed = found === "damaged" ? ["new", "none"] : found === "outdated" ? ["new", "keep"] : []
+    if (!backup || !allowed.includes(choice))
+      throw invalid(`The choice ${choice} doesn't fit this failure${found ? ` (backup ${found})` : ""}.`)
+    if (choice === "none") return { ...backup, state: "skipped" as const, declined: true as const }
+    if (choice === "keep") return { ...backup, state: "passed" as const, outdated: true as const }
+    const { MigrationBackup } = await import("./backup")
+    const aside = await MigrationBackup.setAside(backup.path)
+    return { path: backup.path, state: "pending" as const, aside: [...(backup.aside ?? []), ...(aside ? [aside] : [])] }
   }
 
   async function report() {
@@ -212,11 +230,32 @@ export function make(ctx: Context) {
 
   async function backingUp(migration: Migration) {
     const { MigrationBackup } = await import("./backup")
-    if (migration.backup?.state !== "passed") await ctx.backup()
+    const backup = migration.backup
+    // A backup this pass makes is checked as it is made. One made before (the record says it passed, or a run stopped
+    // after the folder got its name and before it recorded that) is checked again, before anything opens the store.
+    const earlier =
+      backup !== undefined && !backup.declined && (backup.state === "passed" || MigrationBackup.complete(backup.path) !== undefined)
+    if (backup !== undefined && !backup.declined && backup.state !== "passed") await ctx.backup()
+    if (earlier) await checkBackup(backup.path, backup.outdated === true)
     // The restart opens `kilo.db`: a Kilo v1 app that started during the backup must quit first.
     await MigrationBackup.refuseHolders(ctx.store)
     await keepHistory()
     await record((current) => ({ ...current, state: "restarting", progress: undefined }))
+  }
+
+  /** Stops the move with what the check found, unless the backup in `folder` is whole and of this store. */
+  async function checkBackup(folder: string, outdated: boolean) {
+    const { MigrationBackup } = await import("./backup")
+    const found = await MigrationBackup.check({ target: folder, store: ctx.store, outdated })
+    if (found.case === "ok") return
+    const detail: KiloMigrationRpc.BackupCheck = { ...found, path: folder }
+    const message =
+      found.case === "damaged"
+        ? `The backup in ${folder} is damaged: ${found.files.join(", ")} missing or not matching backup.json.`
+        : found.case === "outdated"
+          ? `The Kilo v1 session store changed after the backup of ${found.backedUpAt}.`
+          : `The backup in ${folder} is of ${found.found}, not of ${found.expected}.`
+    throw new MigrationFailure(`backup_${found.case}`, message, detail)
   }
 
   /** Keeps the rows only v1's `session_message` holds (./history), before any server may open the store. */
@@ -430,11 +469,21 @@ export function make(ctx: Context) {
   async function fail(during: KiloMigrationRpc.State, error: unknown) {
     const code = error instanceof MigrationFailure ? error.code : "failed"
     const message = error instanceof Error ? error.message : String(error)
+    // A failed backup check carries what it found; a backup of another store can't go on (Decision, 2026-12-16).
+    const backup = checks.has(code) && error instanceof MigrationFailure ? (error.data as KiloMigrationRpc.BackupCheck) : undefined
+    const failure = { code, message, during, resumable: code !== "backup_wrong", ...(backup ? { backup } : {}) }
     // The backup records its own failure, with its folder.
     await record((current) =>
       current.state === "failed"
         ? current
-        : { ...current, state: "failed", progress: undefined, error: { code, message, during, resumable: true } },
+        : {
+            ...current,
+            state: "failed",
+            progress: undefined,
+            error: failure,
+            // A backup that failed its check can't be the way back, so clients point to the restore page instead.
+            ...(backup && current.backup ? { backup: { ...current.backup, state: "failed" as const } } : {}),
+          },
     ).catch(() => {})
   }
 

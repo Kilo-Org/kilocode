@@ -300,6 +300,19 @@ export const dict = {
   "migration.report.worktrees": "Agent Manager worktreeji čije sesije nisu prenesene (datoteke ostaju):",
   "migration.report.worktree": "{{name}} ({{path}}), neprenesene sesije: {{count}}",
   "migration.kept.v2ValueKept": "Zadržano u Kilo v1, jer je Kilo v2 već imao drugačiju vrijednost: {{items}}",
+  "migration.backup.damaged": "Sigurnosna kopija u {{path}} je oštećena: neke njene datoteke nedostaju ili se ne podudaraju s backup.json.",
+  "migration.backup.files": "Nedostaje ili je oštećeno: {{files}}",
+  "migration.backup.outdated": "Vaši Kilo v1 podaci su se promijenili nakon sigurnosne kopije od {{date}}.",
+  "migration.backup.updated": "Razgovori ažurirani od tada: {{count}}",
+  "migration.backup.outdatedWhy": "Ovo se često desi bez stvarne promjene, na primjer nakon što otvorite ili zatvorite Kilo v1.",
+  "migration.backup.wrong": "Sigurnosna kopija u {{path}} je od druge pohrane sesija ({{found}}, a ne {{expected}}). Prenos je zaustavljen da ne prenese pogrešne podatke.",
+  "migration.backup.choice.new": "Napravi novu sigurnosnu kopiju (preporučeno). Stari folder se sklanja u stranu, ne briše se.",
+  "migration.backup.choice.retry": "Popravit ću je, pa pokušati ponovo",
+  "migration.backup.choice.none": "Nastavi bez sigurnosne kopije. Nećete se moći vratiti na Kilo v1, a Kilo nakon prenosa ne uklanja nijednu Kilo v1 datoteku.",
+  "migration.backup.choice.keep": "Zadrži staru sigurnosnu kopiju. Svi vaši trenutni razgovori se i dalje prenose; samo bi vraćanje donijelo starije stanje.",
+  "migration.report.backupDeclined": "Odabrali ste da nastavite bez sigurnosne kopije nakon što je pronađena oštećena.",
+  "migration.report.backupOutdated": "Odabrali ste da zadržite sigurnosnu kopiju napravljenu prije vaših posljednjih promjena.",
+  "migration.report.backupAside": "Oštećena sigurnosna kopija je sklonjena u {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -339,6 +352,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "Pokrenite {{command}} da ga nastavite ili {{yes}} da nastavite bez pitanja.",
+  "cli.migrate.ask.backupChoice": "Šta prenos treba uraditi?",
+  "cli.migrate.backupChoice.hint": "Pokrenite {{command}} u terminalu da odaberete.",
   "cli.migrate.error.invalidChoice": "Kilo server je odbio izbore: {{message}}",
   "cli.migrate.error.space":
     "Nema dovoljno slobodnog prostora na disku za sigurnosnu kopiju: potrebno je {{required}}, a slobodno je {{available}}.",

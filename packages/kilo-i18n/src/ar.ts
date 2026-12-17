@@ -286,6 +286,19 @@ export const dict = {
   "migration.report.worktrees": "worktrees في Agent Manager التي لم تُنقل جلساتها (تبقى ملفاتها):",
   "migration.report.worktree": "{{name}} ({{path}})، الجلسات غير المنقولة: {{count}}",
   "migration.kept.v2ValueKept": "احتُفظ بها في Kilo v1، لأن Kilo v2 كانت لديه قيمة مختلفة بالفعل: {{items}}",
+  "migration.backup.damaged": "النسخة الاحتياطية في {{path}} تالفة: بعض ملفاتها مفقودة أو لا تطابق backup.json.",
+  "migration.backup.files": "مفقودة أو تالفة: {{files}}",
+  "migration.backup.outdated": "تغيّرت بيانات Kilo v1 بعد النسخة الاحتياطية بتاريخ {{date}}.",
+  "migration.backup.updated": "المحادثات التي حُدّثت منذ ذلك الحين: {{count}}",
+  "migration.backup.outdatedWhy": "يحدث هذا غالبًا دون تغيير فعلي، مثلًا بعد فتح Kilo v1 أو إغلاقه.",
+  "migration.backup.wrong": "النسخة الاحتياطية في {{path}} لمخزن جلسات آخر ({{found}}، وليس {{expected}}). توقّف النقل حتى لا ينقل بيانات خاطئة.",
+  "migration.backup.choice.new": "أنشئ نسخة احتياطية جديدة (موصى به). يُنقل المجلد القديم جانبًا ولا يُحذف.",
+  "migration.backup.choice.retry": "سأصلحها، ثم أعيد المحاولة",
+  "migration.backup.choice.none": "تابع دون نسخة احتياطية. لن تتمكن من العودة إلى Kilo v1، ولن يحذف Kilo أي ملفات من Kilo v1 بعد النقل.",
+  "migration.backup.choice.keep": "احتفظ بالنسخة الاحتياطية القديمة. تُنقل كل محادثاتك الحالية؛ والاستعادة وحدها تعيد الحالة الأقدم.",
+  "migration.report.backupDeclined": "اخترت المتابعة دون نسخة احتياطية بعد أن تبيّن أنها تالفة.",
+  "migration.report.backupOutdated": "اخترت الاحتفاظ بنسخة احتياطية أُنشئت قبل تغييراتك الأخيرة.",
+  "migration.report.backupAside": "نُقلت النسخة الاحتياطية التالفة جانبًا إلى {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -324,6 +337,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "شغّل {{command}} لاستئنافه، أو {{yes}} لاستئنافه دون سؤال.",
+  "cli.migrate.ask.backupChoice": "ماذا يجب أن يفعل النقل؟",
+  "cli.migrate.backupChoice.hint": "شغّل {{command}} في الطرفية للاختيار.",
   "cli.migrate.error.invalidChoice": "رفض خادم Kilo الخيارات: {{message}}",
   "cli.migrate.error.space":
     "لا توجد مساحة حرة كافية على القرص للنسخة الاحتياطية: تحتاج إلى {{required}}، والمساحة الحرة {{available}}.",

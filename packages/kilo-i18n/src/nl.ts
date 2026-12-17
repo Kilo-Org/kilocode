@@ -301,6 +301,19 @@ export const dict = {
     "Agent Manager-worktrees waarvan de sessies niet zijn overgezet (de bestanden blijven):",
   "migration.report.worktree": "{{name}} ({{path}}), sessies niet overgezet: {{count}}",
   "migration.kept.v2ValueKept": "Bewaard in Kilo v1, omdat Kilo v2 al een andere waarde had: {{items}}",
+  "migration.backup.damaged": "De back-up in {{path}} is beschadigd: sommige bestanden ontbreken of komen niet overeen met backup.json.",
+  "migration.backup.files": "Ontbrekend of beschadigd: {{files}}",
+  "migration.backup.outdated": "Je Kilo v1-gegevens zijn gewijzigd na de back-up van {{date}}.",
+  "migration.backup.updated": "Sindsdien bijgewerkte gesprekken: {{count}}",
+  "migration.backup.outdatedWhy": "Dit gebeurt vaak zonder echte wijziging, bijvoorbeeld nadat je Kilo v1 hebt geopend of afgesloten.",
+  "migration.backup.wrong": "De back-up in {{path}} is van een andere sessieopslag ({{found}}, niet {{expected}}). De verhuizing is gestopt zodat ze niet de verkeerde gegevens verhuist.",
+  "migration.backup.choice.new": "Maak een nieuwe back-up (aanbevolen). De oude map wordt opzijgezet, niet verwijderd.",
+  "migration.backup.choice.retry": "Ik los het op en probeer het opnieuw",
+  "migration.backup.choice.none": "Doorgaan zonder back-up. Je kunt niet terug naar Kilo v1, en Kilo verwijdert na de verhuizing geen Kilo v1-bestanden.",
+  "migration.backup.choice.keep": "De oude back-up houden. Al je huidige gesprekken worden nog steeds verhuisd; alleen een herstel brengt de oudere toestand terug.",
+  "migration.report.backupDeclined": "Je hebt gekozen om zonder back-up door te gaan nadat deze beschadigd bleek.",
+  "migration.report.backupOutdated": "Je hebt gekozen om een back-up te houden die vóór je laatste wijzigingen is gemaakt.",
+  "migration.report.backupAside": "De beschadigde back-up is opzijgezet in {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -340,6 +353,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "Voer {{command}} uit om de overstap te hervatten, of {{yes}} om te hervatten zonder te vragen.",
+  "cli.migrate.ask.backupChoice": "Wat moet de verhuizing doen?",
+  "cli.migrate.backupChoice.hint": "Voer {{command}} uit in een terminal om te kiezen.",
   "cli.migrate.error.invalidChoice": "De Kilo-server heeft de keuzes geweigerd: {{message}}",
   "cli.migrate.error.space":
     "Onvoldoende vrije schijfruimte voor de back-up: er is {{required}} nodig en er is {{available}} vrij.",

@@ -26,3 +26,8 @@ export function size(bytes: number) {
   const value = bytes / 1024 ** index
   return `${index === 0 || value >= 100 ? Math.round(value) : Number(value.toFixed(1))} ${units[index]}`
 }
+
+/** The calendar day of an ISO time. */
+export function day(time: string) {
+  return time.slice(0, 10)
+}

@@ -294,6 +294,19 @@ export const dict = {
   "migration.report.worktrees": "Agent Manager-worktrees der øktene ikke ble flyttet (filene blir værende):",
   "migration.report.worktree": "{{name}} ({{path}}), økter ikke flyttet: {{count}}",
   "migration.kept.v2ValueKept": "Beholdt i Kilo v1, fordi Kilo v2 allerede hadde en annen verdi: {{items}}",
+  "migration.backup.damaged": "Sikkerhetskopien i {{path}} er skadet: noen av filene mangler eller stemmer ikke med backup.json.",
+  "migration.backup.files": "Mangler eller er skadet: {{files}}",
+  "migration.backup.outdated": "Kilo v1-dataene dine endret seg etter sikkerhetskopien fra {{date}}.",
+  "migration.backup.updated": "Samtaler oppdatert siden da: {{count}}",
+  "migration.backup.outdatedWhy": "Dette skjer ofte uten noen reell endring, for eksempel etter at du åpner eller avslutter Kilo v1.",
+  "migration.backup.wrong": "Sikkerhetskopien i {{path}} er av et annet øktlager ({{found}}, ikke {{expected}}). Flyttingen stoppet slik at den ikke flytter feil data.",
+  "migration.backup.choice.new": "Lag en ny sikkerhetskopi (anbefalt). Den gamle mappen legges til side, ikke slettet.",
+  "migration.backup.choice.retry": "Jeg fikser det og prøver igjen",
+  "migration.backup.choice.none": "Fortsett uten sikkerhetskopi. Du kan ikke gå tilbake til Kilo v1, og Kilo fjerner ingen Kilo v1-filer etter flyttingen.",
+  "migration.backup.choice.keep": "Behold den gamle sikkerhetskopien. Alle de nåværende samtalene dine flyttes fortsatt; bare en gjenoppretting ville hentet tilbake den eldre tilstanden.",
+  "migration.report.backupDeclined": "Du valgte å fortsette uten sikkerhetskopi etter at den ble funnet skadet.",
+  "migration.report.backupOutdated": "Du valgte å beholde en sikkerhetskopi laget før de siste endringene dine.",
+  "migration.report.backupAside": "Den skadede sikkerhetskopien ble lagt til side i {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -332,6 +345,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "Kjør {{command}} for å gjenoppta den, eller {{yes}} for å gjenoppta uten å spørre.",
+  "cli.migrate.ask.backupChoice": "Hva skal flyttingen gjøre?",
+  "cli.migrate.backupChoice.hint": "Kjør {{command}} i en terminal for å velge.",
   "cli.migrate.error.invalidChoice": "Kilo-serveren avviste valgene: {{message}}",
   "cli.migrate.error.space":
     "Ikke nok ledig diskplass til sikkerhetskopien: Den krever {{required}}, og {{available}} er ledig.",

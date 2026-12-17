@@ -296,6 +296,19 @@ export const dict = {
   "migration.report.worktrees": "Oturumları taşınmayan Agent Manager worktree'leri (dosyaları yerinde kalır):",
   "migration.report.worktree": "{{name}} ({{path}}), taşınmayan oturumlar: {{count}}",
   "migration.kept.v2ValueKept": "Kilo v2'de zaten farklı bir değer olduğu için Kilo v1'de bırakıldı: {{items}}",
+  "migration.backup.damaged": "{{path}} içindeki yedek bozuk: bazı dosyaları eksik ya da backup.json ile eşleşmiyor.",
+  "migration.backup.files": "Eksik veya bozuk: {{files}}",
+  "migration.backup.outdated": "Kilo v1 verileriniz {{date}} tarihli yedekten sonra değişti.",
+  "migration.backup.updated": "O zamandan beri güncellenen konuşmalar: {{count}}",
+  "migration.backup.outdatedWhy": "Bu çoğu zaman gerçek bir değişiklik olmadan olur, örneğin Kilo v1'i açıp kapattıktan sonra.",
+  "migration.backup.wrong": "{{path}} içindeki yedek başka bir oturum deposuna ait ({{expected}} değil, {{found}}). Yanlış verileri taşımamak için taşıma durduruldu.",
+  "migration.backup.choice.new": "Yeni bir yedek al (önerilir). Eski klasör kenara alınır, silinmez.",
+  "migration.backup.choice.retry": "Düzeltip yeniden deneyeceğim",
+  "migration.backup.choice.none": "Yedeksiz devam et. Kilo v1'e geri dönemezsiniz ve Kilo taşımadan sonra hiçbir Kilo v1 dosyasını kaldırmaz.",
+  "migration.backup.choice.keep": "Eski yedeği tut. Mevcut tüm konuşmalarınız yine taşınır; eski durumu yalnızca geri yükleme getirir.",
+  "migration.report.backupDeclined": "Yedeğin bozuk olduğu anlaşıldıktan sonra yedeksiz devam etmeyi seçtiniz.",
+  "migration.report.backupOutdated": "Son değişikliklerinizden önce alınmış bir yedeği tutmayı seçtiniz.",
+  "migration.report.backupAside": "Bozuk yedek {{path}} konumuna kenara alındı.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -334,6 +347,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "Devam etmek için {{command}}, sormadan devam etmek için {{yes}} komutunu çalıştırın.",
+  "cli.migrate.ask.backupChoice": "Taşıma ne yapsın?",
+  "cli.migrate.backupChoice.hint": "Seçmek için bir terminalde {{command}} komutunu çalıştırın.",
   "cli.migrate.error.invalidChoice": "Kilo sunucusu seçimleri reddetti: {{message}}",
   "cli.migrate.error.space": "Yedek için yeterli boş disk alanı yok: {{required}} gerekiyor, {{available}} boş alan var.",
   "cli.migrate.error.running":

@@ -63,8 +63,8 @@ function server(input: {
       calls.push({ method: "start", input: request })
       return answer(input.start ?? { state: "restarting" })
     },
-    resume: () => {
-      calls.push({ method: "resume" })
+    resume: (request) => {
+      calls.push({ method: "resume", input: request })
       return answer(input.resume ?? { state: "converting" })
     },
     report: async () => {
@@ -314,6 +314,95 @@ test("--yes resumes a failed move without asking; without a terminal it only say
   expect(await run(asked.api, flags(), out.io)).toBe(1)
   expect(asked.methods()).not.toContain("resume")
   expect(out.text("out")).toContain(MigrateCopy.text("migration.restore.web", { url: MigrateCopy.restoreUrl }))
+})
+
+test("a failed backup check names what it found and lets the user choose; --yes never chooses", async () => {
+  const damaged: Status = {
+    state: "failed",
+    error: {
+      code: "backup_damaged",
+      message: "damaged",
+      during: "backing_up",
+      resumable: true,
+      backup: { case: "damaged", path: "/m/data/kilo-legacy-v1", files: ["data/kilo.db.tar.gz"] },
+    },
+    backup: { path: "/m/data/kilo-legacy-v1", state: "passed" },
+  }
+  // In a terminal: the details, then the three choices, recommended first; the choice reaches the server.
+  const fake = server({ statuses: [damaged, { state: "done" }], resume: { state: "backing_up" } })
+  const out = terminal(["new"])
+  expect(await run(fake.api, flags(), out.io)).toBe(0)
+  expect(out.text("error")).toContain(MigrateCopy.text("migration.backup.damaged", { path: "/m/data/kilo-legacy-v1" }))
+  expect(out.text("error")).toContain(MigrateCopy.text("migration.backup.files", { files: "data/kilo.db.tar.gz" }))
+  expect(out.asked).toEqual([
+    MigrateCopy.text("cli.migrate.ask.backupChoice"),
+    MigrateCopy.text("migration.backup.choice.new"),
+    MigrateCopy.text("migration.backup.choice.retry"),
+    MigrateCopy.text("migration.backup.choice.none"),
+  ])
+  expect(fake.calls.find((call) => call.method === "resume")?.input).toEqual({ backup: "new" })
+
+  // "I'll fix it, then retry" resumes without a choice: the server checks again.
+  const retry = server({ statuses: [damaged, { state: "done" }], resume: { state: "backing_up" } })
+  expect(await run(retry.api, flags(), terminal(["retry"]).io)).toBe(0)
+  expect(retry.calls.find((call) => call.method === "resume")?.input).toEqual({})
+
+  // An out-of-date backup offers a new one or keeping it, with the conversations updated since.
+  const outdated: Status = {
+    ...damaged,
+    error: {
+      ...damaged.error!,
+      code: "backup_outdated",
+      backup: { case: "outdated", path: "/m/data/kilo-legacy-v1", updated: 3, backedUpAt: "2026-12-10T10:00:00.000Z" },
+    },
+  }
+  const old = server({ statuses: [outdated, { state: "done" }], resume: { state: "backing_up" } })
+  const seen = terminal(["keep"])
+  expect(await run(old.api, flags(), seen.io)).toBe(0)
+  expect(seen.text("out")).toContain(MigrateCopy.text("migration.backup.updated", { count: 3 }))
+  expect(seen.asked.slice(1)).toEqual([
+    MigrateCopy.text("migration.backup.choice.new"),
+    MigrateCopy.text("migration.backup.choice.keep"),
+  ])
+  expect(old.calls.find((call) => call.method === "resume")?.input).toEqual({ backup: "keep" })
+
+  // A script stops, says how to choose, and never resumes.
+  const script = server({ statuses: [damaged] })
+  const printed = terminal()
+  expect(await run(script.api, flags({ yes: true }), printed.io)).toBe(1)
+  expect(script.methods()).not.toContain("resume")
+  expect(printed.text("out")).toContain(MigrateCopy.text("cli.migrate.backupChoice.hint", { command: "kilo migrate" }))
+
+  // A backup of another store can't be resumed: the details, the line that says so, and the restore steps.
+  const wrong: Status = {
+    ...damaged,
+    error: {
+      ...damaged.error!,
+      code: "backup_wrong",
+      resumable: false,
+      backup: { case: "wrong", path: "/m/data/kilo-legacy-v1", expected: "/m/data/kilo.db", found: "/m/data/kilo-local.db" },
+    },
+  }
+  const stopped = terminal(["new"])
+  expect(await run(server({ statuses: [wrong] }).api, flags(), stopped.io)).toBe(1)
+  expect(stopped.text("error")).toContain(MigrateCopy.text("migration.notResumable"))
+  expect(stopped.asked).toEqual([])
+})
+
+test("the report says when the user kept an out-of-date backup, continued without one, or set one aside", () => {
+  const out = terminal()
+  MigrateFlow.printReport(
+    { ...report, backup: { ...report.backup!, outdated: true, aside: ["/m/data/kilo-legacy-v1-set-aside-20261217-101010"] } },
+    out.io,
+  )
+  expect(out.text()).toContain(MigrateCopy.text("migration.report.backupOutdated"))
+  expect(out.text()).toContain(
+    MigrateCopy.text("migration.report.backupAside", { path: "/m/data/kilo-legacy-v1-set-aside-20261217-101010" }),
+  )
+  const declined = terminal()
+  MigrateFlow.printReport({ ...report, backup: { path: "/m/data/kilo-legacy-v1", state: "skipped", declined: true } }, declined.io)
+  expect(declined.text()).toContain(MigrateCopy.text("migration.report.backupDeclined"))
+  expect(declined.text()).toContain(MigrateCopy.text("migration.report.noBackup"))
 })
 
 test("a move that is already running is followed to its report", async () => {

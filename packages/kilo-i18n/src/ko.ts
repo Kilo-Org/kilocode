@@ -286,6 +286,19 @@ export const dict = {
   "migration.report.worktrees": "세션이 이전되지 않은 Agent Manager worktree(파일은 남음):",
   "migration.report.worktree": "{{name}} ({{path}}), 이전되지 않은 세션: {{count}}",
   "migration.kept.v2ValueKept": "Kilo v2에 이미 다른 값이 있어 Kilo v1에 그대로 두었습니다: {{items}}",
+  "migration.backup.damaged": "{{path}}의 백업이 손상되었습니다. 일부 파일이 없거나 backup.json과 일치하지 않습니다.",
+  "migration.backup.files": "없거나 손상됨: {{files}}",
+  "migration.backup.outdated": "{{date}} 백업 이후 Kilo v1 데이터가 변경되었습니다.",
+  "migration.backup.updated": "그 이후 업데이트된 대화: {{count}}",
+  "migration.backup.outdatedWhy": "실제 변경이 없어도 자주 발생합니다. 예를 들어 Kilo v1을 열거나 종료한 뒤에 그렇습니다.",
+  "migration.backup.wrong": "{{path}}의 백업은 다른 세션 저장소의 것입니다({{expected}}이(가) 아닌 {{found}}). 잘못된 데이터를 옮기지 않도록 이전을 중지했습니다.",
+  "migration.backup.choice.new": "새 백업 만들기(권장). 이전 폴더는 삭제하지 않고 따로 옮겨 둡니다.",
+  "migration.backup.choice.retry": "직접 고친 뒤 다시 시도",
+  "migration.backup.choice.none": "백업 없이 계속. Kilo v1로 돌아갈 수 없으며, 이전 후 Kilo는 Kilo v1 파일을 제거하지 않습니다.",
+  "migration.backup.choice.keep": "이전 백업 유지. 현재 대화는 모두 그대로 옮겨지며, 복원할 때만 이전 상태로 돌아갑니다.",
+  "migration.report.backupDeclined": "백업이 손상된 것으로 확인된 뒤 백업 없이 계속하기로 선택했습니다.",
+  "migration.report.backupOutdated": "마지막 변경 전에 만든 백업을 유지하기로 선택했습니다.",
+  "migration.report.backupAside": "손상된 백업을 {{path}}(으)로 옮겨 두었습니다.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -324,6 +337,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "재개하려면 {{command}}을(를), 묻지 않고 재개하려면 {{yes}}을(를) 실행하세요.",
+  "cli.migrate.ask.backupChoice": "이전을 어떻게 진행할까요?",
+  "cli.migrate.backupChoice.hint": "선택하려면 터미널에서 {{command}}을(를) 실행하세요.",
   "cli.migrate.error.invalidChoice": "Kilo 서버가 선택을 거부했습니다: {{message}}",
   "cli.migrate.error.space":
     "백업할 디스크 공간이 부족합니다. 필요한 공간: {{required}}, 사용 가능한 공간: {{available}}.",

@@ -71,5 +71,6 @@ export type MigrationAction =
   | { readonly kind: "back" }
   | { readonly kind: "start" }
   | { readonly kind: "notReady" }
-  | { readonly kind: "resume" }
+  /** `backup` is the user's choice after a failed backup check; without one the server checks again. */
+  | { readonly kind: "resume"; readonly backup?: KiloMigrationRpc.BackupChoice }
   | { readonly kind: "continue" }

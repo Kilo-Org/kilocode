@@ -300,6 +300,19 @@ export const dict = {
   "migration.report.worktrees": "Worktree Agent Managera, których sesje nie zostały przeniesione (pliki zostają):",
   "migration.report.worktree": "{{name}} ({{path}}), nieprzeniesione sesje: {{count}}",
   "migration.kept.v2ValueKept": "Pozostawiono w Kilo v1, ponieważ Kilo v2 miało już inną wartość: {{items}}",
+  "migration.backup.damaged": "Kopia zapasowa w {{path}} jest uszkodzona: brakuje niektórych jej plików lub nie zgadzają się z backup.json.",
+  "migration.backup.files": "Brakujące lub uszkodzone: {{files}}",
+  "migration.backup.outdated": "Twoje dane Kilo v1 zmieniły się po kopii zapasowej z {{date}}.",
+  "migration.backup.updated": "Rozmowy zaktualizowane od tego czasu: {{count}}",
+  "migration.backup.outdatedWhy": "Często dzieje się tak bez rzeczywistej zmiany, na przykład po otwarciu lub zamknięciu Kilo v1.",
+  "migration.backup.wrong": "Kopia zapasowa w {{path}} pochodzi z innego magazynu sesji ({{found}}, nie {{expected}}). Migracja została zatrzymana, aby nie przenieść niewłaściwych danych.",
+  "migration.backup.choice.new": "Utwórz nową kopię zapasową (zalecane). Stary folder zostanie odłożony na bok, nie usunięty.",
+  "migration.backup.choice.retry": "Naprawię to i spróbuję ponownie",
+  "migration.backup.choice.none": "Kontynuuj bez kopii zapasowej. Nie będzie można wrócić do Kilo v1, a Kilo po migracji nie usunie żadnych plików Kilo v1.",
+  "migration.backup.choice.keep": "Zachowaj starą kopię zapasową. Wszystkie bieżące rozmowy nadal zostaną przeniesione; tylko przywrócenie przywróciłoby starszy stan.",
+  "migration.report.backupDeclined": "Wybrano kontynuowanie bez kopii zapasowej po wykryciu jej uszkodzenia.",
+  "migration.report.backupOutdated": "Wybrano zachowanie kopii zapasowej utworzonej przed ostatnimi zmianami.",
+  "migration.report.backupAside": "Uszkodzona kopia zapasowa została odłożona do {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -339,6 +352,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "Uruchom {{command}}, aby ją wznowić, lub {{yes}}, aby wznowić bez pytania.",
+  "cli.migrate.ask.backupChoice": "Co ma zrobić migracja?",
+  "cli.migrate.backupChoice.hint": "Uruchom {{command}} w terminalu, aby wybrać.",
   "cli.migrate.error.invalidChoice": "Serwer Kilo odrzucił wybrane opcje: {{message}}",
   "cli.migrate.error.space":
     "Za mało wolnego miejsca na dysku na kopię zapasową: wymaga ona {{required}}, a wolne miejsce to {{available}}.",

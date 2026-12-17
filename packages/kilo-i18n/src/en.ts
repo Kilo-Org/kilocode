@@ -319,6 +319,19 @@ export const dict = {
   "migration.report.worktrees": "Agent Manager worktrees whose sessions weren't moved (their files stay):",
   "migration.report.worktree": "{{name}} ({{path}}), sessions not moved: {{count}}",
   "migration.kept.v2ValueKept": "Kept in Kilo v1, because Kilo v2 already had a different value: {{items}}",
+  "migration.backup.damaged": "The backup in {{path}} is damaged: some of its files are missing or don't match backup.json.",
+  "migration.backup.files": "Missing or damaged: {{files}}",
+  "migration.backup.outdated": "Your Kilo v1 data changed after the backup of {{date}}.",
+  "migration.backup.updated": "Conversations updated since then: {{count}}",
+  "migration.backup.outdatedWhy": "This often happens with no real change, for example after you open or quit Kilo v1.",
+  "migration.backup.wrong": "The backup in {{path}} is of another session store ({{found}}, not {{expected}}). The move stopped so it doesn't move the wrong data.",
+  "migration.backup.choice.new": "Make a new backup (recommended). The old folder is set aside, not deleted.",
+  "migration.backup.choice.retry": "I'll fix it, then retry",
+  "migration.backup.choice.none": "Continue without a backup. You can't go back to Kilo v1, and Kilo removes no Kilo v1 files after the move.",
+  "migration.backup.choice.keep": "Keep the old backup. All your current conversations still move; only a restore would bring back the older state.",
+  "migration.report.backupDeclined": "You chose to continue without a backup after it was found damaged.",
+  "migration.report.backupOutdated": "You chose to keep a backup made before your last changes.",
+  "migration.report.backupAside": "The damaged backup was set aside in {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -357,6 +370,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "Run {{command}} to resume it, or {{yes}} to resume without asking.",
+  "cli.migrate.ask.backupChoice": "What should the move do?",
+  "cli.migrate.backupChoice.hint": "Run {{command}} in a terminal to choose.",
   "cli.migrate.error.invalidChoice": "The Kilo server refused the choices: {{message}}",
   "cli.migrate.error.space":
     "Not enough free disk space for the backup: it needs {{required}}, and {{available}} is free.",

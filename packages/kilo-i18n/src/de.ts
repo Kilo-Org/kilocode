@@ -303,6 +303,19 @@ export const dict = {
     "Agent-Manager-Worktrees, deren Sitzungen nicht übernommen wurden (ihre Dateien bleiben):",
   "migration.report.worktree": "{{name}} ({{path}}), nicht übernommene Sitzungen: {{count}}",
   "migration.kept.v2ValueKept": "In Kilo v1 behalten, weil Kilo v2 bereits einen anderen Wert hatte: {{items}}",
+  "migration.backup.damaged": "Die Sicherung in {{path}} ist beschädigt: Einige ihrer Dateien fehlen oder stimmen nicht mit backup.json überein.",
+  "migration.backup.files": "Fehlend oder beschädigt: {{files}}",
+  "migration.backup.outdated": "Ihre Kilo-v1-Daten haben sich nach der Sicherung vom {{date}} geändert.",
+  "migration.backup.updated": "Seitdem aktualisierte Unterhaltungen: {{count}}",
+  "migration.backup.outdatedWhy": "Das passiert oft ohne echte Änderung, zum Beispiel nachdem Sie Kilo v1 geöffnet oder beendet haben.",
+  "migration.backup.wrong": "Die Sicherung in {{path}} stammt von einem anderen Sitzungsspeicher ({{found}}, nicht {{expected}}). Der Umzug wurde angehalten, damit er nicht die falschen Daten übernimmt.",
+  "migration.backup.choice.new": "Neue Sicherung erstellen (empfohlen). Der alte Ordner wird beiseitegelegt, nicht gelöscht.",
+  "migration.backup.choice.retry": "Ich behebe es und versuche es erneut",
+  "migration.backup.choice.none": "Ohne Sicherung fortfahren. Sie können nicht zu Kilo v1 zurückkehren, und Kilo entfernt nach dem Umzug keine Kilo-v1-Dateien.",
+  "migration.backup.choice.keep": "Alte Sicherung behalten. Alle Ihre aktuellen Unterhaltungen werden trotzdem übernommen; nur eine Wiederherstellung würde den älteren Stand zurückbringen.",
+  "migration.report.backupDeclined": "Sie haben sich entschieden, ohne Sicherung fortzufahren, nachdem sie als beschädigt erkannt wurde.",
+  "migration.report.backupOutdated": "Sie haben sich entschieden, eine Sicherung von vor Ihren letzten Änderungen zu behalten.",
+  "migration.report.backupAside": "Die beschädigte Sicherung wurde nach {{path}} beiseitegelegt.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -343,6 +356,8 @@ export const dict = {
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint":
     "Führen Sie {{command}} aus, um ihn fortzusetzen, oder {{yes}}, um ohne Nachfrage fortzusetzen.",
+  "cli.migrate.ask.backupChoice": "Was soll der Umzug tun?",
+  "cli.migrate.backupChoice.hint": "Führen Sie {{command}} in einem Terminal aus, um zu wählen.",
   "cli.migrate.error.invalidChoice": "Der Kilo-Server hat die Auswahl abgelehnt: {{message}}",
   "cli.migrate.error.space":
     "Nicht genügend freier Speicherplatz für die Sicherung: Benötigt werden {{required}}, {{available}} sind frei.",

@@ -737,12 +737,26 @@ published as a `status` event, which the plugin forwards. `start` (step 10) call
   entry has a pax header with its exact size, because ustar sizes stop at 8 GiB.
 - **Only complete under its final name.** The backup is built in `<folder>.partial` and renamed into place after the
   check. A stopped backup leaves the partial folder; the next run deletes it and starts again. A complete folder under
-  the recorded name is this move's (a run stopped between the rename and the record) and is taken as it is. A new move
+  the recorded name is this move's (a run stopped between the rename and the record), and is checked again (below). A new move
   picks a folder that doesn't exist (`kilo-legacy-v1`, then `-2`, ...), so an earlier move's backup is never reused, and
   a folder in the way fails with `backup_folder_exists` without touching it.
 - **Checked against the store.** The store and its `-wal` are hashed while the archive is written, the archive is read
   back and every entry's SHA-256 compared, and the files' size, change times and inode must be the same before and
   after; otherwise `backup_mismatch`. Plain copies are hashed on both sides.
+- **Checked again whenever the move passes its step** (Plan step 25, Decisions of 2026-12-16 and 2026-12-17). A backup
+  made before this pass (the record says it passed, or the folder was completed before its result was recorded) is
+  checked by `MigrationBackup.check` before anything opens the store: `backup.json` must name this move's store, else
+  `backup_wrong` (not resumable); the archive must unpack to the store files it lists, every copy hash to its entry and
+  every link point where it did, else `backup_damaged` naming the files; and the store must still match the archive,
+  else `backup_outdated` with the conversations updated since (`session.time_updated` after `createdAt`). Only the store
+  counts: a changed login or memory file doesn't make the backup out of date. A short-lived read error (EBUSY, EAGAIN,
+  EINTR, EMFILE, ENFILE) is tried once more after 500 ms. The failure carries the finding (`Failure.backup`), and the
+  move waits in `failed` until the user chooses through `resume({ backup })`: none checks again; `new` renames the folder
+  to `<folder>-set-aside-<YYYYMMDD-HHMMSS>` (`Backup.aside`) and makes a new backup; `none` (damaged only) continues
+  without one (`Backup.declined`, state `skipped`, step 19 keeps everything as `no_backup`); `keep` (out of date only)
+  continues with it (`Backup.outdated`, not checked for that again). Any other choice is `invalid_choice`. No backup
+  folder is ever deleted. `kilo migrate --yes` never chooses: it prints the finding and exits 1. The three clients show
+  the finding, the choices (recommended first) and, in the report, what the user chose.
 - **Nobody else writing.** Before it starts, `lsof` (Linux falls back to `/proc`) must find no other process with the
   store or its `-wal` open, else `v1_running` with the process names. Windows has no such tool; the comparison above
   still catches a writer during the copy.

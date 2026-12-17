@@ -125,6 +125,12 @@ export const Backup = Schema.Struct({
   files: optional(Count),
   bytes: optional(Count),
   completedAt: optional(Time),
+  /** Damaged backup folders the user chose to set aside before a new backup; never deleted. */
+  aside: optional(Schema.Array(Schema.String)),
+  /** The user chose to continue without a backup after it was found damaged (state `skipped`). */
+  declined: optional(Schema.Literal(true)),
+  /** The user chose to keep a backup made before their last changes to the Kilo v1 data. */
+  outdated: optional(Schema.Literal(true)),
 }).annotate({ identifier: "KiloMigration.Backup" })
 export type Backup = typeof Backup.Type
 
@@ -136,6 +142,31 @@ export const Progress = Schema.Struct({
 }).annotate({ identifier: "KiloMigration.Progress" })
 export type Progress = typeof Progress.Type
 
+/**
+ * What the check of a backup found when the move passed its step again (codes `backup_damaged`, `backup_outdated`,
+ * `backup_wrong`):
+ * - `damaged`: `files` (relative to `path`) are missing or don't match `backup.json`;
+ * - `outdated`: the session store changed after the backup of `backedUpAt`; `updated` conversations were updated since;
+ * - `wrong`: the backup is of the store `found`, not `expected`.
+ */
+export const BackupCheck = Schema.Struct({
+  case: Schema.Literals(["damaged", "outdated", "wrong"]),
+  path: Schema.String,
+  files: optional(Schema.Array(Schema.String)),
+  updated: optional(Count),
+  backedUpAt: optional(Time),
+  expected: optional(Schema.String),
+  found: optional(Schema.String),
+}).annotate({ identifier: "KiloMigration.BackupCheck" })
+export type BackupCheck = typeof BackupCheck.Type
+
+/**
+ * What the user chose after a backup check failed: `new` sets the folder aside and makes a new backup (both cases),
+ * `none` continues without a backup (`damaged`), `keep` continues with the backup as it is (`outdated`).
+ */
+export const BackupChoice = Schema.Literals(["new", "keep", "none"]).annotate({ identifier: "KiloMigration.BackupChoice" })
+export type BackupChoice = typeof BackupChoice.Type
+
 export const Failure = Schema.Struct({
   code: Schema.String,
   message: Schema.String,
@@ -143,6 +174,8 @@ export const Failure = Schema.Struct({
   during: State,
   /** `resume` can carry on from where it stopped. */
   resumable: Schema.Boolean,
+  /** What the backup check found, when it stopped the move. */
+  backup: optional(BackupCheck),
 }).annotate({ identifier: "KiloMigration.Failure" })
 export type Failure = typeof Failure.Type
 
@@ -346,11 +379,14 @@ export const Definition = Rpc.define({
         failed,
       },
     },
-    /** Carries on after a resumable failure. A restarted server resumes on its own; this is for a failure it reported. */
+    /**
+     * Carries on after a resumable failure. A restarted server resumes on its own; this is for a failure it reported.
+     * After a failed backup check, `backup` is the user's choice; without one the backup is checked again.
+     */
     resume: {
-      input: portable(Schema.Struct({})),
+      input: portable(Schema.Struct({ backup: optional(BackupChoice) })),
       output: portable(Status),
-      errors: { not_resumable: portable(Schema.Undefined), failed },
+      errors: { not_resumable: portable(Schema.Undefined), invalid_choice: portable(Schema.String), failed },
     },
     report: {
       input: portable(Schema.Struct({})),

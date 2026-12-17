@@ -195,7 +195,7 @@ type Verdict = { readonly reason?: Reason; readonly waiting?: boolean; readonly 
 
 /** Whether the move is verified; when it is, the moved sessions. */
 async function verify(input: Input): Promise<Verdict> {
-  if (!input.choices.backup) return { reason: "no_backup" }
+  if (!input.choices.backup || input.backup?.declined) return { reason: "no_backup" }
   if (input.backup?.state !== "passed" || !MigrationBackup.manifest(input.backup.path)) return { reason: "not_verified" }
   if (input.report.items.some((item) => item.result === "failed")) return { reason: "not_verified" }
   if (input.report.sessions.skipped.length > 0) return { reason: "not_verified" }

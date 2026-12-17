@@ -298,6 +298,19 @@ export const dict = {
   "migration.report.worktrees": "Worktrees do Agent Manager cujas sessões não foram migradas (os arquivos continuam):",
   "migration.report.worktree": "{{name}} ({{path}}), sessões não migradas: {{count}}",
   "migration.kept.v2ValueKept": "Mantido no Kilo v1, porque o Kilo v2 já tinha um valor diferente: {{items}}",
+  "migration.backup.damaged": "O backup em {{path}} está danificado: alguns arquivos estão faltando ou não correspondem ao backup.json.",
+  "migration.backup.files": "Faltando ou danificados: {{files}}",
+  "migration.backup.outdated": "Seus dados do Kilo v1 mudaram depois do backup de {{date}}.",
+  "migration.backup.updated": "Conversas atualizadas desde então: {{count}}",
+  "migration.backup.outdatedWhy": "Isso costuma acontecer sem nenhuma mudança real, por exemplo depois de abrir ou fechar o Kilo v1.",
+  "migration.backup.wrong": "O backup em {{path}} é de outro armazenamento de sessões ({{found}}, não {{expected}}). A migração parou para não migrar os dados errados.",
+  "migration.backup.choice.new": "Fazer um novo backup (recomendado). A pasta antiga é deixada de lado, não excluída.",
+  "migration.backup.choice.retry": "Vou corrigir e tentar de novo",
+  "migration.backup.choice.none": "Continuar sem backup. Você não poderá voltar ao Kilo v1, e o Kilo não remove nenhum arquivo do Kilo v1 depois da migração.",
+  "migration.backup.choice.keep": "Manter o backup antigo. Todas as suas conversas atuais ainda são migradas; só uma restauração traria de volta o estado anterior.",
+  "migration.report.backupDeclined": "Você escolheu continuar sem backup depois que ele foi encontrado danificado.",
+  "migration.report.backupOutdated": "Você escolheu manter um backup feito antes das suas últimas alterações.",
+  "migration.report.backupAside": "O backup danificado foi deixado de lado em {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -336,6 +349,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "Execute {{command}} para retomá-la, ou {{yes}} para retomar sem perguntar.",
+  "cli.migrate.ask.backupChoice": "O que a migração deve fazer?",
+  "cli.migrate.backupChoice.hint": "Execute {{command}} em um terminal para escolher.",
   "cli.migrate.error.invalidChoice": "O servidor do Kilo recusou as opções: {{message}}",
   "cli.migrate.error.space":
     "Não há espaço livre suficiente em disco para o backup: são necessários {{required}}, e há {{available}} livres.",

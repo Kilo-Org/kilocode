@@ -219,8 +219,11 @@ export function make(
         .then(async () => publish(await status()))
       return writes.chain
     }
+    // Folders the user set aside stay named in the record.
+    const aside = install.record.migration.backup?.aside
+    const kept = aside ? { aside } : {}
     try {
-      await record((migration) => ({ ...migration, backup: { path: folder, state: "running" }, error: undefined }))
+      await record((migration) => ({ ...migration, backup: { ...kept, path: folder, state: "running" }, error: undefined }))
       const result = await MigrationBackup.run({
         paths,
         store,
@@ -235,6 +238,7 @@ export function make(
         },
       })
       const passed: KiloMigrationRpc.Backup = {
+        ...kept,
         path: result.path,
         state: "passed",
         files: result.files,
@@ -248,7 +252,7 @@ export function make(
       await record((migration) => ({
         ...migration,
         state: "failed",
-        backup: { path: folder, state: "failed" },
+        backup: { ...kept, path: folder, state: "failed" },
         progress: undefined,
         error: { code: failed.code, message: failed.message, during: "backing_up", resumable: true },
       })).catch(() => {})
@@ -368,7 +372,7 @@ export const layer = Layer.effect(
       inspect: (input) => call(() => service.inspect(input)),
       status: () => call(() => service.status()),
       start: (input) => call(() => service.start(input)),
-      resume: () => call(() => service.resume()),
+      resume: (input) => call(() => service.resume(input)),
       report: () => call(() => service.report()),
       changes: Stream.fromPubSub(changes),
       sessions: Stream.fromPubSub(landed),

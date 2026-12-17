@@ -194,6 +194,7 @@ function Failed(props: { status: KiloMigrationRpc.Status; busy: boolean; act: Ac
           message: error()?.message ?? "",
         })}
       </p>
+      <For each={checkLines(language, error()?.backup)}>{(line) => <p class="kilo-migration-error">{line}</p>}</For>
       <Show when={!error()?.resumable}>
         <p class="kilo-migration-error">{language.t("migration.notResumable")}</p>
       </Show>
@@ -201,13 +202,61 @@ function Failed(props: { status: KiloMigrationRpc.Status; busy: boolean; act: Ac
       <p class="kilo-migration-note">{restore(language, props.status.backup)}</p>
       <Show when={error()?.resumable}>
         <div class="kilo-migration-actions">
-          <Button variant="primary" size="small" disabled={props.busy} onClick={() => props.act({ kind: "resume" })}>
-            {language.t("tui.migration.resume")}
-          </Button>
+          <For each={resumeChoices(error()?.backup)}>
+            {(choice, index) => (
+              <Button
+                variant={index() === 0 ? "primary" : "secondary"}
+                size="small"
+                disabled={props.busy}
+                onClick={() => props.act({ kind: "resume", ...(choice.backup ? { backup: choice.backup } : {}) })}
+              >
+                {language.t(choice.key)}
+              </Button>
+            )}
+          </For>
         </div>
       </Show>
     </>
   )
+}
+
+/**
+ * The buttons of a resumable failure: after a failed backup check, the user's choices with the recommended one first
+ * (Decision, 2026-12-16); otherwise Resume.
+ */
+function resumeChoices(check: KiloMigrationRpc.BackupCheck | undefined) {
+  const choice = (
+    key: "migration.backup.choice.new" | "migration.backup.choice.retry" | "migration.backup.choice.none" | "migration.backup.choice.keep" | "tui.migration.resume",
+    backup?: KiloMigrationRpc.BackupChoice,
+  ) => ({ key, backup })
+  if (check?.case === "damaged")
+    return [
+      choice("migration.backup.choice.new", "new"),
+      choice("migration.backup.choice.retry"),
+      choice("migration.backup.choice.none", "none"),
+    ]
+  if (check?.case === "outdated")
+    return [choice("migration.backup.choice.new", "new"), choice("migration.backup.choice.keep", "keep")]
+  return [choice("tui.migration.resume")]
+}
+
+/** What a failed backup check found, in the user's words. */
+function checkLines(language: Language, check: KiloMigrationRpc.BackupCheck | undefined) {
+  if (!check) return []
+  if (check.case === "wrong")
+    return [
+      language.t("migration.backup.wrong", { path: check.path, found: check.found ?? "", expected: check.expected ?? "" }),
+    ]
+  if (check.case === "damaged")
+    return [
+      language.t("migration.backup.damaged", { path: check.path }),
+      language.t("migration.backup.files", { files: (check.files ?? []).join(", ") }),
+    ]
+  return [
+    language.t("migration.backup.outdated", { date: (check.backedUpAt ?? "").slice(0, 10) }),
+    language.t("migration.backup.updated", { count: check.updated ?? 0 }),
+    language.t("migration.backup.outdatedWhy"),
+  ]
 }
 
 function Report(props: { report: KiloMigrationRpc.Report; act: Act }) {
@@ -387,9 +436,12 @@ function reportLines(language: Language, report: KiloMigrationRpc.Report) {
         true,
       ),
     ),
+    ...(backup?.aside ?? []).map((aside) => line(language.t("migration.report.backupAside", { path: aside }))),
+    ...(backup?.declined ? [line(language.t("migration.report.backupDeclined"))] : []),
     backup?.state === "passed"
       ? line(language.t("migration.report.backup", { path: backup.path, size: size(backup.bytes ?? 0) }))
       : line(language.t("migration.report.noBackup")),
+    ...(backup?.state === "passed" && backup.outdated ? [line(language.t("migration.report.backupOutdated"))] : []),
     ...(backup?.state === "passed" ? [line(restore(language, backup))] : []),
   ]
 }

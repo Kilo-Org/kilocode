@@ -300,6 +300,19 @@ export const dict = {
   "migration.report.worktrees": "Worktree в Agent Manager, сеансы которых не перенесены (файлы остаются):",
   "migration.report.worktree": "{{name}} ({{path}}), не перенесено сеансов: {{count}}",
   "migration.kept.v2ValueKept": "Оставлено в Kilo v1, потому что в Kilo v2 уже было другое значение: {{items}}",
+  "migration.backup.damaged": "Резервная копия в {{path}} повреждена: некоторые её файлы отсутствуют или не совпадают с backup.json.",
+  "migration.backup.files": "Отсутствуют или повреждены: {{files}}",
+  "migration.backup.outdated": "Ваши данные Kilo v1 изменились после резервной копии от {{date}}.",
+  "migration.backup.updated": "Разговоров обновлено с тех пор: {{count}}",
+  "migration.backup.outdatedWhy": "Это часто происходит без реальных изменений, например после того как вы открыли или закрыли Kilo v1.",
+  "migration.backup.wrong": "Резервная копия в {{path}} сделана из другого хранилища сеансов ({{found}}, а не {{expected}}). Перенос остановлен, чтобы не перенести не те данные.",
+  "migration.backup.choice.new": "Создать новую резервную копию (рекомендуется). Старая папка откладывается в сторону, а не удаляется.",
+  "migration.backup.choice.retry": "Я исправлю это и повторю попытку",
+  "migration.backup.choice.none": "Продолжить без резервной копии. Вернуться к Kilo v1 будет нельзя, и после переноса Kilo не удаляет файлы Kilo v1.",
+  "migration.backup.choice.keep": "Оставить старую резервную копию. Все текущие разговоры всё равно будут перенесены; прежнее состояние вернёт только восстановление.",
+  "migration.report.backupDeclined": "Вы решили продолжить без резервной копии после того, как она оказалась повреждена.",
+  "migration.report.backupOutdated": "Вы решили оставить резервную копию, сделанную до ваших последних изменений.",
+  "migration.report.backupAside": "Повреждённая резервная копия отложена в {{path}}.",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -339,6 +352,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "Выполните {{command}}, чтобы возобновить его, или {{yes}}, чтобы возобновить без вопросов.",
+  "cli.migrate.ask.backupChoice": "Что делать с переносом?",
+  "cli.migrate.backupChoice.hint": "Чтобы выбрать, запустите {{command}} в терминале.",
   "cli.migrate.error.invalidChoice": "Сервер Kilo отклонил выбранные варианты: {{message}}",
   "cli.migrate.error.space":
     "Недостаточно свободного места на диске для резервной копии: требуется {{required}}, свободно {{available}}.",

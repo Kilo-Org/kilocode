@@ -24,7 +24,7 @@ import type {
 export type MigrationApi = {
   readonly inspect: (input: { readonly since?: string }) => Promise<KiloMigrationRpc.Inventory>
   readonly start: (choices: KiloMigrationRpc.Choices) => Promise<KiloMigrationRpc.Status>
-  readonly resume: () => Promise<KiloMigrationRpc.Status>
+  readonly resume: (input?: { readonly backup?: KiloMigrationRpc.BackupChoice }) => Promise<KiloMigrationRpc.Status>
   readonly report: () => Promise<KiloMigrationRpc.Report>
 }
 
@@ -47,7 +47,7 @@ export function migrationApi(input: { server: () => Promise<Target>; directory: 
   return {
     inspect: async (value) => (await rpc()).inspect(value, options),
     start: async (choices) => (await rpc()).start({ choices, client: "vscode" }, options),
-    resume: async () => (await rpc()).resume({}, options),
+    resume: async (value = {}) => (await rpc()).resume(value, options),
     report: async () => (await rpc()).report({}, options),
   }
 }
@@ -248,7 +248,8 @@ export function createMigrationWelcome(input: {
     if (action.kind === "back") return answer(back)
     if (action.kind === "start") return start()
     if (action.kind === "notReady") return notReady()
-    if (action.kind === "resume" && state.card?.kind === "failed") return call("failed", input.api.resume)
+    if (action.kind === "resume" && state.card?.kind === "failed")
+      return call("failed", () => input.api.resume(action.backup ? { backup: action.backup } : {}))
     if (action.kind === "continue" && state.card?.kind === "done") return openApp()
   }
 

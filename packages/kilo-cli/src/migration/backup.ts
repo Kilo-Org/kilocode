@@ -31,6 +31,7 @@ import { MigrationFailure } from "./failure"
 import { MigrationHolders } from "./holders"
 import { MigrationInventory } from "./inventory"
 import { MigrationTar } from "./tar"
+import { openReadonly } from "../sqlite-readonly"
 
 export type Paths = { readonly data: string; readonly config: string; readonly state: string }
 
@@ -414,6 +415,112 @@ function archiveSize(folder: string, manifest: Manifest) {
     return statSync(path.join(folder, manifest.store.archive)).size
   } catch {
     return 0
+  }
+}
+
+/**
+ * Renames a damaged backup folder aside, to `<folder>-set-aside-<YYYYMMDD-HHMMSS>` (UTC), so a new backup can take its
+ * place; nothing in it is deleted. Returns the new name, or undefined when there was no folder.
+ */
+export async function setAside(folder: string) {
+  if (!existsSync(folder)) return undefined
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)
+  const base = `${folder}-set-aside-${stamp}`
+  const free = [base, ...Array.from({ length: 98 }, (_, index) => `${base}-${index + 2}`)].find((name) => !existsSync(name))
+  if (!free) throw new MigrationFailure("backup_folder_exists", `No free name to set ${folder} aside.`)
+  await rename(folder, free)
+  return free
+}
+
+export type Check =
+  | { readonly case: "ok" }
+  | { readonly case: "damaged"; readonly files: readonly string[] }
+  | { readonly case: "outdated"; readonly updated: number; readonly backedUpAt: string }
+  | { readonly case: "wrong"; readonly expected: string; readonly found: string }
+
+/** Errors a moment later may not repeat (a file briefly locked, too many open files): the check runs once more. */
+const transient = new Set(["EBUSY", "EAGAIN", "EINTR", "EMFILE", "ENFILE"])
+
+/**
+ * Checks a complete backup against its `backup.json` before the move goes on (Plan step 25, Decisions of 2026-12-16
+ * and 2026-12-17): it is of this move's `store` (else `wrong`); the archive unpacks to the store files it lists, every
+ * copy hashes to its entry and every link points where it did (else `damaged`, naming the files); and, unless
+ * `outdated` is accepted, the store still matches the archive (else `outdated`, with the conversations updated since).
+ * It reads only. A short-lived read error is tried once more after half a second.
+ */
+export async function check(input: { readonly target: string; readonly store: string; readonly outdated?: boolean }) {
+  return inspect(input).catch(async (error: NodeJS.ErrnoException) => {
+    if (!transient.has(error.code ?? "")) throw error
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    return inspect(input)
+  })
+}
+
+async function inspect(input: { readonly target: string; readonly store: string; readonly outdated?: boolean }): Promise<Check> {
+  const found = manifest(input.target)
+  if (!found) return { case: "damaged", files: [manifestFile] }
+  if (path.resolve(found.store.path) !== path.resolve(input.store))
+    return { case: "wrong", expected: input.store, found: found.store.path }
+  const damaged = [
+    ...(await archiveDamage(input.target, found)),
+    ...(await copyDamage(input.target, found)),
+  ]
+  if (damaged.length > 0) return { case: "damaged", files: damaged }
+  if (input.outdated) return { case: "ok" }
+  const now = await Promise.all(
+    storeFiles(input.store).map(async (file) => ({ name: path.basename(file), sha256: await sha256(file) })),
+  )
+  const same =
+    now.length === found.store.files.length &&
+    now.every((file) => found.store.files.some((saved) => saved.name === file.name && saved.sha256 === file.sha256))
+  if (same) return { case: "ok" }
+  return { case: "outdated", updated: updatedSince(input.store, found.createdAt), backedUpAt: found.createdAt }
+}
+
+/** The archive, when it is missing or doesn't unpack to the store files `backup.json` lists. */
+async function archiveDamage(target: string, found: Manifest) {
+  const unpacked = await MigrationTar.read(path.join(target, found.store.archive)).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (transient.has(error.code ?? "")) throw error
+      return undefined
+    },
+  )
+  const whole =
+    unpacked !== undefined &&
+    unpacked.size === found.store.files.length &&
+    found.store.files.every((file) => unpacked.get(file.name)?.sha256 === file.sha256)
+  return whole ? [] : [found.store.archive]
+}
+
+/** The copies and links that are missing or don't match `backup.json`. */
+async function copyDamage(target: string, found: Manifest) {
+  const files = await Promise.all(
+    found.files.map(async (file) => {
+      const hash = await sha256(path.join(target, file.path)).catch((error: NodeJS.ErrnoException) => {
+        if (transient.has(error.code ?? "")) throw error
+        return undefined
+      })
+      return hash === file.sha256 ? [] : [file.path]
+    }),
+  )
+  const links = await Promise.all(
+    found.links.map(async (link) => {
+      const pointed = await readlink(path.join(target, link.path)).catch(() => undefined)
+      return pointed === link.target ? [] : [link.path]
+    }),
+  )
+  return [...files.flat(), ...links.flat()]
+}
+
+/** The v1 sessions updated after `time`: the hint the user sees when the store changed since the backup. */
+function updatedSince(store: string, time: string) {
+  const db = openReadonly(store).db
+  try {
+    return db.query<{ n: number }, [number]>("SELECT count(*) AS n FROM session WHERE time_updated > ?").get(Date.parse(time))?.n ?? 0
+  } catch {
+    return 0
+  } finally {
+    db.close()
   }
 }
 

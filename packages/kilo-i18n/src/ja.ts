@@ -291,6 +291,19 @@ export const dict = {
   "migration.report.worktrees": "セッションが移行されなかった Agent Manager の worktree (ファイルは残ります):",
   "migration.report.worktree": "{{name}} ({{path}})、移行しなかったセッション: {{count}}",
   "migration.kept.v2ValueKept": "Kilo v2 に別の値がすでにあったため、Kilo v1 に残しました: {{items}}",
+  "migration.backup.damaged": "{{path}} のバックアップは破損しています: 一部のファイルが見つからないか、backup.json と一致しません。",
+  "migration.backup.files": "見つからない、または破損: {{files}}",
+  "migration.backup.outdated": "{{date}} のバックアップ以降に Kilo v1 のデータが変更されました。",
+  "migration.backup.updated": "それ以降に更新された会話: {{count}}",
+  "migration.backup.outdatedWhy": "実際の変更がなくても、Kilo v1 を開いたり終了したりした後などによく起こります。",
+  "migration.backup.wrong": "{{path}} のバックアップは別のセッションストアのものです ({{expected}} ではなく {{found}})。誤ったデータを移行しないよう、移行を停止しました。",
+  "migration.backup.choice.new": "新しいバックアップを作成する (推奨)。古いフォルダーは削除されず、別の場所に移されます。",
+  "migration.backup.choice.retry": "修正してから再試行する",
+  "migration.backup.choice.none": "バックアップなしで続行する。Kilo v1 には戻れなくなり、移行後に Kilo は Kilo v1 のファイルを削除しません。",
+  "migration.backup.choice.keep": "古いバックアップを使う。現在の会話はすべて移行されます。古い状態に戻るのは復元したときだけです。",
+  "migration.report.backupDeclined": "バックアップが破損していることがわかった後、バックアップなしで続行することを選びました。",
+  "migration.report.backupOutdated": "最後の変更より前に作成されたバックアップを使うことを選びました。",
+  "migration.report.backupAside": "破損したバックアップは {{path}} に移されました。",
 
   // `kilo migrate`
   "cli.migrate.description":
@@ -329,6 +342,8 @@ export const dict = {
   "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
   "cli.migrate.progress.step": "{{step}}…",
   "cli.migrate.resume.hint": "再開するには {{command}} を、確認せずに再開するには {{yes}} を実行してください。",
+  "cli.migrate.ask.backupChoice": "移行をどうしますか?",
+  "cli.migrate.backupChoice.hint": "選ぶには、ターミナルで {{command}} を実行してください。",
   "cli.migrate.error.invalidChoice": "Kilo サーバーが選択内容を拒否しました: {{message}}",
   "cli.migrate.error.space":
     "バックアップに必要な空きディスク容量が不足しています: {{required}} が必要ですが、空き容量は {{available}} です。",
