@@ -839,22 +839,19 @@
 ## [7.2.1-rc.17] - 2026-12-17
 
 ### Added
-- feat(cli): support organization-hosted sessions by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17226
-- feat(cli): enforce managed shell policy rules in Core v1 by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17232
+
+- Use organization-bound credentials for organization-scoped Cloud sessions and workspaces.
 
 ### Fixed
-- fix(cli,vscode): persist account-bound window default org and fix post-login switch race by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17224
-- fix(account): seamless org switching with device challenges and CLI SSO UX by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17245
-- fix(account): allow BUILTIN\Administrators owner in Windows account store ACL check by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17261
-- fix(cli): enforce managed rules across PowerShell aliases by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17255
+
+- New windows open the organization you last selected while each workspace keeps its own selection, and switching organizations right after sign-in no longer fails while sign-in is finishing.
+- Keep organization sign-in failures visible instead of treating them as a successful or silent sign-in.
+- Allow Windows built-in Administrator and elevated administrator accounts to open the local account store when SQLite or credential files are owned by `BUILTIN\Administrators` under an owner-only DACL.
 
 ### Changed
-- release(jetbrains): v7.2.1-rc.16 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17221
-- docs(gateway): document Organization Service Accounts for OAuth 2.1, Workload OIDC, and bot keys by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17249
-- chore(jetbrains): bump CLI pin to v7.9.1 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17252
-- docs(gateway): align public OAuth 2.1 guide with UTS compliance updates by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17253
-- chore(ci): temporarily disable jetbrains-pin job in publish workflow by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17256
 
+- Enforce your organization's Bash and PowerShell rules. Refuse disabled shells and ask for approval or block execution when Kilo cannot safely analyze a command.
+- Apply organization shell rules to PowerShell built-in aliases and their cmdlets without treating explicit executable names as aliases, preserving argument case across aliases.
 
 ## [7.2.1-rc.16] - 2026-12-16
 
