@@ -250,6 +250,12 @@ export interface SetOrganizationRequest {
   requestID?: string
 }
 
+/** Cancel the organization switch started by the `setOrganization` request `requestID`. */
+export interface CancelOrganizationSwitchRequest {
+  type: "cancelOrganizationSwitch"
+  requestID: string
+}
+
 export interface WebviewReadyRequest {
   type: "webviewReady"
 }
@@ -1828,6 +1834,7 @@ export type WebviewMessage =
   | ReconnectKiloRequest
   | ConfirmReconnectRequest
   | SetOrganizationRequest
+  | CancelOrganizationSwitchRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest
   | AgentManagerFocusChangedRequest

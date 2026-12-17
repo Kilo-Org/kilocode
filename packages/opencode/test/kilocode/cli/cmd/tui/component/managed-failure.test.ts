@@ -12,6 +12,7 @@ const WIRE_REASONS = [
   "already_signed_in",
   "account_busy",
   "account_mismatch",
+  "browser_unavailable",
   "cancelled",
   "denied",
   "expired",

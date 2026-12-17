@@ -1365,6 +1365,17 @@ export const dict = {
   "profile.policyOrganization.denied": "Promjena pravila organizacije nije odobrena u vašem pregledniku.",
   "profile.policyOrganization.expired":
     "Istekao je rok za odobrenje u pregledniku. Pokušajte ponovo promijeniti pravila organizacije.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo nije mogao otvoriti preglednik za odobrenje promjene organizacije. Pokušajte ponovo.",
+  "profile.policyOrganization.accountBusy": "U toku je druga promjena Kilo računa. Pokušajte ponovo za trenutak.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo nije mogao potvrditi opoziv ranije prijave u organizaciju. Odjavite se iz Kilo da završite.",
+  "profile.policyOrganization.rateLimited": "Previše promjena organizacije. Pokušajte ponovo uskoro.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "Previše promjena organizacije. Pokušajte ponovo za {{seconds}} sekundi.",
+  "profile.policyOrganization.challenge":
+    "Potvrdite ovaj kod na stranici koja se otvorila u pregledniku da promijenite organizaciju.",
+  "profile.policyOrganization.challengeExpires": "Kod ističe za {{time}}",
   "profile.policyOrganization.accountMismatch":
     "Odobrite promjenu u pregledniku koristeći isti Kilo račun kao u VS Codeu.",
   "profile.switchingAccount": "Prebacivanje računa…",

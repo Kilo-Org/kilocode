@@ -9,6 +9,7 @@ import type { KiloClient } from "@kilocode/sdk/v2/client"
 import { getErrorMessage } from "../../kilo-provider-utils"
 import type {
   DeviceAuthFailedMessage,
+  OrganizationSwitchChallengeMessage,
   OrganizationSwitchResultMessage,
   ProfileData,
 } from "../../../webview-ui/src/types/messages"
@@ -26,6 +27,10 @@ export interface AuthContext {
   postMessage(msg: unknown): void
   notifyLegacyLogin?(): void
   getWorkspaceDirectory(): string
+  /** Open a consent URL in the user's own browser; VS Code forwards it from a remote host to the local desktop. */
+  openExternal?(url: string): void | PromiseLike<unknown>
+  /** True when the CLI runs on a remote host (SSH, container, Codespaces), so its loopback browser flow cannot work. */
+  isRemote?(): boolean
   disposeGlobal(canPublishProfile?: () => boolean): Promise<void>
   invalidateProviderUsage(): void
   invalidateProviders(): void
@@ -864,7 +869,19 @@ function backendText(error: unknown): string | undefined {
   return bodyText(cause.body)
 }
 
-type SwitchFailure = Pick<OrganizationSwitchResultMessage, "cancelled" | "error" | "reason">
+type SwitchFailure = Pick<OrganizationSwitchResultMessage, "cancelled" | "error" | "reason" | "retryAfterSeconds">
+type SwitchWrite = SwitchFailure & { ok: boolean }
+
+/** Managed refusals the webview explains in its own words; any other code falls back to its generic copy. */
+const SWITCH_REASONS = [
+  "denied",
+  "expired",
+  "account_mismatch",
+  "browser_unavailable",
+  "rate_limited",
+  "account_busy",
+  "revocation_pending",
+] as const
 
 function ownsOrganizationSwitch(ctx: AuthContext, generation: number | undefined): boolean {
   const phase = ctx.accountPhase?.()
@@ -879,9 +896,11 @@ function switchFailure(error: unknown): SwitchFailure {
   const code = errorBody(error)?.error
   if (error instanceof Error && record(error.cause) && error.cause.status === 409 && typeof code === "string") {
     if (code === "cancelled") return { cancelled: true }
-    if (code === "denied" || code === "expired" || code === "account_mismatch") return { reason: code }
     // Managed account errors carry a code, not user-facing text. Account context errors carry a message.
-    return {}
+    const reason = SWITCH_REASONS.find((item) => item === code)
+    if (!reason) return {}
+    const seconds = errorBody(error)?.retryAfterSeconds
+    return typeof seconds === "number" ? { reason, retryAfterSeconds: seconds } : { reason }
   }
   const message = backendText(error)
   return message === undefined ? {} : { error: message }
@@ -946,15 +965,85 @@ async function confirmOrganization(
   }
 }
 
-async function requestOrganization(client: KiloClient, id: string | null, signal?: AbortSignal) {
-  return client.kilo.organization.set({ organizationId: id, scope: "policy" }, { throwOnError: true, signal }).then(
-    ({ data }): SwitchFailure & { ok: boolean } => ({ ok: data === true }),
-    (error: unknown): SwitchFailure & { ok: boolean } => {
-      if (signal?.aborted) return { ok: false, cancelled: true }
-      const failure = switchFailure(error)
-      if (!failure.cancelled && !failure.reason)
-        console.error("[Kilo New] KiloProvider: Failed to switch organization:", error)
-      return { ok: false, ...failure }
+function failedWrite(error: unknown, signal?: AbortSignal): SwitchWrite {
+  if (signal?.aborted) return { ok: false, cancelled: true }
+  const failure = switchFailure(error)
+  if (!failure.cancelled && !failure.reason)
+    console.error("[Kilo New] KiloProvider: Failed to switch organization:", error)
+  return { ok: false, ...failure }
+}
+
+/**
+ * Select the organization in two steps: `start` answers at once when no consent is needed, or with the challenge
+ * the CLI waits on. A device code opens in the user's browser and shows in the webview, so a remote or headless
+ * host needs no copy-paste; `complete` then waits for the approval. A CLI from before the two steps answers 404 and
+ * is switched through its one-request route instead.
+ */
+async function requestOrganization(
+  ctx: AuthContext,
+  client: KiloClient,
+  id: string | null,
+  requestID: string,
+  signal?: AbortSignal,
+): Promise<SwitchWrite> {
+  const flow = ctx.isRemote?.() ? "device" : "auto"
+  const started = await client.kilo.organization
+    .start({ organizationId: id, scope: "policy", flow }, { throwOnError: true, signal })
+    .then(
+      ({ data }) => ({ data }),
+      (error: unknown) => ({ error }),
+    )
+  const cancelSwitch = (attemptID?: string) => {
+    void client.kilo.organization
+      .cancel({ ...(attemptID === undefined ? {} : { attemptID }), scope: "policy" }, { throwOnError: true })
+      .catch((error: unknown) =>
+        console.error("[Kilo New] KiloProvider: Failed to cancel the organization switch:", error),
+      )
+  }
+  if ("error" in started) {
+    const { error } = started
+    if (signal?.aborted) {
+      if (errorBody(error)?.error !== "account_busy") cancelSwitch()
+      return failedWrite(error, signal)
+    }
+    if (error instanceof Error && record(error.cause) && error.cause.status === 404)
+      return client.kilo.organization.set({ organizationId: id, scope: "policy" }, { throwOnError: true, signal }).then(
+        ({ data }) => ({ ok: data === true }),
+        (error: unknown) => failedWrite(error, signal),
+      )
+    return failedWrite(error, signal)
+  }
+  const start = started.data
+  if (start.status === "completed") return { ok: true }
+  if (signal?.aborted) {
+    cancelSwitch(start.attemptID)
+    return { ok: false, cancelled: true }
+  }
+  if (start.kind === "device") {
+    void Promise.resolve()
+      .then(() => ctx.openExternal?.(start.completeUrl ?? start.url))
+      .catch((error: unknown) =>
+        console.error("[Kilo New] KiloProvider: Failed to open the organization approval page:", error),
+      )
+    const challenge: OrganizationSwitchChallengeMessage = {
+      type: "organizationSwitchChallenge",
+      requestID,
+      organizationId: id,
+      kind: "device",
+      url: start.url,
+      ...(start.completeUrl === undefined ? {} : { completeUrl: start.completeUrl }),
+      code: start.code,
+      expiresAt: start.expiresAt,
+    }
+    ctx.postMessage(challenge)
+  }
+  const { attemptID } = start
+  return client.kilo.organization.complete({ attemptID, scope: "policy" }, { throwOnError: true, signal }).then(
+    ({ data }) => ({ ok: data === true }),
+    (error: unknown) => {
+      // The CLI also cancels when this request disconnects; the explicit cancel covers a connection kept open.
+      if (signal?.aborted) cancelSwitch(attemptID)
+      return failedWrite(error, signal)
     },
   )
 }
@@ -1006,7 +1095,7 @@ export async function handleSetOrganization(
   const version = ctx.cliAccountVersion?.()
 
   console.log("[Kilo New] KiloProvider: Switching organization:", organizationId ?? "personal")
-  const write = await requestOrganization(client, organizationId, signal)
+  const write = await requestOrganization(ctx, client, organizationId, requestID, signal)
   if (write.cancelled) {
     const data = await reconcileCancelledOrganization(ctx, client, organizationId, version, current)
     return settle({ cancelled: true, data })

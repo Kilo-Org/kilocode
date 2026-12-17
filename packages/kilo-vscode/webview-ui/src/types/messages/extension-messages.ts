@@ -505,8 +505,32 @@ export interface OrganizationSwitchResultMessage {
   ok: boolean
   data: ProfileData | null
   cancelled?: true
-  reason?: "denied" | "expired" | "account_mismatch"
+  reason?:
+    | "denied"
+    | "expired"
+    | "account_mismatch"
+    | "browser_unavailable"
+    | "rate_limited"
+    | "account_busy"
+    | "revocation_pending"
+  retryAfterSeconds?: number
   error?: string
+}
+
+/**
+ * The device code an organization switch waits on, for the `setOrganization` request `requestID`. The host already
+ * opened `completeUrl ?? url` in the user's browser; the webview shows the code until the correlated result arrives.
+ */
+export interface OrganizationSwitchChallengeMessage {
+  type: "organizationSwitchChallenge"
+  requestID: string
+  organizationId: string | null
+  kind: "device"
+  url: string
+  completeUrl?: string
+  code: string
+  /** Epoch milliseconds after which the code no longer works. */
+  expiresAt: number
 }
 
 export interface DeviceAuthStartedMessage {
@@ -1967,6 +1991,7 @@ export type ExtensionMessage =
   | ProfileDataMessage
   | ProfileStatusMessage
   | OrganizationSwitchResultMessage
+  | OrganizationSwitchChallengeMessage
   | ProviderUsageLoadedMessage
   | DeviceAuthStartedMessage
   | DeviceAuthCompleteMessage

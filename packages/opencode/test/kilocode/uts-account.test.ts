@@ -9,6 +9,7 @@ import {
   HostedScopes,
   client,
   managedEventServiceBase,
+  type Display,
   type PolicyGrant,
 } from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -623,11 +624,84 @@ test("organization browser launch failure points at the organization device flow
   const open = async () => {
     throw new Error("no browser handler")
   }
-  await rejects(
-    oauth.acquirePolicy(org, grant, () => {}, open, signal, async () => {}),
-    new RegExp("Could not open the browser; run account select-organization " + org + " --device instead"),
-  )
+  await rejects(oauth.acquirePolicy(org, grant, () => {}, open, signal, async () => {}), {
+    reason: "browser_unavailable",
+    message: new RegExp("Could not open the browser; run account select-organization " + org + " --device instead"),
+  })
   expect(requests).toEqual([])
+})
+
+/** Run with a desktop session (`desktop`) or over SSH, so `auto` organization selection picks its flow from them. */
+async function withHost<T>(desktop: boolean, run: () => Promise<T>) {
+  const names = ["DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY"] as const
+  const saved = names.map((name) => [name, process.env[name]] as const)
+  for (const name of names) delete process.env[name]
+  if (desktop) process.env.DISPLAY = ":0"
+  else process.env.SSH_CONNECTION = "198.51.100.1 22 198.51.100.2 22"
+  try {
+    return await run()
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+}
+
+test.each([
+  ["a desktop host whose browser cannot open", true],
+  ["a host reached over SSH", false],
+] as const)("auto organization selection approves by device code on %s", async (_label, desktop) => {
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policyRefresh = refreshOf(policySid)
+  const displayed: Parameters<Display>[0][] = []
+  let opens = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      const form = new URLSearchParams(await request.text())
+      if (request.url === issuer + "/device_authorization") {
+        expect(form.get("org")).toBe(org)
+        return Response.json({
+          device_code: "device_code",
+          user_code: "BCDF-GHJK",
+          verification_uri: issuer + "/device",
+          verification_uri_complete: issuer + "/device#user_code=BCDF-GHJK",
+          interval: 1,
+          expires_in: 60,
+        })
+      }
+      expect(form.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+      return tokens(policyRefresh, { scope: policyScope, org, sid: policySid })
+    }),
+    async () => {},
+  )
+  const policy = await withHost(desktop, () =>
+    oauth.acquirePolicy(
+      org,
+      grant,
+      (challenge) => displayed.push(challenge),
+      async () => {
+        opens++
+        throw new Error("no browser handler")
+      },
+      signal,
+      async () => {},
+      "auto",
+    ),
+  )
+  expect(policy).toMatchObject({ org, sid: policySid })
+  // A desktop tries its browser first; an SSH session never does.
+  expect(opens).toBe(desktop ? 1 : 0)
+  expect(displayed.at(-1)).toEqual({
+    kind: "device",
+    url: issuer + "/device",
+    completeUrl: issuer + "/device#user_code=BCDF-GHJK",
+    code: "BCDF-GHJK",
+    expiresAt: expect.any(Number),
+  })
+  expect(displayed.some((challenge) => challenge.kind === "browser")).toBe(desktop)
 })
 
 test("browser launch failure is reported instead of starting an undisclosed device flow", async () => {

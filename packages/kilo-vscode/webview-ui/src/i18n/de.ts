@@ -1394,6 +1394,18 @@ export const dict = {
     "Die Änderung der Organisationsrichtlinie wurde in deinem Browser nicht genehmigt.",
   "profile.policyOrganization.expired":
     "Die Frist zur Genehmigung im Browser ist abgelaufen. Versuche erneut, die Organisationsrichtlinie zu ändern.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo konnte keinen Browser öffnen, um den Organisationswechsel zu bestätigen. Versuche es erneut.",
+  "profile.policyOrganization.accountBusy":
+    "Eine andere Änderung am Kilo-Konto läuft gerade. Versuche es gleich noch einmal.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo konnte nicht bestätigen, dass eine frühere Organisationsanmeldung widerrufen wurde. Melde dich von Kilo ab, um den Vorgang abzuschließen.",
+  "profile.policyOrganization.rateLimited": "Zu viele Organisationswechsel. Versuche es in Kürze erneut.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "Zu viele Organisationswechsel. Versuche es in {{seconds}} Sekunden erneut.",
+  "profile.policyOrganization.challenge":
+    "Bestätige diesen Code auf der Seite, die sich in deinem Browser geöffnet hat, um die Organisation zu wechseln.",
+  "profile.policyOrganization.challengeExpires": "Code läuft ab in {{time}}",
   "profile.policyOrganization.accountMismatch":
     "Genehmige die Änderung im Browser mit demselben Kilo-Konto wie in VS Code.",
   "profile.switchingAccount": "Konto wird gewechselt…",

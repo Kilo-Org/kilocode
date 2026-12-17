@@ -1,7 +1,7 @@
 import { AccountContextError } from "../permission/account-context-wire"
 import { loginFlow, openAccountBrowser } from "./browser"
 import { z } from "zod"
-import { AccountError } from "./uts"
+import { AccountError, type Display } from "./uts"
 import {
   enroll,
   localAccount,
@@ -10,7 +10,7 @@ import {
   selectPolicyOrganization,
   verifyOrganizationSelection,
 } from "./local"
-import { runAccountStatus } from "./status"
+import { formatOrgLabel, readLocalManagedAccountSummary, runAccountStatus } from "./status"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
@@ -63,6 +63,79 @@ export async function runAccount(args: string[], binary: string): Promise<number
     if (action === "status") {
       return await runAccountStatus({ run: localAccount, readVersion: localAccountVersion, binary, signal })
     }
+    if (action === "login") {
+      const flow = loginFlow(option === "--device", process.stdin.isTTY && process.stdout.isTTY)
+      const display: Display = (challenge) => {
+        if (challenge.kind === "browser") console.log("Open " + challenge.url)
+        else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
+      }
+      const { policy, pendingOrganization, organizations } = await localAccount((store, oauth) =>
+        enroll(
+          store,
+          oauth,
+          flow,
+          display,
+          openAccountBrowser,
+          signal,
+          async (grant) => {
+            const validated = await oauth.profile(grant, signal)
+            return { result: validated.profile.email, subject: grant.sub }
+          },
+          true,
+          { interactivePolicy: true },
+        ),
+      )
+      if (policy) {
+        console.log(`Signed in to Kilo organization ${policy.org}`)
+        return 0
+      }
+      const selectCommand = (id: string) =>
+        "`" + binary + " account select-organization " + id + (flow === "device" ? " --device" : "") + "`"
+      if (pendingOrganization) {
+        // The personal sign-in is committed; the default organization's SSO consent follows in the same flow.
+        const { org, name } = pendingOrganization
+        console.log(`Authorizing Kilo organization ${formatOrgLabel(org, name)}...`)
+        try {
+          await selectPolicyOrganization(
+            localAccount,
+            org,
+            display,
+            openAccountBrowser,
+            signal,
+            verifyOrganizationSelection(org, signal),
+            flow === "device" ? "device" : "auto",
+          )
+          console.log(`Signed in to Kilo organization ${org}`)
+        } catch (error) {
+          const detail =
+            error instanceof AccountError || error instanceof AccountContextError
+              ? error.message
+              : error instanceof Error
+                ? error.message
+                : String(error)
+          const summary = await readLocalManagedAccountSummary()
+          if (summary?.state === "active" && summary.organizationId === org) {
+            console.log(`Signed in to Kilo organization ${org}`)
+            if (!signal.aborted && detail) console.error(detail)
+            return 0
+          }
+          console.log("Signed in to the Kilo personal account")
+          if (!signal.aborted && detail) console.error(detail)
+          console.error(
+            `Kilo organization ${formatOrgLabel(org, name)} is not authorized yet; run ${selectCommand(org)} to use it.`,
+          )
+        }
+        return 0
+      }
+      console.log("Signed in to the Kilo personal account")
+      if (organizations.length > 0) {
+        console.log(
+          "Available Kilo organizations: " + organizations.map((item) => formatOrgLabel(item.id, item.name)).join(", "),
+        )
+        console.log(`Run ${selectCommand("<id>")} to use one.`)
+      }
+      return 0
+    }
     return await localAccount(async (store, oauth) => {
       if (action === "logout") {
         const result = await revokeAccount(store, oauth, signal)
@@ -73,26 +146,6 @@ export async function runAccount(args: string[], binary: string): Promise<number
         } else {
           console.log("Signed out of the Kilo personal account")
         }
-        return 0
-      }
-      if (action === "login") {
-        const { policy } = await enroll(
-          store,
-          oauth,
-          loginFlow(option === "--device", process.stdin.isTTY && process.stdout.isTTY),
-          (challenge) => {
-            if (challenge.kind === "browser") console.log("Open " + challenge.url)
-            else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
-          },
-          openAccountBrowser,
-          signal,
-          async (grant) => {
-            const validated = await oauth.profile(grant, signal)
-            return { result: validated.profile.email, subject: grant.sub }
-          },
-          true,
-        )
-        console.log(policy ? `Signed in to Kilo organization ${policy.org}` : "Signed in to the Kilo personal account")
         return 0
       }
       const record = await store.read(signal)

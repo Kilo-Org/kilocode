@@ -460,6 +460,26 @@ test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       const signedOut = await request(base, root, organization, "POST", selection, auth)
       expect(signedOut.status).toBe(401)
       expect(signedOut.headers.get("www-authenticate")).toBeNull()
+      const start = "/kilo/organization/start?scope=policy"
+      const complete = "/kilo/organization/complete?scope=policy"
+      const stepped = [
+        [start, "POST", selection],
+        [complete, "POST", { attemptID: "missing" }],
+        [organization, "DELETE", undefined],
+      ] as const
+      expect((await request(base, root, start, "POST", { organizationId: "test-org" }, auth)).status).toBe(400)
+      expect((await request(base, root, start, "POST", selection, auth)).status).toBe(401)
+      const unknown = await request(base, root, complete, "POST", { attemptID: "missing" }, auth)
+      expect(unknown.status).toBe(409)
+      expect(await unknown.json()).toMatchObject({ error: "invalid_request" })
+      const idle = await request(base, root, organization, "DELETE", undefined, auth)
+      expect(idle.status).toBe(200)
+      expect(await idle.json()).toBe(false)
+      // Without scope=policy the routes refuse as unavailable in this mode.
+      for (const [path, method, payload] of stepped) {
+        const unscoped = await request(base, root, path.replace("?scope=policy", ""), method, payload, auth)
+        expect(unscoped.status, path).toBe(403)
+      }
       const forwarded = {
         forwarded: `for=127.0.0.1;host="${own.host}";proto=http`,
         "x-forwarded-for": "127.0.0.1",
@@ -471,6 +491,13 @@ test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
         origin: "http://other.invalid",
       })
       expect(forged.status).toBe(403)
+      for (const [path, method, payload] of stepped) {
+        const refused = await request(base, root, path, method, payload, auth, {
+          ...forwarded,
+          origin: "http://other.invalid",
+        })
+        expect(refused.status, path).toBe(403)
+      }
       const address = Object.values(networkInterfaces()).flat().find((entry) => entry?.family === "IPv4" && !entry.internal)
       if (address) {
         const foreign = await request(`http://${address.address}:${port}`, root, organization, "POST", selection, auth, {

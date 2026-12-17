@@ -1370,6 +1370,16 @@ export const dict = {
   "profile.policyOrganization.denied": "Zmiana zasad organizacji nie została zatwierdzona w przeglądarce.",
   "profile.policyOrganization.expired":
     "Minął czas na zatwierdzenie zmiany w przeglądarce. Spróbuj ponownie zmienić zasady organizacji.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo nie mógł otworzyć przeglądarki, aby zatwierdzić zmianę organizacji. Spróbuj ponownie.",
+  "profile.policyOrganization.accountBusy": "Trwa inna zmiana konta Kilo. Spróbuj ponownie za chwilę.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo nie mógł potwierdzić odwołania wcześniejszego logowania do organizacji. Wyloguj się z Kilo, aby dokończyć.",
+  "profile.policyOrganization.rateLimited": "Zbyt wiele zmian organizacji. Spróbuj ponownie wkrótce.",
+  "profile.policyOrganization.rateLimitedRetry": "Zbyt wiele zmian organizacji. Spróbuj ponownie za {{seconds}} s.",
+  "profile.policyOrganization.challenge":
+    "Potwierdź ten kod na stronie otwartej w przeglądarce, aby zmienić organizację.",
+  "profile.policyOrganization.challengeExpires": "Kod wygasa za {{time}}",
   "profile.policyOrganization.accountMismatch":
     "Zatwierdź zmianę w przeglądarce, używając tego samego konta Kilo co w VS Code.",
   "profile.switchingAccount": "Przełączanie konta…",

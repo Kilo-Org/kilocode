@@ -28,6 +28,10 @@ const emails = new Map<string, string>()
 const devices = new Map<string, { scope: string; org?: string }>()
 let deviceSubject: string | undefined
 let devicePolicySid: string | undefined
+// The subject of the newest personal device grant, so an organization approval in the same sign-in binds to it.
+let signedInSubject: string | undefined
+let organizationDenied = false
+let defaultOrg: string | undefined
 let revokes = 0
 let inactive = false
 let lockedOrg: string | undefined
@@ -121,16 +125,18 @@ function startIssuer() {
         if (!pending) throw new Error("Unknown device code")
         if (pending.org) {
           expect(form.get("scope")).toBe(POLICY_SCOPE)
-          if (!deviceSubject) throw new Error("No device subject was configured")
+          if (organizationDenied) return Response.json({ error: "access_denied" }, { status: 400 })
+          const subject = deviceSubject ?? signedInSubject
+          if (!subject) throw new Error("No device subject was configured")
           const sid = randomUUID()
           devicePolicySid = sid
           const refresh =
             "kilo_rt_" +
             Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
             randomBytes(32).toString("base64url")
-          grants.set(refresh, { sub: deviceSubject, sid, org: pending.org })
+          grants.set(refresh, { sub: subject, sid, org: pending.org })
           return Response.json({
-            ...access(deviceSubject, sid, pending.org),
+            ...access(subject, sid, pending.org),
             refresh_token: refresh,
             refresh_token_expires_in: 2_592_000,
           })
@@ -138,6 +144,7 @@ function startIssuer() {
         expect(form.get("scope")).toBe(PROFILE_SCOPE)
         const sid = randomUUID()
         const sub = "synthetic-" + randomUUID()
+        signedInSubject = sub
         emails.set(sub, sub + "@example.invalid")
         const refresh =
           "kilo_rt_" +
@@ -201,6 +208,7 @@ function startProfile() {
         return Response.json({
           user: { id: profileSubjectOverride ?? sub, email: emails.get(sub!), name: "Synthetic" },
           organizations: known.map((id) => ({ id, name: "Synthetic Org", role: "member" })),
+          ...(defaultOrg && { selectedOrganizationId: defaultOrg }),
           hasPersonalAccount: !personalDisabled && !lockedOrg,
           clientContext: {
             status: "available",
@@ -988,4 +996,162 @@ linux(
     expect(Object.hasOwn(JSON.parse(readFileSync(config, "utf8")).providers[0], "kilocodeToken")).toBe(true)
   },
   60_000,
+)
+
+/** An organization the issuer lists for every account; it needs browser consent before its policy can be minted. */
+function ssoOrganization() {
+  const org = randomUUID()
+  grants.set("kilo_rt_listed_" + org, { sub: "synthetic-member", sid: randomUUID(), org })
+  return org
+}
+
+async function selectedPolicy(dir: string) {
+  const storeDir = join(dir, "data", "kilo-uts")
+  return withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    return record.policy?.org
+  }, fileCredentials(storeDir))
+}
+
+linux(
+  "login --device chains a default SSO organization into its device approval",
+  async () => {
+    const dir = home("kilo-cli-login-sso-")
+    const org = ssoOrganization()
+    defaultOrg = org
+    try {
+      const login = await run(dir, ["account", "login", "--device"])
+      expect(login.exit).toBe(0)
+      expect(login.stdout).toContain(`Authorizing Kilo organization Synthetic Org (${org})...`)
+      expect(login.stdout.match(/Enter code: BCDF-GHJK/g)).toHaveLength(2)
+      expect(login.stdout).toContain(`Signed in to Kilo organization ${org}`)
+      expect(login.stdout).not.toContain("Signed in to the Kilo personal account")
+      expect(await selectedPolicy(dir)).toBe(org)
+    } finally {
+      defaultOrg = undefined
+    }
+  },
+  60_000,
+)
+
+linux(
+  "a refused default SSO organization keeps the personal sign-in and names the command to retry",
+  async () => {
+    const dir = home("kilo-cli-login-sso-denied-")
+    const org = ssoOrganization()
+    defaultOrg = org
+    organizationDenied = true
+    try {
+      const login = await run(dir, ["account", "login", "--device"])
+      expect(login.exit).toBe(0)
+      expect(login.stdout).toContain("Signed in to the Kilo personal account")
+      expect(login.stderr).toContain(`run \`kilo account select-organization ${org} --device\` to use it`)
+      expect(await selectedPolicy(dir)).toBeUndefined()
+      const status = await run(dir, ["account", "status"])
+      expect(status.stdout.trim()).toBe("Signed in to Kilo\nSelected account: Personal")
+    } finally {
+      defaultOrg = undefined
+      organizationDenied = false
+    }
+  },
+  60_000,
+)
+
+linux(
+  "a personal sign-in lists the organizations it can select",
+  async () => {
+    const dir = home("kilo-cli-login-orgs-")
+    const org = ssoOrganization()
+    const login = await run(dir, ["account", "login", "--device"])
+    expect(login.exit).toBe(0)
+    expect(login.stdout).toContain("Signed in to the Kilo personal account")
+    expect(login.stdout).toContain(`Synthetic Org (${org})`)
+    expect(login.stdout).toContain("Run `kilo account select-organization <id> --device` to use one.")
+    expect(await selectedPolicy(dir)).toBeUndefined()
+  },
+  60_000,
+)
+
+linux(
+  "login --device signs in to a locked SSO organization through its device approval",
+  async () => {
+    const dir = home("kilo-cli-login-locked-")
+    const org = ssoOrganization()
+    lockedOrg = org
+    try {
+      const login = await run(dir, ["account", "login", "--device"])
+      expect(login.exit).toBe(0)
+      expect(login.stdout.match(/Enter code: BCDF-GHJK/g)).toHaveLength(2)
+      expect(login.stdout).toContain(`Signed in to Kilo organization ${org}`)
+      expect(await selectedPolicy(dir)).toBe(org)
+    } finally {
+      lockedOrg = undefined
+    }
+  },
+  60_000,
+)
+
+linux(
+  "auth list counts the managed account from the local store without reaching the issuer",
+  async () => {
+    const dir = home("kilo-cli-auth-list-")
+    // Unreachable issuer and profile endpoints: any network read would drop the managed row.
+    const offline = {
+      ...environment(dir),
+      KILO_CLI_UTS_DEV_ISSUER: "http://127.0.0.1:1",
+      KILO_CLI_UTS_DEV_PROFILE: "http://127.0.0.1:1/api/profile",
+    }
+    const list = async () => {
+      const child = Bun.spawn(command(["auth", "list"]), { cwd: dir, env: offline, stdout: "pipe", stderr: "pipe" })
+      const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()])
+      expect(exit).toBe(0)
+      return stdout
+    }
+    const signedOut = await list()
+    expect(signedOut).toContain("0 credentials")
+    expect(signedOut).not.toContain("managed account")
+
+    expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+    const personal = await list()
+    expect(personal).toContain("managed account (personal)")
+    expect(personal).toContain("1 credentials")
+
+    const org = randomUUID()
+    const storeDir = join(dir, "data", "kilo-uts")
+    await withAccountStore(storeDir, "development", async (store) => {
+      const record = await store.read()
+      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+      const sid = randomUUID()
+      const refresh =
+        "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+      const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+      grants.set(refresh, { sub: policy.sub, sid, org })
+      await store.rememberPolicy(policy)
+      store.verify(record.grant.sub)
+      await store.write({ ...record, policy })
+    }, fileCredentials(storeDir))
+    const selected = await list()
+    expect(selected).toContain(`managed account (organization ${org})`)
+    expect(selected).toContain("1 credentials")
+
+    await withAccountStore(storeDir, "development", async (store) => {
+      const record = await store.read()
+      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+      await store.write({ phase: "revoking", refresh: record.grant.refresh })
+    }, fileCredentials(storeDir))
+    const revoking = await list()
+    expect(revoking).toContain("managed account (sign-out pending; run kilo account logout)")
+    expect(revoking).toContain("0 credentials")
+
+    await withAccountStore(storeDir, "development", async (store) => {
+      await store.clear()
+    }, fileCredentials(storeDir))
+    expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+    expect((await run(dir, ["account", "logout"])).exit).toBe(0)
+    const loggedOut = await list()
+    expect(loggedOut).toContain("0 credentials")
+    expect(loggedOut).not.toContain("managed account")
+  },
+  90_000,
 )

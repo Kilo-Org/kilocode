@@ -2,6 +2,7 @@ import * as path from "path"
 import { homedir } from "node:os"
 import { existsSync, readFileSync } from "fs"
 import * as vscode from "vscode"
+import { isWebLink } from "./browser-links"
 import { TRANSIENT as MEMORY_TRANSIENT } from "@kilocode/kilo-memory/schema"
 import type {
   KiloClient,
@@ -648,6 +649,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private readonly confirmations = new MessageConfirmation()
   private costs = new MaxCostNudge()
   private readonly activeAlerts = new Map<string, { id: string; limit: number; route?: string }>()
+  /** In-flight organization switches by `setOrganization` request ID, so the webview can cancel its own. */
+  private readonly organizationSwitches = new Map<string, AbortController>()
   private dollarsRevision = 0
   private localDollarsRevision = 0
   private costRouteRevision = 0
@@ -1680,6 +1683,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           })
           break
         }
+        case "cancelOrganizationSwitch":
+          this.organizationSwitches.get(message.requestID)?.abort()
+          break
         case "openSettingsPanel":
           vscode.commands.executeCommand("kilo-code.new.settingsButtonClicked", message.tab, message.projectId)
           break
@@ -5821,9 +5827,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           const ctrl = new AbortController()
           const cancel = token.onCancellationRequested(() => ctrl.abort())
           if (token.isCancellationRequested) ctrl.abort()
+          // The webview's inline Cancel ends the same switch as the notification's.
+          this.organizationSwitches.set(requestID, ctrl)
           try {
             await handleSetOrganization(ctx, id, requestID, ctrl.signal)
           } finally {
+            this.organizationSwitches.delete(requestID)
             cancel.dispose()
           }
         },
@@ -5851,6 +5860,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       postMessage: (msg) => this.postMessage(msg),
       notifyLegacyLogin: () => this.notifyLegacyLogin(),
       getWorkspaceDirectory: () => this.getWorkspaceDirectory(),
+      openExternal: (url) => (isWebLink(url) ? vscode.env.openExternal(vscode.Uri.parse(url)) : undefined),
+      isRemote: () => Boolean(vscode.env.remoteName),
       disposeGlobal: (canPublishProfile) => this.disposeGlobal(canPublishProfile),
       invalidateProviderUsage: () => this.invalidateProviderUsage(),
       invalidateProviders: () => this.invalidateProviders(),
@@ -7516,6 +7527,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.anacondaDesktop.dispose()
     for (const controller of this.retryAbortControllers.values()) controller.abort()
     this.retryAbortControllers.clear()
+    for (const controller of this.organizationSwitches.values()) controller.abort()
+    this.organizationSwitches.clear()
     this.aborts.clear()
     this.requests.clear()
     this.epochs.clear()

@@ -1332,6 +1332,15 @@ export const dict = {
   "profile.policyOrganization.switchFailed": "ยืนยันการเปลี่ยนนโยบายองค์กรไม่สำเร็จ",
   "profile.policyOrganization.denied": "การเปลี่ยนนโยบายองค์กรไม่ได้รับอนุมัติในเบราว์เซอร์ของคุณ",
   "profile.policyOrganization.expired": "หมดเวลาอนุมัติในเบราว์เซอร์แล้ว ลองเปลี่ยนนโยบายองค์กรอีกครั้ง",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo ไม่สามารถเปิดเบราว์เซอร์เพื่ออนุมัติการเปลี่ยนองค์กรได้ ลองอีกครั้ง",
+  "profile.policyOrganization.accountBusy": "มีการเปลี่ยนแปลงบัญชี Kilo อื่นกำลังดำเนินอยู่ ลองอีกครั้งในอีกสักครู่",
+  "profile.policyOrganization.revocationPending":
+    "Kilo ไม่สามารถยืนยันว่าการลงชื่อเข้าใช้องค์กรก่อนหน้าถูกเพิกถอนแล้ว ออกจากระบบ Kilo เพื่อดำเนินการให้เสร็จ",
+  "profile.policyOrganization.rateLimited": "เปลี่ยนองค์กรบ่อยเกินไป ลองอีกครั้งในไม่ช้า",
+  "profile.policyOrganization.rateLimitedRetry": "เปลี่ยนองค์กรบ่อยเกินไป ลองอีกครั้งใน {{seconds}} วินาที",
+  "profile.policyOrganization.challenge": "ยืนยันรหัสนี้ในหน้าที่เปิดในเบราว์เซอร์ของคุณเพื่อเปลี่ยนองค์กร",
+  "profile.policyOrganization.challengeExpires": "รหัสหมดอายุใน {{time}}",
   "profile.policyOrganization.accountMismatch":
     "อนุมัติการเปลี่ยนแปลงในเบราว์เซอร์ด้วยบัญชี Kilo เดียวกับที่ใช้ใน VS Code",
   "profile.switchingAccount": "กำลังสลับบัญชี…",
