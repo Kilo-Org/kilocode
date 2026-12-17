@@ -290,6 +290,7 @@ export const dict = {
   "migration.items.failed": "失敗: {{items}}",
   "migration.report.worktrees": "セッションが移行されなかった Agent Manager の worktree (ファイルは残ります):",
   "migration.report.worktree": "{{name}} ({{path}})、移行しなかったセッション: {{count}}",
+  "migration.kept.v2ValueKept": "Kilo v2 に別の値がすでにあったため、Kilo v1 に残しました: {{items}}",
 
   // `kilo migrate`
   "cli.migrate.description":

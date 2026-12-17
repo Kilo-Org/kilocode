@@ -300,6 +300,7 @@ export const dict = {
   "migration.report.worktrees":
     "Agent Manager-worktrees waarvan de sessies niet zijn overgezet (de bestanden blijven):",
   "migration.report.worktree": "{{name}} ({{path}}), sessies niet overgezet: {{count}}",
+  "migration.kept.v2ValueKept": "Bewaard in Kilo v1, omdat Kilo v2 al een andere waarde had: {{items}}",
 
   // `kilo migrate`
   "cli.migrate.description":

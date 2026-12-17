@@ -299,6 +299,7 @@ export const dict = {
   "migration.items.failed": "Ошибка: {{items}}",
   "migration.report.worktrees": "Worktree в Agent Manager, сеансы которых не перенесены (файлы остаются):",
   "migration.report.worktree": "{{name}} ({{path}}), не перенесено сеансов: {{count}}",
+  "migration.kept.v2ValueKept": "Оставлено в Kilo v1, потому что в Kilo v2 уже было другое значение: {{items}}",
 
   // `kilo migrate`
   "cli.migrate.description":

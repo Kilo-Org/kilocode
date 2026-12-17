@@ -274,6 +274,7 @@ export const dict = {
   "migration.items.failed": "失败：{{items}}",
   "migration.report.worktrees": "会话未迁移的 Agent Manager worktree（文件会保留）：",
   "migration.report.worktree": "{{name}}（{{path}}），未迁移的会话：{{count}}",
+  "migration.kept.v2ValueKept": "已保留在 Kilo v1 中，因为 Kilo v2 已有不同的值：{{items}}",
 
   // `kilo migrate`
   "cli.migrate.description": "通过 Kilo 服务器将此计算机上的 Kilo v1 数据迁移到 Kilo v2，选项与欢迎页面相同",

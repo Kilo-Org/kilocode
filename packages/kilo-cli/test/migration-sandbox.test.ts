@@ -80,7 +80,11 @@ test("running it again changes nothing and reports the same, and a setting v2 al
   const copied = await tree(MigrationSandbox.v2Root(box.paths))
   const second = await MigrationSandbox.convert(box.paths, ["ses_moved", "ses_other"])
 
-  expect(first).toEqual({ count: 2, detail: "1 settings Kilo v2 already had were kept." })
+  expect(first).toEqual({
+    count: 2,
+    detail: "1 settings Kilo v2 already had were kept.",
+    kept: { count: 1, sessions: ["ses_other"] },
+  })
   expect(second).toEqual(first)
   expect(await tree(MigrationSandbox.v2Root(box.paths))).toEqual(copied)
   expect(JSON.parse(await readFile(own, "utf8"))).toMatchObject({ mode: "allow", version: 9 })

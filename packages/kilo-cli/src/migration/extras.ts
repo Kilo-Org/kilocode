@@ -23,7 +23,12 @@ import { MigrationItems } from "./items"
 export type Paths = { readonly data: string; readonly config: string; readonly state: string }
 
 /** What a conversion did: the lines or keys it wrote, and a note on what it left out. */
-export type Result = { readonly count: number; readonly detail?: string }
+export type Result = {
+  readonly count: number
+  readonly detail?: string
+  /** Values Kilo v2 already had differently, which the move kept: the report lists them as `v2_value_kept`. */
+  readonly kept?: { readonly count: number; readonly sessions?: readonly string[]; readonly paths?: readonly string[] }
+}
 
 /** The prompt files of the TUI, at the same path in v1 and v2. */
 export const promptFiles = { history: "prompt-history.jsonl", stash: "prompt-stash.jsonl" } as const

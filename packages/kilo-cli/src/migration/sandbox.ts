@@ -42,7 +42,13 @@ export function v2Root(paths: Paths) {
   return path.join(paths.state, "sandbox")
 }
 
-type Tally = { converted: number; kept: number; notMoved: number; other: number }
+type Tally = {
+  converted: number
+  /** The kept settings: the sessions of policies, the v1 files of preferences. */
+  kept: { count: number; sessions: string[]; paths: string[] }
+  notMoved: number
+  other: number
+}
 
 /** Copies v1's sandbox policies of `sessions` (the moved session ids) and its preferences into v2's sandbox folder. */
 export async function convert(paths: Paths, sessions: readonly string[]): Promise<MigrationExtras.Result | undefined> {
@@ -50,33 +56,54 @@ export async function convert(paths: Paths, sessions: readonly string[]): Promis
   const sources = Object.values(names).map((name) => path.join(roots.active, name))
   const unused = await countFiles(Object.values(names).map((name) => path.join(roots.unused, name)))
   if (!sources.some(existsSync) && unused === 0) return undefined
-  const moved = new Set(sessions.map(sha256))
-  const tally: Tally = { converted: 0, kept: 0, notMoved: 0, other: 0 }
+  const moved = new Map(sessions.map((id) => [sha256(id), id]))
+  const tally: Tally = { converted: 0, kept: { count: 0, sessions: [], paths: [] }, notMoved: 0, other: 0 }
   const target = v2Root(paths)
-  await copyFolder(path.join(roots.active, names.preference), path.join(target, "preference"), tally)
+  await copyFolder(path.join(roots.active, names.preference), path.join(target, "preference"), tally, (file) =>
+    tally.kept.paths.push(file),
+  )
   for (const entry of await list(path.join(roots.active, names.policy))) {
     const from = path.join(roots.active, names.policy, entry.name)
     if (!entry.isDirectory() || !hashed.test(entry.name)) {
       tally.other += await countFiles([from])
       continue
     }
-    if (!moved.has(entry.name)) {
+    const session = moved.get(entry.name)
+    if (!session) {
       tally.notMoved += await countFiles([from])
       continue
     }
-    await copyFolder(from, path.join(target, "policy", entry.name), tally)
+    await copyFolder(from, path.join(target, "policy", entry.name), tally, () => {
+      if (!tally.kept.sessions.includes(session)) tally.kept.sessions.push(session)
+    })
   }
+  const kept = tally.kept.count
   const notes = [
     tally.notMoved ? `${tally.notMoved} policies of sessions that weren't moved were left out` : undefined,
-    tally.kept ? `${tally.kept} settings Kilo v2 already had were kept` : undefined,
+    kept ? `${kept} settings Kilo v2 already had were kept` : undefined,
     unused ? `${unused} files in ${roots.unused}, which Kilo v1 wasn't using, were left out` : undefined,
     tally.other ? `${tally.other} files that aren't sandbox settings were left out` : undefined,
   ].filter((note) => note !== undefined)
-  return { count: tally.converted, ...(notes.length ? { detail: notes.join("; ") + "." } : {}) }
+  return {
+    count: tally.converted,
+    ...(notes.length ? { detail: notes.join("; ") + "." } : {}),
+    ...(kept
+      ? {
+          kept: {
+            count: kept,
+            ...(tally.kept.sessions.length ? { sessions: tally.kept.sessions.sort() } : {}),
+            ...(tally.kept.paths.length ? { paths: tally.kept.paths.sort() } : {}),
+          },
+        }
+      : {}),
+  }
 }
 
-/** Copies each setting file directly in `from` into `to`, unless `to` already has a file of that name. */
-async function copyFolder(from: string, to: string, tally: Tally) {
+/**
+ * Copies each setting file directly in `from` into `to`, unless `to` already has a file of that name; `keep` gets each
+ * v1 file whose different v2 file was kept.
+ */
+async function copyFolder(from: string, to: string, tally: Tally, keep: (file: string) => void) {
   for (const entry of await list(from)) {
     const source = path.join(from, entry.name)
     if (!entry.isFile() || !settingFile.test(entry.name)) {
@@ -91,7 +118,10 @@ async function copyFolder(from: string, to: string, tally: Tally) {
       continue
     }
     if (existing.equals(bytes)) tally.converted++
-    else tally.kept++
+    else {
+      tally.kept.count++
+      keep(source)
+    }
   }
 }
 

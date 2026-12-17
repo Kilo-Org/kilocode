@@ -62,15 +62,37 @@ export async function plan(input: Input): Promise<Plan> {
   const remove: Candidate[] = []
   const manifest = input.backup ? MigrationBackup.manifest(input.backup.path) : undefined
   const backed = new Map((manifest?.files ?? []).map((file) => [file.from, file]))
+  const conflicts = (input.report.kept ?? []).filter((entry) => entry.reason === "v2_value_kept")
+  const listed = conflicted(input.paths, conflicts)
   for (const original of originals) {
     const reason = verdict.reason ?? (await check(original, backed, input.backup?.path ?? ""))
+    // A file whose different Kilo v2 value the move kept is already listed, as `v2_value_kept`.
+    if (reason === "differs_from_v2" && listed(original)) continue
     if (reason) kept.push({ id: original.id, reason })
     else remove.push({ id: original.id, path: original.path })
   }
   return {
     remove,
-    kept: [...items(input), ...count(kept)],
+    // The values the move kept a different Kilo v2 value over (./move) come first, then the cleanup's.
+    kept: [...conflicts, ...items(input), ...count(kept)],
     waiting: verdict.waiting === true,
+  }
+}
+
+/** Whether an original is the v1 file of a value the move kept a different Kilo v2 value over. */
+function conflicted(paths: MigrationBackup.Paths, conflicts: readonly KiloMigrationRpc.Kept[]) {
+  const named = (id: Group) => conflicts.filter((entry) => entry.id === id)
+  const files = new Set(named("sandbox-settings").flatMap((entry) => entry.paths ?? []))
+  const policies = new Set(named("sandbox-settings").flatMap((entry) => (entry.sessions ?? []).map(hash)))
+  const organizations = new Set(
+    named("session-organizations").flatMap((entry) => (entry.sessions ?? []).map((id) => `${hash(id)}.json`)),
+  )
+  const policy = path.join(MigrationSandbox.v1Roots(paths).active, "kilo-sandbox-policy")
+  return (original: Original) => {
+    if (original.id === "session-organizations") return organizations.has(path.basename(original.path))
+    if (files.has(original.path)) return true
+    const relative = path.relative(policy, original.path).split(path.sep)
+    return relative.length === 2 && policies.has(relative[0]!)
   }
 }
 

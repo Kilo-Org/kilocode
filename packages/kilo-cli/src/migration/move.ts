@@ -20,6 +20,7 @@ import type { MigrationBackup } from "./backup"
 import type { MigrationEngine } from "./engine"
 import type { MigrationExtras } from "./extras"
 import type { MigrationInventory } from "./inventory"
+import type { MigrationOrganizations } from "./organizations"
 import { MigrationFailure } from "./failure"
 import { MigrationRecord } from "./record"
 import { MigrationRestart } from "./restart"
@@ -246,7 +247,7 @@ export function make(ctx: Context) {
       state: "done",
       completedAt: new Date().toISOString(),
       sessions: { moved: result.selected - result.skipped.length, left: result.left, skipped: [...result.skipped] },
-      items: await items(migration, store, moved),
+      ...(await items(migration, store, moved)),
       ...(worktrees.length > 0 ? { worktrees } : {}),
       backup: migration.backup,
       removed: [],
@@ -314,14 +315,15 @@ export function make(ctx: Context) {
   /**
    * Lists every Kilo-specific item found, converts the Kilo v1 files beside the sessions (./extras, ./sandbox, ./organizations), and
    * reports what the move did with each item. A file that fails to convert is reported as failed and doesn't stop the
-   * move: the sessions are in. `moved` are the ids of the sessions now in the store.
+   * move: the sessions are in. `moved` are the ids of the sessions now in the store. A step 21 item counts the values it
+   * copied or verified as Kilo v2's own; the values Kilo v2 already had differently are listed in `kept`.
    */
   async function items(
     migration: Migration,
     store: MigrationInventory.Store,
     moved: readonly string[],
-  ): Promise<KiloMigrationRpc.Report["items"]> {
-    const attempt = (run: () => Promise<MigrationExtras.Result | undefined>) =>
+  ): Promise<Pick<KiloMigrationRpc.Report, "items" | "kept">> {
+    const attempt = <A>(run: () => Promise<A>) =>
       run().then(
         (result) => ({ ok: true as const, result }),
         (error: unknown) => ({ ok: false as const, detail: error instanceof Error ? error.message : String(error) }),
@@ -342,26 +344,49 @@ export function make(ctx: Context) {
     const organizations = await attempt(() =>
       MigrationOrganizations.copy({ data: ctx.paths.data, store: ctx.store, sessions: moved }),
     )
-    const extras: Record<string, Awaited<ReturnType<typeof attempt>>> = {
+    // One copy fills both items, each with its own count and kept sessions.
+    const part = (pick: (copied: MigrationOrganizations.Copied) => MigrationExtras.Result) =>
+      organizations.ok ? { ok: true as const, result: pick(organizations.result) } : organizations
+    const extras: Record<
+      string,
+      { readonly ok: true; readonly result: MigrationExtras.Result | undefined } | { readonly ok: false; readonly detail: string }
+    > = {
       "prompt-history": history,
       "prompt-stash": stash,
       "tui-config": tui,
       "tui-config-jsonc": tui,
       "sandbox-settings": sandbox,
-      "session-billing": organizations,
-      "session-organizations": organizations,
+      "session-billing": part((copied) => copied.billing),
+      "session-organizations": part((copied) => copied.organizations),
     }
+    const counted = new Set(["sandbox-settings", "session-billing", "session-organizations"])
     const excluded = new Set(migration.choices?.exclude ?? [])
-    return found.map((item) => {
+    const outcomes = found.map((item) => {
       const base = { id: item.id, handling: item.handling, count: item.count }
       if (excluded.has(item.id)) return { ...base, result: "excluded" as const }
       if (item.handling === "carry") return { ...base, result: "carried" as const }
       if (item.handling === "drop") return { ...base, result: "dropped" as const }
       const extra = extras[item.id]
       if (extra && !extra.ok) return { ...base, result: "failed" as const, detail: extra.detail }
-      const detail = extra?.ok ? extra.result?.detail : undefined
-      return { ...base, result: "converted" as const, ...(detail ? { detail } : {}) }
+      const result = extra?.ok ? extra.result : undefined
+      const count = result && counted.has(item.id) ? result.count : item.count
+      return { ...base, count, result: "converted" as const, ...(result?.detail ? { detail: result.detail } : {}) }
     })
+    const kept = outcomes.flatMap((outcome): KiloMigrationRpc.Kept[] => {
+      const extra = extras[outcome.id]
+      const value = outcome.result === "converted" && extra?.ok ? extra.result?.kept : undefined
+      if (!value) return []
+      return [
+        {
+          id: outcome.id,
+          reason: "v2_value_kept",
+          count: value.count,
+          ...(value.sessions ? { sessions: [...value.sessions] } : {}),
+          ...(value.paths ? { paths: [...value.paths] } : {}),
+        },
+      ]
+    })
+    return { items: outcomes, ...(kept.length > 0 ? { kept } : {}) }
   }
 
   async function fail(during: KiloMigrationRpc.State, error: unknown) {

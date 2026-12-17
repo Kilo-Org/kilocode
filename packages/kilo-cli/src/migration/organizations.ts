@@ -11,7 +11,8 @@
 // text v1 stored (a column as text or `null`); a missing source is a missing key, and a session with none of the three
 // gets no record. The originals stay where they are; sessions that weren't moved keep theirs only in the backup.
 // A record already there with the same content is this copy's own from an earlier run, so running it again changes
-// nothing; a different one is kept.
+// nothing; a different one is kept, and its sessions are named apart for the billing row and for the organization
+// files, so the report lists each item's kept values.
 // Design: migration-tracking/technical-notes/v1-to-v2-migration.md, "Each session's organization record (step 21)".
 export * as MigrationOrganizations from "./organizations"
 
@@ -58,8 +59,11 @@ export type Input = {
   readonly sessions: readonly string[]
 }
 
+/** What the copy did for each of the two items: `session-billing` (the rows) and `session-organizations` (the files). */
+export type Copied = { readonly billing: MigrationExtras.Result; readonly organizations: MigrationExtras.Result }
+
 /** Copies the organization data of each moved session into its record. */
-export async function copy(input: Input): Promise<MigrationExtras.Result | undefined> {
+export async function copy(input: Input): Promise<Copied> {
   MigrationConvert.requireConverting(input.data)
   const files = await Promise.all(
     Object.values(folders).map((folder) => readdir(path.join(input.data, "storage", folder)).catch(() => [])),
@@ -128,7 +132,7 @@ function write(
     const records = storage(yield* KV.Service, pluginID)
     const rows = yield* billingRows(db)
     const billing = new Map(rows.map((row) => [text(row.id) ?? "", row]))
-    const tally = { copied: 0, kept: 0 }
+    const tally = { billing: new Tally(), organizations: new Tally() }
     for (const entry of texts) {
       const row = billing.get(entry.id)
       const record: SessionRecord = {
@@ -139,10 +143,16 @@ function write(
         ...(entry.ingestOwner === undefined ? {} : { ingestOwner: entry.ingestOwner }),
       }
       if (record.visibility === undefined && record.billing === undefined && record.ingestOwner === undefined) continue
-      const existing = yield* records.get(entry.id)
-      if (existing === undefined) yield* records.set(entry.id, record)
-      if (existing === undefined || JSON.stringify(existing) === JSON.stringify(record)) tally.copied++
-      else tally.kept++
+      const found = yield* records.get(entry.id)
+      if (found === undefined) yield* records.set(entry.id, record)
+      const existing = (found ?? record) as SessionRecord
+      if (record.billing !== undefined)
+        tally.billing.add(entry.id, JSON.stringify(existing.billing) === JSON.stringify(record.billing))
+      if (record.visibility !== undefined || record.ingestOwner !== undefined)
+        tally.organizations.add(
+          entry.id,
+          existing.visibility === record.visibility && existing.ingestOwner === record.ingestOwner,
+        )
     }
     // The sessions with organization data that weren't moved, by the hash v1 names their files with.
     const left = new Set(
@@ -151,13 +161,33 @@ function write(
         ...rows.map((row) => sha256(text(row.id) ?? "")),
       ].filter((hash) => !moved.has(hash)),
     )
-    const notes = [
-      `copied for ${tally.copied} moved sessions`,
-      tally.kept ? `${tally.kept} records Kilo v2 already had were kept` : undefined,
-      left.size ? `the data of ${left.size} sessions that weren't moved stays only in the backup` : undefined,
-    ].filter((note) => note !== undefined)
-    return { count: tally.copied, detail: capitalize(notes.join("; ")) + "." }
+    const leftNote = left.size ? `the data of ${left.size} sessions that weren't moved stays only in the backup` : undefined
+    return { billing: tally.billing.result(leftNote), organizations: tally.organizations.result(leftNote) }
   })
+}
+
+/** The moved sessions one item copied, or verified as copied, and those whose different Kilo v2 value was kept. */
+class Tally {
+  copied = 0
+  readonly kept: string[] = []
+
+  add(sessionID: string, same: boolean) {
+    if (same) this.copied++
+    else this.kept.push(sessionID)
+  }
+
+  result(left: string | undefined): MigrationExtras.Result {
+    const notes = [
+      `copied for ${this.copied} moved sessions`,
+      this.kept.length ? `${this.kept.length} records Kilo v2 already had were kept` : undefined,
+      left,
+    ].filter((note) => note !== undefined)
+    return {
+      count: this.copied,
+      detail: capitalize(notes.join("; ")) + ".",
+      ...(this.kept.length ? { kept: { count: this.kept.length, sessions: [...this.kept].sort() } } : {}),
+    }
+  }
 }
 
 /** Every row of v1's `kilo_session_billing`, which v1 creates at first use; none when the table doesn't exist. */

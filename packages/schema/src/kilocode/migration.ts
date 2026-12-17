@@ -192,6 +192,8 @@ export type LeftWorktree = typeof LeftWorktree.Type
  * - `not_in_backup`: the backup doesn't hold this file with the same content.
  * - `differs_from_v2`: Kilo v2's copy of this file is missing or different.
  * - `remove_failed`: removing the file failed.
+ * - `v2_value_kept`: Kilo v2 already had a different value, which the move kept; Kilo v1's stays in its files and the
+ *   backup.
  */
 export const KeptReason = Schema.Literals([
   "used_by_v2",
@@ -201,14 +203,26 @@ export const KeptReason = Schema.Literals([
   "not_in_backup",
   "differs_from_v2",
   "remove_failed",
+  "v2_value_kept",
 ]).annotate({ identifier: "KiloMigration.KeptReason" })
 export type KeptReason = typeof KeptReason.Type
 
-/** A Kilo v1 item, or some of its files (`count`), that the cleanup left in place, and why. */
+/**
+ * A Kilo v1 item, or some of its files or values (`count`), still held in Kilo v1's place, and why: the cleanup left
+ * it, or the move kept a different Kilo v2 value over it.
+ */
 export const Kept = Schema.Struct({
   id: ItemID,
-  reason: KeptReason,
+  /**
+   * One of `KeptReason`. Any text is accepted, so a build that reads a record a later build wrote with a new reason
+   * still reads it, and shows the reason as it is.
+   */
+  reason: Schema.String,
   count: optional(Count),
+  /** The sessions whose values were kept (`v2_value_kept`). */
+  sessions: optional(Schema.Array(Schema.String)),
+  /** The files whose values were kept, when no session names them (`v2_value_kept`, such as sandbox preferences). */
+  paths: optional(Schema.Array(Schema.String)),
 }).annotate({ identifier: "KiloMigration.Kept" })
 export type Kept = typeof Kept.Type
 
@@ -228,7 +242,10 @@ export const Report = Schema.Struct({
   backup: optional(Backup),
   /** Paths of v1-only files the cleanup removed. */
   removed: Schema.Array(Schema.String),
-  /** What the cleanup left in place, and why. Missing when the cleanup hasn't looked yet. */
+  /**
+   * What Kilo v1 still holds in its place, and why: the values the move kept a different Kilo v2 value over, and what
+   * the cleanup left. Missing when neither happened yet.
+   */
   kept: optional(Schema.Array(Kept)),
 }).annotate({ identifier: "KiloMigration.Report" })
 export type Report = typeof Report.Type

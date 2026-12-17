@@ -302,6 +302,7 @@ export const dict = {
   "migration.report.worktrees":
     "Agent-Manager-Worktrees, deren Sitzungen nicht übernommen wurden (ihre Dateien bleiben):",
   "migration.report.worktree": "{{name}} ({{path}}), nicht übernommene Sitzungen: {{count}}",
+  "migration.kept.v2ValueKept": "In Kilo v1 behalten, weil Kilo v2 bereits einen anderen Wert hatte: {{items}}",
 
   // `kilo migrate`
   "cli.migrate.description":

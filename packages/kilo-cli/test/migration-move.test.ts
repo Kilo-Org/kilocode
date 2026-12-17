@@ -423,8 +423,13 @@ test("the report lists every Kilo-specific item with what the move did, and the 
     const expected: string = { convert: "converted", carry: "carried", drop: "dropped" }[item.handling]
     expect({ id: item.id, result: results[item.id] as string }).toEqual({ id: item.id, result: expected })
   }
-  // Counted as the user saw them before the move, not with the files the conversions wrote.
-  expect(report.items.map((item) => [item.id, item.count])).toEqual(found.map((item) => [item.id, item.count]))
+  // Counted as the user saw them before the move, not with the files the conversions wrote; the step 21 items count
+  // what they copied (Decision, 2026-12-16): no sandbox file, because v1 used its fallback state folder here, and the
+  // moved sessions with billing or organization data.
+  const copied: Record<string, number> = { "sandbox-settings": 0, "session-billing": 4, "session-organizations": 4 }
+  expect(report.items.map((item) => [item.id, item.count])).toEqual(
+    found.map((item) => [item.id, copied[item.id] ?? item.count]),
+  )
   expect(MigrationItems.catalog.find((item) => item.id === "tui-config-jsonc")?.handling).toBe("convert")
   expect(MigrationItems.catalog.find((item) => item.id === "project-tui-config")?.handling).toBe("drop")
   const history = (await readFile(path.join(profile.paths.state, "prompt-history.jsonl"), "utf8")).trim()
@@ -453,7 +458,8 @@ test("the sandbox settings of the moved sessions are converted, and a move stopp
     id: "sandbox-settings",
     handling: "convert",
     result: "converted",
-    count: 3,
+    // The preference and `ses_recent`'s policy were copied; `ses_unrelated`'s policy was left out.
+    count: 2,
     detail: "1 policies of sessions that weren't moved were left out.",
   } as const
   expect((await migration.report()).items.find((item) => item.id === "sandbox-settings")).toEqual(expected)

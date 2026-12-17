@@ -143,22 +143,20 @@ test("each moved session's organization data lands in its record as v1 stored it
   expect(keys.map((row) => row.key)).toEqual(withData.map((id) => `plugin:${hex}:${id}`).sort())
 
   const report = await migration.report()
+  // Each item counts the moved sessions whose data it copied: the billing rows of `ses_recent`, `ses_child_of_recent`
+  // and `ses_old_root`, the files of `ses_recent`, `ses_child_of_recent` and `ses_grandchild`.
   const outcome = {
-    result: "converted",
-    detail: "Copied for 4 moved sessions; the data of 1 sessions that weren't moved stays only in the backup.",
-  } as const
-  expect(report.items.find((item) => item.id === "session-billing")).toEqual({
-    id: "session-billing",
     handling: "convert",
-    count: 4,
-    ...outcome,
-  })
+    result: "converted",
+    count: 3,
+    detail: "Copied for 3 moved sessions; the data of 1 sessions that weren't moved stays only in the backup.",
+  } as const
+  expect(report.items.find((item) => item.id === "session-billing")).toEqual({ id: "session-billing", ...outcome })
   expect(report.items.find((item) => item.id === "session-organizations")).toEqual({
     id: "session-organizations",
-    handling: "convert",
-    count: 6,
     ...outcome,
   })
+  expect(report.kept?.filter((entry) => entry.reason === "v2_value_kept") ?? []).toEqual([])
   // The originals stay where they are, byte for byte; the cleanup removes them later.
   expect(await originals(profile)).toEqual(before)
 }, 60_000)
@@ -194,11 +192,13 @@ test("a move stopped in the copy finishes it once, and a record v2 already has i
   changed.close()
   await MigrationRecord.update(profile.paths.data, (current) => ({ ...current, state: "converting", report: undefined }))
   const again = await MigrationOrganizations.copy({ data: profile.paths.data, store: profile.store, sessions: moved })
-  expect(again).toEqual({
-    count: 3,
+  const conflict = {
+    count: 2,
     detail:
-      "Copied for 3 moved sessions; 1 records Kilo v2 already had were kept; the data of 1 sessions that weren't moved stays only in the backup.",
-  })
+      "Copied for 2 moved sessions; 1 records Kilo v2 already had were kept; the data of 1 sessions that weren't moved stays only in the backup.",
+    kept: { count: 1, sessions: ["ses_recent"] },
+  }
+  expect(again).toEqual({ billing: conflict, organizations: conflict })
   expect((await records(profile)).ses_recent).toEqual({ format: 1, sessionID: "ses_recent" })
 }, 60_000)
 

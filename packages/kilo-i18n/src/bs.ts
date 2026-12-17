@@ -299,6 +299,7 @@ export const dict = {
   "migration.items.failed": "Nije uspjelo: {{items}}",
   "migration.report.worktrees": "Agent Manager worktreeji čije sesije nisu prenesene (datoteke ostaju):",
   "migration.report.worktree": "{{name}} ({{path}}), neprenesene sesije: {{count}}",
+  "migration.kept.v2ValueKept": "Zadržano u Kilo v1, jer je Kilo v2 već imao drugačiju vrijednost: {{items}}",
 
   // `kilo migrate`
   "cli.migrate.description":

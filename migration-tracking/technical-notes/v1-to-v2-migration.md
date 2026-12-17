@@ -668,6 +668,8 @@ and the rest waits for step 24 after GA or stays.
   session's organization record, or the same name under `<state>/sandbox`), and the backup must hold the same bytes:
   its `backup.json` entry for that path has the file's SHA-256, and the copy in the backup hashes to it again now.
   Otherwise the file stays (`differs_from_v2`, `not_in_backup`). A path outside the groups' folders is never removed.
+  A file whose different Kilo v2 value the move kept is already listed as `v2_value_kept` (below), so it gets no second
+  `differs_from_v2` entry; it stays all the same, since its bytes differ from v2's.
 - **Resumable.** Before the first file goes, `v2-install.json` records `cleanup: { state: "removing", planned }`. A stop
   leaves `cleaning`; the next server checks again and finishes the list, counting files already gone as removed. Running
   it again after it finished changes nothing. A failure never fails the move: the files stay, the move ends `done` and
@@ -676,6 +678,13 @@ and the rest waits for step 24 after GA or stays.
   files of one) left in place with its reason (`used_by_v2`, `later_version`, `no_backup`, `not_verified`,
   `not_in_backup`, `differs_from_v2`, `remove_failed`); and the detail of `session-organizations` and `sandbox-settings`
   says how many originals were removed. Clients don't show it yet (Follow-up on safety and UX); `report` serves it.
+- **Values Kilo v2 already had** (Plan step 25, Decision of 2026-12-16). When `sandbox-settings`, `session-billing` or
+  `session-organizations` finds a different Kilo v2 value (a sandbox file of the same name, a record whose billing, or
+  whose organization files, differ), the move keeps v2's and lists it first in `kept`, as `v2_value_kept` with a count
+  and the sessions (`sessions`) or, for sandbox preferences, the v1 files (`paths`). The item stays `converted`, and its
+  `count` is the copy's own: the values it copied or found already copied, not the inventory's count. Billing and
+  organization data are counted apart. `Kept.reason` accepts any text, so a build that reads a record a later build
+  wrote with a new reason still reads it (`readInstall` decodes `v2-install.json` strictly).
 - **The backup restore** still brings v1 back: the README copies whole folders back, the removed files among them.
 
 The three lists of step 19's re-check (workbook Findings and Decisions, 2026-12-16; `D` data, `S` state, `C` config):

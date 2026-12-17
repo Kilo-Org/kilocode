@@ -326,6 +326,63 @@ test("a file v2 holds differently, or the backup doesn't hold, stays", async () 
   expect(kept(report, "session-organizations")).toContainEqual(["not_in_backup", 1])
 }, 60_000)
 
+test("a v2 value kept over a different v1 one is listed with its sessions, counted apart, and its v1 file stays", async () => {
+  if (process.platform === "win32") return
+  const profile = await v1Profile()
+  closeAll()
+  await waited(profile)
+  // Marius's repro (PR #17023 review): on a resume, v2 already holds a different sandbox policy for `ses_recent`, a
+  // record whose organization differs for `ses_recent` and one whose billing differs for `ses_child_of_recent`.
+  const own = path.join(profile.paths.state, "sandbox", "policy", sha256("ses_recent"), `${sha256(profile.work)}.json`)
+  await writeFile(own, JSON.stringify({ mode: "allow", version: 9 }))
+  const db = new SQLite(profile.store)
+  const record = (id: string) =>
+    JSON.parse(db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key LIKE ?").get(`%:${id}`)!.value)
+  const update = (id: string, value: unknown) =>
+    db.run("UPDATE kv SET value = ? WHERE key LIKE ?", [JSON.stringify(value), `%:${id}`])
+  update("ses_recent", { ...record("ses_recent"), visibility: JSON.stringify({ organization: "org_other" }) })
+  const child = record("ses_child_of_recent")
+  update("ses_child_of_recent", { ...child, billing: { ...child.billing, pin: JSON.stringify({ binding: null }) } })
+  db.close()
+  await MigrationRecord.update(profile.paths.data, (current) => ({
+    ...current,
+    state: "converting",
+    report: undefined,
+    cleanup: undefined,
+  }))
+
+  await serverStart(profile)
+
+  const report = migration(profile).report!
+  const item = (id: string) => report.items.find((entry) => entry.id === id)
+  // Each item stays converted, and counts only the values copied or verified as Kilo v2's own.
+  expect(item("sandbox-settings")).toMatchObject({ result: "converted", count: 1 })
+  expect(item("session-organizations")).toMatchObject({ result: "converted", count: 2 })
+  expect(item("session-billing")).toMatchObject({ result: "converted", count: 2 })
+  const conflict = (id: string) => report.kept?.filter((entry) => entry.id === id && entry.reason === "v2_value_kept")
+  expect(conflict("sandbox-settings")).toEqual([
+    { id: "sandbox-settings", reason: "v2_value_kept", count: 1, sessions: ["ses_recent"] },
+  ])
+  expect(conflict("session-organizations")).toEqual([
+    { id: "session-organizations", reason: "v2_value_kept", count: 1, sessions: ["ses_recent"] },
+  ])
+  expect(conflict("session-billing")).toEqual([
+    { id: "session-billing", reason: "v2_value_kept", count: 1, sessions: ["ses_child_of_recent"] },
+  ])
+  // Step 19 keeps v1's files of those values, and names them once.
+  const stays = [visibility(profile, "ses_recent"), policy(profile, "ses_recent")]
+  expect(report.removed).toEqual(removable(profile).filter((file) => !stays.includes(file)))
+  for (const file of stays) expect(existsSync(file)).toBe(true)
+  expect(kept(report, "sandbox-settings")).toEqual([
+    ["v2_value_kept", 1],
+    ["later_version", 1],
+  ])
+  expect(kept(report, "session-organizations")).toEqual([
+    ["v2_value_kept", 1],
+    ["later_version", 2],
+  ])
+}, 60_000)
+
 test("a cleanup stopped halfway finishes at the next server start and reports every file it removed", async () => {
   if (process.platform === "win32") return
   const profile = await v1Profile()

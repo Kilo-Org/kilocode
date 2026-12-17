@@ -292,6 +292,7 @@ export const dict = {
   "migration.items.failed": "Mislykkedes: {{items}}",
   "migration.report.worktrees": "Agent Manager-worktrees, hvis sessioner ikke blev flyttet (filerne bliver):",
   "migration.report.worktree": "{{name}} ({{path}}), sessioner ikke flyttet: {{count}}",
+  "migration.kept.v2ValueKept": "Bevaret i Kilo v1, fordi Kilo v2 allerede havde en anden værdi: {{items}}",
 
   // `kilo migrate`
   "cli.migrate.description":

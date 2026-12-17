@@ -295,6 +295,7 @@ export const dict = {
   "migration.items.failed": "Başarısız olan: {{items}}",
   "migration.report.worktrees": "Oturumları taşınmayan Agent Manager worktree'leri (dosyaları yerinde kalır):",
   "migration.report.worktree": "{{name}} ({{path}}), taşınmayan oturumlar: {{count}}",
+  "migration.kept.v2ValueKept": "Kilo v2'de zaten farklı bir değer olduğu için Kilo v1'de bırakıldı: {{items}}",
 
   // `kilo migrate`
   "cli.migrate.description":

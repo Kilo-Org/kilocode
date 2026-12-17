@@ -273,6 +273,7 @@ export const dict = {
   "migration.items.failed": "失敗：{{items}}",
   "migration.report.worktrees": "工作階段未遷移的 Agent Manager worktree（檔案會保留）：",
   "migration.report.worktree": "{{name}}（{{path}}），未遷移的工作階段：{{count}}",
+  "migration.kept.v2ValueKept": "已保留在 Kilo v1 中，因為 Kilo v2 已有不同的值：{{items}}",
 
   // `kilo migrate`
   "cli.migrate.description": "透過 Kilo 伺服器將這台電腦上的 Kilo v1 資料遷移到 Kilo v2，選項與歡迎畫面相同",
