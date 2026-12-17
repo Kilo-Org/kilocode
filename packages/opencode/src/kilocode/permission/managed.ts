@@ -1,5 +1,6 @@
 import { decide, type MemberPolicy, type PolicyShell, type PolicyTool } from "@kilocode/kilo-gateway/permission-policy"
 import { Wildcard } from "@opencode-ai/core/util/wildcard"
+import { PermissionV2 } from "@opencode-ai/core/permission"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Effect, Schema } from "effect"
 import type { PolicyState } from "./managed-context"
@@ -51,6 +52,16 @@ export function fallback(tool: string, builtin: boolean) {
 
 export function enablesUnrestricted(rules?: PermissionV1.Ruleset) {
   return rules?.some((rule) => rule.permission === "*" && rule.pattern === "*" && rule.action === "allow") ?? false
+}
+
+export function localAllows(input: Check, rulesets: readonly PermissionV1.Ruleset[]) {
+  const fold = PermissionV2.ignoresCase(input.permission)
+  return rulesets.every((rules) => {
+    const rule = rules.findLast(
+      (rule) => Wildcard.match(input.permission, rule.permission) && Wildcard.match("*", rule.pattern, fold),
+    )
+    return !rule || rule.action === "allow"
+  })
 }
 
 const Reason = Schema.Literals([

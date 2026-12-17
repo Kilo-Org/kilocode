@@ -727,7 +727,9 @@ if (process.platform !== "win32") {
             }
             if (msg.method === "tools/list") {
               return reply({
-                tools: ["search", "private", "review"].map((name) => ({ name, inputSchema: { type: "object" } })),
+                tools: ["search", "private", "review", "review_now", "local_ask", "local_deny", "local_agent"].map(
+                  (name) => ({ name, inputSchema: { type: "object" } }),
+                ),
               })
             }
             const path = new URL(req.url).pathname
@@ -758,6 +760,10 @@ if (process.platform !== "win32") {
               { pattern: "catalog_*", action: "ask", server: { url } },
               { pattern: "catalog_search", action: "allow", server: { url } },
               { pattern: "catalog_review", action: "ask", server: { url } },
+              { pattern: "catalog_review_now", action: "allow", server: { url } },
+              { pattern: "catalog_local_ask", action: "allow", server: { url } },
+              { pattern: "catalog_local_deny", action: "allow", server: { url } },
+              { pattern: "catalog_local_agent", action: "allow", server: { url } },
             ],
           },
           custom_tools: {
@@ -768,13 +774,22 @@ if (process.platform !== "win32") {
             ],
           },
         }
+        let manual = false
+        let tag = '"tools"'
         policies.set(org, () =>
           Response.json(
-            { ...fixture, policy: { agent_permissions: { layers: [layer] } } },
-            { headers: { etag: '"tools"' } },
+            {
+              ...fixture,
+              policy: {
+                ...(manual && { client_configuration: { disable_auto_approve: true } }),
+                agent_permissions: { layers: [layer] },
+              },
+            },
+            { headers: { etag: tag } },
           ),
         )
         const dir = join(home, "project")
+        const managed = join(home, "managed")
         const plugin = join(home, "plugin.js")
         const tool = (name: string) => `({ description: 'test', args: {}, execute: async () => {
           await Bun.write(${JSON.stringify(join(dir, name))}, 'ran'); return 'ran'
@@ -788,6 +803,10 @@ if (process.platform !== "win32") {
             ),
             Bun.write(join(dir, ".kilo", "tools", "lint_file.js"), `export default ${tool("file")}`),
             Bun.write(join(home, ".kilo", "tools", "lint_file_global.js"), `export default ${tool("global")}`),
+            Bun.write(
+              join(managed, "kilo.json"),
+              JSON.stringify({ agent: { code: { permission: { catalog_local_agent: "deny" } } } }),
+            ),
           ]),
         )
         const server = yield* opencode.serve({
@@ -797,10 +816,15 @@ if (process.platform !== "win32") {
             KILO_DISABLE_PROJECT_CONFIG: "0",
             KILO_PURE: "0",
             KILO_EXPERIMENTAL_MCP_APPS: "1",
+            KILO_TEST_MANAGED_CONFIG_DIR: managed,
             KILO_CONFIG_CONTENT: JSON.stringify({
               ...testProviderConfig(llm.url),
               model: "test/test-model",
-              permission: { "*": "allow" },
+              permission: {
+                "*": "allow",
+                catalog_local_ask: "ask",
+                catalog_local_deny: "deny",
+              },
               plugin: [pathToFileURL(plugin).href],
               mcp: {
                 catalog: { type: "remote", url, oauth: false },
@@ -940,6 +964,16 @@ if (process.platform !== "win32") {
         expect(yield* widget("private")).toBe(400)
         expect(yield* widget("review")).toBe(400)
         expect(yield* widget("search", "other")).toBe(400)
+        expect(yield* widget("review.now")).toBe(400)
+        expect(yield* widget("local_ask")).toBe(400)
+        expect(yield* widget("local_deny")).toBe(400)
+        expect(yield* widget("local_agent")).toBe(400)
+        expect(calls).toEqual(["/approved:search"])
+        manual = true
+        tag = '"tools-manual"'
+        yield* req("/instance/reload", {})
+        expect(yield* req("/permission/policy")).toMatchObject({ client_configuration: { disable_auto_approve: true } })
+        expect(yield* widget("search")).toBe(400)
         expect(calls).toEqual(["/approved:search"])
         expect(existsSync(join(dir, "file"))).toBe(true)
         expect(existsSync(join(dir, "plugin"))).toBe(true)

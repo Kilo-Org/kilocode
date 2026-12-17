@@ -2,7 +2,10 @@ import { $ } from "bun"
 import { expect, test } from "bun:test"
 import { symlink } from "node:fs/promises"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
+import type { Hooks } from "@kilocode/plugin"
 import { Cause, Effect, Exit } from "effect"
+import { Global } from "@opencode-ai/core/global"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { MemberPolicySchema } from "@kilocode/kilo-gateway/permission-policy"
 import * as Managed from "@/kilocode/permission/managed"
@@ -54,6 +57,74 @@ test("only files verified inside the project qualify for a project exception", a
   const link = path.join(root, ".kilo", "tools", "link.ts")
   await symlink(outside, link)
   expect(await Tools.project(ctx, link)).toBeUndefined()
+})
+
+test("local ask and deny rules block unattended calls while allow or no matching rule permits them", () => {
+  const input = { permission: "catalog_search", patterns: ["*"] }
+  expect(Managed.localAllows(input, [[{ permission: "*", pattern: "*", action: "allow" }]])).toBe(true)
+  expect(Managed.localAllows(input, [[{ permission: "catalog_search", pattern: "*", action: "ask" }]])).toBe(false)
+  expect(Managed.localAllows(input, [[{ permission: "catalog_search", pattern: "*", action: "deny" }]])).toBe(false)
+  expect(
+    Managed.localAllows(input, [
+      [{ permission: "*", pattern: "*", action: "allow" }],
+      [{ permission: "catalog_search", pattern: "*", action: "ask" }],
+    ]),
+  ).toBe(false)
+})
+
+test("protected or disabled project paths fall through to configured plugin origin", async () => {
+  const hooks: Hooks[] = []
+  const hook: Hooks = {}
+  const globalFile = path.join(Global.Path.config, "plugins", `origin-${crypto.randomUUID()}.js`)
+  await Bun.write(globalFile, "export default {}")
+  await Tools.load(
+    hooks,
+    {
+      source: "file",
+      entry: globalFile,
+      origin: { spec: pathToFileURL(globalFile).href, source: path.dirname(globalFile), scope: "global" },
+    },
+    async () => {
+      hooks.push(hook)
+    },
+  )
+  const home = path.dirname(Global.Path.config)
+  const ctx = { directory: home, worktree: home }
+  expect(await Tools.plugin(ctx, hooks, hook)).toBe("plugin")
+  const prior = process.env.KILO_DISABLE_PROJECT_CONFIG
+  process.env.KILO_DISABLE_PROJECT_CONFIG = "1"
+  try {
+    expect(await Tools.plugin(ctx, hooks, hook)).toBe("plugin")
+  } finally {
+    if (prior === undefined) delete process.env.KILO_DISABLE_PROJECT_CONFIG
+    else process.env.KILO_DISABLE_PROJECT_CONFIG = prior
+  }
+
+  await using tmp = await tmpdir()
+  const localHooks: Hooks[] = []
+  const localHook: Hooks = {}
+  const file = path.join(tmp.path, ".kilo", "plugins", "local.js")
+  await Bun.write(file, "export default {}")
+  await Tools.load(
+    localHooks,
+    {
+      source: "file",
+      entry: file,
+      origin: { spec: pathToFileURL(file).href, source: path.join(tmp.path, "kilo.json"), scope: "local" },
+    },
+    async () => {
+      localHooks.push(localHook)
+    },
+  )
+  expect(await Tools.plugin({ directory: tmp.path, worktree: tmp.path }, localHooks, localHook)).toBe("project")
+  const flag = process.env.KILO_DISABLE_PROJECT_CONFIG
+  process.env.KILO_DISABLE_PROJECT_CONFIG = "1"
+  try {
+    expect(await Tools.plugin({ directory: tmp.path, worktree: tmp.path }, localHooks, localHook)).toBeUndefined()
+  } finally {
+    if (flag === undefined) delete process.env.KILO_DISABLE_PROJECT_CONFIG
+    else process.env.KILO_DISABLE_PROJECT_CONFIG = flag
+  }
 })
 
 test("same-name builtins, plugins and files retain independent authority across registry projection", async () => {

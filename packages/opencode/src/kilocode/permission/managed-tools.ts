@@ -23,7 +23,7 @@ const plugins = new WeakMap<Hooks[], Map<Hooks, { entry: string; origin: ConfigP
 
 export async function load(
   hooks: Hooks[],
-  item: PluginLoader.Loaded & { origin: ConfigPlugin.Origin },
+  item: Pick<PluginLoader.Loaded, "source" | "entry"> & { origin: ConfigPlugin.Origin },
   apply: () => Promise<void>,
 ) {
   if (item.source !== "file") return apply()
@@ -60,7 +60,8 @@ export async function plugin(ctx: Context, hooks: Hooks[], hook: Hooks): Promise
   for (const dir of new Set([root, ctx.primary])) {
     const base = dir && (await physical(dir))
     if (!base || !FSUtil.contains(base, target)) continue
-    return Flag.KILO_DISABLE_PROJECT_CONFIG || ConfigProtection.isAbsolute(file) ? undefined : "project"
+    if (Flag.KILO_DISABLE_PROJECT_CONFIG || ConfigProtection.isAbsolute(file)) break
+    return "project"
   }
   // A local declaration pointing outside the checkout does not establish either source.
   if (item.origin.scope === "global" || item.origin.source === "KILO_CONFIG_CONTENT") return "plugin"

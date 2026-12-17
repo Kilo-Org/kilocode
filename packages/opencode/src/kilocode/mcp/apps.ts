@@ -58,7 +58,12 @@ export namespace McpApps {
       const client = (yield* mcp.clients())[ctx.payload.server]
       if (!client) return yield* Effect.fail(new HttpApiError.NotFound({}))
       // Widget calls have no session in which to obtain interactive approval.
-      const key = toolName(ctx.payload.server, ctx.payload.name)
+      const entry = Object.values(yield* mcp.tools()).find(
+        (tool) =>
+          tool.clientName === ctx.payload.server && tool.client === client && tool.def.name === ctx.payload.name,
+      )
+      if (!entry) return yield* new HttpApiError.BadRequest({})
+      const key = toolName(ctx.payload.server, entry.def.name)
       const allowed = yield* permissions.unattended({
         permission: key,
         patterns: ["*"],
@@ -68,7 +73,7 @@ export namespace McpApps {
         return yield* new HttpApiError.BadRequest({})
       }
       const result = yield* Effect.tryPromise(() =>
-        client.callTool({ name: ctx.payload.name, arguments: ctx.payload.arguments ?? {} }),
+        client.callTool({ name: entry.def.name, arguments: ctx.payload.arguments ?? {} }),
       ).pipe(
         Effect.tapError((err) => Effect.logError("MCP callTool failed", { error: err })),
         Effect.mapError(() => new HttpApiError.BadRequest({})),

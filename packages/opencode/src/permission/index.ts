@@ -702,9 +702,23 @@ const layer = Layer.effect(
       managedState,
       // kilocode_change start
       unattended: (input) =>
-        authorize(input).pipe(
-          Effect.match({ onFailure: () => false, onSuccess: (result) => !result.ask && !result.manual }),
-        ),
+        Effect.gen(function* () {
+          const result = yield* authorize(input).pipe(
+            Effect.match({ onFailure: () => undefined, onSuccess: (value) => value }),
+          )
+          if (!result || result.ask || result.manual) return false
+          const cfg = yield* config.get()
+          const rules: Ruleset[] = [fromConfig(cfg.permission ?? {})]
+          for (const value of [...Object.values(cfg.agent ?? {}), ...Object.values(cfg.mode ?? {})]) {
+            if (value?.permission) rules.push(fromConfig(value.permission))
+          }
+          const mdm = [...(yield* config.mdmPermissions())]
+          for (const name of new Set([...Object.keys(cfg.agent ?? {}), ...Object.keys(cfg.mode ?? {})])) {
+            mdm.push(...(yield* config.mdmPermissions(name)))
+          }
+          for (const layer of mdm) rules.push(fromConfig(layer))
+          return Managed.localAllows(input, rules)
+        }),
       // kilocode_change end
       authorizationScope,
       canEnableUnrestricted,
