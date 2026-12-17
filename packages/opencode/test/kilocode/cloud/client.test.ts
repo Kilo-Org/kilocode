@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { HostedScopes } from "@/kilocode/account/uts"
+import { AccountError, HostedScopes } from "@/kilocode/account/uts"
 import type { HostedAccount } from "@/kilocode/account/serve"
 import { createClient } from "@/kilocode/cloud/client"
 import { CloudAuth } from "@/kilocode/cloud/auth"
@@ -184,6 +184,60 @@ test("a turn read rejects a mismatched identity and keeps the server reason for 
     mode = "refused"
     const refused = await Effect.runPromise(client.getHostedTurnResult(input).pipe(Effect.flip))
     expect(refused.message).toBe("Cloud Agent session or message was not found (HTTP 404): Message not found")
+  } finally {
+    await server.stop(true)
+  }
+})
+
+test("keeps completed admissions but rejects a stale status result", async () => {
+  let current = true
+  const selected: HostedAccount = {
+    ...account,
+    organizationID: "22222222-2222-4222-8222-222222222222",
+    check() {
+      if (!current) throw new AccountError("Reconnect the selected organization", "reconnect_required")
+    },
+  }
+  const { server, calls } = serve((url, _request, body) => {
+    current = false
+    if (url.pathname === "/trpc/start") {
+      const input = JSON.parse(body)
+      return envelope({
+        cloudAgentSessionId: SESSION,
+        kiloSessionId: WEB_SESSION,
+        messageId: input.message.id,
+        delivery: "queued",
+      })
+    }
+    if (url.pathname === "/trpc/send") {
+      const input = JSON.parse(body)
+      return envelope({
+        cloudAgentSessionId: SESSION,
+        status: "started",
+        streamUrl: "/stream",
+        messageId: input.message.id,
+        delivery: "queued",
+      })
+    }
+    return envelope({ cloudAgentSessionId: SESSION, turn: null })
+  })
+  try {
+    const client = createClient({ origin: server.url.origin, auth: { account: selected, organizationID: selected.organizationID }, id: () => MESSAGE })
+    current = true
+    expect(await Effect.runPromise(client.start({
+      message: { prompt: "Inspect" },
+      agent: { mode: "code", model: "anthropic/model" },
+      repository: { type: "github", repo: "o/r" },
+      options: { createdOnPlatform: "kilo-cli" },
+    }))).toMatchObject({ messageId: MESSAGE })
+    current = true
+    expect(await Effect.runPromise(client.send({ cloudAgentSessionId: SESSION, message: { prompt: "Continue" } }))).toMatchObject({ messageId: MESSAGE })
+    current = true
+    expect(await Effect.runPromise(client.getHostedTurnResult({ sessionId: SESSION }).pipe(Effect.flip))).toMatchObject({
+      _tag: "CloudAuthResolutionError",
+      kind: "organization",
+    })
+    expect(calls).toHaveLength(3)
   } finally {
     await server.stop(true)
   }

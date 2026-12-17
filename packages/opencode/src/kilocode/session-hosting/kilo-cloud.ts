@@ -11,6 +11,7 @@ import { AgentStartRequestSchema, AgentStartResponseSchema } from "@/kilocode/cl
 import { createBearerHttpClient, type BearerRequest } from "@/kilocode/cloud/http"
 import { createMessageId } from "@/kilocode/cloud/message-id"
 import { readBoundedJson } from "@/kilocode/cloud/response-json"
+import { isPersonal, markPersonal } from "@/kilocode/session-hosting/tenant-binding"
 import { buildKiloHeaders } from "@kilocode/kilo-gateway"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Effect, Schema } from "effect"
@@ -416,11 +417,14 @@ const CONTINUATION_CODES = [
   "insufficient_balance",
 ] as const
 
+function hasCode(body: unknown, code: string) {
+  return errorCandidates(body).some((raw) => raw === code || raw.includes(code))
+}
+
 function continuationCode(body: unknown) {
   // A real tRPC failure carries a generic transport code beside the actionable
   // Kilo code, so match any nested code or message, not just `errorCode`'s pick.
-  const candidates = errorCandidates(body)
-  return CONTINUATION_CODES.find((code) => candidates.some((raw) => raw === code || raw.includes(code)))
+  return CONTINUATION_CODES.find((code) => hasCode(body, code))
 }
 
 const CloudProfile = z.object({
@@ -620,9 +624,9 @@ export function provider(options: Options): Provider {
 
   const failure = (response: Response, body: unknown) => {
     const code = errorCode(body)
-    if (code === "organization_mismatch") {
+    if (hasCode(body, "organization_mismatch")) {
       return new HostedFailure({
-        code,
+        code: "organization_mismatch",
         message: "The requested organization does not match the authenticated Cloud tenant",
         retryable: false,
         status: response.status,
@@ -778,8 +782,9 @@ export function provider(options: Options): Provider {
 
   const get = (raw: GetInput): Effect.Effect<HostedSession, HostedFailure> =>
     Effect.gen(function* () {
+      const personal = isPersonal(raw)
       const input = yield* check(GetInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* personal ? resolveToken : resolve(input.organizationID)
       const response = yield* request(auth, {
         method: "GET",
         path: `/kilo/session/${input.id.sessionID}`,
@@ -886,9 +891,13 @@ export function provider(options: Options): Provider {
 
   const attach = (raw: AttachInput): Effect.Effect<Attachment, HostedFailure> =>
     Effect.gen(function* () {
+      const personal = isPersonal(raw)
       const input = yield* check(AttachInput, raw)
-      const auth = yield* resolve(input.organizationID)
-      const session = yield* get({ ...input, organizationID: auth.organizationID })
+      const auth = yield* personal ? resolveToken : resolve(input.organizationID)
+      const scoped = personal
+        ? markPersonal({ ...input })
+        : { ...input, ...(auth.organizationID ? { organizationID: auth.organizationID } : {}) }
+      const session = yield* get(scoped)
       return {
         session: session.id,
         ...(auth.organizationID ? { organizationID: auth.organizationID } : {}),
@@ -1041,7 +1050,9 @@ export function provider(options: Options): Provider {
         forceRefresh: false,
       }).pipe(
         Effect.mapError((error) =>
-          error.status === 403 ? workspaceRepositoryFailure("hosted_workspace_repository_access_denied") : error,
+          error.status === 403 && error.code === "unauthorized"
+            ? workspaceRepositoryFailure("hosted_workspace_repository_access_denied")
+            : error,
         ),
       )
       const inventory = yield* decode(
@@ -1081,8 +1092,9 @@ export function provider(options: Options): Provider {
    */
   const membership = (raw: AttachInput): Effect.Effect<HostedWorkspaceID | undefined, HostedFailure> =>
     Effect.gen(function* () {
+      const personal = isPersonal(raw)
       const input = yield* check(AttachInput, raw)
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* personal ? resolveToken : resolve(input.organizationID)
       const kiloSessionID = input.id.sessionID
       let cursor: string | undefined
       for (let page = 0; page < MEMBERSHIP_PAGE_LIMIT; page++) {
@@ -1776,7 +1788,7 @@ export function provider(options: Options): Provider {
           }),
         )
       }
-      const auth = yield* resolve(input.organizationID)
+      const auth = yield* isPersonal(input) ? resolveToken : resolve(input.organizationID)
       const headers: Record<string, string> = {
         ...buildKiloHeaders(
           undefined,
@@ -1794,8 +1806,13 @@ export function provider(options: Options): Provider {
         ...(mapped.remote === "/kilo/event" || mapped.remote === "/kilo/cloud-agent/event" ? { timeoutMs: 0 } : {}),
       })
       if (response.status === 401 || response.status === 403) {
-        const body = yield* decodeErrorBody(response.clone())
-        void response.body?.cancel().catch(() => undefined)
+        const body = yield* decodeErrorBody(response).pipe(
+          Effect.ensuring(
+            Effect.promise(async () => {
+              await response.body?.cancel().catch(() => undefined)
+            }),
+          ),
+        )
         return yield* failure(response, body)
       }
       return response

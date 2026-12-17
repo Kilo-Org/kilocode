@@ -37,7 +37,7 @@ export interface Entry {
   readonly session: HostedSessionID
   /** Workspace membership used to invalidate attachments on workspace deletion. */
   readonly workspace?: HostedWorkspaceID
-  organizationID?: string
+  readonly organizationID: string | null
   /** Provider-declared validity. A lapsed descriptor is re-attached before use. */
   expiresAt: number
   /** Local inactivity lease. */
@@ -54,7 +54,7 @@ export interface Mint {
   readonly provider: Provider
   readonly session: HostedSessionID
   readonly workspace?: HostedWorkspaceID
-  readonly organizationID?: string
+  readonly organizationID?: string | null
   readonly expiresAt: number
 }
 
@@ -89,7 +89,7 @@ export function create(options: Options = {}) {
       provider: input.provider,
       session: input.session,
       ...(input.workspace ? { workspace: input.workspace } : {}),
-      ...(input.organizationID ? { organizationID: input.organizationID } : {}),
+      organizationID: input.organizationID ?? null,
       expiresAt: input.expiresAt,
       leaseExpiresAt: now() + LEASE_MS,
     }
@@ -127,10 +127,9 @@ export function create(options: Options = {}) {
     return Array.from(live.values()).filter((entry) => same(entry, session)).length
   }
 
-  const renew = (entry: Entry, input: { expiresAt: number; organizationID?: string }) => {
+  const renew = (entry: Entry, input: { expiresAt: number }) => {
     if (live.get(entry.id) !== entry) return
     entry.expiresAt = input.expiresAt
-    if (input.organizationID) entry.organizationID = input.organizationID
     entry.leaseExpiresAt = now() + LEASE_MS
     live.delete(entry.id)
     live.set(entry.id, entry)

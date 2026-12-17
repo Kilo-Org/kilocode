@@ -531,7 +531,7 @@ export const kiloScenarios: Scenario[] = [
       path: "/kilocode/session-host/workspace/repositories?organizationID=22222222-2222-4222-8222-222222222222&primaryRepo=owner%2Frepo&page=1",
       headers: ctx.headers({ "x-kilo-workspace": "wrk_att_0000000000000000000000000Z" }),
     }))
-    .status(400),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/workspace/repositories/catalog", "sessionHost.listWorkspaceRepositoryCatalog")
     .probe({ path: "/kilocode/session-host/workspace/repositories/catalog?personal=false" })

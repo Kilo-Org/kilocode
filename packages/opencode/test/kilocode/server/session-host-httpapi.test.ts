@@ -1560,23 +1560,28 @@ describe("session host HttpApi", () => {
   itSignedOut.live("reports signed_out only for absent local credentials without calling the issuer or Worker", () =>
     Effect.gen(function* () {
       const before = app.calls.length
-      for (const request of [HttpClientRequest.get(prPath()), HttpClientRequest.post(refreshPath())]) {
-        const response = yield* HttpClient.execute(request)
-        expect(response.status).toBe(200)
-        const text = yield* response.text
-        expect(parse(text)).toEqual({
-          id: { providerID: "kilo-cloud", workspaceID: WORKSPACE },
-          state: "signed_out",
-          pullRequest: null,
-        })
-        const sdk = wire(text, response.status)
-        const typed = yield* Effect.promise(() =>
-          request.method === "GET"
-            ? sdk.client.sessionHost.getWorkspacePullRequest({ providerID: "kilo-cloud", workspaceID: WORKSPACE })
-            : sdk.client.sessionHost.refreshWorkspacePullRequest({ providerID: "kilo-cloud", workspaceID: WORKSPACE }),
-        )
-        expect(typed.data?.state).toBe("signed_out")
-        expect(typed.data?.pullRequest).toBeNull()
+      for (const suffix of ["", `?organizationID=${ORG}`]) {
+        for (const request of [HttpClientRequest.get(prPath() + suffix), HttpClientRequest.post(refreshPath() + suffix)]) {
+          const response = yield* HttpClient.execute(request)
+          expect(response.status).toBe(200)
+          const text = yield* response.text
+          expect(parse(text)).toEqual({
+            id: { providerID: "kilo-cloud", workspaceID: WORKSPACE },
+            state: "signed_out",
+            pullRequest: null,
+          })
+          const sdk = wire(text, response.status)
+          const typed = yield* Effect.promise(() =>
+            request.method === "GET"
+              ? sdk.client.sessionHost.getWorkspacePullRequest({ providerID: "kilo-cloud", workspaceID: WORKSPACE })
+              : sdk.client.sessionHost.refreshWorkspacePullRequest({
+                  providerID: "kilo-cloud",
+                  workspaceID: WORKSPACE,
+                }),
+          )
+          expect(typed.data?.state).toBe("signed_out")
+          expect(typed.data?.pullRequest).toBeNull()
+        }
       }
       expect(app.calls).toHaveLength(before)
       expect(Attachments.store.count(hosted("kilo-cloud", SESSION))).toBe(0)

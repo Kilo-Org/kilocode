@@ -1,10 +1,11 @@
 import * as Attachments from "@/kilocode/server/hosted-attachments"
+import { serveAccount } from "@/kilocode/account/serve"
 import { SessionHostPaths } from "@/kilocode/server/httpapi/groups/session-host"
 import { MAX_BODY_BYTES } from "@/kilocode/server/routes/hosted-routing"
 import { HostedFailure, type NativeRequest } from "@/kilocode/session-hosting/types"
 import { provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import * as HttpApiServer from "@/server/routes/instance/httpapi/server"
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { HttpRouter } from "effect/unstable/http"
 import { resetDatabase } from "../../fixture/db"
@@ -251,6 +252,7 @@ describe("hosted attachment routing", () => {
   })
 
   test("keeps hosting routes local even when the client carries an attachment selector", async () => {
+    using account = spyOn(serveAccount, "hostedAccount").mockImplementation(testAccount(undefined))
     const api = app()
     const fake = provider("alpha")
     const entry = attach(fake)
@@ -260,8 +262,15 @@ describe("hosted attachment routing", () => {
     })
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({
-      providers: [{ id: "kilo-cloud", default: true, availability: { state: "unavailable" } }],
+    expect(await response.json()).toEqual({
+      providers: [
+        {
+          id: "kilo-cloud",
+          default: true,
+          availability: { state: "unavailable", reason: "signed_out", message: expect.any(String) },
+          transport: { state: "unknown" },
+        },
+      ],
     })
     expect(fake.calls).toHaveLength(0)
 
@@ -275,8 +284,12 @@ describe("hosted attachment routing", () => {
         method,
         headers: { "x-kilo-workspace": entry.id },
       })
-      expect(response.status).not.toBe(404)
-      await response.body?.cancel()
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({
+        id: { providerID: "kilo-cloud", workspaceID },
+        state: "signed_out",
+        pullRequest: null,
+      })
       expect(Attachments.store.lookup(entry.id).kind).toBe("found")
     }
     expect(fake.calls).toHaveLength(0)
@@ -458,7 +471,7 @@ describe("hosted attachment routing", () => {
       const entry = Attachments.store.mint({
         provider: cloud,
         session: hosted(cloud.id, SESSION),
-        ...(descriptor === "fresh" ? { organizationID: org } : {}),
+        organizationID: org,
         expiresAt: Date.now() + offset,
       })
       const response = await app().request(`/session/${SESSION}/message?workspace=${entry.id}`)

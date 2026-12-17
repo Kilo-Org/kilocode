@@ -4,7 +4,6 @@ import {
   HostedScopes,
   type HostedCredentialScope,
 } from "@/kilocode/account/uts"
-import { CloudAuth } from "@/kilocode/cloud/auth"
 import { provider } from "@/kilocode/session-hosting/kilo-cloud"
 import { expect } from "bun:test"
 import { Effect, Layer } from "effect"
@@ -119,18 +118,69 @@ it.effect("prompts for managed sign-in without sending a configured legacy key",
   }),
 )
 
-it.effect("keeps a requested organization in the structured sign-in failure", () =>
+it.effect("keeps requested organizations signed out when the managed account is inactive or expired", () =>
   Effect.gen(function* () {
-    const failure = yield* CloudAuth.hosted(
-      { orgID: org },
-      async () => {
-        throw new AccountError("Sign in to Kilo and select the requested organization", "inactive")
-      },
-    ).pipe(Effect.flip)
-    expect(failure).toMatchObject({
-      kind: "organization",
-      message: "Sign in to Kilo and select the requested organization",
+    for (const reason of ["inactive", "expired"] as const) {
+      const calls: string[] = []
+      const cloud = provider({
+        env: testHostedEnv(worker, web),
+        account: async () => {
+          throw new AccountError("Kilo managed account operation failed", reason)
+        },
+        fetch: Object.assign(async (request: RequestInfo | URL) => {
+          calls.push(String(request))
+          return Response.json([])
+        }, { preconnect() {} }),
+      })
+      expect(yield* cloud.list({ organizationID: org }).pipe(Effect.flip)).toMatchObject({
+        code: "signed_out",
+        retryable: false,
+        message: "Sign in to Kilo to use hosted sessions",
+      })
+      expect(calls).toEqual([])
+    }
+  }),
+)
+
+it.effect("maps a wrong-organization credential binding to a terminal mismatch", () =>
+  Effect.gen(function* () {
+    const { cloud, calls } = client(async () => {
+      throw new AccountError("Kilo issued a hosted credential for a different organization", "account_mismatch")
+    }, undefined, org)
+    expect(yield* cloud.list({ organizationID: org }).pipe(Effect.flip)).toMatchObject({
+      code: "organization_mismatch",
+      retryable: false,
+      status: 409,
     })
+    expect(calls).toEqual([])
+  }),
+)
+
+it.effect("preserves nested repository organization mismatches without masking ordinary forbidden access", () =>
+  Effect.gen(function* () {
+    for (const [message, expected] of [
+      ["organization_mismatch", { code: "organization_mismatch", status: 403 }],
+      [
+        "Forbidden",
+        {
+          code: "unauthorized",
+          reason: "hosted_workspace_repository_access_denied",
+          status: 403,
+        },
+      ],
+    ] as const) {
+      const cloud = provider({
+        env: testHostedEnv(worker, web),
+        account: testAccount(HostedOrganizationRepositoryScope, "local-fixture-user", org),
+        fetch: Object.assign(
+          async () => Response.json({ error: { message, data: { code: "FORBIDDEN" } } }, { status: 403 }),
+          { preconnect() {} },
+        ),
+      })
+      expect(yield* cloud.listWorkspaceRepositoryCatalog!({ organizationID: org }).pipe(Effect.flip)).toMatchObject(
+        expected,
+      )
+    }
   }),
 )
 

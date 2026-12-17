@@ -20,12 +20,13 @@ export namespace CloudAuth {
       switch (error.reason) {
         case "inactive":
         case "expired":
-          if (organizationID) return new ResolutionError({ kind: "organization", message: error.message })
           return new ResolutionError({ kind: "missing", message: "Sign in to Kilo to use hosted sessions" })
         case "reconnect_required":
           return new ResolutionError({ kind: organizationID ? "organization" : "missing", message: error.message })
         case "organization_access_blocked":
           return new ResolutionError({ kind: "organization", message: error.message })
+        case "account_mismatch":
+          return new ResolutionError({ kind: "mismatch", message: error.message })
         case "denied":
           return new ResolutionError({
             kind: "rejected",

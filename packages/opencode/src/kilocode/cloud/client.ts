@@ -1,4 +1,4 @@
-import { HostedScopes, type HostedScope } from "@/kilocode/account/uts"
+import { AccountError, HostedScopes, type HostedScope } from "@/kilocode/account/uts"
 import { buildKiloHeaders } from "@kilocode/kilo-gateway"
 import { Effect } from "effect"
 import z from "zod"
@@ -86,10 +86,16 @@ export function createClient(options: Options): Interface {
                   : options.auth.account.signal,
               }
               const result = await exchange(http, token, { ...input, req })
-              options.auth.account.check()
+              if (input.admission === undefined) options.auth.account.check()
               return result
             },
-            catch: (error) => (error instanceof CloudError ? error : new CloudError("Cloud Agent request failed")),
+            catch: (error) => {
+              if (error instanceof AccountError) return CloudAuth.hostedFailure(error, options.auth.organizationID)
+              if (input.admission === undefined && options.auth.account.signal.aborted) {
+                return CloudAuth.hostedFailure(options.auth.account.signal.reason, options.auth.organizationID)
+              }
+              return error instanceof CloudError ? error : new CloudError("Cloud Agent request failed")
+            },
           }),
         (release) => Effect.sync(release),
       )

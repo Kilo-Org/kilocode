@@ -1021,18 +1021,17 @@ export function managedAccount(
     if (!options?.personal && organization !== policy?.org) {
       throw fail("organization_access_blocked", undefined, "Authorize the selected organization to use hosted sessions")
     }
-    const generation = flightGeneration
     const tenant = { organization, policy }
     const bound = options?.personal ? undefined : organization
     const credentialPolicy = options?.personal ? undefined : policy
     const check = () => {
       const current = cached?.lease
       if (
+        !current ||
         state !== owner ||
         version() !== stamp ||
-        flightGeneration !== generation ||
-        current?.organization !== tenant.organization ||
-        current?.policy?.refresh !== tenant.policy?.refresh
+        current.organization !== tenant.organization ||
+        current.policy?.refresh !== tenant.policy?.refresh
       ) {
         throw fail("inactive")
       }

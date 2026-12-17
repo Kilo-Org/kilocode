@@ -1,4 +1,5 @@
 import { CloudAuth } from "@/kilocode/cloud/auth"
+import { markPersonal } from "@/kilocode/session-hosting/tenant-binding"
 import type { FailureCode, NativeRequest } from "@/kilocode/session-hosting/types"
 import { isNativePath } from "@/kilocode/session-hosting/native-routes"
 import { errorCode } from "@/kilocode/session-hosting/response"
@@ -122,16 +123,18 @@ export function resolve(
     if (found.kind !== "found") return { type: "fail", reason: found.kind } satisfies Plan
     const entry = found.entry
     if (entry.expiresAt <= Date.now()) {
+      const input =
+        entry.organizationID === null
+          ? markPersonal({ id: entry.session })
+          : { id: entry.session, organizationID: entry.organizationID }
       const renewed = yield* entry.provider
-        .attach({
-          id: entry.session,
-          ...(entry.organizationID ? { organizationID: entry.organizationID } : {}),
-        })
+        .attach(input)
         .pipe(
-          Effect.map((attached) => ({
-            expiresAt: attached.expiresAt,
-            ...(attached.organizationID ? { organizationID: attached.organizationID } : {}),
-          })),
+          Effect.map((attached) =>
+            (attached.organizationID ?? null) === entry.organizationID
+              ? { expiresAt: attached.expiresAt }
+              : { reason: "organization_mismatch" as const },
+          ),
           Effect.catch((error) => {
             if (error.code === "not_found") invalidate(entry, store)
             // Organization failures keep their remedy; any other renewal failure is an unavailable session.
@@ -143,7 +146,9 @@ export function resolve(
             })
           }),
         )
-      if ("reason" in renewed) return { type: "fail", reason: renewed.reason } satisfies Plan
+      if ("reason" in renewed && renewed.reason !== undefined) {
+        return { type: "fail", reason: renewed.reason } satisfies Plan
+      }
       store.renew(entry, renewed)
     } else {
       store.renew(entry, { expiresAt: entry.expiresAt })
@@ -170,7 +175,7 @@ export function respond(plan: Routed, request: ServerRequest): Effect.Effect<Htt
       ...(body.bytes ? { body: body.bytes } : {}),
       ...(plan.entry.organizationID ? { organizationID: plan.entry.organizationID } : {}),
     }
-    return yield* route(native).pipe(
+    return yield* route(plan.entry.organizationID === null ? markPersonal(native) : native).pipe(
       Effect.flatMap((response) => {
         if (response.status !== 404) return forwardResponse(response)
         return Effect.tryPromise({

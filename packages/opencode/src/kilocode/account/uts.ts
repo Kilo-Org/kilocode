@@ -924,7 +924,7 @@ export function client(
         error instanceof OAuthError &&
         (hostedScopes.some((scope) => scope === destination) || destination === SESSION_READ_SCOPE)
       ) {
-        if (error.code === "invalid_scope") {
+          if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
           throw new AccountError(
             bound === undefined
               ? "Sign out of Kilo and sign in again to authorize hosted sessions"

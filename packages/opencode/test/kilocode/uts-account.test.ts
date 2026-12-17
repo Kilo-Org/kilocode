@@ -181,7 +181,7 @@ test("mints fresh hosted credentials from personal, shared, and dedicated organi
   const policyRefresh = refreshOf(policySid)
   const forms: Array<{ refresh: string; scope: string; resource: string; org: string | null }> = []
   let attempt = 0
-  let failure: "interaction_required" | "invalid_scope" | "wrong_org" | undefined
+  let failure: "interaction_required" | "invalid_grant" | "invalid_scope" | "wrong_org" | undefined
   const oauth = client(
     "development",
     transport(async (request) => {
@@ -193,7 +193,7 @@ test("mints fresh hosted credentials from personal, shared, and dedicated organi
         resource: form.get("resource") ?? "",
         org: binding,
       })
-      if (failure === "invalid_scope" || failure === "interaction_required") {
+      if (failure === "invalid_grant" || failure === "invalid_scope" || failure === "interaction_required") {
         return Response.json({ error: failure }, { status: 400 })
       }
       const dedicatedGrant = form.get("refresh_token") === policyRefresh
@@ -267,6 +267,14 @@ test("mints fresh hosted credentials from personal, shared, and dedicated organi
   await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
     reason: "organization_access_blocked",
     message: "Authorize the selected organization to use hosted sessions",
+  })
+  failure = "invalid_grant"
+  await expect(oauth.hostedCredential(grant, dedicatedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "reconnect_required",
+    message: "Authorize the selected organization again to use hosted sessions",
+  })
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "inactive",
   })
 })
 
