@@ -1863,7 +1863,9 @@ test("acquire falls back to device flow when browser open fails and browserFallb
     }),
     async () => {},
   )
+  let openCalls = 0
   const failingOpen = async () => {
+    openCalls++
     throw new Error("xdg-open failed")
   }
   const acquired = await oauth.acquire(
@@ -1875,8 +1877,10 @@ test("acquire falls back to device flow when browser open fails and browserFallb
     true,
   )
   expect(acquired).toEqual(grant)
+  expect(openCalls).toBe(1)
   expect(deviceCalls).toBe(1)
-  expect(displayed.some((c) => c.kind === "device" && c.code === "BCDF-GHJK")).toBe(true)
+  expect(displayed.map((c) => c.kind)).toEqual(["browser", "device"])
+  expect(displayed[1]).toMatchObject({ kind: "device", code: "BCDF-GHJK" })
 
   // With browserFallback=false, browser launch failure must stay a typed browser_unavailable refusal.
   await rejects(oauth.acquire("browser", key, () => {}, failingOpen, signal, false), {

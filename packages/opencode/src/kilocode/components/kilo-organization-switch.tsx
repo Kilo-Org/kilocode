@@ -27,8 +27,13 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   account_mismatch: "Approve the organization change using the same Kilo account.",
   browser_unavailable: "Could not open a browser to approve the organization change. Try again.",
   account_busy: "Another Kilo account operation is in progress. Try again in a moment.",
-  revocation_pending: "Previous organization sign-out is still pending. Run `kilo account logout` to finish.",
   rate_limited: "Too many organization changes. Try again shortly.",
+  organization_access_blocked: "Access to the selected Kilo organization is blocked.",
+  inactive: "Your Kilo sign-in is inactive. Sign in again to switch organizations.",
+  invalid_request: "The organization switch request is no longer valid. Try again.",
+  not_available_in_this_mode: "Organization switching is not available in this session mode.",
+  store_unavailable: "Could not update the local Kilo account store. Try again.",
+  unavailable: "Kilo account service is temporarily unavailable. Try again shortly.",
 }
 
 function record(value: unknown): value is { [key: string]: unknown } {
@@ -106,6 +111,7 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
 
   onMount(async () => {
     mine = dialog.stack.at(-1)
+    let committed = false
     try {
       const result = await props.client.kilo.organization.complete(
         { attemptID: props.challenge.attemptID, scope: "policy" },
@@ -139,7 +145,7 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
         }
         return
       }
-      await props.onCommitted(owns)
+      committed = true
     } catch (error) {
       settled = true
       if (ctrl.signal.aborted) {
@@ -149,6 +155,13 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
       }
       if (error instanceof DOMException && error.name === "AbortError") return
       toast.show({ message: props.fallback, variant: "error" })
+      if (owns()) dialog.clear()
+      return
+    }
+    if (!committed) return
+    try {
+      await props.onCommitted(owns)
+    } catch {
       if (owns()) dialog.clear()
     }
   })
@@ -175,7 +188,7 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
 
 export function KiloChallengeBox(props: {
   title: string
-  theme: { text: any; textMuted: any }
+  theme: Pick<ReturnType<typeof useTheme>["theme"], "text" | "textMuted">
   children: JSX.Element
 }) {
   return (
@@ -209,7 +222,21 @@ export async function startKiloOrganizationSwitch(input: {
   )
   if (started.data) {
     if (started.data.status === "completed") return { status: "completed" }
+    if (input.signal.aborted) {
+      cancelAttempt(input.client, started.data.attemptID)
+      return { status: "failed", error: new DOMException("Aborted", "AbortError"), httpStatus: undefined }
+    }
     return { status: "pending", challenge: started.data }
+  }
+  if (input.signal.aborted) {
+    const err: unknown = started.error
+    const code = record(err) && typeof err.error === "string" ? err.error : undefined
+    if (code !== "account_busy") {
+      void input.client.kilo.organization
+        .cancel({ scope: "policy" }, { signal: AbortSignal.timeout(5_000) })
+        .catch(() => undefined)
+    }
+    return { status: "failed", error: started.error, httpStatus: started.response?.status }
   }
   if (started.response?.status === 404) {
     const legacy = await input.client.kilo.organization.set(

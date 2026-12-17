@@ -16,7 +16,8 @@ import { Effect, Fiber, Layer, Schema } from "effect"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { managedAccountOperation } from "../../src/kilocode/account/http"
-import { accountFailure, managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { accountFailure, ingestOwnerId, managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { formatAccountStatus } from "../../src/kilocode/account/status"
 import { AccountContextError } from "../../src/kilocode/permission/account-context-wire"
 import { ManagedAccountApiError } from "../../src/kilocode/account/wire"
 import { readIngestOwner } from "../../src/kilocode/session/ingest-owner"
@@ -25,7 +26,7 @@ import { Storage } from "../../src/storage/storage"
 import { TestConfig } from "../fixture/config"
 import { testEffect } from "../lib/effect"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
-import { AccountError, client, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
+import { AccountError, client, environment, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
 import { PROVIDER, provider } from "../../src/kilocode/session-hosting/kilo-cloud"
 import type { Provider } from "../../src/kilocode/session-hosting/types"
 import { testHostedEnv } from "./session-hosting/hosted-account-fixture"
@@ -2915,6 +2916,11 @@ test("non-interactive serve sign-in for a locked SSO org commits fail-closed unt
     gatewayCalls++
     return Response.json({ ok: true })
   }
+  let ingestCalls = 0
+  base.issuer.ingestCredential = async () => {
+    ingestCalls++
+    return "ingest-token"
+  }
   base.issuer.policy = async () => ({ access: "policy-token", expiresAt: Date.now() + 60_000, origin: server.url.origin })
   base.issuer.acquirePolicy = async (_target, _owner, display, _open, _signal, receive) => {
     display({
@@ -2961,11 +2967,16 @@ test("non-interactive serve sign-in for a locked SSO org commits fail-closed unt
   const current = await managed.read()
   expect(current.state.state).toBe("signed_in")
   const ver = current.state.state === "signed_in" ? current.state.version! : ""
+  const owner = ingestOwnerId(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), grant.sub)
   await rejects(managed.gateway(ver, "http://localhost:3010/api/v1/models", {}), { reason: "organization_access_blocked" })
   await rejects(managed.readSessions([], AbortSignal.timeout(5_000)), { reason: "organization_access_blocked" })
   await rejects(managed.hostedAccount({ personal: true }), { reason: "organization_access_blocked" })
-  expect(await managed.sessionIngestCredential(`development:${grant.sub}`)).toBeUndefined()
-  expect(await managed.presenceSession()?.requestTicket("http://localhost:3010", AbortSignal.timeout(5_000))).toBeUndefined()
+  expect(await managed.sessionIngestCredential(owner)).toBeUndefined()
+  expect(ingestCalls).toBe(0)
+  const presenceBefore = managed.presenceSession()
+  expect(presenceBefore).toBeDefined()
+  expect(await presenceBefore!.requestTicket("http://localhost:3010", AbortSignal.timeout(5_000))).toBeUndefined()
+  expect(base.counts.events).toBe(0)
   await rejects(managed.liveConnectCredential(), { reason: "organization_access_blocked" })
   expect(gatewayCalls).toBe(0)
 
@@ -2982,6 +2993,30 @@ test("non-interactive serve sign-in for a locked SSO org commits fail-closed unt
   const res = await managed.gateway(afterVer, "http://localhost:3010/api/v1/models", {})
   expect(res.status).toBe(200)
   expect(gatewayCalls).toBe(1)
+  const ingestAfter = await managed.sessionIngestCredential(owner)
+  expect(ingestAfter?.token).toBe("ingest-token")
+  expect(ingestCalls).toBe(1)
+  const presenceAfter = managed.presenceSession()
+  expect(presenceAfter).toBeDefined()
+  const ticketAfter = await presenceAfter!.requestTicket("http://localhost:3010", AbortSignal.timeout(5_000))
+  expect(ticketAfter?.status).toBe(200)
+  expect(base.counts.events).toBe(1)
+})
+
+test("formatAccountStatus reflects organizationRequired when Personal becomes available on server", () => {
+  const status = formatAccountStatus({
+    binary: "kilo",
+    organizationRequired: true,
+    context: {
+      account: grant.sub,
+      expiresAt: Date.now() + 60_000,
+      profile: { email: profile.email, organizations: [] },
+      state: { status: "available", hasPersonalAccount: true, lockedOrganizationId: null, organizations: [] },
+    },
+  })
+  expect(status).toContain("organization authorization required")
+  expect(status).toContain("kilo account personal")
+  expect(status).not.toContain("Selected account: Personal")
 })
 
 test("selecting Personal after an admin lifts an org lock clears organizationRequired and admits gateway work", async () => {

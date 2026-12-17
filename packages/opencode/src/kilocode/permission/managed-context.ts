@@ -264,11 +264,11 @@ async function managedSelection(override?: string): Promise<Selection> {
     // unresolved window organization throws, so the selection fails closed instead of using the stored one.
     const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant) : undefined
     const policy = own ? own.policy : record?.phase === "active" ? record.policy : undefined
+    if (record?.phase === "active" && !policy && record.organizationRequired) {
+      cachedPersonal = undefined
+      return refusal(override ?? org, deny(record.organizationRequired), "unauthorized")
+    }
     if (!override && record?.phase === "active" && !policy) {
-      if (record.organizationRequired) {
-        cachedPersonal = undefined
-        return refusal(undefined, deny(record.organizationRequired), "unauthorized")
-      }
       if (policyReadKey(version) === key) {
         cachedPersonal = { key, sub: record.grant.sub, expiresAt: performance.now() + PERSONAL_CACHE_MS }
       }

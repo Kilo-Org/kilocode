@@ -46,6 +46,8 @@ for (const outcome of [
   "approved with organizations",
   "approved organizations while another dialog opened",
   "organization switch dismissed while pending",
+  "organization switch pending device challenge approved",
+  "organization switch pending device challenge dismissed",
   "reconnect confirmation approved",
   "reconnect confirmation dismissed",
   "reconnect confirmation unknown then committed",
@@ -76,6 +78,10 @@ for (const outcome of [
     const orgs = outcome === "approved with organizations"
     const gatedProfile = outcome === "approved organizations while another dialog opened"
     const orgDismissed = outcome === "organization switch dismissed while pending"
+    const orgChallengeApproved = outcome === "organization switch pending device challenge approved"
+    const orgChallengeDismissed = outcome === "organization switch pending device challenge dismissed"
+    const orgChallenge = orgChallengeApproved || orgChallengeDismissed
+    const orgCompleteGate = Promise.withResolvers<Response>()
     const blockedContext = outcome === "approved with unavailable organization context"
     const lockedOrg = outcome === "approved locked to the selected organization"
     const profileDown = outcome === "approved with policy profile unavailable"
@@ -183,10 +189,24 @@ for (const outcome of [
         })
       }
       if (request.method === "DELETE") return json(true)
+      if (url.pathname === "/kilo/organization/complete") {
+        return orgCompleteGate.promise
+      }
       if (url.pathname === "/kilo/organization/start" || url.pathname === "/kilo/organization") {
         seen.orgSet = true
         if (pendingCommitted) return json({ error: "revocation_pending" }, { status: 409 })
         if (unknownSwitch) return json({ name: "UnknownError", data: { message: "boom" } }, { status: 500 })
+        if (orgChallenge && url.pathname.endsWith("/start")) {
+          return json({
+            status: "pending",
+            attemptID: "org-attempt-1",
+            kind: "device",
+            url: "https://uts.example.invalid/device",
+            completeUrl: "https://uts.example.invalid/device#user_code=BCDF-GHJK",
+            code: "BCDF-GHJK",
+            expiresAt: Date.now() + 60_000,
+          })
+        }
         if (!orgDismissed) return json(url.pathname.endsWith("/start") ? { status: "completed" } : true)
         // Like a real fetch under an aborted signal: the request never answers, it rejects,
         // and the SDK surfaces that rejection as an { error } result.
@@ -246,7 +266,7 @@ for (const outcome of [
           profile: {
             email: "test@example.invalid",
             organizations:
-              legacy || orgs || orgDismissed || pendingCommitted || unknownSwitch ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
+              legacy || orgs || orgDismissed || orgChallenge || pendingCommitted || unknownSwitch ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
             hasPersonalAccount: true,
           },
           currentOrgId: null,
@@ -484,6 +504,29 @@ for (const outcome of [
         expect(exited).toBeUndefined()
         return
       }
+      if (orgChallenge) {
+        callback.resolve(json(true))
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        app.mockInput.pressEnter()
+        await wait(() => app.captureCharFrame().includes("BCDF-GHJK"))
+        await wait(() => wire.some((item) => item.path === "/kilo/organization/complete"))
+        if (orgChallengeDismissed) {
+          app.mockInput.pressEscape()
+          await wait(() => wire.some((item) => item.method === "DELETE" && item.path === "/kilo/organization"))
+          expect(wire.find((item) => item.method === "DELETE" && item.path === "/kilo/organization")).toMatchObject({
+            query: "org-attempt-1",
+            scope: "policy",
+          })
+          expect(exited).toBeUndefined()
+          return
+        }
+        const before = { ...catalog }
+        orgCompleteGate.resolve(json(true))
+        await wait(() => catalog.disposed > before.disposed && catalog.lists > before.lists)
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
+      }
       if (orgDismissed) {
         callback.resolve(json(true))
         await wait(() => app.captureCharFrame().includes("Fixture Organization"))
@@ -624,6 +667,7 @@ for (const outcome of [
       refreshGate.resolve(json({ all: [], default: {}, connected: [] }))
       profileGate.resolve(json({ profile: { email: "test@example.invalid", organizations: [] }, currentOrgId: null }))
       orgGate.resolve(json(true))
+      orgCompleteGate.resolve(json(false))
       app.renderer.destroy()
     }
   })

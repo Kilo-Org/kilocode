@@ -9,6 +9,7 @@ import {
 function mockClient(overrides: {
   start?: (...args: unknown[]) => Promise<unknown>
   set?: (...args: unknown[]) => Promise<unknown>
+  cancel?: (...args: unknown[]) => Promise<unknown>
 }): KiloClient {
   return {
     kilo: {
@@ -16,7 +17,7 @@ function mockClient(overrides: {
         start: overrides.start ?? (async () => ({ data: { status: "completed" } })),
         set: overrides.set ?? (async () => ({ data: true })),
         complete: async () => ({ data: true }),
-        cancel: async () => ({ data: true }),
+        cancel: overrides.cancel ?? (async () => ({ data: true })),
       },
     },
   } as unknown as KiloClient
@@ -92,6 +93,35 @@ describe("startKiloOrganizationSwitch", () => {
       httpStatus: 409,
     })
   })
+
+  test("cancels a pending server attempt if the caller signal aborted before start settled", async () => {
+    const cancelled: string[] = []
+    const ctrl = new AbortController()
+    const client = mockClient({
+      start: async () => {
+        ctrl.abort()
+        return {
+          data: {
+            status: "pending",
+            attemptID: "att-aborted",
+            kind: "device",
+            url: "https://uts.test/device",
+            code: "BCDF-GHJK",
+            expiresAt: Date.now() + 60_000,
+          },
+          response: new Response(null, { status: 200 }),
+        }
+      },
+      cancel: async (params) => {
+        const id = (params as { attemptID?: string } | undefined)?.attemptID
+        if (id) cancelled.push(id)
+        return { data: true, response: new Response(null, { status: 200 }) }
+      },
+    })
+    const res = await startKiloOrganizationSwitch({ client, organizationId: "org-1", signal: ctrl.signal })
+    expect(res.status).toBe("failed")
+    expect(cancelled).toEqual(["att-aborted"])
+  })
 })
 
 describe("organizationSwitchError & ambiguity detection", () => {
@@ -100,6 +130,12 @@ describe("organizationSwitchError & ambiguity detection", () => {
     expect(organizationSwitchError({ error: "expired" }, "fallback")).toContain("expired")
     expect(organizationSwitchError({ error: "browser_unavailable" }, "fallback")).toContain("browser")
     expect(organizationSwitchError({ error: "account_mismatch" }, "fallback")).toContain("same Kilo account")
+    expect(organizationSwitchError({ error: "organization_access_blocked" }, "fallback")).toContain("blocked")
+    expect(organizationSwitchError({ error: "inactive" }, "fallback")).toContain("inactive")
+    expect(organizationSwitchError({ error: "store_unavailable" }, "fallback")).toContain("store")
+    expect(organizationSwitchError({ error: "unavailable" }, "fallback")).toContain("unavailable")
+    expect(organizationSwitchError({ error: "invalid_request" }, "fallback")).toContain("no longer valid")
+    expect(organizationSwitchError({ error: "not_available_in_this_mode" }, "fallback")).toContain("not available")
     expect(organizationSwitchError({ error: "rate_limited", retryAfterSeconds: 9 }, "fallback")).toContain("9 seconds")
     expect(organizationSwitchError({ error: "rate_limited" }, "fallback")).toContain("shortly")
     expect(organizationSwitchError({ message: "Access blocked by org policy" }, "fallback")).toBe(
@@ -117,6 +153,8 @@ describe("organizationSwitchError & ambiguity detection", () => {
       ambiguous: false,
       pendingRevocation: false,
     })
+    expect(isAmbiguousSwitchFailure(undefined, undefined, false).ambiguous).toBe(true)
+    expect(isAmbiguousSwitchFailure(new DOMException("Aborted", "AbortError"), 409, false).ambiguous).toBe(true)
     expect(isAmbiguousSwitchFailure(undefined, 503, false).ambiguous).toBe(true)
     expect(isAmbiguousSwitchFailure(undefined, 409, true).ambiguous).toBe(true)
   })
