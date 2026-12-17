@@ -61843,6 +61843,19 @@
         "required": ["input", "output", "cache"],
         "additionalProperties": false
       },
+      "ModelFact": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": ["label", "value"],
+        "additionalProperties": false
+      },
       "ModelV2Info": {
         "type": "object",
         "properties": {
@@ -61943,6 +61956,18 @@
             },
             "required": ["context", "output"],
             "additionalProperties": false
+          },
+          "description": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelFact"
+            }
           }
         },
         "required": [

@@ -2109,6 +2109,9 @@ export type ModelsListOutput = {
     readonly status: "alpha" | "beta" | "deprecated" | "active"
     readonly enabled: boolean
     readonly limit: { readonly context: number; readonly input?: number; readonly output: number }
+    readonly description?: string
+    readonly subtitle?: string
+    readonly facts?: ReadonlyArray<{ readonly label: string; readonly value: string }>
   }>
 }
 
