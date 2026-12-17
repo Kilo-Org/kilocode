@@ -46,6 +46,7 @@ test("cleanName strips sampler_weights prefix, trailing -sampler suffix, and con
   expect(cleanName("sampler_weights/solitaire-sft")).toBe("solitaire-sft")
   expect(cleanName("sampler_weights/final")).toBe("final")
   expect(cleanName("sampler_weights/spoof\u202e\nname-sampler")).toBe("spoof name")
+  expect(cleanName("sampler_weights/zero\u200bwidth\u0085c1\u061cmark-sampler")).toBe("zero width c1 mark")
 })
 
 test("parsePrice, parseTimestamp, formatDollarRate, and stripInternalModelOptions handle edge cases safely", () => {
@@ -61,6 +62,9 @@ test("parsePrice, parseTimestamp, formatDollarRate, and stripInternalModelOption
 
   expect(formatDollarRate(0.03)).toBe("$0.03/1M")
   expect(formatDollarRate(0.0004)).toBe("$0.0004/1M")
+  expect(formatDollarRate(0.012)).toBe("$0.012/1M")
+  expect(formatDollarRate(0.015)).toBe("$0.015/1M")
+  expect(formatDollarRate(0.756)).toBe("$0.76/1M")
 
   expect(
     stripInternalModelOptions({
@@ -118,6 +122,17 @@ test("mergeServerless refreshes pricing from top-level array, rejects __proto__,
 
   const small128 = list.find((item) => item.id === "thinkingmachines/Inkling-2-Small:peft:131072:serving")
   expect(small128?.context).toBe(131_072)
+  // A serverless row for only another context tier must not hide the default with the same stem.
+  const onlyShort = mergeServerless([
+    {
+      name: "Inkling 2 Small 128K",
+      tinker_id: "thinkingmachines/Inkling-2-Small:peft:131072:serving",
+      context: "128K",
+    },
+  ])
+  expect(onlyShort.find((item) => item.id === "thinkingmachines/Inkling-2-Small:peft:262144:serving")?.context).toBe(
+    262_144,
+  )
 
   const future = list.find((item) => item.id.includes("Future-70B"))
   expect(future?.context).toBe(524_288)
@@ -548,4 +563,116 @@ test("deduplicates served and search rows by tinker_path, preserves exact base c
 
   // Unknown future model gets explicit empty variants ({}) so downstream won't guess efforts.
   expect(second["acme/Unknown-Model:peft:262144:serving"]?.variants).toEqual({})
+})
+
+test("zero-width user_metadata keys cannot spoof reserved fact labels", async () => {
+  using server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url)
+      if (url.pathname === "/serverless.json") return Response.json([])
+      if (url.pathname === "/api/v1/checkpoints/search") {
+        return Response.json({
+          checkpoints: [
+            {
+              checkpoint_id: "sampler_weights/spoof-sampler",
+              checkpoint_type: "sampler",
+              tinker_path: "tinker://run-s:train:0/sampler_weights/spoof-sampler",
+              base_model: "thinkingmachines/Inkling-2-Small:peft:262144",
+              time: "2026-12-12T04:00:00Z",
+              expires_at: null,
+              user_metadata: { "Base\u200b model": "fake", "Ex\u200dpires": "never-ever", note: "ok" },
+            },
+          ],
+          next_cursor: null,
+        })
+      }
+      if (url.pathname === "/api/v1/training_runs") return Response.json({ training_runs: [] })
+      return Response.json({ object: "list", data: [] })
+    },
+  })
+  const origin = server.url.toString().replace(/\/+$/, "")
+  const models = await discoverModels({
+    apiKey: "tml-test-key",
+    servingUrl: `${origin}/prod/oai/api/v1`,
+    restUrl: origin,
+    serverlessUrl: `${origin}/serverless.json`,
+    cache: false,
+  })
+  const facts = Object.values(models).find((m) => m.name === "spoof")?.options.facts as Array<{ label: string; value: string }>
+  expect(facts.filter((fact) => fact.label === "Base model")).toHaveLength(1)
+  expect(facts.filter((fact) => fact.label === "Expires")).toHaveLength(1)
+  expect(facts).toContainEqual({ label: "note", value: "ok" })
+})
+
+test("partial discovery (training_runs failure) is not cached", async () => {
+  let runsCalls = 0
+  let runsFail = true
+  using server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url)
+      if (url.pathname === "/serverless.json") return Response.json([])
+      if (url.pathname === "/api/v1/checkpoints/search") return Response.json({ checkpoints: [], next_cursor: null })
+      if (url.pathname === "/api/v1/training_runs") {
+        runsCalls += 1
+        return runsFail ? new Response(null, { status: 503 }) : Response.json({ training_runs: [] })
+      }
+      return Response.json({ object: "list", data: [] })
+    },
+  })
+  const origin = server.url.toString().replace(/\/+$/, "")
+  const opts = {
+    apiKey: "tml-partial-cache-key",
+    servingUrl: `${origin}/prod/oai/api/v1`,
+    restUrl: origin,
+    serverlessUrl: `${origin}/serverless.json`,
+    now: Date.parse("2026-12-12T12:00:00Z"),
+    cache: true,
+  }
+  await discoverModels(opts)
+  await discoverModels(opts)
+  expect(runsCalls).toBe(2)
+
+  runsFail = false
+  await discoverModels(opts)
+  await discoverModels(opts)
+  expect(runsCalls).toBe(3)
+})
+
+test("v1 hook uses configured apiKey, custom env, and baseURL for discovery", async () => {
+  const seen: Array<{ path: string; key: string | null }> = []
+  using server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url)
+      seen.push({ path: url.pathname, key: request.headers.get("x-api-key") ?? request.headers.get("authorization") })
+      if (url.pathname === "/serverless.json") return Response.json([])
+      if (url.pathname === "/api/v1/checkpoints/search") return Response.json({ checkpoints: [], next_cursor: null })
+      if (url.pathname === "/api/v1/training_runs") return Response.json({ training_runs: [] })
+      return Response.json({ object: "list", data: [] })
+    },
+  })
+  const origin = server.url.toString().replace(/\/+$/, "")
+  const plugin = hooks({ restUrl: origin, serverlessUrl: `${origin}/serverless.json` })
+  const prev = { tinker: process.env.TINKER_API_KEY, custom: process.env.MY_TINKER_KEY }
+  delete process.env.TINKER_API_KEY
+  try {
+    await plugin.provider!.models!(
+      { ...makeProvider(), options: { apiKey: "tml-config-key", baseURL: `${origin}/custom/v1` } },
+      { auth: undefined },
+    )
+    expect(seen.find((item) => item.path === "/api/v1/checkpoints/search")?.key).toBe("tml-config-key")
+    expect(seen.find((item) => item.path === "/custom/v1/models")?.key).toBe("Bearer tml-config-key")
+
+    seen.length = 0
+    process.env.MY_TINKER_KEY = "tml-custom-env"
+    await plugin.provider!.models!({ ...makeProvider(), env: ["MY_TINKER_KEY"], options: {} }, { auth: undefined })
+    expect(seen.find((item) => item.path === "/api/v1/checkpoints/search")?.key).toBe("tml-custom-env")
+  } finally {
+    if (prev.tinker === undefined) delete process.env.TINKER_API_KEY
+    else process.env.TINKER_API_KEY = prev.tinker
+    if (prev.custom === undefined) delete process.env.MY_TINKER_KEY
+    else process.env.MY_TINKER_KEY = prev.custom
+  }
 })

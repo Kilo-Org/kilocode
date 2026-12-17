@@ -191,7 +191,6 @@ export function parseServerless(raw: unknown): { bases: BaseSpec[]; parsed: numb
 
   const out: BaseSpec[] = []
   const seenIds = new Set<string>()
-  const seenStems = new Set<string>()
   for (const row of rows) {
     if (row == null || typeof row !== "object") continue
     const id = "tinker_id" in row && typeof row.tinker_id === "string" ? row.tinker_id.trim() : ""
@@ -199,9 +198,7 @@ export function parseServerless(raw: unknown): { bases: BaseSpec[]; parsed: numb
     if (!isSafeId(id) || !name) continue
     if (seenIds.has(id)) continue
     seenIds.add(id)
-    const key = stem(id)
-    seenStems.add(key)
-    const prev = known.get(key) ?? defaultSpec(id, name)
+    const prev = known.get(stem(id)) ?? defaultSpec(id, name)
     out.push({
       ...prev,
       id,
@@ -214,7 +211,8 @@ export function parseServerless(raw: unknown): { bases: BaseSpec[]; parsed: numb
   }
   const parsed = out.length
   for (const item of DEFAULT_BASES) {
-    if (!seenIds.has(item.id) && !seenStems.has(stem(item.id))) out.push(item)
+    // Keep defaults by exact ID so a serverless row for another context tier can't hide them.
+    if (!seenIds.has(item.id)) out.push(item)
   }
   return { bases: out, parsed }
 }

@@ -174,9 +174,10 @@ function normalizeUrl(url: string): string {
 }
 
 function sanitizeText(raw: string, maxLen: number): string {
-  // Strip ASCII control chars and Unicode bidi override/isolate controls.
+  // Strip control (Cc, incl. C1) and format (Cf: zero-width, bidi marks/overrides) chars so names
+  // and user_metadata labels can't render as spoofed reserved facts.
   const cleaned = raw
-    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g, " ")
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned
@@ -248,7 +249,7 @@ function formatBytes(bytes: number): string {
 
 export function formatDollarRate(value: number): string {
   if (value <= 0) return "$0.00/1M"
-  if (value >= 0.01) return `$${value.toFixed(2)}/1M`
+  if (value >= 0.1) return `$${value.toFixed(2)}/1M`
   return `$${Number(value.toPrecision(2)).toString()}/1M`
 }
 
@@ -399,12 +400,16 @@ async function fetchTrainingRuns(
       },
       signal,
     )
-    if (!res.ok) return
-    const data = res.data
-    if (data == null || typeof data !== "object" || !("training_runs" in data) || !Array.isArray(data.training_runs)) {
+    if (!res.ok) {
+      ok = false
       return
     }
-    ok = true
+    const data = res.data
+    if (data == null || typeof data !== "object" || !("training_runs" in data) || !Array.isArray(data.training_runs)) {
+      ok = false
+      return
+    }
+    if (depth === 0) ok = true
     for (const row of data.training_runs) {
       if (row == null || typeof row !== "object") continue
       const id = "training_run_id" in row && typeof row.training_run_id === "string" ? row.training_run_id.trim() : ""
@@ -518,12 +523,16 @@ async function fetchSearchCheckpoints(
       },
       signal,
     )
-    if (!res.ok) return
-    const data = res.data
-    if (data == null || typeof data !== "object" || !("checkpoints" in data) || !Array.isArray(data.checkpoints)) {
+    if (!res.ok) {
+      ok = false
       return
     }
-    ok = true
+    const data = res.data
+    if (data == null || typeof data !== "object" || !("checkpoints" in data) || !Array.isArray(data.checkpoints)) {
+      ok = false
+      return
+    }
+    if (depth === 0) ok = true
     for (const row of data.checkpoints) {
       if (row == null || typeof row !== "object") continue
       const type = "checkpoint_type" in row && typeof row.checkpoint_type === "string" ? row.checkpoint_type : ""
@@ -787,7 +796,7 @@ async function runDiscovery(opts: {
   }
 
   return {
-    ok: search.ok || served.ok,
+    ok: search.ok && served.ok && runsRes.ok,
     entries: [...entries, ...baseEntries(bases)],
   }
 }

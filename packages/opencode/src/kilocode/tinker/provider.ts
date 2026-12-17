@@ -7,10 +7,22 @@ export { CatalogProvider, overlay, PROVIDER_ID, SERVING_URL }
 
 const log = Log.create({ service: "tinker-provider" })
 
-function resolveKey(auth: { type: string; key?: string } | undefined): string | undefined {
-  if (auth?.type === "api" && auth.key?.trim()) return auth.key.trim()
-  const env = process.env.TINKER_API_KEY?.trim()
-  return env || undefined
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined
+}
+
+function resolveKey(
+  auth: { type: string; key?: string } | undefined,
+  provider: { env?: readonly string[]; options?: Record<string, unknown> },
+): string | undefined {
+  if (auth?.type === "api" && text(auth.key)) return text(auth.key)
+  const configured = text(provider.options?.apiKey)
+  if (configured) return configured
+  for (const name of provider.env?.length ? provider.env : ["TINKER_API_KEY"]) {
+    const value = text(process.env[name])
+    if (value) return value
+  }
+  return undefined
 }
 
 export function hooks(
@@ -29,11 +41,11 @@ export function hooks(
     provider: {
       id: PROVIDER_ID,
       async models(provider, ctx) {
-        const key = resolveKey(ctx.auth)
+        const key = resolveKey(ctx.auth, provider)
         try {
           const next = await discoverModels({
             apiKey: key,
-            servingUrl: SERVING_URL,
+            servingUrl: text(provider.options?.baseURL) ?? SERVING_URL,
             ...(overrides ? { cache: false, ...overrides } : {}),
           })
           if (Object.keys(next).length > 0) return next

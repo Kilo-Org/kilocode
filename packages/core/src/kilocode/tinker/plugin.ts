@@ -1,5 +1,6 @@
 import type { ModelV2Info } from "@kilocode/sdk/v2/types"
 import { Effect, Stream } from "effect"
+import { Config } from "../../config"
 import { EventV2 } from "../../event"
 import { Integration } from "../../integration"
 import { define } from "@kilocode/plugin/v2/effect/plugin"
@@ -17,11 +18,12 @@ function released(date: string): number {
 }
 
 /** Projects a shared Tinker discovery entry onto a v2 catalog model draft. */
-export function applyEntry(draft: ModelV2Info, entry: TinkerEntry, url: string): void {
+export function applyEntry(draft: ModelV2Info, entry: TinkerEntry): void {
   const base = entry.base
   draft.name = entry.name
   draft.family = base.family
-  draft.api = { id: entry.id, type: "aisdk", package: "@ai-sdk/openai-compatible", url }
+  // No model-level url: the catalog projects the provider url, so a configured baseURL reaches requests.
+  draft.api = { id: entry.id, type: "aisdk", package: "@ai-sdk/openai-compatible" }
   draft.capabilities = {
     tools: true,
     input: base.vision ? ["text", "image"] : ["text"],
@@ -36,9 +38,29 @@ export function applyEntry(draft: ModelV2Info, entry: TinkerEntry, url: string):
   draft.limit = { context: base.context, output: base.output }
 }
 
-function configuredKey(body: Readonly<Record<string, unknown>> | undefined): string | undefined {
-  const value = body?.apiKey
+function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
+}
+
+type TinkerConfig = { url?: string; key?: string; env?: readonly string[] }
+
+/**
+ * Reads `providers.tinker` straight from config documents (last file wins). Provider plugins run
+ * before ConfigProviderPlugin, so the catalog draft does not hold config values yet at this point.
+ */
+function readConfig(entries: readonly Config.Entry[]): TinkerConfig {
+  const out: TinkerConfig = {}
+  for (const entry of entries) {
+    if (entry.type !== "document") continue
+    const item = entry.info.providers?.[PROVIDER_ID]
+    if (!item) continue
+    const url = text(item.api?.url) ?? text(item.request?.body?.baseURL)
+    if (url) out.url = url
+    const key = text(item.request?.body?.apiKey)
+    if (key) out.key = key
+    if (item.env?.length) out.env = item.env
+  }
+  return out
 }
 
 /**
@@ -54,6 +76,7 @@ export function makeTinkerPlugin(
     id: PROVIDER_ID,
     effect: Effect.fn(function* (ctx) {
       const events = yield* EventV2.Service
+      const config = yield* Config.Service
 
       yield* ctx.integration.transform((integrations) => {
         integrations.update(PROVIDER_ID, (integration) => (integration.name = "Tinker"))
@@ -64,16 +87,16 @@ export function makeTinkerPlugin(
       yield* ctx.catalog.transform(
         Effect.fn(function* (catalog) {
           const existing = catalog.provider.get(providerID)
-          const configuredUrl = existing?.provider.api.url
-          const url = configuredUrl && configuredUrl.trim() ? configuredUrl.trim().replace(/\/+$/, "") : SERVING_URL
+          const configured = readConfig(yield* config.entries())
+          const url = (configured.url ?? SERVING_URL).replace(/\/+$/, "")
           const credential = yield* Effect.gen(function* () {
             const connection = yield* ctx.integration.connection.active(PROVIDER_ID)
             return connection ? yield* ctx.integration.connection.resolve(connection) : undefined
           }).pipe(Effect.catch(() => Effect.succeed(undefined)))
           const key =
-            (credential?.type === "key" ? credential.key : undefined) ??
-            configuredKey(existing?.provider.request.body) ??
-            process.env.TINKER_API_KEY?.trim()
+            (credential?.type === "key" ? text(credential.key) : undefined) ??
+            configured.key ??
+            (configured.env ?? ["TINKER_API_KEY"]).map((name) => text(process.env[name])).find(Boolean)
 
           const entries = yield* Effect.tryPromise(() =>
             discoverEntries({ apiKey: key, servingUrl: url, ...overrides }),
@@ -97,7 +120,7 @@ export function makeTinkerPlugin(
             if (!ids.has(model.id)) catalog.model.remove(providerID, model.id)
           }
           for (const entry of entries) {
-            catalog.model.update(providerID, entry.id, (draft) => applyEntry(draft, entry, url))
+            catalog.model.update(providerID, entry.id, (draft) => applyEntry(draft, entry))
           }
         }),
       )
