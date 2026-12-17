@@ -1,5 +1,13 @@
 # kilo-code
 
+## 7.9.3
+
+### Patch Changes
+
+- [#17265](https://github.com/Kilo-Org/kilocode/pull/17265) [`8e9ffa6`](https://github.com/Kilo-Org/kilocode/commit/8e9ffa693f4d162d22b4e6aefd681dbc6ef4767e) - Preserve imported cloud session history in model context when continuing a cloud session with a follow-up message.
+
+- [#17254](https://github.com/Kilo-Org/kilocode/pull/17254) [`d48e448`](https://github.com/Kilo-Org/kilocode/commit/d48e4488ade99a7babfa7b3b5aba13e1d7bdbe02) - Improve Kilo account sign-in and organization switching across CLI, TUI, and VS Code: support device-code challenges and browser reopen/cancel controls during organization switches, allow locked/organization-only SSO accounts to sign in from VS Code and TUI and then authorize their organization cleanly, fall back automatically to device login when a browser cannot open, display active managed Kilo accounts in `kilo auth list`, and document `kilo account` in `kilo --help`.
+
 ## 7.9.1
 
 ### Patch Changes

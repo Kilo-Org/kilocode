@@ -1,5 +1,27 @@
 # @kilocode/cli
 
+## 7.9.3
+
+### Minor Changes
+
+- [#17267](https://github.com/Kilo-Org/kilocode/pull/17267) [`b843dec`](https://github.com/Kilo-Org/kilocode/commit/b843deca157d98d7b135239fb841f203c50a3593) Thanks [@rgbkrk](https://github.com/rgbkrk)! - Add Tinker Serving as a built-in provider — sign in with a Tinker API key to use your fine-tuned checkpoints and Thinking Machines base serving models.
+
+- [#17257](https://github.com/Kilo-Org/kilocode/pull/17257) [`2a80590`](https://github.com/Kilo-Org/kilocode/commit/2a80590440aeeb64a6e0ea66a10623fb331c736e) - Apply organization shell rules to zsh, including the macOS default shell. Require approval or block execution when Kilo cannot safely interpret a command.
+
+### Patch Changes
+
+- [#17265](https://github.com/Kilo-Org/kilocode/pull/17265) [`8e9ffa6`](https://github.com/Kilo-Org/kilocode/commit/8e9ffa693f4d162d22b4e6aefd681dbc6ef4767e) - Preserve imported cloud session history in model context when continuing a cloud session with a follow-up message.
+
+- [#17261](https://github.com/Kilo-Org/kilocode/pull/17261) [`07daa66`](https://github.com/Kilo-Org/kilocode/commit/07daa66379fd213f9547a22b3a4aed351e381301) - Allow Windows built-in Administrator and elevated administrator accounts to open the local account store when SQLite or credential files are owned by `BUILTIN\Administrators` under an owner-only DACL
+
+- [#17255](https://github.com/Kilo-Org/kilocode/pull/17255) [`3e1334f`](https://github.com/Kilo-Org/kilocode/commit/3e1334f255860c0841865d07c0116ce5990bdf9e) - Apply organization shell rules to PowerShell built-in aliases and their cmdlets without treating explicit executable names as aliases.
+
+- [#17232](https://github.com/Kilo-Org/kilocode/pull/17232) [`f6d6707`](https://github.com/Kilo-Org/kilocode/commit/f6d6707c42fa542506565234cb176dba26261306) - Enforce your organization's Bash and PowerShell rules. Refuse disabled shells and ask for approval or block execution when Kilo cannot safely analyze a command.
+
+- [#17254](https://github.com/Kilo-Org/kilocode/pull/17254) [`d48e448`](https://github.com/Kilo-Org/kilocode/commit/d48e4488ade99a7babfa7b3b5aba13e1d7bdbe02) - Improve Kilo account sign-in and organization switching across CLI, TUI, and VS Code: support device-code challenges and browser reopen/cancel controls during organization switches, allow locked/organization-only SSO accounts to sign in from VS Code and TUI and then authorize their organization cleanly, fall back automatically to device login when a browser cannot open, display active managed Kilo accounts in `kilo auth list`, and document `kilo account` in `kilo --help`.
+
+- [#17268](https://github.com/Kilo-Org/kilocode/pull/17268) [`3ce78fd`](https://github.com/Kilo-Org/kilocode/commit/3ce78fd8fc0a3ef53fff2dc86af2a77fc6ccf488) - Accept optional `token_type` in UTS `/introspect` responses per RFC 7662 section 2.2.
+
 ## 7.9.1
 
 ### Patch Changes

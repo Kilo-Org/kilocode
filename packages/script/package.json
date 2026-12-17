@@ -12,6 +12,6 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "version": "7.9.1",
+  "version": "7.9.3",
   "peerDependencies": {}
 }
