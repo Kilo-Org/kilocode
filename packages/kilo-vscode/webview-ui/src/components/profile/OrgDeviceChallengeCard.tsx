@@ -49,10 +49,15 @@ const OrgDeviceChallengeCard: Component<OrgDeviceChallengeCardProps> = (props) =
           <code style={{ "font-family": "var(--vscode-editor-font-family)", "letter-spacing": "2px" }}>{props.code}</code>
         </p>
         <div style={{ display: "flex", gap: "8px", "align-items": "center", "flex-wrap": "wrap" }}>
-          <Button variant="primary" size="small" onClick={() => props.onOpen(props.completeUrl ?? props.url)}>
+          <Button
+            variant="primary"
+            size="small"
+            disabled={left() === 0}
+            onClick={() => props.onOpen(props.completeUrl ?? props.url)}
+          >
             {language.t("deviceAuth.action.openBrowser")}
           </Button>
-          <Button variant="secondary" size="small" onClick={copy}>
+          <Button variant="secondary" size="small" disabled={left() === 0} onClick={copy}>
             {language.t("deviceAuth.action.clickToCopy")}
           </Button>
           <Button variant="ghost" size="small" onClick={() => props.onCancel()}>

@@ -62,7 +62,7 @@ export function listText(integrations: readonly IntegrationInfo[], account: Mana
   if (account) rows.push({ integration: "Kilo", source: managedLabel(account), type: "managed" })
   if (rows.length === 0) return "No authenticated integrations"
   const width = Math.max(...rows.map((row) => row.integration.length)) + 2
-  const sourceWidth = Math.max(28, ...rows.map((row) => row.source.length + 2))
+  const sourceWidth = account ? Math.max(28, ...rows.map((row) => row.source.length + 2)) : 28
   return rows.map((row) => row.integration.padEnd(width) + row.source.padEnd(sourceWidth) + row.type).join(EOL)
 }
 
