@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { SessionID } from "@opencode/schema/session-id"
-import { Effect } from "effect"
+import { Project } from "@opencode/schema/project"
+import { AbsolutePath } from "@opencode/schema/schema"
+import { DateTime, Effect } from "effect"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -14,8 +16,14 @@ function fixture() {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "scratchpad-"))
   dirs.push(data)
   const dir = Scratchpad.directory(data, owner)!
-  const lookup: Scratchpad.SessionLookup = (id) =>
-    Effect.succeed(id === owner ? { id } : { id, metadata: { [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: owner } })
+  const now = DateTime.nowUnsafe()
+  const lookup: Scratchpad.SessionLookup = (id) => Effect.succeed({
+    id,
+    projectID: Project.ID.make("project"),
+    location: { directory: AbsolutePath.make(data) },
+    time: { created: now, updated: now },
+    metadata: id === owner ? undefined : { [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: owner },
+  })
   return { data, dir, lookup }
 }
 

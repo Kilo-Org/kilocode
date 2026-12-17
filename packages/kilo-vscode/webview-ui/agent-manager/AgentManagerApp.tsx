@@ -74,7 +74,7 @@ import {
 import { createQuickCreate } from "./quick-create"
 import { bindAppKeys } from "./app-keys"
 import { nextTabAfterClose, reconcileTrackedTabs, trackedSessionInventory } from "../src/utils/local-tabs"
-import { createLocalTabPlacement, closeSessionTab, newTabForSelection, selectSessionTab as selectTab } from "./app-tabs"
+import { createLocalTabPlacement, createTabSharing, closeSessionTab, newTabForSelection, selectSessionTab as selectTab } from "./app-tabs"
 import { createSessionCreated } from "./session-created"
 import { takesHandoff, trackPlanAnswers } from "../src/v2/plan-handoff"
 import {
@@ -1387,11 +1387,15 @@ const AgentManagerContent: Component = () => {
       )
     }
   })
-  const handleNewTabForCurrentSelection = () =>
+  const sharing = createTabSharing({
+    selection, store: registry.active, owner: ownerOf, post: to,
+    enabled: () => kiloSettings()["experimental.swarmWorktrees"] === true,
+  })
+  const handleNewTabForCurrentSelection = (independent = false) =>
     newTabForSelection({
       selection: selection(),
       addPending: addPendingTab,
-      postToWorktree: (worktreeId) => to({ type: "agentManager.addSessionToWorktree", worktreeId }),
+      postToWorktree: (id) => sharing.post(id, independent),
       clearTerminal: () => terms.setActiveId(undefined),
     })
   const tabs = createSessionRestore({
@@ -1573,24 +1577,14 @@ const AgentManagerContent: Component = () => {
     renderNewTabButton({
       contextSelected: () => selection() !== null,
       kb,
-      newSessionLabel: t("agentManager.session.new"),
-      newTerminalLabel: t("agentManager.terminal.new"),
-      newSessionMenuLabel: t("agentManager.session.newSession"),
-      moreOptionsLabel: t("agentManager.tab.newOptions"),
+      shared: sharing.source,
       onNewSession: handleAddSession,
       onNewTerminal: () => termHandlers.requestNew(),
     })
-  const handleAddSession = () => {
+  const handleAddSession = (independent = false) => {
     if (settingUpSelection()) return
     expandSidebar()
-    const sel = selection()
-    if (sel === LOCAL) {
-      addPendingTab()
-      return
-    }
-    if (!sel) return
-    terms.setActiveId(undefined)
-    to({ type: "agentManager.addSessionToWorktree", worktreeId: sel })
+    handleNewTabForCurrentSelection(independent)
   }
   const selectChatSession = (id: string) => {
     if (openInWorktree(id)) return
@@ -1838,6 +1832,8 @@ const AgentManagerContent: Component = () => {
   const showChanges = () => showPanel(SidePanel.Diff)
   const sessionActions = createSessionActionsRenderer({
     sessionId: () => sessions.currentSessionID(),
+    shared: () => sharing.current(sessions.currentSessionID()),
+    title: (id) => sessions.get(id)?.title || t("agentManager.session.new"),
     selection,
     readOnly,
     localSessionIDs,
@@ -1947,7 +1943,7 @@ const AgentManagerContent: Component = () => {
       terminalFocused: main.typing,
       createDraft: (sel) => drafts.create(sel),
       setActiveTerminal: (id) => terms.setActiveId(id),
-      postToWorktree: (worktreeId) => to({ type: "agentManager.addSessionToWorktree", worktreeId }),
+      postToWorktree: sharing.post,
       cleanupDrafts: drafts.cleanup,
     })
     const stopModifier = modifier.watch(window, isMac, setHeld)
@@ -2335,7 +2331,7 @@ const AgentManagerContent: Component = () => {
               <Icon name="branch" size="large" />
             </div>
             <div class="am-empty-state-text">{t("agentManager.session.noSessions")}</div>
-            <Button variant="primary" size="small" onClick={handleAddSession}>
+            <Button variant="primary" size="small" onClick={() => handleAddSession()}>
               {t("agentManager.session.new")}
               <span class="am-shortcut-hint">{kb().newTab ?? ""}</span>
             </Button>

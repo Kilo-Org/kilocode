@@ -6,7 +6,7 @@ import { firstOrderedTitle } from "./tab-order"
 export type WorkerTarget = { parent?: string; worktreeId?: string }
 
 export function eligibleParent(session: ManagedSessionState, target?: WorkerTarget) {
-  if (session.parentSessionId) return false
+  if (session.parentSessionId || session.sharedSessionId) return false
   if (target?.parent) return session.id === target.parent
   return !target?.worktreeId || session.worktreeId === target.worktreeId
 }

@@ -19,7 +19,7 @@ import { sessionCreateBody } from "./session-create"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { CreateWorktreeResult } from "./WorktreeManager"
 import { cascade, withDeleting } from "./coordination/cascade"
-import { ownedLink } from "./coordination/links"
+import { ownedLink, restoredTab, sharedTab } from "./coordination/links"
 import { deletionScope, type WorktreeDeletion } from "../shared/worktree-ownership"
 
 export async function runLifecycleSetup(
@@ -768,6 +768,7 @@ export async function addSessionToLifecycleWorktree(
   host: LifecycleHost,
   worktreeId: string,
   sessionId?: string,
+  sharedSessionId?: string,
 ): Promise<null> {
   let client: OpenCodeClient
   try {
@@ -806,7 +807,7 @@ export async function addSessionToLifecycleWorktree(
       return null
     }
     if (state.getSession(sessionId)) state.moveSession(sessionId, owner.id)
-    else state.addSession(sessionId, owner.id)
+    else state.addSession(sessionId, owner.id, undefined, restoredTab(info, owner))
     host.register(sessionId, owner.path)
     host.push()
     host.post({ type: "agentManager.sessionAdded", projectId: ctx.id, sessionId, worktreeId: owner.id })
@@ -814,16 +815,18 @@ export async function addSessionToLifecycleWorktree(
     return null
   }
 
+  const shared = await sharedTab(client, state, worktree, ctx.root, sharedSessionId)
   let session: SessionInfo
   try {
-    session = await client.session.create(sessionCreateBody({ directory: worktree.path }))
+    const metadata = shared ? { [KiloAgentManagerRpc.SWARM_TAB_METADATA_KEY]: shared } : undefined
+    session = await client.session.create(sessionCreateBody({ directory: worktree.path, metadata }))
   } catch (error) {
     const err = getErrorMessage(error)
     host.post({ type: "error", message: `Failed to create session: ${err}` })
     return null
   }
 
-  state.addSession(session.id, worktreeId)
+  state.addSession(session.id, worktreeId, undefined, shared?.sessionID)
   host.register(session.id, worktree.path)
   host.push()
   host.post({ type: "agentManager.sessionAdded", projectId: ctx.id, sessionId: session.id, worktreeId })

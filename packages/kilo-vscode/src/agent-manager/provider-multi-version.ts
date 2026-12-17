@@ -195,7 +195,7 @@ function validWorker(ctx: ProjectContext, msg: CreateMultiVersionRequest, swarm:
 
 function availableParent(ctx: ProjectContext, id: string) {
   const parent = ctx.stateManager().getSession(id)
-  return parent && !parent.parentSessionId && !isDeletingSession(id)
+  return parent && !parent.parentSessionId && !parent.sharedSessionId && !isDeletingSession(id)
 }
 
 interface VersionSpec {

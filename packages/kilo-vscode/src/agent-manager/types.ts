@@ -6,7 +6,7 @@
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
 import type { AgentManagerDocumentMessage, ScratchpadMessage, ScratchpadRequest } from "../shared/agent-documents"
 import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
-import type { DeleteWorktreeRequest } from "../shared/worktree-ownership"
+import type { AddSessionToWorktreeRequest, DeleteWorktreeRequest } from "../shared/worktree-ownership"
 import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type {
   AgentManagerMultiVersionProgressMessage,
@@ -726,13 +726,6 @@ interface OpenLocallyIn {
   sessionId: string
 }
 
-interface AddSessionToWorktreeIn {
-  type: "agentManager.addSessionToWorktree"
-  projectId?: string
-  worktreeId: string
-  sessionId?: string
-}
-
 /** Move a session back to the project root and open it in the local tabs. */
 interface OpenSessionLocallyIn {
   type: "agentManager.openSessionLocally"
@@ -1310,7 +1303,7 @@ export type AgentManagerInMessage =
   | OpenLocallyIn
   | OpenSessionLocallyIn
   | OpenSessionIn
-  | AddSessionToWorktreeIn
+  | AddSessionToWorktreeRequest
   | CloseSessionIn
   | PersistSessionIn
   | ForgetSessionIn

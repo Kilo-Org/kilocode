@@ -872,10 +872,10 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     return null
   }
 
-  public async onAddSessionToWorktree(worktreeId: string, sessionId?: string): Promise<null> {
+  public async onAddSessionToWorktree(worktreeId: string, sessionId?: string, sharedSessionId?: string): Promise<null> {
     const ctx = this.context
     if (!ctx) return null
-    return addSessionToLifecycleWorktree(ctx, this.lifecycleHost, worktreeId, sessionId)
+    return addSessionToLifecycleWorktree(ctx, this.lifecycleHost, worktreeId, sessionId, this.updates ? sharedSessionId : undefined)
   }
 
   public onForkSession(sessionId: string, worktreeId?: string, messageId?: string): Promise<null> {

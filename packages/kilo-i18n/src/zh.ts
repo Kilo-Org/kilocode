@@ -1,4 +1,5 @@
 export const dict = {
+  "agentManager.session.independent": "新建不使用 Swarm 的会话",
   "agentManager.worker.mode": "Swarm 智能体",
   "agentManager.worker.add": "添加 Swarm 智能体…",
   "agentManager.worker.new": "新建 Swarm 智能体…",

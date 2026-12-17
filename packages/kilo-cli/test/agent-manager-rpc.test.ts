@@ -1,7 +1,7 @@
 import { $ } from "bun"
 import { expect, test } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
-import { OpenCode, type RpcClient } from "@opencode/client"
+import { OpenCode, type JsonValue, type RpcClient } from "@opencode/client"
 import { Agent } from "@opencode/core/agent"
 import { Environment } from "@opencode/core/environment/index"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
@@ -268,7 +268,7 @@ test(
       })
       const participant = Effect.fnUntraced(function* (
         dir: string,
-        options: { parentID?: Session.ID; metadata?: Record<string, string>; existing?: Session.ID } = {},
+        options: { parentID?: Session.ID; metadata?: Record<string, JsonValue>; existing?: Session.ID } = {},
         role = options.parentID ? "explore" : "code",
       ) {
         yield* loadPlugins(context, dir)
@@ -469,6 +469,40 @@ test(
         expect(shared).not.toContain("Transport contract")
       }
       expect(yield* worker.run("read", { path: skill })).toContain("Run the local fixture")
+      // An independent same-checkout tab gets context at its first request, without a worker assignment.
+      const link = { ...metadata, [KiloAgentManagerRpc.SWARM_TAB_METADATA_KEY]: { sessionID: parent.sessionID, directory } }
+      const tab = yield* participant(directory, { metadata: link })
+      const first = yield* tab.prompt
+      expect(first).toContain("independent chat")
+      expect(first).toContain("Run the smoke test")
+      expect(first).toContain(skill)
+      expect(first).not.toContain("swarm-worktrees")
+      expect(yield* tab.run("read", { path: note })).toContain("Transport contract")
+      expect(yield* open(note, tab)).toContain(note)
+      const review = path.join(folder, "review.md")
+      yield* tab.run("write", { path: review, content: "Use V3" })
+      expect(yield* parent.run("read", { path: review })).toContain("Use V3")
+      expect(yield* tab.run("board_read", {})).toContain("Keep API v1")
+      yield* tab.run("board_post", { to: "main", type: "INFO", body: "Reviewed V3" })
+      expect((yield* parent.board).messages.at(-1)).toMatchObject({ from: tab.sessionID, to: "main", body: "Reviewed V3" })
+      expect((yield* otherParent.board).messages).toEqual([])
+      const native = yield* participant(directory, { parentID: tab.sessionID })
+      expect((yield* native.board).ownerSessionID).toBe(tab.sessionID)
+      expect((yield* native.board).messages).toEqual([])
+      expect((yield* native.run("board_read", { scope: "swarm" }).pipe(Effect.flip)).message).toContain("not a participant")
+      const misplaced = yield* participant(peerDir, { metadata: link })
+      expect(yield* misplaced.prompt).not.toContain(folder)
+      expect((yield* misplaced.board).messages).toEqual([])
+      expect((yield* misplaced.run("read", { path: review }).pipe(Effect.flip)).message).toContain("another session")
+      const resumed = yield* participant(directory, { existing: tab.sessionID })
+      expect(yield* resumed.prompt).toContain(skill)
+      expect((yield* resumed.board).ownerSessionID).toBe(parent.sessionID)
+      const reset = yield* Effect.promise(() =>
+        client.rpc(KiloBoardRpc.Definition)
+          .reset({ sessionID: tab.sessionID, revision: 0 }, { location: { directory } })
+          .catch((error: Error) => error.message),
+      )
+      expect(reset).toContain("owning session")
       expect(yield* solo.prompt).not.toContain(folder)
       expect((yield* solo.run("read", { path: note }).pipe(Effect.flip)).message).toContain("no shared scratchpad")
       expect((yield* solo.run("write", { path: plan, content: "overwrite" }).pipe(Effect.flip)).message).toContain("no shared scratchpad")
@@ -552,6 +586,8 @@ test(
       expect(yield* remove(worker.sessionID)).toEqual({ removed: false })
       expect(yield* remove(solo.sessionID)).toEqual({ removed: true })
       expect(yield* remove(parent.sessionID)).toEqual({ removed: true })
+      expect(yield* tab.prompt).not.toContain(folder)
+      expect((yield* tab.board).messages).toEqual([])
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
       expect((yield* moved.board).messages).toEqual([])
     }),
