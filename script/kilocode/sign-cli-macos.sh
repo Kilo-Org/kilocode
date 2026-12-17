@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sign-cli-macos.sh <npm dir>: signs the macOS kilo2 executables inside their npm tarballs, in place, with the Kilo
+# sign-cli-macos.sh <npm dir>: signs the macOS kilo executables inside their npm tarballs, in place, with the Kilo
 # Developer ID that .github/release/import-certificate.sh put in build.keychain. Reads KILO_VERSION.
 #
 # Keychain ACLs trust the designated requirement of the executable that created an item. The explicit identifier and
@@ -25,9 +25,9 @@ for target in darwin-arm64 darwin-x64 darwin-x64-baseline; do
   archive="$dir/kilocode-cli-$target-$KILO_VERSION.tgz"
   work=$(mktemp -d)
   tar -xzf "$archive" -C "$work"
-  bin="$work/package/bin/kilo2"
+  bin="$work/package/bin/kilo"
   if ! file -b "$bin" | grep -q '^Mach-O'; then
-    echo "::error::$target does not hold a Mach-O kilo2 executable."
+    echo "::error::$target does not hold a Mach-O kilo executable."
     exit 1
   fi
   codesign --force --sign "$identity" --identifier "$identifier" --options runtime --timestamp \

@@ -5,41 +5,35 @@ import path from "node:path"
 import { canonicalPath, matchConfigDocument, resolveGlobalConfigDir, resolveKiloProfile } from "../src/settings-paths"
 
 describe("resolveGlobalConfigDir", () => {
-  test("KILO2_CONFIG_DIR wins over OPENCODE_CONFIG_DIR and the dev profile", () => {
+  test("OPENCODE_CONFIG_DIR wins over the dev profile; KILO2_CONFIG_DIR has no effect", () => {
     expect(
       resolveGlobalConfigDir(
         { KILO2_CONFIG_DIR: "/cfg/kilo2", OPENCODE_CONFIG_DIR: "/cfg/oc", KILO_CONFIG_DIR: "/cfg/kilo" },
         "/prof",
       ),
-    ).toBe("/cfg/kilo2")
-    expect(resolveGlobalConfigDir({ KILO2_CONFIG_DIR: "/cfg/kilo2" }, "")).toBe("/cfg/kilo2")
+    ).toBe("/cfg/oc")
+    expect(resolveGlobalConfigDir({ KILO2_CONFIG_DIR: "/cfg/kilo2" }, "")).toBe(path.join(os.homedir(), ".config", "kilo"))
   })
 
-  test("OPENCODE_CONFIG_DIR is used when KILO2_CONFIG_DIR is absent", () => {
-    expect(resolveGlobalConfigDir({ OPENCODE_CONFIG_DIR: "/cfg/oc", KILO_CONFIG_DIR: "/cfg/kilo" }, "/prof")).toBe(
-      "/cfg/oc",
-    )
-  })
-
-  test("KILO_CONFIG_DIR does not select the v2 config directory", () => {
+  test("KILO_CONFIG_DIR adds a config directory and does not replace the global one", () => {
     expect(resolveGlobalConfigDir({ KILO_CONFIG_DIR: "/cfg/kilo" }, "/prof")).toBe(
-      path.join("/prof", "config", "kilo2"),
+      path.join("/prof", "config", "kilo"),
     )
     expect(resolveGlobalConfigDir({ KILO_CONFIG_DIR: "/cfg/kilo", XDG_CONFIG_HOME: "/xdg" }, "")).toBe(
-      path.join("/xdg", "kilo2"),
+      path.join("/xdg", "kilo"),
     )
   })
 
-  test("the dev profile maps to <profile>/config/kilo2", () => {
-    expect(resolveGlobalConfigDir({}, "/prof")).toBe(path.join("/prof", "config", "kilo2"))
-    expect(resolveGlobalConfigDir({ OPENCODE_APP_DIR_NAME: "kilo", XDG_CONFIG_HOME: "/xdg" }, "/prof")).toBe(
-      path.join("/prof", "config", "kilo2"),
+  test("the dev profile maps to <profile>/config/kilo", () => {
+    expect(resolveGlobalConfigDir({}, "/prof")).toBe(path.join("/prof", "config", "kilo"))
+    expect(resolveGlobalConfigDir({ OPENCODE_APP_DIR_NAME: "opencode", XDG_CONFIG_HOME: "/xdg" }, "/prof")).toBe(
+      path.join("/prof", "config", "kilo"),
     )
   })
 
-  test("a bundled server uses XDG_CONFIG_HOME and the kilo2 app directory", () => {
-    expect(resolveGlobalConfigDir({ XDG_CONFIG_HOME: "/xdg" }, "")).toBe(path.join("/xdg", "kilo2"))
-    expect(resolveGlobalConfigDir({}, "")).toBe(path.join(os.homedir(), ".config", "kilo2"))
+  test("a bundled server uses XDG_CONFIG_HOME and the kilo app directory", () => {
+    expect(resolveGlobalConfigDir({ XDG_CONFIG_HOME: "/xdg" }, "")).toBe(path.join("/xdg", "kilo"))
+    expect(resolveGlobalConfigDir({}, "")).toBe(path.join(os.homedir(), ".config", "kilo"))
   })
 })
 
@@ -54,7 +48,7 @@ describe("resolveKiloProfile", () => {
     const base = await mkdtemp(path.join(os.tmpdir(), "kilo-profile-"))
     try {
       await mkdir(path.join(base, "ext", "bin"), { recursive: true })
-      await writeFile(path.join(base, "ext", "bin", "kilo2"), "")
+      await writeFile(path.join(base, "ext", "bin", process.platform === "win32" ? "kilo.exe" : "kilo"), "")
       const context = { extensionPath: path.join(base, "ext"), globalStorageUri: { fsPath: "/storage" } }
       expect(resolveKiloProfile(context, { KILO_V2_PROFILE: "/prof" }, "linux")).toBe("")
     } finally {

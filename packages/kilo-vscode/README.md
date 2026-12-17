@@ -14,9 +14,9 @@ You can also install it from the Extensions view: open the extension, select the
 
 The preview requires VS Code 1.95 or later.
 
-## Run it next to Kilo Code v1
+## Kilo Code v1 data
 
-The preview uses the separate extension id `kilocode.kilo-code-v2` and keeps its server data in a separate `kilo2` directory. You can install it next to Kilo Code v1 and switch between both.
+The preview uses the separate extension id `kilocode.kilo-code-v2`. Its server uses the same `kilo` data and config directories as Kilo Code v1. On a machine with v1 data it asks to move that data to v2 first; once the data has moved, v1 no longer starts.
 
 ## Choosing when Kilo delegates
 
@@ -44,7 +44,7 @@ When extension auto-update is enabled, VS Code updates gallery-installed extensi
 code --install-extension kilocode.kilo-code-v2 --pre-release --force
 ```
 
-The extension includes the matching `kilo2` server binary for its platform. It starts that private binary and does not use a `kilo2` from `PATH`, npm, or a separately downloaded installer, so updating the extension also updates its server. The npm CLI and the alpha installer are separate installations.
+The extension includes the matching `kilo` server binary for its platform. It starts that private binary and does not use a `kilo` from `PATH`, npm, or a separately downloaded installer, so updating the extension also updates its server. The npm CLI and the alpha installer are separate installations.
 
 A VSIX installed with **Install from VSIX** or `code --install-extension <file>.vsix` is not updated automatically by default. Install a newer VSIX or the gallery version to update it.
 

@@ -35,7 +35,7 @@ test("run --archived stays out of session lists until resumed", async () => {
     },
   })
   await Bun.write(
-    `${root.path}/profile/config/kilo2/kilo2.json`,
+    `${root.path}/profile/config/kilo/kilo.json`,
     JSON.stringify({
       providers: {
         local: {

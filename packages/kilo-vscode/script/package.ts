@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Builds one platform's VSIX. The extension starts the bundled `bin/kilo2`, so the matching
+// Builds one platform's VSIX. The extension starts the bundled `bin/kilo`, so the matching
 // executable and its sandbox helpers from packages/kilo-cli/dist are copied next to the FFmpeg
 // helper before packaging.
 // Usage: bun run package [-- --target=<vscode-target>]
@@ -14,14 +14,14 @@ const out = path.join(root, "out")
 const bin = path.join(root, "bin")
 
 const targets = {
-  "linux-x64": { dist: "cli-linux-x64", binary: "kilo2" },
-  "linux-arm64": { dist: "cli-linux-arm64", binary: "kilo2" },
-  "alpine-x64": { dist: "cli-linux-x64-musl", binary: "kilo2" },
-  "alpine-arm64": { dist: "cli-linux-arm64-musl", binary: "kilo2" },
-  "darwin-x64": { dist: "cli-darwin-x64", binary: "kilo2" },
-  "darwin-arm64": { dist: "cli-darwin-arm64", binary: "kilo2" },
-  "win32-x64": { dist: "cli-windows-x64", binary: "kilo2.exe" },
-  "win32-arm64": { dist: "cli-windows-arm64", binary: "kilo2.exe" },
+  "linux-x64": { dist: "cli-linux-x64", binary: "kilo" },
+  "linux-arm64": { dist: "cli-linux-arm64", binary: "kilo" },
+  "alpine-x64": { dist: "cli-linux-x64-musl", binary: "kilo" },
+  "alpine-arm64": { dist: "cli-linux-arm64-musl", binary: "kilo" },
+  "darwin-x64": { dist: "cli-darwin-x64", binary: "kilo" },
+  "darwin-arm64": { dist: "cli-darwin-arm64", binary: "kilo" },
+  "win32-x64": { dist: "cli-windows-x64", binary: "kilo.exe" },
+  "win32-arm64": { dist: "cli-windows-arm64", binary: "kilo.exe" },
 }
 
 export type Target = keyof typeof targets
@@ -70,7 +70,7 @@ export async function prepare(target: Target): Promise<void> {
     await cp(path.join(sourceBin, entry), path.join(bin, entry), { recursive: true, force: true })
   }
   if (!target.startsWith("win32")) {
-    for (const name of ["kilo2", "bwrap", "kilo-sandbox-seccomp"]) {
+    for (const name of ["kilo", "bwrap", "kilo-sandbox-seccomp"]) {
       const file = path.join(bin, name)
       if (existsSync(file)) chmodSync(file, 0o755)
     }

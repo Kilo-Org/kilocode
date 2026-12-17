@@ -13,7 +13,7 @@ export function isLockTimeout(error: unknown): boolean {
   return false
 }
 
-// Another local kilo2 process (such as the VS Code extension server) shares the same SQLite database.
+// Another local kilo process (such as the VS Code extension server) shares the same SQLite database.
 // Retrying transient lock timeouts during boot keeps a single busy-timeout window from wedging the daemon.
 export function retryLockTimeout<A, E, R>(effect: Effect.Effect<A, E, R>) {
   return effect.pipe(

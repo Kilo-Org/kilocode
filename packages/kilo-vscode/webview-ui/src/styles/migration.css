@@ -1,0 +1,196 @@
+/* The sidebar's welcome card while the machine still has to move to Kilo v2 (v2/migration.tsx). */
+.kilo-migration {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 12px;
+  padding: 14px;
+  border: 1px solid var(--border-weak-base, var(--vscode-panel-border));
+  border-radius: 8px;
+  background: color-mix(
+    in srgb,
+    var(--vscode-foreground) 4%,
+    var(--vscode-sideBar-background, var(--vscode-editor-background))
+  );
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--vscode-widget-shadow, #000) 30%, transparent);
+  font-size: var(--kilo-font-size-12);
+  line-height: 1.45;
+  color: var(--vscode-foreground);
+  overflow-wrap: anywhere;
+}
+
+.kilo-migration[data-phase="done"] {
+  border-color: color-mix(in srgb, var(--vscode-testing-iconPassed, #89d185) 50%, transparent);
+}
+
+.kilo-migration[data-phase="failed"] {
+  border-color: var(--vscode-inputValidation-errorBorder, #f14c4c);
+}
+
+.kilo-migration p,
+.kilo-migration ul {
+  margin: 0;
+}
+
+.kilo-migration-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kilo-migration-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--vscode-foreground);
+  background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+}
+
+.kilo-migration[data-phase="done"] .kilo-migration-icon {
+  color: var(--vscode-testing-iconPassed, #89d185);
+  background: color-mix(in srgb, var(--vscode-testing-iconPassed, #89d185) 16%, transparent);
+}
+
+.kilo-migration[data-phase="failed"] .kilo-migration-icon {
+  color: var(--vscode-testing-iconFailed, #f14c4c);
+  background: color-mix(in srgb, var(--vscode-testing-iconFailed, #f14c4c) 16%, transparent);
+}
+
+.kilo-migration-icon[data-busy] {
+  animation: kilo-migration-pulse 1.6s ease-in-out infinite;
+}
+
+.kilo-migration-title {
+  margin: 0;
+  font-size: var(--kilo-font-size-13, 13px);
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.kilo-migration-subtitle,
+.kilo-migration-question {
+  font-weight: 600;
+}
+
+.kilo-migration-note {
+  color: var(--vscode-descriptionForeground);
+}
+
+.kilo-migration-found {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kilo-migration-warnings,
+.kilo-migration-report {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.kilo-migration-warning {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  color: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
+}
+
+.kilo-migration-warning [data-component="icon"] {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.kilo-migration-report li {
+  color: var(--vscode-descriptionForeground);
+}
+
+.kilo-migration-report li[data-indent] {
+  padding-inline-start: 12px;
+}
+
+.kilo-migration-error {
+  white-space: pre-line;
+  color: var(--vscode-errorForeground, var(--vscode-foreground));
+}
+
+.kilo-migration-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.kilo-migration-choices[data-step="ready"] {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.kilo-migration-choices[data-step="sessions"] [data-component="button"],
+.kilo-migration-choices[data-step="backup"] [data-component="button"] {
+  justify-content: flex-start;
+}
+
+.kilo-migration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.kilo-migration-bar {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--vscode-progressBar-background, #0e70c0) 20%, transparent);
+}
+
+.kilo-migration-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--vscode-progressBar-background, #0e70c0);
+  transition: width 300ms ease;
+}
+
+.kilo-migration-bar[data-indeterminate] .kilo-migration-bar-fill {
+  position: absolute;
+  width: 35%;
+  animation: kilo-migration-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes kilo-migration-slide {
+  from {
+    left: -35%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+@keyframes kilo-migration-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kilo-migration-bar[data-indeterminate] .kilo-migration-bar-fill {
+    left: 0;
+    width: 100%;
+    opacity: 0.6;
+    animation: none;
+  }
+
+  .kilo-migration-icon[data-busy] {
+    animation: none;
+  }
+}

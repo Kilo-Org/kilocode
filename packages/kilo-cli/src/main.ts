@@ -2,7 +2,7 @@
 
 // kilo_mirror: packages/cli/src/index.ts
 // The Kilo host entry (U-E0-01, #15172). Mirror of packages/cli/src/index.ts (v2.4.0): the same layers and the
-// upstream command handlers, with Kilo's composition added: KILO_* environment translation and the `kilo2` app
+// upstream command handlers, with Kilo's composition added: KILO_* environment translation and the `kilo` app
 // directory (./env, imported first), Kilo's app name, and a serve handler (./serve) that gives the server the Kilo
 // plugins and service overrides (./host). Every server the CLI starts (background service, standalone, stdio) runs this entry with `serve`.
 // Keep it in step with the upstream file; the differences are marked "Kilo:".
@@ -21,7 +21,7 @@ import { KiloCliConfig } from "./cli-config"
 import { Npm } from "@opencode/util/npm"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { AutoCommand } from "./auto/auto"
-import { ImportCommand } from "./import/import"
+import { MigrateCommand } from "./migrate/migrate"
 import { SyncCommand } from "./sync/sync"
 import { RemoteCommand } from "./remote/remote"
 import { KiloServiceCommands } from "./service/service"
@@ -55,7 +55,8 @@ const KiloCommands = {
     // Kilo: the browser bridge hub, its native messaging host install, and the Chromium the bundled Playwright
     // backend drives.
     browser: KiloBrowserCommands,
-    import: ImportCommand,
+    // Kilo: the move of a Kilo v1 install to Kilo v2, through the migration RPC.
+    migrate: MigrateCommand,
     sync: SyncCommand,
     remote: RemoteCommand,
   },
@@ -140,10 +141,8 @@ const Handlers = Runtime.handlers(KiloCommands, {
     status: () => import("./sync/status"),
     flush: () => import("./sync/flush"),
   },
-  // Kilo: manual import of an earlier Kilo installation.
-  import: {
-    v1: () => import("./import/v1"),
-  },
+  // Kilo: the move to Kilo v2.
+  migrate: () => import("./migrate/run"),
   // Kilo: the browser bridge hub (started by the browser or by a CLI), the native messaging host install, and the
   // Chromium the bundled Playwright backend drives.
   browser: {
@@ -169,8 +168,8 @@ runCliProcess(
     Effect.provide(
       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node, Npm.node, EffectFlock.node]), {
         replacements: [
-          // Kilo: KILO2_CONFIG_DIR reaches OPENCODE_CONFIG_DIR through ./env, which also names Kilo's `kilo2` app
-          // directory before the global paths load (U-E1-01).
+          // Kilo: ./env names Kilo's `kilo` app directory before the global paths load (U-E1-01). KILO_CONFIG_DIR is
+          // not OPENCODE_CONFIG_DIR: it adds a config directory and leaves the global one in place.
           Global.node.replace(
             Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
           ),

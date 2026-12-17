@@ -3,7 +3,7 @@ import { createSignal } from "solid-js"
 import type { DialogWorkspaces } from "../component/dialog-workspaces"
 
 export function recoveryDirectoryInput(title: string): Parameters<typeof DialogWorkspaces>[0]["selectProps"] {
-  if (process.env.OPENCODE_APP_DIR_NAME !== "kilo2") return
+  if (process.env.OPENCODE_APP_DIR_NAME !== "kilo") return
   const [query, setQuery] = createSignal("")
 
   return (options, removing) => {

@@ -262,7 +262,7 @@ function references(session: string, values: string) {
 
 export const initialize = Effect.fn("SessionSync.Store.initialize")(function* (db: DB) {
   // Acquire the write lock up front so SQLite obeys busy_timeout instead of failing immediately
-  // on a deferred read-to-write upgrade when another kilo2 process holds a write transaction.
+  // on a deferred read-to-write upgrade when another kilo process holds a write transaction.
   yield* db
     .transaction((tx) =>
       Effect.gen(function* () {

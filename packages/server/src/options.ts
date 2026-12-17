@@ -23,6 +23,7 @@ export const AppOptions = Schema.Struct({
     }),
   ),
   models: Schema.optional(ModelsDev.Options),
+  v1Migration: Schema.optional(Schema.Boolean), // kilocode_change(database) seam - false turns off the V1 conversion at startup, for an embedder that converts V1 stores itself
   /**
    * Replaces `globalThis.fetch` for OpenCode's own HTTP requests: OpenCode Console config, model requests, web fetch
    * and search, well-known config, and remote MCP servers. Agent code in Code Mode keeps `globalThis.fetch`. For

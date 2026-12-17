@@ -16,7 +16,7 @@ function settings(state: AutoApproveState) {
     }
     if (url.pathname === "/api/rpc/kilocode.settings/target") {
       return json({
-        output: { scope: "global", path: `${directory}/global-kilo2.json`, revision: "rev", exists: true },
+        output: { scope: "global", path: `${directory}/global-kilo.json`, revision: "rev", exists: true },
       })
     }
     if (url.pathname === "/api/rpc/kilocode.settings/write") {
@@ -28,7 +28,7 @@ function settings(state: AutoApproveState) {
       return json({
         output: {
           scope: "global",
-          target: { scope: "global", path: `${directory}/global-kilo2.json`, revision: "next", exists: true },
+          target: { scope: "global", path: `${directory}/global-kilo.json`, revision: "next", exists: true },
           changed: true,
         },
       })

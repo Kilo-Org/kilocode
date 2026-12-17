@@ -1,6 +1,6 @@
-// Prints the project config sources, commands and skills the Kilo host's server finds for a directory. Run in a
-// child process: `KiloConfigFiles` reads KILO_USE_RELEASE_CONFIG when it loads.
-// Usage: config-discovery.ts <project> <global> <command the project config adds>
+// Prints the config sources, commands and skills the Kilo host's server finds for a directory. Run
+// in a child process, so the environment the test sets (KILO_CONFIG_DIR) applies to one server only.
+// Usage: config-discovery.ts <project> <global> <command the config adds>
 import { createRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References, Schedule } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
@@ -21,7 +21,7 @@ const result = await Effect.runPromise(
             database: { path: ":memory:" },
             models: { fetch: false },
             fs: { filewatcher: false },
-            config: { directory: global, claude: false },
+            config: { directory: global, claude: false, project: process.env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1" },
           },
           () => [],
           KiloHost.overrides,
@@ -52,9 +52,12 @@ const result = await Effect.runPromise(
       const commands = yield* eventually("/api/command")
       const skills = yield* eventually("/api/skill")
       return {
-        // The system directory cannot be turned off through server options, so keep only the project entries.
+        // The system directory cannot be turned off through server options, so keep only the entries below the
+        // directory that holds the project, the global directory and KILO_CONFIG_DIR.
         config: config.flatMap((entry) =>
-          entry.path?.startsWith(project) ? [path.relative(project, entry.path).replaceAll("\\", "/")] : [],
+          entry.path?.startsWith(path.dirname(project))
+            ? [path.relative(path.dirname(project), entry.path).replaceAll("\\", "/")]
+            : [],
         ),
         commands: commands.map((entry) => entry.name).toSorted(),
         skills: skills.map((entry) => entry.name).toSorted(),

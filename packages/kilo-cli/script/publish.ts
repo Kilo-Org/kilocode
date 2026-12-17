@@ -69,7 +69,7 @@ await Bun.write(path.join(directory, "LICENSE"), license)
 await Bun.write(path.join(directory, "postinstall.mjs"), await launcherPostinstall())
 // The postinstall script replaces this placeholder with the binary. It stays only when install scripts are disabled.
 await Bun.write(
-  path.join(directory, "bin", "kilo2.exe"),
+  path.join(directory, "bin", "kilo.exe"),
   [
     `echo "Error: ${launcher}'s postinstall script was not run." >&2`,
     'echo "" >&2',
@@ -87,9 +87,10 @@ await Bun.write(
       version,
       license: "MIT",
       repository,
-      // The postinstall script uses the first command as the binary name in the platform packages. Only `kilo2`: a
-      // `kilo` alias would make a v1 user's `kilo` start v2, which keeps its logins and config apart from v1 (D-4).
-      bin: { kilo2: "./bin/kilo2.exe" },
+      // The postinstall script uses the first command as the binary name in the platform packages. The command is
+      // `kilo`, which replaces Kilo v1's in the same npm prefix: v2 shares v1's folders and moves its data once the
+      // user confirms (Kilo Clients V2 Migration, Plan step 6).
+      bin: { kilo: "./bin/kilo.exe" },
       scripts: { postinstall: "node ./postinstall.mjs" },
       os: ["darwin", "linux", "win32"],
       cpu: ["arm64", "x64"],

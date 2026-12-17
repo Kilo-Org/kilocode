@@ -44,9 +44,9 @@ describe("env path sanitization", () => {
     expect(serverEnv.HOME).toBe("/Users/marius")
     expect(serverEnv.XDG_DATA_HOME).toBe("/tmp/data")
 
-    expect(resolveGlobalConfigDir(dirtyHomeEnv, "")).toBe(path.join(home, ".config", "kilo2"))
-    expect(resolveDataDir(dirtyHomeEnv, "")).toBe(path.join(home, ".local", "share", "kilo2"))
-    expect(resolveStateDir(dirtyHomeEnv, "")).toBe(path.join(home, ".local", "state", "kilo2"))
+    expect(resolveGlobalConfigDir(dirtyHomeEnv, "")).toBe(path.join(home, ".config", "kilo"))
+    expect(resolveDataDir(dirtyHomeEnv, "")).toBe(path.join(home, ".local", "share", "kilo"))
+    expect(resolveStateDir(dirtyHomeEnv, "")).toBe(path.join(home, ".local", "state", "kilo"))
   })
 })
 

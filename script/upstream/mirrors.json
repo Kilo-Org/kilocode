@@ -25,11 +25,13 @@
     "packages/cli/src/server-process.ts": {
       "mirror": "packages/kilo-cli/src/server-process.ts",
       "sha": "883a4d19f283aaa133b0de4c4830834404a6c4f6",
-      "why": "Kilo starts the server with its own service replacements and authenticated remote HTTP aliases; upstream's `ServerProcess.run` has no option for either.",
+      "why": "Kilo starts the server with its own service replacements, authenticated remote HTTP aliases and the gate of the move to Kilo v2; upstream's `ServerProcess.run` has no option for any of them.",
       "invariants": [
         "`Options.overrides` stays optional and reaches the server launch as its last argument, so a caller that omits it gets upstream's behavior.",
-        "The app transform applies upstream's `transform` first and then wraps the result with `RemoteHttp.transform`.",
-        "Upstream modules import from `@opencode/cli/*`; `./remote/http` is Kilo's."
+        "The app transform applies upstream's `transform` first, wraps the result with `RemoteHttp.transform`, and wraps that with `MigrationGate.transform` (`./migration/gate.ts`), outermost, so the gate holds from the first request on, also while plugins load.",
+        "Upstream modules import from `@opencode/cli/*`; `./remote/http` and `./migration/gate` are Kilo's.",
+        "The server always starts with `v1Migration: false`: only the Kilo migration engine (`./migration/engine.ts`) converts a Kilo v1 store, with the user's choices.",
+        "`run` starts the server again when `MigrationRestart.requested` resolves (`./migration/restart.ts`), after `KiloDatabase.select` chose the store again, on the port and with the password of the first start; the restart prints no second address, password or TUI lease line."
       ]
     },
     "packages/cli/src/acp/agent.ts": {
@@ -88,7 +90,7 @@
         "`../../../script/kilocode/release-env` is imported before `@opencode/script`, which reads the `OPENCODE_*` names when it loads.",
         "`hostMirrorsPlugin` and `brandingPlugin` stay in the plugin list, so the bundle resolves Kilo's copies of upstream files and Kilo's branding.",
         "Upstream's entrypoints, plugins and steps stay: the app archive, solid transform, PTY binary, plugin runtime, ws re-export, artifact verification, simulation graph, native-arch check, release assets and the `upstreamBinary` target names that `--target` and the output layout depend on. New ones upstream adds must be carried over.",
-        "`define` keeps Kilo's values (`KILO2_CHANNEL`, `KILO_BRANDING_COMPILED`, `OPENCODE_CLI_NAME` as `kilo2`, `process.env.OPENCODE_APP_DIR_NAME`, `KILO_LIBC` and the sandbox helper paths) while upstream's `OPENCODE_*` values still come from `Script`.",
+        "`define` keeps Kilo's values (`KILO_BUILD_CHANNEL`, `KILO_BRANDING_COMPILED`, `OPENCODE_CLI_NAME` as `kilo`, `process.env.OPENCODE_APP_DIR_NAME`, `KILO_LIBC` and the sandbox helper paths) while upstream's `OPENCODE_*` values still come from `Script`.",
         "Kilo's steps after upstream's verification stay in order: the sandbox helper copies and their smoke test, the tree-sitter wasms, then the Linux LICENSE union."
       ]
     },
@@ -100,8 +102,20 @@
         "The launcher publishes last, after the platform packages it depends on.",
         "The dist-tag is `kilo-v2`, never the build channel, so a v2 publish cannot replace v1's `latest` or `rc`.",
         "`script/kilocode/npm-tarballs.ts` lists the full platform set that `script/build.ts` builds. Only the read-only producer packs; `script/kilocode/publish-npm.ts` publishes the verified files without repacking.",
-        "The launcher exposes only `kilo2` with no `kilo` alias, and `release-env` is imported before `@opencode/script`.",
+        "The launcher exposes only `kilo`, with no `kilo2` or `opencode` alias, and `release-env` is imported before `@opencode/script`.",
         "`script/postinstall.ts` asserts the copy anchor in upstream's `cli/script/postinstall.mjs`. Keep the sandbox helpers and the macOS renderer sidecar next to the launcher executable, copied from the selected platform package."
+      ]
+    },
+    "packages/core/src/database/v1-migration.bun.ts": {
+      "mirror": "packages/kilo-cli/src/migration/engine.ts",
+      "sha": "748971782e4efb69ff97887222444adccbf07b2a",
+      "why": "The move to Kilo v2 converts the v1 store in place with the user's choices, and upstream's `run` loop converts every session, stops the whole run at the first failing session and deletes the event journal in one transaction; none of that has an option. The copy holds only the loop; `transformSession` stays upstream's and is imported.",
+      "invariants": [
+        "Upstream's cursor stays in the `kv` row `migration.v1-v2` with the same shape (`{ phase: \"sessions\", cursor? }`, then `{ phase: \"completed\" }`), and each session's cursor moves in the same transaction as its rows, so a stopped run never converts a session twice.",
+        "Sessions are walked by id, newest first, and each converted session keeps its v1 id; messages go through upstream's `transformSession`, and a re-merge carries over any change to the `session_v2` columns copied, the message rewrite, the `event_sequence` watermark and the directory and project resolution.",
+        "The event journal is deleted before any session, in transactions bounded by time, and only up to the watermark recorded in the first one; the transaction that finds nothing left records `{ phase: \"sessions\" }`.",
+        "Kilo's additions stay: the session choice with whole trees (`MigrationInventory.window`), retry then skip with the skipped sessions in the `kv` row `kilocode.migration.v1-v2`, progress per batch, no v1 workspace id, no hidden or transient text parts, the editor context in the user message metadata, and no clearing of credentials.",
+        "Left out on purpose: the `opencode-next.db` import, the module-wide runtime state, `status()` and `layer`."
       ]
     }
   }

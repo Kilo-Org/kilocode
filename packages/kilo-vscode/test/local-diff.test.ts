@@ -89,14 +89,14 @@ it("invalidates working-file edits but ignores the state manager's atomic save",
       await watchWorktreeDiff(ops, dir, stop.signal, invalidate, () => {})
       expect(create).toHaveBeenCalledWith(new RelativePattern(dir, "**/*"))
       jest.useFakeTimers()
-      const tmp = Uri.file(path.join(dir, ".kilo2/agent-manager.json.42.1234.tmp"))
+      const tmp = Uri.file(path.join(dir, ".kilo/agent-manager.json.42.1234.tmp"))
       files.fire("create", tmp)
       files.fire("delete", tmp)
-      files.fire("change", Uri.file(path.join(dir, ".kilo2/agent-manager.json")))
+      files.fire("change", Uri.file(path.join(dir, ".kilo/agent-manager.json")))
       jest.runAllTimers()
       expect(invalidate).not.toHaveBeenCalled()
 
-      files.fire("change", Uri.file(path.join(dir, ".kilo2/config.json")))
+      files.fire("change", Uri.file(path.join(dir, ".kilo/kilo.json")))
       jest.runAllTimers()
       expect(invalidate).toHaveBeenCalledTimes(1)
     } finally {

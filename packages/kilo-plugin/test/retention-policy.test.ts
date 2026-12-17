@@ -8,9 +8,9 @@ import { readRetentionConfig } from "../src/retention-policy"
 const read = async (files: { json?: string; jsonc?: string | "directory" }) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "retention-policy-"))
   try {
-    if (files.json !== undefined) await Bun.write(path.join(directory, "kilo2.json"), files.json)
-    if (files.jsonc === "directory") await mkdir(path.join(directory, "kilo2.jsonc"))
-    else if (files.jsonc !== undefined) await Bun.write(path.join(directory, "kilo2.jsonc"), files.jsonc)
+    if (files.json !== undefined) await Bun.write(path.join(directory, "kilo.json"), files.json)
+    if (files.jsonc === "directory") await mkdir(path.join(directory, "kilo.jsonc"))
+    else if (files.jsonc !== undefined) await Bun.write(path.join(directory, "kilo.jsonc"), files.jsonc)
     return await Effect.runPromise(readRetentionConfig(directory))
   } finally {
     await rm(directory, { recursive: true, force: true })
