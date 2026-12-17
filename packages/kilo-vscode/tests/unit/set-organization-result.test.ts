@@ -272,6 +272,31 @@ describe("handleSetOrganization", () => {
     expect(messages.at(0)).toEqual({ type: "profileData", data })
   })
 
+  it("retries a transient account_busy conflict and normalizes UUID case when confirming an organization switch", async () => {
+    const uuid = "0b6f6a5e-8d0c-4f9a-9b1e-2c3d4e5f6a7b"
+    let reads = 0
+    const { fake, messages } = ctx({
+      set: { status: 200, body: true },
+      profile: () => {
+        reads++
+        if (reads === 1) return { status: 409, body: { error: "account_busy" } }
+        return {
+          status: 200,
+          body: {
+            ...profile,
+            policyOrganization: true,
+            currentOrgId: uuid,
+            profile: { ...profile.profile, organizations: [{ id: uuid, name: "Anaconda", role: "member" }] },
+          },
+        }
+      },
+    })
+    await handleSetOrganization(fake, uuid.toUpperCase(), "retry-confirm")
+
+    expect(reads).toBe(2)
+    expect(only(messages)).toMatchObject({ requestID: "retry-confirm", ok: true, data: { currentOrgId: uuid } })
+  })
+
   it("does not treat false as a successful write even if the profile names the requested organization", async () => {
     const { fake, messages, refresh } = ctx({
       set: { status: 200, body: false },

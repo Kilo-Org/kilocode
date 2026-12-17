@@ -110,6 +110,7 @@ const Custody = z.object({ handle: Handle, backend: Backend.nullable() })
 const Retired = z.array(Custody)
 const Revocations = z.array(Custody.extend({ stored: z.literal([0, 1]), publication_version: z.string().nullable() }))
 const CachedPolicy = z.object({ sid: Handle, backend: Backend.nullable() })
+const WindowDefault = z.object({ org: z.uuid().nullable() })
 // Organizations a user moves between; the least recently used grant beyond this is revoked by the next sweep.
 const MAX_CACHED_POLICIES = 16
 type PolicyRecovery = "complete" | "incomplete" | "missing"
@@ -142,6 +143,12 @@ export type AccountStore = {
   cachedPolicy: (org: string, grant: Grant, signal?: AbortSignal) => Promise<PolicyGrant | undefined>
   /** Stops reusing a grant the issuer no longer honors; the next sweep revokes it. */
   evictPolicy: (org: string, sid: string) => void
+  /** The last organization a window selected for this account (`null` for Personal), or undefined when unset. */
+  windowOrganization: (sub: string) => { org: string | null } | undefined
+  /** Records the default organization for new windows of this account without moving the shared store version. */
+  rememberWindowOrganization: (sub: string, org: string | null) => void
+  /** Drops the window default so new windows follow a newer global organization selection. */
+  clearWindowOrganization: () => void
   acknowledgePolicy: (sid: string) => Promise<void>
   policyRevocations: (
     signal: AbortSignal,
@@ -276,6 +283,7 @@ export async function withAccountStore<T>(
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS window_default (id INTEGER PRIMARY KEY CHECK (id = 1), sub TEXT NOT NULL, org TEXT) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -358,6 +366,9 @@ function credentialStore(
     if (verified !== undefined) {
       metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
       metadata.run("DELETE FROM policy_cache WHERE sub <> ?", [verified])
+      // Every active publish is either a new sign-in or a global organization switch; clear the window default
+      // atomically with the pointer so fresh windows follow the newly published shared account state.
+      metadata.run("DELETE FROM window_default")
     }
     if (backend !== undefined) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [backend])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
@@ -504,6 +515,22 @@ function credentialStore(
     evictPolicy(org, sid) {
       metadata.run("DELETE FROM policy_cache WHERE org = ? AND sid = ?", [org, sid])
     },
+    windowOrganization(sub) {
+      const row = WindowDefault.safeParse(
+        metadata.query("SELECT org FROM window_default WHERE id = 1 AND sub = ?").get(sub),
+      ).data
+      return row ? { org: row.org } : undefined
+    },
+    rememberWindowOrganization(sub, org) {
+      const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      metadata.run(
+        "INSERT INTO window_default (id, sub, org) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET sub = excluded.sub, org = excluded.org",
+        [sub, value],
+      )
+    },
+    clearWindowOrganization() {
+      metadata.run("DELETE FROM window_default")
+    },
     async acknowledgePolicy(sid) {
       if (acknowledge(sid)) await cleanup(sid, false).catch(() => undefined)
     },
@@ -578,13 +605,19 @@ function credentialStore(
       if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 LIMIT 1").get()) {
         throw new AccountError("Kilo sign-out cleanup is pending; run account logout again")
       }
+      const clearPointer = metadata.transaction(() => {
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0, backend = NULL WHERE id = 1")
+        metadata.run("DELETE FROM policy_cache")
+        metadata.run("DELETE FROM window_default")
+      })
       const { handle } = Metadata.parse(pointer.get())
       if (handle) {
         await native(env, handle).clear(signal)
         // With no active record there is no custody to remember: the next enrollment probes for its backend again.
-        metadata.run("UPDATE account SET handle = NULL, revoking = 0, backend = NULL WHERE id = 1")
-        metadata.run("DELETE FROM policy_cache")
+        clearPointer()
         pendingBackend = backendName ?? undefined
+      } else {
+        metadata.run("DELETE FROM window_default")
       }
       await cleanupUncertain(signal)
     },

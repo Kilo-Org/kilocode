@@ -77,6 +77,9 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async cachePolicy() { throw new Error("unexpected policy cache") },
     async cachedPolicy() { return undefined },
     evictPolicy() { throw new Error("unexpected policy eviction") },
+    windowOrganization() { return undefined },
+    rememberWindowOrganization() {},
+    clearWindowOrganization() {},
     async acknowledgePolicy() { throw new Error("unexpected policy acknowledgement") },
     async policyRevocations() { return { grants: [], recovery: "complete", failed: false } },
     fenceRevocation() {
