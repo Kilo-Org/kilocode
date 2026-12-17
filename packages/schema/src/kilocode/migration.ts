@@ -163,6 +163,21 @@ export const SkippedSession = Schema.Struct({
   reason: Schema.String,
 }).annotate({ identifier: "KiloMigration.SkippedSession" })
 
+/**
+ * A moved session whose history didn't come over whole, and why, each reason with a count:
+ * - `v1-session-message`: messages only Kilo v1's old `session_message` table held; they are kept in `kilo.db` (table
+ *   `kilo_v1_session_message`) and in the backup, but not shown in Kilo v2;
+ * - `invalid-message`, `invalid-part`, `orphan-part`: rows the conversion couldn't read, left out of Kilo v2's history;
+ *   the v1 tables and the backup keep them.
+ * New reasons appear over time.
+ */
+export const IncompleteSession = Schema.Struct({
+  sessionID: Schema.String,
+  title: optional(Schema.String),
+  reasons: Schema.Array(Schema.Struct({ reason: Schema.String, count: Count })),
+}).annotate({ identifier: "KiloMigration.IncompleteSession" })
+export type IncompleteSession = typeof IncompleteSession.Type
+
 export const Outcome = Schema.Struct({
   id: ItemID,
   handling: Handling,
@@ -187,8 +202,8 @@ export type LeftWorktree = typeof LeftWorktree.Type
  * - `used_by_v2`: Kilo v2 reads it, or shares it.
  * - `later_version`: no v2 code reads it, but removing it needs more care; a later version may remove it.
  * - `no_backup`: the user made no backup, so the cleanup removes nothing.
- * - `not_verified`: the move couldn't be verified as successful (an item failed, a session was skipped or is missing,
- *   the move ran on another store, or another program had the store open).
+ * - `not_verified`: the move couldn't be verified as successful (an item failed, a session was skipped, is missing or
+ *   came over incomplete, the move ran on another store, or another program had the store open).
  * - `not_in_backup`: the backup doesn't hold this file with the same content.
  * - `differs_from_v2`: Kilo v2's copy of this file is missing or different.
  * - `remove_failed`: removing the file failed.
@@ -235,6 +250,8 @@ export const Report = Schema.Struct({
     /** Sessions the user did not choose; they live only in the backup. */
     left: Count,
     skipped: Schema.Array(SkippedSession),
+    /** Moved sessions whose history didn't come over whole; missing when every moved session did. */
+    incomplete: optional(Schema.Array(IncompleteSession)),
   }),
   items: Schema.Array(Outcome),
   /** The Agent Manager worktrees whose sessions, or some of them, weren't moved. */

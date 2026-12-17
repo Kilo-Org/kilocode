@@ -115,6 +115,8 @@ export function make(ctx: Context) {
     try {
       if (KiloDatabase.readInstall(data).kind !== "missing")
         throw new MigrationFailure("already_started", "The move to Kilo v2 has already started.")
+      // Without a backup the record opens the store at once: what v2's schema upgrade would replace is kept first.
+      if (!choices.backup) await keepHistory()
       const found = {
         sessions: inventory.sessions.count,
         selected:
@@ -213,7 +215,14 @@ export function make(ctx: Context) {
     if (migration.backup?.state !== "passed") await ctx.backup()
     // The restart opens `kilo.db`: a Kilo v1 app that started during the backup must quit first.
     await MigrationBackup.refuseHolders(ctx.store)
+    await keepHistory()
     await record((current) => ({ ...current, state: "restarting", progress: undefined }))
+  }
+
+  /** Keeps the rows only v1's `session_message` holds (./history), before any server may open the store. */
+  async function keepHistory() {
+    const { MigrationHistory } = await import("./history")
+    MigrationHistory.keep(ctx.store)
   }
 
   async function converting(migration: Migration) {
@@ -243,10 +252,16 @@ export function make(ctx: Context) {
     const skipped = new Set(result.skipped.map((session) => session.sessionID))
     const moved = [...chosen].filter((id) => !skipped.has(id))
     const worktrees = await left(store, (id) => chosen.has(id) && !skipped.has(id))
+    const incomplete = await unfinished(result, moved)
     const report: KiloMigrationRpc.Report = {
       state: "done",
       completedAt: new Date().toISOString(),
-      sessions: { moved: result.selected - result.skipped.length, left: result.left, skipped: [...result.skipped] },
+      sessions: {
+        moved: result.selected - result.skipped.length,
+        left: result.left,
+        skipped: [...result.skipped],
+        ...(incomplete.length > 0 ? { incomplete } : {}),
+      },
       ...(await items(migration, store, moved)),
       ...(worktrees.length > 0 ? { worktrees } : {}),
       backup: migration.backup,
@@ -303,6 +318,29 @@ export function make(ctx: Context) {
     } finally {
       await release()
     }
+  }
+
+  /**
+   * The moved sessions whose history didn't come over whole: what the conversion couldn't read, and the messages only
+   * v1's old `session_message` table held (./history).
+   */
+  async function unfinished(result: MigrationEngine.Result, moved: readonly string[]) {
+    const { MigrationHistory } = await import("./history")
+    const kept = new Map(MigrationHistory.kept(ctx.store, moved).map((row) => [row.session_id, row]))
+    const ids = [...new Set([...Object.keys(result.incomplete).filter((id) => moved.includes(id)), ...kept.keys()])].sort()
+    return ids.map((sessionID): KiloMigrationRpc.IncompleteSession => {
+      const warned = result.incomplete[sessionID]
+      const title = warned?.title ?? kept.get(sessionID)?.title ?? undefined
+      const count = kept.get(sessionID)?.count
+      return {
+        sessionID,
+        ...(title ? { title } : {}),
+        reasons: [
+          ...(count ? [{ reason: "v1-session-message", count }] : []),
+          ...Object.entries(warned?.reasons ?? {}).map(([reason, value]) => ({ reason, count: value })),
+        ],
+      }
+    })
   }
 
   /** The Agent Manager worktrees with sessions that weren't moved: outside the chosen window, none chosen, or skipped. */

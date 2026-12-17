@@ -5,10 +5,10 @@
 // under `<state>/sandbox`) and the backup holds the same bytes too. Everything else the move leaves behind is kept and
 // named with a reason: what v2 reads, and what a later version may remove once it is checked again (step 24).
 //
-// Nothing is removable unless the move is verified: the user made a backup and it passed, no item failed and no
-// session was skipped, the move ran on `kilo.db` of the data folder, every moved session is in `session_v2`, and no
-// other program has the store open. That last one also fails while another Kilo v2 app is open, so it only waits: a
-// later server start checks again. The check reads only (the store read-only); `remove` removes what it allowed.
+// Nothing is removable unless the move is verified: the user made a backup and it passed, no item failed, no
+// session was skipped and every moved session came over whole, the move ran on `kilo.db` of the data folder, every
+// moved session is in `session_v2`, and no other program has the store open. That last one also fails while another
+// Kilo v2 app is open, so it only waits: a later server start checks again. The check reads only (the store read-only); `remove` removes what it allowed.
 // Design: migration-tracking/technical-notes/v1-to-v2-migration.md, "Cleaning up after the move (step 19)".
 export * as MigrationCleanup from "./cleanup"
 
@@ -199,6 +199,7 @@ async function verify(input: Input): Promise<Verdict> {
   if (input.backup?.state !== "passed" || !MigrationBackup.manifest(input.backup.path)) return { reason: "not_verified" }
   if (input.report.items.some((item) => item.result === "failed")) return { reason: "not_verified" }
   if (input.report.sessions.skipped.length > 0) return { reason: "not_verified" }
+  if ((input.report.sessions.incomplete ?? []).length > 0) return { reason: "not_verified" }
   if (input.store !== KiloDatabase.v1Store(input.paths.data)) return { reason: "not_verified" }
   const store = await MigrationInventory.scan(input.store)
   const moved = [...MigrationInventory.chosen(store.sessions, input.choices.sessions)]

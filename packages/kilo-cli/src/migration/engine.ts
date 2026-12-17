@@ -36,6 +36,8 @@ import path from "node:path"
 import { MigrationInventory } from "./inventory"
 
 export type Skipped = KiloMigrationRpc.Report["sessions"]["skipped"][number]
+/** A converted session whose history the transform couldn't read whole: its title and each warning's count. */
+export type Incomplete = { readonly title?: string; readonly reasons: Readonly<Record<string, number>> }
 
 export type Progress =
   /** Rows of the v1 event journal deleted so far in this run. */
@@ -69,6 +71,8 @@ export type Result = {
   /** The sessions the user did not choose; they stay in the v1 tables and the backup. */
   readonly left: number
   readonly skipped: readonly Skipped[]
+  /** The converted sessions the transform warned about (`invalid-message`, `invalid-part`, `orphan-part`), by id. */
+  readonly incomplete: Readonly<Record<string, Incomplete>>
 }
 
 type Services = Database.Service | Global.Service | Project.Service | FSUtil.Service
@@ -76,7 +80,11 @@ type Db = Database.Interface["db"]
 /** A connection or an open transaction: the helpers below run in both. */
 type Query = Db | Parameters<Parameters<Db["transaction"]>[0]>[0]
 type State = { readonly phase: "sessions"; readonly cursor?: string } | { readonly phase: "completed" }
-type Kilo = { readonly journal?: number; readonly skipped: readonly Skipped[] }
+type Kilo = {
+  readonly journal?: number
+  readonly skipped: readonly Skipped[]
+  readonly incomplete?: Readonly<Record<string, Incomplete>>
+}
 type Row = {
   readonly id: string
   readonly project_id: string
@@ -109,12 +117,17 @@ export function run(options: Options): Effect.Effect<Result, never, Services> {
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
       const global = yield* Global.Service
-      if (!(yield* hasLegacySessions(db))) return { selected: 0, left: 0, skipped: [] }
+      if (!(yield* hasLegacySessions(db))) return { selected: 0, left: 0, skipped: [], incomplete: {} }
       const sessions = yield* db.all<MigrationInventory.Session & { parent_id: string | null }>(
         sql`SELECT id, parent_id, time_created AS created, time_updated AS updated FROM session`,
       )
       const selected = choose(sessions, options.sessions)
-      const result = (kilo: Kilo) => ({ selected: selected.size, left: sessions.length - selected.size, skipped: kilo.skipped })
+      const result = (kilo: Kilo) => ({
+        selected: selected.size,
+        left: sessions.length - selected.size,
+        skipped: kilo.skipped,
+        incomplete: kilo.incomplete ?? {},
+      })
       const state = yield* readState(db)
       if (state?.phase === "completed") return result(yield* readKilo(db))
       const now = Date.now()
@@ -334,6 +347,8 @@ function convertOne(db: Db, row: Row, placement: Placement, projects: ReadonlyMa
         )
         const transformed = V1Migration.transformSession({ session, messages, parts: parts.filter(visible) })
         yield* Effect.forEach(transformed.warnings, (warning) => Effect.logWarning("Skipped V1 migration row", warning))
+        // Recorded with the session, so a later run's report still names what this one couldn't read.
+        yield* recordWarnings(tx, row, transformed.warnings)
         const contexts = editorContexts(messages)
         yield* tx.delete(SessionMessageTable).where(eq(SessionMessageTable.session_id, session.id)).run()
         yield* Effect.forEach(transformed.messages, (message) =>
@@ -433,6 +448,24 @@ function attempt(convert: Effect.Effect<void>, options: Options) {
   return go(1)
 }
 
+/** Records the transform's warnings of one session, replacing what an earlier try of it recorded. */
+function recordWarnings(tx: Query, row: Row, warnings: readonly V1Migration.Warning[]) {
+  return Effect.gen(function* () {
+    const kilo = yield* readKilo(tx)
+    const recorded = kilo.incomplete ?? {}
+    if (warnings.length === 0 && !(row.id in recorded)) return
+    const others = Object.fromEntries(Object.entries(recorded).filter(([id]) => id !== row.id))
+    const reasons = Object.fromEntries(
+      [...new Set(warnings.map((warning) => warning.reason))].map((reason) => [
+        reason,
+        warnings.filter((warning) => warning.reason === reason).length,
+      ]),
+    )
+    const entry = { ...(row.title ? { title: row.title } : {}), reasons }
+    yield* writeKilo(tx, { ...kilo, incomplete: warnings.length > 0 ? { ...others, [row.id]: entry } : others })
+  })
+}
+
 /** Moves upstream's cursor past a session that kept failing and records it, in one transaction. */
 function skip(db: Db, row: Row, cause: Cause.Cause<never>) {
   const reason = errorText(Cause.squash(cause)).slice(0, REASON_LENGTH)
@@ -529,7 +562,11 @@ function readKilo(db: Query) {
         if (!value || typeof value !== "object") return { skipped: [] }
         const journal = "journal" in value && typeof value.journal === "number" ? value.journal : undefined
         const skipped = "skipped" in value && Array.isArray(value.skipped) ? (value.skipped as Skipped[]) : []
-        return { ...(journal === undefined ? {} : { journal }), skipped }
+        const incomplete =
+          "incomplete" in value && typeof value.incomplete === "object" && value.incomplete !== null
+            ? (value.incomplete as Record<string, Incomplete>)
+            : undefined
+        return { ...(journal === undefined ? {} : { journal }), skipped, ...(incomplete ? { incomplete } : {}) }
       }),
       Effect.orDie,
     )

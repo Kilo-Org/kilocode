@@ -486,8 +486,20 @@ the `status` and `sessions` events.
    cleared: v1 logins carry over (Decision, 2026-12-11), through upstream's `import_legacy_credentials` when the store is
    first opened after confirmation.
 5. **Done.** Upstream's `{ phase: "completed" }`; a later run returns the result at once. The result is the chosen count,
-   the count left behind and the skipped sessions; progress after each batch (25 sessions or one second) carries the
-   ids that landed.
+   the count left behind, the skipped sessions and the incomplete ones (below); progress after each batch (25 sessions
+   or one second) carries the ids that landed.
+6. **What a session couldn't bring over** (Plan step 25, Decisions of 2026-12-16). The transform's warnings
+   (`invalid-message`, `invalid-part`, `orphan-part`) are counted per session and written into
+   `kilocode.migration.v1-v2` in the session's own transaction, replacing an earlier try's, so they survive a restart.
+   Separately, Kilo v1's core wrote some messages, such as prompts, only to its own `session_message` table, which
+   upstream's schema upgrade (`20260804233008_loose_psylocke`) replaces the first time a v2 server opens `kilo.db`. Just
+   before the record goes to `restarting` (after the backup, or in `start` without one, under the move's lock),
+   `MigrationHistory.keep` (`history.ts`) copies every such row whose id isn't in v1's `message` table, verbatim, into
+   the Kilo-owned table `kilo_v1_session_message`, only while `session_message` still has v1's shape (its foreign key
+   points at `session`); a store with nothing to keep isn't written to. The rows stay out of v2's history. The report's
+   `sessions.incomplete` lists each moved session with either, its reasons and counts (`v1-session-message` for the kept
+   rows), and step 19's cleanup removes nothing while it has an entry (`not_verified`). Clients don't show it yet
+   (Follow-up on safety and UX).
 
 Between two transactions the engine yields to the event loop (`setImmediate`), so the server keeps answering. Measured
 on a scratch copy of one real v1 store (47.0 GB; 203,040 journal rows; 254 sessions), copied out of a backup and deleted

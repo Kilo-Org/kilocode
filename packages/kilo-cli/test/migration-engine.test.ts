@@ -59,7 +59,7 @@ const all = { kind: "all" } as const
 test("converts every session in place under its v1 id, clears the journal and keeps the v1 rows", async () => {
   const box = await confirmed({ state: "converting" })
   const result = await MigrationConvert.run({ data: box.paths.data, store: box.store, sessions: all })
-  expect(result).toEqual({ selected: 6, left: 0, skipped: [] })
+  expect(result).toEqual({ selected: 6, left: 0, skipped: [], incomplete: {} })
   // The v1 ids carry over, so the Agent Manager's tabs in `.kilo/agent-manager.json` still name the same sessions.
   expect(converted(box.store)).toEqual([...conversationIDs].toSorted())
   read(box.store, (db) => {
@@ -103,7 +103,7 @@ test("a window converts each recent session with its whole tree; none converts n
   const since = new Date(now - 7 * day).toISOString()
   expect(
     await MigrationConvert.run({ data: windowed.paths.data, store: windowed.store, sessions: { kind: "since", since } }),
-  ).toEqual({ selected: 5, left: 1, skipped: [] })
+  ).toEqual({ selected: 5, left: 1, skipped: [], incomplete: {} })
   expect(converted(windowed.store)).toEqual(conversationIDs.filter((id) => id !== "ses_unrelated").toSorted())
 
   const none = await confirmed({ state: "converting" })
@@ -111,6 +111,7 @@ test("a window converts each recent session with its whole tree; none converts n
     selected: 0,
     left: 6,
     skipped: [],
+    incomplete: {},
   })
   expect(converted(none.store)).toEqual([])
   read(none.store, (db) => expect(db.query("SELECT count(*) AS n FROM event").get()).toEqual({ n: 0 }))
@@ -181,7 +182,7 @@ test("a stopped run carries on from its cursor and converts no session twice", a
     batch: 2,
     onProgress: (progress) => void second.push(progress),
   })
-  expect(result).toEqual({ selected: 6, left: 0, skipped: [] })
+  expect(result).toEqual({ selected: 6, left: 0, skipped: [], incomplete: {} })
   expect(converted(box.store)).toEqual([...conversationIDs].toSorted())
   const again = second.flatMap((progress) => (progress.phase === "sessions" ? progress.sessionIDs : []))
   expect(again.filter((id) => landed.includes(id))).toEqual([])
@@ -226,6 +227,7 @@ test("a process killed during the move leaves a store the next run finishes with
     selected: 6,
     left: 0,
     skipped: [],
+    incomplete: {},
   })
   expect(converted(box.store)).toEqual([...conversationIDs].toSorted())
   read(box.store, (db) => expect(db.query("SELECT count(*) AS n FROM session_message WHERE id = 'msg_marker'").get()).toEqual({ n: 1 }))
