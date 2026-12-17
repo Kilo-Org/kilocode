@@ -30,6 +30,15 @@ describe("workspaceOrganizationEnv", () => {
     expect(workspaceOrganizationEnv(undefined, "not-a-window")).toEqual({ KILO_ORGANIZATION_SCOPE: "window" })
   })
 
+  test("a remote window asks the server for the device flow; a local one never does", () => {
+    expect(workspaceOrganizationEnv(org, undefined, true)).toEqual({
+      KILO_ORGANIZATION_SCOPE: "window",
+      KILO_ORGANIZATION_ID: org,
+      KILO_VSCODE_REMOTE: "1",
+    })
+    expect(workspaceOrganizationEnv(org, undefined, false).KILO_VSCODE_REMOTE).toBeUndefined()
+  })
+
   test("accepts only personal or a UUID as a saved selection", () => {
     expect(validWorkspaceOrganization("personal")).toBe(true)
     expect(validWorkspaceOrganization(org)).toBe(true)
@@ -48,6 +57,11 @@ describe("server environment organization ownership", () => {
     expect(env.KILO_ORGANIZATION_SCOPE).toBe("window")
     expect(env.KILO_ORGANIZATION_ID).toBe("personal")
     expect(env.KILO_CLIENT).toBe("vscode")
+  })
+
+  test("an inherited remote flag never reaches a local window's server", () => {
+    expect(environment({ KILO_VSCODE_REMOTE: "1" }, {}).KILO_VSCODE_REMOTE).toBeUndefined()
+    expect(environment({}, { KILO_VSCODE_REMOTE: "1" }).KILO_VSCODE_REMOTE).toBe("1")
   })
 
   test("an inherited organization never reaches the server without the extension's setting", () => {

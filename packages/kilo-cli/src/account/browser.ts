@@ -2,13 +2,17 @@ import { spawn } from "node:child_process"
 import { accountBrowserURL } from "./browser-url"
 import { openWindowsBrowser } from "./windows-shell"
 
+/**
+ * The browser flow needs a local browser on this host. SSH, a headless Linux session, and a VS Code Remote server
+ * (`KILO_VSCODE_REMOTE=1`: the browser runs on the user's own machine) use the device flow.
+ */
 export function loginFlow(
   device: boolean,
   tty: boolean,
   platform = process.platform,
   env: Readonly<NodeJS.ProcessEnv> = process.env,
 ) {
-  return !device && tty && !env.SSH_CONNECTION && !env.SSH_TTY &&
+  return !device && tty && !env.SSH_CONNECTION && !env.SSH_TTY && env.KILO_VSCODE_REMOTE !== "1" &&
     (platform !== "linux" || env.DISPLAY || env.WAYLAND_DISPLAY) ? "browser" : "device"
 }
 

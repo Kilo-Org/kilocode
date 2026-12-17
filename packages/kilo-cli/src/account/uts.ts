@@ -20,7 +20,14 @@ import {
   isWorkerPurpose,
   type AutoRoutingPurpose,
 } from "./uts-auto-routing"
-import { OrganizationAccessBlockedError, loopback, type AuthorizationCode, type Display } from "./uts-loopback"
+import {
+  BrowserUnavailableError,
+  OrganizationAccessBlockedError,
+  loopback,
+  type AuthorizationCode,
+  type Display,
+  type OrganizationFlow,
+} from "./uts-loopback"
 import { createProfileReads } from "./uts-profile"
 import {
   OAuthDescription,
@@ -49,7 +56,7 @@ export {
   type Environment,
 }
 export { AUTO_ROUTING_READ_SCOPE, AUTO_ROUTING_WORKER_SCOPES, AUTO_ROUTING_WRITE_SCOPE, type AutoRoutingPurpose }
-export type { Display }
+export type { Display, OrganizationFlow }
 
 export type ClientContextResult = KiloClientContext.ClientContextResult
 export type ClientContextState = KiloClientContext.ClientContextState
@@ -339,15 +346,17 @@ export function client(
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
-    deviceFallback = false,
+    flow: OrganizationFlow = "browser",
   ) {
     const device = signer(grant.key)
-    const code = await loopback(where.issuer, POLICY_GRANT_SCOPE, device.jkt, display, open, signal, org)
-    if (!code && !deviceFallback) throw new AccountError("Kilo callback listener unavailable")
-    // No loopback listener (or the browser could not open): only fall back to the headless device flow when the
-    // caller can display the device code (e.g., CLI `select-organization`). Otherwise fail fast instead of polling
-    // an invisible challenge until expiry.
-    const issued = code
+    const code =
+      flow === "device" ? undefined : await loopback(where.issuer, POLICY_GRANT_SCOPE, device.jkt, display, open, signal, org)
+    // No loopback listener, or the browser could not open: only an `auto` caller, which can show the device code,
+    // falls back to the headless device flow. A browser-only caller fails fast instead of polling an invisible
+    // challenge until expiry; a browser that did not open is named so the user knows the device flow exists.
+    if ((code === "browser_unavailable" || code === "listener_unavailable") && flow === "browser")
+      throw new BrowserUnavailableError()
+    const issued = typeof code === "object"
       ? await redeem(code, device, signal, policyTarget, true)
       : await acquireDevice(
           (params, pollSignal) =>
@@ -455,7 +464,7 @@ export function client(
     }
     const code =
       kind === "browser" ? await loopback(where.issuer, GRANT_SCOPE, device.jkt, display, open, signal) : undefined
-    if (code) {
+    if (typeof code === "object") {
       const issued = await redeem(code, device, signal)
       if (issued.org !== undefined) throw new AccountError("Unexpected Kilo token binding")
       if (!issued.answer.refresh_token_expires_in) throw new AccountError("Kilo did not issue a refresh grant")
@@ -493,12 +502,18 @@ export function client(
     ) {
       throw new AccountError("Unexpected Kilo device verification URL")
     }
-    display({ kind: "device", url: verify, code: challenge.user_code })
+    const deadline = started + challenge.expires_in * 1000
+    display({
+      kind: "device",
+      url: verify,
+      code: challenge.user_code,
+      ...(challenge.verification_uri_complete === undefined ? {} : { completeUrl: challenge.verification_uri_complete }),
+      expiresAt: deadline,
+    })
     const params = tokenParams(
       { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: challenge.device_code },
       target,
     )
-    const deadline = started + challenge.expires_in * 1000
     const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
     let interval = challenge.interval * 1000
     let delay = interval

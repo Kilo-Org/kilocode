@@ -44,7 +44,7 @@ import { GatewayCatalog } from "./catalog.js"
 import { GatewayCoalesce } from "./coalesce.js"
 import { GatewayIdentity } from "./identity.js"
 import { GatewayOptions } from "./options.js"
-import { profileFailure, selectionFailure } from "./legacy-failure"
+import { legacyOrganizationSteps, profileFailure, selectionFailure } from "./legacy-failure"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
 import { GatewayRefusal } from "./refusal.js"
@@ -939,14 +939,13 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               account.organizationID,
             ).pipe(Effect.mapError((error) => context.error("failed", error.message)))
           }),
-        "organization.set": (input, context) =>
+        ...legacyOrganizationSteps((input, context) =>
           Effect.gen(function* () {
             const resolved = yield* resolveCurrentAccount()
             if (!resolved.selectionKey || !resolved.account?.token)
               return yield* Effect.fail(context.error("unauthorized", "Not signed in to Kilo Gateway"))
-            if (!KiloAccount.compatible({ ...resolved.account, organizationID: input.organizationID })) {
+            if (!KiloAccount.compatible({ ...resolved.account, organizationID: input.organizationID }))
               return yield* Effect.fail(context.error("failed", "Organization conflicts with the Kilo token scope"))
-            }
             const profile = yield* KiloProfile.get(resolved.account.server, resolved.account.token).pipe(
               Effect.mapError((error) => selectionFailure(context, error)),
             )
@@ -968,6 +967,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               )
             return {}
           }),
+        ),
         modes: (_input, context) =>
           Effect.gen(function* () {
             const account = activeAccount()
