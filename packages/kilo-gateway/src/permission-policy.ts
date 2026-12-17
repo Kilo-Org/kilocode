@@ -113,7 +113,7 @@ export type PolicyAction = z.infer<typeof action>
 export type PolicyShell = {
   commands: readonly string[]
   uncertain: boolean
-} & ({ kind: "bash" | "unsupported" } | { kind: "powershell"; edition: Edition })
+} & ({ kind: "bash" | "zsh" | "unsupported" } | { kind: "powershell"; edition: Edition })
 
 type Match = (input: string, pattern: string) => boolean
 type Rule = z.infer<typeof rules>[number]
