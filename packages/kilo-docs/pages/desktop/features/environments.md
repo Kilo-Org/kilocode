@@ -58,7 +58,19 @@ Some channels need an Anaconda account. If you're signed out, or your account ca
 
 The same explanations appear in the chat when an install the agent runs is blocked, as a card with **Sign in to Anaconda** when signing in would help. The agent doesn't try to get around a policy by switching channels or installing with pip.
 
-Kilo Desktop's conda trusts the certificates in your operating system's certificate store, so installs work on networks that inspect HTTPS traffic once your organization's certificate is installed there. An `ssl_verify` setting in your `~/.condarc` takes precedence.
+Kilo Desktop's bundled conda sets `ssl_verify: truststore` in its `condarc.d` directory so conda trusts the certificates in your operating system's certificate store. Installs therefore work on networks that inspect HTTPS traffic once your organization's certificate is installed there. User-level `ssl_verify` settings in `~/.condarc`, through `CONDARC`, or through `CONDA_SSL_VERIFY` still take precedence over Desktop's default.
+
+{% callout type="warning" %}
+Because the bundled conda's `condarc.d` directory ranks above system-wide conda configuration directories (`/etc/conda` on macOS and Linux, `C:\ProgramData\conda` on Windows), Desktop's OS truststore default overrides machine-wide `ssl_verify` settings without notice. For example, it can replace a pinned CA bundle with every root certificate in the operating system's certificate store.
+{% /callout %}
+
+To keep a machine-wide `ssl_verify` setting, administrators can mark it final with `#!final`, for example:
+
+```yaml
+ssl_verify: /path/to/ca.pem  #!final
+```
+
+Alternatively, configure `ssl_verify` per user in `~/.condarc`, through `CONDARC` (a file named `.condarc`, `condarc`, or ending in `.yml` or `.yaml`), or through `CONDA_SSL_VERIFY`.
 
 ## Browse your conda environments
 
