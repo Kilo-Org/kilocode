@@ -1,5 +1,15 @@
 # kilo-code
 
+## 7.9.1
+
+### Patch Changes
+
+- [#17203](https://github.com/Kilo-Org/kilocode/pull/17203) [`bf8e444`](https://github.com/Kilo-Org/kilocode/commit/bf8e444dc1c4e653ae98910b4d66f3414f67b0ec) - Restore anonymous access to free Kilo Gateway models (`kilo-auto/free`) when signed out, and stop leaking stale `models.dev` Kilo models or suggesting unrelated providers when the Kilo catalog is unavailable.
+
+- [#17169](https://github.com/Kilo-Org/kilocode/pull/17169) [`db3eb8a`](https://github.com/Kilo-Org/kilocode/commit/db3eb8aac9a330ed1de0b33816e618cc71067709) - Show, preview and continue cloud sessions when signed in with a managed Kilo account, with clear retry and reconnect guidance when they cannot load.
+
+- [#17224](https://github.com/Kilo-Org/kilocode/pull/17224) [`99a18e8`](https://github.com/Kilo-Org/kilocode/commit/99a18e8ce778889baa845207c9c2e4ec922a440a) - New VS Code windows now open the organization you last selected while each workspace keeps its own selection, and switching organizations right after sign-in no longer fails while sign-in is finishing.
+
 ## 7.9.0
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @kilocode/cli
 
+## 7.9.1
+
+### Patch Changes
+
+- [#17226](https://github.com/Kilo-Org/kilocode/pull/17226) [`39187e0`](https://github.com/Kilo-Org/kilocode/commit/39187e05a4e5899ad542f68b5f73e0ccdacd705e) - Support organization-scoped Cloud sessions and workspaces with organization-bound credentials.
+
+- [#17199](https://github.com/Kilo-Org/kilocode/pull/17199) [`daa354f`](https://github.com/Kilo-Org/kilocode/commit/daa354f50f22d57a2a0df18401319ea1e58bfad2) - Keep accounts in a required organization blocked when its permission policy cannot be verified or enforced instead of falling back to personal access, and allow local personal sessions with `KILO_ORGANIZATION_ID=personal` when no account is signed in.
+
+- [#17109](https://github.com/Kilo-Org/kilocode/pull/17109) [`21a1e76`](https://github.com/Kilo-Org/kilocode/commit/21a1e76b90458d8a14e02e778eb1ce51fedf09a6) - Refuse managed organization policies that this build cannot enforce, including legacy managed v1 policies. Unmanaged organizations are unaffected.
+
+- [#17169](https://github.com/Kilo-Org/kilocode/pull/17169) [`db3eb8a`](https://github.com/Kilo-Org/kilocode/commit/db3eb8aac9a330ed1de0b33816e618cc71067709) - Show, preview and continue cloud sessions when signed in with a managed Kilo account, with clear retry and reconnect guidance when they cannot load.
+
+- [#17224](https://github.com/Kilo-Org/kilocode/pull/17224) [`99a18e8`](https://github.com/Kilo-Org/kilocode/commit/99a18e8ce778889baa845207c9c2e4ec922a440a) - New VS Code windows now open the organization you last selected while each workspace keeps its own selection, and switching organizations right after sign-in no longer fails while sign-in is finishing.
+
 ## 7.9.0
 
 ### Patch Changes
