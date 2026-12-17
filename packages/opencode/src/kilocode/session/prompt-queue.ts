@@ -191,10 +191,9 @@ export namespace KiloSessionPromptQueue {
     const cancelled = dropped.get(sessionID)
     const later = (item: MessageV2.WithParts) => {
       if (queued?.includes(item.info.id) || cancelled?.has(item.info.id)) return true
-      if (base && item.info.time.created !== base.info.time.created) {
-        return item.info.time.created > base.info.time.created
-      }
-      return item.info.id > target.base
+      if (item.info.id <= target.base) return false
+      if (base && item.info.time.created < base.info.time.created) return false
+      return true
     }
     const hidden = new Set(
       messages

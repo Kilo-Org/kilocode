@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { Identifier } from "@opencode-ai/core/id/id"
 import {
   handleImportAndSend,
   handleRequestCloudSessions,
@@ -292,13 +293,15 @@ describe("cloud session preview handler", () => {
     expect(sent).toContainEqual({ type: "sessionCommandCompleted", messageID: "message" })
   })
 
-  it("mints a post-import messageID newer than imported messages while keeping caller messageID on webview events", async () => {
+  it("mints a post-import messageID newer than imported messages for both prompt and command while keeping caller messageID on webview events", async () => {
     const sent: unknown[] = []
     const recorded: Array<{ messageId: string; sessionId: string }> = []
     const confirmed: Array<string | undefined> = []
     const prompted: Array<string | undefined> = []
+    const commanded: Array<string | undefined> = []
     const importUpdated = Date.now() + 500
-    const stalePreImport = "msg_000000000001aaaaaaaaaaaaaa"
+    const importedID = Identifier.create("msg", "ascending", importUpdated)
+    const stalePreImport = Identifier.create("msg", "ascending", 1_000)
     const ctx: CloudSessionContext = {
       ...context(sent),
       connectionService: {
@@ -323,24 +326,46 @@ describe("cloud session preview handler", () => {
             prompted.push(input.messageID)
             throw new Error("network dropped")
           },
+          command: async (input: { messageID?: string }) => {
+            commanded.push(input.messageID)
+            return { data: { parts: [] } }
+          },
         },
       } as unknown as CloudSessionContext["client"],
     }
 
     await handleImportAndSend(ctx, "cloud", "Continue", stalePreImport)
-
-    const used = prompted[0]
-    expect(used).toBeDefined()
-    expect(used).not.toBe(stalePreImport)
-    expect(used!.startsWith("msg_")).toBe(true)
-    const importHex = (BigInt(importUpdated) * BigInt(0x1000) + 1n).toString(16).slice(-12).padStart(12, "0")
-    expect(used! > `msg_${importHex}zzzzzzzzzzzzzz`).toBe(true)
-    expect(recorded).toEqual([{ messageId: used!, sessionId: "local-ses" }])
-    expect(confirmed).toEqual([used])
-    // Failure notification preserves the webview's original correlation ID.
+    const promptID = prompted[0]
+    expect(promptID).toBeDefined()
+    expect(promptID).not.toBe(stalePreImport)
+    expect(promptID! > importedID).toBe(true)
+    expect(recorded[0]).toEqual({ messageId: promptID!, sessionId: "local-ses" })
+    expect(confirmed[0]).toBe(promptID)
     expect(sent).toContainEqual(
       expect.objectContaining({ type: "sendMessageFailed", sessionID: "local-ses", messageID: stalePreImport }),
     )
+
+    await handleImportAndSend(
+      ctx,
+      "cloud",
+      "/goal",
+      stalePreImport,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "goal",
+      "pause",
+    )
+    const commandID = commanded[0]
+    expect(commandID).toBeDefined()
+    expect(commandID).not.toBe(stalePreImport)
+    expect(commandID! > importedID).toBe(true)
+    expect(recorded[1]).toEqual({ messageId: commandID!, sessionId: "local-ses" })
+    expect(confirmed[1]).toBe(commandID)
+    expect(sent).toContainEqual({ type: "sessionCommandCompleted", messageID: stalePreImport })
   })
 
   it("reports a failure when the CLI preview request stalls", async () => {

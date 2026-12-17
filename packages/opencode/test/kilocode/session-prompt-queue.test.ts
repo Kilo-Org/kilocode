@@ -240,6 +240,29 @@ describe("session prompt queue", () => {
     expect(ids).toEqual([importedUser, importedReply, followUp])
   })
 
+  test("keeps imported messages with future-skewed timestamps visible when the follow-up ID sorts after them", async () => {
+    const sessionID = SessionID.make("session_future_skew_imported")
+    const importedUser = MessageID.make("msg_10_imported_future")
+    const importedReply = MessageID.make("msg_11_imported_reply")
+    const followUp = MessageID.make("msg_20_followup")
+    const messages = [
+      user(sessionID, importedUser, 9_000),
+      assistant(sessionID, importedReply, importedUser, 9_005),
+      user(sessionID, followUp, 2_000),
+    ]
+
+    const ids = await Effect.runPromise(
+      KiloSessionPromptQueue.enqueue(
+        sessionID,
+        followUp,
+        Effect.sync(() => KiloSessionPromptQueue.scope(sessionID, messages).map((item) => item.info.id)),
+        Effect.succeed([]),
+      ),
+    )
+
+    expect(ids).toEqual([importedUser, importedReply, followUp])
+  })
+
   test("keeps explicitly queued prompts hidden even if their timestamp precedes the active target", async () => {
     const sessionID = SessionID.make("session_skewed_queue")
     const active = MessageID.make("msg_50_active")
