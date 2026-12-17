@@ -609,9 +609,64 @@ To check a refresh token, send `client_id` and `token` to `POST https://uts.kilo
 
 Revocation takes effect in the authorization service immediately. An issued access token can keep working until it expires, at most 10 minutes, if the revocation has not reached the verifying service yet. Do not rely on revocation as an instant kill switch for an in-flight request.
 
+## Organization Service Accounts
+
+Organizations can create dedicated **Service Accounts** (`bot-sa-<uuid>`) for background inference, shared agency or team integrations, and CI/CD pipelines without tying credentials to a human user or consuming a billed seat.
+
+Create and manage Service Accounts in the Kilo web app at `https://app.kilo.ai/organizations/<org-id>/service-accounts` (organization owners and admins only). Each Service Account supports:
+
+- **Inference-only access:** Credentials are restricted to `kilo-gateway:inference`. Service Accounts cannot sign in interactively, access user profiles, or manage organization settings.
+- **Per-account spend caps:** Optional daily and monthly USD limits (UTC calendar windows) enforced even on seat-based Teams and Enterprise organizations.
+- **Instant suspension:** Suspending a Service Account cuts off AI Gateway inference immediately for all of its API keys, Workload OIDC tokens, and OAuth access tokens.
+
+Service Accounts support three credential flows:
+
+### 1. Third-party OAuth 2.1 for a Service Account
+
+If your app runs org-wide background inference (for example, an agency-level **Connect to Kilo** button alongside per-user OAuth), use the standard authorization code flow with `scope=kilo-gateway:inference` only:
+
+1. Send the organization owner or admin to `https://uts.kiloapps.io/authorize` with `scope=kilo-gateway:inference` and `resource=https://ai-gateway.kilo.ai` (do not include `kilo-gateway:profile.read` when connecting a Service Account).
+2. On the consent screen, the admin selects their organization and picks an active **Organization Service Account**.
+3. Exchange the authorization code at `POST https://uts.kiloapps.io/token` as usual.
+
+The issued access tokens and rotating refresh tokens carry `sub: "bot-sa-<uuid>"` and `org: "<org-id>"`. Usage is attributed to the Service Account, capped by its daily/monthly limits, and billed to the organization.
+
+{% callout type="note" %}
+Service Account consents are separate from personal consents for the same app and organization. Only organization owners and admins can approve or maintain a Service Account OAuth grant; if the approving admin loses admin/owner status, refresh stops with `400 invalid_grant` until a current org admin reconnects.
+{% /callout %}
+
+### 2. Workload OIDC token exchange (RFC 8693)
+
+CI/CD pipelines and cloud workloads can exchange an external OIDC JWT (GitHub Actions, GitLab CI, Google Cloud, AWS, Kubernetes, or any public HTTPS OIDC issuer) for a short-lived Kilo inference token without storing static secrets:
+
+1. In `https://app.kilo.ai/organizations/<org-id>/service-accounts`, expand the Service Account, open **OIDC Trust Policies**, and add a policy naming the external `issuer`, expected `audience` (defaults to `https://uts.kiloapps.io`), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`600`).
+   - For multi-tenant issuers, pin immutable numeric owner/project IDs in `extra_claims`: `repository_id` and `repository_owner_id` for GitHub Actions (`https://token.actions.githubusercontent.com`), or `project_id` and `namespace_id` for GitLab CI (`https://gitlab.com`).
+2. At runtime, exchange the workload's OIDC JWT at `POST https://uts.kiloapps.io/token`:
+
+```bash
+curl -sS -X POST https://uts.kiloapps.io/token \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+  -d "subject_token=$OIDC_JWT" \
+  -d "subject_token_type=urn:ietf:params:oauth:token-type:id_token" \
+  -d "service_account_id=bot-sa-<uuid>" \
+  -d "scope=kilo-gateway:inference" \
+  -d "expires_in=600"
+```
+
+The response returns `access_token`, `token_type: "Bearer"`, `expires_in` (clamped to `60`–`600` seconds and `<= policy.max_ttl_seconds`), and `scope: "kilo-gateway:inference"`. Pass `Authorization: Bearer $ACCESS_TOKEN` to `https://ai-gateway.kilo.ai/api/v1/...`.
+
+### 3. Service-Account API keys (`kilo_bot_...`)
+
+For environments that cannot use OAuth or external OIDC, org owners and admins can mint long-lived `kilo_bot_...` keys directly inside a Service Account card on `https://app.kilo.ai/organizations/<org-id>/service-accounts`:
+
+- Multiple keys can be active per Service Account for zero-downtime rotation (1–365 day expiry, individually revocable).
+- Service-Account-bound keys survive when the human admin who created them leaves the organization.
+- Send `Authorization: Bearer kilo_bot_...` to `https://ai-gateway.kilo.ai/api/v1/...`.
+
 ## Current limitations
 
-- **Not an OpenID Connect provider.** There is no `/.well-known/openid-configuration`, no `id_token`, no `/userinfo`, and no `openid`, `email`, or `profile` scope. The access token's `sub` is an opaque Kilo account UUID and `org` is an organization UUID. Neither is an email address or a display name.
+- **Not an OpenID Connect provider.** There is no `/.well-known/openid-configuration`, no `id_token`, no `/userinfo`, and no `openid`, `email`, or `profile` scope. The access token's `sub` is an opaque Kilo account UUID (or a `bot-sa-<uuid>` Service Account ID) and `org` is an organization UUID. Neither is an email address or a display name.
 - **Public clients only.** There is no dynamic client registration at `/register`, no developer portal, no confidential client, no `client_secret`, and no `client_credentials` grant.
 - **Two scopes for third-party clients.** `kilo-gateway:inference` and the optional read-only `kilo-gateway:profile.read` are the scopes a third-party client can hold from this guide. Other gateway and account scopes belong to Kilo's own clients. Requesting one answers `invalid_scope`.
 - **No DPoP for third-party clients.** Do not send a `DPoP` header or `dpop_jkt`. The discovery metadata does not advertise `dpop_signing_alg_values_supported` for third-party use.
