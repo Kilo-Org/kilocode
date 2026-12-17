@@ -17,6 +17,7 @@ export const dict = {
   "settings.providers.note.google": "Modelli Gemini per risposte rapide e strutturate",
   "settings.providers.note.openrouter": "Accesso a tutti i modelli supportati da un unico provider",
   "settings.providers.note.vercel": "Accesso unificato ai modelli IA con routing intelligente",
+  "settings.providers.note.fluence": "Inferenza unificata compatibile con OpenAI per modelli frontier e open-weight",
 
   // Reasoning block label
   "ui.reasoning.label": "Ragionamento",

@@ -25,6 +25,14 @@ describe("providerMetadata", () => {
     })
   })
 
+  test("returns Fluence note metadata", () => {
+    expect(providerMetadata("fluence")).toEqual({
+      noteKey: "settings.providers.note.fluence",
+      icon: "synthetic",
+      priority: undefined,
+    })
+  })
+
   test("falls back to synthetic icon for unknown providers", () => {
     expect(providerMetadata("unknown-provider")).toEqual({ icon: "synthetic" })
   })

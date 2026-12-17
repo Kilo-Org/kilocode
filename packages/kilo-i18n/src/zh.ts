@@ -15,6 +15,7 @@ export const dict = {
   "settings.providers.note.google": "用于快速结构化响应的 Gemini 模型",
   "settings.providers.note.openrouter": "通过一个提供商访问所有支持的模型",
   "settings.providers.note.vercel": "通过智能路由统一访问 AI 模型",
+  "settings.providers.note.fluence": "兼容 OpenAI 的统一推理接口，支持前沿模型与开源权重模型",
 
   // Reasoning block label
   "ui.reasoning.label": "推理",

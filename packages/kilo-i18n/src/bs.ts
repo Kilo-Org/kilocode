@@ -15,6 +15,7 @@ export const dict = {
   "settings.providers.note.google": "Gemini modeli za brze, strukturirane odgovore",
   "settings.providers.note.openrouter": "Pristup svim podržanim modelima od jednog provajdera",
   "settings.providers.note.vercel": "Objedinjen pristup AI modelima s pametnim usmjeravanjem",
+  "settings.providers.note.fluence": "Jedinstveno OpenAI-kompatibilno zaključivanje za vodeće i otvorene modele",
 
   // Desktop translations
   "desktop.menu.reloadWebview": "Ponovno učitavanje webview-a",
