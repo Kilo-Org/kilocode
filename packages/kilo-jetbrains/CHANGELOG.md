@@ -836,6 +836,23 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.17] - 2026-12-17
+
+### Added
+
+- Use organization-bound credentials for organization-scoped Cloud sessions and workspaces.
+
+### Fixed
+
+- New windows open the organization you last selected while each workspace keeps its own selection, and switching organizations right after sign-in no longer fails while sign-in is finishing.
+- Keep organization sign-in failures visible instead of treating them as a successful or silent sign-in.
+- Allow Windows built-in Administrator and elevated administrator accounts to open the local account store when SQLite or credential files are owned by `BUILTIN\Administrators` under an owner-only DACL.
+
+### Changed
+
+- Enforce your organization's Bash and PowerShell rules. Refuse disabled shells and ask for approval or block execution when Kilo cannot safely analyze a command.
+- Apply organization shell rules to PowerShell built-in aliases and their cmdlets without treating explicit executable names as aliases, preserving argument case across aliases.
+
 ## [7.2.1-rc.16] - 2026-12-16
 
 ### Fixed
