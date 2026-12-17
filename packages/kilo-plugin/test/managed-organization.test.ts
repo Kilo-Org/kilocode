@@ -100,6 +100,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean }
     challenge: false,
     flows: [] as (string | undefined)[],
     approval: undefined as PromiseWithResolvers<void> | undefined,
+    completeEntered: undefined as PromiseWithResolvers<void> | undefined,
     cancelled: [] as (string | undefined)[],
     holdBeforeCommit: undefined as
       | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }
@@ -224,6 +225,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean }
       }
     },
     completeOrganization: async (attemptID, signal) => {
+      state.completeEntered?.resolve()
       if (attemptID !== "attempt-1" || !pendingSwitch)
         throw Object.assign(new Error("expired"), { reason: "expired" })
       if (!signal) return pendingSwitch
@@ -529,8 +531,11 @@ describe("managed organizations", () => {
             release: Promise.withResolvers<void>(),
           }
           site.state.holdAfterCommit = hold
+          const entered = Promise.withResolvers<void>()
+          site.state.completeEntered = entered
           yield* rpc["organization.start"]({ organizationID: orgB })
           const fiber = yield* Effect.forkChild(rpc["organization.complete"]({ attemptID: "attempt-1" }))
+          yield* Effect.promise(() => entered.promise)
           site.state.approval?.resolve()
           yield* Effect.promise(() => hold.committed.promise)
           yield* Fiber.interrupt(fiber)
@@ -539,6 +544,7 @@ describe("managed organizations", () => {
           expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
         } finally {
           unsubscribe()
+          site.state.completeEntered = undefined
         }
         site.state.holdAfterCommit = undefined
         site.state.org = null
