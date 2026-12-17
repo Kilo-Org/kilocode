@@ -292,6 +292,57 @@ describe("cloud session preview handler", () => {
     expect(sent).toContainEqual({ type: "sessionCommandCompleted", messageID: "message" })
   })
 
+  it("mints a post-import messageID newer than imported messages while keeping caller messageID on webview events", async () => {
+    const sent: unknown[] = []
+    const recorded: Array<{ messageId: string; sessionId: string }> = []
+    const confirmed: Array<string | undefined> = []
+    const prompted: Array<string | undefined> = []
+    const importUpdated = Date.now() + 500
+    const stalePreImport = "msg_000000000001aaaaaaaaaaaaaa"
+    const ctx: CloudSessionContext = {
+      ...context(sent),
+      connectionService: {
+        recordMessageSessionId: (messageId, sessionId) => recorded.push({ messageId, sessionId }),
+      },
+      runWithMessageConfirmation: async (id, _label, fn) => {
+        confirmed.push(id)
+        return await fn()
+      },
+      client: {
+        kilo: {
+          cloud: {
+            session: {
+              import: async () => ({
+                data: { id: "local-ses", time: { created: 1_000, updated: importUpdated } },
+              }),
+            },
+          },
+        },
+        session: {
+          promptAsync: async (input: { messageID?: string }) => {
+            prompted.push(input.messageID)
+            throw new Error("network dropped")
+          },
+        },
+      } as unknown as CloudSessionContext["client"],
+    }
+
+    await handleImportAndSend(ctx, "cloud", "Continue", stalePreImport)
+
+    const used = prompted[0]
+    expect(used).toBeDefined()
+    expect(used).not.toBe(stalePreImport)
+    expect(used!.startsWith("msg_")).toBe(true)
+    const importHex = (BigInt(importUpdated) * BigInt(0x1000) + 1n).toString(16).slice(-12).padStart(12, "0")
+    expect(used! > `msg_${importHex}zzzzzzzzzzzzzz`).toBe(true)
+    expect(recorded).toEqual([{ messageId: used!, sessionId: "local-ses" }])
+    expect(confirmed).toEqual([used])
+    // Failure notification preserves the webview's original correlation ID.
+    expect(sent).toContainEqual(
+      expect.objectContaining({ type: "sendMessageFailed", sessionID: "local-ses", messageID: stalePreImport }),
+    )
+  })
+
   it("reports a failure when the CLI preview request stalls", async () => {
     const timeout = AbortSignal.timeout
     AbortSignal.timeout = () => {

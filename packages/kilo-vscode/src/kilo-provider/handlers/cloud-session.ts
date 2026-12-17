@@ -5,6 +5,7 @@
  * flow that clones a cloud session locally on first message. No vscode dependency.
  */
 
+import { randomBytes } from "node:crypto"
 import type { KiloClient, Session, TextPartInput, FilePartInput } from "@kilocode/sdk/v2/client"
 import { z } from "zod"
 import type { CloudSessionData, EditorContext } from "../../services/cli-backend/types"
@@ -17,6 +18,19 @@ import { completesWithoutStatus } from "../command-completion"
 import type { CloudSessionFailure } from "../../../webview-ui/src/types/messages/extension-messages"
 
 const TIMEOUT = 30_000
+const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+/**
+ * Mint an ascending message ID strictly after an import's timestamp so a follow-up prompt
+ * never sorts behind freshly-remapped imported cloud messages.
+ */
+function postImportMessageID(messageID: string | undefined, afterMs: number | undefined): string | undefined {
+  if (messageID === undefined) return undefined
+  const ts = Math.max(Date.now(), (afterMs ?? 0) + 1)
+  const hex = (BigInt(ts) * BigInt(0x1000) + 1n).toString(16).slice(-12).padStart(12, "0")
+  const tail = Array.from(randomBytes(14), (byte) => BASE62.at(byte % 62) ?? "0").join("")
+  return `msg_${hex}${tail}`
+}
 
 export interface CloudSessionContext {
   readonly client: KiloClient | null
@@ -273,12 +287,15 @@ export async function handleImportAndSend(
     session: sessionToWebview(session),
   })
 
-  // Step 2: Send the user's message/command on the new local session
+  // Step 2: Send the user's message/command on the new local session.
+  // The webview minted `messageID` before `session.import` ran; mint a fresh post-import ID
+  // for the server call so imported message IDs never sort after this follow-up message.
+  const sent = postImportMessageID(messageID, session.time?.updated)
   const run = ctx.runWithMessageConfirmation ?? ((_id, _label, fn) => fn())
   try {
-    await run(messageID, "Cloud import send", async () => {
-      if (messageID) {
-        ctx.connectionService.recordMessageSessionId(messageID, session.id)
+    await run(sent, "Cloud import send", async () => {
+      if (sent) {
+        ctx.connectionService.recordMessageSessionId(sent, session.id)
       }
 
       if (command) {
@@ -295,7 +312,7 @@ export async function handleImportAndSend(
             directory: dir,
             command,
             arguments: commandArgs ?? "",
-            messageID,
+            messageID: sent,
             model: providerID && modelID ? `${providerID}/${modelID}` : undefined,
             agent,
             variant,
@@ -330,7 +347,7 @@ export async function handleImportAndSend(
         {
           sessionID: session.id,
           directory: dir,
-          messageID,
+          messageID: sent,
           parts,
           model: providerID && modelID ? { providerID, modelID } : undefined,
           agent,
