@@ -16,10 +16,10 @@ You can configure models separately for different tasks in the VS Code extension
 - **Main model** — the primary model your agent uses for coding tasks, chat, and reasoning. This is what you pick with the model selector, `/models`, or the `model` key in `kilo.jsonc`. See [How to Select and Switch Models](#how-to-select-and-switch-models) for the full precedence order and per-agent config.
   - The main model is also used for todo-list generation, and for context compaction when no compaction model is set.
 - **Small model** — a lightweight model used for session title generation, commit message generation, and prompt enhancement. Configured with the `small_model` key in `kilo.jsonc`, or the **Small Model** field on the **Settings → Models** tab.
-  - If left unset, Kilo resolves it according to the following logic: 
-    1. Find a small/cheap variant on your current provider (e.g. Haiku on Anthropic, Flash on Gemini).
-    2. Fall back to [`kilo-auto/small`](/docs/gateway/models-and-providers#kilo-autosmall) if the Kilo Gateway provider is authenticated in your session.
-    3. Reuse your main model if you're not authenticated to the Kilo Gateway.
+  - If left unset, Kilo resolves it in this order:
+    1. If your current provider is Kilo Gateway (`kilo`), use [`kilo-auto/small`](/docs/gateway/models-and-providers#kilo-autosmall).
+    2. Otherwise, search your current provider for a lightweight model family (for example, Haiku on Anthropic or Flash on Gemini). Azure is skipped because its inferred model deployments are not reliable.
+    3. If no small model matches, reuse your main model. Kilo does not fall back to `kilo-auto/small` on another provider, even when you're signed in to Kilo Gateway.
 - **Subagent model** — the default model for subagents launched by the `task` tool. Configured with the `subagent_model` key in `kilo.jsonc`, or the **Subagent Model** field on the **Settings → Models** tab.
   - If left unset, inherits whichever model the parent agent session is currently using.
 - **Memory model** — the model used for automatic [project memory](/docs/customize/context/memory#use-a-different-model-for-auto-save) saves. Configured with the `memory_model` key in `kilo.jsonc`.
@@ -31,11 +31,11 @@ You can configure models separately for different tasks in the VS Code extension
 If you want to use a private/local inference source, you can:
 
 1. Set your **main model** to a non-`kilo-auto` provider — a local model (Ollama, LM Studio) or a direct BYOK provider key.
-2. Explicitly set **`small_model`** to a model on that same provider. If you leave it unset while signed in to Kilo Gateway, it falls back to [`kilo-auto/small`](/docs/gateway/models-and-providers#kilo-autosmall) rather than reusing your main model.
+2. Explicitly set **`small_model`** to a model on that same provider. If you leave it unset, Kilo stays on your current provider: it searches that provider for a lightweight model and, if none matches, reuses your main model rather than switching to [`kilo-auto/small`](/docs/gateway/models-and-providers#kilo-autosmall). Setting `small_model` lets you choose a specific model on that provider.
 3. Leave **`subagent_model`** unset — it always inherits your main model rather than defaulting to Kilo Gateway, whether or not you're signed in.
 
 {% callout type="note" %}
-You can ensure no inference will go through the Kilo Gateway by logging out of the Kilo Gateway in the IDE extension or TUI.
+Logging out of Kilo Gateway does not stop all Kilo Gateway traffic: Kilo Code still loads the anonymous catalog and can use free Kilo Gateway models such as `kilo-auto/free`. To ensure no inference uses Kilo Gateway, disable the `kilo` provider with `"disabled_providers": ["kilo"]` (or restrict `"enabled_providers"`) in `kilo.jsonc`, or disable Kilo Gateway under **Settings → Providers** in VS Code. See [Disabling Built-in Providers](/docs/ai-providers#disabling-built-in-providers).
 {% /callout %}
 
 ## Check the Live Models List
