@@ -149,6 +149,7 @@ converts every v1 session, with no window and no backup. So the host decides the
 | `v2-install.json` says `backing_up` | in-memory |
 | `v2-install.json` exists in any later state | `kilo.db` |
 | no v1 data (`kilo.db` missing or already a v2 store) | `kilo.db`; a server writes `v2-install.json` with state `no_v1_data` (only for `kilo.db`, not a channel build's own store) |
+| `v2-install.json` exists in a later state, and the server's store isn't the one the move is bound to (a channel build's `kilo-<channel>.db`) | that store if it is missing or a v2 store; in-memory if it may hold v1 data |
 
 The in-memory store leaves `kilo.db` and `auth.json` byte-identical until confirmation, and upstream's startup
 conversion finds nothing in it. Anything done in v2 before confirmation isn't kept, so clients show only the welcome
@@ -165,6 +166,18 @@ Step 5 builds this table in `KiloDatabase.select` (`packages/kilo-cli/src/databa
   creates. A Kilo v1 store, an older upstream store, a file without tables, a file it cannot read and a store another
   process holds locked all get the in-memory store. The channel stores (`kilo-<channel>.db`) follow the same rule, so a
   v1 build from source that wrote `kilo-local.db` is protected too.
+- Once `v2-install.json` opens the store, it opens only the store the move is bound to (`migration.bound.store`; a
+  record without it, `no_v1_data` included, is bound to `kilo.db` in the data folder, as `MigrationBind.legacy`
+  says), or a store that holds no v1 data (missing, or `holdsV2Store`). Any other store stays in memory, with the stderr
+  line "The move to Kilo v2 is bound to another store (...), so ... stays as it is." Without this, a channel build's
+  server with v1 sessions in its own store, started while a move bound to `kilo.db` is at `restarting` or later, would
+  open that store: v2's schema upgrade would replace its old `session_message` without `MigrationHistory.keep` and
+  create `session_v2`, and from then on `holdsV2Store` would count it as v2, so a later move of that channel would
+  report `no_v1_data` and strand its v1 sessions (Plan step 25 (c), found after the first fix). `KiloDatabase.opens`,
+  which tells a held server to start again on the store, applies the same rule, so such a server never restarts in a
+  loop. The move's status carries `elsewhere` on that server in every state but `no_v1_data`, `done` included, so it
+  never presents its own unconverted store as moved. Tests: `test/database.test.ts` (through `KiloDatabase.select`)
+  and `test/migration-bind.test.ts`.
 - A `v2-install.json` that cannot be decoded keeps the store closed. A `failed` record opens the store only when it
   failed after the backup (`error.during` is `restarting` or later).
 - A process started by a server on the in-memory store (`OPENCODE_DB=:memory:`) stays on it.
@@ -191,8 +204,9 @@ the TUI (kilo-desktop `KiloServerManager.ts`, `storage.ts`). So a Desktop server
   Desktop carries a move started in VS Code or the TUI, and the reverse, and `cli.json` is built from the TUI's
   `kv.json` either way.
 - Only a server on the recorded store runs a step, resumes or writes the record. A server on another store
-  (`kilo-<channel>.db`, `KILO_DB`) only reads the record and publishes status, with `Status.elsewhere: { store }` while
-  the move is unfinished; the clients then show "The move to Kilo v2 is running in another Kilo build. Open Kilo from
+  (`kilo-<channel>.db`, `KILO_DB`) only reads the record and publishes status, with `Status.elsewhere: { store }` in
+  every state but `no_v1_data`, and the store gate keeps it in memory while its store may hold v1 data ("Which store
+  the server uses"); the clients then show "The move to Kilo v2 is running in another Kilo build. Open Kilo from
   that build to finish it", with no action but Quit. Step 19 also checks the binding.
 - A record written before the binding counts as bound to `kilo.db` in the data folder, today's config folder and the
   TUI's state folder; the first server on `kilo.db` that carries it records `bound`, with the Desktop folders it finds.

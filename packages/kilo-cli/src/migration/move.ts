@@ -534,7 +534,7 @@ export function make(ctx: Context) {
         const status = await ctx.status().catch(() => undefined)
         if (status) ctx.publish(status)
       }
-      if (ctx.held() && KiloDatabase.opens(data)) return restartOnce()
+      if (ctx.held() && (await KiloDatabase.opens(data, ctx.store))) return restartOnce()
       const install = KiloDatabase.readInstall(data)
       if (install.kind === "found" && active.has(install.record.migration.state)) await drive()
     }

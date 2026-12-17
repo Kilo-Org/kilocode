@@ -16,11 +16,11 @@ async function data() {
   return dir
 }
 
-/** Runs `select` for the release channel and returns the store and what it printed to stderr. */
-async function select(dir: string, env: Record<string, string | undefined> = {}) {
+/** Runs `select` for a channel (the release channel unless set) and returns the store and what it printed to stderr. */
+async function select(dir: string, env: Record<string, string | undefined> = {}, channel = "latest") {
   const errors = spyOn(console, "error").mockImplementation(() => {})
   try {
-    const store = await KiloDatabase.select(env, { data: dir, channel: "latest" })
+    const store = await KiloDatabase.select(env, { data: dir, channel })
     return { store, env, stderr: errors.mock.calls.map((call) => call.join(" ")).join("\n") }
   } finally {
     errors.mockRestore()
@@ -239,6 +239,89 @@ test("v2-install.json opens kilo.db only after the backup passed or was not aske
   }
 })
 
+/** A Kilo v1 channel store with a row in v1's old `session_message` table, which v2's schema upgrade would replace. */
+function v1Channel(file: string) {
+  v1(file)
+  const db = new Database(file)
+  db.run("CREATE TABLE session_message (id TEXT, session_id TEXT, data TEXT)")
+  db.run("INSERT INTO session_message VALUES ('msg_v1', 'ses_v1', '{}')")
+  db.close()
+}
+
+function tables(file: string) {
+  const db = new Database(file, { readonly: true })
+  const found = {
+    sessionV2: db.query("SELECT 1 FROM sqlite_master WHERE name = 'session_v2'").get() !== null,
+    sessionMessage: db.query("SELECT id, session_id, data FROM session_message").all(),
+  }
+  db.close()
+  return found
+}
+
+// Plan step 25 (c), the gate's part: a server of another channel, on its own store, must not open a Kilo v1 store once
+// a move bound to `kilo.db` opens `kilo.db`. Opening it would run v2's schema upgrade there with no backup, and from
+// then on it would count as a v2 store, so its v1 sessions could never move.
+test("a v1 channel store stays closed while a move bound to kilo.db opens kilo.db, also once it is done", async () => {
+  for (const state of ["restarting", "converting", "done"]) {
+    const dir = await data()
+    const local = path.join(dir, "kilo-local.db")
+    v1Channel(local)
+    v2(path.join(dir, "kilo.db"))
+    await record(dir, { state, bound: { store: path.join(dir, "kilo.db"), config: "/c", state: "/s" } })
+    const before = await snapshot(dir)
+
+    const result = await select(dir, {}, "local")
+    expect({ state, store: result.store }).toEqual({ state, store: ":memory:" })
+    expect(KiloDatabase.held(result.env)).toBe(true)
+    expect(result.stderr).toContain(`The move to Kilo v2 is bound to another store (${path.join(dir, "kilo.db")})`)
+    expect(await KiloDatabase.opens(dir, local)).toBe(false)
+    // kilo-local.db and everything beside it stay byte for byte: no session_v2, the same session_message rows.
+    expect(await snapshot(dir)).toEqual(before)
+    expect(tables(local)).toEqual({
+      sessionV2: false,
+      sessionMessage: [{ id: "msg_v1", session_id: "ses_v1", data: "{}" }],
+    })
+  }
+})
+
+test("a channel store with no v1 data opens, and so does the bound store", async () => {
+  const bound = (dir: string) => ({ state: "done", bound: { store: path.join(dir, "kilo.db"), config: "/c", state: "/s" } })
+  // No store yet, and a v2 store.
+  const fresh = await data()
+  await record(fresh, bound(fresh))
+  expect((await select(fresh, {}, "local")).store).toBe(path.join(fresh, "kilo-local.db"))
+  const upgraded = await data()
+  v2(path.join(upgraded, "kilo-local.db"))
+  await record(upgraded, bound(upgraded))
+  expect((await select(upgraded, {}, "local")).store).toBe(path.join(upgraded, "kilo-local.db"))
+  expect(await KiloDatabase.opens(upgraded, path.join(upgraded, "kilo-local.db"))).toBe(true)
+
+  // The bound store opens, a v1 one too, as the move converts it; a move bound to a channel store opens that store.
+  for (const state of ["restarting", "done"]) {
+    const dir = await data()
+    v1(path.join(dir, "kilo.db"))
+    await record(dir, { ...bound(dir), state })
+    expect((await select(dir)).store).toBe(path.join(dir, "kilo.db"))
+  }
+  const channel = await data()
+  v1Channel(path.join(channel, "kilo-local.db"))
+  await record(channel, { state: "restarting", bound: { store: path.join(channel, "kilo-local.db"), config: "/c", state: "/s" } })
+  expect((await select(channel, {}, "local")).store).toBe(path.join(channel, "kilo-local.db"))
+})
+
+test("a record without bound is bound to kilo.db", async () => {
+  for (const state of ["restarting", "done", "no_v1_data"]) {
+    const dir = await data()
+    v1Channel(path.join(dir, "kilo-local.db"))
+    v1(path.join(dir, "kilo.db"))
+    await record(dir, { state })
+    expect({ state, store: (await select(dir)).store }).toEqual({ state, store: path.join(dir, "kilo.db") })
+    const channel = await select(dir, {}, "local")
+    expect({ state, store: channel.store }).toEqual({ state, store: ":memory:" })
+    expect(channel.stderr).toContain("bound to another store")
+  }
+})
+
 test("a v2-install.json that cannot be read keeps kilo.db closed", async () => {
   const invalid = await data()
   v2(path.join(invalid, "kilo.db"))
@@ -284,13 +367,13 @@ test("an inherited default store goes through the store gate again, and so does 
   expect(reopened.store).toBe(file)
   expect(KiloDatabase.held(reopened.env)).toBe(false)
   expect((await select(dir, { OPENCODE_DB: file })).store).toBe(file)
-  expect(KiloDatabase.opens(dir)).toBe(true)
+  expect(await KiloDatabase.opens(dir, file)).toBe(true)
 
   // Before confirmation an inherited default store is kept closed instead of refused, and another v1 store is refused.
   const unconfirmed = await data()
   v1(path.join(unconfirmed, "kilo.db"))
   expect((await select(unconfirmed, { OPENCODE_DB: path.join(unconfirmed, "kilo.db") })).store).toBe(":memory:")
-  expect(KiloDatabase.opens(unconfirmed)).toBe(false)
+  expect(await KiloDatabase.opens(unconfirmed, path.join(unconfirmed, "kilo.db"))).toBe(false)
   await expect(select(dir, { OPENCODE_DB: path.join(unconfirmed, "kilo.db") })).rejects.toThrow("Kilo v1 session store")
   // An in-memory store the gate didn't choose stays as it is.
   expect(KiloDatabase.held({ OPENCODE_DB: ":memory:" })).toBe(false)

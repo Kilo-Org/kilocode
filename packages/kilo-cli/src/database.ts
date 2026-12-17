@@ -64,10 +64,13 @@ export function held(env: Record<string, string | undefined>) {
   return env.OPENCODE_DB === memory && env[HELD] === "1"
 }
 
-/** Whether `v2-install.json` in `data` opens the session store: the user confirmed the move and any backup passed. */
-export function opens(data: string) {
+/**
+ * Whether `v2-install.json` in `data` opens `file` to this server: the user confirmed the move, any backup passed, and
+ * `file` is the store the move is bound to or holds no Kilo v1 data. The store gate applies the same rule.
+ */
+export async function opens(data: string, file: string) {
   const install = readInstall(data)
-  return install.kind !== "missing" && confirmed(install) === "open"
+  return install.kind !== "missing" && (await hold(file, data)) === undefined
 }
 
 /**
@@ -91,7 +94,7 @@ async function hold(file: string, data: string) {
   const install = readInstall(data)
   if (install.kind !== "missing") {
     const state = confirmed(install)
-    if (state === "open") return undefined
+    if (state === "open" && install.kind === "found") return elsewhere(file, install, data)
     if (state === "unreadable")
       return `${install.file} could not be read, so ${file} stays closed until the file is valid again.`
     return `The move to Kilo v2 has not passed its backup yet, so ${file} stays as it is.`
@@ -100,6 +103,21 @@ async function hold(file: string, data: string) {
   const { KiloV1Store } = await import("./v1-store")
   if (KiloV1Store.holdsV2Store(file)) return undefined
   return `${file} holds Kilo v1 data that has not moved to Kilo v2, or could not be read, so it stays as it is.`
+}
+
+/**
+ * Why a server must keep off `file` although the record opens the store, or undefined when it may open it: the move is
+ * bound to another store (a record from before the binding is bound to `kilo.db`, as ./migration/bind says), and
+ * `file` may hold Kilo v1 data. Opening it would run v2's schema upgrade on it with no backup, and from then on it would
+ * count as a v2 store, so its v1 sessions could never move (Plan step 25 (c)).
+ */
+async function elsewhere(file: string, install: Extract<Install, { kind: "found" }>, data: string) {
+  const bound = install.record.migration.bound?.store ?? v1Store(data)
+  if (path.resolve(bound) === path.resolve(file)) return undefined
+  if (!existsSync(file)) return undefined
+  const { KiloV1Store } = await import("./v1-store")
+  if (KiloV1Store.holdsV2Store(file)) return undefined
+  return `The move to Kilo v2 is bound to another store (${bound}), so ${file}, which may hold Kilo v1 data, stays as it is.`
 }
 
 const decodeInstall = Schema.decodeUnknownOption(Schema.fromJsonString(KiloMigrationRpc.InstallRecord))

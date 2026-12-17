@@ -22,10 +22,13 @@ const since = new Date(now - 15 * day).toISOString()
 type Profile = Awaited<ReturnType<typeof v1Profile>>
 type Folders = { readonly data: string; readonly config: string; readonly state: string }
 
-function service(profile: Profile, input: { env?: Record<string, string>; held?: boolean; paths?: Folders } = {}) {
+function service(
+  profile: Profile,
+  input: { env?: Record<string, string>; held?: boolean; paths?: Folders; restart?: () => void } = {},
+) {
   return Migration.make({ ...(input.paths ?? profile.paths), home: profile.home }, input.env ?? shared, () => {}, {
     held: () => input.held ?? false,
-    restart: () => {},
+    restart: input.restart ?? (() => {}),
     engine: { retryDelay: 0 },
     free: async () => Number.MAX_SAFE_INTEGER,
   })
@@ -134,6 +137,22 @@ test("a server on another channel's store only shows the move: no step, no clean
   expect(converted(profile.store)).toBe(true)
   expect(migration(profile).report?.sessions.moved).toBe(5)
   expect(migration(profile).report?.removed).toContain(visibility(profile, "ses_recent"))
+
+  // Once the move is done, the channel server, which the store gate keeps in memory, still shows that the move ran on
+  // another store, and is never asked to start again on its own store.
+  // That channel has Kilo v1 sessions of its own.
+  const own = new SQLite(local)
+  for (const table of ["session", "message", "part", "project", "kilo_board"]) own.run(`CREATE TABLE ${table} (id TEXT)`)
+  own.run("INSERT INTO session VALUES ('ses_local')")
+  own.close()
+  const restarts = { count: 0 }
+  const kept = service(profile, { env: {}, held: true, restart: () => restarts.count++ })
+  expect(await kept.status()).toMatchObject({ state: "done", elsewhere: { store: profile.store } })
+  const watching = kept.watch()
+  await Bun.sleep(2_500)
+  watching()
+  expect(restarts.count).toBe(0)
+  expect(converted(local)).toBe(false)
 }, 60_000)
 
 test("a move confirmed in the TUI and carried by Kilo Desktop works on the TUI's folders and each Desktop folder", async () => {

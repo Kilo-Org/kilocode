@@ -116,8 +116,9 @@ export function make(
     const bound = folders().bound
     return {
       state: MigrationRestart.seen(migration.state),
-      // An unfinished move bound to another store: this server only shows it.
-      ...(!["no_v1_data", "done"].includes(migration.state) && !MigrationBind.owns(bound, store)
+      // A move bound to another store, unfinished or done: this server only shows it, and never presents its own store
+      // as moved.
+      ...(migration.state !== "no_v1_data" && !MigrationBind.owns(bound, store)
         ? { elsewhere: { store: bound.store } }
         : {}),
       progress: migration.progress,
