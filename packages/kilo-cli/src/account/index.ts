@@ -171,7 +171,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
     console.error(usage)
     return 1
   }
-  const { action, option, org, device } = parsed
+  const { action, org, device } = parsed
   const cancel = new AbortController()
   const abort = () => cancel.abort()
   process.once("SIGINT", abort)

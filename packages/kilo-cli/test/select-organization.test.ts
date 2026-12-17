@@ -1454,7 +1454,7 @@ test("a fresh login reports the SSO organization still needing approval, and the
   state.context = issuerContext({ enrolled: [{ id: sso, managed: true }], locked: sso })
   expect((await loginOutcome(withSilent, grant, signal)).interactionRequired).toMatchObject({ org: sso, required: true })
   // An unlocked default organization on a personal-disabled account is also flagged as required.
-  state.context = issuerContext({ enrolled: [{ id: sso, managed: true }], personal: false })
+  state.context = issuerContext({ enrolled: [{ id: sso, managed: true }], hasPersonal: false })
   const orgOnlyOutcome = await loginOutcome(withSilent, grant, signal)
   expect(orgOnlyOutcome.interactionRequired).toMatchObject({ org: sso, required: true })
   // Without an issuer context the login still succeeds with nothing to report.
