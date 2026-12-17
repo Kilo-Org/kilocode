@@ -38,11 +38,17 @@ function mask(text: string) {
 // stays plain body text while bash still executes it. Only a quoted (or
 // escaped) delimiter disables expansion, so mask `$` and backticks solely
 // then; in an unquoted body keep them for the blocklist. When the delimiter
-// cannot be found, keep them as well so the pattern stays fail-closed.
+// cannot be found, keep them as well so the pattern stays fail-closed. A
+// backslash still quotes `$` and backticks in an unquoted body, so mask the
+// ones preceded by an odd number of backslashes (`\\$` stays live: the first
+// backslash escapes the second).
 function heredoc(node: Node) {
   const start = node.parent?.children.find((child) => child?.type === "heredoc_start")
   const quoted = start ? /['"\\]/.test(start.text) : false
-  return node.text.replace(quoted ? OPERATORS : HEREDOC_OPERATORS, MASK)
+  if (quoted) return mask(node.text)
+  return node.text
+    .replace(HEREDOC_OPERATORS, MASK)
+    .replace(/(\\+)([$`])/g, (match, slashes: string) => (slashes.length % 2 ? slashes + MASK : match))
 }
 
 // A redirect is inert when it writes to or reads from /dev/null, or only
