@@ -798,12 +798,14 @@ export function managedAccount(
     organizationSwitch = { phase: "starting", attemptID, cancel, done }
     const stop = () => cancel.abort(fail("cancelled"))
     signal.addEventListener("abort", stop, { once: true })
+    let retired = false
     try {
       const result = await Promise.race([
         challenge.promise,
         done.then((): OrganizationStart => ({ status: "completed" })),
       ])
       if (cancel.signal.aborted) {
+        retired = true
         retireOrganizationSwitch(attemptID)
         throw fail("cancelled")
       }
@@ -815,7 +817,7 @@ export function managedAccount(
       }
       return result
     } catch (error) {
-      releaseOrganizationSwitch(attemptID)
+      if (!retired) releaseOrganizationSwitch(attemptID)
       throw error
     } finally {
       signal.removeEventListener("abort", stop)

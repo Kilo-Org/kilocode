@@ -10,7 +10,7 @@ import {
   selectPolicyOrganization,
   verifyOrganizationSelection,
 } from "./local"
-import { formatOrgLabel, runAccountStatus } from "./status"
+import { formatOrgLabel, readLocalManagedAccountSummary, runAccountStatus } from "./status"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
@@ -108,9 +108,12 @@ export async function runAccount(args: string[], binary: string): Promise<number
           console.log(`Signed in to Kilo organization ${org}`)
         } catch (error) {
           if (error instanceof AccountError && error.reason === "revocation_pending") {
-            console.log(`Signed in to Kilo organization ${org}`)
-            console.error(error.message)
-            return 0
+            const summary = await readLocalManagedAccountSummary()
+            if (summary?.state === "active" && summary.organizationId === org) {
+              console.log(`Signed in to Kilo organization ${org}`)
+              console.error(error.message)
+              return 0
+            }
           }
           console.log("Signed in to the Kilo personal account")
           if (!signal.aborted) {
