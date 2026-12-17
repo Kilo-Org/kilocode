@@ -42,6 +42,7 @@ export const AiProvidersNav: NavSection[] = [
         children: "Vercel AI Gateway",
       },
       { href: "/ai-providers/edenai", children: "Eden AI" },
+      { href: "/ai-providers/aniron", children: "Aniron" },
     ],
   },
   {
@@ -55,7 +56,6 @@ export const AiProvidersNav: NavSection[] = [
       { href: "/ai-providers/cerebras", children: "Cerebras" },
       { href: "/ai-providers/fireworks", children: "Fireworks AI" },
       { href: "/ai-providers/gmicloud", children: "GMI Cloud" },
-      { href: "/ai-providers/aniron", children: "Aniron" },
       { href: "/ai-providers/mixlayer", children: "Mixlayer" },
       { href: "/ai-providers/nebius", children: "Nebius Token Factory" },
     ],

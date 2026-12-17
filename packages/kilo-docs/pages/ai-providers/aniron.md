@@ -21,9 +21,10 @@ sidebar_label: Aniron
 {% tab label="VSCode" %}
 
 1. Open **Settings** and go to the **Providers** tab.
-2. Add a custom **OpenAI-compatible** provider.
-3. Set **Base URL** to `https://api.aniron.ai/v1` and paste your Aniron API key.
-4. Click **Fetch models** and pick a model.
+2. Scroll to the bottom and click **Custom provider** (see the [OpenAI Compatible](/docs/ai-providers/openai-compatible) page for details on each dialog field).
+3. Set **Provider ID** to `aniron`, **Display name** to `Aniron`, and **Provider API** to **OpenAI Compatible**.
+4. Set **Base URL** to `https://api.aniron.ai/v1` and paste your Aniron API key.
+5. Click **Fetch models**, pick a model, and click **Submit**.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -49,7 +50,7 @@ export ANIRON_API_KEY="your-api-key"
 }
 ```
 
-Aniron model IDs are prefixed with `aniron/` (for example `aniron/llama-3.3-70b`), so the full Kilo model reference is the provider key `aniron` followed by the Aniron model ID. Aniron supports Chat Completions only, not the Responses API.
+Aniron model IDs are prefixed with `aniron/` (for example `aniron/llama-3.3-70b`), so the full Kilo model reference is the provider key `aniron` followed by the Aniron model ID. If the doubled prefix is rejected, use the model ID exactly as it appears in the model picker after **Fetch models**. Aniron supports Chat Completions only, not the Responses API.
 
 {% /tab %}
 {% /tabs %}
