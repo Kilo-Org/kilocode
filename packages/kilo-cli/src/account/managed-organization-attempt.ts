@@ -56,8 +56,8 @@ export function createOrganizationAttempts(
     options?: { flow?: OrganizationFlow },
     signal?: AbortSignal,
   ): Promise<ManagedOrganizationStart> {
-    cancelOrganization()
     signal?.throwIfAborted()
+    cancelOrganization()
     const id = randomUUID()
     const abort = new AbortController()
     const challenge = Promise.withResolvers<ManagedOrganizationChallenge>()

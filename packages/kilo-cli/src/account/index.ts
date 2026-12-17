@@ -202,6 +202,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
     if (action === "status") return await runAccountStatus({ dir, env, oauth, binary, signal })
     const database = action === "login" ? await selectLegacyDatabase() : undefined
     let login: LoginOutcome | undefined
+    const flow = loginFlow(device, Boolean(process.stdin.isTTY && process.stdout.isTTY))
     const code = await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
       if (action === "logout") return signOut()
@@ -334,7 +335,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
         await store.write({ phase: "enrolling", key }, signal)
         const grant = await oauth
           .acquire(
-            loginFlow(option === "--device", Boolean(process.stdin.isTTY && process.stdout.isTTY)),
+            flow,
             key,
             (challenge) => {
               if (challenge.kind === "browser") console.log("Open " + challenge.url)
@@ -375,7 +376,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
     // The store is released: an SSO organization's authorization runs through the managed account, never nested.
     if (code !== 0 || !login) return code
     const managed = services.createManagedAccount ?? createManagedAccount
-    return await finishLogin(login, { binary, device, signal, managed })
+    return await finishLogin(login, { binary, device: flow === "device", signal, managed })
   } catch (error) {
     reportAccountError(error, binary, cancel.signal.aborted)
     return 1

@@ -892,9 +892,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
             yield* commitOrganization(organizationDeps, {}, context, (signal) => complete(input.attemptID, signal))
             return {}
           }),
-        "organization.cancel": (input) =>
-          Effect.sync(() => {
-            account.cancelOrganization?.(input.attemptID)
+        "organization.cancel": (input, context) =>
+          Effect.gen(function* () {
+            const cancel = account.cancelOrganization
+            if (!cancel) return yield* Effect.fail(context.error("not_available_in_this_mode", MANAGED_ONLY))
+            cancel(input.attemptID)
             return {}
           }),
         modes: (_input, context) =>

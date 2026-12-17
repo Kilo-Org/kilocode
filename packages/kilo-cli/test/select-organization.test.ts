@@ -1361,6 +1361,29 @@ test("a refused start leaves no attempt behind", async () => {
   await expect(attempts.completeOrganization("any")).rejects.toMatchObject({ reason: "expired" })
 })
 
+test("an already-aborted start does not cancel a live pending attempt", async () => {
+  const approval = Promise.withResolvers<{ organization: string | null; accountVersion: string }>()
+  let aborted = false
+  const attempts = createOrganizationAttempts(
+    async (org, attemptSignal, _version, interaction) => {
+      interaction?.display?.({ kind: "device", url: "https://uts.test/device", code: "BCDF-GHJK" })
+      attemptSignal?.addEventListener("abort", () => {
+        aborted = true
+      })
+      return approval.promise
+    },
+    async () => {},
+  )
+  const pending = await attempts.startOrganization("org")
+  if (pending.status !== "pending") throw new Error("expected pending")
+  const preAborted = new AbortController()
+  preAborted.abort(new DOMException("aborted", "AbortError"))
+  await expect(attempts.startOrganization("org-2", undefined, undefined, preAborted.signal)).rejects.toThrow("aborted")
+  expect(aborted).toBe(false)
+  approval.resolve({ organization: "org", accountVersion: "v-1" })
+  expect(await attempts.completeOrganization(pending.attemptID)).toEqual({ organization: "org", accountVersion: "v-1" })
+})
+
 test("select-organization --device asks for the device flow and prints the prefilled URL", async () => {
   const logged: string[] = []
   const log = console.log
@@ -1430,6 +1453,10 @@ test("a fresh login reports the SSO organization still needing approval, and the
   // A required (locked) organization is flagged so the login cannot quietly settle for Personal.
   state.context = issuerContext({ enrolled: [{ id: sso, managed: true }], locked: sso })
   expect((await loginOutcome(withSilent, grant, signal)).interactionRequired).toMatchObject({ org: sso, required: true })
+  // An unlocked default organization on a personal-disabled account is also flagged as required.
+  state.context = issuerContext({ enrolled: [{ id: sso, managed: true }], personal: false })
+  const orgOnlyOutcome = await loginOutcome(withSilent, grant, signal)
+  expect(orgOnlyOutcome.interactionRequired).toMatchObject({ org: sso, required: true })
   // Without an issuer context the login still succeeds with nothing to report.
   state.context = undefined
   expect(await loginOutcome(withSilent, grant, signal)).toEqual({ organizations: [] })

@@ -98,6 +98,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     detail: undefined as string | undefined,
     refusal: undefined as { reason: string; detail?: string } | undefined,
     challenge: false,
+    flows: [] as (string | undefined)[],
     approval: undefined as PromiseWithResolvers<void> | undefined,
     cancelled: [] as (string | undefined)[],
     holdBeforeCommit: undefined as
@@ -203,7 +204,8 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     }),
     setOrganization,
     // A switch to an SSO organization waits for a device approval; any other switch completes at once.
-    startOrganization: async (org, expectedVersion, _options, signal) => {
+    startOrganization: async (org, expectedVersion, options, signal) => {
+      state.flows.push(options?.flow)
       if (!state.challenge) return { status: "completed", result: await setOrganization(org, signal, expectedVersion) }
       state.approval = Promise.withResolvers<void>()
       const approval = state.approval
@@ -218,10 +220,13 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
         expiresAt: Date.now() + 600_000,
       }
     },
-    completeOrganization: async (attemptID) => {
+    completeOrganization: async (attemptID, signal) => {
       if (attemptID !== "attempt-1" || !pendingSwitch)
         throw Object.assign(new Error("expired"), { reason: "expired" })
-      return pendingSwitch
+      if (!signal) return pendingSwitch
+      const { promise, reject } = Promise.withResolvers<never>()
+      signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true })
+      return Promise.race([pendingSwitch, promise])
     },
     cancelOrganization: (attemptID) => {
       state.cancelled.push(attemptID)
@@ -479,7 +484,8 @@ describe("managed organizations", () => {
         let changes = 0
         const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => changes++)
         try {
-          const started = yield* rpc["organization.start"]({ organizationID: orgB })
+          const started = yield* rpc["organization.start"]({ organizationID: orgB, flow: "device" })
+          expect(site.state.flows).toEqual(["device"])
           expect(started).toMatchObject({
             status: "pending",
             attemptID: "attempt-1",
@@ -510,6 +516,24 @@ describe("managed organizations", () => {
         yield* rpc["organization.start"]({ organizationID: orgB })
         expect(yield* rpc["organization.cancel"]({ attemptID: "attempt-1" })).toEqual({})
         expect(site.state.cancelled).toEqual(["attempt-1"])
+        // Interrupting organization.complete after commit still publishes the committed change.
+        const hold = {
+          committed: Promise.withResolvers<void>(),
+          release: Promise.withResolvers<void>(),
+        }
+        site.state.holdAfterCommit = hold
+        yield* rpc["organization.start"]({ organizationID: orgB })
+        const fiber = yield* Effect.forkChild(rpc["organization.complete"]({ attemptID: "attempt-1" }))
+        site.state.approval?.resolve()
+        yield* Effect.promise(() => hold.committed.promise)
+        yield* Fiber.interrupt(fiber)
+        hold.release.resolve()
+        expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
+        site.state.holdAfterCommit = undefined
+        site.state.org = null
+        site.state.version = "v-personal"
+        yield* rpc["organization.start"]({ organizationID: orgB })
+        expect(yield* rpc["organization.cancel"]({ attemptID: "attempt-1" })).toEqual({})
         const late = yield* rpc["organization.complete"]({ attemptID: "attempt-1" }).pipe(Effect.flip)
         expect(late).toMatchObject({ type: "failed", data: { reason: "expired" } })
         expect(late.message.length).toBeGreaterThan(0)

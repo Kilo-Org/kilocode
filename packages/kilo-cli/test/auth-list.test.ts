@@ -6,6 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { EOL, tmpdir } from "node:os"
 import { join } from "node:path"
 import { drainAccountMaintenance, withAccountStore } from "../src/account/store"
+import { accountLocation } from "../src/account/location"
 import type { Grant } from "../src/account/uts"
 import { listJson, listText, readManagedAccount } from "../src/commands/auth-list"
 
@@ -42,8 +43,28 @@ test("signed out: the store is never created and the listing is exactly upstream
   expect(await readManagedAccount(dir, "development", signal)).toBeUndefined()
   expect(existsSync(dir)).toBe(false)
   expect(listText([], undefined)).toBe("No authenticated integrations")
+  expect(listText([openai], undefined)).toBe("OpenAI  " + "OPENAI_API_KEY".padEnd(28) + "environment")
   expect(listJson([], undefined)).toEqual([])
   expect(listJson([openai], undefined)).toEqual([{ id: "openai", name: "OpenAI", connections: openai.connections }])
+})
+
+test("unreadable or invalid managed account environment degrades without failing", async () => {
+  const saved = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.KILO_CLI_UTS_ENVIRONMENT = "not-a-valid-env"
+  try {
+    expect(() => accountLocation()).toThrow()
+    // Signed-out non-empty text output stays fixed-width 28 even with a 30-char source label.
+    const longEnv: IntegrationInfo = {
+      id: "custom",
+      name: "Custom",
+      methods: [],
+      connections: [{ type: "env", name: "A".repeat(30) }],
+    }
+    expect(listText([longEnv], undefined)).toBe("Custom  " + "A".repeat(30) + "environment")
+  } finally {
+    if (saved === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = saved
+  }
 })
 
 test("an active managed account is listed with its organization, or as personal", async () => {

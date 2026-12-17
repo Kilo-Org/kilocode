@@ -1425,6 +1425,26 @@ try {
   assert.equal(aborted, true, "Cancel aborts the pending wait")
   assert.ok(!text().includes("WXYZ-2345"), "the card is gone after Cancel")
   assert.equal(triggerText(), "Locked Team", "the current account stays selected")
+
+  // An expired device challenge renders 0:00 and disables Open Browser and Copy while keeping Cancel active.
+  orgCancels.length = 0
+  orgSet = async () => ({ ...challenge, attemptID: "attempt-expired", expiresAt: Date.now() - 1000 })
+  orgComplete = (_input, options) => {
+    const deferred = Promise.withResolvers<never>()
+    options?.signal?.addEventListener("abort", () => deferred.reject(new DOMException("aborted", "AbortError")))
+    return deferred.promise
+  }
+  await chooseAccount("Beta Team")
+  await settle()
+  assert.ok(text().includes("0:00"), "expired challenge shows 0:00 countdown")
+  assert.equal(button("Open Browser")?.hasAttribute("disabled"), true, "expired challenge disables Open Browser")
+  assert.equal(button("Click to copy")?.hasAttribute("disabled"), true, "expired challenge disables Copy")
+  const cancelExpired = button("Cancel")
+  assert.ok(cancelExpired, "expired challenge renders Cancel")
+  assert.equal(cancelExpired.hasAttribute("disabled"), false, "expired challenge keeps Cancel enabled")
+  cancelExpired.click()
+  await settle()
+  assert.deepEqual(orgCancels, ["attempt-expired"], "Cancel still abandons an expired challenge")
 } finally {
   dispose()
   root.remove()
