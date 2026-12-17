@@ -5,7 +5,9 @@ import { xdgData } from "xdg-basedir"
 // Stops the v1 CLI once Kilo v2 has taken over this machine. Kilo v2 writes
 // `<XDG data home>/kilo/v2-install.json` when the user confirms the move (or on a first
 // v2 start without v1 data). v1 only checks that the file exists and never parses it to
-// decide; the optional backup folder is read for the message alone.
+// decide; the backup folder is read for the message alone. There is no way to skip the
+// check: a v1 client that must keep running after the move needs its own v1 folders too,
+// and adds its skip together with them.
 //
 // This module must stay light: it runs before any other bootstrap work, so it must not
 // import `@opencode-ai/core/global` (which creates folders) or anything that opens kilo.db.
@@ -16,8 +18,6 @@ export namespace KiloMoved {
   export const MESSAGE = "You've moved to v2, please update"
   export const RESTORE = "https://kilo.ai/docs/getting-started/restore-v1"
   export const FILE = "v2-install.json"
-  // Set by a v1 client that must keep running after the move (v1 JetBrains).
-  export const LEGACY = "KILO_V1_LEGACY"
 
   // Same data root as `Global.Path.data` in @opencode-ai/core/global, without its side effects.
   export function marker(home = xdgData) {
@@ -25,13 +25,14 @@ export namespace KiloMoved {
     return path.join(home.replace(/[\r\n]+/g, ""), "kilo", FILE)
   }
 
-  export function detect(env: NodeJS.ProcessEnv = process.env, file = marker()) {
-    if (env[LEGACY] === "1") return
+  export function detect(file = marker()) {
     if (!file) return
     if (!fs.existsSync(file)) return
     return file
   }
 
+  // The backup folder, only when Kilo v2 reports that its backup passed. A skipped, pending,
+  // running or failed backup still records a path, but holds nothing to restore from.
   // A missing, unreadable or malformed field means no backup.
   export function backup(file: string) {
     // The marker belongs to Kilo v2 and may be mid-write or in a newer format; any read or
@@ -48,6 +49,7 @@ export namespace KiloMoved {
     if (!migration || typeof migration !== "object") return
     const info = (migration as { backup?: unknown }).backup
     if (!info || typeof info !== "object") return
+    if ((info as { state?: unknown }).state !== "passed") return
     const dir = (info as { path?: unknown }).path
     if (typeof dir !== "string" || dir.trim() === "") return
     return dir
@@ -61,8 +63,8 @@ export namespace KiloMoved {
 
   // Exits the process with CODE when the marker exists. Writes synchronously so the
   // message reaches a piped stderr before the process ends.
-  export function check(env: NodeJS.ProcessEnv = process.env, file = marker()) {
-    const found = detect(env, file)
+  export function check(file = marker()) {
+    const found = detect(file)
     if (!found) return
     fs.writeSync(2, text(backup(found)))
     process.exit(CODE)

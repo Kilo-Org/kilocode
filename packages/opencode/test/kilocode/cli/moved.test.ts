@@ -16,29 +16,27 @@ describe("KiloMoved", () => {
   test("detects the marker only when the file exists", async () => {
     await using dir = await tmpdir()
     const file = path.join(dir.path, "kilo", KiloMoved.FILE)
-    expect(KiloMoved.detect({}, file)).toBeUndefined()
+    expect(KiloMoved.detect(file)).toBeUndefined()
     await fs.mkdir(path.dirname(file), { recursive: true })
     await Bun.write(file, "not json")
-    expect(KiloMoved.detect({}, file)).toBe(file)
+    expect(KiloMoved.detect(file)).toBe(file)
     await Bun.write(file, "")
-    expect(KiloMoved.detect({}, file)).toBe(file)
+    expect(KiloMoved.detect(file)).toBe(file)
   })
 
-  test("KILO_V1_LEGACY=1 skips the check", async () => {
+  test("names the backup folder only when the backup passed", async () => {
     await using dir = await tmpdir()
     const file = path.join(dir.path, KiloMoved.FILE)
-    await Bun.write(file, "{}")
-    expect(KiloMoved.detect({ KILO_V1_LEGACY: "1" }, file)).toBeUndefined()
-    expect(KiloMoved.detect({ KILO_V1_LEGACY: "0" }, file)).toBe(file)
-  })
-
-  test("reads the backup folder and treats anything else as no backup", async () => {
-    await using dir = await tmpdir()
-    const file = path.join(dir.path, KiloMoved.FILE)
+    const record = (backup: unknown) => JSON.stringify({ migration: { state: "done", backup } })
     const cases: Array<[string, string | undefined]> = [
-      [JSON.stringify({ migration: { backup: { path: "/b/kilo-legacy" } } }), "/b/kilo-legacy"],
-      [JSON.stringify({ migration: { backup: { path: "" } } }), undefined],
-      [JSON.stringify({ migration: { backup: { path: 3 } } }), undefined],
+      [record({ path: "/b/kilo-legacy-v1", state: "passed" }), "/b/kilo-legacy-v1"],
+      [record({ path: "/b/kilo-legacy-v1", state: "skipped", declined: true }), undefined],
+      [record({ path: "/b/kilo-legacy-v1", state: "failed" }), undefined],
+      [record({ path: "/b/kilo-legacy-v1", state: "pending" }), undefined],
+      [record({ path: "/b/kilo-legacy-v1", state: "running" }), undefined],
+      [record({ path: "/b/kilo-legacy-v1" }), undefined],
+      [record({ path: "", state: "passed" }), undefined],
+      [record({ path: 3, state: "passed" }), undefined],
       [JSON.stringify({ migration: { backup: null } }), undefined],
       [JSON.stringify({ migration: {} }), undefined],
       [JSON.stringify({}), undefined],
@@ -60,7 +58,7 @@ describe("KiloMoved", () => {
       "You've moved to v2, please update\n" +
         "To go back to Kilo v1, follow the restore steps: https://kilo.ai/docs/getting-started/restore-v1\n",
     )
-    expect(KiloMoved.text("/b/kilo-legacy")).toContain("Your Kilo v1 backup folder: /b/kilo-legacy\n")
+    expect(KiloMoved.text("/b/kilo-legacy-v1")).toContain("Your Kilo v1 backup folder: /b/kilo-legacy-v1\n")
   })
 })
 
@@ -73,12 +71,17 @@ cliIt.live(
   "serve exits with the moved code before opening kilo.db",
   ({ home, opencode }) =>
     Effect.gen(function* () {
-      yield* Effect.promise(() => mark(home, JSON.stringify({ migration: { backup: { path: "/b/kilo-legacy" } } })))
+      yield* Effect.promise(() =>
+        mark(
+          home,
+          JSON.stringify({ migration: { state: "done", backup: { path: "/b/kilo-legacy-v1", state: "passed" } } }),
+        ),
+      )
       const result = yield* opencode.spawn(["serve", "--port", "0"])
       opencode.expectExit(result, KiloMoved.CODE, "serve")
       expect(result.stderr).toContain(KiloMoved.MESSAGE)
       expect(result.stderr).toContain(KiloMoved.RESTORE)
-      expect(result.stderr).toContain("/b/kilo-legacy")
+      expect(result.stderr).toContain("Your Kilo v1 backup folder: /b/kilo-legacy-v1")
       expect(result.stdout).not.toContain("listening on")
       const db = yield* Effect.promise(() => fs.readdir(path.join(home, ".local/share", "kilo")))
       expect(db.filter((name) => name.endsWith(".db"))).toEqual([])
@@ -87,10 +90,12 @@ cliIt.live(
 )
 
 cliIt.live(
-  "account exits with the moved code",
+  "account exits with the moved code, and a skipped backup isn't named",
   ({ home, opencode }) =>
     Effect.gen(function* () {
-      yield* Effect.promise(() => mark(home))
+      yield* Effect.promise(() =>
+        mark(home, JSON.stringify({ migration: { backup: { path: "/b/kilo-legacy-v1", state: "skipped" } } })),
+      )
       const result = yield* opencode.spawn(["account", "status"])
       opencode.expectExit(result, KiloMoved.CODE, "account")
       expect(result.stderr).toContain(KiloMoved.MESSAGE)
@@ -100,16 +105,16 @@ cliIt.live(
 )
 
 cliIt.live(
-  "--version still works and KILO_V1_LEGACY=1 runs commands",
+  "--version still works, other commands stop, and KILO_V1_LEGACY=1 no longer skips the check",
   ({ home, opencode }) =>
     Effect.gen(function* () {
+      opencode.expectExit(yield* opencode.spawn(["debug", "paths"]), 0, "before")
       yield* Effect.promise(() => mark(home))
       opencode.expectExit(yield* opencode.spawn(["--version"]), 0, "version")
+      opencode.expectExit(yield* opencode.spawn(["debug", "paths"]), KiloMoved.CODE, "blocked")
       const legacy = yield* opencode.spawn(["debug", "paths"], { env: { KILO_V1_LEGACY: "1" } })
-      opencode.expectExit(legacy, 0, "legacy")
-      expect(legacy.stderr).not.toContain(KiloMoved.MESSAGE)
-      const blocked = yield* opencode.spawn(["debug", "paths"])
-      opencode.expectExit(blocked, KiloMoved.CODE, "blocked")
+      opencode.expectExit(legacy, KiloMoved.CODE, "legacy")
+      expect(legacy.stderr).toContain(KiloMoved.MESSAGE)
     }),
   60_000,
 )
