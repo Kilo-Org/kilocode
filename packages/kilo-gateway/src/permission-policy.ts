@@ -141,7 +141,7 @@ function resource(tool: string, input: string) {
 
 // Unlike resource globs, tool names, URL paths and shell arguments are case-sensitive even on Windows.
 // A wildcard can cross the command boundary, so fold by input position, not pattern token.
-function glob(input: string, pattern: string, fold = 0) {
+function glob(input: string, pattern: string, fold?: number) {
   let pos = 0
   let star = -1
   let retry = 0
@@ -153,7 +153,7 @@ function glob(input: string, pattern: string, fold = 0) {
       continue
     }
     const char = input.charAt(i)
-    if (token === "?" || token === char || (i < fold && token.toLowerCase() === char.toLowerCase())) {
+    if (token === "?" || token === char || (i < (fold ?? 0) && token.toLowerCase() === char.toLowerCase())) {
       pos++
       i++
       continue
@@ -163,7 +163,7 @@ function glob(input: string, pattern: string, fold = 0) {
     i = ++retry
   }
   // Kilo's final " *" also matches a command with no arguments.
-  return /^\**(?: \*)?$/.test(pattern.slice(pos))
+  return (fold === undefined ? /^\**$/ : /^\**(?: \*)?$/).test(pattern.slice(pos))
 }
 
 function endpoint(value?: string) {
@@ -237,26 +237,21 @@ export function decide(
   if (!policy.managed) return undefined
   const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
   let decision: PolicyAction | undefined
-  for (const layer of policy.policy.agent_permissions?.layers ?? []) {
-    const tool = layer.tools && Object.hasOwn(layer.tools, input.tool) ? layer.tools[input.tool] : undefined
+  function exact(layer: PolicyBlock, key: string) {
+    const tool = layer.tools && Object.hasOwn(layer.tools, key) ? layer.tools[key] : undefined
     if (typeof tool === "string") decision = restrict(decision, tool)
     if (typeof tool === "object") {
       if (!resources.length) decision = restrict(decision, tool.fallback)
       for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
     }
+  }
+  for (const layer of policy.policy.agent_permissions?.layers ?? []) {
+    exact(layer, input.tool)
     if (input.tool === "bash") decision = restrict(decision, shellDecision(layer.shell, input.shell))
     for (const origin of input.origins ?? []) {
       decision = restrict(decision, category(layer, origin))
       // A custom registration can also have a grouped permission (e.g. write -> edit).
-      if (
-        origin.kind === "custom" &&
-        origin.key !== input.tool &&
-        layer.tools &&
-        Object.hasOwn(layer.tools, origin.key)
-      ) {
-        const exact = layer.tools[origin.key]
-        decision = restrict(decision, typeof exact === "string" ? exact : exact?.fallback)
-      }
+      if (origin.kind === "custom" && origin.key !== input.tool) exact(layer, origin.key)
     }
     if (decision === "deny") return decision
   }

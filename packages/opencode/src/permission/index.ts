@@ -96,6 +96,7 @@ export interface Interface {
   ) => Effect.Effect<boolean>
   readonly pending: (id: string) => Effect.Effect<Request | undefined>
   readonly managedState: () => Effect.Effect<PermissionV1.ManagedState>
+  readonly unattended: (input: Managed.Check) => Effect.Effect<boolean>
   readonly authorizationScope: () => Effect.Effect<string>
   readonly canEnableUnrestricted: () => Effect.Effect<boolean>
   // kilocode_change end
@@ -699,6 +700,12 @@ const layer = Layer.effect(
       allowEverything,
       pending,
       managedState,
+      // kilocode_change start
+      unattended: (input) =>
+        authorize(input).pipe(
+          Effect.match({ onFailure: () => false, onSuccess: (result) => !result.ask && !result.manual }),
+        ),
+      // kilocode_change end
       authorizationScope,
       canEnableUnrestricted,
     }) // kilocode_change

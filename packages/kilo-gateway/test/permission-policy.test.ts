@@ -155,6 +155,34 @@ describe("member policy schema and evaluator", () => {
       expect(call(other)).toBe("ask")
   })
 
+  test("never treats the space before a tool wildcard as optional shell arguments", () => {
+    const parsed = policy({
+      schema_version: 2,
+      custom_tools: { fallback: "deny", rules: [{ pattern: "lint *", action: "allow" }] },
+      mcp_tools: { fallback: "deny", rules: [{ pattern: "* *", action: "allow" }] },
+    })
+    const call = (origin: PolicyTool) => decide(parsed, { tool: origin.key, origins: [origin] }, match)
+    expect(call({ kind: "custom", key: "lint" })).toBe("deny")
+    expect(call({ kind: "custom", key: "lint file" })).toBe("allow")
+    expect(call({ kind: "mcp", key: "catalog_search" })).toBe("deny")
+  })
+
+  test("applies resource rules for both a grouped permission and the registered custom key", () => {
+    const parsed = policy({
+      schema_version: 2,
+      tools: {
+        edit: { rules: [{ pattern: "/review/*", action: "ask" }], fallback: "allow" },
+        write: { rules: [{ pattern: "/secret/*", action: "deny" }], fallback: "allow" },
+      },
+    })
+    const call = (...resources: string[]) =>
+      decide(parsed, { tool: "edit", resources, origins: [{ kind: "custom", key: "write" }] }, match)
+    expect(call("/review/a", "/secret/b")).toBe("deny")
+    expect(call("/review/a")).toBe("ask")
+    expect(call("/other/a")).toBe("allow")
+    expect(call()).toBe("allow")
+  })
+
   test("keeps the complete server resource key and exact URL origins when applying category rules", () => {
     const url = "https://catalog.example.test/api"
     const parsed = policy({

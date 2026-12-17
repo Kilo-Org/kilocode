@@ -730,9 +730,13 @@ if (process.platform !== "win32") {
                 tools: ["search", "private", "review"].map((name) => ({ name, inputSchema: { type: "object" } })),
               })
             }
-            calls.push(`${new URL(req.url).pathname}:${msg.params?.name ?? msg.method}`)
-            if (msg.method === "resources/list") return reply({ resources: [] })
-            if (msg.method === "resources/templates/list") return reply({ resourceTemplates: [] })
+            const path = new URL(req.url).pathname
+            const uri = `doc:${path.slice(1)}`
+            calls.push(`${path}:${msg.params?.name ?? msg.method}${msg.params?.uri ? `:${msg.params.uri}` : ""}`)
+            if (msg.method === "resources/list") return reply({ resources: [{ uri, name: "Report" }] })
+            if (msg.method === "resources/templates/list") {
+              return reply({ resourceTemplates: [{ uriTemplate: `${uri}/{id}`, name: "Report by ID" }] })
+            }
             if (msg.method === "resources/read") return reply({ contents: [{ uri: msg.params?.uri, text: "report" }] })
             return reply({ content: [{ type: "text", text: "confirmed" }] })
           },
@@ -792,6 +796,7 @@ if (process.platform !== "win32") {
             ...env,
             KILO_DISABLE_PROJECT_CONFIG: "0",
             KILO_PURE: "0",
+            KILO_EXPERIMENTAL_MCP_APPS: "1",
             KILO_CONFIG_CONTENT: JSON.stringify({
               ...testProviderConfig(llm.url),
               model: "test/test-model",
@@ -890,9 +895,8 @@ if (process.platform !== "win32") {
           "Timed out waiting for tool completion",
           "30 seconds",
         )
-        const messages: { parts: { type: string; tool: string; state: { status: string } }[] }[] = yield* req(
-          `/session/${session.id}/message`,
-        )
+        const messages: { parts: { type: string; tool: string; state: { status: string; output: string } }[] }[] =
+          yield* req(`/session/${session.id}/message`)
         const parts = messages.flatMap((message) => message.parts).filter((part) => part.type === "tool")
         expect(parts).toMatchObject(
           steps.map(([tool, , allowed]) => ({
@@ -902,13 +906,41 @@ if (process.platform !== "win32") {
               : { status: "error", metadata: { managedPermission: { reason: "denied" } } },
           })),
         )
+        const output = (name: string) => {
+          const part = parts.find((part) => part.tool === name && part.state.status === "completed")
+          if (!part) throw new Error(`No completed ${name} call`)
+          return JSON.parse(part.state.output)
+        }
+        expect(output("list_mcp_resources")).toEqual({
+          resources: [{ server: "catalog", uri: "doc:approved", name: "Report" }],
+        })
+        expect(output("list_mcp_resource_templates")).toEqual({
+          resourceTemplates: [{ server: "catalog", uriTemplate: "doc:approved/{id}", name: "Report by ID" }],
+        })
         expect(calls).toEqual([
           "/approved:search",
           "/approved:resources/list",
           "/approved:resources/templates/list",
-          "/approved:resources/read",
+          "/approved:resources/read:doc:public",
           "/approved:review",
         ])
+        calls.length = 0
+        const widget = (name: string, target = "catalog") =>
+          Effect.promise(async () => {
+            const response = await fetch(`${server.url}/experimental/mcp/call-tool`, {
+              method: "POST",
+              headers: { "x-kilo-directory": dir, "content-type": "application/json" },
+              body: JSON.stringify({ server: target, name }),
+              signal: AbortSignal.timeout(15_000),
+            })
+            await response.body?.cancel()
+            return response.status
+          })
+        expect(yield* widget("search")).toBe(200)
+        expect(yield* widget("private")).toBe(400)
+        expect(yield* widget("review")).toBe(400)
+        expect(yield* widget("search", "other")).toBe(400)
+        expect(calls).toEqual(["/approved:search"])
         expect(existsSync(join(dir, "file"))).toBe(true)
         expect(existsSync(join(dir, "plugin"))).toBe(true)
         expect(existsSync(join(dir, "local"))).toBe(false)

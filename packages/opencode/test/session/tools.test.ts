@@ -66,6 +66,7 @@ const fakePermission = Permission.Service.of({
   allowEverything: () => Effect.succeed(true),
   canEnableUnrestricted: () => Effect.succeed(true),
   managedState: () => Effect.succeed({ status: "personal" }),
+  unattended: () => Effect.succeed(false),
   authorizationScope: () => Effect.succeed("personal"),
   pending: () => Effect.succeed(undefined),
   // kilocode_change end
