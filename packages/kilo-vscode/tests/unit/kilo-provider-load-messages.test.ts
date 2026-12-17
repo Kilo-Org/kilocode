@@ -1,9 +1,11 @@
 import { describe, it, expect, spyOn } from "bun:test"
-import type { SessionStatus } from "@kilocode/sdk/v2/client"
+import { createKiloClient, type SessionStatus } from "@kilocode/sdk/v2/client"
 import * as vscode from "vscode"
 import type { PartUpdate } from "../../src/shared/stream-messages"
 import type { AbortRequest, ClearSessionRequest } from "../../webview-ui/src/types/messages/webview-messages"
 import { REVERT_ERROR_CODE } from "../../src/shared/revert-error"
+import { withAccountTransition } from "../../src/kilo-provider/account-generation"
+import type { SessionDollarTarget } from "../../webview-ui/src/types/messages"
 
 // vscode mock is provided by the shared preload (tests/setup/vscode-mock.ts)
 const { KiloProvider, unwrapSyncEvent } = await import("../../src/KiloProvider")
@@ -237,6 +239,7 @@ function createConnection(client: ReturnType<typeof createClient> | null) {
     getConnectionError: () => null,
     resolveEventSessionId: () => undefined,
     recordMessageSessionId: () => undefined,
+    clearPermissionSession: () => undefined,
     prepareTools: async (_dir: string) => {},
     notifyNotificationDismissed: () => undefined,
     pruneSession: () => undefined,
@@ -249,6 +252,7 @@ function createConnection(client: ReturnType<typeof createClient> | null) {
 
 type ProviderInternals = {
   connectionState: State
+  isWebviewReady: boolean
   loadMessagesAbort: AbortController | null
   webview: { postMessage: (message: unknown) => Promise<unknown> } | null
   currentSession: { id: string; directory?: string; cost?: number; revert?: { messageID: string } } | null
@@ -273,7 +277,8 @@ type ProviderInternals = {
   setupWebviewMessageHandler: (webview: unknown) => void
   handleAbort: (sid?: string, scope?: "session" | "tree") => Promise<void>
   resolveSession: (sid?: string, draft?: string, context?: string, dir?: string) => Promise<unknown>
-  handleCostAlertResponse: (sid: string, limit: number, response: "continue" | "stop") => Promise<void>
+  handleCostAlertResponse: (sid: string, id: string, response: "continue" | "stop") => Promise<void>
+  fetchAndSendDollars: (target: SessionDollarTarget, id: string) => Promise<void>
   setMaxCost: (value: unknown) => void
   handleRevertSession: (sid: string, messageID: string) => Promise<void>
   handleUnrevertSession: (sid: string) => Promise<void>
@@ -316,6 +321,13 @@ function status(internal: ProviderInternals, type: "busy" | "idle", directory = 
 
 function mockMaxCost(internal: ProviderInternals, value: number) {
   internal.setMaxCost(value)
+}
+
+function costAlert(sent: unknown[]) {
+  return sent.find(
+    (value): value is { type: "sessionCostAlert"; alertID: string } =>
+      typeof value === "object" && value !== null && "type" in value && value.type === "sessionCostAlert",
+  )!
 }
 
 describe("KiloProvider.handleAbort", () => {
@@ -1573,6 +1585,66 @@ describe("KiloProvider.handleLoadMessages / cold tail", () => {
 })
 
 describe("KiloProvider.handleLoadMessages / slim payload", () => {
+  it("routes visibility through the existing SDK and drops in-flight data after an org or worktree change", async () => {
+    const pending = new Map<string, ReturnType<typeof Promise.withResolvers<Response>>>()
+    const requests: Array<{ path: string; dir: string | null }> = []
+    const sdk = createKiloClient({
+      baseUrl: "http://127.0.0.1:4096",
+      fetch: (request) => {
+        const url = new URL(request.url)
+        requests.push({ path: url.pathname, dir: url.searchParams.get("directory") })
+        const result = pending.get(url.pathname)
+        if (result) return result.promise
+        return Promise.resolve(Response.json({ status: "restricted" }))
+      },
+    })
+    const client = createClient()
+    Object.assign(client.session, {
+      visibility: sdk.session.visibility.bind(sdk.session),
+      cloudVisibility: sdk.session.cloudVisibility.bind(sdk.session),
+    })
+    const { provider, internal, sent } = makeProvider(client)
+    const target = { source: "local", sessionID: "s1" } as const
+    const route = "/session/s1/visibility"
+    try {
+      internal.isWebviewReady = true
+      provider.setSessionDirectory("s1", "/repo/old")
+      const old = Promise.withResolvers<Response>()
+      pending.set(route, old)
+      const run = internal.fetchAndSendDollars(target, "stale-route")
+      await Promise.resolve()
+      provider.setSessionDirectory("s1", "/repo/new")
+      old.resolve(Response.json({ status: "visible" }))
+      await run
+      expect(sent).not.toContainEqual(expect.objectContaining({ requestID: "stale-route" }))
+
+      const changed = Promise.withResolvers<Response>()
+      pending.set(route, changed)
+      const raced = internal.fetchAndSendDollars(target, "stale-org")
+      const finish = Promise.withResolvers<void>()
+      const switching = withAccountTransition(() => finish.promise)
+      await internal.fetchAndSendDollars(target, "during-org")
+      changed.resolve(Response.json({ status: "visible" }))
+      await raced
+      internal.isWebviewReady = false
+      finish.resolve()
+      await switching
+      expect(sent).toContainEqual(expect.objectContaining({ type: "sessionDollarsInvalidated", blocked: true }))
+      expect(sent).not.toContainEqual(expect.objectContaining({ requestID: "stale-org" }))
+      expect(sent).not.toContainEqual(expect.objectContaining({ requestID: "during-org", data: { status: "visible" } }))
+      expect(requests.filter((item) => item.path === route)).toEqual([
+        { path: route, dir: "/repo/old" },
+        { path: route, dir: "/repo/new" },
+      ])
+
+      await internal.fetchAndSendDollars({ source: "cloud", sessionID: "s1" }, "cloud")
+      expect(requests.at(-1)).toEqual({ path: "/kilocode/session-visibility/cloud/s1", dir: "/repo" })
+      expect(sent.at(-1)).toMatchObject({ source: "cloud", requestID: "cloud", data: { status: "restricted" } })
+    } finally {
+      provider.dispose()
+    }
+  })
+
   it("shows a cost alert even when cost arrives after the session is idle", () => {
     const client = createClient()
     const { internal, sent } = makeProvider(client)
@@ -1594,9 +1666,11 @@ describe("KiloProvider.handleLoadMessages / slim payload", () => {
       },
     })
 
-    expect(sent).toContainEqual({
+    expect(costAlert(sent)).toMatchObject({
       type: "sessionCostAlert",
       sessionID: "s1",
+      alertID: expect.any(String),
+      route: expect.any(String),
       limit: 1,
       cost: "$1.46",
     })
@@ -1616,7 +1690,7 @@ describe("KiloProvider.handleLoadMessages / slim payload", () => {
       },
     })
 
-    expect(chat.sent).toContainEqual({
+    expect(costAlert(chat.sent)).toMatchObject({
       type: "sessionCostAlert",
       sessionID: "s1",
       limit: 1,
@@ -1630,7 +1704,12 @@ describe("KiloProvider.handleLoadMessages / slim payload", () => {
     mockMaxCost(internal, 1)
     internal.trackedSessionIds.add("s1")
 
-    await internal.handleCostAlertResponse("s1", 1, "continue")
+    internal.handleEvent({
+      type: "session.updated",
+      properties: { sessionID: "s1", info: { id: "s1", cost: 1.46 } },
+    })
+    await internal.handleCostAlertResponse("s1", costAlert(sent).alertID, "continue")
+    status(internal, "busy")
     sent.length = 0
     internal.handleEvent({
       type: "session.updated",
@@ -1671,7 +1750,8 @@ describe("KiloProvider.handleLoadMessages / slim payload", () => {
         },
       },
     })
-    await internal.handleCostAlertResponse("s1", 1, "stop")
+    const old = costAlert(sent).alertID
+    await internal.handleCostAlertResponse("s1", old, "stop")
 
     // Same run: alert already shown, no duplicate within same run
     sent.length = 0
@@ -1709,12 +1789,16 @@ describe("KiloProvider.handleLoadMessages / slim payload", () => {
       },
     })
 
-    expect(sent).toContainEqual({
+    expect(costAlert(sent)).toMatchObject({
       type: "sessionCostAlert",
       sessionID: "s1",
       limit: 1,
       cost: "$1.46",
     })
+    expect(costAlert(sent).alertID).not.toBe(old)
+    const count = client.aborted.length
+    await internal.handleCostAlertResponse("s1", old, "stop")
+    expect(client.aborted).toHaveLength(count)
   })
 
   it("alerts from message.updated assistant cost — the reliable cost signal", () => {
@@ -1731,7 +1815,7 @@ describe("KiloProvider.handleLoadMessages / slim payload", () => {
       },
     })
 
-    expect(sent).toContainEqual({
+    expect(costAlert(sent)).toMatchObject({
       type: "sessionCostAlert",
       sessionID: "s1",
       limit: 1,
@@ -1862,10 +1946,11 @@ describe("KiloProvider.handleLoadMessages / slim payload", () => {
       },
     })
 
-    await internal.handleCostAlertResponse("s1", 1, "stop")
+    const id = costAlert(sent).alertID
+    await internal.handleCostAlertResponse("s1", id, "stop")
 
     expect(client.aborted).toContainEqual({ sessionID: "s1", directory: "/repo" })
-    expect(sent).toContainEqual({ type: "sessionCostAlertResolved", sessionID: "s1", limit: 1 })
+    expect(sent).toContainEqual({ type: "sessionCostAlertResolved", sessionID: "s1", alertID: id })
     expect(sent).not.toContainEqual({ type: "sessionTurnClosed", sessionID: "s1", reason: "interrupted" })
   })
 

@@ -7,6 +7,7 @@ import { fileURLToPath } from "url"
 import fs from "node:fs"
 import path from "node:path"
 import * as KiloSbom from "./kilocode/sbom"
+import { NpmPublish } from "./kilocode/npm-publish"
 import * as Stage from "../../../script/kilocode/publish-stage"
 import * as Artifact from "../../../script/kilocode/sbom/artifact"
 import type { Manifest } from "../../../script/kilocode/sbom/index"
@@ -25,42 +26,26 @@ const evidence: Manifest.Entry[] = []
 const pending: { name: string; version: string; path: string }[] = []
 
 /** Record SBOM evidence for one npm tarball, or an explicit failure entry that keeps its digest. */
-async function describe(file: string | undefined, name: string, version: string) {
-  const described = file
-    ? await KiloSbom.npmPackage({
-        file,
-        name,
-        release: { version, channel: Script.channel },
-        out: path.resolve("dist"),
-      }).catch((err) => {
-        console.error(`sbom: could not describe ${name}@${version}`, err)
-        return undefined
-      })
-    : undefined
+async function describe(file: string, name: string, version: string) {
+  const described = await KiloSbom.npmPackage({
+    file,
+    name,
+    release: { version, channel: Script.channel },
+    out: path.resolve("dist"),
+  }).catch((err) => {
+    console.error(`sbom: could not describe ${name}@${version}`, err)
+    return undefined
+  })
   evidence.push(
     described?.entry ?? {
-      artifact: file ? path.basename(file) : `${name}@${version}`,
-      sha256: file ? await Artifact.digest(file) : "",
+      artifact: path.basename(file),
+      sha256: await Artifact.digest(file),
       distribution: "npm",
       error: `SBOM generation failed for ${name}@${version}`,
     },
   )
 }
 
-/** Fetch the tarball the registry actually serves for an already-published version. */
-async function registry(name: string, version: string) {
-  const dest = path.resolve("dist", ".sbom-registry")
-  await fs.promises.mkdir(dest, { recursive: true })
-  const out = await $`npm pack ${name}@${version} --pack-destination ${dest} --json`
-    .quiet()
-    .json()
-    .catch((err) => {
-      console.error(`sbom: could not fetch published ${name}@${version}`, err)
-      return undefined
-    })
-  const filename = (out as { filename?: string }[] | undefined)?.at(0)?.filename
-  return filename ? path.join(dest, filename) : undefined
-}
 // kilocode_change end
 
 async function published(name: string, version: string) {
@@ -73,10 +58,15 @@ async function publish(dir: string, name: string, version: string) {
   if (process.platform !== "win32") await $`chmod -R 755 .`.cwd(dir)
   if (await published(name, version)) {
     console.log(`already published ${name}@${version}`)
-    // kilocode_change start - a re-run must still describe what the registry
-    // serves, otherwise the distribution manifest shrinks and its upload would
-    // replace the complete evidence from the first run.
-    await describe(await registry(name, version), name, version)
+    // kilocode_change start - verify the tarball the registry serves still carries the signed executable.
+    const found = await NpmPublish.registry(name, version, async (file) => {
+      if (name.startsWith("@kilocode/cli-darwin-")) {
+        await NpmPublish.verifyExecutable(file, path.join(dir, "bin/kilo"), `${name}@${version}`)
+      }
+      await describe(file, name, version)
+      return true
+    })
+    if (!found) throw new Error(`Could not verify the existing package ${name}@${version}`)
     // kilocode_change end
     return
   }

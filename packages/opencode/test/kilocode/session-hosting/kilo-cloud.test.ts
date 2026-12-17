@@ -137,8 +137,11 @@ function message(sessionID: string, id: string) {
 
 const signedIn = () => CONTROL
 
-function client(url: string, token: string | undefined) {
-  return kiloCloud({ account: testAccount(token), env: testHostedEnv(url) })
+function client(url: string, token: string | undefined, organizationID?: string) {
+  return kiloCloud({
+    account: testAccount(token, "local-fixture-user", organizationID),
+    env: testHostedEnv(url),
+  })
 }
 
 const hosted: HostedSessionID = { providerID: PROVIDER, sessionID: SESSION }
@@ -193,22 +196,21 @@ it.effect("normalizes an idle-stopped transcript into native models without a li
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
-it.effect("refuses an organization for every read operation before any Cloud request", () => {
+it.effect("uses one resolved organization for every session read operation", () => {
   const app = harness()
   return Effect.gen(function* () {
-    const cloud = client(app.url, signedIn())
+    const cloud = client(app.url, signedIn(), ORG)
     if (!cloud.membership) throw new Error("Kilo Cloud must resolve workspace membership")
-    const reads: Effect.Effect<unknown, unknown>[] = [
-      cloud.list({ organizationID: ORG }),
-      cloud.get({ id: hosted, organizationID: ORG }),
-      cloud.transcript({ id: hosted, organizationID: ORG }),
-      cloud.attach({ id: hosted, organizationID: ORG }),
-      cloud.membership({ id: hosted, organizationID: ORG }),
-    ]
-    for (const read of reads) {
-      expect(yield* Effect.flip(read)).toMatchObject({ code: "organization_sign_in_required", retryable: false })
-    }
-    expect(app.calls).toHaveLength(0)
+    expect(yield* cloud.list({ organizationID: ORG })).toMatchObject({ items: expect.any(Array) })
+    expect(yield* cloud.get({ id: hosted, organizationID: ORG })).toMatchObject({ id: hosted })
+    expect(yield* cloud.transcript({ id: hosted, organizationID: ORG })).toMatchObject({ items: expect.any(Array) })
+    expect(yield* cloud.attach({ id: hosted, organizationID: ORG })).toMatchObject({
+      session: hosted,
+      organizationID: ORG,
+    })
+    expect(yield* cloud.membership({ id: hosted, organizationID: ORG })).toBeUndefined()
+    expect(app.calls).toHaveLength(5)
+    expect(app.calls.every((call) => call.org === ORG)).toBe(true)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 

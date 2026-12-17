@@ -7,6 +7,70 @@ description: "New features, improvements, bug fixes, and security updates in eac
 
 Kilo Desktop updates itself automatically on macOS and Windows, and tells you when an update is available on Linux (see [Updates](/docs/desktop/installation#updates)). To check which version you're running or to install an update, open the **About** section of the [General settings](/docs/desktop/settings/general#about).
 
+## Kilo Desktop 1.0.2
+
+Released December 11, 2026
+
+**What's new**
+
+- Open the Kilo Desktop documentation from **Settings → About**, or on macOS from **Help → Documentation**.
+- Choose any accent color with **Custom color** in **Settings → Appearance**.
+- A package install link can now install several packages at once.
+- Local model downloads are faster, retry when the connection drops, and continue where they left off.
+
+**Improvements and bug fixes**
+
+- Environment dialogs in Settings now offer only the channels in your conda settings, and explain why a search, update check, or install was refused.
+- Conda now trusts your operating system's certificates, so installs work on networks that inspect HTTPS traffic.
+- Agent tabs now show their chat's title.
+- The sidebar update notice has a new design, and selecting it shows the release notes.
+- Settings, menus, and tooltips have a refreshed look, and the **App Navigation** shortcuts no longer need expanding.
+- Sending a message without an available model now explains why instead of showing *Working…* forever.
+- Anaconda sign-in no longer fails when port 8000 is in use.
+- Subagent permission prompts raised while you were away from the chat now appear.
+- Notifications now show above open dialogs, including Settings.
+- Fixed the window going blank after clicking a link to a file outside the workspace.
+- Fixed the **Read** button doing nothing on the first launch of the day.
+- On Windows, Smart App Control no longer blocks Kilo Desktop at launch.
+
+## Kilo Desktop 1.0.1
+
+Released December 7, 2026
+
+**What's new**
+
+- The new reading mode shows chats, plans, and Markdown files full-window. Select **Read** under a reply, or press ⌘⇧F (macOS) or Ctrl+Shift+F (Windows/Linux).
+- Save text from replies and bookmark chats, then find them on the new **Saved** page in the sidebar.
+- You can now edit a message you've already sent, or fork the chat from it with **Fork to new chat**.
+- Create a workspace by cloning a GitHub repository or a Git URL, or in a new empty folder.
+- Settings now opens over your work, and **Search settings** finds individual settings and shortcuts.
+- **Add AI Provider** now searches every provider, and some providers, such as OpenAI with ChatGPT Plus or Pro, connect by signing in through your browser.
+- Right-click a file or folder in Files to rename it, move it to the Trash, or show it in Finder or File Explorer.
+- Right-click a tab to close several tabs at once or move it to another tab group or window.
+- You can now group the session list by workspace board column.
+- You can choose to send messages with ⌘↩ (macOS) or Ctrl+Enter (Windows/Linux) instead of Enter.
+- The line under the message box shows how much of the context window the chat is using.
+- Kilo Desktop is now available as an `.rpm` package for Fedora, RHEL 9, and compatible Linux distributions.
+
+**Improvements and bug fixes**
+
+- You can again choose the modifier keys for the numbered tab and session shortcuts, in **Settings → Shortcuts → App Navigation**.
+- When a conda install is blocked by your organization's package policy or needs an Anaconda sign-in, Kilo Desktop now explains why.
+- Conda installs now prefer Anaconda's **Main** channel over conda-forge.
+- In the local model server, **Add model** now offers **Anaconda** and **Local GGUF**.
+- When a commit fails, for example because of a pre-commit hook, the output opens in a dialog with **Fix in chat**.
+- The agent now asks before it uses a notebook outside the chat's workspace.
+- **Open with** now finds editors installed without a command-line launcher.
+- Switching models in a chat restores the effort you last used with that model.
+- Text you type on the New Session page is no longer lost when you switch sessions or reload.
+- Kilo Desktop now tells you when your Kilo sign-in has expired, and keeps your chats on the Kilo model you chose.
+- If workspaces or sessions from the previous version weren't brought over, Kilo Desktop tells you and tries again at the next launch.
+- Branch names with spaces now become hyphenated, and the branch picker opens instantly in large repositories.
+- Switching sessions no longer reloads terminals and HTML pages.
+- Fixed reply text going missing while a reply streams.
+- In **Automatically approve** mode, sessions and tabs no longer flash as waiting.
+- Error reports no longer include credentials such as API keys and tokens.
+
 ## Kilo Desktop 1.0.0
 
 Released November 17, 2026

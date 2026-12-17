@@ -14,6 +14,7 @@ import ai.kilocode.backend.migration.LegacyMigrationStatus
 import ai.kilocode.backend.telemetry.KiloBackendTelemetry
 import ai.kilocode.log.KiloLog
 import ai.kilocode.backend.workspace.KiloBackendWorkspaceManager
+import ai.kilocode.backend.workspace.sameDirectory
 import ai.kilocode.jetbrains.api.client.DefaultApi
 import ai.kilocode.jetbrains.api.infrastructure.ClientError
 import ai.kilocode.jetbrains.api.infrastructure.ClientException
@@ -700,7 +701,7 @@ class KiloBackendAppService private constructor(
     private suspend fun fetchProfile(strict: Boolean = false): FetchResult<ProfileSnapshot?> {
         val http = connection.appLoadClient
             ?: return if (strict) FetchResult.fail("profile", detail = "Not connected") else FetchResult.ok(null)
-        val request = Request.Builder().url("http://127.0.0.1:$port/kilo/profile").header("Accept", "application/json").build()
+        val request = Request.Builder().url("http://127.0.0.1:$port/kilo/profile?scope=policy").header("Accept", "application/json").build()
         return try {
             withContext(Dispatchers.IO) {
                 http.newCall(request).execute().use { response ->
@@ -722,7 +723,12 @@ class KiloBackendAppService private constructor(
                         else -> {
                             val json = Serializer.kotlinxSerializationJson
                             val wire = json.parseToJsonElement(body)
-                            val profile = json.decodeFromJsonElement<KiloProfile200Response>(wire)
+                            // The Kotlin generator flattens ClientContext's mutually exclusive union branches.
+                            // Neither metadata field is consumed here, so keep it out of generated-model decoding.
+                            val payload = if (wire is JsonObject) {
+                                JsonObject(wire.filterKeys { it != "clientContext" && it != "workDenied" })
+                            } else wire
+                            val profile = json.decodeFromJsonElement<KiloProfile200Response>(payload)
                             val version = activeAccountVersion((wire as? JsonObject)?.get("accountVersion"))
                             log.info("Profile: ${profile.profile.email}")
                             FetchResult.ok(ProfileSnapshot(profile, version))
@@ -857,10 +863,8 @@ class KiloBackendAppService private constructor(
     private fun updateManagedAccount(status: ManagedAuthStatus?) {
         val fresh = status?.account
         accounts.observeVersion(status?.version)
-        // The CLI exposes legacy auth presence only; the host never inspects a credential.
-        managedReconnectEligible = fresh != null &&
-            (fresh.state == "signed_out" || fresh.state == "failed") &&
-            status?.legacyAccount == true
+        // Reconnect re-enrolls the same account so a device can pick up newer scopes.
+        managedReconnectEligible = fresh != null && (fresh.state == "signed_out" || fresh.state == "failed")
         managedAccount = fresh
     }
 
@@ -1019,9 +1023,10 @@ class KiloBackendAppService private constructor(
      * - `global.disposed` — the CLI server's global context was torn down
      *   (e.g. during a restart). Triggers a full reload to re-populate all data.
      *
-     * - `server.instance.disposed` — a specific server instance was disposed.
-     *   Same effect as `global.disposed` — triggers a full reload so downstream
-     *   project services pick up the new state.
+     * - `server.instance.disposed` — a specific server instance was disposed. Only sessions in
+     *   that instance's directory were cancelled, so only they are interrupted; app-level data
+     *   is global and stays valid, and each project workspace reloads itself when its own
+     *   directory is disposed. A payload without a directory keeps the old full-reload fallback.
      *
      * Idempotent — only one watcher runs at a time.
      */
@@ -1047,10 +1052,16 @@ class KiloBackendAppService private constructor(
                             if (current is KiloAppState.Ready) load()
                         }
                         "server.instance.disposed" -> {
-                            reportDisposal("server.instance.disposed")
-                            log.info("SSE server.instance.disposed — triggering full application reload")
-                            val current = _appState.value
-                            if (current is KiloAppState.Ready) load()
+                            val dir = KiloCliDataParser.extractEventDirectory(event.data)
+                            if (dir == null) {
+                                reportDisposal("server.instance.disposed")
+                                log.info("SSE server.instance.disposed without a directory — triggering full application reload")
+                                val current = _appState.value
+                                if (current is KiloAppState.Ready) load()
+                            } else {
+                                reportDisposal("server.instance.disposed", dir)
+                                log.info("SSE server.instance.disposed — scoped to $dir; skipping application reload")
+                            }
                         }
                     }
                 }
@@ -1064,14 +1075,26 @@ class KiloBackendAppService private constructor(
      * Disposing an instance cancels every runner it owns, and the CLI reports that as the same
      * `MessageAbortedError` a user Stop produces. Naming the cause here is the only way the UI can
      * tell the difference and explain itself instead of quietly reporting "Stopped".
+     *
+     * When [directory] is set, only sessions whose own directory matches it were owned by the
+     * disposed instance; a worktree teardown must not badge or interrupt sessions in other
+     * worktrees that are still running.
      */
-    private fun reportDisposal(event: String) {
-        val active = sessions.statuses.value.filterValues { it.type != "idle" }
+    private fun reportDisposal(event: String, directory: String? = null) {
+        val active = sessions.statuses.value.filterValues { it.type != "idle" }.filterKeys { id ->
+            if (directory == null) return@filterKeys true
+            val dir = hosted.directory(id) ?: sessions.sessionDirectory(id)
+            sameDirectory(dir, directory)
+        }
         if (active.isEmpty()) return
-        log.warn("SSE $event while sessions are active; sessions may be cancelled count=${active.size} statuses=${active.values.map { it.type }.distinct()}")
-        // Badged here rather than off the event below, because the reload that follows this restarts the
-        // activity collector and the event could be dropped in the gap. Both still matter: the badge
-        // marks the worktree row, the event lets the open session name its own reason.
+        log.warn(
+            "SSE $event while sessions are active; sessions may be cancelled count=${active.size} " +
+                "statuses=${active.values.map { it.type }.distinct()}" +
+                if (directory != null) " directory=$directory" else "",
+        )
+        // Badged here rather than off the event below, because a global reload restarts the activity
+        // collector and the event could be dropped in the gap. Both still matter: the badge marks the
+        // worktree row, the event lets the open session name its own reason.
         activity.interrupt(active.keys)
         chat.interrupt(active.keys, ChatEventDto.SessionInterrupted.RELOAD)
     }
@@ -1577,14 +1600,20 @@ class KiloBackendAppService private constructor(
             mapOf("organizationId" to (organizationId?.let { JsonPrimitive(it) } ?: JsonNull)),
         ).toString()
         val request = Request.Builder()
-            .url("http://127.0.0.1:$port/kilo/organization")
+            .url("http://127.0.0.1:$port/kilo/organization?scope=policy")
             .header("Accept", "application/json")
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()
         withContext(Dispatchers.IO) {
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("Organization switch failed: HTTP ${response.code} ${response.message}")
+                    val text = response.body.string()
+                    val failure = responseFailure(response.code, response.message, text)
+                    logFailure("Organization switch failed", failure)
+                    // A managed refusal (409) carries its human-readable reason in the body's
+                    // `message` member; surface that instead of the bare status line.
+                    val detail = organizationRefusalMessage(text) ?: failure.message
+                    throw LoadFailure(LoadError("organization", response.code, detail))
                 }
             }
         }
@@ -1608,6 +1637,12 @@ class KiloBackendAppService private constructor(
         if (fast) server.closeForShutdown() else server.dispose()
     }
 }
+
+/** The `message` member of a structured CLI refusal body, or null when the body carries none. */
+internal fun organizationRefusalMessage(body: String): String? = runCatching {
+    val member = (Json.parseToJsonElement(body) as? JsonObject)?.get("message") as? JsonPrimitive
+    member?.contentOrNull?.takeIf { it.isNotBlank() }
+}.getOrNull()
 
 private fun summary(patch: ConfigPatchDto): String {
     val values = patch.values.keys.sorted().joinToString(",").ifEmpty { "none" }
@@ -1692,11 +1727,9 @@ internal class LoadFailure(val error: LoadError) : Exception("Failed to load ${e
 /** A newer CLI account transition owns the state stream now. */
 internal class AccountSuperseded : Exception()
 
-/** One `GET /kilo/auth-status` answer: the managed projection and legacy-presence flag. */
+/** One `GET /kilo/auth-status` answer: the managed projection. */
 internal data class ManagedAuthStatus(
     val account: ManagedAccountStateDto?,
-    /** The CLI's presence-only marker for an existing legacy Kilo auth entry. */
-    val legacyAccount: Boolean,
     val version: CliAccountVersion? = null,
     val legacySignedIn: Boolean = false,
     val managed: Boolean = account != null,
@@ -1711,26 +1744,19 @@ internal data class ManagedAuthStatus(
 /**
  * Parses `GET /kilo/auth-status`.
  *
- * The optional `uts` member marks managed mode; `legacyAccount` is a presence boolean for an
- * existing legacy Kilo auth entry (the host never reads or decodes it). A missing `uts` or a
- * missing/malformed `legacyAccount` never grants eligibility.
+ * The optional `uts` member marks managed mode; an absent `uts` is an older CLI and never grants eligibility.
  */
 internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
     val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
     val uts = obj["uts"] as? JsonObject
-    val legacy = (obj["legacyAccount"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
-        ?: (uts?.get("legacyAccount") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
-        ?: false
     if (uts == null) return ManagedAuthStatus(
         account = null,
-        legacyAccount = legacy,
-        // Older CLIs can report an active account without a version. A missing or false
-        // legacy answer cannot override a refused removal.
+        // Older CLIs can report an active account without a version.
         legacySignedIn = !obj.containsKey("uts") && obj["authenticated"] == JsonPrimitive(true),
         managed = obj.containsKey("uts"),
     )
     val state = (uts["state"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-        ?: return ManagedAuthStatus(account = null, legacyAccount = legacy, managed = true)
+        ?: return ManagedAuthStatus(account = null, managed = true)
     val rawVersion = uts["version"]
     val version = when {
         state == "signed_in" -> activeAccountVersion(rawVersion)
@@ -1745,7 +1771,6 @@ internal fun parseManagedAuthStatus(text: String): ManagedAuthStatus? {
             reason = (uts["reason"] as? JsonPrimitive)?.contentOrNull,
             retryAfterSeconds = (uts["retryAfterSeconds"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull(),
         ),
-        legacyAccount = legacy,
         version = version,
     )
 }

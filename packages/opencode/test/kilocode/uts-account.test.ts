@@ -1,16 +1,36 @@
 import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
+import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
+import { generateText } from "ai"
 import { z } from "zod"
-import { HostedScopes, client, managedEventServiceBase, type PolicyGrant } from "../../src/kilocode/account/uts"
+import {
+  HostedOrganizationRepositoryScope,
+  HostedScopes,
+  client,
+  managedEventServiceBase,
+  type PolicyGrant,
+} from "../../src/kilocode/account/uts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { localAccount } from "../../src/kilocode/account/local"
+import { fileCredentials } from "../../src/kilocode/account/file"
+import { localAccount, type LocalAccount } from "../../src/kilocode/account/local"
+import { managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { accountStoreVersion, withAccountStore } from "../../src/kilocode/account/store"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import {
+  gatewayBase,
+  invalidateCatalog,
+  languageModel,
+  readCatalog,
+  recordModel,
+  type ManagedCatalog,
+} from "@/kilocode/provider/uts-gateway"
 import { ModelsDev } from "@/provider/models"
+import { Provider } from "@/provider/provider"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { resolve } from "@/kilocode/permission/managed-context"
 import { Effect } from "effect"
@@ -24,6 +44,7 @@ const liveScope = "session-ingest:live.connect"
 const policyScope = "kilo-api:permission-policy.read"
 const ingestScope = "session-ingest:sessions.write"
 const eventScope = "event-service:events.subscribe"
+const sessionReadScope = "kilo-api:cloud-agent.sessions.read"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -68,6 +89,195 @@ function transport(fn: (request: Request) => Response | Promise<Response>) {
   return async (url: string, init: RequestInit) => fn(new Request(url, init))
 }
 
+test("keeps personal, shared organization and dedicated organization cloud session credentials separate", async () => {
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  const orgC = randomUUID()
+  const policySid = randomUUID()
+  const policyRefresh = refreshOf(policySid)
+  const mints: Array<string | null> = []
+  const reads: Array<string | undefined> = []
+  let refuse = false
+  const oauth = client("development", transport(async (request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/token") {
+      const form = await request.formData()
+      expect(form.get("scope")).toBe(sessionReadScope)
+      expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
+      const org = form.get("org")
+      expect(typeof org === "string" || org === null).toBe(true)
+      mints.push(typeof org === "string" ? org : null)
+      const dedicated = form.get("refresh_token") === policyRefresh
+      return tokens(undefined, {
+        scope: sessionReadScope,
+        org: dedicated ? orgC : org ?? undefined,
+        sid: dedicated ? policySid : sid,
+      })
+    }
+    expect(url.origin).toBe(process.env.KILO_API_URL ? new URL(process.env.KILO_API_URL).origin : "http://localhost:3000")
+    expect(url.pathname).toBe("/api/trpc/cliSessionsV2.list")
+    expect(JSON.parse(url.searchParams.get("input") ?? "")).toEqual({ limit: 50 })
+    expect(request.redirect).toBe("error")
+    const claims = JSON.parse(Buffer.from(request.headers.get("authorization")?.split(".")[1] ?? "", "base64url").toString())
+    reads.push(claims.org)
+    return refuse ? new Response(null, { status: 403 }) : Response.json({})
+  }))
+  const read = (policy?: typeof grant & { org: string }) =>
+    oauth.sessionRead(grant, policy, { procedure: "cliSessionsV2.list", input: { limit: 50 } }, signal, () => {})
+  await read()
+  await read({ ...grant, org: orgA })
+  await read({ ...grant, org: orgB })
+  await read({ ...grant, org: orgA })
+  await read()
+  await read({ ...grant, org: orgC, refresh: policyRefresh, sid: policySid })
+  expect(mints).toEqual([null, orgA, orgB, null])
+  expect(reads).toEqual([undefined, orgA, orgB, orgA, undefined, orgC])
+  refuse = true
+  expect((await read({ ...grant, org: orgA })).status).toBe(403)
+  refuse = false
+  await read({ ...grant, org: orgA })
+  await read()
+  expect(mints).toEqual([null, orgA, orgB, null, orgA])
+})
+
+test("rejects old or incorrectly bound cloud session grants without dispatching to the receiver", async () => {
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policy = { ...grant, org, sid: policySid, refresh: refreshOf(policySid) }
+  let outcome: "invalid_scope" | "invalid_grant" | "interaction_required" | "wrong_org" = "invalid_scope"
+  let reads = 0
+  const oauth = client("development", transport((request) => {
+    if (new URL(request.url).pathname !== "/token") {
+      reads++
+      return Response.json({})
+    }
+    if (outcome === "wrong_org") return tokens(undefined, { scope: sessionReadScope, sid: policySid })
+    return Response.json({ error: outcome }, { status: 400 })
+  }))
+  const run = (selected?: typeof policy) =>
+    oauth.sessionRead(grant, selected, { procedure: "cliSessionsV2.list", input: {} }, signal, () => {})
+  await expect(run()).rejects.toMatchObject({ reason: "reconnect_required" })
+  await expect(run(policy)).rejects.toMatchObject({
+    reason: "reconnect_required",
+    message: "Authorize the selected organization again to read cloud sessions.",
+  })
+  outcome = "invalid_grant"
+  await expect(run(policy)).rejects.toMatchObject({
+    reason: "reconnect_required",
+    message: "Authorize the selected organization again to read cloud sessions.",
+  })
+  await expect(run()).rejects.toMatchObject({ reason: "inactive" })
+  outcome = "interaction_required"
+  await expect(run(policy)).rejects.toMatchObject({ reason: "organization_access_blocked" })
+  outcome = "wrong_org"
+  await expect(run(policy)).rejects.toThrow("Unexpected Kilo grant binding")
+  expect(reads).toBe(0)
+})
+
+test("mints fresh hosted credentials from personal, shared, and dedicated organization grants", async () => {
+  const shared = randomUUID()
+  const dedicated = randomUUID()
+  const policySid = randomUUID()
+  const policyRefresh = refreshOf(policySid)
+  const forms: Array<{ refresh: string; scope: string; resource: string; org: string | null }> = []
+  let attempt = 0
+  let failure: "interaction_required" | "invalid_grant" | "invalid_scope" | "wrong_org" | undefined
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      const form = new URLSearchParams(await request.text())
+      const binding = form.get("org")
+      forms.push({
+        refresh: form.get("refresh_token") ?? "",
+        scope: form.get("scope") ?? "",
+        resource: form.get("resource") ?? "",
+        org: binding,
+      })
+      if (failure === "invalid_grant" || failure === "invalid_scope" || failure === "interaction_required") {
+        return Response.json({ error: failure }, { status: 400 })
+      }
+      const dedicatedGrant = form.get("refresh_token") === policyRefresh
+      return tokens(
+        undefined,
+        {
+          scope: form.get("scope"),
+          jti: String(++attempt),
+          ...(binding || dedicatedGrant
+            ? { org: failure === "wrong_org" ? randomUUID() : dedicatedGrant ? dedicated : binding }
+            : {}),
+          ...(dedicatedGrant ? { sid: policySid } : {}),
+        },
+        form.get("resource")?.endsWith(":kilo-api") ? "kilo-api" : "cloud-agent-next",
+      )
+    }),
+  )
+  const sharedPolicy = { ...grant, org: shared }
+  const dedicatedPolicy = { ...grant, org: dedicated, sid: policySid, refresh: policyRefresh }
+
+  const personal = await oauth.hostedCredential(grant, undefined, HostedScopes.read, signal)
+  const first = await oauth.hostedCredential(grant, sharedPolicy, HostedScopes.read, signal)
+  const second = await oauth.hostedCredential(grant, sharedPolicy, HostedScopes.read, signal)
+  const org = await oauth.hostedCredential(grant, dedicatedPolicy, HostedScopes.write, signal)
+  await oauth.hostedCredential(grant, sharedPolicy, HostedOrganizationRepositoryScope, signal)
+
+  expect(new Set([personal, first, second, org]).size).toBe(4)
+  expect(forms).toEqual([
+    {
+      refresh: grant.refresh,
+      scope: HostedScopes.read,
+      resource: "urn:kilo:service:cloud-agent-next",
+      org: null,
+    },
+    {
+      refresh: grant.refresh,
+      scope: HostedScopes.read,
+      resource: "urn:kilo:service:cloud-agent-next",
+      org: shared,
+    },
+    {
+      refresh: grant.refresh,
+      scope: HostedScopes.read,
+      resource: "urn:kilo:service:cloud-agent-next",
+      org: shared,
+    },
+    {
+      refresh: policyRefresh,
+      scope: HostedScopes.write,
+      resource: "urn:kilo:service:cloud-agent-next",
+      org: null,
+    },
+    {
+      refresh: grant.refresh,
+      scope: HostedOrganizationRepositoryScope,
+      resource: "urn:kilo:service:kilo-api",
+      org: shared,
+    },
+  ])
+
+  failure = "wrong_org"
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "account_mismatch",
+  })
+  failure = "invalid_scope"
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "reconnect_required",
+    message: "Authorize the selected organization again to use hosted sessions",
+  })
+  failure = "interaction_required"
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "organization_access_blocked",
+    message: "Authorize the selected organization to use hosted sessions",
+  })
+  failure = "invalid_grant"
+  await expect(oauth.hostedCredential(grant, dedicatedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "reconnect_required",
+    message: "Authorize the selected organization again to use hosted sessions",
+  })
+  await expect(oauth.hostedCredential(grant, sharedPolicy, HostedScopes.delete, signal)).rejects.toMatchObject({
+    reason: "inactive",
+  })
+})
+
 function proof(request: Request) {
   const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
   if (!header || !claims || !signature) throw new Error("Missing DPoP proof")
@@ -110,9 +320,14 @@ function device(expiresIn = 60, interval = 1) {
   })
 }
 
-function failure(error: string, status = 400, retry = "0") {
-  return Response.json({ error }, { status, headers: { "Retry-After": retry } })
+function failure(error: string, status = 400, retry = "0", description?: string) {
+  return Response.json(description === undefined ? { error } : { error, error_description: description }, {
+    status,
+    headers: { "Retry-After": retry },
+  })
 }
+
+const grantLimit = "too many grants; disconnect an existing sign-in and retry"
 
 test("validates callback origin and state, then retries an explicit issuer outage with the same code and fresh proof", async () => {
   const auth = Promise.withResolvers<URL>()
@@ -161,9 +376,16 @@ test("validates callback origin and state, then retries an explicit issuer outag
     scope,
     gatewayScope,
     eventScope,
+    sessionReadScope,
     liveScope,
     ingestScope,
     ...Object.values(HostedScopes),
+    "kilo-api:auto-routing.read",
+    "kilo-api:auto-routing.write",
+    "auto-routing:custom-router.decide",
+    "auto-routing:custom-router.eval-plan",
+    "auto-routing:custom-router.eval-case",
+    "auto-routing:custom-router.eval-result",
   ])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
@@ -218,18 +440,29 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
       })
     }))
 
-    const selected = oauth.acquirePolicy(org, grant, () => {}, async (url) => {
-      challenge = new URL(url)
-      expect(challenge.searchParams.get("scope")).toBe(policyScope)
-      expect(challenge.searchParams.get("org")).toBe(org)
-      const callback = new URL(challenge.searchParams.get("redirect_uri") ?? "")
-      callback.searchParams.set("code", "approved_code")
-      callback.searchParams.set("state", challenge.searchParams.get("state") ?? "")
-      callback.searchParams.set("iss", issuer)
-      expect((await fetch(callback)).status).toBe(200)
-    }, signal, async (policy) => { recorded = policy })
+    const selected = oauth.acquirePolicy(
+      org,
+      grant,
+      () => {},
+      async (url) => {
+        challenge = new URL(url)
+        expect(challenge.searchParams.get("scope")).toBe(
+          `${policyScope} ${scope} ${sessionReadScope} ${HostedScopes.read} ${HostedScopes.write} ${HostedScopes.delete}`,
+        )
+        expect(challenge.searchParams.get("org")).toBe(org)
+        const callback = new URL(challenge.searchParams.get("redirect_uri") ?? "")
+        callback.searchParams.set("code", "approved_code")
+        callback.searchParams.set("state", challenge.searchParams.get("state") ?? "")
+        callback.searchParams.set("iss", issuer)
+        expect((await fetch(callback)).status).toBe(200)
+      },
+      signal,
+      async (policy) => {
+        recorded = policy
+      },
+    )
     if (binding !== "match") {
-      await expect(selected).rejects.toThrow()
+      await rejects(selected, { reason: binding === "wrong-subject" ? "account_mismatch" : "denied" })
       expect(recorded?.sid).toBe(policySid)
       return
     }
@@ -240,6 +473,162 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
     expect(recorded?.sid).toBe(policySid)
   },
 )
+
+test.each(["match", "wrong-organization", "wrong-subject"] as const)(
+  "device organization selection validates the issued binding: %s",
+  async (binding) => {
+    const org = randomUUID()
+    const policySid = randomUUID()
+    const policyRefresh = refreshOf(policySid)
+    const displayed: unknown[] = []
+    let opened = false
+    let recorded: { policy: PolicyGrant; authorized: boolean } | undefined
+    const oauth = client(
+      "development",
+      transport(async (request) => {
+        const form = new URLSearchParams(await request.text())
+        if (request.url === issuer + "/device_authorization") {
+          expect(form.get("client_id")).toBe("kilo-cli")
+          expect(form.get("scope")).toBe(
+            `${policyScope} ${scope} ${sessionReadScope} ${HostedScopes.read} ${HostedScopes.write} ${HostedScopes.delete}`,
+          )
+          expect(form.get("org")).toBe(org)
+          return device()
+        }
+        expect(request.url).toBe(issuer + "/token")
+        if (form.get("grant_type") === "refresh_token") {
+          expect(form.get("refresh_token")).toBe(policyRefresh)
+          expect(form.get("scope")).toBe(policyScope)
+          return tokens(undefined, { scope: policyScope, org, sid: policySid })
+        }
+        expect(form.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+        expect(form.get("device_code")).toBe("device_code")
+        expect(form.get("scope")).toBe(policyScope)
+        expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
+        proof(request)
+        return tokens(policyRefresh, {
+          scope: policyScope,
+          org: binding === "wrong-organization" ? randomUUID() : org,
+          sub: binding === "wrong-subject" ? "other-subject" : sub,
+          sid: policySid,
+        })
+      }),
+      async () => {},
+    )
+    const selected = oauth.acquirePolicy(
+      org,
+      grant,
+      (challenge) => displayed.push(challenge),
+      async () => {
+        opened = true
+      },
+      signal,
+      async (policy, authorized) => {
+        recorded = { policy, authorized }
+      },
+      "device",
+    )
+    if (binding !== "match") {
+      await rejects(selected, { reason: binding === "wrong-subject" ? "account_mismatch" : "denied" })
+      expect(recorded?.policy.sid).toBe(policySid)
+      expect(recorded?.authorized).toBe(false)
+    } else {
+      const policy = await selected
+      expect(policy.org).toBe(org)
+      expect(policy.sid).toBe(policySid)
+      expect(recorded?.policy.sid).toBe(policySid)
+      expect(recorded?.authorized).toBe(true)
+      expect((await oauth.policy(policy, signal)).expiresAt).toBeGreaterThan(Date.now())
+    }
+    expect(opened).toBe(false)
+    expect(displayed).toEqual([
+      { kind: "device", url: issuer + "/device", code: "BCDF-GHJK", expiresAt: expect.any(Number) },
+    ])
+  },
+)
+
+test.each([
+  { error: "access_denied", status: 400, retry: "0", reason: "denied" },
+  { error: "expired_token", status: 400, retry: "0", reason: "expired" },
+] as const)("device organization selection stops on $error", async ({ error, status, retry, reason }) => {
+  const org = randomUUID()
+  let polls = 0
+  let received = false
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url === issuer + "/device_authorization") return device()
+      polls++
+      return failure(error, status, retry)
+    }),
+    async () => {},
+  )
+  const receive = async () => {
+    received = true
+  }
+  await rejects(oauth.acquirePolicy(org, grant, () => {}, async () => {}, signal, receive, "device"), { reason })
+  expect(polls).toBe(1)
+  expect(received).toBe(false)
+})
+
+test("device organization selection reports the issuer's refusal reason", async () => {
+  const org = randomUUID()
+  let received = false
+  const oauth = client(
+    "development",
+    transport((request) =>
+      request.url === issuer + "/device_authorization" ? device() : failure("access_denied", 400, "0", grantLimit),
+    ),
+    async () => {},
+  )
+  const receive = async () => {
+    received = true
+  }
+  await rejects(oauth.acquirePolicy(org, grant, () => {}, async () => {}, signal, receive, "device"), {
+    reason: "denied",
+    message: "Kilo device sign-in was refused: " + grantLimit,
+  })
+  expect(received).toBe(false)
+})
+
+test("browser organization selection reports an unavailable callback listener", async () => {
+  const org = randomUUID()
+  const requests: string[] = []
+  const oauth = client(
+    "development",
+    transport((request) => {
+      requests.push(request.url)
+      return failure("temporarily_unavailable", 503)
+    }),
+    async () => {},
+    async () => undefined,
+  )
+  await rejects(
+    oauth.acquirePolicy(org, grant, () => {}, async () => {}, signal, async () => {}),
+    /Kilo callback listener unavailable/,
+  )
+  expect(requests).toEqual([])
+})
+
+test("organization browser launch failure points at the organization device flow", async () => {
+  const org = randomUUID()
+  const requests: string[] = []
+  const oauth = client(
+    "development",
+    transport((request) => {
+      requests.push(request.url)
+      return failure("temporarily_unavailable", 503)
+    }),
+  )
+  const open = async () => {
+    throw new Error("no browser handler")
+  }
+  await rejects(
+    oauth.acquirePolicy(org, grant, () => {}, open, signal, async () => {}),
+    new RegExp("Could not open the browser; run account select-organization " + org + " --device instead"),
+  )
+  expect(requests).toEqual([])
+})
 
 test("browser launch failure is reported instead of starting an undisclosed device flow", async () => {
   const requests: string[] = []
@@ -265,9 +654,16 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
           scope,
           gatewayScope,
           eventScope,
+          sessionReadScope,
           liveScope,
           ingestScope,
           ...Object.values(HostedScopes),
+          "kilo-api:auto-routing.read",
+          "kilo-api:auto-routing.write",
+          "auto-routing:custom-router.decide",
+          "auto-routing:custom-router.eval-plan",
+          "auto-routing:custom-router.eval-case",
+          "auto-routing:custom-router.eval-result",
         ])
         return device()
       }
@@ -345,6 +741,82 @@ test.each([
     message,
   )
   expect(polls).toBe(1)
+})
+
+test.each([
+  { name: "grant limit", description: grantLimit, message: "Kilo device sign-in was refused: " + grantLimit },
+  { name: "user denial", description: "the user denied the device", message: "Kilo device sign-in was denied" },
+  { name: "line break", description: "a\nb", message: "Kilo device sign-in was denied" },
+  { name: "oversized", description: "x".repeat(201), message: "Kilo device sign-in was denied" },
+  { name: "quote", description: 'say "hi"', message: "Kilo device sign-in was denied" },
+])("device flow access_denied reports a sanitized description: $name", async ({ description, message }) => {
+  let polls = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url.endsWith("/device_authorization")) return device()
+      polls++
+      return failure("access_denied", 400, "0", description)
+    }),
+    async () => {},
+  )
+  await rejects(oauth.acquire("device", key, () => {}, async () => {}, signal), { reason: "denied", message })
+  expect(polls).toBe(1)
+})
+
+test("browser code exchange access_denied reports the issuer's refusal reason", async () => {
+  let exchanges = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      expect(request.url).toBe(issuer + "/token")
+      exchanges++
+      return failure("access_denied", 400, "0", grantLimit)
+    }),
+    async () => {},
+    async () => ({
+      code: "approved_code",
+      receivedAt: Date.now(),
+      redirect: "http://127.0.0.1:1/callback",
+      verifier: "verifier",
+    }),
+  )
+  await rejects(oauth.acquire("browser", key, () => {}, async () => {}, signal), {
+    reason: "denied",
+    message: "Kilo browser sign-in was refused: " + grantLimit,
+  })
+  expect(exchanges).toBe(1)
+})
+
+test.each([
+  { name: "grant limit", description: grantLimit, message: "Kilo browser sign-in was refused: " + grantLimit },
+  { name: "line break", description: "a\nb", message: "Kilo browser sign-in was denied" },
+])("browser callback access_denied reports a sanitized description: $name", async ({ description, message }) => {
+  const requests: string[] = []
+  const oauth = client(
+    "development",
+    transport((request) => {
+      requests.push(request.url)
+      return failure("temporarily_unavailable", 503)
+    }),
+  )
+  const session = oauth.acquire(
+    "browser",
+    key,
+    () => {},
+    async (url) => {
+      const authorize = new URL(url)
+      const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
+      callback.searchParams.set("error", "access_denied")
+      callback.searchParams.set("error_description", description)
+      callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+      callback.searchParams.set("iss", issuer)
+      expect((await fetch(callback)).status).toBe(200)
+    },
+    signal,
+  )
+  await rejects(session, { reason: "denied", message })
+  expect(requests).toEqual([])
 })
 
 test.each([
@@ -494,12 +966,156 @@ test("mints separately for pinned balance and rejects a different receiver subje
     return Response.json({ user: { id: "different-subject", email: "fixture@example.invalid", name: null } })
   }))
   await rejects(oauth.profile(grant, signal), /Unexpected Kilo profile identity/)
-  expect(await oauth.balance(grant, signal)).toEqual({ balance: 17, isDepleted: false })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 17, isDepleted: false, scope: "personal" })
   expect(proofs.size).toBe(2)
   expect(paths).toEqual([
     issuer + "/token", "http://localhost:3000/api/profile",
     issuer + "/token", "http://localhost:3000/api/profile/balance",
   ])
+})
+
+test("reads the organization balance with a silent org-scoped profile mint", async () => {
+  const org = randomUUID()
+  const policy: PolicyGrant = { ...grant, org }
+  const paths: string[] = []
+  const oauth = client("development", transport(async (request) => {
+    paths.push(request.url)
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      expect(body.get("grant_type")).toBe("refresh_token")
+      expect(body.get("refresh_token")).toBe(grant.refresh)
+      expect(body.get("org")).toBe(org)
+      expect(body.get("scope")).toBe(scope)
+      expect(body.get("resource")).toBe("urn:kilo:service:kilo-api")
+      proof(request)
+      return tokens(undefined, { org })
+    }
+    expect(request.headers.get(HEADER_ORGANIZATIONID)).toBeNull()
+    expect(request.url).toBe("http://localhost:3000/api/profile/balance?organizationId=" + org)
+    return Response.json({ balance: 42, isDepleted: false })
+  }))
+  expect(await oauth.balance(grant, signal, undefined, policy)).toEqual({
+    balance: 42,
+    isDepleted: false,
+    scope: "organization",
+  })
+  expect(paths).toEqual([issuer + "/token", "http://localhost:3000/api/profile/balance?organizationId=" + org])
+})
+
+test("reads the organization balance from a dedicated org-bound grant with no mint org parameter", async () => {
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policy: PolicyGrant = { sub, sid: policySid, key, refresh: refreshOf(policySid), org }
+  const oauth = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      expect(body.get("grant_type")).toBe("refresh_token")
+      expect(body.get("refresh_token")).toBe(policy.refresh)
+      expect(body.get("org")).toBeNull()
+      expect(body.get("scope")).toBe(scope)
+      expect(body.get("resource")).toBe("urn:kilo:service:kilo-api")
+      proof(request)
+      return tokens(undefined, { org, sid: policySid })
+    }
+    expect(request.headers.get(HEADER_ORGANIZATIONID)).toBeNull()
+    expect(request.url).toBe("http://localhost:3000/api/profile/balance?organizationId=" + org)
+    return Response.json({ balance: 43, isDepleted: false })
+  }))
+  expect(await oauth.balance(grant, signal, undefined, policy)).toEqual({
+    balance: 43,
+    isDepleted: false,
+    scope: "organization",
+  })
+})
+
+test("falls back to the personal balance when the organization mint is refused and keeps the grant", async () => {
+  const org = randomUUID()
+  const policy: PolicyGrant = { ...grant, org }
+  let mints = 0
+  const oauth = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      mints++
+      if (body.get("org") === org) return failure("invalid_scope", 400)
+      expect(body.get("org")).toBeNull()
+      return tokens()
+    }
+    expect(request.url).toBe("http://localhost:3000/api/profile/balance")
+    return Response.json({ balance: 17, isDepleted: false })
+  }))
+  expect(await oauth.balance(grant, signal, undefined, policy)).toEqual({
+    balance: 17,
+    isDepleted: false,
+    scope: "personal",
+  })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 17, isDepleted: false, scope: "personal" })
+  expect(mints).toBe(2)
+})
+
+test("falls back to the personal balance when the organization balance read is refused", async () => {
+  const org = randomUUID()
+  const policy: PolicyGrant = { ...grant, org }
+  const paths: string[] = []
+  const oauth = client("development", transport(async (request) => {
+    paths.push(request.url)
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      return body.get("org") === org ? tokens(undefined, { org }) : tokens()
+    }
+    expect(request.headers.get(HEADER_ORGANIZATIONID)).toBeNull()
+    if (request.url.includes("organizationId=")) return Response.json({ error: "org_mismatch" }, { status: 403 })
+    expect(request.url).toBe("http://localhost:3000/api/profile/balance")
+    return Response.json({ balance: 17, isDepleted: false })
+  }))
+  expect(await oauth.balance(grant, signal, undefined, policy)).toEqual({
+    balance: 17,
+    isDepleted: false,
+    scope: "personal",
+  })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 17, isDepleted: false, scope: "personal" })
+  expect(paths).toEqual([
+    issuer + "/token",
+    "http://localhost:3000/api/profile/balance?organizationId=" + org,
+    issuer + "/token",
+    "http://localhost:3000/api/profile/balance",
+    "http://localhost:3000/api/profile/balance",
+  ])
+})
+
+test("falls back to the personal balance on silent access_denied and dedicated org invalid_grant", async () => {
+  const org = randomUUID()
+  const silent: PolicyGrant = { ...grant, org }
+  const oauth1 = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      if (body.get("org") === org) return failure("access_denied", 400)
+      return tokens()
+    }
+    expect(request.url).toBe("http://localhost:3000/api/profile/balance")
+    return Response.json({ balance: 13, isDepleted: false })
+  }))
+  expect(await oauth1.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 13,
+    isDepleted: false,
+    scope: "personal",
+  })
+
+  const policySid = randomUUID()
+  const dedicated: PolicyGrant = { sub, sid: policySid, key, refresh: refreshOf(policySid), org }
+  const oauth2 = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      if (body.get("refresh_token") === dedicated.refresh) return failure("invalid_grant", 400)
+      return tokens()
+    }
+    expect(request.url).toBe("http://localhost:3000/api/profile/balance")
+    return Response.json({ balance: 19, isDepleted: false })
+  }))
+  expect(await oauth2.balance(grant, signal, undefined, dedicated)).toEqual({
+    balance: 19,
+    isDepleted: false,
+    scope: "personal",
+  })
 })
 
 test("caches each exact-scope token separately and never falls back when the receiver is closed", async () => {
@@ -609,7 +1225,7 @@ test("one held mint serves concurrent same-destination callers without inheritin
   await oauth.balance(other, signal)
   expect(tokenRequests).toBe(3)
   mint.resolve(tokens())
-  expect(await second).toEqual({ balance: 12, isDepleted: false })
+  expect(await second).toEqual({ balance: 12, isDepleted: false, scope: "personal" })
   await oauth.balance(grant, signal)
   expect(requestPaths).toEqual([
     "/token", "/token", "/api/profile", "/token", "/api/profile/balance", "/api/profile/balance", "/api/profile/balance",
@@ -681,6 +1297,162 @@ test("the Gateway receives only its own scoped token and a denial is not retried
   const result = await oauth.gateway(grant, target, { headers: { Authorization: "Bearer legacy-fixture" } }, signal, () => {})
   expect(result.status).toBe(401)
   expect(requests).toEqual([`${issuer}/token`, target])
+})
+
+test("the managed Gateway fences organization scope for catalog and chat without a Personal fallback", async () => {
+  const env = "development"
+  const org = randomUUID()
+  const id = randomUUID()
+  const policy = { ...grant, org, sid: id, refresh: refreshOf(id) }
+  const model = { id: "fixture/model", name: "Fixture", context_length: 4_096 }
+  const headers = { [HEADER_ORGANIZATIONID.toLowerCase()]: randomUUID() }
+  const answer = tokens(undefined, {}, "kilo-gateway")
+  const access = (await answer.clone().json()).access_token
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const requests: [string, string, string | null][] = []
+  let pause = false
+  let deny = false
+  const oauth = client(
+    env,
+    transport(async (request) => {
+      const path = new URL(request.url).pathname
+      if (path === "/introspect") {
+        return Response.json({
+          active: true,
+          iss: issuer,
+          sub,
+          sid,
+          client_id: "kilo-cli",
+          token_type: "refresh_token",
+          scope,
+          exp: Math.floor(Date.now() / 1000) + 600,
+        })
+      }
+      if (path === "/token") {
+        const form = new URLSearchParams(await request.text())
+        if (form.get("scope") === scope) return tokens()
+        expect(form.get("scope")).toBe(gatewayScope)
+        expect(form.getAll("resource")).toEqual(["urn:kilo:service:kilo-gateway"])
+        expect(form.get("refresh_token")).toBe(grant.refresh)
+        if (pause) {
+          entered.resolve()
+          await release.promise
+        }
+        return answer.clone()
+      }
+      if (path === "/api/profile") {
+        return Response.json({
+          user: { id: sub, name: "Fixture", email: "fixture@example.invalid" },
+          hasPersonalAccount: true,
+          clientContext: { status: "available", organizations: [], lockedOrganizationId: null },
+        })
+      }
+      if (path === "/revoke") {
+        expect(new URLSearchParams(await request.text()).get("token")).toBe(policy.refresh)
+        return new Response(null, { status: 200 })
+      }
+      const target = request.headers.get(HEADER_ORGANIZATIONID)
+      requests.push([request.method, path, target])
+      expect(request.headers.get("Authorization")).toBe(`Bearer ${access}`)
+      if (deny && target !== null) return Response.json({ error: { message: "Not a member" } }, { status: 403 })
+      if (path === "/api/v1/models") return Response.json({ data: [model] })
+      expect(path).toBe("/api/v1/chat/completions")
+      expect((await request.json()).model).toBe(model.id)
+      return Response.json({
+        id: "fixture-chat",
+        model: model.id,
+        choices: [{ index: 0, message: { role: "assistant", content: "fixture reply" }, finish_reason: "stop" }],
+      })
+    }),
+  )
+  // This test uses only account storage. A workspace fixture would start the app runtime during cleanup.
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-gateway-scope-"))
+  // Let the account store create the leaf with its private ACL on Windows.
+  const dir = join(root, "account")
+  const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+  const account = managedAccount(run, () => accountStoreVersion(dir, env))
+
+  using read = spyOn(serveAccount, "read").mockImplementation(account.read)
+  using gateway = spyOn(serveAccount, "gateway").mockImplementation(account.gateway)
+  const prior = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.KILO_CLI_UTS_ENVIRONMENT = env
+  const chat = (catalog: ManagedCatalog) => {
+    const provider = Provider.fromModelsDevProvider({ id: "kilo", name: "Kilo", env: [], models: catalog.models })
+    const selected = provider.models[model.id]
+    if (!selected) throw new Error("Missing fixture model")
+    recordModel(selected, catalog.stamp)
+    return generateText({ model: languageModel(selected, false), prompt: "fixture prompt", headers })
+  }
+  try {
+    await run(async (store) => {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant, policy })
+    })
+    const catalog = await readCatalog()
+    if (catalog?.status !== "managed") throw new Error("Missing managed catalog")
+    expect((await chat(catalog)).text).toBe("fixture reply")
+
+    const url = `${gatewayBase()}/models`
+    const send = (stamp: string) => account.gateway(stamp, url, { headers })
+    expect((await send(catalog.stamp)).status).toBe(200)
+    const scoped: typeof requests = [
+      ["GET", "/api/v1/models", org],
+      ["POST", "/api/v1/chat/completions", org],
+      ["GET", "/api/v1/models", org],
+    ]
+    expect(requests).toEqual(scoped)
+
+    deny = true
+    await expect(chat(catalog)).rejects.toMatchObject({ statusCode: 403 })
+    scoped.push(["POST", "/api/v1/chat/completions", org])
+    expect(requests).toEqual(scoped)
+
+    oauth.forget(grant.sid)
+    pause = true
+    const pending = send(catalog.stamp).catch((error: unknown) => error)
+    try {
+      await Promise.race([
+        entered.promise,
+        pending.then(() => {
+          throw new Error("Gateway request settled before its mint was paused")
+        }),
+      ])
+      const clear = () =>
+        account.organization(
+          null,
+          async () => {
+            throw new Error("Clearing opened a browser")
+          },
+          signal,
+        )
+      expect(await clear()).toBe(true)
+    } finally {
+      pause = false
+      release.resolve()
+      await pending
+    }
+    expect(await pending).toMatchObject({ reason: "inactive" })
+    await expect(send(catalog.stamp)).rejects.toMatchObject({ reason: "inactive" })
+    expect(requests).toEqual(scoped)
+
+    const cleared = await readCatalog()
+    if (cleared?.status !== "managed") throw new Error("Missing Personal catalog")
+    expect(cleared.stamp).not.toBe(catalog.stamp)
+    expect((await send(cleared.stamp)).status).toBe(200)
+    expect((await chat(cleared)).text).toBe("fixture reply")
+    expect(requests).toEqual([
+      ...scoped,
+      ["GET", "/api/v1/models", null],
+      ["GET", "/api/v1/models", null],
+      ["POST", "/api/v1/chat/completions", null],
+    ])
+  } finally {
+    invalidateCatalog()
+    if (prior === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = prior
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test("refresh throttling keeps the issuer's bounded retry window without dispatching an embedding", async () => {

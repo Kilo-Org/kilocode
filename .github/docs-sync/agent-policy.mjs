@@ -102,6 +102,13 @@ export function configContent(mode, base = process.env.KILO_CONFIG_CONTENT) {
 const STEP_ONLY = /^GIT_CONFIG_(?:COUNT|KEY_[0-9]+|VALUE_[0-9]+)$/
 
 /**
+ * The GitHub OIDC request. Its URL is not credential-shaped by name, and both
+ * halves together let a child mint a fresh gateway key, so a `kilo run` child
+ * never receives either. The trusted parent keeps them to mint per call.
+ */
+const OIDC_REQUEST = new Set(["ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"])
+
+/**
  * Credential-shaped names, matched on the name ending: `KEY`, `TOKEN`,
  * `SECRET`, `CREDENTIAL`, `PASSWORD`, `ORG_ID` and `_PAT`. The environment is
  * filtered rather than rebuilt from a keep-list, so a pass keeps the caller's
@@ -129,7 +136,7 @@ export function env(mode, base = process.env) {
   const child = { ...base }
   for (const name of Object.keys(child)) {
     if (GATEWAY.has(name)) continue
-    if (STEP_ONLY.test(name) || SECRET_NAME.test(name)) delete child[name]
+    if (OIDC_REQUEST.has(name) || STEP_ONLY.test(name) || SECRET_NAME.test(name)) delete child[name]
   }
   // `?? ""` keeps an explicit base authoritative: a base without the key means
   // "no caller config", never a re-read of the ambient value.

@@ -498,8 +498,15 @@
   width: 210px;
 }
 
+.account-switcher-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .account-switcher-trigger {
   width: 100%;
+  min-width: 0;
   cursor: pointer;
   border: 1px solid var(--vscode-dropdown-border);
   background: var(--vscode-dropdown-background);
@@ -542,6 +549,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.account-switcher-policy-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .account-switcher-retry {
@@ -632,6 +644,13 @@
   border: 1px solid var(--vscode-dropdown-border);
   background: var(--vscode-dropdown-background);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+.account-switcher-hint {
+  max-inline-size: 210px;
+  padding: 6px 10px;
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--kilo-font-size-11);
 }
 
 .account-switcher-item {

@@ -66,6 +66,10 @@ X-KiloCode-OrganizationId: your_org_id
 
 Organization tokens are scoped with a 15-minute expiry and enforce the organization's policies, including model allow lists, provider restrictions, and per-user spending limits.
 
+## OAuth 2.1 for third-party apps
+
+If your app connects on behalf of a user instead of using your own API key, use OAuth 2.1. The user signs in and consents, and your app receives short-lived access tokens under the `kilo-gateway:inference` scope, with an optional read-only `kilo-gateway:profile.read` scope. See [OAuth 2.1 for third-party apps](/docs/gateway/oauth) for discovery endpoints, the PKCE and device code flows, and refresh token rules.
+
 ## Anonymous access
 
 The gateway allows unauthenticated access for free models only. Anonymous requests are identified by IP address and are subject to rate limiting (200 requests per hour per IP).
@@ -82,12 +86,19 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 |---|---|
 | Anthropic | `anthropic` |
 | AWS Bedrock | `bedrock` |
+| Azure Foundry (experimental) | `azure` |
+| DeepSeek | `deepseek` |
+| Fireworks | `fireworks` |
 | Google AI Studio | `google` |
 | Inception | `inception` |
 | OpenAI | `openai` |
 | MiniMax | `minimax` |
 | Mistral | `mistral` |
+| Moonshot AI (Kimi) | `moonshotai` |
+| Nebius Token Factory | `nebius` |
+| Novita | `novita` |
 | SpaceXAI | `xai` |
+| Xiaomi | `xiaomi` |
 | Z.AI | `zai` |
 | BytePlus Coding Plan | `byteplus-coding` |
 | Chutes BYOK | `chutes-byok` |

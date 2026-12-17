@@ -10,6 +10,7 @@ import { mapStorageNotFound } from "@/server/routes/instance/httpapi/handlers/se
 import { Cause, Effect, Option } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { BranchNamePayload } from "../groups/branch-name"
+import * as OptionalTelemetry from "@/kilocode/telemetry"
 
 const log = Log.create({ service: "branch-name" })
 
@@ -23,7 +24,9 @@ export const branchNameHandlers = HttpApiBuilder.group(InstanceHttpApi, "branch-
     }) {
       const id = ctx.params.sessionID
       yield* mapStorageNotFound(session.get(id))
+      const rev = OptionalTelemetry.revision()
       const binding = yield* session.admit(id)
+      const permit = yield* session.telemetry(id, binding, rev)
       const branch = yield* Effect.gen(function* () {
         const history = yield* session.messages({ sessionID: id })
         return yield* generate({
@@ -35,6 +38,7 @@ export const branchNameHandlers = HttpApiBuilder.group(InstanceHttpApi, "branch-
       }).pipe(
         Effect.provideService(Current, binding),
         Effect.timeoutOption("10 seconds"),
+        Effect.provideService(OptionalTelemetry.Scope, permit),
         Effect.map(Option.getOrNull),
         Effect.catchCause((cause) => {
           const error = Cause.squash(cause)

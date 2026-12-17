@@ -11,7 +11,8 @@ import { errorMessage } from "@/util/error" // kilocode_change
 
 // kilocode_change start
 import { Telemetry } from "@kilocode/kilo-telemetry"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
+import { Config } from "@/config/config"
+import * as OptionalTelemetry from "@/kilocode/telemetry"
 import { ModelCache } from "./model-cache"
 // kilocode_change end
 
@@ -95,12 +96,8 @@ export type Error = Auth.AuthError | OauthMissing | OauthCodeMissing | OauthCall
 type Hook = NonNullable<Hooks["auth"]>
 
 // kilocode_change start
-/**
- * The managed Kilo wire has no legacy auth plugin, but every host still needs one Kilo method to start its managed
- * enrollment. An existing hook wins, so a build that ships one keeps its own methods.
- */
-export function managedKiloMethods(methods: Methods, managed = usesManagedKiloAccount()): Methods {
-  if (managed !== true || methods["kilo"] !== undefined) return methods
+/** Every host needs one Kilo method to start its managed enrollment; no plugin may replace it. */
+export function managedKiloMethods(methods: Methods): Methods {
   return { ...methods, kilo: [new Method({ type: "oauth", label: "Kilo account" })] }
 }
 // kilocode_change end
@@ -124,12 +121,13 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pr
 
 export const use = serviceUse(Service)
 
-const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCache.Service> = Layer.effect(
+const layer = Layer.effect( // kilocode_change
   Service,
   Effect.gen(function* () {
     const auth = yield* Auth.Service
     const plugin = yield* Plugin.Service
     const cache = yield* ModelCache.Service // kilocode_change
+    const config = yield* Config.Service // kilocode_change
     const state = yield* InstanceState.make<State>(
       Effect.fn("ProviderAuth.state")(function* () {
         const plugins = yield* plugin.list()
@@ -245,16 +243,21 @@ const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCa
         })
       }
 
-      // kilocode_change start - Update telemetry identity on Kilo auth
+      // kilocode_change start - verify the credential's attribution before optional Kilo auth analytics
       if (input.providerID === "kilo") {
         const info = yield* auth.get(input.providerID)
-        if (info) {
-          const token = info.type === "oauth" ? info.access : info.type === "api" ? info.key : null
-          const accountId = info.type === "oauth" ? info.accountId : undefined
-          yield* Effect.promise(() => Telemetry.updateIdentity(token, accountId))
+        const bearer = info?.type === "oauth" ? info.access : info?.type === "api" ? info.key : undefined
+        if (bearer) {
+          const permit = yield* OptionalTelemetry.account(auth, config, OptionalTelemetry.revision(), bearer)
+          if (permit) {
+            yield* Effect.promise(() => Telemetry.updateIdentity(bearer, permit.organization ?? undefined, permit))
+            Telemetry.trackAuthSuccess(input.providerID, permit)
+          }
         }
       }
-      Telemetry.trackAuthSuccess(input.providerID)
+      if (input.providerID !== "kilo") {
+        Telemetry.trackAuthSuccess(input.providerID, yield* OptionalTelemetry.account(auth, config))
+      }
       yield* cache.clear(input.providerID)
       // kilocode_change end
     })
@@ -263,6 +266,12 @@ const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | ModelCa
   }),
 )
 
-export const node = LayerNode.make({ service: Service, layer: layer, deps: [Auth.node, Plugin.node, ModelCache.node] }) // kilocode_change
+// kilocode_change start
+export const node = LayerNode.make({
+  service: Service,
+  layer: layer,
+  deps: [Auth.node, Plugin.node, ModelCache.node, Config.node],
+})
+// kilocode_change end
 
 export * as ProviderAuth from "./auth"

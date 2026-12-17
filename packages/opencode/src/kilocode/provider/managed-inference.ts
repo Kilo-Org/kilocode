@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import type { ModelsDev } from "@/provider/models"
+import type { Provider } from "@/provider/provider"
 import {
   DEFAULT_KILO_AI_GATEWAY_URL,
   DEFAULT_KILO_API_URL,
@@ -14,9 +15,17 @@ import {
   resolveKiloOpenRouterBaseUrl,
 } from "@kilocode/kilo-gateway"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
-import { Current, matches, resolve, type PolicyState, type WorkPin } from "@/kilocode/permission/managed-context"
+import {
+  activeBinding,
+  Current,
+  matches,
+  resolve,
+  type PolicyState,
+  type SessionPin,
+} from "@/kilocode/permission/managed-context"
 import type { WorkDenied } from "@/kilocode/permission/account-context-wire"
 import { loopbackGateway } from "./catalog"
+import { vertexOptions } from "./cloud-auth"
 
 export type Credential = {
   local: boolean
@@ -26,7 +35,7 @@ export type Credential = {
 type Policy = Extract<PolicyState, { status: "active" | "disabled" }>
 
 const messages = {
-  byok: "This organization does not allow locally supplied inference credentials.",
+  byok: "This organization does not allow locally supplied inference credentials. Select a model configured for your organization and try again.",
   scope: "The organization or account changed. Select a model in the current organization and try again.",
   policy: "The organization policy is unavailable. Inference was not sent.",
   catalog:
@@ -175,12 +184,52 @@ export function sdk(input: {
   }
 }
 
+export function byok(state: PolicyState) {
+  return state.status === "active" && state.policy.policy.client_configuration?.disable_client_byok === true
+}
+
+export const clientByokDisabled = (auth: Auth.Interface, cfg: Config.Interface) =>
+  resolve(auth, cfg).pipe(Effect.map(byok))
+
+export function withoutClientCredentials(
+  providers: Record<string, Provider.Info>,
+  env: Record<string, string | undefined>,
+  bundled: (npm: string) => boolean,
+) {
+  return Object.fromEntries(
+    Object.entries(providers).flatMap(([id, provider]) => {
+      // Managed Kilo dispatch uses the account lease, not editable provider options.
+      if (id === "kilo") return [[id, provider]]
+      const models = Object.fromEntries(
+        Object.entries(provider.models).filter(([, model]) => {
+          const options = {
+            baseURL: model.api.url,
+            ...provider.options,
+            apiKey: provider.options.apiKey ?? provider.key,
+            headers: { ...(provider.options.headers as Record<string, unknown> | undefined), ...model.headers },
+          }
+          vertexOptions(id, model.api.npm, options)
+          return !sdk({
+            id,
+            npm: model.api.npm,
+            options,
+            advertised: provider.env,
+            env,
+            bundled: bundled(model.api.npm),
+          }).local
+        }),
+      )
+      return Object.keys(models).length ? [[id, { ...provider, models }]] : []
+    }),
+  )
+}
+
 export type Check = (input: {
   credential?: Credential
   headers?: unknown
   options?: unknown
   scope?: string
-  binding?: WorkPin | null
+  binding?: SessionPin | null
   verify?: (policy: Policy) => Effect.Effect<boolean>
 }) => Effect.Effect<string, ManagedInferenceError>
 
@@ -189,7 +238,7 @@ export const check = (auth: Auth.Interface, cfg: Config.Interface): Check =>
     const state = yield* resolve(auth, cfg)
     if (state.status === "unavailable") return yield* Effect.fail(new ManagedInferenceError("policy", state.denial))
     const binding = input.binding === undefined ? yield* Current : input.binding
-    if (binding !== undefined && !matches(binding, state.binding)) {
+    if (binding !== undefined && !matches(binding, activeBinding(state))) {
       return yield* Effect.fail(
         new ManagedInferenceError("scope", {
           reason: "session_scope_changed",
@@ -206,6 +255,15 @@ export const check = (auth: Auth.Interface, cfg: Config.Interface): Check =>
     const path = transport?.pathOrganization?.toLowerCase()
     const member = !!transport?.bearer && state.matchesBearer?.(transport.bearer)
     if (state.status === "personal") {
+      if (transport?.trusted && transport.bearer === "anonymous" && binding != null && "anonymous" in binding) {
+        return yield* Effect.fail(
+          new ManagedInferenceError("scope", {
+            reason: "session_scope_unknown",
+            message:
+              "The billing scope of this session could not be verified. Start a new session to use Kilo anonymously.",
+          }),
+        )
+      }
       if (
         (transport?.trusted &&
           (org ||
@@ -227,7 +285,7 @@ export const check = (auth: Auth.Interface, cfg: Config.Interface): Check =>
         }),
       )
     }
-    const restriction = state.status === "active" && state.policy.policy.client_configuration?.disable_client_byok
+    const restriction = byok(state)
     if (restriction && (local || headers(input.headers, !!transport?.bearer) || optionSecret(input.options))) {
       return yield* Effect.fail(new ManagedInferenceError("byok"))
     }

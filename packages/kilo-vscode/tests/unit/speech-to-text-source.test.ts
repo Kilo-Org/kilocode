@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test"
+import { createKiloClient } from "@kilocode/sdk/v2/client"
 import {
   hasCustomSource,
   resolveSpeechToTextSource,
@@ -23,6 +24,18 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const url = new URL(request.url)
+    if (url.pathname.endsWith("/permission/policy")) {
+      if (url.pathname.startsWith("/restricted/")) {
+        return Response.json({
+          status: "active",
+          organization: "org",
+          revision: 1,
+          unrestricted: false,
+          client_configuration: { disable_client_byok: true },
+        })
+      }
+      return Response.json({ status: "personal" })
+    }
     seen.path = url.pathname
     seen.auth = request.headers.get("authorization")
 
@@ -47,6 +60,11 @@ const server = Bun.serve({
 })
 
 const base = `http://localhost:${server.port}/v1`
+const connect = (path: string) => {
+  const client = createKiloClient({ baseUrl: `http://localhost:${server.port}${path}` })
+  return { getClient: () => client } as unknown as KiloConnectionService
+}
+const personal = connect("")
 
 afterAll(() => server.stop(true))
 
@@ -66,7 +84,7 @@ describe("speech-to-text custom source", () => {
   })
 
   it("reads the model catalog from an OpenAI-compatible source", async () => {
-    const result = await fetchSpeechToTextModels(offline, "", undefined, { baseUrl: base, apiKey: "secret" })
+    const result = await fetchSpeechToTextModels(personal, "/project", undefined, { baseUrl: base, apiKey: "secret" })
 
     expect(seen.path).toBe("/v1/models")
     expect(seen.auth).toBe("Bearer secret")
@@ -81,9 +99,9 @@ describe("speech-to-text custom source", () => {
 
   it("posts audio directly to the source instead of the Kilo backend", async () => {
     const result = await transcribeSpeech(
-      offline,
+      personal,
       { model: "whisper-1", data: Buffer.from("audio").toString("base64"), format: "m4a" },
-      "",
+      "/project",
       undefined,
       { baseUrl: base, apiKey: "secret" },
     )
@@ -96,7 +114,7 @@ describe("speech-to-text custom source", () => {
 
   it("reports a rejected custom key without asking for a Kilo sign-in", async () => {
     const denied = `http://localhost:${server.port}/denied`
-    const result = await transcribeSpeech(offline, { data: "", format: "m4a" }, "", undefined, {
+    const result = await transcribeSpeech(personal, { data: "", format: "m4a" }, "/project", undefined, {
       baseUrl: denied,
       apiKey: "wrong",
     })
@@ -107,6 +125,20 @@ describe("speech-to-text custom source", () => {
     expect(result.error).toBe(
       `Speech to text was rejected by ${denied} (HTTP 401). Check the API key for that endpoint.`,
     )
+  })
+
+  it("does not send locally credentialed audio or discovery requests under a restriction", async () => {
+    const target = { baseUrl: base, apiKey: "test-only" }
+    const restricted = connect("/restricted")
+    const path = seen.path
+    for (const conn of [restricted, offline]) {
+      const catalog = await fetchSpeechToTextModels(conn, "/project", undefined, target)
+      const audio = await transcribeSpeech(conn, { data: "", format: "m4a" }, "/project", undefined, target)
+      const reason = conn === restricted ? "disables local provider credentials" : "needs a verified account"
+      expect(catalog).toMatchObject({ ok: false, error: expect.stringContaining(reason) })
+      expect(audio).toMatchObject({ ok: false, error: expect.stringContaining(reason) })
+    }
+    expect(seen.path).toBe(path)
   })
 
   it("still requires the Kilo backend without a custom source", async () => {

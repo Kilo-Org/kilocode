@@ -3,6 +3,7 @@ import { AppRuntime } from "@/effect/app-runtime"
 import * as Attachments from "@/kilocode/server/hosted-attachments"
 import { SessionHost } from "@/kilocode/session-hosting"
 import { Continuation } from "@/kilocode/session-hosting/continuation"
+import { markPersonal } from "@/kilocode/session-hosting/tenant-binding"
 import {
   HostedFailure,
   StartInput,
@@ -77,6 +78,8 @@ function mapFailure(error: HostedFailure) {
     case "invalid_request":
       return new InvalidRequestError({ message: error.message })
     case "organization_sign_in_required":
+      return new InvalidRequestError({ message: error.message, kind: error.code })
+    case "organization_mismatch":
       return new InvalidRequestError({ message: error.message, kind: error.code })
     case "rejected":
       return new ConflictError({ message: error.message })
@@ -247,14 +250,16 @@ export const sessionHostHandlers = HttpApiBuilder.group(InstanceHttpApi, "sessio
         ...(organizationID ? { organizationID } : {}),
       }
       const descriptor = yield* provider.attach(input).pipe(Effect.mapError(mapFailure))
+      const scoped = descriptor.organizationID ?? organizationID ?? null
+      const membership = scoped === null ? markPersonal({ ...input }) : { ...input, organizationID: scoped }
       const workspace = provider.membership
-        ? yield* provider.membership(input).pipe(Effect.mapError(mapFailure))
+        ? yield* provider.membership(membership).pipe(Effect.mapError(mapFailure))
         : undefined
       const entry = Attachments.store.mint({
         provider,
         session: descriptor.session,
         ...(workspace ? { workspace } : {}),
-        ...(organizationID ? { organizationID } : {}),
+        organizationID: scoped,
         expiresAt: descriptor.expiresAt,
       })
       yield* announce(entry, "available")

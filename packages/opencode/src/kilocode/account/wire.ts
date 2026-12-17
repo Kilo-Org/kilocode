@@ -16,6 +16,7 @@ export const AccountFailureReason = Schema.Literals([
   "unavailable",
   "sign_in_in_progress",
   "not_available_in_this_mode",
+  "organization_access_blocked",
   "rate_limited",
   "reconnect_required",
 ])
@@ -50,6 +51,7 @@ export class ManagedAccountApiError extends Schema.ErrorClass<ManagedAccountApiE
   {
     error: Schema.Union([AccountFailureReason, Schema.Literal("pending")]),
     retryAfterSeconds: Schema.optional(RetryAfterSeconds),
+    message: Schema.optional(Schema.String),
   },
   { httpApiStatus: 409 },
 ) {}

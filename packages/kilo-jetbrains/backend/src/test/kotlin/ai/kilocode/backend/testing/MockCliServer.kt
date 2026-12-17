@@ -109,6 +109,7 @@ class MockCliServer : AutoCloseable {
     @Volatile var authPutStatus = 200
     @Volatile var disposeStatus = 200
     @Volatile var organizationSetStatus = 200
+    @Volatile var organizationSetResponseBody = "true"
     @Volatile var lastAuthorizeBody: String? = null
     @Volatile var lastCallbackBody: String? = null
     @Volatile var lastAuthPutBody: String? = null
@@ -122,6 +123,8 @@ class MockCliServer : AutoCloseable {
     @Volatile var lastWorkspaceConfigPatchPath: String? = null
     @Volatile var lastWorkspaceConfigPatchBody: String? = null
     @Volatile var lastOrganizationSetBody: String? = null
+    @Volatile var lastOrganizationSetPath: String? = null
+    @Volatile var lastProfilePath: String? = null
     @Volatile var mcp = "[]"
     @Volatile var mcpStatus = 200
     @Volatile var mcpActionStatus = 200
@@ -637,8 +640,13 @@ class MockCliServer : AutoCloseable {
                 path.startsWith("/kilo/notifications") -> respond(output, notificationsStatus, notifications)
                 bare == "/kilo/auth-status" && method == "GET" -> respond(output, authStatusStatus, authStatus)
                 path.startsWith("/kilo/profile") && method == "GET" -> {
+                    lastProfilePath = path
                     val status = profileStatus
-                    val body = if (status == 401) """{"message":"Unauthorized"}""" else profile
+                    // Mirror the real CLI: organizations and the selected organization are
+                    // only present on the policy-scoped profile.
+                    val body = if (status == 401) """{"message":"Unauthorized"}"""
+                        else if (path.contains("scope=policy")) profile
+                        else personalProfile(profile)
                     profileRelease?.let { release ->
                         profileEntered?.countDown()
                         release.await()
@@ -692,8 +700,14 @@ class MockCliServer : AutoCloseable {
                     respond(output, authPutStatus, "true")
                 }
                 bare == "/kilo/organization" && method == "POST" -> {
+                    lastOrganizationSetPath = path
                     lastOrganizationSetBody = body
-                    respond(output, organizationSetStatus, "true")
+                    // Mirror the real CLI: a scopeless organization switch is refused in managed mode.
+                    if (!path.contains("scope=policy")) {
+                        respond(output, 403, """{"error":"not_available_in_this_mode"}""")
+                    } else {
+                        respond(output, organizationSetStatus, organizationSetResponseBody)
+                    }
                 }
                 path == "/global/event" -> handleSse(output, latch)
                 bare in setOf("/event", "/cloud-agent/event") -> {
@@ -1003,6 +1017,17 @@ class MockCliServer : AutoCloseable {
         writer.write("\r\n")
         writer.write(body)
         writer.flush()
+    }
+
+    private fun personalProfile(raw: String): String {
+        val root = runCatching { JSON.parseToJsonElement(raw).jsonObject.toMutableMap() }.getOrNull() ?: return raw
+        val inner = (root["profile"] as? JsonObject)?.toMutableMap()
+        if (inner != null) {
+            inner.remove("organizations")
+            root["profile"] = JsonObject(inner)
+        }
+        if ("currentOrgId" in root) root["currentOrgId"] = JsonNull
+        return JsonObject(root).toString()
     }
 
     private fun mergeConfig(raw: String, patch: String): String {

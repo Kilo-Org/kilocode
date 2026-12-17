@@ -120,6 +120,7 @@ export interface SessionContextValue {
 
   // Cost and context usage for the current session
   costBreakdown: Accessor<Array<{ label: string; cost: number }>>
+  showsUsageCosts: Accessor<boolean>
   contextUsage: Accessor<ContextUsage | undefined>
   modelUsage: Accessor<SessionModelUsage | undefined>
 

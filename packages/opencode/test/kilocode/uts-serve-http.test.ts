@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileCredentials } from "../../src/kilocode/account/file"
 import { withAccountStore } from "../../src/kilocode/account/store"
@@ -13,14 +13,15 @@ const persisted = { kilo: { type: "api", key: "test-persisted-canary" } }
 const password = "test-host-basic"
 const basic = (value: string) => `Basic ${Buffer.from(`kilo:${value}`).toString("base64")}`
 const linux = test.skipIf(process.platform !== "linux")
+const organization = "/kilo/organization?scope=policy"
 
 async function listening(stdout: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder()
   let output = ""
   for await (const chunk of stdout) {
     output += decoder.decode(chunk, { stream: true })
-    const url = output.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
-    if (url) return url
+    const port = output.match(/listening on http:\/\/(?:127\.0\.0\.1|0\.0\.0\.0):(\d+)/)?.[1]
+    if (port) return `http://127.0.0.1:${port}`
   }
   throw new Error("CLI exited before listening")
 }
@@ -60,13 +61,22 @@ function serve(root: string, env: Record<string, string>, binary?: string) {
   return cli(root, ["serve", "--hostname", "127.0.0.1", "--port", "0"], env, binary)
 }
 
-function request(base: string, root: string, path: string, method = "GET", payload?: object, auth?: string) {
+function request(
+  base: string,
+  root: string,
+  path: string,
+  method = "GET",
+  payload?: object,
+  auth?: string,
+  headers?: Record<string, string>,
+) {
   return fetch(base + path, {
     method,
     headers: {
       "content-type": "application/json",
       "x-kilo-directory": root,
       ...(auth !== undefined && { authorization: auth }),
+      ...headers,
     },
     ...(payload !== undefined && { body: JSON.stringify(payload) }),
     signal: AbortSignal.timeout(path === "/doc" ? 15_000 : 4_000),
@@ -116,7 +126,6 @@ linux(
           expect(await reply.json()).toMatchObject({
             authenticated: false,
             uts: { state: "signed_out" },
-            legacyAccount: false,
           })
           expect(await Bun.file(relativeProbeRan).exists()).toBe(false)
           expect(await readFile(trustedProbe, "utf8")).toMatch(/^\/:unset:.*Secret.Service.ReadAlias default$/)
@@ -148,6 +157,7 @@ async function passwordless() {
       for (const [path, method, payload] of [
         ["/kilo/auth-status", "GET"],
         ["/kilo/profile", "GET"],
+        [organization, "POST", { organizationId: randomUUID() }],
         ["/provider/kilo/oauth/authorize", "POST", { method: 1 }],
         ["/provider/kilo/oauth/callback", "POST", { method: 0 }],
         ["/provider/kilo/oauth", "DELETE"],
@@ -156,7 +166,8 @@ async function passwordless() {
         const denied = await request(base, root, path, method, payload, auth)
         expect(denied.status, path).toBe(401)
         expect(denied.headers.get("www-authenticate"), path).toBe('Basic realm="Secure Area"')
-        if (path === "/kilo/profile") expect(await denied.json(), path).toEqual({ _tag: "Unauthorized" })
+        if (path === "/kilo/profile" || path === organization)
+          expect(await denied.json(), path).toEqual({ _tag: "Unauthorized" })
         else expect(await denied.text(), path).toBe("")
       }
       expect((await request(base, root, "/config/overlay?scope=global")).status).toBe(200)
@@ -205,8 +216,8 @@ async function hostCompatibility() {
       expect(status.status).toBe(200)
       expect(await status.json()).toEqual({
         authenticated: false,
-        uts: { state: "signed_out", version: null },
         legacyAccount: true,
+        uts: { state: "signed_out", version: null },
       })
       expect((await request(base, root, "/kilo/profile?refresh=true", "GET", undefined, basic(password))).status).toBe(401)
       const callback = await request(
@@ -222,7 +233,7 @@ async function hostCompatibility() {
       const doc = await request(base, root, "/doc", "GET", undefined, basic(password))
       expect(doc.status).toBe(200)
       expect((await doc.json())?.paths).toHaveProperty(["/provider/kilo/oauth", "delete"])
-      // No legacy row is read, migrated or sent: the persisted token stays only in its old file.
+      // Detect presence without migrating or sending the old token.
       expect(await Bun.file(auth).exists()).toBe(false)
       expect(await Bun.file(utsStore).exists()).toBe(true)
       expect(calls).toBe(0)
@@ -275,8 +286,8 @@ linux(
         expect(status.status, prefix.join(" ")).toBe(200)
         expect(await status.json(), prefix.join(" ")).toEqual({
           authenticated: false,
-          uts: { state: "signed_out", version: null },
           legacyAccount: false,
+          uts: { state: "signed_out", version: null },
         })
       } finally {
         child?.kill()
@@ -367,8 +378,8 @@ async function fenced() {
     const status = await authenticated("/kilo/auth-status")
     expect(await status.json()).toEqual({
       authenticated: false,
-      uts: { state: "signed_out", version: null },
       legacyAccount: true,
+      uts: { state: "signed_out", version: null },
     })
     expect((await authenticated("/kilo/profile")).status).toBe(401)
     const invalid = await authenticated("/provider/kilo/oauth/authorize", "POST", { method: 1 })
@@ -382,19 +393,27 @@ async function fenced() {
     expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
     for (const [path, method, payload] of [
       ["/auth/kilo", "PUT", { type: "api", key: "no-write" }],
-      ["/kilo/organization", "POST", { organizationId: "test-org" }],
       ["/kilo/audio/transcriptions", "POST", { model: "test", input_audio: { data: "", format: "wav" } }],
-      ["/kilocode/provider-usage", "GET"],
       ["/kilo/modes", "GET"],
-      ["/kilo/models/images", "GET"],
       ["/indexing/models", "GET"],
-      ["/kilo/cloud-sessions", "GET"],
       ["/kilo/notifications", "GET"],
     ] as const) {
       const response = await authenticated(path, method, payload)
       expect(response.status, path).toBe(403)
       expect(await response.json()).toEqual({ error: "not_available_in_this_mode" })
     }
+    // Non-Kilo provider usage is not fenced: Kilo credentials stay hidden from the usage
+    // service in managed mode, so it answers without any legacy Kilo call (asserted below).
+    const usage = await authenticated("/kilocode/provider-usage")
+    expect(usage.status, "provider-usage").toBe(200)
+    const usageBody = await usage.json()
+    expect(Array.isArray(usageBody.items)).toBe(true)
+    expect(usageBody.items.some((item: { id: string }) => item.id.startsWith("kilo-managed:"))).toBe(false)
+    expect((await authenticated("/kilocode/provider-usage/refresh", "POST")).status).toBe(200)
+    // The managed catalogs are real UTS receivers now: signed out they are unauthorized, not refused.
+    expect((await authenticated("/kilo/cloud-sessions")).status).toBe(401)
+    expect((await authenticated("/kilo/models/images")).status).toBe(401)
+    expect((await authenticated("/kilo/models/transcriptions")).status).toBe(401)
     const cancel = await authenticated("/provider/kilo/oauth", "DELETE")
     expect(cancel.status).toBe(409)
     expect(await cancel.json()).toEqual({ error: "invalid_request" })
@@ -409,8 +428,8 @@ async function fenced() {
     expect(statusWithNull.status).toBe(200)
     expect(await statusWithNull.json()).toEqual({
       authenticated: false,
-      uts: { state: "signed_out", version: null },
       legacyAccount: false,
+      uts: { state: "signed_out", version: null },
     })
     expect(legacyRequests).toBe(0)
     expect(catalogRequests).toBe(0)
@@ -420,6 +439,55 @@ async function fenced() {
     await rm(root, { recursive: true, force: true })
   }
 }
+
+test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+  "organization selection validates UUIDs and requires a local HTTP peer",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-organization-"))
+    // `kilo serve --port 0` tries 4096 first, not an ephemeral port.
+    const socket = Bun.listen({ hostname: "0.0.0.0", port: 0, socket: { data() {} } })
+    const port = String(socket.port)
+    socket.stop(true)
+    const child = cli(root, ["serve", "--hostname", "0.0.0.0", "--port", port], { KILO_SERVER_PASSWORD: password })
+    try {
+      const base = await listening(child.stdout)
+      const own = new URL(base)
+      expect(own.port).toBe(port)
+      const auth = basic(password)
+      const selection = { organizationId: randomUUID() }
+      const malformed = await request(base, root, organization, "POST", { organizationId: "test-org" }, auth)
+      expect(malformed.status, await malformed.text()).toBe(400)
+      const signedOut = await request(base, root, organization, "POST", selection, auth)
+      expect(signedOut.status).toBe(401)
+      expect(signedOut.headers.get("www-authenticate")).toBeNull()
+      const forwarded = {
+        forwarded: `for=127.0.0.1;host="${own.host}";proto=http`,
+        "x-forwarded-for": "127.0.0.1",
+        "x-forwarded-host": own.host,
+        "x-forwarded-proto": "http",
+      }
+      const forged = await request(base, root, organization, "POST", selection, auth, {
+        ...forwarded,
+        origin: "http://other.invalid",
+      })
+      expect(forged.status).toBe(403)
+      const address = Object.values(networkInterfaces()).flat().find((entry) => entry?.family === "IPv4" && !entry.internal)
+      if (address) {
+        const foreign = await request(`http://${address.address}:${port}`, root, organization, "POST", selection, auth, {
+          ...forwarded,
+          host: own.host,
+          origin: base,
+        })
+        expect(foreign.status).toBe(403)
+      }
+    } finally {
+      child.kill()
+      await child.exited
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  15_000,
+)
 
 linux(
   "managed logout reports local reset to the host when no credential is available",
@@ -479,6 +547,202 @@ linux(
   },
   15_000,
 )
+
+linux("cloud session HTTP reads and import use only the managed session grant", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-cloud-session-http-"))
+  const dir = join(root, "data", "kilo-uts")
+  const sid = randomUUID()
+  const sub = "cloud-session-fixture"
+  const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+    .privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url")
+  const profileScope = "kilo-api:profile.read"
+  const sessionScope = "kilo-api:cloud-agent.sessions.read"
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policyRefresh = "kilo_rt_" + Buffer.from(policySid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const holding = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let holdNextList = false
+  const id = "ses_abcdef012345GHIJKLMNOPQ"
+  const cursor = "2026-01-01T00:00:00.000Z"
+  const reads: Array<{ procedure: string; input: unknown }> = []
+  let mode: "valid" | "malformed" | "missing" | "large" | "denied" | "untitled" = "valid"
+  let sessionMint = 0
+  let consent = true
+  const allowed = new Map<string, string | undefined>()
+  const transcript = {
+    info: { id, title: "Managed fixture", slug: "managed-fixture", version: "1", time: { created: 1, updated: 2 } },
+    messages: [{
+      info: {
+        id: "msg_fixture", sessionID: id, role: "user", time: { created: 1 },
+        agent: "code", model: { providerID: "kilo", modelID: "fixture" },
+      },
+      parts: [{ id: "prt_fixture", sessionID: id, messageID: "msg_fixture", type: "text", text: "Managed message" }],
+    }],
+  }
+  using receiver = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url)
+      const binding = {
+        iss: url.origin, env: "development", sub, sid, client_id: "kilo-cli",
+        exp: Math.floor(Date.now() / 1000) + 600,
+      }
+      switch (url.pathname) {
+        case "/introspect":
+          return Response.json({ ...binding, active: true, token_type: "refresh_token", scope: profileScope })
+        case "/token": {
+          const form = await req.formData()
+          const scope = form.get("scope")
+          const credential = form.get("refresh_token")
+          const dedicated = credential === policyRefresh && scope === sessionScope
+          if (
+            (!dedicated && credential !== refresh) || form.has("org") ||
+            form.get("resource") !== "urn:kilo:service:kilo-api" || (scope !== profileScope && scope !== sessionScope)
+          ) return Response.json({ error: "invalid_request" }, { status: 400 })
+          if (scope === sessionScope) {
+            sessionMint++
+            if (!consent) return Response.json({ error: "invalid_scope" }, { status: 400 })
+          }
+          const aud = "kilo-api"
+          const claims = { ...binding, aud, scope, ...(dedicated && { sid: policySid, org }) }
+          const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
+          if (scope === sessionScope) allowed.set(`Bearer ${access_token}`, dedicated ? org : undefined)
+          const token = { access_token, expires_in: 600, token_type: "Bearer", scope }
+          return Response.json({ ...token, issued_tokens: [{ ...token, audience: aud }] })
+        }
+        case "/api/profile":
+          return Response.json({ user: { id: sub, email: `${sub}@example.invalid`, name: null } })
+        default: {
+          const bearer = req.headers.get("authorization") ?? ""
+          if (!allowed.has(bearer) || req.headers.has("x-kilocode-organizationid"))
+            return new Response(null, { status: 403 })
+          const procedure = url.pathname.replace("/api/trpc/", "")
+          reads.push({ procedure, input: JSON.parse(url.searchParams.get("input") ?? "null") })
+          const result = (data: unknown) => Response.json({ result: { data } })
+          if (mode === "denied") return Response.json({ error: { data: { httpStatus: 403 } } })
+          if (procedure === "cliSessionsV2.list") {
+            if (mode === "malformed") return Response.json({ result: {} })
+            if (holdNextList) {
+              holdNextList = false
+              holding.resolve()
+              await release.promise
+            }
+            const title = allowed.get(bearer) === org ? "Organization fixture" : "Managed fixture"
+            return result({ cliSessions: [{ session_id: id, title, created_at: cursor, updated_at: cursor, version: 1 }], nextCursor: cursor })
+          }
+          if (procedure === "cliSessionsV2.getSessionMessages")
+            return result(
+              mode === "missing"
+                ? { info: {}, messages: [] }
+                : mode === "untitled"
+                  ? { ...transcript, info: { id, time: { created: 7 } } }
+                  : transcript,
+            )
+          if (procedure === "cliSessionsV2.getSessionDiff")
+            return result(mode === "large" ? { kind: "too_large" } : {
+              kind: "files", files: [{
+                file: "restored.txt", additions: 1, deletions: 0,
+                patch: "diff --git a/restored.txt b/restored.txt\nnew file mode 100644\n--- /dev/null\n+++ b/restored.txt\n@@ -0,0 +1 @@\n+restored content\n",
+              }],
+            })
+          return new Response(null, { status: 404 })
+        }
+      }
+    },
+  })
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+  try {
+    expect(Bun.spawnSync(["git", "init", "-q", root]).exitCode).toBe(0)
+    await withAccountStore(dir, "development", async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant: { sub, sid, key, refresh } })
+    }, undefined, async () => ({ name: "file", factory: fileCredentials(dir) }))
+    child = serve(root, {
+      KILO_SERVER_PASSWORD: password,
+      KILO_CLI_UTS_DEV_ISSUER: receiver.url.origin,
+      KILO_CLI_UTS_DEV_PROFILE: receiver.url.origin + "/api/profile",
+      KILO_API_URL: receiver.url.origin,
+      KILO_API_KEY: "legacy-canary-cloud-session",
+      KILO_PLATFORM: "cli",
+    })
+    const base = await listening(child.stdout)
+    const host = (path: string, method = "GET", payload?: object) => request(base, root, path, method, payload, basic(password))
+    const importCloud = () => host("/kilo/cloud/session/import", "POST", { sessionId: id })
+    consent = false
+    const oldGrant = await host("/kilo/cloud-sessions")
+    expect(oldGrant.status).toBe(409)
+    expect(await oldGrant.json()).toMatchObject({ error: "reconnect_required" })
+    expect(reads).toEqual([])
+    consent = true
+    const params = new URLSearchParams({ cursor, limit: "50", gitUrl: "https://example.invalid/repo.git" })
+    const list = await host(`/kilo/cloud-sessions?${params}`)
+    expect(list.status).toBe(200)
+    expect(await list.json()).toMatchObject({ cliSessions: [{ session_id: id }], nextCursor: cursor })
+    expect(reads).toEqual([{
+      procedure: "cliSessionsV2.list", input: { cursor, limit: 50, gitUrl: "https://example.invalid/repo.git" },
+    }])
+    const preview = await host(`/kilo/cloud/session/${id}`)
+    expect(preview.status).toBe(200)
+    expect(await preview.json()).toEqual(transcript)
+    mode = "untitled"
+    const untitled = await host(`/kilo/cloud/session/${id}`)
+    expect(untitled.status).toBe(200)
+    expect(await untitled.json()).toMatchObject({ info: { id, title: "", time: { created: 7, updated: 7 } } })
+    mode = "malformed"
+    expect((await host("/kilo/cloud-sessions")).status).toBe(422)
+    mode = "missing"
+    expect((await host(`/kilo/cloud/session/${id}`)).status).toBe(404)
+    mode = "large"
+    expect((await importCloud()).status).toBe(422)
+    mode = "denied"
+    expect((await importCloud()).status).toBe(403)
+    expect(await (await host("/session")).json()).toEqual([])
+    expect(await Bun.file(join(root, "restored.txt")).exists()).toBe(false)
+    mode = "valid"
+    const imported = await importCloud()
+    expect(imported.status, await imported.clone().text()).toBe(200)
+    const session = await imported.json()
+    expect(session).toMatchObject({ title: "Managed fixture" })
+    expect(session.id).not.toBe(id)
+    expect(await (await host(`/session/${session.id}`)).json()).toMatchObject({ id: session.id })
+    const history = await (await host(`/session/${session.id}/message`)).json()
+    expect(history).toMatchObject([{
+      info: { sessionID: session.id, role: "user" },
+      parts: [{ sessionID: session.id, type: "text", text: "Managed message" }],
+    }])
+    expect(history[0].info.id).not.toBe("msg_fixture")
+    expect(history[0].parts[0].id).not.toBe("prt_fixture")
+    expect(await readFile(join(root, "restored.txt"), "utf8")).toBe("restored content\n")
+    expect(sessionMint).toBe(2)
+    holdNextList = true
+    const previousList = host("/kilo/cloud-sessions")
+    await holding.promise
+    await withAccountStore(dir, "development", async (store) => {
+      store.verify(sub)
+      await store.write({
+        phase: "active",
+        grant: { sub, sid, key, refresh },
+        policy: { sub, sid: policySid, key, refresh: policyRefresh, org },
+      })
+    }, undefined, async () => ({ name: "file", factory: fileCredentials(dir) }))
+    release.resolve()
+    expect((await previousList).status).toBe(401)
+    const organizationList = await host("/kilo/cloud-sessions")
+    expect(organizationList.status).toBe(200)
+    expect(await organizationList.json()).toMatchObject({ cliSessions: [{ title: "Organization fixture" }] })
+    expect(sessionMint).toBe(3)
+  } finally {
+    release.resolve()
+    child?.kill()
+    await child?.exited
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20_000)
 
 linux("managed HTTP logout retires presence, which follows an external sign-in after revocation failed", async () => {
   const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-presence-"))
@@ -543,7 +807,17 @@ linux("managed HTTP logout retires presence, which follows an external sign-in a
             ...(signIn ? { refresh_token: current.refresh, refresh_token_expires_in: 3_600 } : {}),
           })
         }
-        case "/api/profile": return Response.json({ user: { id: current.sub, email: `${current.sub}@example.invalid`, name: null } })
+        case "/api/profile": {
+          const user = { id: current.sub, email: `${current.sub}@example.invalid`, name: null }
+          if (url.searchParams.get("client_context") === "v1")
+            return Response.json({
+              user,
+              organizations: [],
+              hasPersonalAccount: true,
+              clientContext: { status: "available", organizations: [], lockedOrganizationId: null },
+            })
+          return Response.json({ user })
+        }
         case "/connect-ticket":
           if (!expectedBearer || req.headers.get("Authorization") !== expectedBearer) return new Response(null, { status: 403 })
           if (eventMints === 1) await Bun.sleep(5_250)
@@ -616,11 +890,24 @@ linux("managed HTTP logout retires presence, which follows an external sign-in a
   }
 }, 35_000)
 
-linux("a refused enrollment settles and permits reconnect on the same CLI server", async () => {
+// The source CLI uses file custody on macOS; do not enroll test credentials with a compiled CLI there.
+const enroll = process.platform === "darwin" && !compiled ? test : linux
+
+enroll("a legacy login does not block a fresh managed sign-in", () => enrollWithLegacy(false), 15_000)
+enroll("a refused enrollment settles and permits reconnect on the same CLI server", () => enrollWithLegacy(true), 15_000)
+
+async function enrollWithLegacy(reconnect: boolean) {
   const root = await mkdtemp(join(tmpdir(), "kilo-uts-reconnect-refusal-"))
   const sub = "reconnect-fixture"
   const sid = randomUUID()
   const scope = "kilo-api:profile.read"
+  const verified = { id: randomUUID(), name: "Verified Organization", role: "member" }
+  const stale = { id: randomUUID(), name: "Unverified Organization", role: "owner" }
+  const context = {
+    status: "available",
+    lockedOrganizationId: null,
+    organizations: [{ id: verified.id, managed: true }],
+  }
   const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
   const issued = new Set<string>()
   const reads = new Set<string>()
@@ -665,14 +952,16 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
             !bearer ||
             !issued.has(bearer) ||
             req.method !== "GET" ||
-            search ||
+            (search && (pathname !== "/api/profile" || search !== "?client_context=v1")) ||
             req.headers.has("x-kilocode-organizationid")
           )
             return new Response(null, { status: 401 })
-          reads.add(pathname)
-          return pathname === "/api/profile"
-            ? Response.json({ user: { id: sub, email: `${sub}@example.invalid`, name: null } })
-            : Response.json({ balance: 1, isDepleted: false })
+          reads.add(pathname + search)
+          if (pathname === "/api/profile/balance") return Response.json({ balance: 1, isDepleted: false })
+          return Response.json({
+            user: { id: sub, email: `${sub}@example.invalid`, name: null },
+            ...(search && { organizations: [verified, stale], hasPersonalAccount: true, clientContext: context }),
+          })
         }
         default:
           return new Response(null, { status: 404 })
@@ -682,9 +971,11 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
 
   let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
   try {
-    const auth = join(root, "data", "kilo")
-    await mkdir(auth, { recursive: true })
-    await writeFile(join(auth, "auth.json"), JSON.stringify(persisted), { mode: 0o600 })
+    const data = join(root, "data", "kilo")
+    const file = join(data, "auth.json")
+    const auth = { ...persisted, another: { type: "api", key: "another-provider" } }
+    await mkdir(data, { recursive: true })
+    await writeFile(file, JSON.stringify(auth), { mode: 0o600 })
     child = serve(root, {
       DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(root, "no-secret-service")}`,
       KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
@@ -694,50 +985,72 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
     })
     const base = await listening(child.stdout)
     const host = (path: string, method: string, payload?: object) => request(base, root, path, method, payload, basic(password))
-    const authorize = { method: 0, reconnect: true }
+    expect(await (await host("/kilo/auth-status", "GET")).json()).toMatchObject({
+      authenticated: false,
+      legacyAccount: true,
+      uts: { state: "signed_out" },
+    })
+    expect((await host("/kilo/profile", "GET")).status).toBe(401)
+    const authorize = { method: 0, ...(reconnect && { reconnect: true }) }
     const refused = await host("/provider/kilo/oauth/authorize", "POST", authorize)
     expect(refused.status).toBe(400)
     expect(enrollments).toBe(1)
     const settled = await host("/kilo/auth-status", "GET")
     expect(await settled.json()).toMatchObject({
-      legacyAccount: true,
       uts: { state: "failed", reason: "unavailable", version: null },
     })
+    expect(await Bun.file(file).json()).toEqual(auth)
 
     const retry = await host("/provider/kilo/oauth/authorize", "POST", authorize)
     expect(retry.status).toBe(200)
     const { attemptID } = await retry.json()
     const callback = await host("/provider/kilo/oauth/callback", "POST", { method: 0, attemptID })
     expect(callback.status).toBe(200)
-    expect(await callback.json()).toMatchObject({ confirmationRequired: true })
-    const confirm = await host("/provider/kilo/oauth/confirm", "POST", { attemptID })
-    expect(confirm.status).toBe(200)
+    const completed = await callback.json()
+    if (reconnect) {
+      expect(completed).toMatchObject({ confirmationRequired: true })
+      expect((await host("/provider/kilo/oauth/confirm", "POST", { attemptID })).status).toBe(200)
+    } else {
+      expect(completed).toBe(true)
+    }
+    expect(await Bun.file(file).json()).toEqual({ another: auth.another })
     const status = await host("/kilo/auth-status?refresh=true", "GET")
     expect(status.status).toBe(200)
     const body = await status.json()
     expect(body).toMatchObject({
       authenticated: true,
       type: "oauth",
-      legacyAccount: false,
       uts: { state: "signed_in", displayName: `${sub}@example.invalid`, version: expect.any(String) },
     })
-    const profile = await host("/kilo/profile?refresh=true", "GET")
+    const plain = await host("/kilo/profile", "GET")
+    expect(plain.status).toBe(200)
+    const personal = await plain.json()
+    expect(personal.currentOrgId).toBeNull()
+    expect(personal).not.toHaveProperty("policyOrganization")
+    expect(personal.profile).not.toHaveProperty("organizations")
+    const legacy = await host("/kilo/organization", "POST", { organizationId: verified.id })
+    expect(legacy.status).toBe(403)
+    expect(await legacy.json()).toMatchObject({ error: "not_available_in_this_mode" })
+    const profile = await host("/kilo/profile?refresh=true&scope=policy", "GET")
     expect(profile.status).toBe(200)
     const projection = await profile.json()
     expect(projection).toMatchObject({
-      profile: { email: `${sub}@example.invalid` },
+      profile: { email: `${sub}@example.invalid`, hasPersonalAccount: true },
       balance: { balance: 1 },
       currentOrgId: null,
+      policyOrganization: true,
       accountVersion: body.uts.version,
+      clientContext: { ...context, hasPersonalAccount: true },
     })
-    for (const value of [body, projection]) {
-      expect(value).not.toHaveProperty("clientContext")
-      expect(value).not.toHaveProperty("workDenied")
-    }
-    const denied = await host("/kilo/organization", "POST", { organizationId: randomUUID() })
-    expect(denied.status).toBe(403)
-    expect(await denied.json()).toEqual({ error: "not_available_in_this_mode" })
-    expect(reads).toEqual(new Set(["/api/profile", "/api/profile/balance"]))
+    expect(projection.profile.organizations).toEqual([verified])
+    expect(body).not.toHaveProperty("clientContext")
+    expect(body).not.toHaveProperty("policyOrganization")
+    expect(body).not.toHaveProperty("workDenied")
+    expect(projection).not.toHaveProperty("workDenied")
+    const denied = await host(organization, "POST", { organizationId: stale.id })
+    expect(denied.status).toBe(409)
+    expect(await denied.json()).toMatchObject({ reason: "organization_unknown" })
+    expect(reads).toEqual(new Set(["/api/profile", "/api/profile/balance", "/api/profile?client_context=v1"]))
     const response = JSON.stringify([body, projection])
     expect(response).not.toContain(refresh)
     expect(response).not.toContain(persisted.kilo.key)
@@ -749,4 +1062,61 @@ linux("a refused enrollment settles and permits reconnect on the same CLI server
     await child?.exited
     await rm(root, { recursive: true, force: true })
   }
-}, 15_000)
+}
+
+linux(
+  "managed oauth refuses a peer whose Host cannot cancel or confirm",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-oauth-peer-"))
+    let child: ReturnType<typeof serve> | undefined
+    try {
+      child = serve(root, {
+        KILO_API_URL: "http://127.0.0.1:1",
+        KILO_CLI_TOKEN_ISSUER: "uts",
+        KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+        KILO_SERVER_PASSWORD: password,
+      })
+      const base = await listening(child.stdout)
+      // A forwarded 127.0.0.1:<localPort> reaches the server with a Host the socket cannot match.
+      const forged = { host: "127.0.0.1:1" }
+      const authorize = await request(
+        base,
+        root,
+        "/provider/kilo/oauth/authorize",
+        "POST",
+        { method: 0 },
+        basic(password),
+        forged,
+      )
+      expect(authorize.status).toBe(400)
+      expect(await authorize.json()).toEqual({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })
+      const callback = await request(
+        base,
+        root,
+        "/provider/kilo/oauth/callback",
+        "POST",
+        { method: 0, attemptID: "fixture" },
+        basic(password),
+        forged,
+      )
+      expect(callback.status).toBe(400)
+      expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })
+      // A real loopback peer is not refused by the peer check: validation runs and reports the body.
+      const loopback = await request(
+        base,
+        root,
+        "/provider/kilo/oauth/authorize",
+        "POST",
+        { method: 1 },
+        basic(password),
+      )
+      expect(loopback.status).toBe(400)
+      expect(await loopback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
+    } finally {
+      child?.kill()
+      await child?.exited
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  20_000,
+)

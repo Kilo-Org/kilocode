@@ -348,7 +348,11 @@ export const {
           terminal.clear()
           setStore("background_process", {})
           // kilocode_change end
-          void bootstrap()
+          // kilocode_change start - a resync after an instance disposal must never exit the TUI
+          void bootstrap({ fatal: false }).catch((error) =>
+            console.error("tui resync after instance disposal failed", error),
+          )
+          // kilocode_change end
           break
         case "permission.replied": {
           markTerminal(event.properties.requestID) // kilocode_change - a replied ask is terminal: a stale list must not resurrect it

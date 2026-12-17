@@ -37,19 +37,19 @@ The `publish.yml` workflow starts with `release-draft`, which decides the versio
   - macOS: x64, arm64, plus baseline variants
   - Windows: x64 (plus baseline variant), arm64
 - Patches ELF interpreters on Linux binaries for broad compatibility.
-- Creates platform archives (`.tar.gz` for Linux, `.zip` for macOS/Windows) with SBOM sidecars, an evidence manifest and a checksum file.
-- Uploads the `dist/` directory as a workflow artifact (`kilo-cli`) for subsequent jobs.
+- Creates Linux `.tar.gz` archives with SBOM sidecars, an evidence manifest and a checksum file. The Darwin packages go directly to the signer; no unsigned macOS or Windows release zips are created.
 
-### Sign, describe and upload the CLI (`sign-cli-windows`, `sbom-cli-windows`, `upload-cli`, `attest-cli`)
+### Sign, describe and upload the CLI (`sign-cli-macos`, `sign-cli-windows`, `sbom-cli-signed`, `upload-cli`, `attest-cli`)
 
+- `sign-cli-macos` signs Darwin arm64, x64 and x64-baseline with Developer ID Application and the stable `ai.kilo.cli` identifier, verifies the signatures, and packages the release zips. It reads the Developer ID identity from STS in the protected `release-macos` environment.
 - `sign-cli-windows` EV-signs the Windows executables and packages the Windows zips the release ships from them, recording their digests.
-- `sbom-cli-windows` describes the signed zips again: new SBOM sidecars, manifest entries and checksum lines. Every other evidence file stays as `build-cli` wrote it.
+- `sbom-cli-signed` generates evidence from those signed zips and combines it with the Linux evidence.
 - `upload-cli` checks every archive and evidence file against the digests recorded by the job that produced it, then uploads them to the draft GitHub Release.
-- `attest-cli` attests each archive's SBOM under the digest of the uploaded bytes (the signed digest for the Windows zips).
+- `attest-cli` attests each archive's SBOM under the digest of the uploaded bytes (the signed digest for the macOS and Windows zips).
 
 ### 3. Build VS Code Extension (`build-vscode`)
 
-- Downloads the CLI artifacts from the previous job.
+- Downloads the CLI dist with signed macOS and Windows binaries.
 - Runs `packages/kilo-vscode/script/build.ts` to build VSIX packages for all target platforms:
   - `linux-x64`, `linux-arm64`, `alpine-x64`, `alpine-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`, `win32-arm64`
 - Each VSIX bundles the platform-specific CLI binary.
@@ -58,7 +58,7 @@ The `publish.yml` workflow starts with `release-draft`, which decides the versio
 ### 4. Release Commit (`release-commit`, then `release-push`)
 
 - `release-commit` runs right after `release-draft`, holds no secret and no OIDC permission, and checks out the dispatch commit with its commit history. It updates the `version` field in the `package.json` files (not the JetBrains CLI pin, and none under `.github/`, `script/`, `bin/` or `nix/`), updates the Zed extension manifest (`extension.toml`), consumes the changesets into the changelogs, updates `bun.lock`, and commits only those changes as `release: v<version>` with the tag `v<version>`. Other changes in the working tree, tracked or new, stay out of the commit, with a warning. It uploads the commit and tag as a git bundle (artifact `release-commit`) and records the bundle's sha256.
-- `release-push` runs once every check before publishing has passed (the validation jobs and `release-assets`' check of the draft), in the `release-keys` environment, and installs nothing. It checks the bundle's sha256 and the bundled commit (see "Release commit check" in `.github/actions/kilo-credentials/README.md`): one parent, the dispatch commit; only version and changelog lines and paths. It then writes the release commit itself from the checked tree (parent the dispatch commit, the kilo-maintainer identity) and pushes it to `main` with the tag in one atomic push, with the kilo-maintainer app key from the STS bundle of `ci-kilocode-release`. If `main` moved since the dispatch, it merges `main` and the release commit with git alone, refuses a conflict, checks the merge the same way, and pushes the merge; the tag stays on the release commit, which is exactly the built source plus the version commit. A re-run that finds the tag on origin at that commit pushes nothing.
+- `release-push` runs once every check before publishing has passed (the validation jobs and `release-assets`' check of the draft), in the `release-commit-push` environment, and installs nothing. It checks the bundle's sha256 and the bundled commit (see "Release commit check" in `.github/actions/kilo-credentials/README.md`): one parent, the dispatch commit; only version and changelog lines and paths. It then has GitHub create the release commit from the checked tree (`createCommitOnBranch`, with a `kilo-release-committer` installation token from STS policy `ci-kilocode-release-push`), so the commit carries GitHub's signature, which `main` requires, and creates the tag once on that commit. If `main` moved since the dispatch, the same changes are applied on the current `main`: `git` writes and checks the resulting tree first, and a path `main` changed that the release changes refuses the run. A re-run that finds the tag on origin names a commit with that tree and the subject `release: v<version>` creates nothing; any other tag refuses the run, and a `v*` tag is never moved or deleted.
 
 ### 5. Release Assets (`release-assets`)
 
@@ -115,7 +115,7 @@ Runs after `publish` in the `release-keys` environment and installs nothing. Wit
 |---|---|---|
 | `release-draft` | `contents: write` | none |
 | `release-commit` | `contents: read`, `pull-requests: read` | none |
-| `release-push` | `contents: read` | `id-token: write`, environment `release-keys` (kilo-maintainer app key from STS) |
+| `release-push` | `contents: read` | `id-token: write`, environment `release-commit-push` (`kilo-release-committer` app token from STS) |
 | `release-assets` | `contents: write` | none |
 | `publish-build` | `contents: read` | `packages: write` (GHCR) |
 | `release-undraft` | `contents: write` | none |
@@ -149,8 +149,8 @@ Immutable releases are turned on for this repository: once a GitHub Release is p
 
 The workflow requires these GitHub token permissions:
 
-- `id-token: write` -- for VS Code Marketplace and Open VSX Trusted Publishing, npm provenance attestation, and the STS bundle (`ci-kilocode-release`) that `release-push`, `package-managers` and `jetbrains-pin` read
-- `contents: write` -- for the draft release in `release-assets` and `release-undraft` (uploads, checks, publishing); the release commit and tag are pushed with the kilo-maintainer app token
+- `id-token: write` -- for VS Code Marketplace and Open VSX Trusted Publishing, npm provenance attestation, `ci-kilocode-release-push` (`release-push`), and `ci-kilocode-release` (`package-managers` and `jetbrains-pin`)
+- `contents: write` -- for the draft release in `release-assets` and `release-undraft` (uploads, checks, publishing); the release commit and tag are pushed with the `kilo-release-committer` app token
 - `packages: write` -- for publishing Docker images to GHCR
 
 ### Open VSX Trusted Publishing
@@ -165,22 +165,23 @@ The `publish` job inherits the workflow's `id-token: write` permission. The Open
 
 ### Required Secrets
 
-The following secrets must be configured in the repository. The VS Code Marketplace needs no secret (see [Checking Marketplace Trusted Publishing](#checking-marketplace-trusted-publishing)). The AUR key and the kilo-maintainer app key come from Kilo STS, not from GitHub secrets; no job reads `KILO_MAINTAINER_APP_SECRET`.
+The following secrets must be configured in the repository. The VS Code Marketplace needs no secret (see [Checking Marketplace Trusted Publishing](#checking-marketplace-trusted-publishing)). The AUR key comes from Kilo STS (`kilo-credentials`) and Kilo Maintainer GitHub App installation tokens are minted directly by Kilo STS (`sts-github-app-token`); no job reads `KILO_MAINTAINER_APP_SECRET`.
 
 | Secret | Purpose |
 |---|---|
 | `NPM_TOKEN` | npm authentication token for publishing packages |
 
-The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app id, which is public.
+The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app id (public), used only by `kilo-v2.yml` on branch `v2`.
 
 ### Environments
 
 | Environment | Jobs | Purpose |
 |---|---|---|
 | `release` | `publish`, `oidc-check` | npm, VS Code Marketplace and Open VSX trusted publishing |
-| `release-keys` | `release-push`, `package-managers`, `jetbrains-pin` | The only environment the STS policy `ci-kilocode-release` accepts; no job of the workflow that installs packages may use it (see `.github/actions/kilo-credentials/README.md`) |
+| `release-commit-push` | `release-push` | The only environment the STS policy `ci-kilocode-release-push` accepts (`kilo-release-committer` app token for `main` commit and `v*` tag); no job that installs packages may use it |
+| `release-keys` | `package-managers`, `jetbrains-pin` | The only environment the STS policy `ci-kilocode-release` accepts; no job of the workflow that installs packages may use it (see `.github/actions/kilo-credentials/README.md`) |
 
-Both allow only `main`.
+All three allow only `main`.
 
 ### Concurrency
 

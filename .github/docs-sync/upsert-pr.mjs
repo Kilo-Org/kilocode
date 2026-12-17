@@ -490,24 +490,59 @@ function partitionByPresence(git, sha, files) {
   return { present: files.filter((f) => names.has(f)), removed: files.filter((f) => !names.has(f)) }
 }
 
+/** Every path whose blob or mode differs between two trees. */
+function rawChanges(git, from, to) {
+  const parts = git(["diff", "--raw", "-z", "--no-renames", from, to]).split("\0")
+  const list = []
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const meta = parts[i].replace(/^:/, "").split(" ")
+    list.push({ previous: meta[0], mode: meta[1], sha: meta[3], status: meta[4], path: parts[i + 1] })
+  }
+  return list
+}
+
+/** The git/trees entries for these changes, with each new blob uploaded first. */
+async function treeEntries(changed, cwd, api, repo) {
+  const entries = []
+  for (const item of changed) {
+    if (item.status === "D") {
+      entries.push({ path: item.path, mode: item.previous, type: "blob", sha: null })
+      continue
+    }
+    const content = execFileSync("git", ["cat-file", "blob", item.sha], { cwd, maxBuffer: 64 * 1024 * 1024 })
+    const blob = await api(`/repos/${repo}/git/blobs`, {
+      method: "POST",
+      body: { content: content.toString("base64"), encoding: "base64" },
+    })
+    if (!/^[0-9a-f]{40}$/.test(String(blob.sha))) throw new Error(`GitHub stored no blob for ${item.path}`)
+    entries.push({ path: item.path, mode: item.mode, type: "blob", sha: blob.sha })
+  }
+  return entries
+}
+
 /**
- * Build the surface branch in a throwaway worktree and push it. On update the
- * base is the open PR's remote branch (so human commits survive), merged with
- * `baseMain`; otherwise it is a fresh branch from `baseMain`. `baseMain` is the
- * main commit the integration tree was built on, not main as it is now: whole
- * files are copied from the integration tree, so a newer base would silently
- * revert main's later edits to those files.
+ * Build the surface branch in a throwaway worktree and publish it through the
+ * git-data API. On update the commit's parents are the open PR's branch tip and
+ * `baseMain`, so human commits survive and the PR is current; otherwise it is
+ * `baseMain` alone. `baseMain` is the main commit the integration tree was built
+ * on, not main as it is now: whole files are copied from the integration tree,
+ * so a newer base would silently revert main's later edits to those files.
+ *
+ * GitHub creates the commit, so it carries GitHub's signature, which main
+ * requires of every commit a PR head holds; a locally created commit would be
+ * unsigned and block the PR.
  */
-function buildSurfaceBranch({ name, files, branch, integrationSha, baseMain, update, date }) {
+async function buildSurfaceBranch({ name, files, branch, integrationSha, baseMain, update, date, api, repo }) {
   try {
     git(["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
   } catch {
-    // Branch may not exist yet; --force-with-lease will create it.
+    // The branch may not exist yet; creating its ref below reports it.
   }
   const base = update ? `origin/${branch}` : baseMain
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "docs-sync-wt-"))
   try {
     git(["worktree", "add", "--detach", tmp, base])
+    const parent = git(["rev-parse", "HEAD"], tmp)
     if (update) {
       // Preserve human commits on the open PR branch.
       git(["merge", baseMain, "--no-edit"], tmp)
@@ -520,18 +555,45 @@ function buildSurfaceBranch({ name, files, branch, integrationSha, baseMain, upd
       git(["checkout", integrationSha, "--", ...present], tmp)
       git(["add", "--", ...present], tmp)
     }
-    const dirty = git(["status", "--porcelain"], tmp)
-    if (dirty !== "") {
-      git(["commit", "-m", `docs: sync ${name} with merged PRs (${date})`], tmp)
-    } else {
+    const tree = git(["write-tree"], tmp)
+    const parentTree = git(["rev-parse", `${parent}^{tree}`], tmp)
+    const changed = rawChanges(git, parentTree, tree)
+    if (changed.length === 0) {
       console.log(`surface ${name}: no file delta over ${base}; refreshing PR body only`)
+    } else {
+      const built = await api(`/repos/${repo}/git/trees`, {
+        method: "POST",
+        body: { base_tree: parentTree, tree: await treeEntries(changed, tmp, api, repo) },
+      })
+      if (built.sha !== tree) {
+        throw new Error(`GitHub built the tree ${built.sha}; this worktree built ${tree}`)
+      }
+      const commit = await api(`/repos/${repo}/git/commits`, {
+        method: "POST",
+        body: {
+          message: `docs: sync ${name} with merged PRs (${date})`,
+          tree,
+          parents: update ? [parent, baseMain] : [baseMain],
+        },
+      })
+      if (!/^[0-9a-f]{40}$/.test(String(commit.sha))) throw new Error("GitHub created no commit")
+      if (update) {
+        await api(`/repos/${repo}/git/refs/heads/${branch}`, { method: "PATCH", body: { sha: commit.sha, force: false } })
+      } else {
+        try {
+          await api(`/repos/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${branch}`, sha: commit.sha } })
+        } catch (err) {
+          // The branch exists though no open PR names it: the fetch above is the lease the old
+          // force-with-lease push used, so it is reset to this commit.
+          if (err.status !== 422) throw err
+          await api(`/repos/${repo}/git/refs/heads/${branch}`, {
+            method: "PATCH",
+            body: { sha: commit.sha, force: true },
+          })
+        }
+      }
+      git(["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
     }
-    git(
-      update
-        ? ["push", "origin", `HEAD:refs/heads/${branch}`]
-        : ["push", "--force-with-lease", "origin", `HEAD:refs/heads/${branch}`],
-      tmp,
-    )
   } finally {
     try {
       git(["worktree", "remove", "--force", tmp])
@@ -585,7 +647,7 @@ async function upsertSurface({
   const draft = draftReasons.length > 0
 
   const update = Boolean(openPr)
-  buildSurfaceBranch({ name, files, branch, integrationSha, baseMain, update, date })
+  await buildSurfaceBranch({ name, files, branch, integrationSha, baseMain, update, date, api, repo })
 
   // Append-only: carry rows already on the surface PR body forward.
   let oldChanges = []

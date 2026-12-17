@@ -26,6 +26,7 @@ interface ProviderContextValue {
   findModel: (selection: ModelSelection | null) => EnrichedModel | undefined
   authMethods: Accessor<Record<string, ProviderAuthMethod[]>>
   authStates: Accessor<Record<string, ProviderAuthState>>
+  byokRestricted?: Accessor<boolean>
   isModelValid: (selection: ModelSelection | null) => boolean
   /** The organization's Kilo catalog failed to load; the host retries until it recovers. */
   kiloUnavailable: Accessor<boolean>
@@ -51,6 +52,7 @@ export const ProviderProvider: ParentComponent = (props) => {
   const [defaultSelection, setDefaultSelection] = createSignal<ModelSelection>(KILO_AUTO)
   const [authMethods, setAuthMethods] = createSignal<Record<string, ProviderAuthMethod[]>>({})
   const [authStates, setAuthStates] = createSignal<Record<string, ProviderAuthState>>({})
+  const [byokRestricted, setByokRestricted] = createSignal(false)
   const [kiloUnavailable, setKiloUnavailable] = createSignal(false)
   const [failures, setFailures] = createSignal<ProviderFailure[]>([])
   const [loadFailed, setLoadFailed] = createSignal(false)
@@ -91,6 +93,7 @@ export const ProviderProvider: ParentComponent = (props) => {
         setConnected([])
         setAuthMethods({})
         setAuthStates({})
+        setByokRestricted(false)
         setFailures([])
         setKiloUnavailable(false)
         setDefaultSelection(KILO_AUTO)
@@ -132,6 +135,10 @@ export const ProviderProvider: ParentComponent = (props) => {
       setDefaultSelection(message.defaultSelection)
       setAuthMethods(message.authMethods)
       setAuthStates(message.authStates)
+      if (message.byokRestricted !== undefined) {
+        if (message.byokRestricted && !byokRestricted() && dialogs() > 0 && dialog.active) dialog.close()
+        setByokRestricted(message.byokRestricted)
+      }
       setKiloUnavailable(message.kiloUnavailable ?? false)
       setFailures(message.failures ?? [])
       setLoadFailed(message.loadFailed === true)
@@ -175,6 +182,7 @@ export const ProviderProvider: ParentComponent = (props) => {
     findModel,
     authMethods,
     authStates,
+    byokRestricted,
     isModelValid,
     kiloUnavailable,
     failures,

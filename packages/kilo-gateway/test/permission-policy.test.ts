@@ -12,9 +12,16 @@ import {
   unrestricted,
 } from "@kilocode/kilo-gateway/permission-policy"
 import fixtures from "./fixtures/permission-policy-v1.json"
+import contract from "./fixtures/permission-policy-v2.json"
 
-const layered = MemberPolicySchema.parse(fixtures.layered)
-const enabled = fixtures.enabled_empty
+function vector(id: string) {
+  const found = contract.responses.find((response) => response.id === id)
+  if (!found) throw new Error(`Missing policy vector: ${id}`)
+  return found.data
+}
+
+const enabled = vector("managed-empty")
+const disabled = vector("unmanaged-v1")
 const tag = fixtures.conditional.etag
 const org = enabled.organization_id
 const other = "5d10f1cc-d595-41ee-8eb6-4a450d7c5ad3"
@@ -22,6 +29,32 @@ const other = "5d10f1cc-d595-41ee-8eb6-4a450d7c5ad3"
 function policy(...layers: unknown[]): MemberPolicy {
   return MemberPolicySchema.parse({ ...enabled, policy: { agent_permissions: { layers } } })
 }
+
+const layered = policy(
+  {
+    schema_version: 2,
+    unrestricted_mode: "deny",
+    tools: {
+      edit: "allow",
+      webfetch: {
+        rules: [
+          { pattern: "*", action: "ask" },
+          { pattern: "docs.example.test/*", action: "allow" },
+        ],
+        fallback: "deny",
+      },
+    },
+  },
+  {
+    schema_version: 2,
+    tools: { websearch: "deny", external_directory: { rules: [{ pattern: "/shared/reference/*", action: "ask" }] } },
+  },
+)
+const linux = policy({ schema_version: 2, tools: { browser_open: "ask" } })
+const windows = policy(
+  { schema_version: 2, tools: { browser_open: "ask" } },
+  { schema_version: 2, tools: { browser_open: "deny" } },
+)
 
 function serve(fetch: (req: Request) => Response | Promise<Response>) {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch })
@@ -47,29 +80,45 @@ function notModified(etag?: string) {
 }
 
 describe("member policy schema and evaluator", () => {
-  test("round-trips the pinned Cloud documents with absent fields preserved", () => {
-    for (const fixture of [fixtures.layered, enabled, fixtures.disabled, ...Object.values(fixtures.responses)]) {
-      expect(MemberPolicySchema.parse(fixture)).toStrictEqual(fixture)
-    }
-    for (const fixture of [enabled, fixtures.disabled]) {
+  test.each(contract.responses)("matches the pinned wire fixture $id", ({ data, accepted }) => {
+    const parsed = MemberPolicySchema.safeParse(data)
+    expect(parsed.success).toBe(accepted)
+    if (parsed.success) expect(parsed.data).toStrictEqual(data)
+  })
+
+  test("keeps managed-empty and neutral policy distinct without adding a restriction", () => {
+    for (const fixture of [enabled, disabled, fixtures.disabled]) {
       const parsed = MemberPolicySchema.parse(fixture)
       expect(decide(parsed, { tool: "bash" }, match)).toBeUndefined()
       expect(unrestricted(parsed)).toBe(true)
     }
   })
 
-  test("matches layered decisions without changing local matcher input", () => {
-    for (const row of fixtures.layered_expectations.shell) {
-      if (row.kind !== "bash" && row.kind !== "powershell") throw new Error("Unknown shell in Cloud fixture")
-      const shell = { kind: row.kind, commands: [row.command], uncertain: false } as const
-      expect(decide(layered, { tool: "bash", shell }, match)).toBe(row.decision)
+  test("does not give a tool decision that could authorize an unsupported policy", () => {
+    for (const id of ["shared-managed", "future-wire-shell", "deny-shell-fallback", "ask-shell-fallback"]) {
+      const parsed = MemberPolicySchema.parse(vector(id))
+      expect(decide(parsed, { tool: "edit" }, match)).toBe("deny")
     }
+  })
+
+  test("refuses unsupported sections in later layers despite an earlier tool allow", () => {
+    for (const section of [
+      { shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
+      { mcp_tools: { fallback: "allow", rules: [] } },
+      { custom_tools: { fallback: "allow", rules: [] } },
+    ]) {
+      const parsed = policy({ schema_version: 2, tools: { edit: "allow" } }, { schema_version: 2, ...section })
+      expect(decide(parsed, { tool: "edit" }, match)).toBe("deny")
+    }
+  })
+
+  test("matches layered decisions without changing local matcher input", () => {
     for (const row of fixtures.layered_expectations.tools) {
       const decision = decide(layered, { tool: row.tool, resources: row.resource ? [row.resource] : undefined }, match)
       expect(decision).toBe(row.decision === "inherit" ? undefined : row.decision)
     }
-    expect(decide(MemberPolicySchema.parse(fixtures.responses.windows), { tool: "browser_open" }, match)).toBe("deny")
-    expect(decide(MemberPolicySchema.parse(fixtures.responses.linux), { tool: "browser_open" }, match)).toBe("ask")
+    expect(decide(windows, { tool: "browser_open" }, match)).toBe("deny")
+    expect(decide(linux, { tool: "browser_open" }, match)).toBe("ask")
     expect(unrestricted(layered)).toBe(false)
     expect(decide(layered, { tool: "webfetch", resources: ["https://DOCS.example.test/start"] }, match)).toBe("allow")
     expect(decide(layered, { tool: "webfetch", resources: ["https://other.example.test/start"] }, match)).toBe("ask")
@@ -78,7 +127,7 @@ describe("member policy schema and evaluator", () => {
   test("matches exact tool keys and applies unmatched fallbacks independently for each resource and layer", () => {
     const parsed = policy(
       {
-        schema_version: 1,
+        schema_version: 2,
         unrestricted_mode: "allow",
         tools: {
           "*": "deny",
@@ -86,7 +135,7 @@ describe("member policy schema and evaluator", () => {
           external_directory: { rules: [{ pattern: "/shared/*", action: "deny" }] },
         },
       },
-      { schema_version: 1, unrestricted_mode: "deny", tools: { mcp_read: "allow", bash: "ask" } },
+      { schema_version: 2, unrestricted_mode: "deny", tools: { mcp_read: "allow", bash: "ask" } },
     )
     expect(decide(parsed, { tool: "mcp_read", resources: ["/shared/a"] }, match)).toBe("allow")
     expect(decide(parsed, { tool: "mcp_read", resources: ["/shared/a", "/other/b"] }, match)).toBe("ask")
@@ -97,47 +146,28 @@ describe("member policy schema and evaluator", () => {
     expect(unrestricted(parsed)).toBe(false)
   })
 
-  test("combines shell-tool actions, per-command decisions, missing profiles and uncertainty restrictively", () => {
-    const bash = {
-      fallback: "ask",
-      rules: [
-        { pattern: "git status *", action: "allow" },
-        { pattern: "git push *", action: "deny" },
-      ],
+  test("validates URL glob constraints without attempting to use them as endpoints", () => {
+    for (const [url, accepted] of [
+      ["HTTPS://example.invalid:443", true],
+      ["http://[::1]:8888/path/%ab/*", true],
+      ["https://example.invalid/a%2E/b", true],
+      ["ftp://example.invalid/a", false],
+      ["https://*.example.invalid/a", false],
+      ["https://%2a.example.invalid/a", false],
+      ["https://example.invalid:100000/a", false],
+      ["https://user@example.invalid/a", false],
+      ["https://example.invalid/a b", false],
+      ["https://example.invalid/a?b", false],
+      ["https://example.invalid/a#b", false],
+      ["https://example.invalid/a\\b", false],
+      ["https://example.invalid/a/%Q0", false],
+      ["https://example.invalid/a/.%2e/b", false],
+    ] as const) {
+      const rules = [{ pattern: "catalog_*", action: "ask", server: { url } }]
+      const layers = [{ schema_version: 2, mcp_tools: { fallback: "deny", rules } }]
+      const data = { ...enabled, policy: { agent_permissions: { layers } } }
+      expect(MemberPolicySchema.safeParse(data).success).toBe(accepted)
     }
-    const powershell = {
-      fallback: "ask",
-      rules: [
-        { pattern: "Get-Location *", action: "allow" },
-        { pattern: "Set-Location *", action: "deny" },
-      ],
-    }
-    const layer = { schema_version: 1, shell: { bash, powershell } }
-    const parsed = policy(layer, { schema_version: 1, tools: { external_directory: "deny" } })
-    const shell = { kind: "bash", commands: ["git status"], uncertain: false } as const
-    expect(decide(parsed, { tool: "bash", shell }, match)).toBe("allow")
-    expect(decide(parsed, { tool: "bash", shell: { ...shell, uncertain: true } }, match)).toBe("ask")
-    expect(decide(parsed, { tool: "bash", shell: { ...shell, commands: [] } }, match)).toBe("ask")
-    expect(decide(parsed, { tool: "bash", shell: { ...shell, commands: ["git status", "git show"] } }, match)).toBe(
-      "ask",
-    )
-    expect(
-      decide(
-        parsed,
-        { tool: "bash", shell: { ...shell, commands: ["git status", "git push"], uncertain: true } },
-        match,
-      ),
-    ).toBe("deny")
-    expect(decide(parsed, { tool: "bash", shell: { ...shell, kind: "unsupported" } }, match)).toBe("deny")
-    expect(decide(parsed, { tool: "bash" }, match)).toBe("deny")
-    expect(decide(parsed, { tool: "external_directory", resources: ["/shared/a"], shell }, match)).toBe("deny")
-    const ps = { kind: "powershell", commands: ["get-location"], uncertain: false } as const
-    expect(decide(parsed, { tool: "bash", shell: ps }, match)).toBe("allow")
-    expect(decide(parsed, { tool: "bash", shell: { ...ps, commands: ["SET-LOCATION"] } }, match)).toBe("deny")
-    expect(decide(policy(layer, { schema_version: 1, shell: {} }), { tool: "bash", shell }, match)).toBe("deny")
-    expect(decide(policy(layer, { schema_version: 1, tools: { bash: "deny" } }), { tool: "bash", shell }, match)).toBe(
-      "deny",
-    )
   })
 
   test("accepts each true-only Client Configuration flag independently and in combination", () => {
@@ -152,8 +182,7 @@ describe("member policy schema and evaluator", () => {
     }
     const all = document(Object.fromEntries(flags.map((flag) => [flag, true])))
     expect(MemberPolicySchema.parse(all)).toStrictEqual(all)
-    expect(MemberPolicySchema.parse(document({}))).toStrictEqual(document({}))
-    for (const value of [null, [], { auto_approve: true }, { disableClientByok: true }, { layers: [] }]) {
+    for (const value of [{}, null, [], { auto_approve: true }, { disableClientByok: true }, { layers: [] }]) {
       expect(MemberPolicySchema.safeParse(document(value)).success).toBe(false)
     }
     expect(MemberPolicySchema.safeParse({ ...all, managed: false }).success).toBe(false)
@@ -161,16 +190,18 @@ describe("member policy schema and evaluator", () => {
 
   test("rejects unsupported and unbounded documents without dropping rules or layers", () => {
     const agent = (...layers: unknown[]) => ({ ...enabled, policy: { agent_permissions: { layers } } })
-    const tools = (tools: unknown) => agent({ schema_version: 1, tools })
+    const tools = (tools: unknown) => agent({ schema_version: 2, tools })
     const rules = Array.from({ length: 40 }, () => ({ pattern: "\u00e9".repeat(300), action: "allow" }))
-    const bash = { fallback: "ask", rules }
-    const layer = { schema_version: 1, shell: { bash } }
-    const agents = Array.from({ length: 101 }, () => ({ schema_version: 1 }))
+    const shell = { allowed_shells: ["bash"], fallback: "ask", rules }
+    const layer = { schema_version: 2, shell }
+    const agents = Array.from({ length: 202 }, () => ({ schema_version: 2 }))
     expect(MemberPolicySchema.safeParse(agent(...agents)).success).toBe(true)
     expect(MemberPolicySchema.safeParse(agent(layer)).success).toBe(true)
     for (const data of [
-      fixtures.invalid_future_version,
+      fixtures.layered,
       { ...fixtures.layered, managed: false },
+      { ...disabled, policy: { client_configuration: { disable_telemetry: true } } },
+      { ...disabled, policy: undefined },
       { ...enabled, managed: null },
       { ...enabled, max_age_seconds: 0 },
       { ...enabled, max_age_seconds: 301 },
@@ -179,16 +210,29 @@ describe("member policy schema and evaluator", () => {
       { ...enabled, policy: { model_catalog: {} } },
       { ...enabled, revision: 1.5 },
       agent(),
-      agent(...agents, { schema_version: 1 }),
+      agent(...agents, { schema_version: 2 }),
       agent(...Array.from({ length: 12 }, () => layer)),
-      agent({ ...layer, shell: { bash, powershell: bash } }),
-      agent({ schema_version: 1, by_os: { linux: {} } }),
-      agent({ schema_version: 1, id: "policy", name: "Named policy" }),
-      agent({ schema_version: 1, auto_approve: "deny" }),
-      agent({ schema_version: 1, shell: { bash: { fallback: "allow", rules: [] } } }),
-      agent({ schema_version: 1, shell: { bash: { rules: [] } } }),
-      agent({ schema_version: 1, shell: { cmd: bash } }),
+      agent({ ...layer, shell: { ...shell, rules: [...rules, ...rules] } }),
+      agent({ ...layer, shell: { bash: { fallback: "ask", rules: [] } } }),
+      agent({ ...layer, shell: { ...shell, allowed_shells: ["bash", "bash"] } }),
+      agent({ ...layer, shell: { ...shell, allowed_shells: ["PowerShell"] } }),
+      agent({ ...layer, shell: { ...shell, allowed_shells: Array.from({ length: 17 }, (_, i) => `shell-${i}`) } }),
+      agent({ ...layer, shell: { ...shell, fallback: undefined } }),
+      agent({ schema_version: 2, by_os: { linux: {} } }),
+      agent({ schema_version: 2, id: "policy", name: "Named policy" }),
+      agent({ schema_version: 2, auto_approve: "deny" }),
+      agent({ schema_version: 2, mcp_tools: { fallback: "deny" } }),
+      agent({
+        schema_version: 2,
+        mcp_tools: { fallback: "deny", rules: [{ pattern: "*", action: "allow", server: { command: "ignored" } }] },
+      }),
+      agent({
+        schema_version: 2,
+        custom_tools: { fallback: "deny", rules: [{ pattern: "*", action: "allow", source: "unknown" }] },
+      }),
+      agent({ tools: {} }),
       tools({ bash: { rules: [] } }),
+      tools(JSON.parse('{"__proto__":"deny"}')),
       tools({ "tool with space": "allow" }),
       tools(Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`tool${index}`, "allow"]))),
       tools({ edit: { rules: Array.from({ length: 101 }, () => ({ pattern: "*", action: "allow" })) } }),
@@ -202,6 +246,14 @@ describe("member policy schema and evaluator", () => {
 })
 
 describe("member policy fetch and cache", () => {
+  test.each(contract.encoded)(
+    "rejects the raw wire fixture $id before interpreting managed state",
+    async ({ json }) => {
+      using http = serve(() => new Response(json, { headers: { etag: tag } }))
+      expect(await createPolicyClient().get(http.scope)).toEqual({ status: "unavailable", reason: "invalid-response" })
+    },
+  )
+
   test("accepts Brotli-encoded vendor JSON and reuses its exact strong validator", async () => {
     let clock = 1_000
     const hits: Array<string | null> = []
@@ -262,6 +314,103 @@ describe("member policy fetch and cache", () => {
     expect(seen).toEqual([null, tag])
   })
 
+  test("does not authorize an unexpired managed v1 disk entry or use its validator after upgrading", async () => {
+    const seen: (string | null)[] = []
+    const prior = '"old-v1"'
+    using http = serve((req) => {
+      seen.push(req.headers.get("if-none-match"))
+      if (seen.length === 1) return notModified(prior)
+      if (seen.length === 2) return ok(enabled)
+      return notModified(tag)
+    })
+    const disk = new Map<string, unknown>()
+    const { origin, organization, account, token, os } = http.scope
+    const key = createHash("sha256")
+      .update(JSON.stringify([origin, organization, account, token, os]))
+      .digest("hex")
+    disk.set(key, { policy: fixtures.layered, etag: prior, validatedAt: 100 })
+    let clock = 101
+    const storage = {
+      async read(key: string) {
+        return disk.get(key)
+      },
+      async write(key: string, entry: PolicyEntry) {
+        disk.set(key, entry)
+      },
+    }
+    const create = () => createPolicyClient({ storage, now: () => clock, maxAge: 10 })
+    expect(await create().get(http.scope)).toEqual({ status: "unavailable", reason: "invalid-response" })
+    expect(await create().get(http.scope)).toMatchObject({ status: "ok", entry: { policy: enabled, validatedAt: 101 } })
+    clock = 111
+    expect(await create().get(http.scope)).toMatchObject({ status: "ok", entry: { policy: enabled, validatedAt: 111 } })
+    expect(seen).toEqual([null, null, tag])
+  })
+
+  test("reload revalidates a fresh policy and does not reuse it after Cloud rejects the refresh", async () => {
+    const seen: (string | null)[] = []
+    const replies = [
+      () => ok(),
+      () => ok(enabled, '"new"'),
+      () => new Response(null, { status: 503 }),
+      () => new Response(null, { status: 503 }),
+      () => notModified('"new"'),
+    ]
+    using http = serve((req) => {
+      seen.push(req.headers.get("if-none-match"))
+      return replies.shift()?.() ?? new Response(null, { status: 500 })
+    })
+    const disk = new Map<string, PolicyEntry>()
+    const create = () =>
+      createPolicyClient({
+        storage: {
+          async read(key) {
+            return disk.get(key)
+          },
+          async write(key, entry) {
+            disk.set(key, entry)
+          },
+        },
+      })
+    const client = create()
+    const first = await client.get(http.scope)
+    expect(first).toMatchObject({ status: "ok", entry: { etag: tag } })
+    expect(await client.get(http.scope)).toEqual(first)
+    const revised = await client.get(http.scope, undefined, true)
+    expect(revised).toMatchObject({ status: "ok", entry: { etag: '"new"', policy: enabled } })
+    expect(await client.get(http.scope)).toEqual(revised)
+    expect(await client.get(http.scope, undefined, true)).toMatchObject({ status: "unavailable" })
+    expect(await create().get(http.scope)).toMatchObject({ status: "unavailable" })
+    expect(await client.get(http.scope)).toMatchObject({ status: "ok", entry: { etag: '"new"' } })
+    expect(seen).toEqual([null, tag, '"new"', '"new"', '"new"'])
+  })
+
+  test("reload cannot reuse a normal cache read already in flight", async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    using http = serve(() => ok(enabled, '"new"'))
+    const client = createPolicyClient({
+      storage: {
+        async read() {
+          entered.resolve()
+          await release.promise
+          return { policy: layered, etag: tag, validatedAt: Date.now() }
+        },
+        async write() {
+          // The test covers publication in the shared in-memory cache.
+        },
+      },
+    })
+    const normal = client.get(http.scope)
+    await entered.promise
+    const reload = client.get(http.scope, undefined, true)
+    const duplicate = client.get(http.scope, undefined, true)
+    release.resolve()
+    expect(await normal).toMatchObject({ status: "ok", entry: { etag: tag } })
+    expect(await reload).toMatchObject({ status: "ok", entry: { etag: '"new"' } })
+    expect(await duplicate).toEqual(await reload)
+    expect(await client.get(http.scope)).toEqual(await reload)
+  })
+
   test("revalidates across managed bearer rotation with bounded, version-isolated retention", async () => {
     const seen: Array<[string | null, string | null]> = []
     using http = serve((req) => {
@@ -275,8 +424,12 @@ describe("member policy fetch and cache", () => {
       now: () => clock,
       maxAge: 10,
       storage: {
-        async read(key) { return disk.get(key) },
-        async write(key, entry) { disk.set(key, entry) },
+        async read(key) {
+          return disk.get(key)
+        },
+        async write(key, entry) {
+          disk.set(key, entry)
+        },
       },
     })
     const original = { ...http.scope, grantVersion: "account-1" }
@@ -306,7 +459,7 @@ describe("member policy fetch and cache", () => {
       const conditional = req.headers.get("if-none-match")
       seen.push([query, conditional])
       const tag = `"${query}"`
-      const policy = query === "?os=windows" ? fixtures.responses.windows : fixtures.responses.linux
+      const policy = query === "?os=windows" ? windows : linux
       return conditional === tag ? notModified(tag) : ok(policy, tag)
     })
     const { origin, account, organization, token } = http.scope
@@ -339,7 +492,7 @@ describe("member policy fetch and cache", () => {
     expect(seen).toEqual([])
     const results = await Promise.all(variants.map((os) => client.get({ ...http.scope, os })))
     for (const [index, os] of variants.entries()) {
-      const policy = os === "windows" ? fixtures.responses.windows : fixtures.responses.linux
+      const policy = os === "windows" ? windows : linux
       expect(results.at(index)).toEqual({ status: "ok", entry: { policy, etag: `"?os=${os}"`, validatedAt: 0 } })
     }
     expect(seen).toHaveLength(4)
@@ -436,6 +589,14 @@ describe("member policy fetch and cache", () => {
       () => ok({ ...enabled, organization_id: other }),
       () => ok({ ...enabled, managed: null }),
       () => new Response("{", { headers: { etag: tag } }),
+      () =>
+        new Response(
+          JSON.stringify(enabled).replace(
+            '"policy":{}',
+            '"policy":{"agent_permissions":{"layers":[{"schema_version":2,"tools":{"edit":"deny","\\u0065dit":"allow"}}]}}',
+          ),
+          { headers: { etag: tag } },
+        ),
       () => new Response(Uint8Array.of(0xc3, 0x28), { headers: { etag: tag } }),
       () => new Response(" ".repeat(262145), { headers: { etag: tag } }),
       () =>
@@ -450,10 +611,7 @@ describe("member policy fetch and cache", () => {
           { headers: { etag: tag } },
         ),
     ]
-    const future = [
-      fixtures.invalid_future_version,
-      { ...enabled, policy: { agent_permissions: { layers: [{ schema_version: 2 }] } } },
-    ]
+    const future = [vector("managed-v1"), vector("managed-future-version"), vector("managed-mixed-layer-version")]
     using http = serve(() => invalid.shift()?.() ?? ok(future.shift()))
     const client = createPolicyClient()
     for (const _ of Array.from(invalid)) {
@@ -478,7 +636,7 @@ describe("member policy fetch and cache", () => {
       { policy: fixtures.disabled, etag: tag, validatedAt: 101 },
       { policy: fixtures.disabled, etag: "0", validatedAt: 100 },
       { policy: { ...enabled, organization_id: other }, etag: tag, validatedAt: 100 },
-      { policy: fixtures.invalid_future_version, etag: tag, validatedAt: 100 },
+      { policy: vector("managed-future-version"), etag: tag, validatedAt: 100 },
     ]) {
       const client = createPolicyClient({
         now: () => 100,

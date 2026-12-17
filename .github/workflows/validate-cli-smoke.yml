@@ -63,8 +63,10 @@ jobs:
       - name: Run compiled PTY smoke
         if: runner.os != 'Windows'
         working-directory: packages/opencode
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
         run: |
-          binary="./dist/${{ matrix.package }}/bin/kilo"
+          binary="./dist/${MATRIX_PACKAGE}/bin/kilo"
           "$binary" --version
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -86,8 +88,10 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: packages/opencode
         shell: pwsh
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
         run: |
-          $package = "${{ matrix.package }}".Replace("/", "\")
+          $package = $env:MATRIX_PACKAGE.Replace("/", "\")
           $binary = ".\dist\$package\bin\kilo.exe"
           & $binary --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

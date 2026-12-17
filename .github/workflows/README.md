@@ -15,7 +15,7 @@ Workflows that automate dependency remediation and give the team Slack visibilit
 ## Setup
 
 - The Slack webhook `KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK` comes from Kilo STS, not from a repository secret: `security-findings-notify.yml` reads it from the bundle of `ci-kilocode-scan-notify`, and `stale-bot-pr-notify.yml`, `outdated-kilo-deps.yml` and `stale-alerts-report.yml` from the bundle of `ci-kilocode-notify`. Each posting job runs in the `automation` environment with `id-token: write`; see `.github/actions/kilo-credentials/README.md`.
-- `security-findings-notify.yml` reads secret scanning alerts with a Kilo Maintainer app token that has only `secret_scanning_alerts: read` on this repository, minted from the app key in the same bundle.
+- `security-findings-notify.yml` reads secret scanning alerts with a Kilo Maintainer app token that has only `secret_scanning_alerts: read` on this repository, minted by `.github/actions/sts-github-app-token` on its own, not from the bundle.
 - Optional repo variables to override defaults: `SECURITY_SLA_CRITICAL_DAYS` (15), `SECURITY_SLA_HIGH_DAYS` (30), `SECURITY_SLA_MEDIUM_DAYS` (90), `SECURITY_SLA_LOW_DAYS` (180), `SECURITY_MIN_SEVERITY` (`high`; set to `medium` or `low` to report more), `STALE_BOT_PR_DAYS` (3).
 
 ## How it works

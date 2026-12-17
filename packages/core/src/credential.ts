@@ -15,7 +15,7 @@ import { Global } from "./global"
 import { DataMigrationTable } from "./data-migration.sql"
 import path from "path"
 import { parse as parseKiloAccounts } from "./kilocode/credential-migration"
-import { isKiloAuthKey, usesManagedKiloAccount } from "./kilocode/managed-account-mode"
+import { isKiloAuthKey } from "./kilocode/account-key"
 import { isBusy } from "./kilocode/sqlite-error"
 import { NonNegativeInt } from "./schema"
 // kilocode_change end
@@ -234,8 +234,7 @@ export const layer = Layer.effect(
     const fs = Option.getOrUndefined(yield* Effect.serviceOption(FSUtil.Service))
     const global = Option.getOrUndefined(yield* Effect.serviceOption(Global.Service))
     // kilocode_change start - managed Kilo credentials are unavailable through the legacy store
-    const managed = usesManagedKiloAccount()
-    const protectedIntegration = (integrationID: Integration.ID) => managed && isKiloAuthKey(integrationID)
+    const protectedIntegration = (integrationID: Integration.ID) => isKiloAuthKey(integrationID)
     const lookup = (id: ID) =>
       db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
     // kilocode_change end
@@ -430,7 +429,7 @@ export const layer = Layer.effect(
       }),
       update: Effect.fn("Credential.update")(function* (id, updates) {
         const changed = Boolean(updates.label || updates.value) // kilocode_change
-        if (!changed && !managed) return // kilocode_change
+        if (!changed) return // kilocode_change
         // kilocode_change start - isolated updates never reach the host database
         if (isolated) {
           const credential = find(id)

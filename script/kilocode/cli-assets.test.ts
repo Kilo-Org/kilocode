@@ -10,7 +10,7 @@ import * as Manifest from "./sbom/manifest"
 
 const version = "1.2.3"
 
-/** The build evidence, the signed Windows zips and the evidence sbom-cli-windows wrote for them. */
+/** The Linux build evidence and the combined evidence after macOS and Windows signing. */
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "cli-assets-"))
   const archives = path.join(root, "archives")
@@ -21,30 +21,24 @@ async function fixture() {
   const final: Manifest.Entry[] = []
   const zips: string[] = []
   for (const target of Object.keys(pin.artifacts)) {
-    const artifact = `kilo-${target}.${target.startsWith("linux-") ? "tar.gz" : "zip"}`
+    const linux = target.startsWith("linux-")
+    const artifact = `kilo-${target}.${linux ? "tar.gz" : "zip"}`
     const file = path.join(archives, artifact)
-    await Bun.write(file, `unsigned ${target}`)
+    await Bun.write(file, `${linux ? "unsigned" : "signed"} ${target}`)
     const sha256 = await Artifact.digest(file)
+    if (!linux) zips.push(`${sha256}  ${artifact}`)
     if (target === "darwin-arm64") {
-      const entry = { artifact, sha256, error: "no sidecar generated" }
-      built.push(entry)
-      final.push({ ...entry })
+      final.push({ artifact, sha256, error: "no sidecar generated" })
       continue
     }
     const sbom = `${artifact}.cdx.json`
-    await Bun.write(path.join(build, sbom), JSON.stringify({ artifact, sha256 }))
-    const entry = { artifact, sha256, sbom, sbomSha256: await Artifact.digest(path.join(build, sbom)) }
-    built.push(entry)
-    if (!target.startsWith("windows-")) {
-      await cp(path.join(build, sbom), path.join(evidence, sbom))
-      final.push({ ...entry })
-      continue
+    await Bun.write(path.join(evidence, sbom), JSON.stringify({ artifact, sha256 }))
+    const entry = { artifact, sha256, sbom, sbomSha256: await Artifact.digest(path.join(evidence, sbom)) }
+    if (linux) {
+      built.push({ ...entry })
+      await cp(path.join(evidence, sbom), path.join(build, sbom))
     }
-    await Bun.write(file, `signed ${target}`)
-    const signed = await Artifact.digest(file)
-    zips.push(`${signed}  ${artifact}`)
-    await Bun.write(path.join(evidence, sbom), JSON.stringify({ artifact, sha256: signed }))
-    final.push({ artifact, sha256: signed, sbom, sbomSha256: await Artifact.digest(path.join(evidence, sbom)) })
+    final.push(entry)
   }
   const write = async (dir: string, entries: Manifest.Entry[]) => {
     const manifest = { version, product: "cli", generated: "", expected: entries.length, entries }
@@ -63,10 +57,14 @@ test("hands the signed zips, the build archives and their evidence to the upload
   try {
     const result = await f.verify()
     expect(result.files.length).toBe(25) // 12 archives, 11 sidecars, manifest and checksums
-    // Every archive with a sidecar is attested; the Windows zips under the digests sign-cli-windows recorded.
+    // The advisory fixture omits one Darwin sidecar but still verifies its signing digest.
     expect(result.subjects.include.length).toBe(11)
     const zips = signed(f.text)
     for (const [name, sha] of zips) {
+      if (name === "kilo-darwin-arm64.zip") {
+        expect(result.subjects.include.some((subject) => subject.artifact === name)).toBe(false)
+        continue
+      }
       expect(result.subjects.include).toContainEqual(
         expect.objectContaining({ artifact: name, digest: `sha256:${sha}` }),
       )
@@ -81,12 +79,12 @@ test("hands the signed zips, the build archives and their evidence to the upload
 test("refuses unsigned zips, changed build entries and a damaged set", async () => {
   const f = await fixture()
   try {
-    const zip = path.join(f.archives, "kilo-windows-x64.zip")
-    await Bun.write(zip, "unsigned windows-x64")
-    await assert.rejects(f.verify, /kilo-windows-x64\.zip: digest mismatch/)
-    await Bun.write(zip, "signed windows-x64")
+    const zip = path.join(f.archives, "kilo-darwin-x64-baseline.zip")
+    await Bun.write(zip, "unsigned darwin-x64-baseline")
+    await assert.rejects(f.verify, /kilo-darwin-x64-baseline\.zip: digest mismatch/)
+    await Bun.write(zip, "signed darwin-x64-baseline")
 
-    // Evidence that names another digest for a Windows zip than sign-cli-windows recorded.
+    // A valid artifact and a manifest are not enough without the signer's digest.
     await assert.rejects(
       () =>
         assets({
@@ -94,9 +92,9 @@ test("refuses unsigned zips, changed build entries and a damaged set", async () 
           build: f.build,
           evidence: f.evidence,
           version,
-          zips: signed(f.text.replace(/^[0-9a-f]{64}(?=  kilo-windows-x64\.zip)/m, "e".repeat(64))),
+          zips: signed(f.text.replace(/^[0-9a-f]{64}(?=  kilo-darwin-x64\.zip)/m, "e".repeat(64))),
         }),
-      /not the digest sign-cli-windows recorded/,
+      /kilo-darwin-x64\.zip: not the digest the signer recorded/,
     )
     await assert.rejects(
       () =>
@@ -107,7 +105,7 @@ test("refuses unsigned zips, changed build entries and a damaged set", async () 
           version,
           zips: signed(f.text.split("\n")[0]),
         }),
-      /Unexpected signed Windows zip set/,
+      /Unexpected signed zip set/,
     )
 
     // Evidence that changes a build entry.
@@ -159,16 +157,13 @@ test("with SBOM_ENFORCE every archive needs a sidecar and an attestation subject
 
     // Give darwin-arm64 a sidecar, so that only the Windows entry below can fail.
     const darwin = "kilo-darwin-arm64.zip"
-    for (const dir of [f.build, f.evidence]) await Bun.write(path.join(dir, `${darwin}.cdx.json`), "{}")
-    for (const entries of [f.built, f.final]) {
-      const entry = entries.find((item) => item.artifact === darwin)!
-      delete entry.error
-      Object.assign(entry, {
-        sbom: `${darwin}.cdx.json`,
-        sbomSha256: await Artifact.digest(path.join(f.build, `${darwin}.cdx.json`)),
-      })
-    }
-    await f.write(f.build, f.built)
+    await Bun.write(path.join(f.evidence, `${darwin}.cdx.json`), "{}")
+    const entry = f.final.find((item) => item.artifact === darwin)!
+    delete entry.error
+    Object.assign(entry, {
+      sbom: `${darwin}.cdx.json`,
+      sbomSha256: await Artifact.digest(path.join(f.evidence, `${darwin}.cdx.json`)),
+    })
     await f.write(f.evidence, f.final)
     expect((await run({ SBOM_ENFORCE: "true" })).subjects.include.length).toBe(12)
 
@@ -187,9 +182,9 @@ test("with SBOM_ENFORCE every archive needs a sidecar and an attestation subject
 })
 
 test("parses the signed zip digests with any line end", () => {
-  const two = `${"a".repeat(64)}  kilo-windows-arm64.zip\r\n${"b".repeat(64)}  kilo-windows-x64.zip\r\n`
+  const two = `${"a".repeat(64)}  kilo-darwin-arm64.zip\r\n${"b".repeat(64)}  kilo-windows-x64.zip\r\n`
   expect([...signed(two)]).toEqual([
-    ["kilo-windows-arm64.zip", "a".repeat(64)],
+    ["kilo-darwin-arm64.zip", "a".repeat(64)],
     ["kilo-windows-x64.zip", "b".repeat(64)],
   ])
   expect([...signed(`${"a".repeat(64)}  kilo-windows-x64.zip\r`)]).toEqual([["kilo-windows-x64.zip", "a".repeat(64)]])
@@ -199,4 +194,5 @@ test("parses the signed zip digests with any line end", () => {
   )
   expect(() => signed(`${"A".repeat(64)}  kilo-windows-x64.zip`)).toThrow(/Invalid/)
   expect(() => signed(`${"a".repeat(64)}  kilo-linux-x64.tar.gz`)).toThrow(/Invalid/)
+  expect(() => signed(`${"a".repeat(64)}  kilo-darwin-unknown.zip`)).toThrow(/Invalid/)
 })

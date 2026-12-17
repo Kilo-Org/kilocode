@@ -40,6 +40,38 @@ interface PendingSignOut {
 }
 
 const pending = new Map<number, PendingSignOut>()
+const transitions = new Set<symbol>()
+const listeners = new Set<() => void>()
+let scope = 0
+
+/** An account-dependent read cannot start while a credential or organization change is in flight. */
+export function accountScope(): number | undefined {
+  if (pending.size || reconnecting || transitions.size) return undefined
+  return scope
+}
+
+export function onAccountScopeChanged(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+function changed() {
+  scope++
+  for (const listener of listeners) listener()
+}
+
+export async function withAccountTransition<T>(run: () => Promise<T>): Promise<T> {
+  const token = Symbol()
+  transitions.add(token)
+  changed()
+  try {
+    return await run()
+  } finally {
+    if (transitions.delete(token)) changed()
+  }
+}
 
 /** The generation a publication starts from. */
 export function accountGeneration() {
@@ -68,7 +100,9 @@ export function accountCurrent(value: number) {
 export function claimAccount() {
   signedOut = false
   reconnecting = undefined
-  return ++generation
+  const current = ++generation
+  changed()
+  return current
 }
 
 /**
@@ -77,8 +111,10 @@ export function claimAccount() {
  * is the flow's token; only answers still current under it may publish.
  */
 export function beginReconnect() {
-  reconnecting = { generation: ++generation }
-  return generation
+  const current = ++generation
+  reconnecting = { generation: current }
+  changed()
+  return current
 }
 
 /** Name the exact CLI attempt a reconnect flow owns, only while that flow is still the current one. */
@@ -91,6 +127,7 @@ export function endReconnect(token: number) {
   if (reconnecting?.generation !== token) return
   reconnecting = undefined
   generation++
+  changed()
 }
 
 /** The account phase a flow is about to act on, so a later claim can prove nothing moved since. */
@@ -130,6 +167,7 @@ export function beginSignOut() {
   const { promise, resolve } = Promise.withResolvers<void>()
   pending.set(serial, { generation, settled: promise, settle: resolve })
   signOutTransitions++
+  changed()
   return serial
 }
 
@@ -156,6 +194,7 @@ export function completeSignOut(serial: number, gone: boolean) {
     generation++
   }
   request?.settle()
+  if (request !== undefined || gone) changed()
 }
 
 /** The count of completed sign-outs, so an enrollment can tell whether one interrupted it. */
@@ -189,8 +228,10 @@ export function cliAccountVersion() {
  */
 export function recordCliAccountVersion(version: string | null | undefined) {
   if (version === undefined) return false
+  const moved = observedCliVersion !== version
   observedCliVersion = version
   signedOut = version === null
+  if (moved) changed()
   return true
 }
 
@@ -222,4 +263,6 @@ export function resetAccountForTests() {
   reconnecting = undefined
   for (const request of pending.values()) request.settle()
   pending.clear()
+  transitions.clear()
+  scope++
 }

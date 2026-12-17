@@ -531,7 +531,7 @@ export const kiloScenarios: Scenario[] = [
       path: "/kilocode/session-host/workspace/repositories?organizationID=22222222-2222-4222-8222-222222222222&primaryRepo=owner%2Frepo&page=1",
       headers: ctx.headers({ "x-kilo-workspace": "wrk_att_0000000000000000000000000Z" }),
     }))
-    .status(400),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/workspace/repositories/catalog", "sessionHost.listWorkspaceRepositoryCatalog")
     .probe({ path: "/kilocode/session-host/workspace/repositories/catalog?personal=false" })
@@ -1560,13 +1560,13 @@ export const kiloScenarios: Scenario[] = [
     }))
     .status(400),
   http.protected
-    .post("/telemetry/capture", "telemetry.capture")
+    .post("/telemetry/capture", "telemetry.capture.unrecognized")
     .at((ctx) => ({
       path: "/telemetry/capture",
       headers: ctx.headers(),
       body: { event: "httpapi_exercise", properties: { source: "httpapi" } },
     }))
-    .json(200, (body) => check(body === true, "telemetry capture should return true")),
+    .json(200, (body) => check(body === false, "unrecognized telemetry must not be captured")),
   http.protected
     .post("/telemetry/setEnabled", "telemetry.setEnabled")
     .mutating()

@@ -21,7 +21,6 @@ import { Workspace } from "../../src/control-plane/workspace"
 import { Project } from "../../src/project/project"
 import { Session } from "../../src/session/session"
 import { isLocalAccountRoute } from "../../src/kilocode/account/local-routing"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import { ServerAuth } from "../../src/server/auth"
 import { Authorization, authorizationLayer } from "../../src/server/routes/instance/httpapi/middleware/authorization"
 import {
@@ -239,7 +238,7 @@ const probeHandlers = HttpApiBuilder.group(AccountProbeApi, "account", (handlers
   handlers
     .handle("authorize", () => localResponse)
     .handle("callback", () => localResponse)
-    .handle("cancel", () => (usesManagedKiloAccount() ? localResponse : Effect.fail(new HttpApiError.NotFound({}))))
+    .handle("cancel", () => localResponse)
     .handle("logout", () => localResponse)
     .handle("authSet", () => localResponse)
     .handle("authStatus", () => localResponse)

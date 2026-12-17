@@ -1,6 +1,8 @@
 import * as vscode from "vscode"
 import type { Event, KiloClient } from "@kilocode/sdk/v2/client"
 import { replyOnce } from "../kilo-provider/handlers/permission-handler"
+import { accountScope } from "../kilo-provider/account-generation"
+import { policyScope, readPolicy } from "../kilo-provider/managed-policy"
 import { retry } from "../services/cli-backend/retry"
 import type { KiloConnectionService } from "../services/cli-backend/connection-service"
 
@@ -23,9 +25,16 @@ type Asked = Extract<Event, { type: "permission.asked" }>
 
 export interface AutoApproveController {
   active(): boolean
+  state(directory?: string | null): Promise<AutoApproveState>
   approve(event: Asked, directory?: string): Promise<boolean>
-  toggle(): Promise<boolean>
+  toggle(directory?: string | null): Promise<boolean>
   onChange(listener: (active: boolean) => void): { dispose(): void }
+}
+
+export type AutoApproveState = {
+  active: boolean
+  blocked?: "managed" | "unavailable"
+  unrestricted?: boolean
 }
 
 const CONFIG = "kilo-code.new.autoApprove"
@@ -50,12 +59,23 @@ export function registerToggleAutoApprove(
   directories: AllDirectories,
 ): AutoApproveController {
   let active = readActive()
-  // Bumped on disable to invalidate in-flight enable drains
+  // Invalidate in-flight drains and retries on a settings change or a new toggle.
   let generation = 0
   const listeners = new Set<(active: boolean) => void>()
 
   const notify = () => {
     for (const listener of listeners) listener(active)
+  }
+
+  const state = async (directory?: string | null): Promise<AutoApproveState> => {
+    const { client, current } = policyScope(connectionService)
+    const dir = directory === undefined ? directories().at(0) : directory
+    if (!client || !current() || !dir) return { active: false, blocked: "unavailable" }
+    const policy = await readPolicy(client, dir)
+    if (!policy || policy.status === "unavailable" || !current()) return { active: false, blocked: "unavailable" }
+    if (policy.status === "active" && policy.client_configuration?.disable_auto_approve)
+      return { active: false, blocked: "managed", unrestricted: false }
+    return { active, unrestricted: policy.status === "personal" || policy.unrestricted }
   }
 
   // The config-change listener can apply the same value after our own write lands.
@@ -109,18 +129,21 @@ export function registerToggleAutoApprove(
     return save(false)
   }
 
-  const drain = async (snapshot: number) => {
+  const drain = async (snapshot: number, scope: number | undefined) => {
     // Drain any already-pending permission requests across all tracked directories
     const client = tryGetClient(connectionService)
-    if (!client) return
+    if (!client || scope === undefined) return
+    const current = () =>
+      generation === snapshot && accountScope() === scope && tryGetClient(connectionService) === client
     for (const dir of directories()) {
-      if (generation !== snapshot) break
+      if (!current()) break
       try {
         const { data: pending } = await retry(() => client.permission.list({ directory: dir }, { throwOnError: true }))
         for (const req of pending) {
-          if (generation !== snapshot) break
-          if (req.metadata?.["sandboxEscalation"] === true) continue
-          await replyOnce(client, req.id, dir, () => generation === snapshot)
+          if (!current()) break
+          if (req.managed || req.metadata?.["sandboxEscalation"] === true || req.metadata?.["skillShell"] === true)
+            continue
+          await replyOnce(client, req.id, dir, current)
         }
       } catch (err) {
         console.error("[Kilo New] toggleAutoApprove: failed to list pending permissions:", err)
@@ -128,16 +151,29 @@ export function registerToggleAutoApprove(
     }
   }
 
-  const toggle = async () => {
+  const toggle = async (directory?: string | null) => {
+    const intent = ++generation
     const turned = await transition(async () => {
+      const scope = accountScope()
+      const status = await state(directory)
+      if (status.blocked) {
+        void vscode.window.showInformationMessage(
+          status.blocked === "managed"
+            ? "Your organization has disabled auto-approve. Your saved preference is unchanged."
+            : "Auto-approve is unavailable until the current permission policy can be verified.",
+        )
+        return
+      }
       const next = !active
+      const current = intent === generation
       const saved = await setActive(next)
-      return { next, saved, snapshot: generation }
+      return { next, saved, snapshot: current ? generation : intent, scope }
     })
+    if (!turned) return false
     if (!turned.saved) return active
     if (turned.next) {
       vscode.window.showInformationMessage("Auto-approve enabled. Sandbox escalation prompts are excluded.")
-      await drain(turned.snapshot)
+      await drain(turned.snapshot, turned.scope)
     } else {
       vscode.window.showInformationMessage("Auto-approve disabled")
     }
@@ -147,16 +183,29 @@ export function registerToggleAutoApprove(
   const approve = async (event: Asked, directory?: string) => {
     if (!active) return false
     const snapshot = generation
+    const scope = accountScope()
     const client = tryGetClient(connectionService)
-    if (!client) return false
-    if (event.properties.metadata?.["sandboxEscalation"] === true) return false
+    if (!client || scope === undefined) return false
+    if (
+      event.properties.managed ||
+      event.properties.metadata?.["sandboxEscalation"] === true ||
+      event.properties.metadata?.["skillShell"] === true
+    )
+      return false
     // Answer only where the request is known to live: the event's own directory, the
     // recorded route, or a session this extension holds a directory for. Without one,
     // the request stays with the attention path.
     const dir =
       directory ?? connectionService.getPermissionDirectory(event.properties.id) ?? resolve(event.properties.sessionID)
     if (!dir) return false
-    return replyOnce(client, event.properties.id, dir, () => generation === snapshot)
+    // The request belongs to its admitted operation, which may differ from the
+    // selected context shown by state(). Core rechecks it on every reply.
+    return replyOnce(
+      client,
+      event.properties.id,
+      dir,
+      () => generation === snapshot && accountScope() === scope && tryGetClient(connectionService) === client,
+    )
   }
 
   context.subscriptions.push(
@@ -166,10 +215,11 @@ export function registerToggleAutoApprove(
     }),
   )
 
-  context.subscriptions.push(vscode.commands.registerCommand("kilo-code.new.toggleAutoApprove", toggle))
+  context.subscriptions.push(vscode.commands.registerCommand("kilo-code.new.toggleAutoApprove", () => toggle()))
 
   return {
     active: () => active,
+    state,
     approve,
     toggle,
     onChange(listener) {

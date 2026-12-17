@@ -599,7 +599,9 @@ internal fun buildKiloCliEnv(
     log: KiloLog = KiloLog.create(KiloBackendCliManager::class.java),
     pinned: Boolean = KiloProps.pinned(),
 ): Map<String, String> = buildMap {
-    putAll(base)
+    // The managed account wire is always on. Drop an inherited legacy issuer opt-in in any casing,
+    // because Windows environment names are case-insensitive.
+    putAll(base.filterKeys { !it.equals("KILO_CLI_TOKEN_ISSUER", ignoreCase = true) })
     // A pinned release CLI can be a pre-release built with channel "rc", which would otherwise
     // open its own opencode-rc.db / kilo-rc.db and hide every session in the production kilo.db.
     // Stable and RC plugin builds must share the production database, so this overrides the

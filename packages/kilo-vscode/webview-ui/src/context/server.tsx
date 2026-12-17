@@ -32,8 +32,6 @@ interface ServerContextValue {
   refreshProviderUsage: () => void
   deviceAuth: Accessor<DeviceAuthState>
   /** The CLI verified no prior account; the view must ask the user to approve the account it shows. */
-  reconnectAvailable: Accessor<boolean | undefined>
-  requestReconnectAvailability: () => void
   reconnectConfirm: Accessor<
     { attemptID: string; account?: { email: string; name?: string }; displayName?: string; error?: string } | undefined
   >
@@ -83,7 +81,6 @@ export const ServerProvider: ParentComponent = (props) => {
   const [providerUsageLoading, setProviderUsageLoading] = createSignal(false)
   const [providerUsageError, setProviderUsageError] = createSignal<string>()
   const [deviceAuth, setDeviceAuth] = createSignal<DeviceAuthState>(initialDeviceAuth)
-  const [reconnectAvailable, setReconnectAvailable] = createSignal<boolean>()
   const [reconnectConfirm, setReconnectConfirm] = createSignal<
     { attemptID: string; account?: { email: string; name?: string }; displayName?: string; error?: string } | undefined
   >()
@@ -230,9 +227,7 @@ export const ServerProvider: ParentComponent = (props) => {
 
         case "deviceAuthComplete": {
           console.log("[Kilo New] Device auth complete")
-          // The account is on the managed sign-in now: the action must not reappear once the card resets.
           setReconnectConfirm(undefined)
-          setReconnectAvailable(false)
           const flow = nextFlow()
           setDeviceAuth({ status: "success" })
           // Reset to idle after a short delay, only while this flow still owns the card.
@@ -260,10 +255,6 @@ export const ServerProvider: ParentComponent = (props) => {
           setReconnectConfirm(undefined)
           nextFlow()
           setDeviceAuth(initialDeviceAuth)
-          break
-
-        case "reconnectAvailability":
-          setReconnectAvailable(message.available)
           break
 
         case "reconnectConfirmRequired":
@@ -329,8 +320,6 @@ export const ServerProvider: ParentComponent = (props) => {
     vscode.postMessage({ type: "reconnectKilo" })
   }
 
-  const requestReconnectAvailability = () => vscode.postMessage({ type: "requestReconnectAvailability" })
-
   const confirmReconnect = (attemptID: string) => {
     preflight = undefined
     nextFlow()
@@ -366,8 +355,6 @@ export const ServerProvider: ParentComponent = (props) => {
     requestProviderUsage,
     refreshProviderUsage,
     deviceAuth,
-    reconnectAvailable,
-    requestReconnectAvailability,
     reconnectConfirm,
     startReconnect,
     confirmReconnect,

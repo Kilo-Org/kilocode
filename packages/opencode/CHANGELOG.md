@@ -1,5 +1,49 @@
 # @kilocode/cli
 
+## 7.9.0
+
+### Patch Changes
+
+- [#16907](https://github.com/Kilo-Org/kilocode/pull/16907) [`1f7d26f`](https://github.com/Kilo-Org/kilocode/commit/1f7d26fa15a776228f1e51668d606bae74b56790) - Fix organization selection after managed sign-in in the TUI and JetBrains, allow returning to the personal account with `kilo account select-organization personal`, report the selected organization in auth status, refresh account status against the issuer so revoked sign-ins are detected, and restore non-Kilo provider usage in managed mode.
+
+- [#17053](https://github.com/Kilo-Org/kilocode/pull/17053) [`e967b0f`](https://github.com/Kilo-Org/kilocode/commit/e967b0f46e394a3be2601e5396eb751927cdfc20) - Report the selected organization in `kilo account status` instead of always showing the personal account.
+
+- [#16940](https://github.com/Kilo-Org/kilocode/pull/16940) [`ab82cc1`](https://github.com/Kilo-Org/kilocode/commit/ab82cc1e44dedcca6280cf30f57e539e9ffa266b) - Allow `kilo account select-organization <id>` to run without a browser: pass `--device`, or run it on a machine without a terminal or display, and approve the organization in the browser on another device.
+
+- [#16933](https://github.com/Kilo-Org/kilocode/pull/16933) [`30f2f63`](https://github.com/Kilo-Org/kilocode/commit/30f2f63b67554966a53c6958a736f4d3d6a572b4) - Report the selected Kilo organization and its organization ID in `kilo profile` and `kilo profile --json` instead of always showing the personal account.
+
+- [#17060](https://github.com/Kilo-Org/kilocode/pull/17060) [`cbdc98e`](https://github.com/Kilo-Org/kilocode/commit/cbdc98ec02003b9dc804a42df1aca23556cd31e0) - Restore the cloud-selected organization on sign-in when it can be authorized silently. Accounts without personal access fall back to their first organization.
+
+- [#16892](https://github.com/Kilo-Org/kilocode/pull/16892) [`e7196ef`](https://github.com/Kilo-Org/kilocode/commit/e7196efd2bf5603f177ad3883f48a9f796db0a10) - Restore the `kilo cloud` commands for personal managed accounts. `start` and `send` use the signed-in
+  managed account, `status` and `result` accept the displayed web session ID, and `--stream` follows the
+  session event feed.
+
+- [#16977](https://github.com/Kilo-Org/kilocode/pull/16977) [`b6b344e`](https://github.com/Kilo-Org/kilocode/commit/b6b344e9bd8c1f22f335d7960495a5188b6f6426) - Show why Kilo refused a sign-in, such as reaching the limit of active sign-ins, instead of reporting only that the sign-in was denied.
+
+- [#17003](https://github.com/Kilo-Org/kilocode/pull/17003) [`648e193`](https://github.com/Kilo-Org/kilocode/commit/648e1936d3066ad8b165177cd296280d4a0551de) - Accept `kilo account personal`, show organization selection instead of an unavailable state for signed-in org-only accounts in VS Code, clear remembered workspace organizations on sign-out, and improve TUI `/profile`, `/teams`, and `/connect` messages when signed out or already signed in.
+
+- [#17006](https://github.com/Kilo-Org/kilocode/pull/17006) [`5654743`](https://github.com/Kilo-Org/kilocode/commit/5654743291391ea598ddffc0d66152ada5e5716e) - Show your organization's balance in `kilo profile` when an organization is selected, instead of always showing `$0.00` or your personal balance.
+
+## 7.8.44
+
+### Patch Changes
+
+- [#16823](https://github.com/Kilo-Org/kilocode/pull/16823) [`be255a0`](https://github.com/Kilo-Org/kilocode/commit/be255a0ba1f69a157171d5e3ffde4d928b999b81) - Show the HTTP status and a bounded, redacted server reason when a Cloud Agent transport request is rejected, instead of only a generic message. Long bodies are bounded, cookie header values and token-like values are redacted, and a stalled body falls back to the status.
+
+  This changes the transport error text only. In this build `kilo cloud` still stops at the managed-account gate before any request, so the command itself remains unavailable.
+
+- [#16877](https://github.com/Kilo-Org/kilocode/pull/16877) [`8bcf55b`](https://github.com/Kilo-Org/kilocode/commit/8bcf55bda2c9483954f7a7c3aa5ebcf7f3d312d9) - Respect organization policy in VS Code: keep managed approvals one-time and actionable after reconnect, respect restrictions on local provider credentials, and hide session dollar amounts when visibility is restricted or cannot be verified. Block all client PostHog uploads when the active organization disables telemetry, without changing usage accounting.
+
+  Refresh the active organization policy with `/reload` without restarting the editor.
+
+  Select an organization's policy from VS Code and use that organization's authorized Gateway models and billing. Hosted history is unchanged.
+
+  Hide models that use client-supplied credentials and local provider connection options when the organization disables client BYOK.
+
+  Prompt VS Code users with a legacy Kilo login to sign in again using the new account flow instead of blocking sign-in.
+
+  Explain when Kilo refuses to authorize an organization switch instead of reporting it as browser consent denial.
+
 ## 7.8.43
 
 ### Minor Changes

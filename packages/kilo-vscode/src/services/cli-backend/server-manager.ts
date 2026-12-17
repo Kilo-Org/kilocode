@@ -7,6 +7,7 @@ import * as vscode from "vscode"
 import { resolveLocalBwrapEnv, resolveTreeSitterEnv } from "./cli-resources"
 import { t } from "./i18n"
 import { ensureServerCwd, scanServerPort } from "./server-utils"
+import { organizationEnv, WORKSPACE_ORGANIZATION_KEY } from "./workspace-organization"
 
 export interface ServerInstance {
   port: number
@@ -161,6 +162,7 @@ export class ServerManager {
           KILO_ENABLE_QUESTION_TOOL: "true",
           KILOCODE_FEATURE: "vscode-extension",
           ...indexingEnv,
+          ...organizationEnv(this.context.workspaceState.get(WORKSPACE_ORGANIZATION_KEY)),
           KILO_APP_NAME: "kilo-code",
           KILO_EDITOR_NAME: vscode.env.appName,
           KILO_PLATFORM: "vscode",

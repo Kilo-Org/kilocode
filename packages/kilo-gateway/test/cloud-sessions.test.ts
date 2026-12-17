@@ -4,7 +4,56 @@ import {
   fetchCloudSessionForImport,
   prepareSessionImport,
   SessionImportValidationError,
+  CloudSessionReadError,
+  decodeCloudSessionResult,
+  decodeCloudSessionDiff,
 } from "../src/cloud-sessions"
+import { normalizeCloudSessions } from "../src/server/handlers"
+
+describe("cloud session read responses", () => {
+  test("normalizes PostgreSQL timestamps before validating the list response", () => {
+    const page = normalizeCloudSessions({
+      cliSessions: [{
+        session_id: "ses_a",
+        created_at: "2026-04-29 01:16:12.945+00",
+        updated_at: "2026-04-29 06:46:12.945001+05:30",
+      }],
+      nextCursor: "2026-04-29 01:16:12.945+00",
+    })
+    expect(page.nextCursor).toBe("2026-04-29 01:16:12.945+00")
+    expect(normalizeCloudSessions({ cliSessions: [] }).nextCursor).toBeNull()
+    expect(page.cliSessions).toMatchObject([{
+      created_at: "2026-04-29T01:16:12.945Z",
+      updated_at: "2026-04-29T06:46:12.945001+05:30",
+    }])
+  })
+
+  test("normalizes bare and wrapped pages without inventing a missing page", () => {
+    const instant = "2026-01-01T00:00:00.000Z"
+    const page = { cliSessions: [{ session_id: "ses_a", created_at: Date.parse(instant), updated_at: instant }], nextCursor: instant }
+    const normalized = { cliSessions: [{ session_id: "ses_a", created_at: instant, updated_at: instant, title: null, version: 0 }], nextCursor: instant }
+    expect(normalizeCloudSessions(decodeCloudSessionResult({ status: 200, data: [{ result: { data: { json: page } } }] }))).toEqual(normalized)
+    expect(normalizeCloudSessions(decodeCloudSessionResult({ status: 200, data: { result: { data: page } } }))).toEqual(normalized)
+    expect(() => normalizeCloudSessions({ nextCursor: null })).toThrow(CloudSessionReadError)
+    expect(() => decodeCloudSessionResult({ status: 200, data: { result: {} } })).toThrow(CloudSessionReadError)
+  })
+
+  test("rejects embedded tRPC errors and incomplete workspace diffs", () => {
+    expect(() => decodeCloudSessionResult({
+      status: 200,
+      data: { error: { json: { data: { httpStatus: 403 } } } },
+    })).toThrow(expect.objectContaining({ status: 403 }))
+    expect(() => decodeCloudSessionDiff({ kind: "too_large" })).toThrow(CloudSessionReadError)
+    expect(() => decodeCloudSessionDiff({ kind: "files", files: [{ file: "a" }] })).toThrow(CloudSessionReadError)
+    expect(decodeCloudSessionDiff({ kind: "files", files: [] })).toEqual([])
+    expect(() => decodeCloudSessionDiff({
+      kind: "files", files: [{ file: "a", patch: "", additions: 0, deletions: 0, status: "renamed" }],
+    })).toThrow(CloudSessionReadError)
+    const deleted = { file: "gone", additions: 0, deletions: 1, status: "deleted" as const }
+    const replaced = { file: "full", before: "old", after: "new", additions: 1, deletions: 1 }
+    expect(decodeCloudSessionDiff({ kind: "files", files: [deleted, replaced] })).toEqual([deleted, replaced])
+  })
+})
 
 async function expectStalledFetchToTimeOut(run: () => Promise<unknown>) {
   const fetch = globalThis.fetch

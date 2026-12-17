@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { withAccountTransition } from "../../src/kilo-provider/account-generation"
 
 // vscode mock is provided by the shared preload (tests/setup/vscode-mock.ts)
 const { KiloProvider } = await import("../../src/KiloProvider")
@@ -35,6 +36,7 @@ type Internals = {
   startStatsPolling: () => void
   handleProviderAction: (msg: Record<string, unknown>) => Promise<void>
   reloadAfterAuthChange: () => Promise<void>
+  dispose: () => void
 }
 
 function connection(online: boolean | (() => boolean) = true, custom?: unknown) {
@@ -347,6 +349,41 @@ describe("KiloProvider providers on reconnect", () => {
     await internal.reloadAfterAuthChange()
 
     expect(internal.storedProviderKeys).toEqual({ custom: { key: "secret", baseURL: "https://example.test" } })
+  })
+
+  it("clears stored keys on account transition and drops a late provider read", async () => {
+    const baseURL = "https://example.test"
+    const catalog = (key: string) => ({
+      data: { all: [{ id: "custom", key, options: { baseURL } }], connected: ["custom"], default: {} },
+    })
+    const client = {
+      kilo: { authStatus: async () => ({ data: { authenticated: false } }) },
+      provider: { list: async () => catalog("old") },
+    }
+    const internal = provider(connection(true, client), () => "/project-a")
+    const messages: unknown[] = []
+    internal.webview = { postMessage: async (message) => messages.push(message) }
+
+    try {
+      await internal.fetchAndSendProviders()
+      expect(internal.storedProviderKeys).toEqual({ custom: { key: "old", baseURL } })
+
+      const pending = Promise.withResolvers<ReturnType<typeof catalog>>()
+      client.provider.list = () => pending.promise
+      const refresh = internal.fetchAndSendProviders()
+      await withAccountTransition(async () => {
+        expect(internal.storedProviderKeys).toEqual({})
+        expect(messages.at(-1)).toEqual({ type: "providersReset" })
+      })
+      pending.resolve(catalog("late"))
+      await refresh
+
+      expect(internal.storedProviderKeys).toEqual({})
+      expect(internal.cachedProvidersMessage).toBeNull()
+      expect(loaded(messages)).toHaveLength(1)
+    } finally {
+      internal.dispose()
+    }
   })
 
   it("sends the new project's provider payload on the next connection", async () => {

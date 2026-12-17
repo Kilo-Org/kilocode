@@ -1031,13 +1031,13 @@ export function Session() {
       title: "Rate last assistant message helpful",
       value: "messages.feedback.up",
       category: "Session",
-      run: () => submitFeedback("up", dialog, { toast, session, messages }),
+      run: () => submitFeedback("up", dialog, { toast, session, messages, client: sdk.client }),
     },
     {
       title: "Rate last assistant message not helpful",
       value: "messages.feedback.down",
       category: "Session",
-      run: () => submitFeedback("down", dialog, { toast, session, messages }),
+      run: () => submitFeedback("down", dialog, { toast, session, messages, client: sdk.client }),
     },
     // kilocode_change end
     {

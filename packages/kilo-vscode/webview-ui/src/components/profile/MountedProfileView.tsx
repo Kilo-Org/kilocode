@@ -22,7 +22,6 @@ const MountedProfileView: Component<MountedProfileViewProps> = (props) => {
       providerUsageLoading={server.providerUsageLoading()}
       providerUsageError={server.providerUsageError()}
       deviceAuth={server.deviceAuth()}
-      reconnectAvailable={server.reconnectAvailable()}
       reconnectConfirm={server.reconnectConfirm()}
       onReconnect={server.startReconnect}
       onConfirmReconnect={server.confirmReconnect}

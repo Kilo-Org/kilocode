@@ -230,6 +230,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "تأیید خودکار فعال است. درخواست‌های مجوز به‌صورت خودکار تأیید می‌شوند.",
   "prompt.action.autoApprove.disabled": "تأیید خودکار غیرفعال است. برای تأیید خودکار درخواست‌های مجوز کلیک کنید.",
   "prompt.action.autoApprove.sandboxExcluded": "درخواست‌های خروج از sandbox همیشه مستثنا هستند.",
+  "prompt.action.autoApprove.managed": "سازمان شما تأیید دستی را الزامی کرده است. تنظیم ذخیره‌شده تغییر نکرده است.",
+  "prompt.action.autoApprove.unavailable": "تأیید خودکار تا زمان اعتبارسنجی سیاست مجوزها در دسترس نیست.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "سازمان شما حالت بدون محدودیت را مجاز نمی‌داند.",
   "prompt.action.sandbox.enable": "فعال‌سازی سندباکس",
   "prompt.action.sandbox.disable": "غیرفعال‌سازی سندباکس",
   "prompt.action.sandbox.enabled": "سندباکس فعال است. دستورات شل عامل به پوشه‌های پروژه و Kilo محدود شده‌اند.",
@@ -303,6 +306,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "این کل فرمان را با حذف محدودیت‌های فایل‌سیستم و شبکه، فقط برای همین فرمان اجرا می‌کند. Git باید در .git بنویسد؛ این مسیر در sandbox فقط‌خواندنی است و در یک worktree مرتبط خارج از worktree قرار دارد. قواعد اجازه Bash و تأیید خودکار هرگز این درخواست را به‌صورت خودکار تأیید نمی‌کنند.",
   "ui.permission.manageAutoApprove": "مدیریت قوانین تأیید خودکار",
+  "ui.permission.managedApproval": "سازمان شما برای این اقدام تأیید یک‌باره را الزامی می‌داند.",
   "ui.permission.reject": "رد",
   "ui.permission.feedbackPlaceholder": "به Kilo بگویید چه کاری را متفاوت انجام دهد",
   "ui.permission.feedbackHint": "Enter برای رد، Esc برای لغو",
@@ -417,6 +421,8 @@ export const dict = {
   "settings.providers.connected.empty": "هیچ ارائه‌دهنده متصلی وجود ندارد",
   "settings.providers.section.popular": "ارائه‌دهندگان محبوب",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "سازمان شما استفاده از اعتبارنامه‌های محلی برای استنتاج را محدود می‌کند. برای این زمینه، یکی از مدل‌های سازمان خود را انتخاب کنید.",
   "settings.providers.tag.environment": "محیط",
   "settings.providers.tag.config": "پیکربندی",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -552,6 +558,16 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Worktree",
   "session.cloud.repoOnly": "فقط این مخزن",
+  "session.cloud.failure.retryable": "نشست‌های ابری موقتاً در دسترس نیستند.",
+  "session.cloud.failure.signIn": "برای مشاهدهٔ نشست‌های ابری وارد Kilo شوید.",
+  "session.cloud.failure.reconnect": "حساب Kilo را دوباره متصل کنید یا به سازمان انتخاب‌شده دوباره مجوز بدهید.",
+  "session.cloud.failure.organization": "برای مشاهدهٔ نشست‌های ابری به سازمان انتخاب‌شده مجوز بدهید.",
+  "session.cloud.failure.unsupported":
+    "Kilo را به نسخه‌ای به‌روزرسانی کنید که در این حالت از نشست‌های ابری پشتیبانی کند.",
+  "session.cloud.failure.denied": "این حساب اجازهٔ مشاهدهٔ این نشست‌های ابری را ندارد.",
+  "session.cloud.failure.invalid":
+    "Kilo داده‌های نامعتبر نشست را دریافت کرد. Kilo را به‌روزرسانی کنید یا با پشتیبانی تماس بگیرید.",
+  "session.cloud.failure.notFound": "این نشست‌های ابری دیگر در دسترس نیستند.",
   "session.cloud.import": "وارد کردن جلسه",
   "feedback.button": "بازخورد و پشتیبانی",
   "feedback.dialog.message": "خوشحال می‌شویم نظرات شما را بشنویم یا در رفع مشکلاتتان کمک کنیم.",
@@ -618,10 +634,6 @@ export const dict = {
   "profile.unavailable": "بارگیری نمایه Kilo شما ممکن نشد. ممکن است Kilo در حال حاضر در دسترس نباشد.",
   "profile.stale": "به‌روزرسانی نمایه شما ممکن نشد. آخرین اطلاعات بارگیری‌شده نمایش داده می‌شود.",
   "profile.action.login": "ورود با Kilo Code",
-  "profile.reconnect.title": "حالت حساب Kilo",
-  "profile.reconnect.description":
-    "برای انتقال این حساب به ورود امن جدید، Kilo را دوباره متصل کنید. حساب شما یکسان می‌ماند.",
-  "profile.reconnect.action": "اتصال دوباره Kilo",
   "profile.reconnect.confirm.title": "آیا این حساب Kilo شماست؟",
   "profile.reconnect.confirm.description":
     "Kilo نتوانست حسابی را که در این دستگاه ذخیره شده است تأیید کند، بنابراین حسابی را که با آن وارد شدید بررسی کرد. تأیید همان حساب را حفظ می‌کند.",
@@ -773,6 +785,7 @@ export const dict = {
   "session.costAlert.header": "هشدار هزینه جلسه",
   "session.costAlert.continue": "ادامه",
   "session.costAlert.question": "هزینه این جلسه از آستانه هشدار {{limit}} شما فراتر رفت و {{cost}} شد. ادامه می‌دهید؟",
+  "session.costAlert.question.hidden": "هزینه این جلسه به آستانه هشدار رسیده است. ادامه می‌دهید؟",
   "session.costAlert.stop": "توقف",
   "sidebar.topBar.label": "پیمایش Kilo Code",
   "sidebar.topBar.newTask": "وظیفه جدید",
@@ -1335,8 +1348,17 @@ export const dict = {
   "dialog.model.notSet": "تنظیم نشده",
 
   "profile.personalAccount": "حساب شخصی",
+  "profile.policyOrganization": "سیاست سازمان",
+  "profile.policyOrganization.hint":
+    "سازمان انتخاب‌شده تعیین می‌کند چه سیاستی به‌صورت محلی اعمال شود و چه مدل‌هایی در Kilo Gateway در دسترس باشند. Kilo Gateway برای درخواست‌ها و صورت‌حساب از همان سازمان استفاده می‌کند. تاریخچهٔ میزبانی‌شده بدون تغییر می‌ماند.",
+  "profile.policyOrganization.switchFailed": "تغییر سیاست سازمان تأیید نشد.",
+  "profile.policyOrganization.denied": "تغییر سیاست سازمان در مرورگر شما تأیید نشد.",
+  "profile.policyOrganization.expired": "مهلت تأیید در مرورگر به پایان رسید. دوباره برای تغییر سیاست سازمان تلاش کنید.",
+  "profile.policyOrganization.accountMismatch":
+    "تغییر را در مرورگر با همان حساب Kilo که در VS Code استفاده می‌کنید تأیید کنید.",
   "profile.switchingAccount": "در حال تغییر حساب…",
   "profile.unavailableAccount": "حساب در دسترس نیست",
+  "profile.selectOrganization": "یک سازمان انتخاب کنید",
   "profile.switchFailed": "تغییر حساب تأیید نشد.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts

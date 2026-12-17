@@ -1128,8 +1128,8 @@ Options:
   --branch        repository branch  [string]
   --model         Cloud Agent model  [string]
   --mode          Cloud Agent mode  [string]
-  --org-id        Kilo organization ID  [string]
-  --stream        connect to the WebSocket stream and print events as JSONL  [boolean]
+  --org-id        Kilo organization ID; hosted Cloud Agent tasks are personal only  [string]
+  --stream        follow the session event feed and print events as JSONL  [boolean]
 ```
 
 ### kilo cloud send
@@ -1153,8 +1153,8 @@ show Cloud Agent task status
 Options:
   --help        Show help  [boolean]
   --version     Show version number  [boolean]
-  --session-id  Cloud Agent session ID  [string] [required]
-  --message-id  Cloud Agent message ID  [string] [required]
+  --session-id  Cloud Agent session ID, or the displayed web session ID  [string] [required]
+  --message-id  read this exact message instead of the latest submitted turn  [string]
 ```
 
 ### kilo cloud result
@@ -1165,8 +1165,8 @@ show a Cloud Agent task result
 Options:
   --help        Show help  [boolean]
   --version     Show version number  [boolean]
-  --session-id  Cloud Agent session ID  [string] [required]
-  --message-id  Cloud Agent message ID  [string] [required]
+  --session-id  Cloud Agent session ID, or the displayed web session ID  [string] [required]
+  --message-id  read this exact message instead of the latest submitted turn  [string]
 ```
 
 ## kilo db

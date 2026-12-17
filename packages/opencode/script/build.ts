@@ -468,25 +468,17 @@ for (const item of targets) {
 }
 
 if (Script.release) {
-  for (const key of Object.keys(binaries)) {
-    const archive = key.replace(pkg.name, "kilo") // kilocode_change
-    if (key.includes("linux")) {
-      // kilocode_change start
-      const out = path.resolve("dist", `${archive}.tar.gz`)
-      await $`tar -czf ${out} *`.cwd(`dist/${key}/bin`)
-      // kilocode_change end
-    } else {
-      // kilocode_change start
-      const out = path.resolve("dist", `${archive}.zip`)
-      await $`zip -r ${out} *`.cwd(`dist/${key}/bin`)
-      // kilocode_change end
-    }
+  // kilocode_change start - only Linux archives can be described before signing.
+  const linux = Object.keys(binaries).filter((name) => name.startsWith(`${pkg.name}-linux-`))
+  for (const key of linux) {
+    const archive = key.replace(pkg.name, "kilo")
+    const out = path.resolve("dist", `${archive}.tar.gz`)
+    await $`tar -czf ${out} *`.cwd(`dist/${key}/bin`)
   }
-  // kilocode_change start - stage evidence beside the archives for the draft uploader
   await KiloSbom.evidence({
     dir: path.resolve(dir, "dist"),
     release: { version: Script.version, channel: Script.channel },
-    expected: targets.length,
+    expected: linux.length,
   })
   // kilocode_change end
 }

@@ -1,6 +1,6 @@
 ---
 title: "Git integration"
-description: "Review your uncommitted changes, commit and open pull requests, pick a branch, and run sessions in a new or existing worktree in Kilo Desktop."
+description: "Review your uncommitted changes, commit and open pull requests, pick a branch, clone a repository into a workspace, and run sessions in a new or existing worktree in Kilo Desktop."
 ---
 
 # Git integration
@@ -40,7 +40,7 @@ The commit control in the top toolbar adapts to your branch's state, offering **
 
 Commit and PR text use the preferred model for new chats, or the server default if none is preferred. While an action runs, the button shows its progress (for example *Generating commit message...* or *Creating draft PR...*). If the button is disabled, hover it to see why (for example *Branch is behind its upstream. Pull or rebase first.*). Pushing or committing and pushing to the default branch asks for confirmation.
 
-If a push fails, the error opens in a dialog where you can read the full git output. Select **Fix in chat** to add the error to your chat draft so the agent can help.
+If a commit or push fails, for example because a pre-commit hook rejected it, the error opens in a dialog (**Unable to commit** or **Unable to push**) with the full git output, including hook output. Select **Fix in chat** to add the error to your chat draft without sending it, so the agent can help.
 
 ## Switch and create branches
 
@@ -63,6 +63,15 @@ On the New Session page, next to **Workspace**, the **Use** field sets where a n
 The field shows **Local repository**, **New worktree**, or the name of the worktree you picked. In an open chat, the line under the message box shows **Local** or the worktree's name. Kilo Desktop remembers whether you chose **Local repository** or **New worktree** for each workspace and uses it for that workspace's new sessions, including after a restart. An existing worktree applies only to the session you're starting. Desktop-managed worktrees share storage with the [VS Code extension](/docs/code-with-ai/platforms/vscode)'s Agent Manager, though linking the conversation is best-effort.
 
 When you delete the last session using a worktree, choose **Keep worktree** or **Delete both**. Deleting the worktree can lose uncommitted changes and unpushed commits. A session can also show its pull request; use the PR filter in the session list to find it.
+
+## Clone a repository into a new workspace
+
+Select **New workspace** in the sidebar's workspace filter or on the New Session page, then choose a source:
+
+- **GitHub repository** — lists the repositories your GitHub account can access. Search them, or enter `owner/name` for one that isn't listed. Kilo Desktop lists and clones repositories with the GitHub CLI (`gh`). If it isn't installed, select **Get GitHub CLI**; if it isn't signed in, run `gh auth login` in a terminal. Then select **Check again**. Select **Reload repositories** to refresh the list.
+- **Git URL** — enter an HTTPS or SSH **Repository URL**, such as `git@gitlab.com:owner/repo.git`. Kilo Desktop clones it with your own Git credentials.
+
+Then enter a **Workspace name** (also used as the folder name), choose an **Identity color** and a **Location**, and select **Create workspace**. The location defaults to the last one you used, or your Documents folder. The repository is cloned into a new folder there and opens as the active workspace. If a folder with that name already exists in that location, choose another name or location.
 
 ## Set up git for a folder
 

@@ -141,6 +141,25 @@ object KiloCliDataParser {
         TYPE_REGEX.find(data)?.groupValues?.get(1) ?: "unknown"
 
     /**
+     * Extract the directory a GlobalEvent belongs to.
+     *
+     * Handles the wrapper the CLI's global SSE endpoint sends
+     * (`{ directory, payload: { type, properties } }`) and falls back to a flat event's
+     * `properties.directory`. Returns null when neither carries a directory.
+     */
+    fun extractEventDirectory(data: String): String? {
+        val obj = tryParseObject(data) ?: return null
+        val outer = (obj["directory"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+        if (outer != null) return outer
+        val payload = obj["payload"] as? JsonObject ?: obj
+        val props = payload["properties"] as? JsonObject ?: return null
+        return (props["directory"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    /**
      * Parse an SSE chat event into a [ChatEventDto].
      * Returns null if the event type is unrecognized or the JSON is malformed.
      *

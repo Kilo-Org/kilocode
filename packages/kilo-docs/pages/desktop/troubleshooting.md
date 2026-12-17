@@ -26,6 +26,10 @@ Git integration needs your system `git`. If the tools are missing or not working
 - **macOS:** if git reports that you haven't agreed to the Xcode license, run `sudo xcodebuild -license` in Terminal, accept it, then try again.
 - **macOS:** if you see *Git was not found. Install Git, then restart Kilo Desktop.*, the Xcode Command Line Tools may be missing. Run `xcode-select --install` in Terminal, then restart Kilo Desktop.
 
+## Can't list or clone GitHub repositories
+
+Kilo Desktop lists and clones GitHub repositories with the GitHub CLI. Install it from [cli.github.com](https://cli.github.com/), run `gh auth login` in a terminal (`gh auth status` shows whether you're signed in), then select **Check again** in the **New workspace** dialog. For repositories on other hosts, use **Git URL** instead. See [Clone a repository into a new workspace](/docs/desktop/features/git#clone-a-repository-into-a-new-workspace).
+
 ## A workspace shows a warning icon
 
 One or more of the workspace's folders can't be found — it was moved, renamed, deleted, or is on a drive that isn't connected. Select the warning icon to open **Edit workspace**. Use **Add folder** to choose the folder's new location and remove the old entry with **×**. If the folder you removed was **Primary**, the first remaining folder becomes primary, so select **Make primary** on the right folder if needed. Then select **Save**.
@@ -33,6 +37,10 @@ One or more of the workspace's folders can't be found — it was moved, renamed,
 ## The agent asks you to sign in
 
 Conda environments and notebooks require a Kilo account. When the agent needs one of these while you're signed out, it shows a sign-in card in the chat. If you select **Not now**, the agent stops using that feature's tools until you sign in or restart the app. Declining one feature doesn't affect the others.
+
+## A message shows "No model is available"
+
+Kilo has no model to run your message with. Sign in to your [Kilo account](/docs/desktop/settings/general#account), or connect a provider in [AI Providers](/docs/desktop/settings/ai#ai-providers), then send the message again.
 
 ## A local model isn't listed in a chat
 

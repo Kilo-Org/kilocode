@@ -5,11 +5,6 @@ import { Provider } from "@/provider/provider"
 
 import { mapValues, pickBy } from "remeda" // kilocode_change
 import { ModelCache } from "@/provider/model-cache" // kilocode_change
-import { Auth } from "@/auth" // kilocode_change
-import { recommend } from "@/kilocode/provider/catalog" // kilocode_change
-import { sessionOrganization } from "@/kilocode/permission/managed-context" // kilocode_change
-import { ModelV2 } from "@opencode-ai/core/model" // kilocode_change
-import { Option } from "effect" // kilocode_change
 import {
   disposeAllInstancesAfterProviderAuthCallback,
   invalidatePresence,
@@ -17,11 +12,10 @@ import {
 import { providerMetadata } from "@/kilocode/provider/metadata" // kilocode_change
 import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" // kilocode_change
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
-import { isKiloAuthKey, usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
+import { isKiloAuthKey } from "@opencode-ai/core/kilocode/account-key" // kilocode_change
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
 import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
-import { legacyKiloPresent, removeLegacyKiloAuth } from "@/kilocode/account/legacy" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi" // kilocode_change
@@ -37,13 +31,6 @@ import {
 import { ProviderV2 } from "@opencode-ai/core/provider"
 
 // kilocode_change start
-function warnLegacyCleanup() {
-  console.warn(
-    "The Kilo personal account is active, but an old Kilo credential could not be removed; the next account operation retries it.",
-  )
-}
-// kilocode_change end
-
 function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R>) {
   return self.pipe(
     Effect.mapError((error) => {
@@ -70,26 +57,20 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     const provider = yield* Provider.Service
     const svc = yield* ProviderAuth.Service
     const cache = yield* ModelCache.Service // kilocode_change
-    const access = yield* Auth.Service // kilocode_change
 
     const list = Effect.fn("ProviderHttpApi.list")(function* () {
       const config = yield* cfg.get()
       const all = overlayAnacondaDesktop(yield* ModelsDev.Service.use((s) => s.get())) // kilocode_change
       const disabled = new Set(config.disabled_providers ?? [])
       const enabled = config.enabled_providers ? new Set(config.enabled_providers) : undefined
+      const allowed = (id: string) => (enabled ? enabled.has(id) : true) && !disabled.has(id) // kilocode_change
       const filtered: Record<string, (typeof all)[string]> = {}
       for (const [key, value] of Object.entries(all)) {
-        if ((enabled ? enabled.has(key) : true) && !disabled.has(key)) filtered[key] = value
+        if (allowed(key)) filtered[key] = value // kilocode_change
       }
       const connected = yield* provider.list()
-      // kilocode_change start
-      const info = yield* access.get("kilo").pipe(Effect.option)
-      const unavailable = Option.isNone(info) && ("kilo" in filtered || "kilo" in connected)
-      const org =
-        Option.isSome(info) && ("kilo" in filtered || "kilo" in connected)
-          ? yield* sessionOrganization(access, cfg)
-          : undefined
-      if (org !== null) delete filtered.kilo
+      // kilocode_change start - Kilo models come exclusively from Provider.Service (managed or anonymous Gateway), never raw models.dev
+      delete filtered.kilo
       const providers = filterPromptTrainingModels(
         Object.assign(
           mapValues(filtered, (item) => Provider.fromModelsDevProvider(item)),
@@ -103,23 +84,24 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       // Note: connected only contains providers with non-empty models after Provider.Service.list(),
       // so failed must be checked explicitly for providers whose fetch returned an error.
       const failedSet = new Set(failed)
-      if (unavailable) failedSet.add("kilo")
+      const kilo = allowed("kilo") && !("kilo" in connected) ? Provider.kiloFailure(connected) : undefined
+      if (kilo) failedSet.add("kilo")
       const validProviders = pickBy(
         providers,
         (item, id) => Object.keys(item.models).length > 0 || id in connected || failedSet.has(id),
       )
-      // A failed provider can be entirely absent from `providers` (e.g. an org-scoped Kilo
-      // catalog is deleted above at `delete filtered.kilo`, and `Provider.Service.list()` drops
-      // zero-model entries). `pickBy` only filters existing keys, so without this, `failedSet`
-      // has no row left to attach a reason to — the client gets `failed: ["kilo"]` but no entry
-      // in `all` to render it against. Synthesize a models-less placeholder instead, only for
-      // providers not excluded by config; it is never sourced from the raw catalog, so the
-      // public models.dev model list cannot leak through it.
+      // A failed provider can be entirely absent from `providers` (e.g. Kilo's raw models.dev
+      // entry is deleted above, and `Provider.Service.list()` drops zero-model entries).
+      // `pickBy` only filters existing keys, so without this, `failedSet` has no row left to
+      // attach a reason to — the client gets `failed: ["kilo"]` but no entry in `all` to render
+      // it against. Synthesize a models-less placeholder instead, only for providers not excluded
+      // by config; it is never sourced from the raw catalog, so the public models.dev model list
+      // cannot leak through it.
       for (const id of failedSet) {
-        if (id in validProviders || !((enabled ? enabled.has(id) : true) && !disabled.has(id))) continue
+        if (id in validProviders || !allowed(id)) continue
         validProviders[id] = {
           id: ProviderV2.ID.make(id),
-          name: all[id]?.name ?? id,
+          name: all[id]?.name ?? (id === "kilo" ? "Kilo Gateway" : id),
           source: "api",
           env: [],
           options: {},
@@ -128,11 +110,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       }
       const failures: Provider.Failure[] = []
       for (const id of failedSet) {
-        const failure = yield* cache.getFailure(id)
-        if (!failure && id === "kilo" && unavailable) {
-          failures.push({ providerID: id, kind: "unauthenticated" })
-          continue
-        }
+        const failure = id === "kilo" && kilo ? kilo : yield* cache.getFailure(id)
         failures.push({
           providerID: id,
           kind: failure?.kind ?? "http",
@@ -140,12 +118,6 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         })
       }
       const defaults = Provider.defaultModelIDs(pickBy(validProviders, (item) => Object.keys(item.models).length > 0))
-      if (org !== undefined && Option.isSome(info) && connected[ProviderV2.ID.kilo] && defaults[ProviderV2.ID.kilo]) {
-        const model = yield* Effect.promise(() =>
-          recommend(validProviders.kilo.models, config.provider?.kilo?.options, info.value, org),
-        )
-        if (model) defaults[ProviderV2.ID.kilo] = ModelV2.ID.make(model)
-      }
       return {
         all: Object.values(validProviders).map((item) => ({
           ...Provider.toPublicInfo(item),
@@ -182,19 +154,17 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     }) {
       const body = yield* Effect.orDie(ctx.request.text)
       // kilocode_change start
-      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+      if (isKiloAuthKey(ctx.params.providerID)) {
+        // Enrollment, cancellation and confirmation all act on the server host's credential store,
+        // so only a loopback peer may start one; a remote or port-forwarded attach must sign in there.
+        if (!isLocalAccountPeer(ctx.request)) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })
+        }
         const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(OAuthAuthorizeInput))(body).pipe(
           Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })),
         )
         if (payload.method !== 0 || Object.keys(payload.inputs ?? {}).length > 0) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
-        }
-        if (payload.reconnect === true && !legacyKiloPresent()) {
-          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
-        }
-        // A legacy-only account must move through Reconnect; ordinary enrollment would skip its identity check.
-        if (payload.reconnect !== true && legacyKiloPresent()) {
-          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "reconnect_required" } })
         }
         const start =
           payload.reconnect === true
@@ -241,7 +211,11 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       payload: typeof OAuthCallbackInput.Type // kilocode_change
     }) {
       // kilocode_change start
-      if (usesManagedKiloAccount() && isKiloAuthKey(ctx.params.providerID)) {
+      if (isKiloAuthKey(ctx.params.providerID)) {
+        // Matching the cancel/confirm guards: a remote peer may never complete an enrollment here.
+        if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })
+        }
         if (ctx.payload.method !== 0 || ctx.payload.code !== undefined || !ctx.payload.attemptID) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
@@ -251,14 +225,13 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
             (error) =>
               new ProviderAuthApiError({
                 name: "ProviderAuthOauthCallbackFailed",
-                data: { reason: error.error === "pending" ? "unavailable" : error.error },
+                data: {
+                  reason: error.error === "pending" ? "unavailable" : error.error,
+                  ...(error.error === "denied" && error.message ? { message: error.message } : {}),
+                },
               }),
           ),
         )
-        // A held reconnect has not published; only a verified publish may remove the legacy row. The grant is
-        // already committed here, so a leftover credential is reported for a later retry, never as a failure.
-        const published = completed === undefined || !completed.confirmationRequired
-        if (published) yield* Effect.sync(() => removeLegacyKiloAuth() || warnLegacyCleanup())
         // A reconnect reports the verified account (and whether the user must confirm it); other flows stay `true`.
         return completed ?? true
       }
@@ -281,7 +254,6 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     const cancelKiloOAuth = Effect.fn("ProviderHttpApi.cancelKiloOAuth")(function* (ctx: {
       query: { attemptID?: string }
     }) {
-      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
       if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       const { attemptID } = ctx.query
       if (!attemptID) return yield* new ManagedAccountApiError({ error: "invalid_request" })
@@ -294,11 +266,8 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     const confirmKiloOAuth = Effect.fn("ProviderHttpApi.confirmKiloOAuth")(function* (ctx: {
       payload: { attemptID: string }
     }) {
-      if (!usesManagedKiloAccount()) return yield* new HttpApiError.NotFound({})
       if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) return yield* new HttpApiError.Forbidden({})
       const projection = yield* managedAccountOperation((account) => account.confirm(ctx.payload.attemptID))
-      // The attempt is published: a cleanup failure must not turn a committed confirmation into an error.
-      yield* Effect.sync(() => removeLegacyKiloAuth() || warnLegacyCleanup())
       return projection
     })
     // kilocode_change end

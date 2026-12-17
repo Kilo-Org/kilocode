@@ -18,6 +18,7 @@ The gateway works seamlessly with the [Vercel AI SDK](https://ai-sdk.dev), the [
 - **Usage tracking**: Per-request cost and token tracking with microdollar precision
 - **Organization controls**: Model allow lists, provider restrictions, per-user daily spending limits, and balance management
 - **Tool calling**: Robust function/tool calling with automatic repair for deduplication and orphan cleanup
+- **OAuth 2.1 for third-party apps**: Let apps connect on behalf of a user with consent-based, short-lived tokens. See [OAuth 2.1 for third-party apps](/docs/gateway/oauth)
 
 ```typescript
 import { streamText } from "ai"
@@ -46,6 +47,7 @@ https://ai-gateway.kilo.ai/api/v1
 
 - [Quickstart](/docs/gateway/quickstart) -- Get up and running in minutes
 - [Authentication](/docs/gateway/authentication) -- API keys, sessions, and BYOK
+- [OAuth 2.1](/docs/gateway/oauth) -- Third-party apps connecting on behalf of a user, with PKCE and device code flows
 - [Models & Providers](/docs/gateway/models-and-providers) -- Available models and routing behavior
 - [Streaming](/docs/gateway/streaming) -- Real-time SSE streaming
 - [API Reference](/docs/gateway/api-reference) -- Full request/response schemas

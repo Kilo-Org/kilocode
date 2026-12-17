@@ -40,7 +40,6 @@ import {
   type MarketplaceRemoveResult,
 } from "@/kilocode/marketplace/schema"
 import { ProviderUsage } from "@opencode-ai/core/kilocode/provider-usage"
-import { denyUnsupportedKiloOperation } from "@/kilocode/account/http"
 import { Location } from "@opencode-ai/core/location"
 import { LocationServiceMap } from "@opencode-ai/core/location-services"
 import { AbsolutePath } from "@opencode-ai/core/schema"
@@ -474,15 +473,15 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
       return { disposed: loaded }
     })
 
+    // Provider usage reads non-Kilo coding plans. Kilo credentials are hidden from the
+    // credential service in managed mode, so this never makes a legacy Kilo call.
     const providerUsage = Effect.fn("KilocodeHttpApi.providerUsage")(function* () {
-      yield* denyUnsupportedKiloOperation
       return yield* located(ProviderUsage.Service.use((usage) => usage.get())).pipe(
         Effect.mapError(() => new HttpApiError.ServiceUnavailable({})),
       )
     })
 
     const providerUsageRefresh = Effect.fn("KilocodeHttpApi.providerUsageRefresh")(function* () {
-      yield* denyUnsupportedKiloOperation
       return yield* located(ProviderUsage.Service.use((usage) => usage.refresh())).pipe(
         Effect.mapError(() => new HttpApiError.ServiceUnavailable({})),
       )

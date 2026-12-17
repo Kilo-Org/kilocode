@@ -21,6 +21,7 @@ import {
   type ClientEvalPlanItem,
   type CustomRouterEntryRef,
   type CustomRouterSummary,
+  type FetchLike,
 } from "@kilocode/kilo-gateway"
 import { parseKiloRunEvents } from "./eval-events"
 import { KiloCustomRouter } from "./router"
@@ -42,7 +43,7 @@ export type EvalInput = {
   yes: boolean
   concurrency: number
   debugConfig: boolean
-  token: string
+  fetch: FetchLike
   organizationId?: string | null
   providers: Record<ProviderV2.ID, Provider.Info>
   auth: Record<string, Auth.Info>
@@ -64,7 +65,7 @@ export namespace KiloAutoEval {
       return 1
     }
     const list = await fetchCustomRouters({
-      token: input.token,
+      fetch: input.fetch,
       organizationId: input.organizationId,
     }).catch((error) => {
       throw wrap(error, "Could not load the router list")
@@ -87,7 +88,7 @@ export namespace KiloAutoEval {
     }
 
     const plan = await fetchClientEvalPlan({
-      token: input.token,
+      fetch: input.fetch,
       organizationId: input.organizationId,
       routerId: router.id,
     }).catch((error) => {
@@ -255,7 +256,7 @@ async function runItem(state: Worker, item: ClientEvalPlanItem): Promise<void> {
     if (parsed.stdoutTruncated) throw new Error("Output exceeded the container stdout cap; the case was not uploaded")
     const events = parseKiloRunEvents(parsed.stdoutLines)
     const score = await uploadClientEvalResult({
-      token: state.input.token,
+      fetch: state.input.fetch,
       organizationId: state.input.organizationId,
       body: {
         routerId: state.router.id,
@@ -314,7 +315,7 @@ async function resolveCase(input: {
   const benchCase =
     cached ??
     (await fetchClientEvalCase({
-      token: input.input.token,
+      fetch: input.input.fetch,
       organizationId: input.input.organizationId,
       routerId: input.router.id,
       caseId: input.item.caseId,

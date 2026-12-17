@@ -32,6 +32,7 @@ import { MemoryMarker } from "@/kilocode/memory/marker"
 import { KilocodeSystemPrompt } from "@/kilocode/system-prompt"
 import { KiloToolRegistry } from "@/kilocode/tool/registry"
 import { consumeAutoTitle, markAutoTitle } from "@/kilo-sessions/rename-adoptions"
+import type { TelemetryScope } from "@kilocode/kilo-telemetry"
 
 export namespace KiloSessionPrompt {
   const modes = ["ask", "plan", "architect"]
@@ -138,6 +139,7 @@ export namespace KiloSessionPrompt {
     messages: MessageV2.WithParts[]
     abort: AbortSignal
     question: Pick<Question.Interface, "ask" | "list" | "reject">
+    permit?: TelemetryScope | null
   }): Promise<"continue" | "break"> {
     if (!shouldAskPlanFollowup({ messages: input.messages, abort: input.abort })) return "break"
     const ctx = Instance.current
@@ -148,6 +150,7 @@ export namespace KiloSessionPrompt {
       sessionID: input.sessionID,
       messages: input.messages,
       abort: input.abort,
+      permit: input.permit,
       // Keep the listener-local service for replies and the instance ref for directory-routed events.
       question: {
         ask: Instance.bind((request: Parameters<Question.Interface["ask"]>[0]) => run(input.question.ask(request))),

@@ -313,6 +313,75 @@ try {
   await push({ type: "profileData", data: profile("org-1") })
   assert.equal(trigger().disabled, false, "the next session starts interactive")
   assert.equal(alert(), null, "the next session must not carry the previous failure")
+
+  const base = profile(null)
+  const managed: ProfileData = {
+    ...base,
+    policyOrganization: true,
+    profile: { email: base.profile.email, organizations: base.profile.organizations },
+  }
+  // An organization-only account signed in again has no selection yet: it owes a pick, not an unavailable account.
+  await push({ type: "profileData", data: managed })
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy")
+  assert.match(trigger().textContent ?? "", /Select an organization/)
+  assert.doesNotMatch(trigger().textContent ?? "", /Unavailable account/)
+  assert.equal(trigger().disabled, false, "the organization picker stays usable without a selection")
+  const hint = document.getElementById(trigger().getAttribute("aria-describedby") ?? "")
+  assert.equal(
+    hint?.textContent,
+    "The selected organization determines local policy and which Kilo Gateway models are available. Kilo Gateway uses that organization for requests and billing. Hosted history stays unchanged.",
+  )
+  assert.match(root.textContent ?? "", /Kilo Pass/)
+  await open()
+  const options = Array.from(document.querySelectorAll('[role="option"]'))
+  assert.deepEqual(
+    options.map((element) => element.textContent),
+    ["Org One", "Org Two"],
+  )
+  assert.equal(
+    options.some((element) => element.getAttribute("aria-selected") === "true"),
+    false,
+  )
+  await press(option("Org One"))
+  const cancelled = switchPost()
+  assert.equal(cancelled.organizationId, "org-1")
+  assert.equal(trigger().disabled, true)
+  assert.match(
+    trigger().textContent ?? "",
+    /Select an organization/,
+    "a pending pick must not set the displayed policy",
+  )
+  await push({
+    type: "organizationSwitchResult",
+    requestID: cancelled.requestID,
+    organizationId: cancelled.organizationId,
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(trigger().disabled, false, "cancelling browser approval unlocks the picker")
+  assert.equal(alert(), null, "cancelling browser approval does not show a switch failure")
+
+  await open()
+  await press(option("Org One"))
+  const mismatch = switchPost()
+  assert.notEqual(mismatch.requestID, cancelled.requestID, "the same option is selectable after cancellation")
+  const actual = { ...managed, currentOrgId: "org-2" }
+  await push({ type: "profileData", data: actual })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: mismatch.requestID,
+    organizationId: mismatch.organizationId,
+    ok: false,
+    data: actual,
+  })
+  assert.match(trigger().textContent ?? "", /Org Two/)
+  assert.match(alert()?.textContent ?? "", /Could not confirm the organization policy change/)
+  assert.match(root.textContent ?? "", /Kilo Pass/, "selecting an organization does not change the Kilo Pass card")
+
+  // A selection the account no longer lists stays an unavailable account rather than a pick prompt.
+  await push({ type: "profileData", data: { ...managed, currentOrgId: "org-gone" } })
+  assert.match(trigger().textContent ?? "", /Unavailable account/)
 } finally {
   dispose()
   root.remove()

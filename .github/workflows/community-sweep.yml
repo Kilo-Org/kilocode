@@ -30,11 +30,11 @@ jobs:
     if: github.repository == 'Kilo-Org/kilocode'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 30
-    # The Kilo Maintainer app key and the Slack credentials come from the STS bundle of
-    # ci-kilocode-community, which needs environment automation (the STS policy accepts only this
-    # file at refs/heads/main) and id-token: write. The job therefore installs no packages and runs
-    # only this repository's code: read .github/actions/kilo-credentials/README.md before adding a
-    # step.
+    # The Slack credentials come from the STS bundle of ci-kilocode-community and the org-members
+    # GitHub App token is minted directly by STS, which needs environment automation (the STS
+    # policy accepts only this file at refs/heads/main) and id-token: write. The job therefore
+    # installs no packages and runs only this repository's code: read
+    # .github/actions/kilo-credentials/README.md before adding a step.
     environment: automation
     permissions:
       contents: read
@@ -57,29 +57,25 @@ jobs:
         with:
           workload: ci-kilocode-community
           secrets: |
-            KILOCODE_MAINTAINER_APP_KEY
             KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN
             KILOCODE_COMMUNITY_TRIAGE_SLACK_WEBHOOK
 
-      # GITHUB_TOKEN cannot see private org members. This token can only read org membership and
-      # is revoked when the job ends.
+      # GITHUB_TOKEN cannot see private org members. STS mints a token that can only read org
+      # membership.
       - name: Mint an org membership token
         id: member-token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: ./.github/actions/sts-github-app-token
         with:
-          app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          private-key: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: kilocode
-          permission-members: read
-
+          repositories: Kilo-Org/kilocode
+          permissions: |
+            members: read
       # A manual run with Slack turned off posts nothing. The script posts with the bot token
       # only when the channel is set too.
       - name: Check Slack
         id: slack
         env:
           POST: ${{ github.event_name != 'workflow_dispatch' || inputs.slack }}
-          SLACK_CHANNEL: ${{ vars.COMMUNITY_TRIAGE_SLACK_CHANNEL || secrets.COMMUNITY_TRIAGE_SLACK_CHANNEL }}
+          SLACK_CHANNEL: ${{ vars.COMMUNITY_TRIAGE_SLACK_CHANNEL }}
         run: |
           echo "post=$POST" >> "$GITHUB_OUTPUT"
           if [ -n "$SLACK_CHANNEL" ]; then echo "api=true" >> "$GITHUB_OUTPUT"; fi
@@ -95,7 +91,7 @@ jobs:
           # in a thread. Without them, or if that post fails, the webhook
           # below is used. Both stay empty when a manual run turns Slack off.
           SLACK_TOKEN: ${{ steps.slack.outputs.post == 'true' && steps.creds.outputs.KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN || '' }}
-          SLACK_CHANNEL: ${{ steps.slack.outputs.post == 'true' && (vars.COMMUNITY_TRIAGE_SLACK_CHANNEL || secrets.COMMUNITY_TRIAGE_SLACK_CHANNEL) || '' }}
+          SLACK_CHANNEL: ${{ steps.slack.outputs.post == 'true' && vars.COMMUNITY_TRIAGE_SLACK_CHANNEL || '' }}
         run: bun --no-install script/kilocode/community-triage.ts sweep
 
       - name: Notify Slack

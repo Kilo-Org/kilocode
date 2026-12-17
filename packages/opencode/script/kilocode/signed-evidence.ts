@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 /**
- * publish.yml sbom-cli-windows: replace the build's Windows evidence with evidence for the
- * zips sign-cli-windows signed. Rewrites the manifest, the checksum file and the Windows
- * sidecars in the evidence directory.
+ * publish.yml sbom-cli-signed: describe the macOS and Windows zips after signing
+ * and combine their evidence with the Linux archive evidence from build-cli.
  *
  *   SIGNED_ZIPS=<zips-sha256 output> bun packages/opencode/script/kilocode/signed-evidence.ts <evidence dir> <zip dir>
  */

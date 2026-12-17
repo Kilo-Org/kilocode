@@ -58,6 +58,9 @@ exclude = [
   # API base URL, returns 404 when fetched directly
   '^https?://api\.apertis\.ai/v1/?$',
   '^https?://cloud-agent-next\.kilosessions\.ai/?$',
+  # Managed auto-routing Worker and staging app origins are API receivers, not docs links.
+  '^https?://auto-routing\.kiloapps\.io/?$',
+  '^https?://staging-app\.kilo\.ai/?$',
   # Redirects to authenticated Google Cloud console
   '^https?://console\.cloud\.google\.com',
   # Google AI Studio API keys page redirects to Google sign-in

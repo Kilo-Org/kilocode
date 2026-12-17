@@ -51,6 +51,8 @@ import { McpEvent } from "@opencode-ai/schema/mcp-event"
 import { McpBrowser } from "./browser"
 import { authFailure } from "@/kilocode/mcp/auth-failure" // kilocode_change
 import * as KiloAuthTelemetry from "@/kilocode/mcp/auth-telemetry" // kilocode_change
+import { Auth } from "@/auth" // kilocode_change
+import * as OptionalTelemetry from "@/kilocode/telemetry" // kilocode_change
 
 const DEFAULT_TIMEOUT = 30_000
 const CLIENT_OPTIONS = {
@@ -286,6 +288,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const auth = yield* McpAuth.Service
+    const credentials = yield* Auth.Service // kilocode_change
     const events = yield* EventV2Bridge.Service
     const browser = yield* McpBrowser.Service
 
@@ -1225,7 +1228,11 @@ const layer = Layer.effect(
       getPrompt,
       readResource,
       startAuth,
-      authenticate: KiloAuthTelemetry.observe(authenticate, getMcpConfig), // kilocode_change - sign-in outcome telemetry
+      // kilocode_change start - scoped sign-in outcome telemetry
+      authenticate: KiloAuthTelemetry.observe(authenticate, getMcpConfig, () =>
+        OptionalTelemetry.account(credentials, cfgSvc),
+      ),
+      // kilocode_change end
       finishAuth,
       removeAuth,
       cancelAuth, // kilocode_change
@@ -1241,7 +1248,7 @@ export type AuthStatus = "authenticated" | "expired" | "not_authenticated"
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [CrossSpawnSpawner.node, McpAuth.node, EventV2Bridge.node, Config.node, McpBrowser.node],
+  deps: [CrossSpawnSpawner.node, McpAuth.node, EventV2Bridge.node, Config.node, McpBrowser.node, Auth.node], // kilocode_change
 })
 
 export * as MCP from "."

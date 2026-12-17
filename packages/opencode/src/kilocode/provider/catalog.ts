@@ -1,7 +1,6 @@
 import type { Auth } from "@/auth"
-import { fetchDefaultModel, getKiloUrlFromToken, HEADER_ORGANIZATIONID, KILO_API_BASE } from "@kilocode/kilo-gateway"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
-import { parseServiceOrigin, resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
+import { getKiloUrlFromToken, HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
+import { parseServiceOrigin } from "@/kilocode/cloud/origin"
 
 export type Options = {
   kilocodeOrganizationId?: string
@@ -11,13 +10,8 @@ export type Options = {
   headers?: unknown
 }
 
-export function token(options: Options | undefined, info: Auth.Info | undefined) {
-  if (usesManagedKiloAccount()) return undefined
-  if (process.env.KILO_API_KEY) return process.env.KILO_API_KEY
-  if (info?.type === "oauth") return info.access
-  if (info?.type === "api") return info.key
-  if (options?.kilocodeToken != null) return options.kilocodeToken
-  return options?.apiKey || undefined
+export function token(_options: Options | undefined, _info: Auth.Info | undefined) {
+  return undefined
 }
 
 function scoped(url: string) {
@@ -57,17 +51,8 @@ export function loopbackGateway(url: URL) {
   return url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)
 }
 
-export function organization(options: Options | undefined, info: Auth.Info | undefined) {
-  if (usesManagedKiloAccount()) return undefined
-  const bearer = token(options, info)
-  const claim = signed(bearer)
-  return (
-    process.env.KILO_ORG_ID ||
-    (info?.type === "oauth" ? info.accountId : undefined) ||
-    options?.kilocodeOrganizationId ||
-    scoped(getKiloUrlFromToken(options?.baseURL ?? "", bearer ?? "")) ||
-    (typeof claim === "string" ? claim.toLowerCase() : undefined)
-  )
+export function organization(_options: Options | undefined, _info: Auth.Info | undefined) {
+  return undefined
 }
 
 export function compatible(options: { baseURL?: string; kilocodeToken?: string; kilocodeOrganizationId?: string }) {
@@ -161,29 +146,10 @@ export function resolveScope(input: {
 }
 
 export async function recommend(
-  models: Readonly<Record<string, unknown>>,
-  options: Options | undefined,
-  info: Auth.Info | undefined,
-  scope: string | null | undefined = organization(options, info),
+  _models: Readonly<Record<string, unknown>>,
+  _options: Options | undefined,
+  _info: Auth.Info | undefined,
+  _scope?: string | null,
 ) {
-  if (usesManagedKiloAccount()) return undefined
-  const first = Object.keys(models).at(0)
-  if (!first) return undefined
-  const org = scope ?? undefined
-  const key = token(options, info)
-  if (!compatible({ baseURL: options?.baseURL, kilocodeToken: key, kilocodeOrganizationId: org })) return undefined
-  const fallback = org ? first : undefined
-  const base = (() => {
-    if (!org) return KILO_API_BASE
-    try {
-      return resolveKiloApiOrigin()
-    } catch {
-      return undefined
-    }
-  })()
-  if (!base) return fallback
-  const endpoint = getKiloUrlFromToken(options?.baseURL || base, key ?? "")
-  if (URL.parse(endpoint)?.origin !== URL.parse(base)?.origin) return fallback
-  const model = await fetchDefaultModel(key, org, fallback, org ? { origin: base, redirect: "error" } : undefined)
-  return Object.hasOwn(models, model) ? model : fallback
+  return undefined
 }

@@ -15,8 +15,8 @@ The local model server doesn't require a Kilo account. Downloading models from t
 
 Turn the server on and add a model from the [Local Model Server](/docs/desktop/settings/ai#local-model-server) settings:
 
-- **Download one from the catalog.** Select **Add model → From catalog** to browse the Anaconda model catalog. Kilo Desktop recommends models that suit your hardware, estimates how well each one runs, and downloads the file for you.
-- **Import a GGUF file.** Select **Add model → Import GGUF** to add a `.gguf` file that's already on your disk.
+- **Download one from the catalog.** Select **Add model → Anaconda** to browse the Anaconda model catalog. Kilo Desktop recommends models that suit your hardware, estimates how well each one runs, and downloads the file for you.
+- **Import a GGUF file.** Select **Add model → Local GGUF** to add a `.gguf` file that's already on your disk.
 
 Eligible models downloaded with Anaconda Desktop may also be imported automatically. The settings cover the full set of server and per-model options.
 

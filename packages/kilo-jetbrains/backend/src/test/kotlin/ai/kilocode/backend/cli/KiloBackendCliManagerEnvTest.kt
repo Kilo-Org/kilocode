@@ -53,6 +53,19 @@ class KiloBackendCliManagerEnvTest {
     }
 
     @Test
+    fun `drops an inherited token issuer in any casing`() {
+        val env = manager.buildEnv(
+            "pwd123",
+            mapOf(
+                "KILO_CLI_TOKEN_ISSUER" to "legacy",
+                "kilo_cli_token_issuer" to "legacy",
+                "Kilo_Cli_Token_Issuer" to "legacy",
+            ),
+        )
+        assertTrue(env.keys.none { it.equals("KILO_CLI_TOKEN_ISSUER", ignoreCase = true) })
+    }
+
+    @Test
     fun `sandbox disables CLI telemetry even when the inherited environment enables it`() {
         System.setProperty("idea.plugin.in.sandbox.mode", "true")
         val env = manager.buildEnv("pwd123", mapOf("KILO_TELEMETRY_LEVEL" to "all"))

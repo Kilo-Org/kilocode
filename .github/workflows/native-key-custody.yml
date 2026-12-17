@@ -71,6 +71,8 @@ jobs:
       - name: Prove Credential Manager and CNG custody with outbound networking denied
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          MATRIX_SYSTEM: ${{ matrix.system }}
         run: |
           $ErrorActionPreference = 'Stop'
           $bun = Join-Path $env:RUNNER_TEMP 'native-custody-bun.exe'
@@ -84,7 +86,7 @@ jobs:
           try {
             Get-NetFirewallRule -DisplayName $rule -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
             Set-Location $env:RUNNER_TEMP
-            $env:KILO_NATIVE_EXPECT_ARCH = if ('${{ matrix.system }}' -eq 'windows-arm64') { 'arm64' } else { 'x64' }
+            $env:KILO_NATIVE_EXPECT_ARCH = if ($env:MATRIX_SYSTEM -eq 'windows-arm64') { 'arm64' } else { 'x64' }
             & $bun --no-env-file test "$env:GITHUB_WORKSPACE/packages/opencode/test/kilocode/account/custody/" --timeout 15000
             if ($LASTEXITCODE -ne 0) { throw "Native custody test failed: $LASTEXITCODE" }
           } finally {

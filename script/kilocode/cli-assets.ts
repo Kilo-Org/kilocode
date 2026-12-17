@@ -12,21 +12,23 @@ import { policy } from "./sbom/policy.ts"
 const targets = Object.keys(pin.artifacts)
   .map((target) => `kilo-${target}.${target.startsWith("linux-") ? "tar.gz" : "zip"}`)
   .sort((a, b) => a.localeCompare(b))
-const windows = targets.filter((name) => name.startsWith("kilo-windows-"))
+const linux = targets.filter((name) => name.startsWith("kilo-linux-"))
+const signedZips = targets.filter((name) => name.endsWith(".zip"))
 
 const MANIFEST = "cli-sbom-evidence.json"
 const SUMS = "kilo-cli-SHA256SUMS"
 
-/** Parses the `<sha256>  <zip>` lines sign-cli-windows records for the zips it signed (LF or CRLF). */
+/** Parses the signing jobs' `<sha256>  <zip>` lines (LF or CRLF). */
 export function signed(text: string) {
   const zips = new Map<string, string>()
   for (const line of text.split(/\r\n|\n|\r/).filter((item) => item.trim() !== "")) {
-    const match = /^([0-9a-f]{64}) {2}(kilo-windows-[a-z0-9-]+\.zip)$/.exec(line)
-    if (!match) throw new Error(`Invalid signed zip digest line: ${JSON.stringify(line)}`)
+    const match = /^([0-9a-f]{64}) {2}(kilo-(?:darwin|windows)-[a-z0-9-]+\.zip)$/.exec(line)
+    if (!match || !signedZips.includes(match[2]))
+      throw new Error(`Invalid signed zip digest line: ${JSON.stringify(line)}`)
     if (zips.has(match[2])) throw new Error(`${match[2]} is listed twice in the signed zip digests`)
     zips.set(match[2], match[1])
   }
-  if (zips.size === 0) throw new Error("sign-cli-windows recorded no signed zip digests")
+  if (zips.size === 0) throw new Error("Signing jobs recorded no signed zip digests")
   return zips
 }
 
@@ -37,22 +39,21 @@ async function names(dir: string) {
   })
 }
 
-async function manifest(dir: string, version: string) {
+async function manifest(dir: string, version: string, expected: number) {
   const data: Manifest = JSON.parse(await readFile(path.join(dir, MANIFEST), "utf8"))
   assert.equal(data.product, "cli")
   assert.equal(data.version, version)
-  assert.equal(data.expected, targets.length)
-  assert.equal(data.entries.length, targets.length)
+  assert.equal(data.expected, expected)
+  assert.equal(data.entries.length, expected)
   return data
 }
 
 /**
  * Checks the CLI release set before upload-cli transfers it. Each digest is tied to the job
  * that produced the bytes, through a digest only that job sets:
- * - build-cli: every archive except the Windows zips, and the build evidence in `build`
- * - sign-cli-windows: the signed Windows zips (`zips`)
- * - sbom-cli-windows: the evidence in `evidence`, which describes the signed zips and repeats
- *   every other build entry unchanged
+ * - build-cli: the Linux archives and their evidence
+ * - sign-cli-macos and sign-cli-windows: their signed zips
+ * - sbom-cli-signed: the final evidence, including the signed zips and unchanged Linux entries
  *
  * Returns the files to upload and the attestation subjects (each published archive that has a
  * sidecar, with the sidecar digest attest-cli checks). With SBOM_ENFORCE every archive must have
@@ -68,9 +69,9 @@ export async function assets(input: {
 }) {
   const { enforce } = policy(input.env)
   assert.deepEqual((await names(input.archives)).sort(), [...targets].sort(), "Unexpected CLI archive set")
-  assert.deepEqual([...input.zips.keys()].sort(), [...windows].sort(), "Unexpected signed Windows zip set")
-  const build = await manifest(input.build, input.version)
-  const data = await manifest(input.evidence, input.version)
+  assert.deepEqual([...input.zips.keys()].sort(), [...signedZips].sort(), "Unexpected signed zip set")
+  const build = await manifest(input.build, input.version, linux.length)
+  const data = await manifest(input.evidence, input.version, targets.length)
 
   const files = [path.join(input.evidence, MANIFEST), path.join(input.evidence, SUMS)]
   const expected = [MANIFEST, SUMS]
@@ -80,7 +81,7 @@ export async function assets(input: {
     const entry = data.entries.find((item) => item.artifact === name)
     assert(entry, `Missing manifest entry: ${name}`)
     const zip = input.zips.get(name)
-    if (zip) assert.equal(entry.sha256, zip, `${name}: not the digest sign-cli-windows recorded`)
+    if (zip) assert.equal(entry.sha256, zip, `${name}: not the digest the signer recorded`)
     else {
       const recorded = build.entries.find((item) => item.artifact === name)
       assert.deepEqual(entry, recorded, `${name}: evidence entry differs from the build manifest`)
@@ -99,11 +100,10 @@ export async function assets(input: {
     lines.push(`${entry.sbomSha256}  ${sidecar}`)
     expected.push(sidecar)
     files.push(bom)
-    // The subject digest of a Windows zip is the one sign-cli-windows recorded (equal to the entry, checked above).
     if (!entry.error) {
       include.push({
         artifact: name,
-        digest: `sha256:${zip ?? entry.sha256}`,
+        digest: `sha256:${entry.sha256}`,
         sbom: sidecar,
         sbomSha256: entry.sbomSha256,
       })

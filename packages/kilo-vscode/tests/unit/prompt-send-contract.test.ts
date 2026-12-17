@@ -597,14 +597,10 @@ describe("Cloud import parts cleanup contract", () => {
   })
 
   it("handleCloudSessionImportFailed prunes cloud parts and the synthetic session entries", () => {
-    // Implemented as a switch case inside handleExtensionMessage, not a
-    // standalone function, so search the source for the case body directly.
-    const idx = source.indexOf('case "cloudSessionImportFailed"')
-    expect(idx).toBeGreaterThan(-1)
-    const after = source.slice(idx, idx + 4000)
+    const after = extractFunctionBody(source, "cloudFailed")
     expect(after).toMatch(/pruneCloudOrphans\(failedKey\)/)
-    expect(after).toMatch(/delete sessions\[failedKey\]/)
-    expect(after).toMatch(/delete messages\[failedKey\]/)
+    expect(after).toMatch(/delete s.sessions\[failedKey\]/)
+    expect(after).toMatch(/delete s.messages\[failedKey\]/)
   })
 
   it("handleCloudSessionImportFailed clears cloudPreviewId, currentSessionID, draftSessionID, and loading only when still on the failed cloud session", () => {
@@ -630,9 +626,7 @@ describe("Cloud import parts cleanup contract", () => {
     // otherwise `cloudPreviewId() === message.cloudSessionId` would be
     // false even on the failing preview and the spinner would stick
     // until later navigation clears it.
-    const idx = source.indexOf('case "cloudSessionImportFailed"')
-    expect(idx).toBeGreaterThan(-1)
-    const after = source.slice(idx, idx + 4000)
+    const after = extractFunctionBody(source, "cloudFailed")
     expect(after).toMatch(/clearIfOn\(cloudPreviewId, \(\) => setLoading\(false\), message\.cloudSessionId\)/)
     expect(after).toMatch(/clearIfOn\(cloudPreviewId, \(\) => setCloudPreviewId\(null\), message\.cloudSessionId\)/)
     expect(after).toMatch(/clearIfOn\(currentSessionID, \(\) => setCurrentSessionID\(undefined\), failedKey\)/)

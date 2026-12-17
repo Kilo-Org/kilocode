@@ -12,7 +12,8 @@ import { EmbeddingProblem } from "@kilocode/kilo-indexing/embedding-problem"
 import { toIndexingConfigInput, type IndexingConfig } from "@kilocode/kilo-indexing/config"
 import { hasIndexingPlugin } from "@kilocode/kilo-indexing/detect"
 import { IndexingStatus, disabledIndexingStatus } from "@kilocode/kilo-indexing/status"
-import { Telemetry } from "@kilocode/kilo-telemetry"
+import { Telemetry, type TelemetryScope } from "@kilocode/kilo-telemetry"
+import * as OptionalTelemetry from "@/kilocode/telemetry"
 import { fetchKiloEmbeddingModelCatalog, HEADER_FEATURE, resolveKiloGatewayBaseUrl } from "@kilocode/kilo-gateway"
 import { allowed, message } from "@opencode-ai/core/kilocode/fff"
 import { Instance } from "@/kilocode/instance"
@@ -20,7 +21,6 @@ import { Bus } from "@/bus"
 import { Config } from "@/config/config"
 import { AppRuntime } from "@/effect/app-runtime"
 import { Auth } from "@/auth"
-import { makeRuntime } from "@/effect/run-service"
 import { InstanceRef } from "@/effect/instance-ref"
 import { registerDisposer } from "@/effect/instance-registry"
 import { Global } from "@opencode-ai/core/global"
@@ -32,9 +32,8 @@ import { Event as IndexingEvent, Warning as IndexingWarningEvent } from "./index
 import { indexingWarningKey, type IndexingWarning } from "./indexing-warning"
 import { IndexingWorker } from "./indexing-worker-client"
 import { LanceDBRuntime } from "./lancedb"
-import { indexingWithKiloDefault, resolveKiloIndexingAuth, type KiloIndexingAuth } from "./indexing-auth"
+import { indexingWithKiloDefault, type KiloIndexingAuth } from "./indexing-auth"
 import { primaryWorktree } from "./primary-worktree"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import { serveAccount } from "@/kilocode/account/serve"
 import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
@@ -43,7 +42,6 @@ import { MAX_RETRY_AFTER_SECONDS } from "@/kilocode/account/wire"
 import { gatewayBase } from "@/kilocode/provider/uts-gateway"
 
 const log = Log.create({ service: "kilocode-indexing" })
-const auth = makeRuntime(Auth.Service, Auth.defaultLayer)
 const consent = new Map<string, boolean>()
 const missing = () => disabledIndexingStatus("Indexing plugin is not enabled for this workspace.")
 const noWorkspace = () =>
@@ -162,22 +160,14 @@ function pending(): z.infer<typeof IndexingStatus> {
   }
 }
 
-async function kiloAuth(cfg: Config.Info): Promise<KiloIndexingAuth> {
-  if (usesManagedKiloAccount()) return { managed: true }
-  const info = await auth.runPromise((svc) => svc.get("kilo"))
-  return resolveKiloIndexingAuth({ config: cfg, auth: info })
+function kiloAuth(): KiloIndexingAuth {
+  return { managed: true }
 }
 
 function enrichKilo(input: IndexingConfigInput, auth: KiloIndexingAuth) {
   if (input.embedderProvider !== "kilo") return input
   if (auth.managed) return { ...input, kiloApiKey: undefined, kiloBaseUrl: undefined, kiloOrganizationId: undefined }
-
-  return {
-    ...input,
-    kiloApiKey: input.kiloApiKey ?? auth.apiKey,
-    kiloBaseUrl: input.kiloBaseUrl ?? auth.baseUrl,
-    kiloOrganizationId: input.kiloOrganizationId ?? auth.organizationId,
-  }
+  return input
 }
 
 function embedding(input: IndexingConfigInput) {
@@ -251,75 +241,90 @@ async function model(input: IndexingConfigInput, managedBaseURL?: string, signal
   }
 }
 
-function trackTelemetry(event: IndexingTelemetryEvent): void {
+function trackTelemetry(event: IndexingTelemetryEvent, permit: TelemetryScope): void {
   if (event.type === "started") {
-    Telemetry.trackIndexingStarted({
-      trigger: event.trigger,
-      source: event.source,
-      mode: event.mode,
-      provider: event.provider,
-      vectorStore: event.vectorStore,
-      modelId: event.modelId,
-    })
+    Telemetry.trackIndexingStarted(
+      {
+        trigger: event.trigger,
+        source: event.source,
+        mode: event.mode,
+        provider: event.provider,
+        vectorStore: event.vectorStore,
+        modelId: event.modelId,
+      },
+      permit,
+    )
     return
   }
 
   if (event.type === "completed") {
-    Telemetry.trackIndexingCompleted({
-      trigger: event.trigger,
-      source: event.source,
-      mode: event.mode,
-      provider: event.provider,
-      vectorStore: event.vectorStore,
-      modelId: event.modelId,
-      filesIndexed: event.filesIndexed,
-      filesDiscovered: event.filesDiscovered,
-      totalBlocks: event.totalBlocks,
-      batchErrors: event.batchErrors,
-    })
+    Telemetry.trackIndexingCompleted(
+      {
+        trigger: event.trigger,
+        source: event.source,
+        mode: event.mode,
+        provider: event.provider,
+        vectorStore: event.vectorStore,
+        modelId: event.modelId,
+        filesIndexed: event.filesIndexed,
+        filesDiscovered: event.filesDiscovered,
+        totalBlocks: event.totalBlocks,
+        batchErrors: event.batchErrors,
+      },
+      permit,
+    )
     return
   }
 
   if (event.type === "file_count") {
-    Telemetry.trackIndexingFileCount({
-      source: event.source,
-      mode: event.mode,
-      provider: event.provider,
-      vectorStore: event.vectorStore,
-      modelId: event.modelId,
-      discovered: event.discovered,
-      candidate: event.candidate,
-    })
+    Telemetry.trackIndexingFileCount(
+      {
+        source: event.source,
+        mode: event.mode,
+        provider: event.provider,
+        vectorStore: event.vectorStore,
+        modelId: event.modelId,
+        discovered: event.discovered,
+        candidate: event.candidate,
+      },
+      permit,
+    )
     return
   }
 
   if (event.type === "batch_retry") {
-    Telemetry.trackIndexingBatchRetry({
+    Telemetry.trackIndexingBatchRetry(
+      {
+        source: event.source,
+        mode: event.mode,
+        provider: event.provider,
+        vectorStore: event.vectorStore,
+        modelId: event.modelId,
+        attempt: event.attempt,
+        maxRetries: event.maxRetries,
+        batchSize: event.batchSize,
+        error: event.error,
+      },
+      permit,
+    )
+    return
+  }
+
+  Telemetry.trackIndexingError(
+    {
       source: event.source,
+      trigger: event.trigger,
       mode: event.mode,
       provider: event.provider,
       vectorStore: event.vectorStore,
       modelId: event.modelId,
-      attempt: event.attempt,
-      maxRetries: event.maxRetries,
-      batchSize: event.batchSize,
+      location: event.location,
       error: event.error,
-    })
-    return
-  }
-
-  Telemetry.trackIndexingError({
-    source: event.source,
-    trigger: event.trigger,
-    mode: event.mode,
-    provider: event.provider,
-    vectorStore: event.vectorStore,
-    modelId: event.modelId,
-    location: event.location,
-    error: event.error,
-    retryCount: event.retryCount,
-    maxRetries: event.maxRetries,
-  })
+      retryCount: event.retryCount,
+      maxRetries: event.maxRetries,
+    },
+    permit,
+  )
 }
 
 export namespace KiloIndexing {
@@ -401,6 +406,17 @@ export namespace KiloIndexing {
 
   const boot = async (hit: Cache, attempt: number): Promise<Entry> => {
     const instance = Instance.current
+    const rev = OptionalTelemetry.revision()
+    const permit =
+      rev === undefined
+        ? Promise.resolve(null)
+        : AppRuntime.runPromise(
+            Effect.gen(function* () {
+              const auth = yield* Auth.Service
+              const cfg = yield* Config.Service
+              return yield* OptionalTelemetry.account(auth, cfg, rev)
+            }).pipe(Effect.provideService(InstanceRef, instance)),
+          ).catch(() => null)
     const dir = instance.directory
     if (process.env["KILO_DISABLE_CODEBASE_INDEXING"] === "vscode-no-workspace") {
       return track(hit, await inert(() => noWorkspace()))
@@ -431,7 +447,7 @@ export namespace KiloIndexing {
 
     log.info("initializing project indexing", { workspacePath: dir, baselineDirectory: baseline })
     const root = path.join(Global.Path.state, "indexing")
-    const auth = await kiloAuth(cfg)
+    const auth = kiloAuth()
     const globalConfig = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
     const global = globalConfig.indexing
     const merged = indexingWithKiloDefault({ ...global, ...cfg.indexing }, auth) ?? {}
@@ -464,7 +480,10 @@ export namespace KiloIndexing {
         if ("problem" in account) {
           const { problem } = account
           rememberProblem(managed, problem)
-          return track(hit, await inert(() => (account.disabled ? disabledIndexingStatus(problem.message) : failed(problem))))
+          return track(
+            hit,
+            await inert(() => (account.disabled ? disabledIndexingStatus(problem.message) : failed(problem))),
+          )
         }
         const endpoint = managedBaseURL.replace(/\/$/, "") + "/embeddings"
         const capture = (err: unknown) => {
@@ -618,7 +637,11 @@ export namespace KiloIndexing {
     })
     const telemetry = Instance.bind((event: IndexingTelemetryEvent) => {
       if (disposed) return
-      trackTelemetry(event)
+      void permit
+        .then((scope) => {
+          if (!disposed && scope?.current()) trackTelemetry(event, scope)
+        })
+        .catch((err) => log.warn("indexing telemetry failed", { err }))
     })
     const warning = Instance.bind((item: IndexingWarning) => {
       if (disposed) return
@@ -762,11 +785,13 @@ export namespace KiloIndexing {
       controller: new AbortController(),
       promise: Promise.resolve(retiring)
         .then(Instance.bind(() => boot(next, attempt)))
-        .then(Instance.bind(async (entry) => {
-          if (next.disposed) await entry.dispose()
-          else watch(dir, next)
-          return entry
-        }))
+        .then(
+          Instance.bind(async (entry) => {
+            if (next.disposed) await entry.dispose()
+            else watch(dir, next)
+            return entry
+          }),
+        )
         .catch((err) => {
           next.reject(err)
           if (cache.get(dir) === next) cache.delete(dir)
@@ -826,17 +851,7 @@ export namespace KiloIndexing {
   }
 
   export async function models() {
-    try {
-      const cfg = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
-      const auth = await kiloAuth(cfg)
-      const catalog = await fetchKiloEmbeddingModelCatalog({ baseURL: auth.baseUrl, token: auth.apiKey })
-      if (catalog.models.length > 0 || (!auth.baseUrl && !auth.apiKey)) return catalog
-      const fallback = await fetchKiloEmbeddingModelCatalog()
-      return fallback.models.length > 0 ? fallback : catalog
-    } catch (err) {
-      log.warn("falling back to public Kilo embedding model catalog", { err })
-      return fetchKiloEmbeddingModelCatalog()
-    }
+    return fetchKiloEmbeddingModelCatalog()
   }
 
   export async function warnings(): Promise<IndexingWarning[]> {
