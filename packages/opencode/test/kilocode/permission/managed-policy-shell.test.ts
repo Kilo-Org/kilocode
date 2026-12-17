@@ -194,6 +194,8 @@ describe("managed shell policy authorization", () => {
     "cat <<EOF\nhello\nEOF",
     "/bin/zsh -c 'print hello'",
     "/usr/bin/env zsh -c 'print hello'",
+    'env -S "$COMMAND"',
+    "env -S 'git status'",
   ])("never auto-allows uncertain zsh syntax under a declared block: %s", async (command) => {
     const { managedShell } = await scan(command, "/bin/zsh")
     expect(managedShell).toMatchObject({ kind: "zsh", uncertain: true })
@@ -217,6 +219,16 @@ describe("managed shell policy authorization", () => {
     "env -C . git diff",
     'env "MESSAGE=hello world" git diff',
     'env --chdir . -u LANG MESSAGE="hello world" git diff',
+    "env -S 'git diff'",
+    'env --split-string "git diff"',
+    "env --split-string='git diff'",
+    "env -iS'LANG=C git diff'",
+    `env -S 'git "diff"'`,
+    "env -S 'git' diff",
+    "env -S 'git diff' --stat",
+    "exec -ca foo git diff",
+    "exec -la foo git diff",
+    "exec -cla foo git diff",
     "=git diff",
     "coproc git diff",
     "git >file diff",
@@ -240,6 +252,13 @@ describe("managed shell policy authorization", () => {
     const request = { permission: "bash", patterns: [command], managedShell }
     const layer = allow([{ pattern: "cat *", action: "deny" }], "allow", ["zsh"])
     expect(await authorize(request, [layer])).toMatchObject({ refused: "denied" })
+  })
+
+  test("keeps split env operands and trailing paths in the same argument order", async () => {
+    const command = `env -S 'cat "../a b"' ../other`
+    const { paths, managedShell } = await scan(command, "zsh")
+    expect(managedShell.uncertain).toBe(true)
+    expect([...paths]).toEqual(["../a b", "../other"])
   })
 
   test.each(["-v", "-V", "-pv"])("does not apply execution denials to command %s lookups", async (flag) => {

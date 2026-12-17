@@ -2,11 +2,13 @@ import type { PolicyShell } from "@kilocode/kilo-gateway/permission-policy"
 import { Shell } from "@opencode-ai/core/shell"
 import { posix } from "node:path"
 import type { Node } from "web-tree-sitter"
+import { splitCommand } from "../util/split-command"
 
 const UNIX = new Set(["program", "list", "pipeline", "redirected_statement"])
 const PS = new Set(["program", "statement_list", "empty_statement", "pipeline", "pipeline_chain"])
 const PRECOMMAND = new Set(["-", "builtin", "command", "env", "exec", "nocorrect", "noglob", "time"])
 const ENV_OPERAND = /^-(?:[i0v]*[aCuP]|-(?:argv0|chdir|unset))$/
+const ENV_SPLIT = /^(?:-[i0v]*S(.+)?|--split-string(?:=(.*))?)$/s
 const DYNAMIC = new Set(["autoload", "emulate", "functions", "let", "set", "setopt", "unsetopt", "zmodload"])
 const INTERPRETER = /(?:^|\/)(?:bash|dash|ksh|sh|zsh|fish|pwsh|powershell)(?:\.exe)?$/i
 const OPERATORS = new Set([";", "\n", "&&", "||", "|"])
@@ -45,6 +47,8 @@ const LOCATIONS = new Set([
   "sp",
   "pp",
 ])
+
+type Word = { text: string; value: string | undefined }
 
 export function shellKind(shell: string): PolicyShell["kind"] {
   if (Shell.ps(shell)) return "powershell"
@@ -137,8 +141,8 @@ export function classify(
     }
   }
 
-  function record(name: string, args: Node[], text: string[]) {
-    commands.add([name, ...text].join(" "))
+  function record(name: string, args: Word[]) {
+    commands.add([name, ...args.map((arg) => arg.text)].join(" "))
     if ((zsh && name.includes("/")) || /^(?:[./]+[\\/]|[A-Za-z]:[\\/]|[\\/])/.test(name)) paths.add(name)
     if (!zsh) return
     if (DYNAMIC.has(name) || INTERPRETER.test(name)) uncertain = true
@@ -149,33 +153,49 @@ export function classify(
     let target = posix.basename(name)
     while (PRECOMMAND.has(target)) {
       uncertain = true
-      while (i < text.length) {
-        const flag = text.at(i)
+      while (i < args.length) {
+        const flag = args.at(i)?.value
         if (!flag?.startsWith("-")) break
         i++
         if (flag === "--") break
         if (target === "command" && /^-p*[vV]/.test(flag)) return
-        if (target === "exec" && flag === "-a") i++
+        if (target === "exec" && /^-[cl]*a$/.test(flag)) i++
         if (target === "env" && ENV_OPERAND.test(flag)) i++
+        const split = target === "env" && ENV_SPLIT.exec(flag)
+        if (split) {
+          // env inserts the split words before the remaining argv and resumes option parsing.
+          // Recover literal targets for denials only; never evaluate expansions or clear uncertainty.
+          const input = split.at(1) ?? split.at(2) ?? args.at(i++)?.value
+          if (input == null) return
+          const words = splitCommand(input).map((value) => ({ text: value, value }))
+          args = [...words, ...args.slice(i)]
+          i = 0
+        }
       }
       if (target === "env") {
         while (i < args.length) {
           const arg = args.at(i)
-          if (!arg || !/^\w+=/.test(literal(arg, false) ?? arg.text)) break
+          if (!arg || !/^\w+=/.test(arg.value ?? arg.text)) break
           i++
         }
       }
-      const next = text.at(i)
+      const next = args.at(i)?.value
       if (!next || !NAME.test(next)) return
       if (next.includes("/")) paths.add(next)
-      commands.add(text.slice(i++).join(" "))
+      commands.add(
+        args
+          .slice(i)
+          .map((arg) => arg.text)
+          .join(" "),
+      )
+      i++
       target = posix.basename(next)
     }
 
     // Background launches do not run the foreground file argument scan.
     if (!files.has(target)) return
     for (const arg of args.slice(i)) {
-      const file = literal(arg, false)
+      const file = arg.value
       if (file && !file.startsWith("-") && !arg.text.startsWith("=")) paths.add(file)
     }
   }
@@ -207,7 +227,7 @@ export function classify(
       }
     }
     const ids = new Set(args.map((arg) => arg.id))
-    const text: string[] = []
+    const words: Word[] = []
     if (!covered(node) || (elements && !covered(elements))) uncertain = true
     for (const child of node.namedChildren) {
       if (!child || child.id === head?.id || child.id === elements?.id || ids.has(child.id)) continue
@@ -222,19 +242,19 @@ export function classify(
       const value = literal(arg, ps)
       if (zsh && arg.text.startsWith("=")) uncertain = true // zsh expands =command to an executable path
       if (value === undefined) visit(arg)
-      text.push(value && BARE.test(value) ? value : arg.text)
+      words.push({ text: value && BARE.test(value) ? value : arg.text, value })
     }
     if (zsh && name?.startsWith("=") && NAME.test(name.slice(1))) {
       uncertain = true
-      commands.add([name, ...text].join(" "))
-      return record(name.slice(1), args, text)
+      commands.add([name, ...words.map((arg) => arg.text)].join(" "))
+      return record(name.slice(1), words)
     }
     if (!name || !NAME.test(name)) {
       uncertain = true
       if (word) visit(word)
       return
     }
-    record(name, args, text)
+    record(name, words)
     const key = ps ? name.toLowerCase() : name
     if (DISPATCH.has(key)) uncertain = true
     if (LOCATIONS.has(key)) location = true
