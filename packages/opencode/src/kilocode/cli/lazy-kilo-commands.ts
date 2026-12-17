@@ -24,6 +24,42 @@ export const ProfileCommand = lazy({
   load: async () => (await import("@/kilocode/cli/cmd/profile")).ProfileCommand,
 })
 
+export const QuestCommand = lazy({
+  command: "quest",
+  describe: "Kilo Quest Center: active quests, progress, and event logging",
+  load: async () => (await import("@/kilocode/cli/cmd/quest")).QuestCommand,
+})
+
+export const CheckinCommand = lazy({
+  command: "checkin",
+  describe: "claim the daily Kilo check-in reward and starter credit",
+  load: async () => (await import("@/kilocode/cli/cmd/checkin")).CheckinCommand,
+})
+
+export const RankCommand = lazy({
+  command: "rank",
+  describe: "Kilo monthly Top 100 quest ranking",
+  load: async () => (await import("@/kilocode/cli/cmd/rank")).RankCommand,
+})
+
+export const PromoCommand = lazy({
+  command: "promo <code>",
+  describe: "redeem a Kilo promo code for event credits",
+  load: async () => (await import("@/kilocode/cli/cmd/promo")).PromoCommand,
+})
+
+export const ArenaCommand = lazy({
+  command: "arena",
+  describe: "Kilo Arena: blind model battles, TTFT measurement, voting, and the Elo leaderboard",
+  load: async () => (await import("@/kilocode/cli/cmd/arena")).ArenaCommand,
+})
+
+export const GatewayCommand = lazy({
+  command: "gateway",
+  describe: "Kilo Gateway: routing tiers, rate limits, circuit breakers, and downgrade detection",
+  load: async () => (await import("@/kilocode/cli/cmd/gateway")).GatewayCommand,
+})
+
 export const AutoCommand = lazy({
   command: "auto",
   describe: "custom auto routers: register client models and run client evals",
