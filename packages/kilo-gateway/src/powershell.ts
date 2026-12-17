@@ -10,14 +10,12 @@ function index(edition: Edition) {
   function add(module: string, groups: string[], exported = false) {
     for (const group of groups) {
       const names = group.split(" ")
-      for (const name of names) {
-        commands.set(name, names)
-        // Only the owning module qualifies a cmdlet. Initial-session aliases
-        // like gci aren't exported by that module, unlike e.g. gcb.
-        if (!module || (!exported && name !== names.at(0))) continue
-        const qualified = `microsoft.powershell.${module}\\${name}`
-        commands.set(qualified, [...names, qualified])
+      if (module) {
+        // Only cmdlets and module-exported aliases (gcb, not gci) can be qualified.
+        const members = exported ? names : names.slice(0, 1)
+        names.push(...members.map((name) => `microsoft.powershell.${module}\\${name}`))
       }
+      for (const name of names) commands.set(name, names)
     }
   }
 

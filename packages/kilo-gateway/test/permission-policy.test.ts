@@ -179,7 +179,11 @@ describe("member policy schema and evaluator", () => {
     ["G?I*Internal *", "Get-ChildItem internal", "allow"],
     ["G?I*Internal *", "Get-ChildItem Internal", "deny"],
     ["gci *", "Microsoft.PowerShell.Management\\GET-CHILDITEM", "deny"],
+    ["Microsoft.PowerShell.Management\\Get-ChildItem *", "Get-ChildItem Secret", "deny"],
+    ["Microsoft.PowerShell.Management\\Get-ChildItem *", "GCI Secret", "deny"],
+    ["Microsoft.PowerShell.Management\\gci *", "Get-ChildItem Secret", "allow"],
     ["Get-Clipboard *", "Microsoft.PowerShell.Management\\GCB", "deny"],
+    ["Microsoft.PowerShell.Management\\GCB *", "Microsoft.PowerShell.Management\\Get-Clipboard", "deny"],
     ["Get-ChildItem *", "Microsoft.PowerShell.Management\\gci", "allow"],
     ["gci *", "Other.Module\\Get-ChildItem", "allow"],
     ["Get-ChildItem *", "gci.exe Internal", "allow"],
@@ -198,10 +202,46 @@ describe("member policy schema and evaluator", () => {
     expect(decide(parsed, { tool: "bash", shell }, match)).toBe(expected)
   })
 
-  test.each(["GCI", "dir", "get-CHILDitem"])(
+  test("a qualified cmdlet deny overrides an exported alias allow for every spelling", () => {
+    const rules = [
+      { pattern: "Microsoft.PowerShell.Management\\Get-Clipboard *", action: "deny" },
+      { pattern: "gcb *", action: "allow" },
+    ]
+    const parsed = policy({ schema_version: 2, shell: { allowed_shells: ["powershell"], fallback: "deny", rules } })
+    for (const name of [
+      "gcb",
+      "Get-Clipboard",
+      "Microsoft.PowerShell.Management\\gcb",
+      "Microsoft.PowerShell.Management\\Get-Clipboard",
+    ]) {
+      const shell: PolicyShell = { kind: "powershell", edition: "unix", commands: [name], uncertain: false }
+      expect(decide(parsed, { tool: "bash", shell }, match)).toBe("deny")
+    }
+  })
+
+  test("PowerShell folds aliases but not their native application targets", () => {
+    const run = (edition: "unix" | "desktop", command: string, pattern: string) => {
+      const rules = [{ pattern, action: "allow" }]
+      const parsed = policy({ schema_version: 2, shell: { allowed_shells: ["powershell"], fallback: "deny", rules } })
+      const shell: PolicyShell = { kind: "powershell", edition, commands: [command], uncertain: false }
+      return decide(parsed, { tool: "bash", shell }, match)
+    }
+    expect(run("unix", "mkdir Folder", "MKDIR *")).toBe("deny")
+    expect(run("unix", "md Folder", "MKDIR *")).toBe("deny")
+    expect(run("unix", "Md Folder", "mkdir *")).toBe("allow")
+    expect(run("unix", "mD Folder", "MD *")).toBe("allow")
+    expect(run("desktop", "ise", "POWERSHELL_ISE.EXE")).toBe("deny")
+  })
+
+  test.each(["GCI", "dir", "get-CHILDitem", "Microsoft.PowerShell.Management\\Get-ChildItem"])(
     "applies last match per spelling and the strictest explicit result before fallback for %s",
     (name) => {
-      const shell: PolicyShell = { kind: "powershell", edition: "unix", commands: [`${name} Internal`], uncertain: false }
+      const shell: PolicyShell = {
+        kind: "powershell",
+        edition: "unix",
+        commands: [`${name} Internal`],
+        uncertain: false,
+      }
       const run = (fallback: string, ...entries: [string, string][]) => {
         const rules = entries.map(([pattern, action]) => ({ pattern, action }))
         const parsed = policy({ schema_version: 2, shell: { allowed_shells: ["powershell"], fallback, rules } })

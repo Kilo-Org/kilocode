@@ -185,10 +185,11 @@ function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefin
       // Each spelling has its own last match. An unmatched sibling must not
       // introduce a fallback that overrides an explicit rule.
       const args = input.slice(name.length)
-      const result = names.reduce<PolicyAction | undefined>(
-        (value, key) => restrict(value, action(key.replaceAll("\\", "/") + args, key.length)),
-        undefined,
-      )
+      const result = names.reduce<PolicyAction | undefined>((value, key) => {
+        // Native targets of one-way aliases (e.g. Unix md -> mkdir) are not indexed.
+        const fold = spellings(key, shell.edition) ? key.length : 0
+        return restrict(value, action(key.replaceAll("\\", "/") + args, fold))
+      }, undefined)
       return result ?? block.fallback
     }
     const literal = action(input, 0) ?? block.fallback

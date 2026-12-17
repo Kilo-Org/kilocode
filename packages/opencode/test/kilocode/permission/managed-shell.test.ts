@@ -22,6 +22,13 @@ import { Truncate } from "@/tool/truncate"
 import { TestInstance, testInstanceStoreLayer, tmpdirScoped } from "../../fixture/fixture"
 import { testEffect } from "../../lib/effect"
 
+const shells = {
+  bash: { kind: "bash" },
+  zsh: { kind: "unsupported" },
+  pwsh: { kind: "powershell", edition: process.platform === "win32" ? "windows" : "unix" },
+  powershell: { kind: "powershell", edition: process.platform === "win32" ? "desktop" : "unix" },
+} as const
+
 const cases = [
   {
     shell: "bash",
@@ -57,17 +64,13 @@ const cases = [
   },
   { shell: "pwsh", script: "SAJB task", commands: ["SAJB task"], uncertain: true },
   { shell: "zsh", script: "printf ready", commands: [], uncertain: true },
-]
+] as const
 
-test.each(cases)(
+test.each([...cases])(
   "classifies $shell with conservative coverage: $script",
   async ({ shell, script, commands, uncertain }) => {
     const result = await Effect.runPromise(classifyShell(script, shell))
-    expect(result.managedShell).toMatchObject({
-      kind: shell === "bash" ? "bash" : shell === "zsh" ? "unsupported" : "powershell",
-      commands,
-      uncertain,
-    })
+    expect(result.managedShell).toEqual({ ...shells[shell], commands, uncertain })
   },
 )
 
@@ -167,7 +170,7 @@ for (const name of process.platform === "win32" ? ["pwsh", "powershell"] : ["pws
           await symlink("/bin/echo", path.join(cwd, "bin", "echo"))
         })
         const rules = [
-          { pattern: "Copy-Item Input Blocked", action: "deny" },
+          { pattern: "Microsoft.PowerShell.Management\\Copy-Item Input Blocked", action: "deny" },
           { pattern: "cpi *", action: "allow" },
           { pattern: "Where-Object *", action: "deny" },
           { pattern: "Write-Output *", action: "deny" },
