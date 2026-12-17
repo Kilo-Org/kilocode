@@ -28,7 +28,7 @@ token until that policy is split per workflow.
 | `.github/workflows/community-sweep.yml` | `sweep` | `ci-kilocode-community`, `automation` | Posts the queue to Slack (community triage bot token and webhook; the org-members token uses `sts-github-app-token`) |
 
 The `main` automation and release jobs (`nix-hashes.yml`, `prepare-jetbrains-release.yml`,
-`docs-sync.yml`, `publish.yml`, `security-findings-notify.yml`, and `community-sweep.yml`) and the
+`publish.yml`, `security-findings-notify.yml`, and `community-sweep.yml`) and the
 `progress-commit` job of `kilo-v2.yml` on `v2` mint short-lived Kilo Maintainer installation tokens
 directly via `.github/actions/sts-github-app-token` (or `.github/actions/setup-git-committer`, which
 wraps it) instead of reading `KILOCODE_MAINTAINER_APP_KEY`. No workflow reads that key from a bundle,

@@ -2,7 +2,7 @@
 
 /**
  * Line-wise stdin→stdout filter that redacts secret-looking env values.
- * Used in the docs-sync workflow so kilo stdout piped to edit-log.txt is safe.
+ * Used in CI workflows so kilo stdout piped to log files is safe.
  * Env values contain no newlines, so line-wise processing never splits a value.
  */
 

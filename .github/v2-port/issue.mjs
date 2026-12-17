@@ -20,7 +20,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { api, appendOutput, appendSummary, repo } from "../docs-sync/lib.mjs"
+import { api, appendOutput, appendSummary, repo } from "./lib.mjs"
 
 const OUT_DIR = "v2-port-out"
 const LABEL = "core-v1-changes-port"
