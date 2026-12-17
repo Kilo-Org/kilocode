@@ -196,17 +196,20 @@ class TodoToolbarTest : BasePlatformTestCase() {
         )
         layout(toolbar)
         popup = checkNotNull(capturePopup { click(toolbar.ringComponent()) })
-        val tree = Tree(popup.content)
-
-        tree.clickRow("Verify all artifacts")
-        assertTrue(opened.isEmpty())
-        assertFalse(popup.isDisposed)
-        val tip = tree.hoverRow("Research and summarize Apple")
-        assertTrue(tip.orEmpty().contains(KiloBundle.message("session.header.agents.open", "Research Apple company overview")))
-        assertEquals("Research and summarize Apple", (tree.list().selectedValue as ActiveItem).title)
-        tree.clickRow("Research and summarize Apple")
-        tree.clickRow("Research and summarize Apple")
-        assertEquals(listOf("ses_apple" to "Research Apple company overview"), opened)
+        try {
+            val tree = Tree(popup.content)
+            tree.clickRow("Verify all artifacts")
+            assertTrue(opened.isEmpty())
+            assertFalse(popup.isDisposed)
+            val tip = tree.hoverRow("Research and summarize Apple")
+            assertTrue(tip.orEmpty().contains(KiloBundle.message("session.header.agents.open", "Research Apple company overview")))
+            assertEquals("Research and summarize Apple", (tree.list().selectedValue as ActiveItem).title)
+            tree.clickRow("Research and summarize Apple")
+            tree.clickRow("Research and summarize Apple")
+            assertEquals(listOf("ses_apple" to "Research Apple company overview"), opened)
+        } finally {
+            toolbar.closePopup()
+        }
     }
 
     fun `test muted todo titles use the selection foreground only while selected`() {
@@ -223,6 +226,16 @@ class TodoToolbarTest : BasePlatformTestCase() {
             assertEquals(UIUtil.getListForeground(true, true), color(true))
             assertEquals(UiStyle.Colors.weak(), color(false))
         }
+    }
+
+    fun `test resizing above the trigger preserves the bottom edge and gap`() {
+        assertEquals(170, popupY(top = 250, trigger = 320, height = 60, next = 140))
+        assertEquals(250, popupY(top = 170, trigger = 320, height = 140, next = 60))
+    }
+
+    fun `test resizing below the trigger preserves the top edge`() {
+        assertEquals(360, popupY(top = 360, trigger = 320, height = 60, next = 140))
+        assertEquals(360, popupY(top = 360, trigger = 320, height = 140, next = 60))
     }
 
     fun `test live popup grows to the scroll cap and shrinks back to one row`() {
