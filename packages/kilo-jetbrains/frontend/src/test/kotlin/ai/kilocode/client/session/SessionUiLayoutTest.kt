@@ -192,8 +192,9 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertFalse(toolbar.isVisible)
     }
 
-    fun `test todo toolbar trails the dock and leaves the header empty`() {
+    fun `test todos reveal the dock and leave the header empty`() {
         val dock = find<BranchDock>(ui)
+        assertFalse(dock.isVisible)
         com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
             controller().model.setTodos(
                 listOf(
@@ -206,6 +207,7 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         layoutAll(ui)
 
         val toolbar = ui.todoToolbar()
+        assertTrue(dock.isVisible)
         assertNotNull(toolbar)
         assertTrue(toolbar!!.isVisible)
         assertSame(toolbar, dock.todoToolbar())
