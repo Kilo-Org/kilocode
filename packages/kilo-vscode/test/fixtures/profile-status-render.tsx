@@ -1406,6 +1406,7 @@ try {
   await settle()
   let aborted = false
   orgCancels.length = 0
+  orgSet = async () => ({ ...challenge, attemptID: "attempt-device-2" })
   orgComplete = (_input, options) =>
     new Promise((_resolve, reject) =>
       options?.signal?.addEventListener("abort", () => {
@@ -1420,7 +1421,7 @@ try {
   assert.ok(cancelChallenge, "the device card offers Cancel")
   cancelChallenge.click()
   await settle()
-  assert.deepEqual(orgCancels, ["attempt-device"], "Cancel abandons the server's attempt")
+  assert.deepEqual(orgCancels, ["attempt-device-2"], "Cancel abandons the server's attempt")
   assert.equal(aborted, true, "Cancel aborts the pending wait")
   assert.ok(!text().includes("WXYZ-2345"), "the card is gone after Cancel")
   assert.equal(triggerText(), "Locked Team", "the current account stays selected")

@@ -354,8 +354,8 @@ export function client(
     // No loopback listener, or the browser could not open: only an `auto` caller, which can show the device code,
     // falls back to the headless device flow. A browser-only caller fails fast instead of polling an invisible
     // challenge until expiry; a browser that did not open is named so the user knows the device flow exists.
-    if (code === "browser_unavailable" && flow === "browser") throw new BrowserUnavailableError()
-    if (code === "listener_unavailable" && flow === "browser") throw new AccountError("Kilo callback listener unavailable")
+    if ((code === "browser_unavailable" || code === "listener_unavailable") && flow === "browser")
+      throw new BrowserUnavailableError()
     const issued = typeof code === "object"
       ? await redeem(code, device, signal, policyTarget, true)
       : await acquireDevice(

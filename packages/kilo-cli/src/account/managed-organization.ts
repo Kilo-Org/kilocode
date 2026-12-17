@@ -81,10 +81,7 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
   const context = await resolve(grant, signal, true)
   const { state, profile } = context
   if (state.status !== "available") return { organizations: [] }
-  const organizations = state.organizations.map(({ id }) => {
-    const name = profile?.organizations?.find((item) => item.id === id)?.name
-    return name === undefined ? { id } : { id, name }
-  })
+  const organizations = listedOrganizations(context).map(({ id, name }) => ({ id, name }))
   const org =
     state.lockedOrganizationId ??
     (profile &&

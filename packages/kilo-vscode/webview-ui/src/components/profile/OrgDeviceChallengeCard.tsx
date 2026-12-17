@@ -58,12 +58,10 @@ const OrgDeviceChallengeCard: Component<OrgDeviceChallengeCardProps> = (props) =
           <Button variant="ghost" size="small" onClick={() => props.onCancel()}>
             {language.t("common.cancel")}
           </Button>
-          <Show when={left()}>
-            {(seconds) => (
-              <span style={{ "font-size": "var(--kilo-font-size-12)", color: "var(--vscode-descriptionForeground)" }}>
-                {language.t("deviceAuth.status.waiting")} ({clock(seconds())})
-              </span>
-            )}
+          <Show when={left() !== undefined}>
+            <span style={{ "font-size": "var(--kilo-font-size-12)", color: "var(--vscode-descriptionForeground)" }}>
+              {language.t("deviceAuth.status.waiting")} ({clock(left()!)})
+            </span>
           </Show>
         </div>
       </div>

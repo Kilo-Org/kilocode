@@ -205,7 +205,8 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
   // stale one, and only the outcome of the account that made the request lands.
   const switchTo = async (organizationID: string | null) => {
     const phase = state().kind
-    if (host.disposed() || host.signingOut() || phase === "switching" || phase === "reconciling") return
+    if (host.disposed() || host.signingOut() || phase === "switching" || phase === "challenge" || phase === "reconciling")
+      return
     const id = ++attempt
     const mine = new AbortController()
     controller = mine
