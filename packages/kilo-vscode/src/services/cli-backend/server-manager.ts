@@ -234,10 +234,15 @@ export class ServerManager {
           this.onExit?.(code, signal)
         }
         if (!resolved) {
-          const moved = movedError(code, stderrLines, cliPath)
-          if (moved) {
-            reject(new ServerStartupError(moved.userMessage, moved.userDetails))
-            notifyMoved()
+          if (code === MOVED_EXIT_CODE) {
+            // `exit` can fire before stderr drains; `close` follows once it has, so the CLI's
+            // full message (restore address, backup folder) reaches the details.
+            serverProcess.once("close", () => {
+              const moved = movedError(code, stderrLines, cliPath)
+              if (!moved) return
+              reject(new ServerStartupError(moved.userMessage, moved.userDetails))
+              notifyMoved()
+            })
             return
           }
           const msg = signal

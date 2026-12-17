@@ -81,7 +81,12 @@ export namespace KiloCli {
     info = opts.help === true || opts.version === true
     if (info) return
     // Before anything that writes Kilo files: once Kilo v2 has taken over this machine,
-    // the v1 CLI must not open kilo.db or migrate legacy storage.
+    // the v1 CLI must not open kilo.db or migrate legacy storage. `kilo help` only prints, so
+    // after a move it skips the rest of bootstrap like --help instead of stopping.
+    if (Array.isArray(opts._) && opts._[0] === "help" && KiloMoved.detect()) {
+      info = true
+      return
+    }
     moved()
     narrow = workerTui(opts)
 

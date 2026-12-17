@@ -46,6 +46,8 @@ describe.skipIf(process.platform === "win32")("ServerManager when the CLI report
       [
         'echo "You\'ve moved to v2, please update" >&2',
         'echo "To go back to Kilo v1, follow the restore steps: https://kilo.ai/docs/getting-started/restore-v1" >&2',
+        // Written after the process exits, while stderr is still open: `exit` fires before it arrives.
+        '(sleep 0.3; echo "Your Kilo v1 backup folder: /b/kilo-legacy-v1" >&2) &',
         "exit 78",
       ].join("\n"),
     )
@@ -59,6 +61,7 @@ describe.skipIf(process.platform === "win32")("ServerManager when the CLI report
     const startup = err as ServerStartupError
     expect(startup.userMessage).toBe("You've moved to v2, please update")
     expect(startup.userDetails).toContain("https://kilo.ai/docs/getting-started/restore-v1")
+    expect(startup.userDetails).toContain("Your Kilo v1 backup folder: /b/kilo-legacy-v1")
     expect(shown).toEqual([["You've moved to v2, please update", "Open restore steps"]])
   })
 
