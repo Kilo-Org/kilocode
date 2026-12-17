@@ -20,6 +20,7 @@ import os from "node:os"
 import path from "node:path"
 import { KiloDatabase } from "../database"
 import type { MigrationAgentManager } from "./agent-manager"
+import { MigrationBind } from "./bind"
 import { MigrationFailure } from "./failure"
 import type { MigrationInventory } from "./inventory"
 import { MigrationMove } from "./move"
@@ -49,12 +50,25 @@ export type Options = Partial<Pick<MigrationMove.Context, "sessions" | "held" | 
  * sees; `options` reach the move (./move), with the process's own store gate and restart unless a test sets them.
  */
 export function make(
-  paths: Paths,
+  own: Paths,
   env: Record<string, string | undefined> = process.env,
   publish: (status: KiloMigrationRpc.Status) => void = () => {},
   options: Options = {},
 ) {
-  const store = KiloDatabase.storeFile(env, { data: paths.data, channel: KiloDatabase.channel })
+  const store = KiloDatabase.storeFile(env, { data: own.data, channel: KiloDatabase.channel })
+  const home = own.home ?? os.homedir()
+
+  /**
+   * What the move is bound to (./bind) and the folders its steps work on: the record's, a record from before the
+   * binding's, or, before the user confirmed, what a move confirmed by this server would be bound to.
+   */
+  function folders(install = KiloDatabase.readInstall(own.data)) {
+    const recorded = install.kind === "found" ? install.record.migration : undefined
+    const bound =
+      recorded?.bound ??
+      (recorded && recorded.state !== "no_v1_data" ? MigrationBind.legacy(own, env, home) : MigrationBind.fresh(own, store, env, home))
+    return { bound, paths: MigrationBind.paths(bound, own) }
+  }
   const scans = {
     key: "",
     store: Promise.resolve<MigrationInventory.Store>({ sessions: [], tables: {}, projects: [] }),
@@ -64,7 +78,7 @@ export function make(
 
   /** Where the machine stands. A `v2-install.json` that cannot be read fails, as the store gate keeps the store closed. */
   async function machine(): Promise<Machine> {
-    const install = KiloDatabase.readInstall(paths.data)
+    const install = KiloDatabase.readInstall(own.data)
     if (install.kind === "unreadable")
       throw new MigrationFailure(
         "install_record_unreadable",
@@ -99,8 +113,13 @@ export function make(
     const current = await machine()
     if (!("record" in current)) return { state: current.state }
     const migration = current.record.migration
+    const bound = folders().bound
     return {
       state: MigrationRestart.seen(migration.state),
+      // An unfinished move bound to another store: this server only shows it.
+      ...(!["no_v1_data", "done"].includes(migration.state) && !MigrationBind.owns(bound, store)
+        ? { elsewhere: { store: bound.store } }
+        : {}),
       progress: migration.progress,
       skipped: migration.report?.sessions.skipped.length,
       confirmedAt: migration.confirmedAt,
@@ -120,6 +139,7 @@ export function make(
       import("./agent-manager"),
     ])
     const current = await machine()
+    const paths = folders().paths
     const freeBytes = await MigrationInventory.free(paths.data)
     const backup = "record" in current ? current.record.migration.backup?.path : undefined
     // Only a machine that has not confirmed the move has an inventory to show; afterwards the move works from the
@@ -194,7 +214,7 @@ export function make(
    * `backing_up`, resumable. The store gate keeps the store closed in both states, so servers stay in memory throughout.
    */
   async function backup(): Promise<KiloMigrationRpc.Backup> {
-    const release = await lock(paths.data)
+    const release = await lock(own.data)
     try {
       return await backupLocked()
     } finally {
@@ -204,7 +224,8 @@ export function make(
 
   /** The backup, for a caller that holds the machine-wide lock. */
   async function backupLocked(): Promise<KiloMigrationRpc.Backup> {
-    const install = KiloDatabase.readInstall(paths.data)
+    const install = KiloDatabase.readInstall(own.data)
+    const paths = folders(install).paths
     if (install.kind !== "found" || install.record.migration.state !== "backing_up")
       throw new MigrationFailure("not_backing_up", "The move to Kilo v2 is not at its backup step.")
     if (running.backup) throw new MigrationFailure("busy", "The backup is already running in this process.")
@@ -264,7 +285,11 @@ export function make(
   }
 
   const move = MigrationMove.make({
-    paths,
+    // Every step works on the folders the move is bound to.
+    get paths() {
+      return folders().paths
+    },
+    bound: () => folders().bound,
     store,
     env,
     status,
@@ -272,7 +297,7 @@ export function make(
     publish,
     sessions: options.sessions ?? (() => {}),
     backup: backupLocked,
-    lock: () => lock(paths.data),
+    lock: () => lock(own.data),
     held: options.held ?? (() => KiloDatabase.held(env)),
     restart: options.restart ?? MigrationRestart.request,
     engine: options.engine,

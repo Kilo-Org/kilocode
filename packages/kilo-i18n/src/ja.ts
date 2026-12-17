@@ -291,6 +291,7 @@ export const dict = {
   "migration.report.worktrees": "セッションが移行されなかった Agent Manager の worktree (ファイルは残ります):",
   "migration.report.worktree": "{{name}} ({{path}})、移行しなかったセッション: {{count}}",
   "migration.kept.v2ValueKept": "Kilo v2 に別の値がすでにあったため、Kilo v1 に残しました: {{items}}",
+  "migration.elsewhere": "Kilo v2 への移行は別の Kilo ビルドで実行中です。完了するには、そのビルドの Kilo を開いてください。",
   "migration.backup.damaged": "{{path}} のバックアップは破損しています: 一部のファイルが見つからないか、backup.json と一致しません。",
   "migration.backup.files": "見つからない、または破損: {{files}}",
   "migration.backup.outdated": "{{date}} のバックアップ以降に Kilo v1 のデータが変更されました。",

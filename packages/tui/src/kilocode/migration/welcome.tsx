@@ -103,6 +103,9 @@ export function Welcome(props: { flow: MigrationFlow.Flow; onQuit: () => void })
             {(phase) => <Questions flow={props.flow} phase={phase()} onQuit={props.onQuit} />}
           </Match>
           <Match when={running(props.flow.phase())}>{(phase) => <Progress status={phase().status} />}</Match>
+          <Match when={props.flow.phase().kind === "elsewhere"}>
+            <Elsewhere onQuit={props.onQuit} />
+          </Match>
           <Match when={failed(props.flow.phase())}>
             {(phase) => <Failed flow={props.flow} status={phase().status} onQuit={props.onQuit} />}
           </Match>
@@ -238,6 +241,21 @@ function Progress(props: { status: KiloMigrationRpc.Status }) {
       <text fg={theme.text.faint} wrapMode="word">
         {MigrationCopy.text("tui.migration.quitHint")}
       </text>
+    </box>
+  )
+}
+
+function Elsewhere(props: { onQuit: () => void }) {
+  const theme = useTheme()
+  return (
+    <box flexDirection="column" gap={1}>
+      <text fg={theme.text.muted} wrapMode="word">
+        {MigrationCopy.text("migration.elsewhere")}
+      </text>
+      <Choices
+        options={[{ label: MigrationCopy.text("tui.migration.quit"), run: props.onQuit }]}
+        hint={MigrationCopy.text("tui.migration.hint")}
+      />
     </box>
   )
 }

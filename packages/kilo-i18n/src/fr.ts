@@ -303,6 +303,7 @@ export const dict = {
     "Worktrees de l'Agent Manager dont les sessions n'ont pas été transférées (leurs fichiers restent) :",
   "migration.report.worktree": "{{name}} ({{path}}), sessions non transférées : {{count}}",
   "migration.kept.v2ValueKept": "Conservé dans Kilo v1, car Kilo v2 avait déjà une valeur différente : {{items}}",
+  "migration.elsewhere": "La migration vers Kilo v2 s'exécute dans une autre version de Kilo. Ouvrez Kilo depuis cette version pour la terminer.",
   "migration.backup.damaged": "La sauvegarde dans {{path}} est endommagée : certains de ses fichiers manquent ou ne correspondent pas à backup.json.",
   "migration.backup.files": "Manquants ou endommagés : {{files}}",
   "migration.backup.outdated": "Vos données Kilo v1 ont changé après la sauvegarde du {{date}}.",

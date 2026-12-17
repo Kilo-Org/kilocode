@@ -115,6 +115,8 @@ export async function migrate(api: Api, flags: Flags, io: Io, options: Options =
   }
 
   async function dispatch(status: Status): Promise<number> {
+    // The move runs on another session store: this build can only say so (Decision, 2026-12-16).
+    if (status.elsewhere) return stop(io, MigrateCopy.text("migration.elsewhere"))
     if (status.state === "no_v1_data") return noData()
     if (status.state === "done") return done()
     if (status.state === "failed") return failed(status, true)

@@ -39,6 +39,8 @@ export type MigrationCard =
       readonly notReady?: boolean
     }
   | { readonly kind: "running"; readonly status: KiloMigrationRpc.Status }
+  /** The move runs on another session store; the card only says so, with no actions. */
+  | { readonly kind: "elsewhere" }
   | { readonly kind: "failed"; readonly status: KiloMigrationRpc.Status }
   | { readonly kind: "done"; readonly report: KiloMigrationRpc.Report }
 

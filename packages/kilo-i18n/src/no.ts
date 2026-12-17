@@ -294,6 +294,7 @@ export const dict = {
   "migration.report.worktrees": "Agent Manager-worktrees der øktene ikke ble flyttet (filene blir værende):",
   "migration.report.worktree": "{{name}} ({{path}}), økter ikke flyttet: {{count}}",
   "migration.kept.v2ValueKept": "Beholdt i Kilo v1, fordi Kilo v2 allerede hadde en annen verdi: {{items}}",
+  "migration.elsewhere": "Flyttingen til Kilo v2 kjører i en annen Kilo-versjon. Åpne Kilo fra den versjonen for å fullføre den.",
   "migration.backup.damaged": "Sikkerhetskopien i {{path}} er skadet: noen av filene mangler eller stemmer ikke med backup.json.",
   "migration.backup.files": "Mangler eller er skadet: {{files}}",
   "migration.backup.outdated": "Kilo v1-dataene dine endret seg etter sikkerhetskopien fra {{date}}.",

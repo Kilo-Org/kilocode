@@ -65,6 +65,9 @@ function Welcome(props: { view: MigrationView; act: Act }) {
         </Match>
         <Match when={ask(card())}>{(current) => <Questions card={current()} busy={busy()} act={props.act} />}</Match>
         <Match when={running(card())}>{(current) => <Progress status={current().status} />}</Match>
+        <Match when={card().kind === "elsewhere"}>
+          <p class="kilo-migration-note">{language.t("migration.elsewhere")}</p>
+        </Match>
         <Match when={failed(card())}>
           {(current) => <Failed status={current().status} busy={busy()} act={props.act} />}
         </Match>

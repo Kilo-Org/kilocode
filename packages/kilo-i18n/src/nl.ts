@@ -301,6 +301,7 @@ export const dict = {
     "Agent Manager-worktrees waarvan de sessies niet zijn overgezet (de bestanden blijven):",
   "migration.report.worktree": "{{name}} ({{path}}), sessies niet overgezet: {{count}}",
   "migration.kept.v2ValueKept": "Bewaard in Kilo v1, omdat Kilo v2 al een andere waarde had: {{items}}",
+  "migration.elsewhere": "De verhuizing naar Kilo v2 loopt in een andere Kilo-build. Open Kilo vanuit die build om ze af te ronden.",
   "migration.backup.damaged": "De back-up in {{path}} is beschadigd: sommige bestanden ontbreken of komen niet overeen met backup.json.",
   "migration.backup.files": "Ontbrekend of beschadigd: {{files}}",
   "migration.backup.outdated": "Je Kilo v1-gegevens zijn gewijzigd na de back-up van {{date}}.",

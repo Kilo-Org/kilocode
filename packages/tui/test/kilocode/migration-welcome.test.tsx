@@ -250,6 +250,14 @@ test("a failed backup check shows what it found and the user's choices; the choi
   expect(lines).toContain(MigrationCopy.text("migration.report.backupAside", { path: "/m/kilo-legacy-v1-set-aside-x" }))
 })
 
+test("a move bound to another store shows only the message and Quit", async () => {
+  const fake = server({ state: "backing_up", elsewhere: { store: "/m/kilo.db" } })
+  const { flow, dispose } = flowOf(fake.api, lease().take)
+  await until(() => flow.phase().kind === "elsewhere")
+  expect(fake.state.calls.map((call) => call.method)).not.toContain("inspect")
+  dispose()
+})
+
 test("start's refusals are explained; another window that started first is not an error", () => {
   const refused = (type: string, data?: unknown) => Object.assign(new Error(type), { type, message: type, data })
   expect(MigrationFlow.explain(refused("v1_running", ["Kilo (42)"]))).toBe(

@@ -35,6 +35,8 @@ export type Phase =
       readonly answers: Answers
     }
   | { readonly kind: "running"; readonly status: Status }
+  /** The move runs on another session store; this window only says so, with no action but Quit. */
+  | { readonly kind: "elsewhere" }
   | { readonly kind: "failed"; readonly status: Status }
   | { readonly kind: "done"; readonly report: KiloMigrationRpc.Report }
 
@@ -69,6 +71,7 @@ export function create(options: Options) {
 
   /** Moves to the phase `status` calls for. Questions already open stay as they are while the move is pending. */
   async function apply(status: Status) {
+    if (status.elsewhere) return setPhase({ kind: "elsewhere" })
     if (status.state === "no_v1_data") return options.onMoved()
     if (status.state === "done") {
       if (phase().kind !== "done") setPhase({ kind: "done", report: await options.api.report() })

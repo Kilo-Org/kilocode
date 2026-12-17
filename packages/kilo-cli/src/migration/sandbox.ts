@@ -50,15 +50,70 @@ type Tally = {
   other: number
 }
 
-/** Copies v1's sandbox policies of `sessions` (the moved session ids) and its preferences into v2's sandbox folder. */
+/**
+ * Where Kilo v1 kept sandbox settings and where Kilo v2 reads them: the TUI's state folder, with the folder v1 wasn't
+ * using, then each Kilo Desktop state folder (Plan step 25 (c)). v1 used its fallback state folder for every app once it
+ * existed, so a Desktop folder whose active place is the TUI's, or one already listed, is handled once.
+ */
+export function places(paths: Paths) {
+  const tui = v1Roots(paths)
+  const first: Place = { active: tui.active, unused: tui.unused, v2: v2Root(paths) }
+  return (paths.desktop ?? []).reduce<Place[]>(
+    (found, state) => {
+      const active = v1Roots({ ...paths, state }).active
+      if (found.some((place) => place.active === active)) return found
+      return [...found, { active, v2: v2Root({ ...paths, state }), desktop: state }]
+    },
+    [first],
+  )
+}
+
+type Place = { readonly active: string; readonly unused?: string; readonly v2: string; readonly desktop?: string }
+
+/**
+ * Copies v1's sandbox policies of `sessions` (the moved session ids) and its preferences into v2's sandbox folder, for
+ * the TUI and for each Kilo Desktop state folder; the detail names each Desktop folder with what it copied.
+ */
 export async function convert(paths: Paths, sessions: readonly string[]): Promise<MigrationExtras.Result | undefined> {
-  const roots = v1Roots(paths)
+  const found = await Promise.all(places(paths).map(async (place) => ({ place, result: await convertPlace(place, sessions) })))
+  const done = found.filter((entry): entry is { place: Place; result: MigrationExtras.Result } => entry.result !== undefined)
+  if (done.length === 0) return undefined
+  const tui = done.find((entry) => entry.place.desktop === undefined)?.result
+  const desktop = done.filter((entry) => entry.place.desktop !== undefined)
+  if (desktop.length === 0) return tui
+  const parts = [
+    ...(tui?.detail ? [tui.detail] : []),
+    ...desktop.map(
+      (entry) =>
+        `Kilo Desktop (${entry.place.desktop}): ${entry.result.count} copied${entry.result.detail ? `; ${entry.result.detail}` : "."}`,
+    ),
+  ]
+  const kept = done.flatMap((entry) => (entry.result.kept ? [entry.result.kept] : []))
+  const sessionsKept = [...new Set(kept.flatMap((entry) => entry.sessions ?? []))].sort()
+  const pathsKept = kept.flatMap((entry) => entry.paths ?? []).sort()
+  return {
+    count: done.reduce((sum, entry) => sum + entry.result.count, 0),
+    detail: parts.join(" "),
+    ...(kept.length > 0
+      ? {
+          kept: {
+            count: kept.reduce((sum, entry) => sum + entry.count, 0),
+            ...(sessionsKept.length ? { sessions: sessionsKept } : {}),
+            ...(pathsKept.length ? { paths: pathsKept } : {}),
+          },
+        }
+      : {}),
+  }
+}
+
+/** The conversion of one place's settings. */
+async function convertPlace(roots: Place, sessions: readonly string[]): Promise<MigrationExtras.Result | undefined> {
   const sources = Object.values(names).map((name) => path.join(roots.active, name))
-  const unused = await countFiles(Object.values(names).map((name) => path.join(roots.unused, name)))
+  const unused = roots.unused ? await countFiles(Object.values(names).map((name) => path.join(roots.unused!, name))) : 0
   if (!sources.some(existsSync) && unused === 0) return undefined
   const moved = new Map(sessions.map((id) => [sha256(id), id]))
   const tally: Tally = { converted: 0, kept: { count: 0, sessions: [], paths: [] }, notMoved: 0, other: 0 }
-  const target = v2Root(paths)
+  const target = roots.v2
   await copyFolder(path.join(roots.active, names.preference), path.join(target, "preference"), tally, (file) =>
     tally.kept.paths.push(file),
   )

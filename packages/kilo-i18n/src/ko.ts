@@ -286,6 +286,7 @@ export const dict = {
   "migration.report.worktrees": "세션이 이전되지 않은 Agent Manager worktree(파일은 남음):",
   "migration.report.worktree": "{{name}} ({{path}}), 이전되지 않은 세션: {{count}}",
   "migration.kept.v2ValueKept": "Kilo v2에 이미 다른 값이 있어 Kilo v1에 그대로 두었습니다: {{items}}",
+  "migration.elsewhere": "Kilo v2로의 이전이 다른 Kilo 빌드에서 진행 중입니다. 완료하려면 해당 빌드의 Kilo를 여세요.",
   "migration.backup.damaged": "{{path}}의 백업이 손상되었습니다. 일부 파일이 없거나 backup.json과 일치하지 않습니다.",
   "migration.backup.files": "없거나 손상됨: {{files}}",
   "migration.backup.outdated": "{{date}} 백업 이후 Kilo v1 데이터가 변경되었습니다.",

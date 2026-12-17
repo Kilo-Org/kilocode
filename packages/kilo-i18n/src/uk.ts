@@ -297,6 +297,7 @@ export const dict = {
   "migration.report.worktrees": "Worktree в Agent Manager, сесії яких не перенесено (файли залишаються):",
   "migration.report.worktree": "{{name}} ({{path}}), не перенесено сесій: {{count}}",
   "migration.kept.v2ValueKept": "Залишено в Kilo v1, бо в Kilo v2 вже було інше значення: {{items}}",
+  "migration.elsewhere": "Перенесення до Kilo v2 виконується в іншій збірці Kilo. Відкрийте Kilo з цієї збірки, щоб завершити його.",
   "migration.backup.damaged": "Резервна копія в {{path}} пошкоджена: деяких її файлів немає або вони не збігаються з backup.json.",
   "migration.backup.files": "Відсутні або пошкоджені: {{files}}",
   "migration.backup.outdated": "Ваші дані Kilo v1 змінилися після резервної копії від {{date}}.",

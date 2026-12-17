@@ -15,8 +15,13 @@ import path from "node:path"
 import { MigrationInventory } from "./inventory"
 
 export type Input = {
-  /** The Kilo data, config and state folders. */
-  readonly paths: { readonly data: string; readonly config: string; readonly state: string }
+  /** The Kilo data, config and state folders, and Kilo Desktop's own state folders (./bind). */
+  readonly paths: {
+    readonly data: string
+    readonly config: string
+    readonly state: string
+    readonly desktop?: readonly string[]
+  }
   readonly home: string
   readonly env: Record<string, string | undefined>
   readonly store: MigrationInventory.Store
@@ -263,7 +268,8 @@ export const catalog: readonly Definition[] = [
   {
     id: "sandbox-settings",
     handling: "convert",
-    find: (input) => files([input.paths.state, legacyState(input.paths.data)].flatMap(sandboxSettings)),
+    find: (input) =>
+      files([input.paths.state, legacyState(input.paths.data), ...(input.paths.desktop ?? [])].flatMap(sandboxSettings)),
   },
   // The global config folder. `tui-config` is v1's TUI config and its TUI key/value state, and `tui-config-jsonc` the
   // `tui.jsonc` v1's settings screens write when no TUI config exists; the move turns both into cli.json (./extras).

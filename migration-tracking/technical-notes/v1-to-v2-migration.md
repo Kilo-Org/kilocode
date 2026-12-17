@@ -178,6 +178,32 @@ gate's in-memory store, and an inherited default store (`kilo.db` itself) is not
 again, so a service the CLI started before confirmation opens `kilo.db` once the move allows it, instead of refusing it
 as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO_DB` is.
 
+### The move is bound to its store and folders (Plan step 25 (c))
+
+At confirmation `v2-install.json` records `migration.bound` (`MigrationBind`, `packages/kilo-cli/src/migration/bind.ts`;
+Decision of 2026-12-16): the store the confirming server opens, the config folder, the TUI's state folder and each Kilo
+Desktop state folder found. Kilo Desktop gives its server its own state home, `<app data>/<channel>/plugins/kilo.core/
+agent` (`plugins/kilo.agent` in its builds before), and shares the data folder, the store and the config folder with
+the TUI (kilo-desktop `KiloServerManager.ts`, `storage.ts`). So a Desktop server records the TUI's default state folder
+(`~/.local/state/kilo`), and a Desktop state folder that is the TUI's (a user-set `XDG_STATE_HOME`) isn't listed.
+
+- Every step (backup, conversion, items, report, step 19) works on the recorded folders, not the running server's own:
+  Desktop carries a move started in VS Code or the TUI, and the reverse, and `cli.json` is built from the TUI's
+  `kv.json` either way.
+- Only a server on the recorded store runs a step, resumes or writes the record. A server on another store
+  (`kilo-<channel>.db`, `KILO_DB`) only reads the record and publishes status, with `Status.elsewhere: { store }` while
+  the move is unfinished; the clients then show "The move to Kilo v2 is running in another Kilo build. Open Kilo from
+  that build to finish it", with no action but Quit. Step 19 also checks the binding.
+- A record written before the binding counts as bound to `kilo.db` in the data folder, today's config folder and the
+  TUI's state folder; the first server on `kilo.db` that carries it records `bound`, with the Desktop folders it finds.
+- Each Desktop state folder's Kilo v1 sandbox settings (beside it) are backed up into `desktop-state/<n>` with README
+  restore steps, counted by `inspect`, converted into that folder's `<state>/sandbox` for the moved sessions, named per
+  folder in the `sandbox-settings` detail, and removable by step 19 under its per-file checks. A folder v1 didn't read
+  (its fallback `<data>/state` existed, which every v1 app then used) or one already handled is skipped. Other v1 files
+  in a Desktop state folder stay where they are and are named in `kept` (`desktop-state`, `later_version`, a count of
+  the state items' names found, and the folders); Kilo v2 writes some of the same names, so it counts what is there.
+- Tests: `packages/kilo-cli/test/migration-bind.test.ts`.
+
 ## Running the move (step 10)
 
 `MigrationMove` (`packages/kilo-cli/src/migration/move.ts`) is the part of the migration service that changes things.

@@ -405,6 +405,14 @@ test("the report says when the user kept an out-of-date backup, continued withou
   expect(declined.text()).toContain(MigrateCopy.text("migration.report.noBackup"))
 })
 
+test("a move bound to another store is only named, and nothing is called", async () => {
+  const fake = server({ statuses: [{ state: "converting", elsewhere: { store: "/m/data/kilo.db" } }] })
+  const out = terminal([true])
+  expect(await run(fake.api, flags({ yes: true }), out.io)).toBe(1)
+  expect(out.text()).toContain(MigrateCopy.text("migration.elsewhere"))
+  expect(fake.methods()).toEqual(["status"])
+})
+
 test("a move that is already running is followed to its report", async () => {
   const fake = server({ statuses: [{ state: "converting" }, { state: "done" }] })
   const out = terminal()

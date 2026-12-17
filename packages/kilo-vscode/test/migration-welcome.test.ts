@@ -275,6 +275,13 @@ test("after a failed backup check the card sends the user's choice with resume",
   expect(run.fake.state.resumed).toEqual([{ backup: "keep" }])
 })
 
+test("a move bound to another store shows the read-only card", async () => {
+  const run = welcome({ first: { state: "backing_up", elsewhere: { store: "/m/kilo.db" } } })
+  run.card.start()
+  await until(() => kind(run.card.view()) === "elsewhere", "the read-only card")
+  expect(run.fake.state.inspects).toBe(0)
+})
+
 test("asks again when inspect fails while the server is away", async () => {
   const run = welcome({ first: { state: "pending" } })
   run.fake.refusals.inspect = new Error("socket closed")

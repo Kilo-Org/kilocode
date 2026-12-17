@@ -131,6 +131,7 @@ export function createMigrationWelcome(input: {
     state.open = false
     if (status.state === "pending") return pending()
     releaseLease()
+    if (status.elsewhere) return setCard({ kind: "elsewhere" })
     setCard({ kind: status.state === "failed" ? "failed" : "running", status })
   }
 

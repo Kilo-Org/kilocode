@@ -20,6 +20,7 @@ import path from "node:path"
 import { KiloDatabase } from "../database"
 import { openReadonly } from "../sqlite-readonly"
 import { MigrationBackup } from "./backup"
+import { MigrationBind } from "./bind"
 import { MigrationHolders } from "./holders"
 import { MigrationInventory } from "./inventory"
 import { MigrationItems } from "./items"
@@ -30,6 +31,8 @@ export type Input = {
   readonly paths: MigrationBackup.Paths
   /** The session store of this server. */
   readonly store: string
+  /** What the move is bound to; missing in a record from before the binding. */
+  readonly bound?: KiloMigrationRpc.Bound
   readonly choices: KiloMigrationRpc.Choices
   readonly backup?: KiloMigrationRpc.Backup
   readonly report: KiloMigrationRpc.Report
@@ -62,7 +65,10 @@ export async function plan(input: Input): Promise<Plan> {
   const remove: Candidate[] = []
   const manifest = input.backup ? MigrationBackup.manifest(input.backup.path) : undefined
   const backed = new Map((manifest?.files ?? []).map((file) => [file.from, file]))
-  const conflicts = (input.report.kept ?? []).filter((entry) => entry.reason === "v2_value_kept")
+  // What the move itself listed: values it kept over v1's, and the files of Kilo Desktop's state folders it left.
+  const conflicts = (input.report.kept ?? []).filter(
+    (entry) => entry.reason === "v2_value_kept" || entry.id === "desktop-state",
+  )
   const listed = conflicted(input.paths, conflicts)
   for (const original of originals) {
     const reason = verdict.reason ?? (await check(original, backed, input.backup?.path ?? ""))
@@ -81,18 +87,20 @@ export async function plan(input: Input): Promise<Plan> {
 
 /** Whether an original is the v1 file of a value the move kept a different Kilo v2 value over. */
 function conflicted(paths: MigrationBackup.Paths, conflicts: readonly KiloMigrationRpc.Kept[]) {
-  const named = (id: Group) => conflicts.filter((entry) => entry.id === id)
+  const named = (id: Group) => conflicts.filter((entry) => entry.id === id && entry.reason === "v2_value_kept")
   const files = new Set(named("sandbox-settings").flatMap((entry) => entry.paths ?? []))
   const policies = new Set(named("sandbox-settings").flatMap((entry) => (entry.sessions ?? []).map(hash)))
   const organizations = new Set(
     named("session-organizations").flatMap((entry) => (entry.sessions ?? []).map((id) => `${hash(id)}.json`)),
   )
-  const policy = path.join(MigrationSandbox.v1Roots(paths).active, "kilo-sandbox-policy")
+  const folders = MigrationSandbox.places(paths).map((place) => path.join(place.active, "kilo-sandbox-policy"))
   return (original: Original) => {
     if (original.id === "session-organizations") return organizations.has(path.basename(original.path))
     if (files.has(original.path)) return true
-    const relative = path.relative(policy, original.path).split(path.sep)
-    return relative.length === 2 && policies.has(relative[0]!)
+    return folders.some((policy) => {
+      const relative = path.relative(policy, original.path).split(path.sep)
+      return relative.length === 2 && policies.has(relative[0]!)
+    })
   }
 }
 
@@ -173,13 +181,10 @@ export function group(paths: MigrationBackup.Paths, file: string): Group {
 
 /** The files of the groups, wherever they exist, refusing anything outside their folders. */
 export function roots(paths: MigrationBackup.Paths) {
-  const sandbox = MigrationSandbox.v1Roots(paths)
+  const folders = MigrationSandbox.places(paths).flatMap((place) => [place.active, ...(place.unused ? [place.unused] : [])])
   return [
     ...MigrationOrganizations.storageFolders(paths.data),
-    ...["kilo-sandbox-policy", "kilo-sandbox-preference"].flatMap((name) => [
-      path.join(sandbox.active, name),
-      path.join(sandbox.unused, name),
-    ]),
+    ...["kilo-sandbox-policy", "kilo-sandbox-preference"].flatMap((name) => folders.map((folder) => path.join(folder, name))),
   ]
 }
 
@@ -201,6 +206,7 @@ async function verify(input: Input): Promise<Verdict> {
   if (input.report.sessions.skipped.length > 0) return { reason: "not_verified" }
   if ((input.report.sessions.incomplete ?? []).length > 0) return { reason: "not_verified" }
   if (input.store !== KiloDatabase.v1Store(input.paths.data)) return { reason: "not_verified" }
+  if (input.bound && !MigrationBind.owns(input.bound, input.store)) return { reason: "not_verified" }
   const store = await MigrationInventory.scan(input.store)
   const moved = [...MigrationInventory.chosen(store.sessions, input.choices.sessions)]
   if (!converted(input.store, moved)) return { reason: "not_verified" }
@@ -269,9 +275,18 @@ async function organizationFiles(input: Input, moved: readonly string[]): Promis
   return found.flat()
 }
 
+/** The sandbox settings of every place (./sandbox `places`): the TUI's, then each Kilo Desktop state folder's. */
 async function sandboxFiles(input: Input, moved: readonly string[]): Promise<Original[]> {
-  const v1 = MigrationSandbox.v1Roots(input.paths)
-  const v2 = MigrationSandbox.v2Root(input.paths)
+  const found = await Promise.all(MigrationSandbox.places(input.paths).map((place) => placeFiles(place, moved)))
+  return found.flat()
+}
+
+async function placeFiles(
+  place: ReturnType<typeof MigrationSandbox.places>[number],
+  moved: readonly string[],
+): Promise<Original[]> {
+  const v1 = place
+  const v2 = place.v2
   const policies = new Set(moved.map(hash))
   const setting = /^[0-9a-f]{64}\.json$/
   const read = (file: string) => async () => readFile(file).catch(() => undefined)
@@ -288,7 +303,7 @@ async function sandboxFiles(input: Input, moved: readonly string[]): Promise<Ori
     }),
   ]
   const unused = await Promise.all(
-    ["kilo-sandbox-policy", "kilo-sandbox-preference"].map((name) => walk(path.join(v1.unused, name))),
+    ["kilo-sandbox-policy", "kilo-sandbox-preference"].map((name) => (v1.unused ? walk(path.join(v1.unused, name)) : [])),
   )
   return [...active, ...unused.flat().map((file): Original => ({ id: "sandbox-settings", path: file }))]
 }

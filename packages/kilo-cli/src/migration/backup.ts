@@ -33,7 +33,13 @@ import { MigrationInventory } from "./inventory"
 import { MigrationTar } from "./tar"
 import { openReadonly } from "../sqlite-readonly"
 
-export type Paths = { readonly data: string; readonly config: string; readonly state: string }
+export type Paths = {
+  readonly data: string
+  readonly config: string
+  readonly state: string
+  /** Kilo Desktop's own state folders the move works on too (./bind): their sandbox settings. */
+  readonly desktop?: readonly string[]
+}
 
 /** A file or folder the backup copies as it is, and where it goes inside the backup folder. */
 export type Source = { readonly from: string; readonly to: string }
@@ -90,6 +96,10 @@ export function sources(
       { from: path.join(path.dirname(paths.state), name), to: path.join(sandboxArea, name) },
       { from: path.join(paths.data, name), to: path.join("data", name) },
     ]),
+    // Kilo Desktop's own state folders: their Kilo v1 sandbox settings, one numbered folder each (./bind).
+    ...(paths.desktop ?? []).flatMap((state, index) =>
+      sandboxFolders.map((name) => ({ from: path.join(path.dirname(state), name), to: path.join(desktopState, String(index + 1), name) })),
+    ),
     { from: paths.config, to: "config" },
     ...desktopChannels.map((name) => ({ from: desktopConfig(name, env, home), to: path.join("desktop", name) })),
     ...projects
@@ -106,6 +116,8 @@ const projectsFolder = "projects"
 /** Kilo v1's sandbox setting folders, and the folder of the backup that holds the ones beside its state folder. */
 const sandboxFolders = ["kilo-sandbox-policy", "kilo-sandbox-preference"]
 const sandboxArea = "state-parent"
+/** The folder of the backup that holds the sandbox settings beside each Kilo Desktop state folder. */
+const desktopState = "desktop-state"
 
 /** Where a Kilo Desktop channel keeps its app-owned Kilo config: Electron's app data folder for the channel. */
 function desktopConfig(channel: string, env: Record<string, string | undefined>, home: string) {
@@ -541,7 +553,7 @@ function readme(input: Input, manifest: Manifest) {
       const from = path.join(input.target, item)
       const to = restoreTarget(input, item)
       // A folder that maps onto a folder of another name (config, Desktop) is copied by its content.
-      return item === "config" || item.startsWith(`desktop${path.sep}`)
+      return item === "config" || item.startsWith(`desktop${path.sep}`) || item.startsWith(`${desktopState}${path.sep}`)
         ? `   cp -Rp ${quote(`${from}${path.sep}.`)} ${quote(to)}`
         : `   cp -Rp ${quote(from)} ${quote(path.dirname(to) + path.sep)}`
     })
@@ -559,6 +571,12 @@ function readme(input: Input, manifest: Manifest) {
     `  ${path.dirname(input.paths.state)} and from the data folder.`,
     `- config/: the Kilo config folder ${input.paths.config}.`,
     "- desktop/: Kilo Desktop's own Kilo config, one folder per Desktop channel.",
+    ...(input.paths.desktop?.length
+      ? [
+          `- ${desktopState}/: Kilo v1's sandbox settings beside each Kilo Desktop state folder, numbered:`,
+          ...input.paths.desktop.map((state, index) => `  ${index + 1}: ${path.dirname(state)}`),
+        ]
+      : []),
     ...(projectLines.length > 0
       ? ["- projects/: each project's Agent Manager file (.kilo/agent-manager.json) as Kilo v1 left it, numbered."]
       : []),
@@ -598,5 +616,6 @@ function restoreTarget(input: Input, top: string) {
   if (area === "state") return path.join(input.paths.state, name ?? "")
   if (area === sandboxArea) return path.join(path.dirname(input.paths.state), name ?? "")
   if (area === "desktop") return desktopConfig(name ?? "", input.env ?? process.env, input.home ?? os.homedir())
+  if (area === desktopState) return path.dirname(input.paths.desktop?.[Number(name) - 1] ?? "")
   return path.join(input.paths.data, name ?? "")
 }

@@ -298,6 +298,7 @@ export const dict = {
   "migration.report.worktrees": "Worktrees do Agent Manager cujas sessões não foram migradas (os arquivos continuam):",
   "migration.report.worktree": "{{name}} ({{path}}), sessões não migradas: {{count}}",
   "migration.kept.v2ValueKept": "Mantido no Kilo v1, porque o Kilo v2 já tinha um valor diferente: {{items}}",
+  "migration.elsewhere": "A migração para o Kilo v2 está em andamento em outra versão do Kilo. Abra o Kilo dessa versão para concluí-la.",
   "migration.backup.damaged": "O backup em {{path}} está danificado: alguns arquivos estão faltando ou não correspondem ao backup.json.",
   "migration.backup.files": "Faltando ou danificados: {{files}}",
   "migration.backup.outdated": "Seus dados do Kilo v1 mudaram depois do backup de {{date}}.",

@@ -274,6 +274,7 @@ export const dict = {
   "migration.report.worktrees": "工作階段未遷移的 Agent Manager worktree（檔案會保留）：",
   "migration.report.worktree": "{{name}}（{{path}}），未遷移的工作階段：{{count}}",
   "migration.kept.v2ValueKept": "已保留在 Kilo v1 中，因為 Kilo v2 已有不同的值：{{items}}",
+  "migration.elsewhere": "遷移到 Kilo v2 正在另一個 Kilo 版本中執行。請從該版本開啟 Kilo 以完成遷移。",
   "migration.backup.damaged": "{{path}} 中的備份已損毀：部分檔案遺失或與 backup.json 不符。",
   "migration.backup.files": "遺失或損毀：{{files}}",
   "migration.backup.outdated": "你的 Kilo v1 資料在 {{date}} 的備份之後有所變更。",

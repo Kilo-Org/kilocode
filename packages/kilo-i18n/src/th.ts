@@ -289,6 +289,7 @@ export const dict = {
   "migration.report.worktrees": "worktree ของ Agent Manager ที่เซสชันไม่ได้ถูกย้าย (ไฟล์ยังคงอยู่):",
   "migration.report.worktree": "{{name}} ({{path}}), เซสชันที่ไม่ได้ย้าย: {{count}}",
   "migration.kept.v2ValueKept": "เก็บไว้ใน Kilo v1 เนื่องจาก Kilo v2 มีค่าอื่นอยู่แล้ว: {{items}}",
+  "migration.elsewhere": "การย้ายไปยัง Kilo v2 กำลังทำงานใน Kilo บิลด์อื่น เปิด Kilo จากบิลด์นั้นเพื่อทำให้เสร็จ",
   "migration.backup.damaged": "ข้อมูลสำรองใน {{path}} เสียหาย: ไฟล์บางไฟล์หายไปหรือไม่ตรงกับ backup.json",
   "migration.backup.files": "หายไปหรือเสียหาย: {{files}}",
   "migration.backup.outdated": "ข้อมูล Kilo v1 ของคุณเปลี่ยนแปลงหลังจากการสำรองข้อมูลเมื่อ {{date}}",

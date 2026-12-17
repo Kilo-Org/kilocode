@@ -300,6 +300,7 @@ export const dict = {
   "migration.report.worktrees": "Agent Manager worktreeji čije sesije nisu prenesene (datoteke ostaju):",
   "migration.report.worktree": "{{name}} ({{path}}), neprenesene sesije: {{count}}",
   "migration.kept.v2ValueKept": "Zadržano u Kilo v1, jer je Kilo v2 već imao drugačiju vrijednost: {{items}}",
+  "migration.elsewhere": "Prenos na Kilo v2 se izvodi u drugoj verziji Kilo-a. Otvorite Kilo iz te verzije da ga završite.",
   "migration.backup.damaged": "Sigurnosna kopija u {{path}} je oštećena: neke njene datoteke nedostaju ili se ne podudaraju s backup.json.",
   "migration.backup.files": "Nedostaje ili je oštećeno: {{files}}",
   "migration.backup.outdated": "Vaši Kilo v1 podaci su se promijenili nakon sigurnosne kopije od {{date}}.",

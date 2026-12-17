@@ -179,8 +179,26 @@ export const Failure = Schema.Struct({
 }).annotate({ identifier: "KiloMigration.Failure" })
 export type Failure = typeof Failure.Type
 
+/**
+ * The session store a move converts, and the folders it works on, recorded when the user confirms it: the config
+ * folder, the TUI's state folder and each Kilo Desktop state folder found (`desktop`). Only a server on `store` runs the
+ * move; every step uses these folders, not the running server's own.
+ */
+export const Bound = Schema.Struct({
+  store: Schema.String,
+  config: Schema.String,
+  state: Schema.String,
+  desktop: optional(Schema.Array(Schema.String)),
+}).annotate({ identifier: "KiloMigration.Bound" })
+export type Bound = typeof Bound.Type
+
 export const Status = Schema.Struct({
   state: State,
+  /**
+   * The move is bound to another session store than this server's: the server only shows it, and a Kilo build on that
+   * store finishes it. Clients show it read-only, with no actions.
+   */
+  elsewhere: optional(Schema.Struct({ store: Schema.String })),
   progress: optional(Progress),
   /** Sessions skipped so far because they kept failing. */
   skipped: optional(Count),
@@ -326,6 +344,8 @@ export const InstallRecord = Schema.Struct({
     choices: optional(Choices),
     /** The session counts `inspect` showed when the user confirmed. */
     found: optional(Schema.Struct({ sessions: Count, selected: Count })),
+    /** The store and folders the move works on; missing in a record written before the binding. */
+    bound: optional(Bound),
     backup: optional(Backup),
     progress: optional(Progress),
     error: optional(Failure),

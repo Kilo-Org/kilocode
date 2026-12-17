@@ -319,6 +319,7 @@ export const dict = {
   "migration.report.worktrees": "Agent Manager worktrees whose sessions weren't moved (their files stay):",
   "migration.report.worktree": "{{name}} ({{path}}), sessions not moved: {{count}}",
   "migration.kept.v2ValueKept": "Kept in Kilo v1, because Kilo v2 already had a different value: {{items}}",
+  "migration.elsewhere": "The move to Kilo v2 is running in another Kilo build. Open Kilo from that build to finish it.",
   "migration.backup.damaged": "The backup in {{path}} is damaged: some of its files are missing or don't match backup.json.",
   "migration.backup.files": "Missing or damaged: {{files}}",
   "migration.backup.outdated": "Your Kilo v1 data changed after the backup of {{date}}.",

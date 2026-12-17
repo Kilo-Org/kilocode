@@ -22,6 +22,7 @@ import type { MigrationExtras } from "./extras"
 import type { MigrationInventory } from "./inventory"
 import type { MigrationOrganizations } from "./organizations"
 import { MigrationFailure } from "./failure"
+import { MigrationBind } from "./bind"
 import { MigrationRecord } from "./record"
 import { MigrationRestart } from "./restart"
 
@@ -31,6 +32,8 @@ export type Context = {
   readonly paths: MigrationBackup.Paths & { readonly home?: string }
   /** The session store this build opens. */
   readonly store: string
+  /** What the move is bound to (./bind): the record's, or what a move confirmed now would be. */
+  readonly bound: () => KiloMigrationRpc.Bound
   readonly env: Record<string, string | undefined>
   readonly status: () => Promise<KiloMigrationRpc.Status>
   readonly inspect: (input: { readonly since?: string }) => Promise<KiloMigrationRpc.Inventory>
@@ -137,6 +140,7 @@ export function make(ctx: Context) {
           client: input.client,
           choices,
           found,
+          bound: ctx.bound(),
           backup: choices.backup ? { path: target, state: "pending" } : undefined,
         }),
       )
@@ -155,6 +159,8 @@ export function make(ctx: Context) {
     const migration = install.kind === "found" ? install.record.migration : undefined
     if (migration?.state !== "failed" || !migration.error?.resumable)
       throw new MigrationFailure("not_resumable", "The move to Kilo v2 has not stopped with an error it can resume.")
+    if (!MigrationBind.owns(ctx.bound(), ctx.store))
+      throw new MigrationFailure("not_resumable", `The move to Kilo v2 runs on ${ctx.bound().store}, not on ${ctx.store}.`)
     const during = migration.error.during
     const backup = await chosen(migration, input.backup)
     await record((current) => ({ ...current, state: during, error: undefined, backup }))
@@ -191,6 +197,8 @@ export function make(ctx: Context) {
   /** Runs the move as far as it goes from where `v2-install.json` says it stands. Another process may be running it. */
   async function drive() {
     if (running.now || abort.signal.aborted) return
+    // A server on another store than the move's only shows it (Decision, 2026-12-16).
+    if (!MigrationBind.owns(ctx.bound(), ctx.store)) return
     running.now = true
     try {
       const release = await ctx.lock().catch(() => undefined)
@@ -210,6 +218,11 @@ export function make(ctx: Context) {
       if (install.kind !== "found") return false
       const migration = install.record.migration
       try {
+        // A record from before the binding is bound now, with the folders this server finds.
+        if (migration.bound === undefined && active.has(migration.state)) {
+          await record((current) => ({ ...current, bound: ctx.bound() }))
+          continue
+        }
         if (migration.state === "backing_up") await backingUp(migration)
         else if (migration.state === "restarting") {
           // The store is open to a server only after it starts again; the conversion runs there.
@@ -333,6 +346,7 @@ export function make(ctx: Context) {
     return MigrationCleanup.run({
       paths: ctx.paths,
       store: ctx.store,
+      bound: migration.bound,
       choices: migration.choices ?? { sessions: { kind: "none" }, backup: false },
       backup: migration.backup,
       report: migration.report,
@@ -463,7 +477,14 @@ export function make(ctx: Context) {
         },
       ]
     })
-    return { items: outcomes, ...(kept.length > 0 ? { kept } : {}) }
+    // Other Kilo v1 files in Kilo Desktop's state folders stay where they are, and are named (Decision, 2026-12-16).
+    const leftovers = MigrationBind.desktopLeftovers(ctx.paths.desktop ?? [])
+    const desktop: KiloMigrationRpc.Kept[] =
+      leftovers.count > 0
+        ? [{ id: "desktop-state", reason: "later_version", count: leftovers.count, paths: leftovers.paths }]
+        : []
+    const all = [...kept, ...desktop]
+    return { items: outcomes, ...(all.length > 0 ? { kept: all } : {}) }
   }
 
   async function fail(during: KiloMigrationRpc.State, error: unknown) {

@@ -296,6 +296,7 @@ export const dict = {
   "migration.report.worktrees": "Oturumları taşınmayan Agent Manager worktree'leri (dosyaları yerinde kalır):",
   "migration.report.worktree": "{{name}} ({{path}}), taşınmayan oturumlar: {{count}}",
   "migration.kept.v2ValueKept": "Kilo v2'de zaten farklı bir değer olduğu için Kilo v1'de bırakıldı: {{items}}",
+  "migration.elsewhere": "Kilo v2'ye taşıma başka bir Kilo sürümünde çalışıyor. Tamamlamak için Kilo'yu o sürümden açın.",
   "migration.backup.damaged": "{{path}} içindeki yedek bozuk: bazı dosyaları eksik ya da backup.json ile eşleşmiyor.",
   "migration.backup.files": "Eksik veya bozuk: {{files}}",
   "migration.backup.outdated": "Kilo v1 verileriniz {{date}} tarihli yedekten sonra değişti.",

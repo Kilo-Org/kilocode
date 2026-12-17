@@ -20,7 +20,13 @@ import os from "node:os"
 import path from "node:path"
 import { MigrationItems } from "./items"
 
-export type Paths = { readonly data: string; readonly config: string; readonly state: string }
+export type Paths = {
+  readonly data: string
+  readonly config: string
+  readonly state: string
+  /** Kilo Desktop's own state folders the move works on too (./bind). */
+  readonly desktop?: readonly string[]
+}
 
 /** What a conversion did: the lines or keys it wrote, and a note on what it left out. */
 export type Result = {

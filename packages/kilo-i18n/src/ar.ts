@@ -286,6 +286,7 @@ export const dict = {
   "migration.report.worktrees": "worktrees في Agent Manager التي لم تُنقل جلساتها (تبقى ملفاتها):",
   "migration.report.worktree": "{{name}} ({{path}})، الجلسات غير المنقولة: {{count}}",
   "migration.kept.v2ValueKept": "احتُفظ بها في Kilo v1، لأن Kilo v2 كانت لديه قيمة مختلفة بالفعل: {{items}}",
+  "migration.elsewhere": "يجري النقل إلى Kilo v2 في إصدار آخر من Kilo. افتح Kilo من ذلك الإصدار لإكماله.",
   "migration.backup.damaged": "النسخة الاحتياطية في {{path}} تالفة: بعض ملفاتها مفقودة أو لا تطابق backup.json.",
   "migration.backup.files": "مفقودة أو تالفة: {{files}}",
   "migration.backup.outdated": "تغيّرت بيانات Kilo v1 بعد النسخة الاحتياطية بتاريخ {{date}}.",

@@ -293,6 +293,7 @@ export const dict = {
   "migration.report.worktrees": "Agent Manager-worktrees, hvis sessioner ikke blev flyttet (filerne bliver):",
   "migration.report.worktree": "{{name}} ({{path}}), sessioner ikke flyttet: {{count}}",
   "migration.kept.v2ValueKept": "Bevaret i Kilo v1, fordi Kilo v2 allerede havde en anden værdi: {{items}}",
+  "migration.elsewhere": "Flytningen til Kilo v2 kører i en anden Kilo-version. Åbn Kilo fra den version for at gøre den færdig.",
   "migration.backup.damaged": "Sikkerhedskopien i {{path}} er beskadiget: nogle af dens filer mangler eller passer ikke med backup.json.",
   "migration.backup.files": "Mangler eller beskadiget: {{files}}",
   "migration.backup.outdated": "Dine Kilo v1-data er ændret efter sikkerhedskopien fra {{date}}.",
