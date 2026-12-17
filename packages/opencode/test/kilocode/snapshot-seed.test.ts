@@ -373,7 +373,8 @@ test("interrupted seed removes borrowed state after source gc", async () => {
         // Hang the first snapshot-index command after the source pin: read-tree on the
         // cold path, or the entry listing when the seed reuses the source index.
         const read =
-          cmd[1] === gitdir && ((cmd.includes("read-tree") && cmd.at(-1) !== "--empty") || cmd.includes("ls-files"))
+          cmd[cmd.indexOf("--git-dir") + 1] === gitdir &&
+          ((cmd.includes("read-tree") && cmd.at(-1) !== "--empty") || cmd.includes("ls-files"))
         if (read) return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
         return raw(cmd, opts)
       }
@@ -583,3 +584,31 @@ test("regular seed falls back for sparse checkouts", async () => {
   await run(tmp.path, (snapshot) => snapshot.revert([patch]))
   expect(await fs.readFile(file, "utf8")).toBe("tracked\n")
 })
+
+test.skipIf(process.platform === "win32")(
+  "regular seed does not run the worktree fsmonitor command or git hooks",
+  async () => {
+    await using tmp = await tmpdir({
+      git: true,
+      init: async (dir) => {
+        await $`git config core.autocrlf false`.cwd(dir).quiet()
+        await Filesystem.write(path.join(dir, "tracked.txt"), "tracked\n")
+        await $`git add tracked.txt`.cwd(dir).quiet()
+        await $`git commit -m tracked`.cwd(dir).quiet()
+      },
+    })
+    const monitor = path.join(tmp.path, "fsmonitor-ran")
+    const hooked = path.join(tmp.path, "hook-ran")
+    const hooks = path.join(tmp.path, "hooks")
+    await Filesystem.write(path.join(hooks, "reference-transaction"), `#!/bin/sh\ntouch '${hooked}'\n`)
+    await fs.chmod(path.join(hooks, "reference-transaction"), 0o755)
+    // Files the agent could write with edit access; set last so setup git calls do not trigger them.
+    await $`git config core.hooksPath ${hooks}`.cwd(tmp.path).quiet()
+    await $`git config core.fsmonitor ${`touch '${monitor}' #`}`.cwd(tmp.path).quiet()
+
+    const result = await run(tmp.path, (snapshot) => snapshot.track())
+    expect(result.value).toBeTruthy()
+    await expect(fs.access(monitor)).rejects.toThrow()
+    await expect(fs.access(hooked)).rejects.toThrow()
+  },
+)
