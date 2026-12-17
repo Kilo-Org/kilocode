@@ -33,12 +33,10 @@ export const OrgDeviceChallenge: Component<OrgDeviceChallengeProps> = (props) =>
   const copy = () => {
     const clipboard = navigator.clipboard
     if (!clipboard?.writeText) return
-    void clipboard
-      .writeText(props.code)
-      .then(
-        () => showToast({ variant: "success", title: language.t("deviceAuth.toast.codeCopied") }),
-        () => undefined,
-      )
+    void clipboard.writeText(props.code).then(
+      () => showToast({ variant: "success", title: language.t("deviceAuth.toast.codeCopied") }),
+      () => undefined,
+    )
   }
 
   return (
@@ -46,7 +44,10 @@ export const OrgDeviceChallenge: Component<OrgDeviceChallengeProps> = (props) =>
       class="org-device-challenge"
       style={{ display: "flex", "flex-direction": "column", gap: "8px", margin: "8px 0 0 0" }}
     >
-      <p role="status" style={{ "font-size": "var(--kilo-font-size-12)", color: "var(--vscode-foreground)", margin: 0 }}>
+      <p
+        role="status"
+        style={{ "font-size": "var(--kilo-font-size-12)", color: "var(--vscode-foreground)", margin: 0 }}
+      >
         {language.t("profile.policyOrganization.challenge")}
       </p>
       <Button
