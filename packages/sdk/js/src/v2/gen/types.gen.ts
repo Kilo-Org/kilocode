@@ -17429,6 +17429,34 @@ export type EnhancePromptEnhanceResponses = {
 
 export type EnhancePromptEnhanceResponse = EnhancePromptEnhanceResponses[keyof EnhancePromptEnhanceResponses]
 
+export type IndexingClearData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/indexing/cache"
+}
+
+export type IndexingClearErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type IndexingClearError = IndexingClearErrors[keyof IndexingClearErrors]
+
+export type IndexingClearResponses = {
+  /**
+   * Index data cleared
+   */
+  200: boolean
+}
+
+export type IndexingClearResponse = IndexingClearResponses[keyof IndexingClearResponses]
+
 export type IndexingStatusData = {
   body?: never
   path?: never

@@ -383,6 +383,22 @@ const IndexingTab: Component = () => {
             {language.t("settings.indexing.enable.title")}
           </Switch>
         </SettingsRow>
+        <SettingsRow
+          title={language.t("settings.indexing.clear.title")}
+          description={language.t("settings.indexing.clear.description")}
+        >
+          <Button
+            variant="secondary"
+            size="small"
+            disabled={!project()}
+            onClick={() => {
+              const id = projectId()
+              if (id) vscode.postMessage({ type: "clearIndexingData", projectId: id })
+            }}
+          >
+            {language.t("settings.indexing.clear.button")}
+          </Button>
+        </SettingsRow>
         <ScopeRows
           scope={scope()}
           enabled={enabled()}

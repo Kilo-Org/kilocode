@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test"
+import * as vscode from "vscode"
+import { describe, expect, it, spyOn } from "bun:test"
 import type { Config } from "@kilocode/sdk/v2/client"
 import { indexingConsentStore, type IndexingProject } from "../../src/indexing-consent"
 import { fetchSnapshot } from "../../src/kilo-provider/config-snapshot"
@@ -28,6 +29,8 @@ type Internals = {
   fetchAndSendIndexingStatus: (directory?: string, projectId?: string) => Promise<void>
   sendIndexingSettings: (projectId?: string) => Promise<IndexingProject | undefined>
   setIndexingConsent: (projectId: string, enabled: boolean) => Promise<void>
+  indexingProjectId: string | undefined
+  clearIndexingData: (id: string) => Promise<void>
   initializeConnection: () => Promise<void>
   connectionGeneration: number
   configBindings: {
@@ -608,5 +611,95 @@ describe("KiloProvider indexing refresh", () => {
     const msg = internal.cachedIndexingStatusMessage as { type?: string; status?: { state?: string } } | undefined
     expect(msg?.type).toBe("indexingStatusLoaded")
     expect(msg?.status?.state).toBe("Complete")
+  })
+})
+
+describe("clear indexing data", () => {
+  it.each([undefined, "Clear Index"])("requires confirmation before deleting: %s", async (choice) => {
+    const calls: { method: string; url: string; headers: Headers }[] = []
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        calls.push({ method: req.method, url: req.url, headers: new Headers(req.headers) })
+        return Response.json(true)
+      },
+    })
+    const prompt = spyOn(vscode.window, "showWarningMessage").mockResolvedValue(choice as never)
+    const notice = spyOn(vscode.window, "showInformationMessage")
+    const fixture = indexing("/repo", "/repo/桌面/100%")
+    fixture.service.getServerConfig = () => ({ baseUrl: server.url.toString().replace(/\/$/, ""), password: "secret" })
+    try {
+      await fixture.internal.clearIndexingData("prj-test")
+      expect(prompt).toHaveBeenCalledWith(expect.stringContaining("full re-index"), { modal: true }, "Clear Index")
+      expect(calls).toHaveLength(choice ? 1 : 0)
+      if (choice) {
+        const req = calls.at(0)!
+        expect(req.method).toBe("DELETE")
+        expect(new URL(req.url).pathname).toBe("/indexing/cache")
+        expect(req.headers.get("x-kilo-directory")).toBe(encodeURIComponent("/repo/桌面/100%"))
+        expect(req.headers.get("Authorization")).toBe(`Basic ${Buffer.from("kilo:secret").toString("base64")}`)
+        expect(notice).toHaveBeenCalled()
+      }
+    } finally {
+      prompt.mockRestore()
+      notice.mockRestore()
+      server.stop(true)
+    }
+  })
+
+  it.each([false, true])("refreshes before the toast is dismissed (refresh failure: %s)", async (fails) => {
+    const calls: string[] = []
+    const fixture = indexing()
+    fixture.internal.indexingProjectId = "prj-test"
+    fixture.internal.cachedIndexingStatusMessage = { type: "indexingStatusLoaded", status: complete }
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        calls.push(req.method)
+        if (req.method === "DELETE") return Response.json(true)
+        expect(fixture.internal.cachedIndexingStatusMessage).toBeNull()
+        return fails ? new Response("failed", { status: 500 }) : Response.json(initial)
+      },
+    })
+    fixture.service.getServerConfig = () => ({ baseUrl: server.url.toString().replace(/\/$/, ""), password: "secret" })
+    const toast = Promise.withResolvers<never>()
+    const prompt = spyOn(vscode.window, "showWarningMessage").mockResolvedValue("Clear Index" as never)
+    const notice = spyOn(vscode.window, "showInformationMessage").mockImplementation(() => {
+      calls.push("toast")
+      return toast.promise
+    })
+    try {
+      await fixture.internal.clearIndexingData("prj-test")
+      expect(calls).toEqual(["DELETE", "PUT", "toast"])
+      if (fails) {
+        expect(fixture.internal.cachedIndexingStatusMessage).toBeNull()
+        expect(fixture.messages).toEqual([])
+        return
+      }
+      expect(fixture.messages).toEqual([{ type: "indexingStatusLoaded", status: initial, projectId: "prj-test" }])
+    } finally {
+      toast.resolve(undefined as never)
+      prompt.mockRestore()
+      notice.mockRestore()
+      server.stop(true)
+    }
+  })
+
+  it("reports backend deletion failures", async () => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("failed", { status: 500 }) })
+    const prompt = spyOn(vscode.window, "showWarningMessage").mockResolvedValue("Clear Index" as never)
+    const error = spyOn(vscode.window, "showErrorMessage")
+    const fixture = indexing()
+    fixture.service.getServerConfig = () => ({ baseUrl: server.url.toString().replace(/\/$/, ""), password: "secret" })
+    try {
+      await fixture.internal.clearIndexingData("prj-test")
+      expect(error).toHaveBeenCalledWith("Failed to clear index: HTTP 500")
+    } finally {
+      prompt.mockRestore()
+      error.mockRestore()
+      server.stop(true)
+    }
   })
 })

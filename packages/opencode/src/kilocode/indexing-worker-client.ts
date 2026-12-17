@@ -60,6 +60,7 @@ export namespace IndexingWorker {
   type Outgoing =
     | Omit<Extract<Request, { method: "init" }>, "id">
     | Omit<Extract<Request, { method: "search" }>, "id">
+    | Omit<Extract<Request, { method: "clear" }>, "id">
     | Omit<Extract<Request, { method: "dispose" }>, "id">
 
   type Channel = {
@@ -68,6 +69,7 @@ export namespace IndexingWorker {
     hosts: Map<string, Host>
     id: number
     stopped: boolean
+    fail(err: unknown): void
   }
 
   const pool = new Map<string, Host>()
@@ -88,11 +90,13 @@ export namespace IndexingWorker {
       hosts: new Map(),
       id: 0,
       stopped: false,
+      fail: (err) => fail(err),
     }
 
     const fail = (err: unknown) => {
       if (state.stopped) return
       state.stopped = true
+      state.task.terminate()
       for (const item of state.pending.values()) item.reject(err)
       state.pending.clear()
       for (const host of state.hosts.values()) host.fail(err)
@@ -279,6 +283,26 @@ export namespace IndexingWorker {
     const next = worker(directory, root, hooks)
     pool.set(key, next)
     return next
+  }
+
+  export async function clear(directory: string, root: string, config: IndexingConfigInput) {
+    const key = zeroID(directory, root)
+    const state = channel()
+    // withTimeout keeps a ref'd timer alive while the unref'd worker handles deletion.
+    // A blocked per-key queue must not prevent every future clear/start from settling.
+    try {
+      return await withTimeout(
+        call(state, { type: "request", key, method: "clear", input: { directory, root, config } }, (message) => {
+          if (message.ok && message.method === "clear") return message.value
+          throw new Error("Unexpected indexing worker clear response.")
+        }),
+        30_000,
+        "Indexing worker clear timed out",
+      )
+    } catch (err) {
+      if (err instanceof Error && err.message === "Indexing worker clear timed out") state.fail(err)
+      throw err
+    }
   }
 
   export function override(next?: Factory) {

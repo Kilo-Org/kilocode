@@ -1793,6 +1793,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           if (message.projectId && project) await this.fetchAndSendIndexingStatus(project.root, project.id)
           break
         }
+        case "clearIndexingData":
+          await this.clearIndexingData(message.projectId)
+          break
         case "setIndexingConsent":
           await this.setIndexingConsent(message.projectId, message.enabled)
           break
@@ -4880,6 +4883,43 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.indexingProjectId = id
     this.postMessage(buildIndexingSettingsMessage(id ? store.enabled(id) : false, projects, id))
     return projects.find((project) => project.id === id)
+  }
+
+  private async clearIndexingData(id: string): Promise<void> {
+    if (!this.extensionContext) return
+    const store = indexingConsentStore(this.extensionContext)
+    const projects = await store.list(this.getRootDirectory(), registeredProjects(this.extensionContext))
+    const project = projects.find((item) => item.id === id)
+    if (!project) return
+    const choice = await vscode.window.showWarningMessage(
+      `Delete all cached codebase index data for "${project.label}" (${project.root})? A full re-index will be required and may consume embedding tokens.`,
+      { modal: true },
+      "Clear Index",
+    )
+    if (choice !== "Clear Index") return
+    const config = this.connectionService.getServerConfig()
+    if (!config) {
+      await vscode.window.showErrorMessage("Cannot clear index: the Kilo backend is not connected.")
+      return
+    }
+    try {
+      const auth = Buffer.from(`kilo:${config.password}`).toString("base64")
+      const res = await fetch(`${config.baseUrl}/indexing/cache`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Basic ${auth}`,
+          "x-kilo-directory": encodeURIComponent(project.root),
+        },
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      if (this.indexingProjectId === id) {
+        this.cachedIndexingStatusMessage = null
+        await this.fetchAndSendIndexingStatus(project.root, id)
+      }
+      void vscode.window.showInformationMessage(`Index cleared for "${project.label}". A full re-index is required.`)
+    } catch (err) {
+      await vscode.window.showErrorMessage(`Failed to clear index: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   private async setIndexingConsent(projectId: string, enabled: boolean): Promise<void> {

@@ -267,6 +267,10 @@ export const kiloScenarios: Scenario[] = [
       headers: ctx.headers(),
     }))
     .json(200, (body) => check(body === null, "missing worktree diff detail should return null")),
+  http.protected
+    .delete("/indexing/cache", "indexing.clear")
+    .mutating()
+    .json(200, (body) => check(body === true, "indexing data should be cleared")),
   http.protected.get("/indexing/status", "indexing.status").json(200, object),
   http.protected.get("/indexing/models", "indexing.models").status(401),
   http.protected.get("/indexing/warnings", "indexing.warnings").json(200, array),

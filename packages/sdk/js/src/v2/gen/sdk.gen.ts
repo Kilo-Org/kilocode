@@ -146,6 +146,8 @@ import type {
   GlobalHealthResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
+  IndexingClearErrors,
+  IndexingClearResponses,
   IndexingConsentErrors,
   IndexingConsentResponses,
   IndexingModelsErrors,
@@ -7009,6 +7011,36 @@ export class EnhancePrompt extends HeyApiClient {
 }
 
 export class Indexing extends HeyApiClient {
+  /**
+   * Clear indexing data
+   *
+   * Delete cached codebase index data for the active workspace. A full re-index is required.
+   */
+  public clear<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<IndexingClearResponses, IndexingClearErrors, ThrowOnError>({
+      url: "/indexing/cache",
+      ...options,
+      ...params,
+    })
+  }
+
   /**
    * Get indexing status
    *

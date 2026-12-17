@@ -981,6 +981,10 @@ export const dict = {
   "settings.experimental.remote.hint": "Bruk /remote i chatten for å veksle",
   "settings.experimental.toolToggles": "Verktøybrytere",
   "settings.indexing.title": "Indeksering",
+  "settings.indexing.clear.title": "Tøm indekseringsdata",
+  "settings.indexing.clear.description":
+    "Slett indeksen og hurtigbufferen for dette prosjektet. Full ny indeksering er nødvendig.",
+  "settings.indexing.clear.button": "Tøm indeks",
   "settings.indexing.enable.title": "Aktiver indeksering",
   "settings.indexing.enable.description": "Slå semantisk kodebaseindeksering på eller av.",
   "settings.indexing.showButton.title": "Vis knappen når indeksering er slått av",

@@ -101,6 +101,15 @@ async function init(request: Extract<Request, { method: "init" }>) {
 
 async function handle(request: Request) {
   try {
+    if (request.method === "clear") {
+      await dispose(request.key)
+      const { CodeIndexManager } = await import("@kilocode/kilo-indexing/engine")
+      const manager = new CodeIndexManager(request.input.directory, request.input.root)
+      await manager.clearIndexData(request.input.config)
+      send({ type: "result", id: request.id, method: "clear", ok: true, value: undefined })
+      return
+    }
+
     if (request.method === "dispose") {
       await dispose(request.key)
       send({ type: "result", id: request.id, method: "dispose", ok: true, value: undefined })

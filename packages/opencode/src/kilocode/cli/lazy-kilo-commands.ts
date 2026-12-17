@@ -71,3 +71,9 @@ export const DevAliasCommand = lazy({
   describe: false,
   load: async () => (await import("@/kilocode/cli/dev-setup")).DevAliasCommand,
 })
+
+export const IndexingCommand = lazy({
+  command: "indexing",
+  describe: "manage codebase indexing data",
+  load: async () => (await import("@/kilocode/cli/cmd/indexing")).IndexingCommand,
+})

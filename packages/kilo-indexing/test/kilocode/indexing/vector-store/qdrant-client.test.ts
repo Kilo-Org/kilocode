@@ -1100,8 +1100,8 @@ describe("QdrantVectorStore", () => {
     })
 
     test("should not attempt to delete collection when it does not exist", async () => {
-      // Mock getCollection to throw (collectionExists returns false)
-      mockGetCollection.mockRejectedValue(new Error("Not found"))
+      // Qdrant reports a missing collection with HTTP 404.
+      mockGetCollection.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }))
 
       await vectorStore.deleteCollection()
 

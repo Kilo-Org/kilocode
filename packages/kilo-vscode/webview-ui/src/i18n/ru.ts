@@ -447,6 +447,9 @@ export const dict = {
   "sound.option.yup06": "Yup 06",
 
   "settings.indexing.title": "Индексация",
+  "settings.indexing.clear.title": "Удалить данные индексации",
+  "settings.indexing.clear.description": "Удалите индекс и кеш этого проекта. Потребуется полная повторная индексация.",
+  "settings.indexing.clear.button": "Удалить индекс",
   "settings.indexing.enable.title": "Включить индексацию",
   "settings.indexing.enable.description": "Включить или отключить семантическую индексацию кодовой базы.",
   "settings.indexing.showButton.title": "Показывать кнопку, когда индексация отключена",

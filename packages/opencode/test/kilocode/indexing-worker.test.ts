@@ -1,8 +1,41 @@
 import { expect, test } from "bun:test"
+import { createHash } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { IndexingWorker } from "../../src/kilocode/indexing-worker-client"
 import { tmpdir } from "../fixture/fixture"
+
+test("times out a blocked clear and recreates the worker for the next request", async () => {
+  await using tmp = await tmpdir()
+  const file = path.join(tmp.path, "stalled.ts")
+  await Bun.write(file, "self.onmessage = () => {}")
+  const hash = createHash("sha256").update(tmp.path).digest("hex")
+  const cache = path.join(tmp.path, `roo-index-cache-${hash}.json`)
+  await Bun.write(cache, JSON.stringify({ "old.ts": "stale" }))
+  // Isolate the stalled channel from workers used by other tests in this process.
+  const script = `
+    import { IndexingWorker } from "./src/kilocode/indexing-worker-client.ts"
+    globalThis.KILO_INDEXING_WORKER_PATH = ${JSON.stringify(file)}
+    const config = { enabled: false, embedderProvider: "openai", vectorStoreProvider: "lancedb" }
+    const error = await IndexingWorker.clear(${JSON.stringify(tmp.path)}, ${JSON.stringify(tmp.path)}, config)
+      .then(() => undefined, (err) => err)
+    if (error?.message !== "Indexing worker clear timed out") throw new Error("Clear did not time out")
+    delete globalThis.KILO_INDEXING_WORKER_PATH
+    await IndexingWorker.clear(${JSON.stringify(tmp.path)}, ${JSON.stringify(tmp.path)}, config)
+  `
+  const child = Bun.spawn([process.execPath, "--eval", script], {
+    cwd: path.resolve(import.meta.dir, "../.."),
+    stdout: "pipe",
+    stderr: "pipe",
+    windowsHide: true,
+  })
+  const timer = setTimeout(() => child.kill(), 90_000)
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]).finally(() =>
+    clearTimeout(timer),
+  )
+  expect({ code, stderr }).toMatchObject({ code: 0 })
+  expect(await Bun.file(cache).json()).toEqual({})
+}, 100_000)
 
 test("runs indexing engine requests in its worker", async () => {
   await using tmp = await tmpdir()
@@ -249,4 +282,43 @@ test("releases enabled workers after provider initialization errors", async () =
   expect(status.state).toBe("Disabled")
   expect(drivers.has(engine)).toBe(false)
   expect(drivers.size).toBe(3)
+})
+
+test("clears workspace data through the worker after initialization fails", async () => {
+  await using tmp = await tmpdir()
+  const dir = path.join(tmp.path, "project")
+  const hash = createHash("sha256").update(dir).digest("hex")
+  const file = path.join(tmp.path, "lancedb", `project-${hash.slice(0, 16)}`, "vector.lance", "corrupt")
+  await Bun.write(file, "corrupt database")
+  const cache = path.join(tmp.path, `roo-index-cache-${hash}.json`)
+  await Bun.write(cache, JSON.stringify({ "file.ts": "stale" }))
+
+  const engine = IndexingWorker.create(dir, tmp.path, {
+    status() {},
+    telemetry() {},
+    warning() {},
+    log() {},
+    failure() {},
+  })
+  try {
+    await expect(
+      engine.init({
+        enabled: true,
+        embedderProvider: "openai-compatible",
+        openAiCompatibleBaseUrl: "http://127.0.0.1:1",
+        modelId: "unknown-model",
+        vectorStoreProvider: "lancedb",
+      }),
+    ).rejects.toThrow("Cannot determine vector dimension")
+    await IndexingWorker.clear(dir, tmp.path, {
+      enabled: false,
+      embedderProvider: "openai",
+      vectorStoreProvider: "lancedb",
+    })
+  } finally {
+    await engine.dispose()
+  }
+
+  expect(await Bun.file(file).exists()).toBe(false)
+  expect(await Bun.file(cache).json()).toEqual({})
 })
