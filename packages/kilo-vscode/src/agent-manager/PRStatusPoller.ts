@@ -16,16 +16,17 @@ import {
   formatCheckDuration,
   parseComments,
   parseReviewers,
+  parseThreadPage,
   related,
   summarize,
   threadActivity,
 } from "./pr/am-pr-utils"
 import { TIMELINE_QUERY, parseTimeline } from "./pr/timeline"
+import { CHUNK, LATEST } from "./pr/am-pr-batch"
 import { seed } from "./pr/am-pr-seed"
 import type { SeedHost, Seeds } from "./pr/am-pr-seed"
 import type { PRResult, GhThread, GhReviewRequest, GhReview, GhTimelineItem } from "./pr/am-pr-types"
 import { withContext } from "./pr/pr-comment-context"
-import { oid } from "../shared/pr-comment-preview"
 
 interface PRStatusPollerOptions {
   getWorktrees: () => Worktree[]
@@ -77,6 +78,7 @@ export class PRStatusPoller {
   private activeWorktreeId: string | undefined
   private cachedRepo: RepoInfo | undefined
   private repoRequest: { root: string; promise: Promise<RepoInfo> } | undefined
+  private children?: { targets: Map<string, Worktree>; promise: Promise<Seeds | undefined> }
   private prCache = new Map<string, { result: PRResult | null; expires: number }>()
   /** Reviewer avatars are stable, so look them up once per login and reuse them. */
   private readonly avatars = new Map<string, string>()
@@ -162,6 +164,7 @@ export class PRStatusPoller {
     this.rich = true
     this.cachedRepo = undefined
     this.repoRequest = undefined
+    this.children = undefined
     this.prCache.clear()
     this.avatars.clear()
     this.resolvedAvatars.clear()
@@ -236,7 +239,28 @@ export class PRStatusPoller {
     const wt = this.target(id)
     if (!wt) return
     this.prCache.delete(this.key(wt.branch, wt.path))
-    await this.fetchOne(id, this.generation, false).catch(() => undefined)
+    const generation = this.generation
+    const batch = (this.children ??= this.childBatch(generation))
+    const target = { ...wt }
+    batch.targets.set(id, target)
+    if (batch.targets.size === CHUNK) this.children = undefined
+    const seeds = await batch.promise
+    if (this.stale(generation) || !this.visible || this.target(id)?.branch !== target.branch) return
+    // A group of completions is still a partial sync: a CI failure must bring sibling checks forward.
+    await this.fetchOne(id, generation, false, seeds?.get(id), false).catch(() => undefined)
+  }
+
+  /** Group same-turn completions without delaying a worker that finishes on its own. */
+  private childBatch(generation: number) {
+    const targets = new Map<string, Worktree>()
+    const promise = Promise.resolve().then(() => {
+      if (this.children?.targets === targets) this.children = undefined
+      if (!this.visible || this.stale(generation)) return
+      // With the repo already known, a single rich query also replaces `pr view` plus a thread read.
+      if (targets.size === 1 && (!this.cachedRepo || !this.rich)) return
+      return this.lookup([...targets.values()], generation)
+    })
+    return { targets, promise }
   }
 
   /** Explicit verification, even when background polling is hidden. Missing entries are unverified. */
@@ -350,12 +374,7 @@ export class PRStatusPoller {
     // Full syncs resolve every worktree in one GraphQL request (see pr/am-pr-seed.ts)
     // so the per-worktree `fetchOne` calls below skip their own `gh` lookups. A seed
     // failure must never abort the sync; those worktrees just fall back to fetchOne.
-    const seeds: Seeds = full
-      ? await seed(targets, this.host(generation)).catch((err: unknown) => {
-          this.options.log("Batched PR lookup failed:", err instanceof Error ? err.message : String(err))
-          return new Map()
-        })
-      : new Map()
+    const seeds: Seeds = full ? await this.lookup(targets, generation, this.activeWorktreeId) : new Map()
     if (this.stale(generation)) return
 
     const thunks = targets.map((wt) => () => this.fetchOne(wt.id, generation, undefined, seeds.get(wt.id)))
@@ -380,6 +399,13 @@ export class PRStatusPoller {
       return
     }
     this.failures++
+  }
+
+  private lookup(targets: Worktree[], generation: number, active?: string): Promise<Seeds> {
+    return seed(targets, { ...this.host(generation), active }).catch((err: unknown) => {
+      this.options.log("Batched PR lookup failed:", err instanceof Error ? err.message : String(err))
+      return new Map()
+    })
   }
 
   /** Callbacks the batched seed needs, bound to one poll generation. */
@@ -409,6 +435,7 @@ export class PRStatusPoller {
     generation = this.generation,
     full = this.activeWorktreeId === worktreeId,
     seeded?: PRResult | null,
+    batched = !!seeded,
   ): Promise<void> {
     const wt = this.target(worktreeId)
     if (!wt) return
@@ -419,19 +446,22 @@ export class PRStatusPoller {
       if (this.stale(generation)) return
       const found = seeded === undefined ? await this.cachedFetchPR(branch ?? wt.branch, wt) : seeded
       if (this.stale(generation)) return
-      const pr = await this.claimed(found, wt.path)
+      const claimed = await this.claimed(found, wt.path)
       if (this.stale(generation)) return
-      if (!pr) return this.empty(worktreeId, branch ?? wt.branch, branch)
+      if (!claimed) return this.empty(worktreeId, branch ?? wt.branch, branch)
 
+      const { unresolvedThreads, reviewActivity, ...pr } = claimed
       const repo = await this.getRepoInfo(wt.path)
       const [checks, reviewers, threads] = await Promise.all([
         ...this.extras(pr, wt.path),
-        this.fetchThreads(pr.number, wt.path, full, !!wt.ownerSessionId),
+        full || unresolvedThreads === undefined
+          ? this.fetchThreads(pr.number, wt.path, full, !!wt.ownerSessionId)
+          : { baseRefOid: pr.baseRefOid, headRefOid: pr.headRefOid, unresolvedThreads, reviewActivity },
       ])
       if (this.stale(generation)) return
       this.invalidateThreadCache(pr, threads, branch ?? wt.branch, wt.path)
 
-      this.publish(wt, branch, { ...this.status(pr, repo, checks, reviewers), ...threads }, !!seeded)
+      this.publish(wt, branch, { ...this.status(pr, repo, checks, reviewers), ...threads }, batched)
     } catch (err) {
       if (this.stale(generation)) return
       this.handleError(worktreeId, branch, wt.path, err)
@@ -841,7 +871,7 @@ export class PRStatusPoller {
              }
            }`
         : owned
-          ? "latest: comments(last: 1) { nodes { id author { __typename login } } }"
+          ? LATEST
           : ""
       // Keep the timeline in the first review-thread request. This avoids a
       // second GitHub round trip while leaving non-active worktree polls cheap.
@@ -885,7 +915,7 @@ export class PRStatusPoller {
           ],
           { cwd, timeout: 15_000 },
         )
-        const page = threads(stdout)
+        const page = parseThreadPage(stdout)
         const previous = refs
         refs = { baseRefOid: page.baseRefOid, headRefOid: page.headRefOid }
         if (previous && (previous.baseRefOid !== refs.baseRefOid || previous.headRefOid !== refs.headRefOid)) {
@@ -935,39 +965,6 @@ function advance(value: unknown, cursors: Set<string>): string {
   if (typeof value !== "string" || !value || cursors.has(value)) throw new Error("Invalid PR review thread cursor")
   cursors.add(value)
   return value
-}
-
-function threads(json: string) {
-  const result = JSON.parse(json) as {
-    errors?: unknown[]
-    data?: {
-      repository?: {
-        pullRequest?: {
-          baseRefOid?: string
-          headRefOid?: string
-          viewerDidAuthor?: boolean
-          reviewThreads?: {
-            totalCount: number
-            pageInfo: { hasNextPage: boolean; endCursor?: string | null }
-            nodes: GhThread[]
-          }
-        }
-      }
-    }
-  }
-  const pr = result.data?.repository?.pullRequest
-  const page = pr?.reviewThreads
-  if (!oid(pr?.baseRefOid) || !oid(pr?.headRefOid)) throw new Error("Missing PR revision")
-  if (result.errors?.length || !page || !Array.isArray(page.nodes) || !Number.isInteger(page.totalCount)) {
-    throw new Error("Invalid PR review threads response")
-  }
-  if (
-    typeof page.pageInfo?.hasNextPage !== "boolean" ||
-    page.nodes.some((node) => typeof node?.isResolved !== "boolean")
-  ) {
-    throw new Error("Incomplete PR review threads response")
-  }
-  return { ...page, baseRefOid: pr.baseRefOid, headRefOid: pr.headRefOid, viewerDidAuthor: pr.viewerDidAuthor }
 }
 
 /** Run async thunks with bounded concurrency, returning settled results. */

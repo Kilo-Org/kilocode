@@ -49,7 +49,7 @@ export function keepUnchanged<T extends { id: string }>(prev: T[], next: T[]): T
   return sameItems(prev, items) ? prev : items
 }
 
-function sameFields<T extends object>(a: T, b: T) {
+export function sameFields<T extends object>(a: T, b: T) {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)])
   return [...keys].every((key) => a[key as keyof T] === b[key as keyof T])
 }

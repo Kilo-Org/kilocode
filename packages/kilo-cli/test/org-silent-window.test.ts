@@ -1,5 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   createManagedAccount,
   type AccountClient,
@@ -8,9 +11,9 @@ import {
   type StoredAccountRecord,
 } from "../src/account/managed"
 import { client, PolicyGrant, type ClientContextResult, type Grant } from "../src/account/uts"
-import { OrganizationAccessBlockedError } from "../src/account/uts-loopback"
+import { BrowserUnavailableError, OrganizationAccessBlockedError, type Challenge } from "../src/account/uts-loopback"
 import { scopeServeOrganization } from "../src/account/managed-window"
-import type { LegacyCleanup } from "../src/account/store"
+import { withAccountStore, type LegacyCleanup } from "../src/account/store"
 
 const signal = new AbortController().signal
 const issuer = "http://localhost:8800"
@@ -222,14 +225,60 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
     async (grant, authorized) => {
       received.push({ org: grant.org, authorized })
     },
-    true,
+    "auto",
   )
   expect(policy.org).toBe(org)
   expect(received).toEqual([{ org, authorized: true }])
   expect(challenges.some((challenge) => challenge.kind === "device" && challenge.code === "BCDF-GHJK")).toBe(true)
 })
 
-test("acquirePolicy without a device fallback fails fast and never starts a device authorization", async () => {
+test("acquirePolicy with the device flow never opens a browser and shows the prefilled URL and expiry", async () => {
+  const org = randomUUID()
+  const challenges: Challenge[] = []
+  let opened = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/device_authorization")
+        return Response.json({
+          device_code: "fixture-device-code",
+          user_code: "BCDF-GHJK",
+          verification_uri: issuer + "/device",
+          verification_uri_complete: issuer + "/device#user_code=BCDF-GHJK",
+          expires_in: 600,
+          interval: 1,
+        })
+      return scopedToken({ scope: policyScope, org, sid: primary.sid, sub: primary.sub, refresh: primaryGrant.refresh })
+    }),
+    async () => {},
+  )
+  const before = Date.now()
+  const policy = await oauth.acquirePolicy(
+    org,
+    primaryGrant,
+    (challenge) => challenges.push(challenge),
+    async () => {
+      opened++
+    },
+    signal,
+    async () => {},
+    "device",
+  )
+  expect(policy.org).toBe(org)
+  expect(opened).toBe(0)
+  expect(challenges).toHaveLength(1)
+  const [shown] = challenges
+  expect(shown).toMatchObject({
+    kind: "device",
+    url: issuer + "/device",
+    code: "BCDF-GHJK",
+    completeUrl: issuer + "/device#user_code=BCDF-GHJK",
+  })
+  if (shown?.kind !== "device") throw new Error("expected a device challenge")
+  expect(shown.expiresAt).toBeGreaterThanOrEqual(before + 600_000)
+})
+
+test("a browser-only acquirePolicy whose browser cannot open names it and never starts a device flow", async () => {
   const requests: string[] = []
   const received: string[] = []
   const oauth = client(
@@ -253,7 +302,7 @@ test("acquirePolicy without a device fallback fails fast and never starts a devi
         received.push(grant.org)
       },
     ),
-  ).rejects.toThrow("Kilo callback listener unavailable")
+  ).rejects.toBeInstanceOf(BrowserUnavailableError)
   expect(requests).toEqual([])
   expect(received).toEqual([])
 })
@@ -267,6 +316,8 @@ class MemoryStore implements AccountStore {
   legacyCleanup: LegacyCleanup | null = null
   policies = new Map<string, { refresh: string; publicationVersion?: string }>()
   cache = new Map<string, PolicyGrant>()
+  windowDefault: { sub: string; org: string | null } | undefined
+  windowSessions = new Map<string, { sub: string; sid: string; org: string | null }>()
 
   async metadata() {
     return {
@@ -298,6 +349,12 @@ class MemoryStore implements AccountStore {
     this.record = record
     this.pointer = randomUUID()
     this.revoking = false
+    if (record.phase === "active") {
+      this.windowDefault = undefined
+      for (const [id, entry] of this.windowSessions) {
+        if (entry.sub !== record.grant.sub || entry.sid !== record.grant.sid) this.windowSessions.delete(id)
+      }
+    }
     return this.pointer
   }
 
@@ -306,6 +363,29 @@ class MemoryStore implements AccountStore {
     this.pointer = null
     this.revoking = false
     this.cache.clear()
+    this.windowDefault = undefined
+    this.windowSessions.clear()
+  }
+
+  windowOrganization(sub: string) {
+    return this.windowDefault?.sub === sub ? { org: this.windowDefault.org } : undefined
+  }
+
+  rememberWindowOrganization(sub: string, org: string | null) {
+    this.windowDefault = { sub, org }
+  }
+
+  clearWindowOrganization() {
+    this.windowDefault = undefined
+  }
+
+  windowSessionOrganization(window: string, sub: string, sid: string) {
+    const entry = this.windowSessions.get(window)
+    return entry && entry.sub === sub && entry.sid === sid ? { org: entry.org } : undefined
+  }
+
+  rememberWindowSessionOrganization(window: string, sub: string, sid: string, org: string | null) {
+    this.windowSessions.set(window, { sub, sid, org })
   }
 
   async rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
@@ -467,17 +547,21 @@ function setup() {
 const originalEnv = {
   scope: process.env.KILO_ORGANIZATION_SCOPE,
   id: process.env.KILO_ORGANIZATION_ID,
+  window: process.env.KILO_ORGANIZATION_WINDOW,
 }
 
-function windowEnv(id: string | undefined) {
+function windowEnv(id: string | undefined, window?: string) {
   process.env.KILO_ORGANIZATION_SCOPE = "window"
   if (id === undefined) delete process.env.KILO_ORGANIZATION_ID
   else process.env.KILO_ORGANIZATION_ID = id
+  if (window === undefined) delete process.env.KILO_ORGANIZATION_WINDOW
+  else process.env.KILO_ORGANIZATION_WINDOW = window
 }
 
 function clearWindowEnv() {
   delete process.env.KILO_ORGANIZATION_SCOPE
   delete process.env.KILO_ORGANIZATION_ID
+  delete process.env.KILO_ORGANIZATION_WINDOW
 }
 
 afterEach(() => {
@@ -485,6 +569,8 @@ afterEach(() => {
   else process.env.KILO_ORGANIZATION_SCOPE = originalEnv.scope
   if (originalEnv.id === undefined) delete process.env.KILO_ORGANIZATION_ID
   else process.env.KILO_ORGANIZATION_ID = originalEnv.id
+  if (originalEnv.window === undefined) delete process.env.KILO_ORGANIZATION_WINDOW
+  else process.env.KILO_ORGANIZATION_WINDOW = originalEnv.window
 })
 
 test("a silent switch opens no browser and never revokes or journals the primary grant", async () => {
@@ -846,4 +932,236 @@ test("serve --org refuses an invalid value instead of running under another bill
   expect(env).toEqual({ KILO_ORGANIZATION_SCOPE: "window", KILO_ORGANIZATION_ID: org.toLowerCase() })
   scopeServeOrganization("personal", env)
   expect(env.KILO_ORGANIZATION_ID).toBe("personal")
+})
+
+test("a new window inherits the last confirmed window organization without changing the shared store or open windows", async () => {
+  const fixture = setup()
+  const grant = grantFor("sub-a")
+  fixture.store.seed({ phase: "active", grant })
+  const initialHandle = fixture.store.pointer
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+
+  // Existing window starts on Personal before any window default exists.
+  windowEnv(undefined)
+  const existing = createManagedAccount(fixture.local)
+  const switcher = createManagedAccount(fixture.local)
+  expect((await existing.statusSnapshot(signal)).organizationID).toBeNull()
+  expect((await switcher.statusSnapshot(signal)).organizationID).toBeNull()
+
+  // Switching in window scope records the account-bound default without changing the shared handle or policy.
+  await switcher.setOrganization(org, signal)
+  expect(fixture.store.pointer).toBe(initialHandle)
+  expect(fixture.store.record?.phase === "active" && fixture.store.record.policy).toBeUndefined()
+
+  // A new empty window inherits the organization silently; the already-open window stays on Personal.
+  windowEnv(undefined)
+  const fresh = createManagedAccount(fixture.local)
+  expect((await fresh.statusSnapshot(signal)).organizationID).toBe(org)
+  expect((await existing.statusSnapshot(signal)).organizationID).toBeNull()
+  expect(fixture.acquireCalls).toEqual([])
+
+  // An explicit workspace selection overrides the default.
+  windowEnv("personal")
+  const personalOverride = createManagedAccount(fixture.local)
+  expect((await personalOverride.statusSnapshot(signal)).organizationID).toBeNull()
+
+  // An explicit global Personal selection (even when shared policy is already Personal) clears the window default.
+  await switcher.setOrganization(org, signal)
+  clearWindowEnv()
+  const globalAccount = createManagedAccount(fixture.local)
+  await globalAccount.setOrganization(null, signal)
+  windowEnv(undefined)
+  const afterGlobalPersonal = createManagedAccount(fixture.local)
+  expect((await afterGlobalPersonal.statusSnapshot(signal)).organizationID).toBeNull()
+  // The earlier fresh window stays pinned on the organization it started with.
+  expect((await fresh.statusSnapshot(signal)).organizationID).toBe(org)
+
+  // Interactive SSO switch caches the grant before writing window_default so a new window restores it with zero opens.
+  const ssoOrg = randomUUID()
+  fixture.state.silent = "required"
+  fixture.state.members.add(ssoOrg)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: org, managed: false },
+      { id: ssoOrg, managed: false },
+    ],
+  })
+  await switcher.setOrganization(ssoOrg, signal)
+  expect(fixture.acquireCalls).toEqual([ssoOrg])
+  windowEnv(undefined)
+  const freshSso = createManagedAccount(fixture.local)
+  expect((await freshSso.statusSnapshot(signal)).organizationID).toBe(ssoOrg)
+  expect(fixture.acquireCalls).toEqual([ssoOrg])
+
+  // If caching an interactive grant fails, window_default is not overwritten with an unrestorable SSO org.
+  const uncachedOrg = randomUUID()
+  fixture.state.members.add(uncachedOrg)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: org, managed: false },
+      { id: ssoOrg, managed: false },
+      { id: uncachedOrg, managed: false },
+    ],
+  })
+  const origCache = fixture.store.cachePolicy.bind(fixture.store)
+  fixture.store.cachePolicy = async () => {
+    throw new Error("cache write failed")
+  }
+  await switcher.setOrganization(uncachedOrg, signal)
+  fixture.store.cachePolicy = origCache
+  expect(fixture.store.windowOrganization(grant.sub)).toEqual({ org: ssoOrg })
+
+  // Standalone sign-out and re-enrollment of the same subject (new sid) discards the prior session's adopted default.
+  await fixture.store.clear()
+  const reenrolled = grantFor("sub-a")
+  await fixture.store.write({ phase: "active", grant: reenrolled })
+  expect((await fresh.statusSnapshot(signal)).organizationID).toBeNull()
+})
+
+test("a restarted window preserves both Personal and organization scope via its session-bound window ID", async () => {
+  const fixture = setup()
+  const grant = grantFor("sub-a")
+  fixture.store.seed({ phase: "active", grant })
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  fixture.state.members.add(orgA)
+  fixture.state.members.add(orgB)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: false },
+      { id: orgB, managed: false },
+    ],
+  })
+
+  // `serve --org` clears any inherited KILO_ORGANIZATION_WINDOW so an explicit CLI flag wins.
+  const serveEnv: Record<string, string | undefined> = { KILO_ORGANIZATION_WINDOW: randomUUID() }
+  scopeServeOrganization(orgA, serveEnv)
+  expect(serveEnv.KILO_ORGANIZATION_WINDOW).toBeUndefined()
+  expect(serveEnv.KILO_ORGANIZATION_ID).toBe(orgA)
+
+  // Window 1 starts on Personal; Window 2 switches to orgA (recording its window pin); Window 3 adopts orgA;
+  // Window 2 then switches to orgB (updating its window pin).
+  const winPersonal = randomUUID()
+  const winSwitcher = randomUUID()
+  const winOrgA = randomUUID()
+  windowEnv(undefined, winPersonal)
+  const personalFirst = createManagedAccount(fixture.local)
+  expect((await personalFirst.statusSnapshot(signal)).organizationID).toBeNull()
+
+  windowEnv(undefined, winSwitcher)
+  const switcher = createManagedAccount(fixture.local)
+  await switcher.setOrganization(orgA, signal)
+  expect(fixture.store.windowSessionOrganization(winSwitcher, grant.sub, grant.sid)).toEqual({ org: orgA })
+
+  windowEnv(undefined, winOrgA)
+  const orgAFirst = createManagedAccount(fixture.local)
+  expect((await orgAFirst.statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  await switcher.setOrganization(orgB, signal)
+  expect(fixture.store.windowSessionOrganization(winSwitcher, grant.sub, grant.sid)).toEqual({ org: orgB })
+
+  // A global organization switch on the same session clears window_default, keeps existing window pins, and leaves
+  // already-open windows (including one that started on Personal) on their own pinned scope.
+  clearWindowEnv()
+  await createManagedAccount(fixture.local).setOrganization(orgB, signal)
+  expect(fixture.store.windowOrganization(grant.sub)).toBeUndefined()
+  expect((await personalFirst.statusSnapshot(signal)).organizationID).toBeNull()
+
+  // Both windows' servers restart with their opaque window IDs: each keeps its own scope (even if a stale
+  // workspace override is also present in env, the exact-session pin takes precedence).
+  windowEnv(undefined, winPersonal)
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
+  windowEnv(orgB, winOrgA)
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  // An unselected org-only account stays signed in without pinning Personal across a restart.
+  const winUnselected = randomUUID()
+  fixture.state.context = issuerContext({
+    hasPersonal: false,
+    enrolled: [{ id: orgA, managed: false }],
+  })
+  await fixture.store.write({ phase: "active", grant: grantFor("sub-org-only") })
+  windowEnv(undefined, winUnselected)
+  const firstUnselected = await createManagedAccount(fixture.local).statusSnapshot(signal)
+  expect(firstUnselected.state).toBe("signed_in")
+  expect(firstUnselected.organizationID).toBeNull()
+  expect(fixture.store.windowSessions.has(winUnselected)).toBe(false)
+  const restartedUnselected = await createManagedAccount(fixture.local).statusSnapshot(signal)
+  expect(restartedUnselected.state).toBe("signed_in")
+  expect(restartedUnselected.organizationID).toBeNull()
+
+  // Replacing the active grant with a new sid for the same subject (without clear()) isolates the old session's pin.
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: false },
+      { id: orgB, managed: false },
+    ],
+  })
+  const nextSession = grantFor("sub-a")
+  await fixture.store.write({ phase: "active", grant: nextSession })
+  windowEnv(undefined, winOrgA)
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBeNull()
+})
+
+test("window defaults are bound to the account in SQLite and cleared atomically on publish or sign-out", async () => {
+  const first = randomUUID()
+  const second = randomUUID()
+  const grantA = grantFor("sub-a")
+  const grantB = grantFor("sub-b")
+  const root = await mkdtemp(join(tmpdir(), "kilo-v2-window-default-"))
+  const dir = join(root, "store")
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant: grantA })
+        store.rememberWindowOrganization(grantA.sub, null)
+        expect(store.windowOrganization(grantA.sub)).toEqual({ org: null })
+        store.rememberWindowOrganization(grantA.sub, first)
+        expect(store.windowOrganization(grantA.sub)).toEqual({ org: first })
+        store.clearWindowOrganization()
+        expect(store.windowOrganization(grantA.sub)).toBeUndefined()
+        store.rememberWindowOrganization(grantA.sub, first)
+        // Another subject cannot read it.
+        expect(store.windowOrganization(grantB.sub)).toBeUndefined()
+        // Any active publish (global switch or replacement account) atomically clears window_default.
+        await store.write({ phase: "active", grant: grantA })
+        expect(store.windowOrganization(grantA.sub)).toBeUndefined()
+        store.rememberWindowOrganization(grantA.sub, second)
+        await store.write({ phase: "active", grant: grantB })
+        expect(store.windowOrganization(grantA.sub)).toBeUndefined()
+        expect(store.windowOrganization(grantB.sub)).toBeUndefined()
+        // Real SQLite window_session: round-trip, (sub, sid) isolation, bounded retention, and atomic clear.
+        const win = randomUUID()
+        store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, null)
+        expect(store.windowSessionOrganization(win, grantB.sub, grantB.sid)).toEqual({ org: null })
+        expect(store.windowSessionOrganization(win, grantA.sub, grantA.sid)).toBeUndefined()
+        expect(store.windowSessionOrganization(win, grantB.sub, "other-sid")).toBeUndefined()
+        store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, first)
+        expect(store.windowSessionOrganization(win, grantB.sub, grantB.sid)).toEqual({ org: first })
+        // Active-session window pins are never evicted by other windows, while prior-session pins are pruned on write.
+        const liveWin = randomUUID()
+        store.rememberWindowSessionOrganization(liveWin, grantB.sub, grantB.sid, second)
+        for (let i = 0; i < 70; i++) {
+          store.rememberWindowSessionOrganization(randomUUID(), grantB.sub, grantB.sid, first)
+        }
+        expect(store.windowSessionOrganization(liveWin, grantB.sub, grantB.sid)).toEqual({ org: second })
+        store.rememberWindowSessionOrganization(randomUUID(), grantA.sub, grantA.sid, first)
+        expect(store.windowSessionOrganization(liveWin, grantB.sub, grantB.sid)).toBeUndefined()
+        // Sign-out clears both window_default and window_session.
+        store.rememberWindowOrganization(grantB.sub, first)
+        store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, first)
+        await store.clear()
+        expect(store.windowOrganization(grantB.sub)).toBeUndefined()
+        expect(store.windowSessionOrganization(win, grantB.sub, grantB.sid)).toBeUndefined()
+      },
+      undefined,
+      "file",
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

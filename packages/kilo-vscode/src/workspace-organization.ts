@@ -36,11 +36,21 @@ export function validWorkspaceOrganization(saved: string | undefined): saved is 
   return saved === "personal" || (saved !== undefined && UUID.test(saved))
 }
 
-/** The server environment for this window's organization. Window scope is always set; the ID only when saved. */
-export function workspaceOrganizationEnv(saved: string | undefined): Record<string, string> {
+/**
+ * The server environment for this window's organization. Window scope is always set; IDs only when valid. On a
+ * remote host (Remote-SSH, Dev Containers, Codespaces) `KILO_VSCODE_REMOTE=1` makes the server authorize an SSO
+ * organization with the device flow, whose code the webview opens in the user's own browser.
+ */
+export function workspaceOrganizationEnv(
+  saved: string | undefined,
+  windowID?: string,
+  remote = false,
+): Record<string, string> {
   return {
     KILO_ORGANIZATION_SCOPE: "window",
+    ...(remote ? { KILO_VSCODE_REMOTE: "1" } : {}),
     ...(validWorkspaceOrganization(saved) ? { KILO_ORGANIZATION_ID: saved } : {}),
+    ...(windowID !== undefined && UUID.test(windowID) ? { KILO_ORGANIZATION_WINDOW: windowID.toLowerCase() } : {}),
   }
 }
 

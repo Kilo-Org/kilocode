@@ -50,6 +50,9 @@ const CachedPolicyRow = z.object({
   sub: z.string().min(1),
   backend: Backend,
 })
+const WindowDefaultRow = z.object({
+  org: z.uuid().nullable(),
+})
 export type PolicyRecovery = "complete" | "incomplete" | "missing"
 export type PolicyRevocations = {
   grants: { sid: string; refresh: string }[]
@@ -176,6 +179,8 @@ export async function withAccountStore<T>(
         "CREATE TABLE IF NOT EXISTS mac_keychain_items (handle TEXT PRIMARY KEY, reference BLOB) STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS window_default (id INTEGER PRIMARY KEY CHECK (id = 1), sub TEXT NOT NULL, org TEXT) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS window_session (window TEXT PRIMARY KEY, sub TEXT NOT NULL, sid TEXT NOT NULL, org TEXT) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -287,7 +292,13 @@ function credentialStore(
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
   const publish = metadata.transaction(
-    (next: string, verified: string | undefined, backend: Backend, legacyCleanup: LegacyCleanup | undefined) => {
+    (
+      next: string,
+      verified: string | undefined,
+      session: string | undefined,
+      backend: Backend,
+      legacyCleanup: LegacyCleanup | undefined,
+    ) => {
       const previous = Metadata.parse(pointer.get())
       if (previous.handle)
         metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, ?)", [
@@ -302,6 +313,14 @@ function credentialStore(
       if (verified !== undefined) {
         metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
         metadata.run("DELETE FROM policy_cache WHERE sub <> ?", [verified])
+        // Every active publish clears window_default so new windows follow the newly published shared selection.
+        // Per-window restart pins survive same-session global switches and drop atomically on any session change.
+        metadata.run("DELETE FROM window_default")
+        if (session !== undefined) {
+          metadata.run("DELETE FROM window_session WHERE sub <> ? OR sid <> ?", [verified, session])
+        } else {
+          metadata.run("DELETE FROM window_session")
+        }
       }
       metadata.run("DELETE FROM retired WHERE handle = ?", [next])
       // The retired item's custody, not the new selection's: a backend switch must clean the custody it is leaving.
@@ -319,6 +338,8 @@ function credentialStore(
   const clearPointer = metadata.transaction((handle: string | null, backend: Backend) => {
     metadata.run("UPDATE account SET handle = NULL, revoking = 0, legacy_cleanup = NULL WHERE id = 1")
     metadata.run("DELETE FROM policy_cache")
+    metadata.run("DELETE FROM window_default")
+    metadata.run("DELETE FROM window_session")
     if (handle) forgetRetired(handle, backend)
   })
 
@@ -490,6 +511,43 @@ function credentialStore(
       metadata.run("DELETE FROM policy_cache WHERE org = ? AND sid = ?", [org, sid])
       metadata.run("UPDATE policy_revocations SET publication_version = NULL WHERE handle = ?", [sid])
     },
+    windowOrganization(sub: string) {
+      const row = WindowDefaultRow.safeParse(
+        metadata.query("SELECT org FROM window_default WHERE id = 1 AND sub = ?").get(sub),
+      ).data
+      return row ? { org: row.org } : undefined
+    },
+    rememberWindowOrganization(sub: string, org: string | null) {
+      const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      metadata.run(
+        "INSERT INTO window_default (id, sub, org) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET sub = excluded.sub, org = excluded.org",
+        [sub, value],
+      )
+    },
+    clearWindowOrganization() {
+      metadata.run("DELETE FROM window_default")
+    },
+    windowSessionOrganization(window: string, sub: string, sid: string) {
+      const id = z.uuid().safeParse(window).data?.toLowerCase()
+      if (!id) return undefined
+      const row = WindowDefaultRow.safeParse(
+        metadata.query("SELECT org FROM window_session WHERE window = ? AND sub = ? AND sid = ?").get(id, sub, sid),
+      ).data
+      return row ? { org: row.org } : undefined
+    },
+    rememberWindowSessionOrganization(window: string, sub: string, sid: string, org: string | null) {
+      const id = z.uuid().parse(window).toLowerCase()
+      const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      // Prune stale rows from prior sessions, but never evict rows in the active (sub, sid) session:
+      // dropping a live window's pin would let its next watchdog restart adopt another window's default org.
+      metadata.run("DELETE FROM window_session WHERE sub != ? OR sid != ?", [sub, sid])
+      metadata.run("INSERT OR REPLACE INTO window_session (window, sub, sid, org) VALUES (?, ?, ?, ?)", [
+        id,
+        sub,
+        sid,
+        value,
+      ])
+    },
     async policyRevocations(
       signal: AbortSignal,
       options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
@@ -565,7 +623,13 @@ function credentialStore(
       metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, ?)", [handle, backend])
       await factory(backend)(env, handle).write(JSON.stringify(record), signal)
       signal?.throwIfAborted()
-      const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined, backend, legacyCleanup)
+      const previous = publish(
+        handle,
+        record.phase === "active" ? record.grant.sub : undefined,
+        record.phase === "active" ? record.grant.sid : undefined,
+        backend,
+        legacyCleanup,
+      )
       if (record.phase === "active" || record.phase === "revoking") return handle
       if (previous && previous.backend !== "file")
         await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)

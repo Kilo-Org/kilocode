@@ -1,6 +1,6 @@
 import { existsSync } from "fs"
 import { runningFromEvent } from "../session-status"
-import { samePath } from "./project/paths"
+import { foldPath } from "./project/paths"
 import type { AgentManagerConnection } from "./connection"
 import { parseSessionRequestEvent, record, string, type SessionRequestEvent } from "./session-activity-events"
 
@@ -37,9 +37,11 @@ type Request = {
   readonly promise: Promise<void>
 }
 
+type Refresh = { active?: ReturnType<ActivityClient["session"]["active"]> }
+
 type Options = {
   paths: () => string[]
-  load: (dir: string) => Promise<Snapshot>
+  load: (dir: string, refresh: Refresh) => Promise<Snapshot>
   post: (active: string[]) => void
   log: (err: unknown) => void
 }
@@ -51,6 +53,8 @@ type FactoryOptions = {
   status: (sessionID: string, running: boolean) => void
   log: (err: unknown) => void
 }
+
+type ActivityClient = Awaited<ReturnType<FactoryOptions["connection"]["client"]>>
 
 const TYPES = new Set([
   "session.created",
@@ -70,15 +74,11 @@ const TYPES = new Set([
   "global.disposed",
 ])
 
-function normalize(dir: string): string {
-  const value = dir.replace(/\\/g, "/")
+function directoryKey(dir: string): string {
+  const value = foldPath(dir.replace(/\\/g, "/"))
   if (/^[A-Za-z]:\/+$/u.test(value)) return `${value.slice(0, 2)}/`
   const result = value.replace(/\/+$/u, "")
   return result || "/"
-}
-
-function matches(a: string, b: string): boolean {
-  return samePath(normalize(a), normalize(b))
 }
 
 function requestChange(event: SessionRequestEvent): Change {
@@ -87,8 +87,8 @@ function requestChange(event: SessionRequestEvent): Change {
 }
 
 export class WorktreeActivity {
-  private states: State[] = []
-  private cache: string[] = []
+  private states = new Map<string, State>()
+  private cache?: string[]
   private dead = false
 
   constructor(private readonly opts: Options) {}
@@ -101,31 +101,33 @@ export class WorktreeActivity {
   async sync(force = false): Promise<void> {
     if (this.dead) return
 
-    let changed = false
-    const wanted: State[] = []
-    const current = this.states
+    const wanted = new Map<string, State>()
     for (const dir of this.opts.paths()) {
-      const state = this.find(current, wanted, dir)
-      if (!state) continue
-      if (wanted.includes(state)) continue
-      if (state.dir !== dir) changed = true
+      if (typeof dir !== "string" || !dir) continue
+      const key = directoryKey(dir)
+      if (wanted.has(key)) continue
+      const state = this.states.get(key) ?? this.state(dir)
       state.dir = dir
-      wanted.push(state)
+      wanted.set(key, state)
     }
-
-    changed = this.prune(current, wanted) || changed
-    if (wanted.length !== current.length) changed = true
+    for (const [key, state] of this.states) {
+      if (!wanted.has(key)) this.invalidate(state)
+    }
     this.states = wanted
 
+    const refresh: Refresh = {}
     const jobs: Promise<void>[] = []
-    changed = this.load(wanted, force, jobs) || changed
+    for (const state of wanted.values()) {
+      const req = state.request ?? (!state.loaded || force ? this.request(state, refresh) : undefined)
+      if (req) jobs.push(req.promise)
+    }
     await Promise.all(jobs)
-    if (changed) this.publish()
+    this.publish()
   }
 
   replay(): void {
     if (this.dead) return
-    this.opts.post(this.cache.slice())
+    this.opts.post(this.cache?.slice() ?? [])
   }
 
   event(event: unknown, directory?: string): void {
@@ -137,7 +139,7 @@ export class WorktreeActivity {
     if (type === "global.disposed") {
       const dir = string(value.location && record(value.location)?.directory) ?? directory
       if (!dir) return
-      const state = this.states.find((item) => matches(item.dir, dir))
+      const state = this.states.get(directoryKey(dir))
       if (!state) return
       this.invalidate(state)
       state.loaded = false
@@ -149,9 +151,7 @@ export class WorktreeActivity {
     // The server sends session events without a location: find the directory from the session it names.
     const dir =
       directory ?? (type === "session.created" ? string(record(record(value.data)?.location)?.directory) : undefined)
-    const state = dir
-      ? this.states.find((item) => matches(item.dir, dir))
-      : this.states.find((item) => item.sessions.has(change.sessionID) || item.statuses.has(change.sessionID))
+    const state = dir ? this.states.get(directoryKey(dir)) : this.bySession(change.sessionID)
     if (!state) return
     if (state.request) state.request.events.push(change)
     this.apply(state, change)
@@ -160,7 +160,7 @@ export class WorktreeActivity {
 
   pause(): void {
     if (this.dead) return
-    for (const state of this.states) {
+    for (const state of this.states.values()) {
       state.request = undefined
       state.loaded = false
     }
@@ -168,8 +168,8 @@ export class WorktreeActivity {
 
   clear(): void {
     if (this.dead) return
-    for (const state of this.states) this.invalidate(state)
-    this.states = []
+    for (const state of this.states.values()) this.invalidate(state)
+    this.states.clear()
     this.cache = []
     this.opts.post([])
   }
@@ -177,8 +177,8 @@ export class WorktreeActivity {
   dispose(): void {
     if (this.dead) return
     this.dead = true
-    for (const state of this.states) this.invalidate(state)
-    this.states = []
+    for (const state of this.states.values()) this.invalidate(state)
+    this.states.clear()
     this.cache = []
   }
 
@@ -193,39 +193,18 @@ export class WorktreeActivity {
     }
   }
 
-  private find(current: State[], wanted: State[], dir: unknown): State | undefined {
-    if (typeof dir !== "string" || !dir) return undefined
-    return (
-      current.find((item) => matches(item.dir, dir)) ?? wanted.find((item) => matches(item.dir, dir)) ?? this.state(dir)
-    )
-  }
-
-  private prune(current: State[], wanted: State[]): boolean {
-    let changed = false
-    for (const state of current) {
-      if (wanted.includes(state)) continue
-      this.invalidate(state)
-      changed = true
+  private bySession(id: string) {
+    for (const state of this.states.values()) {
+      if (state.sessions.has(id) || state.statuses.has(id)) return state
     }
-    return changed
   }
 
-  private load(wanted: State[], force: boolean, jobs: Promise<void>[]): boolean {
-    let changed = false
-    for (const state of wanted) {
-      const req = state.request ?? (!state.loaded || force ? this.request(state) : undefined)
-      if (req) jobs.push(req.promise)
-      if (req || !state.loaded || force) changed = true
-    }
-    return changed
-  }
-
-  private request(state: State): Request {
+  private request(state: State, refresh: Refresh): Request {
     const req: Request = {
       state,
       events: [],
       promise: Promise.resolve()
-        .then(() => this.opts.load(state.dir))
+        .then(() => this.opts.load(state.dir, refresh))
         .then((snapshot) => this.finish(req, snapshot))
         .catch((err: unknown) => {
           if (this.valid(req)) req.state.loaded = false
@@ -266,7 +245,7 @@ export class WorktreeActivity {
   }
 
   private valid(req: Request): boolean {
-    return !this.dead && req.state.request === req && this.states.includes(req.state)
+    return !this.dead && req.state.request === req && this.states.get(directoryKey(req.state.dir)) === req.state
   }
 
   private invalidate(state: State): void {
@@ -357,6 +336,7 @@ export class WorktreeActivity {
   }
 
   private active(state: State): boolean {
+    if (!state.statuses.size) return false
     const blocked = new Set([...state.permissions.values(), ...state.questions.values()])
     for (const [sessionID, type] of state.statuses) {
       if ((type === "busy" || type === "retry") && !blocked.has(sessionID)) return true
@@ -366,7 +346,13 @@ export class WorktreeActivity {
 
   private publish(): void {
     if (this.dead) return
-    const active = this.states.filter((state) => this.active(state)).map((state) => state.dir)
+    const active: string[] = []
+    for (const state of this.states.values()) {
+      if (this.active(state)) active.push(state.dir)
+    }
+    // A reconnect can load many identical snapshots. Explicit replay still reaches a new webview.
+    const prior = this.cache
+    if (prior && prior.length === active.length && active.every((dir, index) => prior[index] === dir)) return
     this.cache = active.slice()
     this.opts.post(active)
   }
@@ -377,11 +363,13 @@ export function createWorktreeActivity(opts: FactoryOptions) {
     // The server has no Location for a worktree folder deleted on disk, so its load would fail and be retried on
     // every state push. Its sessions cannot run either; the folder loads again once it is restored.
     paths: () => opts.paths().filter((dir) => existsSync(dir)),
-    load: async (dir) => {
+    load: async (dir, refresh) => {
       const client = await opts.connection.client()
+      // The active set is server-wide. Share it within this refresh, never across reconnects.
+      refresh.active ??= client.session.active()
       const [sessions, active, permission, form] = await Promise.all([
         client.session.list({ directory: dir, parentID: null }),
-        client.session.active(),
+        refresh.active,
         client.permission.request.list({ location: { directory: dir } }),
         client.form.list({ location: { directory: dir } }),
       ])

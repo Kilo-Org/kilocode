@@ -7,7 +7,7 @@
  * project additionally flow into the shared signals the interactive body reads.
  */
 
-import { createSignal } from "solid-js"
+import { batch, createSignal, onCleanup } from "solid-js"
 import type {
   AgentManagerLocalStatsMessage,
   AgentManagerPRStatusMessage,
@@ -33,8 +33,26 @@ export interface ProjectLiveDeps {
 export function createProjectLive(deps: ProjectLiveDeps) {
   const [stats, setStats] = createSignal<Record<string, Record<string, WorktreeGitStats>>>({})
   const [local, setLocal] = createSignal<Record<string, LocalGitStats>>({})
-  const [prs, setPrs] = createSignal<Record<string, Record<string, PRStatus | null>>>({})
   const [sessions, setSessions] = createSignal<Record<string, ProjectSessionInfo[]>>({})
+
+  // A poll sends one message per checkout. Publish a single snapshot per project before the next paint.
+  // Bind untagged messages to the store at receipt, even if the user switches projects before the flush.
+  const pending = new Map<ReturnType<ProjectLiveDeps["ensure"]>, Record<string, PRStatus | null>>()
+  let frame: number | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const cancel = () => {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    clearTimeout(timer)
+    frame = undefined
+  }
+  onCleanup(cancel)
+  const flush = () => {
+    cancel()
+    batch(() => {
+      pending.forEach((changes, store) => store.setPrStatuses((prev) => ({ ...prev, ...changes })))
+      pending.clear()
+    })
+  }
 
   /** Route one stats/PR message; returns true when the message was consumed. */
   const apply = (msg: ExtensionMessage): boolean => {
@@ -54,9 +72,15 @@ export function createProjectLive(deps: ProjectLiveDeps) {
     }
     if (msg.type === "agentManager.prStatus") {
       const ev = msg as AgentManagerPRStatusMessage
-      deps.ensure(ev.projectId).setPrStatuses((prev) => ({ ...prev, [ev.worktreeId]: ev.pr }))
-      if (ev.projectId)
-        setPrs((prev) => ({ ...prev, [ev.projectId!]: { ...prev[ev.projectId!], [ev.worktreeId]: ev.pr } }))
+      const store = deps.ensure(ev.projectId)
+      const changes = pending.get(store) ?? {}
+      changes[ev.worktreeId] = ev.pr
+      pending.set(store, changes)
+      if (frame === undefined) {
+        frame = requestAnimationFrame(flush)
+        // A hidden webview can stop receiving animation frames.
+        timer = setTimeout(flush, 16)
+      }
       return true
     }
     if (msg.type === "agentManager.projectSessions") {
@@ -72,9 +96,8 @@ export function createProjectLive(deps: ProjectLiveDeps) {
     const keep = <T>(prev: Record<string, T>) => Object.fromEntries(Object.entries(prev).filter(([id]) => ids.has(id)))
     setStats((prev) => keep(prev))
     setLocal((prev) => keep(prev))
-    setPrs((prev) => keep(prev))
     setSessions((prev) => keep(prev))
   }
 
-  return { stats, local, prs, sessions, apply, prune }
+  return { stats, local, sessions, apply, prune }
 }

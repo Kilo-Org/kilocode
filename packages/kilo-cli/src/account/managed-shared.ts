@@ -9,6 +9,7 @@ import {
   type Environment,
   type GatewayMint,
   type Grant,
+  type OrganizationFlow,
   type PolicyGrant,
   SignInRefusedError,
 } from "./uts"
@@ -111,6 +112,12 @@ export type ManagedOrganizationInteraction = {
    * Omitted means an explicit user action, which may fall back to interactive authorization.
    */
   interactive?: boolean
+  /**
+   * How an interactive authorization reaches the user. `auto` resolves to the device flow on a host without a local
+   * browser (SSH, headless Linux, VS Code Remote) and otherwise falls back to it when the browser cannot run.
+   * Omitted keeps the legacy choice: browser only, with the device fallback when `display` is set.
+   */
+  flow?: OrganizationFlow
 }
 
 export type ManagedPolicyToken = {
@@ -136,6 +143,20 @@ export type ManagedSetOrganizationResult = {
   /** The new selection committed durably, but revoking a previous policy grant is still pending. */
   revocationPending?: true
 }
+
+/** The device challenge of an organization switch waiting for the user's approval in their own browser. */
+export type ManagedOrganizationChallenge = {
+  kind: "device"
+  url: string
+  code: string
+  completeUrl?: string
+  expiresAt?: number
+}
+
+/** The first step of a challenge-aware switch: done at once, or waiting on the returned attempt's challenge. */
+export type ManagedOrganizationStart =
+  | { status: "completed"; result: ManagedSetOrganizationResult }
+  | ({ status: "pending"; attemptID: string } & ManagedOrganizationChallenge)
 
 export type ManagedAccount = {
   authorize(flow: "device" | "loopback", signal: AbortSignal): Promise<ManagedAuthorization>
@@ -173,6 +194,20 @@ export type ManagedAccount = {
     expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult>
+  /**
+   * Starts a switch that may need the user's approval: a switch that needs none completes in this call; otherwise
+   * it returns the challenge at once while the one active attempt keeps running until `completeOrganization`.
+   */
+  startOrganization(
+    org: string | null,
+    expectedVersion?: string,
+    options?: { flow?: OrganizationFlow },
+    signal?: AbortSignal,
+  ): Promise<ManagedOrganizationStart>
+  /** Waits for the pending attempt; aborting `signal` cancels it. An unknown or replaced attempt is `expired`. */
+  completeOrganization(attemptID: string, signal?: AbortSignal): Promise<ManagedSetOrganizationResult>
+  /** Cancels the active attempt (only that one when `attemptID` is given). */
+  cancelOrganization(attemptID?: string): void
   policyToken(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<ManagedPolicyToken>
   autoRoutingToken(
     accountVersion: string,
@@ -217,6 +252,7 @@ export type ManagedDetail =
   | "policy_unavailable"
   | "organization_access_blocked"
   | "grant_limit"
+  | "browser_unavailable"
 
 /** A refusal that also names its detail, for the user-facing copy of one organization selection. */
 export function organizationRefusal(reason: ManagedFailure, detail: ManagedDetail) {
@@ -241,6 +277,11 @@ export interface AccountStore {
   cachePolicy?(policy: PolicyGrant): Promise<void>
   cachedPolicy?(org: string, grant: Grant, signal?: AbortSignal): Promise<PolicyGrant | undefined>
   evictPolicy?(org: string, sid: string): Promise<void>
+  windowOrganization?(sub: string): { org: string | null } | undefined
+  rememberWindowOrganization?(sub: string, org: string | null): void
+  clearWindowOrganization?(): void
+  windowSessionOrganization?(window: string, sub: string, sid: string): { org: string | null } | undefined
+  rememberWindowSessionOrganization?(window: string, sub: string, sid: string, org: string | null): void
   policyRevocations?(
     signal: AbortSignal,
     options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
@@ -289,7 +330,7 @@ export interface AccountClient {
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
-    deviceFallback?: boolean,
+    flow?: OrganizationFlow,
   ): Promise<PolicyGrant>
   /**
    * Mints an organization policy grant at `/token` from the primary grant, without any browser. The result reuses

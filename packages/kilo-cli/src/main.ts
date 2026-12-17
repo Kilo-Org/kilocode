@@ -70,7 +70,7 @@ const Handlers = Runtime.handlers(KiloCommands, {
   acp: () => import("@opencode/cli/commands/handlers/acp"),
   api: () => import("@opencode/cli/commands/handlers/api"),
   auth: {
-    list: () => import("@opencode/cli/commands/handlers/auth/list"),
+    list: () => import("./commands/auth-list"),
     login: () => import("@opencode/cli/commands/handlers/auth/login"),
     logout: () => import("@opencode/cli/commands/handlers/auth/logout"),
     export: () => import("@opencode/cli/commands/handlers/auth/export"),

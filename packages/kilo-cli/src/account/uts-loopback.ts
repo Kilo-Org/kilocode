@@ -21,9 +21,29 @@ export class OrganizationAccessBlockedError extends AccountError {
   }
 }
 
-export type Display = (
-  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
-) => void
+/** The browser-only organization flow could not run: no loopback listener, or the browser did not open. */
+export class BrowserUnavailableError extends AccountError {
+  readonly reason = "browser_unavailable"
+  constructor() {
+    super("Kilo could not open your browser to confirm the organization change")
+  }
+}
+
+/** A device challenge carries the prefilled verification URL and its absolute expiry (epoch ms) when known. */
+export type Challenge =
+  | { kind: "browser"; url: string }
+  | { kind: "device"; url: string; code: string; completeUrl?: string; expiresAt?: number }
+
+export type Display = (challenge: Challenge) => void
+
+/**
+ * How an organization authorization reaches the user: `browser` is loopback only, `device` is the device flow only,
+ * and `auto` tries the loopback first and falls back to the device flow when it cannot run.
+ */
+export type OrganizationFlow = "auto" | "browser" | "device"
+
+/** Why the loopback flow produced no code: the listener could not bind, or the browser could not open. */
+export type LoopbackFailure = "listener_unavailable" | "browser_unavailable"
 
 type Callback =
   | { kind: "code"; code: string; receivedAt: number }
@@ -122,7 +142,7 @@ export async function loopback(
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
   org?: string,
-): Promise<AuthorizationCode | undefined> {
+): Promise<AuthorizationCode | LoopbackFailure> {
   const state = randomBytes(32).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
   const callback = Promise.withResolvers<Callback>()
@@ -147,7 +167,7 @@ export async function loopback(
   const listening = Promise.withResolvers<boolean>()
   server.once("error", () => listening.resolve(false))
   server.listen(0, LOOPBACK, () => listening.resolve(true))
-  if (!(await listening.promise)) return undefined
+  if (!(await listening.promise)) return "listener_unavailable"
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(SIGN_IN_TIMEOUT)])
   try {
     const address = server.address()
@@ -156,17 +176,17 @@ export async function loopback(
     const redirect = "http://" + host + CALLBACK
     const url = authorizeUrl(issuer, redirect, { scope, state, verifier, jkt, org })
     display({ kind: "browser", url })
-    const ready = Promise.withResolvers<Callback | undefined>()
+    const ready = Promise.withResolvers<Callback | "browser_unavailable">()
     const abort = () =>
       ready.reject(new AccountError(signal.aborted ? "Kilo sign-in cancelled" : "Kilo browser sign-in expired"))
     if (deadline.aborted) abort()
     else {
       deadline.addEventListener("abort", abort, { once: true })
       void callback.promise.then(ready.resolve)
-      void open(url).catch(() => ready.resolve(undefined))
+      void open(url).catch(() => ready.resolve("browser_unavailable"))
     }
     const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
-    if (!result) return undefined
+    if (result === "browser_unavailable") return result
     if (result.kind === "error") throw resultError(result)
     return { code: result.code, receivedAt: result.receivedAt, redirect, verifier }
   } finally {

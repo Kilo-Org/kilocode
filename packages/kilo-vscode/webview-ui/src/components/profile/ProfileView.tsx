@@ -16,6 +16,7 @@ import {
   selectionOf,
 } from "../../v2/profile-organization"
 import DeviceAuthCard from "./DeviceAuthCard"
+import OrgDeviceChallengeCard from "./OrgDeviceChallengeCard"
 import { ProviderUsageCards } from "./ProviderUsageCards"
 
 export interface ProfileViewProps {
@@ -159,9 +160,14 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     const phase = props.profile.orgSwitch()
     return phase.kind === "switching" ? phase : undefined
   })
+  // An SSO organization approved through the device flow: the code and the browser link, until approval or Cancel.
+  const orgChallenge = createMemo(() => {
+    const phase = props.profile.orgSwitch()
+    return phase.kind === "challenge" ? phase : undefined
+  })
   const orgBusy = createMemo(() => {
     const kind = props.profile.orgSwitch().kind
-    return kind === "switching" || kind === "reconciling"
+    return kind === "switching" || kind === "challenge" || kind === "reconciling"
   })
 
   // A committed switch keeps saying what still needs attention, with no Retry that would repeat the mutation.
@@ -564,6 +570,19 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
               </Button>
             </div>
           </Card>
+        </Show>
+
+        <Show when={orgChallenge()}>
+          {(phase) => (
+            <OrgDeviceChallengeCard
+              url={phase().url}
+              completeUrl={phase().completeUrl}
+              code={phase().code}
+              expiresAt={phase().expiresAt}
+              onOpen={(url) => v2.open(url, true)}
+              onCancel={() => props.profile.cancelOrganization()}
+            />
+          )}
         </Show>
 
         <Show when={orgWarning()}>

@@ -834,9 +834,15 @@ describe("KiloGatewayPlugin", () => {
               type: "failed",
             })
 
-            // Switching back to personal when `/api/openrouter/models` is down (503) serves the last good personal list.
+            // Legacy organization.start delegates to set and completes immediately; complete/cancel stay inert.
             backend.state.modelsStatus = 503
-            yield* rpc.call("kilocode.gateway", "organization.set", { organizationID: null })
+            expect(yield* rpc.call("kilocode.gateway", "organization.start", { organizationID: null })).toEqual({
+              status: "completed",
+            })
+            expect(
+              yield* rpc.call("kilocode.gateway", "organization.complete", { attemptID: "unused" }).pipe(Effect.flip),
+            ).toMatchObject({ type: "not_available_in_this_mode" })
+            expect(yield* rpc.call("kilocode.gateway", "organization.cancel", { attemptID: "unused" })).toEqual({})
             expect(
               (yield* models.available())
                 .filter((item) => item.providerID === kilo)

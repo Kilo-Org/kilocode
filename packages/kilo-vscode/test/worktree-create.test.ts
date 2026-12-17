@@ -8,6 +8,7 @@ import {
   type CreateWorktreeOnDiskContext,
   type WorktreeCreationFailure,
 } from "../src/agent-manager/worktree-create"
+import { WorktreeCreationBatch } from "../src/agent-manager/worktree-batch"
 import type { AgentManagerOutMessage } from "../src/agent-manager/types"
 
 const tempDirs: string[] = []
@@ -62,7 +63,7 @@ describe("createWorktreeOnDisk", () => {
     expect(logs.some((line) => line.includes("This repository has no commits yet."))).toBe(true)
   })
 
-  it("starts from an explicit base branch over the configured default", async () => {
+  it("honors explicit and configured bases in one batch, resolving each at checkout time", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "kilo-wt-base-"))
     tempDirs.push(root)
     const git = (...args: string[]) => {
@@ -94,10 +95,19 @@ describe("createWorktreeOnDisk", () => {
       log: () => {},
     } as unknown as CreateWorktreeOnDiskContext
 
-    const value = await createWorktreeOnDisk(ctx, { baseBranch: "release/1.0", branchName: "release-fix" })
+    const batch = new WorktreeCreationBatch()
+    const value = await createWorktreeOnDisk(ctx, { baseBranch: "release/1.0", branchName: "release-fix", batch })
 
     expect(value?.result.parentBranch).toBe("release/1.0")
     expect(added[0]?.parentBranch).toBe("release/1.0")
     expect(git("-C", value!.result.path, "rev-parse", "HEAD")).toBe(release)
+
+    const first = await createWorktreeOnDisk(ctx, { branchName: "worker", batch })
+    expect(first?.result.parentBranch).toBe("main")
+    expect(git("-C", first!.result.path, "rev-parse", "HEAD")).toBe(git("rev-parse", "main"))
+    git("commit", "--allow-empty", "-m", "advance main")
+    const second = await createWorktreeOnDisk(ctx, { branchName: "worker", batch })
+    expect(second?.result.branch).toBe("worker-2")
+    expect(git("-C", second!.result.path, "rev-parse", "HEAD")).toBe(git("rev-parse", "main"))
   }, 60_000)
 })

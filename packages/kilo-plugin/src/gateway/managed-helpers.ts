@@ -122,6 +122,11 @@ export interface ManagedSetOrganizationResult {
   readonly revocationPending?: true
 }
 
+/** The first step of a challenge-aware switch: done at once, or the device challenge of the pending attempt. */
+export type ManagedOrganizationStart =
+  | { readonly status: "completed"; readonly result: ManagedSetOrganizationResult }
+  | KiloGatewayRpc.OrganizationChallenge
+
 /** The driver of the managed sign-in, injected by the CLI host (`createManagedAccount()` in the CLI account layer). */
 export interface ManagedAccountController {
   /** Exact legacy Kilo row presence from the host's live credential service; it carries no credential data. */
@@ -167,6 +172,16 @@ export interface ManagedAccountController {
     signal?: AbortSignal,
     expectedVersion?: string,
   ) => Promise<ManagedSetOrganizationResult>
+  /** Starts a switch: completes it when it needs no approval, else returns the device challenge of one attempt. */
+  readonly startOrganization?: (
+    org: string | null,
+    expectedVersion?: string,
+    options?: { flow?: "auto" | "browser" | "device" },
+    signal?: AbortSignal,
+  ) => Promise<ManagedOrganizationStart>
+  /** Waits for the pending attempt; aborting `signal` cancels it. */
+  readonly completeOrganization?: (attemptID: string, signal?: AbortSignal) => Promise<ManagedSetOrganizationResult>
+  readonly cancelOrganization?: (attemptID?: string) => void
   readonly policyToken?: (signal?: AbortSignal, options?: { fresh?: boolean }) => Promise<ManagedPolicyToken>
   readonly autoRoutingToken?: (
     accountVersion: string,
@@ -348,6 +363,8 @@ const organizationDetails: Record<string, string> = {
   personal_account_disabled: "Personal account access is disabled.",
   organization_unknown: "The selected organization is no longer available.",
   policy_unavailable: "Could not verify the selected organization's policy. Try again.",
+  browser_unavailable:
+    "Could not open your browser to confirm the organization change. Retry or run `kilo account select-organization <id> --device`.",
   organization_access_blocked:
     "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
 }

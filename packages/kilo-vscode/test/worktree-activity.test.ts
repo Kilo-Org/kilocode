@@ -81,7 +81,7 @@ describe("WorktreeActivity", () => {
     const { activity, posts } = make(load)
     await activity.sync(true)
 
-    expect(load).toHaveBeenCalledWith(WT)
+    expect(load).toHaveBeenCalledWith(WT, expect.any(Object))
     expect(posts.at(-1)).toEqual([WT])
 
     activity.event({ type: "permission.asked", data: { id: "p2", sessionID: "s1" } }, WT)
@@ -214,6 +214,29 @@ describe("WorktreeActivity", () => {
     activity.dispose()
   })
 
+  it("reuses equivalent paths, skips duplicate activity and still replays to a new view", async () => {
+    const posts: string[][] = []
+    const loads: string[] = []
+    const activity = new WorktreeActivity({
+      paths: () => [WT, `${WT}/`, WT.replaceAll("/", "\\"), "/other"],
+      load: async (dir) => {
+        loads.push(dir)
+        return { statuses: {}, permissions: [], questions: [] }
+      },
+      post: (value) => posts.push(value),
+      log: () => {},
+    })
+    await activity.sync()
+    await activity.sync()
+    expect(loads).toEqual([WT, "/other"])
+    activity.event({ type: "session.execution.started", data: { sessionID: "s1" } }, `${WT}/`)
+    activity.event({ type: "session.status", data: { sessionID: "s1", status: { type: "busy" } } }, WT)
+    expect(posts).toEqual([[], [WT]])
+    activity.replay()
+    expect(posts).toEqual([[], [WT], [WT]])
+    activity.dispose()
+  })
+
   it("follows the connection: pause while connecting, clear when it drops, reload when it returns", async () => {
     const stateListener: { fn?: (state: "connecting" | "connected" | "disconnected") => void } = {}
     let current: "connecting" | "connected" | "disconnected" = "connected"
@@ -267,6 +290,8 @@ describe("WorktreeActivity", () => {
   it("does not load a worktree folder deleted on disk until it is restored", async () => {
     const gone = path.join(HOME, "deleted")
     const loaded: string[] = []
+    const active = mock(async () => ({ s1: { type: "busy" } }))
+    const posts: string[][] = []
     const errors: unknown[] = []
     const connection = {
       client: async () => ({
@@ -275,9 +300,9 @@ describe("WorktreeActivity", () => {
             loaded.push(input.directory)
             // The server answers a missing folder with LocationNotFoundError.
             if (!existsSync(input.directory)) throw new Error(`Location not found: ${input.directory}`)
-            return { data: [] }
+            return { data: [{ id: input.directory === LIVE ? "s1" : "s2" }] }
           },
-          active: async () => ({}),
+          active,
         },
         permission: { request: { list: async () => ({ data: [] }) } },
         form: { list: async () => ({ data: [] }) },
@@ -289,7 +314,7 @@ describe("WorktreeActivity", () => {
     const activity = createWorktreeActivity({
       connection: connection as never,
       paths: () => [LIVE, gone],
-      post: () => {},
+      post: (dirs) => posts.push(dirs),
       status: () => {},
       log: (err) => errors.push(err),
     })
@@ -304,6 +329,11 @@ describe("WorktreeActivity", () => {
     mkdirSync(gone)
     await activity.sync()
     expect(loaded).toEqual([LIVE, gone])
+    expect(active).toHaveBeenCalledTimes(2)
+    // Both directories reload, sharing one fresh snapshot filtered by session.
+    await activity.sync(true)
+    expect(active).toHaveBeenCalledTimes(3)
+    expect(posts.at(-1)).toEqual([LIVE])
     activity.dispose()
   })
 

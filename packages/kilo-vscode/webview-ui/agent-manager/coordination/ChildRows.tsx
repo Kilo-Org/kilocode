@@ -160,7 +160,13 @@ export const ChildRows: Component<RowActions & {
   let group!: HTMLDivElement
   let source: { pointer: number; title: string; drop: PromptMentionDrop }
   const [dragging, setDragging] = createSignal<string>()
+  const visibility = new IntersectionObserver((entries) => {
+    for (const entry of entries) entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting)
+  })
+  onCleanup(() => visibility.disconnect())
   const drag = (element: HTMLElement, item: () => SidebarChild) => {
+    visibility.observe(element)
+    onCleanup(() => visibility.unobserve(element))
     // Index reuses the element when workers change. Snapshot the current worker on pickup.
     const draggable = createDraggable(createUniqueId())
     draggable.ref(element)
@@ -190,11 +196,11 @@ export const ChildRows: Component<RowActions & {
   const vscode = useBridge()
   const restart = (sessionId: string) =>
     vscode.postMessage({ type: "agentManager.restartWorker", sessionId, projectId: props.project })
-  // Index can reuse a slot for another worker. Dispose its open menu when the checkout changes.
+  // Index can replace a live row with a freed one. Keep the checkout bound until the old actions are disposed.
   const row = (item: () => SidebarChild) => (
     <Show
       keyed
-      when={item().worktree?.id}
+      when={item().worktree}
       fallback={
         <Show
           keyed
@@ -216,7 +222,7 @@ export const ChildRows: Component<RowActions & {
         </Show>
       }
     >
-      <LiveChild {...props} item={item()} drag={drag} worktree={item().worktree!} restart={restart} />
+      {(worktree) => <LiveChild {...props} item={item()} drag={drag} worktree={worktree} restart={restart} />}
     </Show>
   )
   return (

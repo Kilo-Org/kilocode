@@ -12,6 +12,7 @@ import { beginBoot, prepareSession, type CreationBoot } from "./provider-lifecyc
 import { sessionCreateBody } from "./session-create"
 import { childMetadata } from "./coordination/links"
 import { isDeletingSession, isDeletingWorktree } from "./coordination/cascade"
+import { WorktreeCreationBatch } from "./worktree-batch"
 
 const LABEL_MAX = 28
 const PREFIX = new Set(["feat", "fix", "chore", "bug", "issue", "task", "branch"])
@@ -67,6 +68,7 @@ export interface ToolDeps {
     baseBranch?: string
     name?: string
     label?: string
+    batch?: WorktreeCreationBatch
   }) => Promise<WorktreeCreated | null>
   claimRequest?: (requestID: string) => boolean
   cleanupWorktree: (wid: string, dir: string) => Promise<void>
@@ -265,8 +267,9 @@ async function worktree(
   client: OpenCodeClient,
   task: ToolTask,
   planned: ReturnType<typeof planToolWorktree>,
-  groupId?: string,
-  source?: ToolSource,
+  groupId: string | undefined,
+  source: ToolSource | undefined,
+  batch: WorktreeCreationBatch,
 ) {
   const parentId = source?.sender?.from
   if (parentRemoved(deps.getState(), parentId)) {
@@ -281,6 +284,7 @@ async function worktree(
     baseBranch: clean(task.baseBranch),
     name: planned.name,
     label: planned.label,
+    batch,
   })
   timing.mark("create")
   if (!created) {
@@ -400,6 +404,7 @@ export async function startFromTool(deps: ToolDeps, req: ToolRequest): Promise<v
 
   const planned =
     req.mode === "worktree" ? req.tasks.map((task, i) => planToolWorktree(task, i, total, versions)) : undefined
+  const batch = new WorktreeCreationBatch()
   deps.post({
     type: "agentManager.multiVersionProgress",
     projectId,
@@ -421,7 +426,7 @@ export async function startFromTool(deps: ToolDeps, req: ToolRequest): Promise<v
       const done =
         req.mode === "local"
           ? await local(deps, client, task, req.directory, source, req.worktreeID)
-          : await worktree(deps, client, task, planItem!, groupId, source)
+          : await worktree(deps, client, task, planItem!, groupId, source, batch)
       if (done) state.ok++
       // Session creation can fail after checkout, without an error carrying the reservation ID.
       if (!done) releaseReservation(deps, projectId, planItem)
