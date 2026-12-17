@@ -188,6 +188,20 @@ describe("normalizeUrls", () => {
       expect(normalizeUrls("https://\u0430pitest.com\\@evil.com/")).toBe("https://xn--pitest-2nf.com\\@evil.com/")
     })
 
+    test("skips extra leading slashes and backslashes after scheme without duplicating host", () => {
+      expect(normalizeUrls("https:///example.com/")).toBe("https:///example.com/")
+      expect(normalizeUrls("https://\\example.com/")).toBe("https://\\example.com/")
+      expect(normalizeUrls("https://///\\\\example.com/")).toBe("https://///\\\\example.com/")
+    })
+
+    test("punycodes IDN hostnames after extra leading slashes or backslashes", () => {
+      expect(normalizeUrls("https:///\u0430pitest.com/")).toBe("https:///xn--pitest-2nf.com/")
+      expect(normalizeUrls("https://\\\u0430pitest.com/")).toBe("https://\\xn--pitest-2nf.com/")
+      expect(normalizeUrls("https:///user:pass@\u0430pitest.com:8443/p?q=1#f")).toBe(
+        "https:///user:pass@xn--pitest-2nf.com:8443/p?q=1#f",
+      )
+    })
+
     test("preserves a URL that fails to parse verbatim", () => {
       const malformed = "https://[unclosed"
       expect(normalizeUrls(malformed)).toBe(malformed)

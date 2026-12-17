@@ -24,20 +24,24 @@ export function normalizeUrls(text: string) {
     try {
       const parsed = new URL(stripped)
       // Locate the raw hostname inside the authority so only that slice is
-      // replaced. The authority ends at the first "/", "\\", "?" or "#" (the URL
-      // parser treats "\\" like "/" for http), userinfo ends at the last "@",
-      // and the hostname ends at the port colon (or the closing "]" of an IPv6
-      // literal). Using href would add a trailing slash to bare origins.
-      const afterScheme = stripped.indexOf("//") + 2
-      const end = stripped.slice(afterScheme).search(/[/\\?#]/)
-      const authority = end === -1 ? stripped.slice(afterScheme) : stripped.slice(afterScheme, afterScheme + end)
+      // replaced. For http/https, the URL parser skips any extra leading "/"
+      // or "\\" right after "//", the authority ends at the first "/", "\\",
+      // "?" or "#", userinfo ends at the last "@", and the hostname ends at
+      // the port colon (or the closing "]" of an IPv6 literal). Using href
+      // would add a trailing slash to bare origins.
+      const scheme = stripped.indexOf("//") + 2
+      const offset = stripped.slice(scheme).search(/[^/\\]/)
+      if (offset === -1) return match
+      const base = scheme + offset
+      const end = stripped.slice(base).search(/[/\\?#]/)
+      const authority = end === -1 ? stripped.slice(base) : stripped.slice(base, base + end)
       const at = authority.lastIndexOf("@") + 1
-      const start = afterScheme + at
+      const start = base + at
       const host = authority.slice(at)
       const stop = host.startsWith("[") ? host.indexOf("]") + 1 : host.indexOf(":")
-      const rawHostname = stop <= 0 ? host : host.slice(0, stop)
-      if (rawHostname === parsed.hostname) return match // plain ASCII — nothing to change
-      return stripped.slice(0, start) + parsed.hostname + stripped.slice(start + rawHostname.length) + tail
+      const raw = stop <= 0 ? host : host.slice(0, stop)
+      if (!raw || raw === parsed.hostname) return match // plain ASCII — nothing to change
+      return stripped.slice(0, start) + parsed.hostname + stripped.slice(start + raw.length) + tail
     } catch {
       return match
     }
