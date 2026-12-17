@@ -1250,6 +1250,7 @@ export const dict = {
   "profile.policyOrganization.rateLimitedRetry": "組織變更過於頻繁。請在 {{seconds}} 秒後再試。",
   "profile.policyOrganization.challenge": "請在瀏覽器中開啟的頁面上確認此代碼以變更組織。",
   "profile.policyOrganization.challengeExpires": "代碼將在 {{time}} 後到期",
+  "profile.policyOrganization.browserChallenge": "請在瀏覽器中完成組織變更。",
   "profile.policyOrganization.accountMismatch": "請在瀏覽器中使用與 VS Code 相同的 Kilo 帳戶核准這項變更。",
   "profile.switchingAccount": "正在切換帳戶…",
   "profile.unavailableAccount": "無法使用的帳戶",

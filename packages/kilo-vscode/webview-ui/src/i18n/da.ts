@@ -1368,6 +1368,7 @@ export const dict = {
   "profile.policyOrganization.challenge":
     "Bekræft denne kode på siden, der blev åbnet i din browser, for at skifte organisation.",
   "profile.policyOrganization.challengeExpires": "Koden udløber om {{time}}",
+  "profile.policyOrganization.browserChallenge": "Fuldfør organisationsændringen i din browser.",
   "profile.policyOrganization.accountMismatch":
     "Godkend ændringen i din browser med den samme Kilo-konto som i VS Code.",
   "profile.switchingAccount": "Skifter konto…",

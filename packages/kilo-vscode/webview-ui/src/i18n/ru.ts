@@ -1373,6 +1373,7 @@ export const dict = {
   "profile.policyOrganization.challenge":
     "Подтвердите этот код на странице, открытой в браузере, чтобы сменить организацию.",
   "profile.policyOrganization.challengeExpires": "Код истекает через {{time}}",
+  "profile.policyOrganization.browserChallenge": "Завершите смену организации в браузере.",
   "profile.policyOrganization.accountMismatch":
     "Одобрите изменение в браузере с тем же аккаунтом Kilo, что и в VS Code.",
   "profile.switchingAccount": "Переключение аккаунта…",

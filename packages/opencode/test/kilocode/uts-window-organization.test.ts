@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
 import { fileCredentials } from "../../src/kilocode/account/file"
-import type { LocalAccount } from "../../src/kilocode/account/local"
+import { accountLocation, type LocalAccount } from "../../src/kilocode/account/local"
 import {
   managedAccount,
   organizationScope,
@@ -427,6 +427,71 @@ test.skipIf(process.platform === "win32")(
           denied: { reason: "credential_rejected" },
         })
       }
+    }
+  },
+  60_000,
+)
+
+test.skipIf(process.platform === "win32")(
+  "policy-less organizationRequired record preserves organization_locked refusal even when KILO_ORG_ID override is set",
+  async () => {
+    const org = randomUUID()
+    const root = await mkdtemp(join(tmpdir(), "kilo-org-req-override-"))
+    try {
+      const base: Record<string, string | undefined> = {
+        ...process.env,
+        HOME: root,
+        XDG_DATA_HOME: root,
+        KILO_CLI_UTS_ENVIRONMENT: "development",
+        KILO_ORG_ID: org,
+      }
+      delete base.KILO_ORGANIZATION_ID
+      delete base.KILO_ORGANIZATION_SCOPE
+      const storeDir = accountLocation(process.platform, base, root).dir
+      await withAccountStore(
+        storeDir,
+        "development",
+        async (store) => {
+          store.verify(grant.sub)
+          await store.write({ phase: "active", grant, organizationRequired: "organization_locked" })
+        },
+        undefined,
+        async () => ({ name: "file", factory: fileCredentials(storeDir) }),
+      )
+      const script = `
+        import { Effect } from "effect"
+        import { Auth } from "./src/auth"
+        import { admit, resolve } from "./src/kilocode/permission/managed-context"
+        import { TestConfig } from "./test/fixture/config"
+        const auth = await Effect.runPromise(Auth.Service.pipe(Effect.provide(Auth.defaultLayer)))
+        const state = await Effect.runPromise(resolve(auth, TestConfig.make()))
+        const admitted = await Effect.runPromise(Effect.result(admit(auth, TestConfig.make())))
+        console.log(JSON.stringify({
+          state: { status: state.status, organization: state.organization, reason: state.reason },
+          local: !!state.local,
+          denied: admitted._tag === "Failure" ? { reason: admitted.failure.reason, message: admitted.failure.message } : null,
+        }))
+      `
+      const child = Bun.spawn([process.execPath, "--conditions=browser", "-e", script], {
+        cwd: join(import.meta.dir, "../.."),
+        env: base,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const [exit, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+      if (exit !== 0) throw new Error("org-required override probe failed: " + stderr)
+      const result = JSON.parse(stdout.trim().split("\n").at(-1)!)
+      expect(result).toMatchObject({
+        state: { status: "unavailable", organization: org, reason: "unauthorized" },
+        local: false,
+        denied: { reason: "organization_locked" },
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
     }
   },
   60_000,

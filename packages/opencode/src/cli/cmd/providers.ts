@@ -276,7 +276,11 @@ export const ProvidersListCommand = effectCmd({
       import("@/kilocode/account/status").then((status) => status.readLocalManagedAccountSummary()),
     )
     if (managed?.state === "active") {
-      const scope = managed.organizationId ? "organization " + managed.organizationId : "personal"
+      const scope = managed.organizationId
+        ? "organization " + managed.organizationId
+        : managed.organizationRequired
+          ? "organization required"
+          : "personal"
       yield* Prompt.log.info(`Kilo ${UI.Style.TEXT_DIM}managed account (${scope})`)
     }
     if (managed?.state === "revoking") {

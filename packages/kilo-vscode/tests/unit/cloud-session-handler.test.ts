@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { Identifier } from "@opencode-ai/core/id/id"
 import {
   handleImportAndSend,
   handleRequestCloudSessions,
@@ -290,6 +291,81 @@ describe("cloud session preview handler", () => {
     )
     expect(notices).toEqual(args ? [] : ["Goal paused"])
     expect(sent).toContainEqual({ type: "sessionCommandCompleted", messageID: "message" })
+  })
+
+  it("mints a post-import messageID newer than imported messages for both prompt and command while keeping caller messageID on webview events", async () => {
+    const sent: unknown[] = []
+    const recorded: Array<{ messageId: string; sessionId: string }> = []
+    const confirmed: Array<string | undefined> = []
+    const prompted: Array<string | undefined> = []
+    const commanded: Array<string | undefined> = []
+    const importUpdated = Date.now() + 500
+    const importedID = Identifier.create("msg", "ascending", importUpdated)
+    const stalePreImport = Identifier.create("msg", "ascending", 1_000)
+    const ctx: CloudSessionContext = {
+      ...context(sent),
+      connectionService: {
+        recordMessageSessionId: (messageId, sessionId) => recorded.push({ messageId, sessionId }),
+      },
+      runWithMessageConfirmation: async (id, _label, fn) => {
+        confirmed.push(id)
+        return await fn()
+      },
+      client: {
+        kilo: {
+          cloud: {
+            session: {
+              import: async () => ({
+                data: { id: "local-ses", time: { created: 1_000, updated: importUpdated } },
+              }),
+            },
+          },
+        },
+        session: {
+          promptAsync: async (input: { messageID?: string }) => {
+            prompted.push(input.messageID)
+            throw new Error("network dropped")
+          },
+          command: async (input: { messageID?: string }) => {
+            commanded.push(input.messageID)
+            return { data: { parts: [] } }
+          },
+        },
+      } as unknown as CloudSessionContext["client"],
+    }
+
+    await handleImportAndSend(ctx, "cloud", "Continue", stalePreImport)
+    const promptID = prompted[0]
+    expect(promptID).toBeDefined()
+    expect(promptID).not.toBe(stalePreImport)
+    expect(promptID! > importedID).toBe(true)
+    expect(recorded[0]).toEqual({ messageId: promptID!, sessionId: "local-ses" })
+    expect(confirmed[0]).toBe(promptID)
+    expect(sent).toContainEqual(
+      expect.objectContaining({ type: "sendMessageFailed", sessionID: "local-ses", messageID: stalePreImport }),
+    )
+
+    await handleImportAndSend(
+      ctx,
+      "cloud",
+      "/goal",
+      stalePreImport,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "goal",
+      "pause",
+    )
+    const commandID = commanded[0]
+    expect(commandID).toBeDefined()
+    expect(commandID).not.toBe(stalePreImport)
+    expect(commandID! > importedID).toBe(true)
+    expect(recorded[1]).toEqual({ messageId: commandID!, sessionId: "local-ses" })
+    expect(confirmed[1]).toBe(commandID)
+    expect(sent).toContainEqual({ type: "sessionCommandCompleted", messageID: stalePreImport })
   })
 
   it("reports a failure when the CLI preview request stalls", async () => {

@@ -1286,6 +1286,7 @@ export const dict = {
   "profile.policyOrganization.rateLimitedRetry": "组织变更过于频繁。请在 {{seconds}} 秒后重试。",
   "profile.policyOrganization.challenge": "请在浏览器中打开的页面上确认此代码以变更组织。",
   "profile.policyOrganization.challengeExpires": "代码将在 {{time}} 后过期",
+  "profile.policyOrganization.browserChallenge": "请在浏览器中完成组织更改。",
   "profile.policyOrganization.accountMismatch": "请在浏览器中使用与 VS Code 相同的 Kilo 账户批准此项变更。",
   "profile.switchingAccount": "正在切换账户…",
   "profile.unavailableAccount": "不可用的账户",

@@ -508,14 +508,16 @@ if (process.platform !== "win32") {
           if (prior === tag) return new Response(null, { status: 304, headers: { etag: tag } })
           return Response.json(body, { headers: { etag: tag } })
         })
+        const mac = process.platform === "darwin"
         const server = yield* opencode.serve({
           hostname: "127.0.0.1",
           env: {
             ...env,
+            SHELL: "", // Exercise the native macOS fallback, not the test runner's shell.
             KILO_CONFIG_CONTENT: JSON.stringify({
               ...testProviderConfig(llm.url),
               model: "test/test-model",
-              shell: "/bin/bash",
+              shell: mac ? undefined : "/bin/bash",
               permission: { bash: "allow" },
             }),
           },
@@ -566,9 +568,45 @@ if (process.platform !== "win32") {
           expect(existsSync(join(home, "policy-probe"))).toBe(false)
         }
 
+        const isRecord = (value: unknown): value is Record<string, unknown> =>
+          typeof value === "object" && value !== null
+        const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : [])
+        const tools = Effect.fn("tools")(function* (id: string) {
+          const messages = yield* req(`/session/${id}/message`)
+          return records(messages.body)
+            .flatMap((message) => records(message.parts))
+            .filter((part) => part.type === "tool" && part.tool === "bash")
+            .map((part) => part.state)
+        })
+        const probe = Effect.fn("probe")(function* () {
+          const session = yield* req("/session", {})
+          const id = session.body.id
+          if (typeof id !== "string") throw new Error("Missing probe session ID")
+          yield* llm.reset // A rejected permission may leave the final text reply queued.
+          yield* llm.tool("bash", { command: "print -r -- ${(U):-hello}", description: "Check default zsh" })
+          yield* llm.text("Done")
+          const result = yield* req(`/session/${id}/message`, {
+            agent: "code",
+            model: { providerID: "test", modelID: "test-model" },
+            parts: [{ type: "text", text: "Check the default shell" }],
+          })
+          expect(result.status).toBe(200)
+          return (yield* tools(id)).at(0)
+        })
+        if (mac) {
+          tag = '"disabled-zsh"'
+          body = docs({ shell: { ...layer.shell, allowed_shells: ["bash"] } })
+          expect(yield* reload()).toMatchObject({ status: 200 })
+          expect(yield* probe()).toMatchObject({ status: "error", metadata: { managedPermission: { reason: "denied" } } })
+        }
+
         // Category restrictions must not recategorize or block a built-in shell call.
         tag = '"supported-tools"'
-        body = docs({ shell: layer.shell, mcp_tools: layer.mcp_tools, custom_tools: layer.custom_tools })
+        body = docs({
+          shell: { ...layer.shell, allowed_shells: [mac ? "zsh" : "bash"] },
+          mcp_tools: layer.mcp_tools,
+          custom_tools: layer.custom_tools,
+        })
         expect(yield* reload()).toMatchObject({ status: 200 })
         expect(yield* state()).toMatchObject({ status: 200, body: { status: "active", organization: org } })
         expect(yield* shell(id)).toMatchObject({ status: 200 })
@@ -581,9 +619,11 @@ if (process.platform !== "win32") {
         expect(e2e.status).toBe(200)
         const eid = e2e.body.id
         if (typeof eid !== "string") throw new Error("Missing e2e session ID")
-        yield* llm.tool("bash", { command: "git diff", description: "Denied by policy" })
+        const denied = mac ? "cat =(git diff)" : "git diff"
+        const uncertain = mac ? "print ${(U):-hello}" : "echo $("
+        yield* llm.tool("bash", { command: denied, description: "Denied by policy" })
         yield* llm.tool("bash", { command: "touch ./policy-e2e-allowed.txt", description: "Create a local marker" })
-        yield* llm.tool("bash", { command: "echo $(", description: "Uncertain decomposition" })
+        yield* llm.tool("bash", { command: uncertain, description: "Uncertain decomposition" })
         yield* llm.text("Done")
         const prompted = yield* req(`/session/${eid}/prompt_async`, {
           agent: "code",
@@ -591,9 +631,6 @@ if (process.platform !== "win32") {
           parts: [{ type: "text", text: "Run the shell checks" }],
         })
         expect(prompted.status).toBe(204)
-        const isRecord = (value: unknown): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null
-        const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : [])
         const request = yield* pollWithTimeout(
           req("/permission").pipe(
             Effect.map((result) =>
@@ -604,7 +641,7 @@ if (process.platform !== "win32") {
           "30 seconds",
         )
         expect(request).toMatchObject({
-          metadata: { command: "echo $(" },
+          metadata: { command: uncertain },
           managed: { revision: fixture.revision },
           always: [],
         })
@@ -622,15 +659,10 @@ if (process.platform !== "win32") {
           "Timed out waiting for session idle after shell checks",
           "30 seconds",
         )
-        const messages = yield* req(`/session/${eid}/message`)
-        const parts = records(messages.body)
-          .flatMap((message) => records(message.parts))
-          .filter((part) => part.type === "tool" && part.tool === "bash")
-          .map((part) => part.state)
-        expect(parts).toMatchObject([
-          { input: { command: "git diff" }, status: "error", metadata: { managedPermission: { reason: "denied" } } },
+        expect(yield* tools(eid)).toMatchObject([
+          { input: { command: denied }, status: "error", metadata: { managedPermission: { reason: "denied" } } },
           { input: { command: "touch ./policy-e2e-allowed.txt" }, status: "completed" },
-          { input: { command: "echo $(" }, status: "error" },
+          { input: { command: uncertain }, status: "error" },
         ])
         expect(existsSync(join(home, "policy-e2e-allowed.txt"))).toBe(true)
         rmSync(join(home, "policy-e2e-allowed.txt"), { force: true })
@@ -665,6 +697,7 @@ if (process.platform !== "win32") {
         body = neutral
         expect(yield* reload()).toMatchObject({ status: 200 })
         expect(yield* state()).toMatchObject({ status: 200, body: { status: "disabled", organization: org } })
+        if (mac) expect(yield* probe()).toMatchObject({ status: "completed", output: expect.stringContaining("HELLO") })
         expect(yield* shell(id)).toMatchObject({ status: 200 })
         expect(existsSync(join(home, "policy-probe"))).toBe(true)
       }),

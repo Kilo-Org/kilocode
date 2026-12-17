@@ -1264,6 +1264,18 @@ test("plain receiver 401 is closed mode only while the exact grant remains activ
   expect(requests).toBe(2)
 })
 
+test("introspect accepts active response when optional token_type is omitted (RFC 7662 section 2.2)", async () => {
+  const oauth = client("development", transport((request) => {
+    if (request.url === issuer + "/token") return tokens()
+    if (request.url === issuer + "/introspect") return Response.json({
+      active: true, sub, sid, iss: issuer, client_id: "kilo-cli", scope,
+      exp: Math.floor(Date.now() / 1000) + 600,
+    })
+    return Response.json({ error: "Unauthorized" }, { status: 401 })
+  }))
+  await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+})
+
 test("one held mint serves concurrent same-destination callers without inheriting a caller's abort", async () => {
   const mint = Promise.withResolvers<Response>()
   const entered = Promise.withResolvers<void>()
@@ -1837,4 +1849,53 @@ test("retries revoke only on explicit unavailability and does not refresh an ina
   await oauth.revoke(grant.refresh, signal)
   expect(delays).toEqual([2000])
   expect(revoked).toBe(2)
+})
+
+test("acquire falls back to device flow when browser open fails and browserFallback is enabled", async () => {
+  const displayed: Parameters<Display>[0][] = []
+  let deviceCalls = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      const form = new URLSearchParams(await request.text())
+      if (request.url === issuer + "/device_authorization") {
+        deviceCalls++
+        return Response.json({
+          device_code: "dev_fallback",
+          user_code: "BCDF-GHJK",
+          verification_uri: issuer + "/device",
+          verification_uri_complete: issuer + "/device#user_code=BCDF-GHJK",
+          interval: 1,
+          expires_in: 60,
+        })
+      }
+      expect(request.url).toBe(issuer + "/token")
+      expect(form.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+      return tokens(grant.refresh)
+    }),
+    async () => {},
+  )
+  let openCalls = 0
+  const failingOpen = async () => {
+    openCalls++
+    throw new Error("xdg-open failed")
+  }
+  const acquired = await oauth.acquire(
+    "browser",
+    key,
+    (challenge) => displayed.push(challenge),
+    failingOpen,
+    signal,
+    true,
+  )
+  expect(acquired).toEqual(grant)
+  expect(openCalls).toBe(1)
+  expect(deviceCalls).toBe(1)
+  expect(displayed.map((c) => c.kind)).toEqual(["browser", "device"])
+  expect(displayed[1]).toMatchObject({ kind: "device", code: "BCDF-GHJK" })
+
+  // With browserFallback=false, browser launch failure must stay a typed browser_unavailable refusal.
+  await rejects(oauth.acquire("browser", key, () => {}, failingOpen, signal, false), {
+    reason: "browser_unavailable",
+  })
 })

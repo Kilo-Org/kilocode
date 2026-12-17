@@ -518,20 +518,29 @@ export interface OrganizationSwitchResultMessage {
 }
 
 /**
- * The device code an organization switch waits on, for the `setOrganization` request `requestID`. The host already
- * opened `completeUrl ?? url` in the user's browser; the webview shows the code until the correlated result arrives.
+ * The browser or device challenge an organization switch waits on, for the `setOrganization` request `requestID`.
+ * The host (or CLI for local browser flow) already opened the approval page; the webview shows status, Open Browser,
+ * and Cancel (plus code and countdown for device flow) until the correlated result arrives.
  */
-export interface OrganizationSwitchChallengeMessage {
-  type: "organizationSwitchChallenge"
-  requestID: string
-  organizationId: string | null
-  kind: "device"
-  url: string
-  completeUrl?: string
-  code: string
-  /** Epoch milliseconds after which the code no longer works. */
-  expiresAt: number
-}
+export type OrganizationSwitchChallengeMessage =
+  | {
+      type: "organizationSwitchChallenge"
+      requestID: string
+      organizationId: string | null
+      kind: "device"
+      url: string
+      completeUrl?: string
+      code: string
+      /** Epoch milliseconds after which the code no longer works. */
+      expiresAt: number
+    }
+  | {
+      type: "organizationSwitchChallenge"
+      requestID: string
+      organizationId: string | null
+      kind: "browser"
+      url: string
+    }
 
 export interface DeviceAuthStartedMessage {
   type: "deviceAuthStarted"

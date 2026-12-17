@@ -1036,6 +1036,17 @@ async function requestOrganization(
       expiresAt: start.expiresAt,
     }
     ctx.postMessage(challenge)
+  } else {
+    // CLI already opened the local browser URL before resolving `start`; notify the webview so it can
+    // display waiting status, reopen the page if needed, and let the user cancel a closed tab.
+    const challenge: OrganizationSwitchChallengeMessage = {
+      type: "organizationSwitchChallenge",
+      requestID,
+      organizationId: id,
+      kind: "browser",
+      url: start.url,
+    }
+    ctx.postMessage(challenge)
   }
   const { attemptID } = start
   return client.kilo.organization.complete({ attemptID, scope: "policy" }, { throwOnError: true, signal }).then(
@@ -1114,6 +1125,10 @@ export async function handleSetOrganization(
   }
   const read = await confirmOrganization(ctx, client, organizationId, active, write.ok ? undefined : signal)
   if (!active()) return settle({ cancelled: true })
+  if (write.ok) {
+    await finishOrganizationSwitch(ctx, organizationId, read.ok)
+    if (!active()) return settle({ cancelled: true })
+  }
   const error = write.error ?? read.error
   settle({
     ...write,
@@ -1121,9 +1136,6 @@ export async function handleSetOrganization(
     data: read.data,
     ...(error === undefined ? {} : { error }),
   })
-
-  if (!write.ok || !current()) return
-  await finishOrganizationSwitch(ctx, organizationId, read.ok)
 }
 
 async function finishOrganizationSwitch(ctx: AuthContext, organizationId: string | null, confirmed: boolean) {

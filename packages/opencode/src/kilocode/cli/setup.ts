@@ -11,6 +11,7 @@ import {
   DaemonCommand,
   DevAliasCommand,
   DevSetupCommand,
+  KiloAccountCommand,
   KiloConsoleCommand,
   ProfileCommand,
   PtySmokeCommand,
@@ -43,6 +44,7 @@ export namespace KiloCli {
   // upstream merges that add or remove commands keep working without touching this file.
   export function register<T>(cli: Argv<T>): Argv<T> {
     cli
+      .command(KiloAccountCommand)
       .command(KiloConsoleCommand)
       .command(CloudCommand)
       .command(RollCallCommand)

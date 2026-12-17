@@ -24,7 +24,7 @@ import { CommandTimeout } from "@/kilocode/command-timeout" // kilocode_change
 import { heredocs } from "@/kilocode/tool/shell-heredoc" // kilocode_change
 import { unparsed } from "@/kilocode/tool/shell-unparsed" // kilocode_change
 import { pattern } from "@/kilocode/tool/shell-pattern" // kilocode_change
-import { classify } from "@/kilocode/tool/managed-shell" // kilocode_change
+import { classify, interpreter } from "@/kilocode/tool/managed-shell" // kilocode_change
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { ShellPrompt, type Parameters } from "./shell/prompt"
@@ -123,6 +123,7 @@ function parts(node: Node) {
     if (
       child.type !== "command_name" &&
       child.type !== "command_name_expr" &&
+      child.type !== "glob_pattern" && // kilocode_change - zsh glob arguments also carry path prefixes
       child.type !== "word" &&
       child.type !== "string" &&
       child.type !== "raw_string" &&
@@ -281,20 +282,28 @@ function tail(text: string, maxLines: number, maxBytes: number) {
   }
 }
 
-const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean) {
-  const tree = yield* Effect.promise(() => parser().then((p) => (ps ? p.ps : p.bash).parse(command)))
+// kilocode_change start - select the grammar for the actual interpreter on every launch path
+const parse = Effect.fn("ShellTool.parse")(function* (command: string, shell: string) {
+  const tree = yield* Effect.promise(async () => {
+    const p = await parser()
+    const kind = interpreter(shell).kind
+    const grammar = kind === "zsh" ? await p.zsh() : kind === "powershell" ? p.ps : p.bash
+    return grammar.parse(command)
+  })
+  // kilocode_change end
   if (!tree) throw new Error("Failed to parse command")
   return tree
 })
 
 // kilocode_change start - managed scan for launch paths that do not use the local shell analyzer
+const scanTree = (command: string, shell: string) =>
+  Effect.acquireRelease(parse(command, shell), (tree) => Effect.sync(() => tree.delete()))
+
 export const classifyShell = Effect.fn("ShellTool.classify")(function* (command: string, shell: string) {
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const tree = yield* Effect.acquireRelease(parse(command, Shell.ps(shell)), (tree) =>
-        Effect.sync(() => tree.delete()),
-      )
-      return classify(tree.rootNode, shell, command)
+      const tree = yield* scanTree(command, shell)
+      return classify(tree.rootNode, shell, command, FILES)
     }),
   )
 })
@@ -459,7 +468,17 @@ export const ShellPermission = Effect.gen(function* () {
     instance: InstanceContext,
     scanned: Set<string>,
   ) {
-    const { managedShell, paths } = classify(root, input.shell, input.command)
+    // kilocode_change start - check file aliases without changing local permission patterns
+    const args = new Set<string>()
+    const { managedShell, paths } = classify(root, input.shell, input.command, FILES, (node, name, cmdlet) => {
+      if (FILES.has(name) || !FILES.has(cmdlet)) return
+      for (const arg of pathArgs(parts(node), true)) args.add(arg)
+    })
+    for (const arg of args) {
+      const file = yield* argpath(arg, input.cwd, true, input.shell)
+      if (file) paths.add(file)
+    }
+    // kilocode_change end
     const dirs = new Set<string>()
     for (const file of paths) {
       const resolved = yield* resolve(file, input.cwd, input.shell)
@@ -475,7 +494,7 @@ export const ShellPermission = Effect.gen(function* () {
     const ps = Shell.ps(input.shell)
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const tree = yield* Effect.acquireRelease(parse(input.command, ps), (tree) => Effect.sync(() => tree.delete()))
+        const tree = yield* scanTree(input.command, input.shell) // kilocode_change
         const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
         const metadata = heredocs(tree.rootNode, ShellID.toKind(Shell.name(input.shell))) // kilocode_change
         if (!containsPath(input.cwd, instance)) {
@@ -511,7 +530,7 @@ export const ShellPermission = Effect.gen(function* () {
     const ps = Shell.ps(input.shell)
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const tree = yield* Effect.acquireRelease(parse(input.command, ps), (tree) => Effect.sync(() => tree.delete()))
+        const tree = yield* scanTree(input.command, input.shell)
         const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
         if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
         const descriptor = yield* managed(tree.rootNode, input, instance, scan.dirs)
@@ -571,7 +590,15 @@ const parser = lazy(async () => {
   bash.setLanguage(bashLanguage)
   const ps = new Parser()
   ps.setLanguage(psLanguage)
-  return { bash, ps }
+  // kilocode_change start - bundle the dedicated grammar, but load it only for zsh
+  const zsh = lazy(async () => {
+    const { default: wasm } = await import("tree-sitter-zsh/tree-sitter-zsh.wasm" as string, {
+      with: { type: "wasm" },
+    })
+    return new Parser().setLanguage(await Language.load(resolveWasm(wasm)))
+  })
+  return { bash, ps, zsh }
+  // kilocode_change end
 })
 
 export const ShellTool = Tool.define(

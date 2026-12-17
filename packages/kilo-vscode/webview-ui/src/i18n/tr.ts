@@ -1343,6 +1343,7 @@ export const dict = {
     "Çok fazla kuruluş değişikliği. {{seconds}} saniye sonra tekrar deneyin.",
   "profile.policyOrganization.challenge": "Kuruluşu değiştirmek için tarayıcınızda açılan sayfada bu kodu onaylayın.",
   "profile.policyOrganization.challengeExpires": "Kodun süresi {{time}} içinde doluyor",
+  "profile.policyOrganization.browserChallenge": "Kuruluş değişikliğini tarayıcınızda tamamlayın.",
   "profile.policyOrganization.accountMismatch":
     "Değişikliği tarayıcınızda VS Code'da kullandığınız Kilo hesabıyla onaylayın.",
 
