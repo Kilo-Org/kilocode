@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
 import { fileCredentials } from "../../src/kilocode/account/file"
-import type { LocalAccount } from "../../src/kilocode/account/local"
+import { accountLocation, type LocalAccount } from "../../src/kilocode/account/local"
 import {
   managedAccount,
   organizationScope,
@@ -438,7 +438,16 @@ test.skipIf(process.platform === "win32")(
     const org = randomUUID()
     const root = await mkdtemp(join(tmpdir(), "kilo-org-req-override-"))
     try {
-      const storeDir = join(root, "kilo-uts")
+      const base: Record<string, string | undefined> = {
+        ...process.env,
+        HOME: root,
+        XDG_DATA_HOME: root,
+        KILO_CLI_UTS_ENVIRONMENT: "development",
+        KILO_ORG_ID: org,
+      }
+      delete base.KILO_ORGANIZATION_ID
+      delete base.KILO_ORGANIZATION_SCOPE
+      const storeDir = accountLocation(process.platform, base, root).dir
       await withAccountStore(
         storeDir,
         "development",
@@ -463,15 +472,6 @@ test.skipIf(process.platform === "win32")(
           denied: admitted._tag === "Failure" ? { reason: admitted.failure.reason, message: admitted.failure.message } : null,
         }))
       `
-      const base: Record<string, string | undefined> = {
-        ...process.env,
-        HOME: root,
-        XDG_DATA_HOME: root,
-        KILO_CLI_UTS_ENVIRONMENT: "development",
-        KILO_ORG_ID: org,
-      }
-      delete base.KILO_ORGANIZATION_ID
-      delete base.KILO_ORGANIZATION_SCOPE
       const child = Bun.spawn([process.execPath, "--conditions=browser", "-e", script], {
         cwd: join(import.meta.dir, "../.."),
         env: base,
