@@ -200,6 +200,7 @@ describe("managed shell policy authorization", () => {
     'env -S "$COMMAND"',
     "env -S 'git status'",
     "env -$OPT git status",
+    String.raw`print $'a\nb'`,
     `env -S 'MESSAGE="unfinished git diff'`,
     String.raw`env -S 'MESSAGE=bad\q git diff'`,
   ])("never auto-allows uncertain zsh syntax under a declared block: %s", async (command) => {
@@ -225,6 +226,10 @@ describe("managed shell policy authorization", () => {
     "env -$OPT git diff",
     "env -i$EXTRA git diff",
     'env "-$OPT" git diff',
+    "env $'-i' git diff",
+    "env $'-S' 'git diff'",
+    "env $'-'S $'git diff'",
+    "env $'-C' . git diff",
     "env -C . git diff",
     'env "MESSAGE=hello world" git diff',
     'env --chdir . -u LANG MESSAGE="hello world" git diff',
@@ -281,6 +286,14 @@ describe("managed shell policy authorization", () => {
     const command = `env -S 'MESSAGE="hello git diff" # git diff'`
     const { managedShell } = await scan(command, "zsh")
     expect(managedShell).toMatchObject({ commands: [command], uncertain: true })
+  })
+
+  test("env -S splits unquoted backslash-underscore but keeps a space inside double quotes", async () => {
+    const command = String.raw`env -S 'MESSAGE=hello\_world git diff'`
+    const { managedShell } = await scan(command, "zsh")
+    expect(managedShell.commands).toEqual([command, "world git diff"])
+    const { paths } = await scan(String.raw`env -S 'cat ../a\_b "../a\_b"'`, "zsh")
+    expect([...paths]).toEqual(["../a", "b", "../a b"])
   })
 
   test.each(["-v", "-V", "-pv"])("does not apply execution denials to command %s lookups", async (flag) => {

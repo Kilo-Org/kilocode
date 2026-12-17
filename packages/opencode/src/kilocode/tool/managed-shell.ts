@@ -59,6 +59,7 @@ function split(input: string) {
   for (let i = 0; i < input.length; i++) {
     const ch = input.charAt(i)
     if (!quote && word == null && ch === "#") break
+    // env -S treats \_ as a separator outside quotes and a space inside double quotes.
     if (!quote && (/\s/.test(ch) || input.startsWith("\\_", i))) {
       if (word != null) words.push({ text: word, value: word })
       word = undefined
@@ -109,9 +110,9 @@ function covered(node: Node) {
   return !NONSPACE.test(text.slice(pos))
 }
 
-function literal(node: Node, ps: boolean): string | undefined {
+function literal(node: Node, kind: PolicyShell["kind"]): string | undefined {
   const text = node.text
-  if (ps) {
+  if (kind === "powershell") {
     switch (node.type) {
       case "command_name":
       case "generic_token":
@@ -129,7 +130,7 @@ function literal(node: Node, ps: boolean): string | undefined {
       case "string_literal":
       case "integer_literal": {
         const child = node.namedChildCount === 1 && node.namedChild(0)
-        if (child && child.text === text) return literal(child, ps)
+        if (child && child.text === text) return literal(child, kind)
       }
     }
     return undefined
@@ -140,10 +141,11 @@ function literal(node: Node, ps: boolean): string | undefined {
     return undefined
   }
   if (node.type === "concatenation" && covered(node)) {
-    const words = node.namedChildren.map((child) => child && literal(child, ps))
+    const words = node.namedChildren.map((child) => child && literal(child, kind))
     if (words.every((word) => typeof word === "string")) return words.join("")
   }
   if (node.type === "raw_string" && /^'[^']*'$/.test(text)) return text.slice(1, -1)
+  if (kind === "zsh" && node.type === "ansi_c_string" && /^\$'[^'\\]*'$/.test(text)) return text.slice(2, -1)
   if (node.type === "string" && /^"[^"\\`$]*"$/.test(text)) return text.slice(1, -1)
   return undefined
 }
@@ -177,7 +179,7 @@ export function classify(
       : node.childrenForFieldName("destination")
     for (const target of zsh ? targets.slice(0, 1) : targets) {
       if (zsh && target?.type === "number" && node.children.some((child) => child?.type === ">&")) continue
-      const file = target && literal(target, ps)
+      const file = target && literal(target, runtime.kind)
       if (file && file !== "/dev/null") paths.add(file)
     }
   }
@@ -252,7 +254,7 @@ export function classify(
     const first = zsh && node.parent?.type === "coprocess_statement" && node.parent.childForFieldName("name")
     const word = ps ? head : first || head?.namedChild(0)
     const symbolic = ps && word?.type === "command_name" && (word.text === "?" || word.text === "%")
-    const name = symbolic ? word.text : word && literal(word, ps)
+    const name = symbolic ? word.text : word && literal(word, runtime.kind)
     const elements = ps ? node.childForFieldName("command_elements") : undefined
     const args = (ps ? (elements?.namedChildren ?? []) : node.childrenForFieldName("argument")).filter(
       (arg): arg is Node => !!arg,
@@ -285,7 +287,7 @@ export function classify(
         visit(arg)
         continue
       }
-      const value = literal(arg, ps)
+      const value = literal(arg, runtime.kind)
       if (zsh && arg.text.startsWith("=")) uncertain = true // zsh expands =command to an executable path
       if (value === undefined) visit(arg)
       words.push({ text: value && BARE.test(value) ? value : arg.text, value })
@@ -312,7 +314,7 @@ export function classify(
     if (node.type === "comment") return
     if (node.type === "command") return command(node)
     if (zsh && (node.type === "declaration_command" || node.type === "unset_command")) {
-      const words = node.children.map((child) => child && (literal(child, false) ?? child.text))
+      const words = node.children.map((child) => child && (literal(child, runtime.kind) ?? child.text))
       commands.add(words.join(" "))
     }
     if (node.type === "file_redirect" || node.type === "redirection") redirect(node)
