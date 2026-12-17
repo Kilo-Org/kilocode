@@ -127,7 +127,7 @@ for (const outcome of [
     async function fetch(input: RequestInfo | URL, init?: RequestInit) {
       const request = new Request(input, init)
       const url = new URL(request.url)
-      if (!url.pathname.startsWith("/provider/kilo/oauth") && url.pathname !== "/kilo/profile" && url.pathname !== "/kilo/organization") {
+      if (!url.pathname.startsWith("/provider/kilo/oauth") && url.pathname !== "/kilo/profile" && !url.pathname.startsWith("/kilo/organization")) {
         return calls.fetch(request)
       }
       wire.push({
@@ -183,11 +183,11 @@ for (const outcome of [
         })
       }
       if (request.method === "DELETE") return json(true)
-      if (url.pathname === "/kilo/organization") {
+      if (url.pathname === "/kilo/organization/start" || url.pathname === "/kilo/organization") {
         seen.orgSet = true
         if (pendingCommitted) return json({ error: "revocation_pending" }, { status: 409 })
         if (unknownSwitch) return json({ name: "UnknownError", data: { message: "boom" } }, { status: 500 })
-        if (!orgDismissed) return json(true)
+        if (!orgDismissed) return json(url.pathname.endsWith("/start") ? { status: "completed" } : true)
         // Like a real fetch under an aborted signal: the request never answers, it rejects,
         // and the SDK surfaces that rejection as an { error } result.
         const aborted = Promise.withResolvers<Response>()
@@ -448,11 +448,11 @@ for (const outcome of [
         expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
         expect(wire.at(-1)).toMatchObject({ path: "/kilo/profile", method: "GET", scope: "policy" })
         app.mockInput.pressEnter()
-        await wait(() => wire.some((item) => item.path === "/kilo/organization"))
-        expect(wire.find((item) => item.path === "/kilo/organization")).toMatchObject({
+        await wait(() => wire.some((item) => item.path === "/kilo/organization/start"))
+        expect(wire.find((item) => item.path === "/kilo/organization/start")).toMatchObject({
           method: "POST",
           scope: "policy",
-          body: { organizationId: "fixture-org" },
+          body: { organizationId: "fixture-org", flow: "auto" },
         })
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         expect(exited).toBeUndefined()
@@ -480,7 +480,7 @@ for (const outcome of [
         await app.flush()
         expect(app.captureCharFrame()).toContain("Another dialog")
         expect(app.captureCharFrame()).not.toContain("Select Account")
-        expect(wire.some((item) => item.path === "/kilo/organization")).toBe(false)
+        expect(wire.some((item) => item.path.startsWith("/kilo/organization"))).toBe(false)
         expect(exited).toBeUndefined()
         return
       }
@@ -489,8 +489,8 @@ for (const outcome of [
         await wait(() => app.captureCharFrame().includes("Fixture Organization"))
         const before = { ...catalog }
         app.mockInput.pressEnter()
-        await wait(() => wire.some((item) => item.path === "/kilo/organization"))
-        const call = wire.find((item) => item.path === "/kilo/organization")!
+        await wait(() => wire.some((item) => item.path === "/kilo/organization/start"))
+        const call = wire.find((item) => item.path === "/kilo/organization/start")!
         app.mockInput.pressKey("o", { ctrl: true })
         await wait(() => app.captureCharFrame().includes("Another dialog"))
         expect(call.signal.aborted).toBe(true)

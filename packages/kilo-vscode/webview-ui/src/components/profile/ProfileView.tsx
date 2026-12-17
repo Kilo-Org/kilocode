@@ -481,23 +481,14 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     disabled={switching() || orgOptions().length === 0}
                   />
                   <Show when={challenge()}>
-                    {(state) => {
-                      const active = state().challenge
-                      const cancel = () =>
-                        vscode.postMessage({ type: "cancelOrganizationSwitch", requestID: state().requestID })
-                      return active.kind === "device" ? (
-                        <OrgDeviceChallenge
-                          kind="device"
-                          url={active.url}
-                          completeUrl={active.completeUrl}
-                          code={active.code}
-                          expiresAt={active.expiresAt}
-                          onCancel={cancel}
-                        />
-                      ) : (
-                        <OrgDeviceChallenge kind="browser" url={active.url} onCancel={cancel} />
-                      )
-                    }}
+                    {(state) => (
+                      <OrgDeviceChallenge
+                        challenge={state().challenge}
+                        onCancel={() =>
+                          vscode.postMessage({ type: "cancelOrganizationSwitch", requestID: state().requestID })
+                        }
+                      />
+                    )}
                   </Show>
                   <Show when={failure()}>
                     {(message) => (

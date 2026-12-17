@@ -4,22 +4,12 @@ import { Card } from "@kilocode/kilo-ui/card"
 import { showToast } from "@kilocode/kilo-ui/toast"
 import { useVSCode } from "../../context/vscode"
 import { useLanguage } from "../../context/language"
+import type { OrganizationSwitchChallengeMessage } from "../../types/messages"
 
-export type OrgDeviceChallengeProps =
-  | {
-      kind: "device"
-      url: string
-      completeUrl?: string
-      code: string
-      /** Epoch milliseconds after which the code no longer works. */
-      expiresAt: number
-      onCancel: () => void
-    }
-  | {
-      kind: "browser"
-      url: string
-      onCancel: () => void
-    }
+export interface OrgDeviceChallengeProps {
+  challenge: OrganizationSwitchChallengeMessage
+  onCancel: () => void
+}
 
 /**
  * The browser or device challenge an organization switch waits on. The approval page already opened; this card shows
@@ -29,7 +19,7 @@ export const OrgDeviceChallenge: Component<OrgDeviceChallengeProps> = (props) =>
   const vscode = useVSCode()
   const language = useLanguage()
   const [now, setNow] = createSignal(Date.now())
-  const device = () => (props.kind === "device" ? props : undefined)
+  const device = () => (props.challenge.kind === "device" ? props.challenge : undefined)
 
   createEffect(() => {
     if (!device()) return
@@ -56,7 +46,7 @@ export const OrgDeviceChallenge: Component<OrgDeviceChallengeProps> = (props) =>
 
   const openUrl = () => {
     const current = device()
-    return current ? (current.completeUrl ?? current.url) : props.url
+    return current ? (current.completeUrl ?? current.url) : props.challenge.url
   }
 
   return (

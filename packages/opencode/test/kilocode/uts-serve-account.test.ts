@@ -2957,13 +2957,16 @@ test("non-interactive serve sign-in for a locked SSO org commits fail-closed unt
   }
   expect(base.counts.balance).toBe(0)
 
-  // 3. Gateway, Cloud Sessions, and Hosted Account ALL fail closed before the required org is authorized.
+  // 3. Gateway, Cloud Sessions, Hosted Account, Ingest, Presence, and Live Connect ALL fail closed before the required org is authorized.
   const current = await managed.read()
   expect(current.state.state).toBe("signed_in")
   const ver = current.state.state === "signed_in" ? current.state.version! : ""
   await rejects(managed.gateway(ver, "http://localhost:3010/api/v1/models", {}), { reason: "organization_access_blocked" })
   await rejects(managed.readSessions([], AbortSignal.timeout(5_000)), { reason: "organization_access_blocked" })
   await rejects(managed.hostedAccount({ personal: true }), { reason: "organization_access_blocked" })
+  expect(await managed.sessionIngestCredential(`development:${grant.sub}`)).toBeUndefined()
+  expect(await managed.presenceSession()?.requestTicket("http://localhost:3010", AbortSignal.timeout(5_000))).toBeUndefined()
+  await rejects(managed.liveConnectCredential(), { reason: "organization_access_blocked" })
   expect(gatewayCalls).toBe(0)
 
   // 4. Authorizing the required org clears organizationRequired and unblocks gateway dispatch.

@@ -1147,7 +1147,12 @@ export function managedAccount(
             return run(async (store) => {
               if (retry?.aborted || store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
               const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
-              if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent())
+              if (
+                record?.phase !== "active" ||
+                (record.organizationRequired && !record.policy) ||
+                record.grant.sub !== store.verifiedSubject() ||
+                !snapshot.isCurrent()
+              )
                 return
               return ingestOwnerId(snapshot.env, record.grant.sub)
             })
@@ -1172,7 +1177,13 @@ export function managedAccount(
     if (!snapshot) return
     const { state: status } = await read()
     const lease = cached?.lease
-    if (status.state !== "signed_in" || lease?.version !== snapshot.stamp || !snapshot.isCurrent()) return
+    if (
+      status.state !== "signed_in" ||
+      lease?.version !== snapshot.stamp ||
+      (lease.organizationRequired && !lease.policy) ||
+      !snapshot.isCurrent()
+    )
+      return
     const { grant, oauth } = lease
     const owner = ingestOwnerId(snapshot.env, grant.sub)
     if (owner !== expectedOwner) return
@@ -1214,6 +1225,7 @@ export function managedAccount(
         if (status.state !== "signed_in") throw fail(status.state === "failed" ? status.reason : "account_busy")
         const snapshot = cached
         if (snapshot?.lease.version !== stamp) throw fail("account_busy")
+        if (snapshot.lease.organizationRequired && !snapshot.lease.policy) return undefined
         const { grant, oauth } = snapshot.lease
         return oauth.eventTicket(grant, base, signal, check)
       },
@@ -1363,11 +1375,21 @@ export function managedAccount(
       const stamp = store.version()
       // The organization this process last verified for the same store version names the relay's projection.
       const organization = published?.version === stamp ? published.organization : undefined
-      return { grant: record.grant, oauth, version: stamp, organization }
+      return {
+        grant: record.grant,
+        oauth,
+        version: stamp,
+        organization,
+        policy: record.policy,
+        organizationRequired: record.organizationRequired,
+      }
     })
     signal.throwIfAborted()
     checkLiveConnectBinding(binding)
     if (leaseVersion(lease) !== binding.accountVersion) throw fail("inactive")
+    if (lease.organizationRequired && !lease.policy) {
+      throw fail("organization_access_blocked", undefined, "Authorize your required Kilo organization to continue")
+    }
     return lease
   }
 
@@ -1392,6 +1414,9 @@ export function managedAccount(
     if (status.state === "pending") throw fail("sign_in_in_progress")
     const lease = cached?.lease
     if (!lease || leaseVersion(lease) !== status.version) throw fail("inactive")
+    if (lease.organizationRequired && !lease.policy) {
+      throw fail("organization_access_blocked", undefined, "Authorize your required Kilo organization to continue")
+    }
     const binding = { accountVersion: status.version, environment: env, owner: ingestOwnerId(env, lease.grant.sub) }
     const owner = state
     checkLiveConnectBinding(binding)

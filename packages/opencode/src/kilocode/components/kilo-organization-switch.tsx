@@ -1,4 +1,4 @@
-import { onCleanup, onMount, Show } from "solid-js"
+import { type JSX, onCleanup, onMount, Show } from "solid-js"
 import { TextAttributes } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
 import { useDialog } from "@tui/ui/dialog"
@@ -154,14 +154,7 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
   })
 
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text}>
-          {props.title}
-        </text>
-        <text fg={theme.textMuted}>esc</text>
-      </box>
-
+    <KiloChallengeBox title={props.title} theme={theme}>
       <box gap={1}>
         <Link href={target()} fg={theme.primary} />
         <Show
@@ -175,11 +168,27 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
           )}
         </Show>
       </box>
-
       <text fg={theme.textMuted}>Waiting for authorization...</text>
+    </KiloChallengeBox>
+  )
+}
 
-      <text fg={theme.text}>
-        c <span style={{ fg: theme.textMuted }}>copy</span>
+export function KiloChallengeBox(props: {
+  title: string
+  theme: { text: any; textMuted: any }
+  children: JSX.Element
+}) {
+  return (
+    <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
+      <box flexDirection="row" justifyContent="space-between">
+        <text attributes={TextAttributes.BOLD} fg={props.theme.text}>
+          {props.title}
+        </text>
+        <text fg={props.theme.textMuted}>esc</text>
+      </box>
+      {props.children}
+      <text fg={props.theme.text}>
+        c <span style={{ fg: props.theme.textMuted }}>copy</span>
       </text>
     </box>
   )
