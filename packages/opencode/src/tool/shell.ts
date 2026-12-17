@@ -459,7 +459,17 @@ export const ShellPermission = Effect.gen(function* () {
     instance: InstanceContext,
     scanned: Set<string>,
   ) {
-    const { managedShell, paths } = classify(root, input.shell, input.command)
+    // kilocode_change start - check file aliases without changing local permission patterns
+    const args = new Set<string>()
+    const { managedShell, paths } = classify(root, input.shell, input.command, (node, name, cmdlet) => {
+      if (FILES.has(name) || !FILES.has(cmdlet)) return
+      for (const arg of pathArgs(parts(node), true)) args.add(arg)
+    })
+    for (const arg of args) {
+      const file = yield* argpath(arg, input.cwd, true, input.shell)
+      if (file) paths.add(file)
+    }
+    // kilocode_change end
     const dirs = new Set<string>()
     for (const file of paths) {
       const resolved = yield* resolve(file, input.cwd, input.shell)
