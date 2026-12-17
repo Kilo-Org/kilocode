@@ -33,6 +33,7 @@ All endpoints in this guide are production endpoints. Send every URL exactly as 
 | Document | URL |
 |---|---|
 | Authorization server metadata (RFC 8414) | `https://uts.kiloapps.io/.well-known/oauth-authorization-server` |
+| OpenID Connect Discovery 1.0 metadata | `https://uts.kiloapps.io/.well-known/openid-configuration` |
 | AI Gateway protected resource metadata (RFC 9728) | `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource` |
 | Signing keys (JWKS) | `https://uts-feed.kiloapps.io/.well-known/jwks.json` |
 | User consent management | `https://uts.kiloapps.io/signin/apps` |
@@ -77,6 +78,8 @@ Each supported endpoint also has its own metadata document at the same path with
 |---|---|
 | `kilo-gateway:inference` | Run AI Gateway inference for the consented account or organization. |
 | `kilo-gateway:profile.read` | Read the consented account or organization profile and balance. Optional and read-only. |
+| `openid` | OpenID Connect sign-in: mints an EdDSA-signed `id_token` (`sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `at_hash`, and `nonce` when sent) and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
+| `email` | Must be requested alongside `openid`: releases `email` and `email_verified` in the `id_token` and `/userinfo` response. |
 
 The `kilo-gateway:inference` scope covers these endpoints:
 
@@ -184,7 +187,7 @@ Kilo fetches the document on the user's authorization request, so a broken docum
 
 | Situation | Result |
 |---|---|
-| Document missing, not JSON, too large, invalid, or naming another `client_id` | `400 invalid_client` with an actionable `error_description`. |
+| Document missing, not JSON, too large, invalid, or naming another `client_id` | `400 invalid_client` with an actionable `error_description`. On a verified `200` JSON `client_id` mismatch during revalidation (CIMD §6.1), UTS also revokes the client's active consents and grant families. |
 | Document host answers `5xx`, `429`, `408`, times out, or the connection fails | `503 temporarily_unavailable` with `Retry-After` and no `error_description`. |
 | Document host redirects | `400 invalid_client`. Redirects are never followed. |
 | Too many new clients from one network, or the metadata fetch budget is spent | `429 temporarily_unavailable` with `Retry-After`. |
@@ -206,22 +209,25 @@ GET https://uts.kiloapps.io/authorize
 | `response_type` | Yes | `code` |
 | `client_id` | Yes | Your Client ID Metadata Document URL (self-service), or your Kilo-assigned partner `client_id`. |
 | `redirect_uri` | Conditional | Required when your document registers multiple URIs, uses an ephemeral loopback port, or uses a Kilo-assigned partner `client_id`. Optional for a self-service CIMD client with exactly one registered redirect URI. |
-| `scope` | Yes | `kilo-gateway:inference`, `kilo-gateway:profile.read`, or both (`kilo-gateway:inference kilo-gateway:profile.read`). A profile-only app does not need to request inference. |
-| `resource` | Recommended | `https://ai-gateway.kilo.ai` |
+| `scope` | Yes | Any allowed combination of `kilo-gateway:inference`, `kilo-gateway:profile.read`, `openid`, and `email` (where `email` requires `openid`). |
+| `resource` | Recommended | `https://ai-gateway.kilo.ai` for gateway scopes (also valid on mixed requests such as `scope=openid kilo-gateway:inference` because OIDC scopes target the issuer and are excluded from `resource` matching; omit `resource` for OIDC-only requests). |
 | `code_challenge` | Yes | `BASE64URL(SHA256(ASCII(code_verifier)))`, 43 characters. |
 | `code_challenge_method` | Yes | `S256` |
 | `state` | Recommended | A fresh unpredictable value per attempt, at most 1024 characters. |
 | `org` | No | A Kilo organization UUID to preselect on the consent screen. |
+| `nonce` | No | OIDC Core 1.0 value (up to 512 non-control characters) echoed verbatim in the issued `id_token`. Valid only when `openid` is requested. |
+| `prompt` | No | OIDC Core 1.0 `none`, or any of `login` and `consent` once (valid when `openid` is requested; `prompt=consent` also forces consent review). |
+| `max_age` | No | OIDC Core 1.0 non-negative integer seconds since last authentication (valid when `openid` is requested). |
 
 Generate a fresh `code_verifier` of 43 to 128 characters from `[A-Za-z0-9._~-]` for each attempt. Store the verifier and `state` as one pair per attempt. Do not send `dpop_jkt`, a `DPoP` header, `client_secret`, or any other client authentication.
 
 ### What the user sees
 
-After signing in to Kilo, the user sees a consent page showing your `client_name`, the metadata URL under **Registered at** (self-service CIMD clients) or the assigned identifier under **Client ID** (Kilo-assigned partner clients), the exact `redirect_uri`, the organization, and one checkbox per scope. Consent is remembered per account, app, organization, and scope set. For self-service CIMD clients, a later request with the same client, organization, and scopes completes without showing the page again; Kilo-assigned partner client IDs still show the full browser consent review on reconnect.
+After signing in to Kilo, the user sees a consent page showing your `client_name`, the metadata URL under **Registered at** (self-service CIMD clients) or the assigned identifier under **Client ID** (Kilo-assigned partner clients), the exact `redirect_uri`, the organization, and one checkbox per scope. Consent is remembered per account, app, organization, scope set, and canonical RFC 8707 `resource` set (CIMD §10.12). For self-service CIMD clients, a later request with the same client, organization, scopes, and resources completes without showing the page again; Kilo-assigned partner client IDs still show the full browser consent review on reconnect.
 
 The organization picker preselects the organization of the user's most recent active consent for your app. The `org` parameter only decides the preselection when the account holds no active organization consent for your app, and the user can always change the selection. Treat `org` as a hint, not as a binding request. When your app needs a specific organization, read the issued token's `org` claim.
 
-Approving is a sensitive action. A plain `Allow` completes the request without another passkey check when the browser sign-in is less than 10 minutes old, when this browser session already passed a passkey step-up in the last 10 minutes, or when the approved organization already holds an active consent for your app with the exact requested scope set. Otherwise the page labels its button `Allow with passkey` and runs the passkey check. When the browser sign-in is more than 10 minutes old and no recent step-up exists, the user must pass that check or sign in again.
+Approving is a sensitive action. A plain `Allow` completes the request without another passkey check when the browser sign-in is less than 10 minutes old, when this browser session already passed a passkey step-up in the last 10 minutes, or when the approved organization already holds an active consent for your app with the exact requested scope and `resource` set. Otherwise the page labels its button `Allow with passkey` and runs the passkey check. When the browser sign-in is more than 10 minutes old and no recent step-up exists, the user must pass that check or sign in again.
 
 For loopback and custom-scheme callbacks, Kilo shows a "Continue to the app" confirmation page when it reuses an existing consent. The hand-off completes only when the user submits that page. This stops a page load, an image, or a link from silently delivering a code to a local listener or scheme handler. It does not prove which local app owns the port or scheme. PKCE and your `state` check bind the code to your app.
 
@@ -602,7 +608,7 @@ Content-Type: application/x-www-form-urlencoded
 
 Send `client_id` and `token` (the refresh token). Revoking a refresh token ends the whole grant family. A successful call answers `200` with an empty body. Passing a JWT access token answers `400 unsupported_token_type`.
 
-`/revoke` leaves the remembered consent row active, so for self-service CIMD clients, reconnecting the same client, organization, and scopes does not prompt again (Kilo-assigned partner client IDs still show the full browser consent review on reconnect). Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
+`/revoke` leaves the remembered consent row active, so for self-service CIMD clients, reconnecting the same client, organization, scopes, and canonical `resource` set does not prompt again (Kilo-assigned partner client IDs still show the full browser consent review on reconnect). Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
 
 `POST https://uts.kiloapps.io/introspect` requires first-party DPoP client authentication per RFC 7662 section 2.1 and returns `400 unauthorized_client` for third-party public clients.
 
@@ -663,11 +669,21 @@ For environments that cannot use OAuth or external OIDC, org owners and admins c
 - Service-Account-bound keys survive when the human admin who created them leaves the organization.
 - Send `Authorization: Bearer kilo_bot_...` to `https://ai-gateway.kilo.ai/api/v1/...`.
 
+## OpenID Connect (OIDC Core 1.0)
+
+UTS is an OpenID Connect Core 1.0 provider for third-party public clients using the authorization code flow with PKCE (`S256`).
+
+- **Discovery:** `GET https://uts.kiloapps.io/.well-known/openid-configuration` publishes the OpenID Provider metadata (`userinfo_endpoint`, `subject_types_supported: ["public"]`, `id_token_signing_alg_values_supported: ["EdDSA"]`, `claims_supported`, and `request_parameter_supported` / `request_uri_parameter_supported` / `claims_parameter_supported: false`).
+- **Scopes:** Include `openid` (and optionally `email`) in `scope`. `email` without `openid` is rejected with `invalid_scope`. `profile` claims are not served by UTS.
+- **ID Token:** On `authorization_code` exchange (and `refresh_token` refresh when the OIDC scope is included), `/token` returns an EdDSA-signed `id_token` (`typ: JWT`) verifiable against `https://uts-feed.kiloapps.io/.well-known/jwks.json`. Claims include `iss`, `sub` (public Kilo account UUID), `aud` (your `client_id`), `exp` (10 minutes), `iat`, `auth_time`, `amr`, `at_hash` (left half / 256 bits of `SHA-512(access_token)` per OIDC Core §3.1.3.6 / RFC 8037 Ed25519), `nonce` (echoed from `/authorize` on code exchange), and `email` / `email_verified` when `email` was granted.
+- **UserInfo:** Call `GET` or `POST https://uts.kiloapps.io/userinfo` with `Authorization: Bearer <oidc_access_token>` (CORS-enabled with `Cache-Control: no-store`). The endpoint verifies live account, grant family, and signing-key revocation status on every request and returns `{ "sub": "..." }` (plus `"email"` and `"email_verified"` when `email` was granted). Passing an `id_token` or a gateway access token returns `401`.
+- **Prompt & freshness:** `prompt=none` returns `login_required`, `consent_required`, or `interaction_required` without showing UI (redirecting back only to HTTPS redirects on the `client_id`'s origin for discovered CIMD clients per RFC 9700 §4.11.2). `prompt=login` and `max_age` force a fresh browser authentication; `prompt=consent` forces consent review.
+
 ## Current limitations
 
-- **Not an OpenID Connect provider.** There is no `/.well-known/openid-configuration`, no `id_token`, no `/userinfo`, and no `openid`, `email`, or `profile` scope. The access token's `sub` is an opaque Kilo account UUID (or a `bot-sa-<uuid>` Service Account ID) and `org` is an organization UUID. Neither is an email address or a display name.
+- **OIDC scope subset.** UTS supports `openid` and `email` (`sub`, `email`, `email_verified`, `auth_time`, `amr`, `nonce`, `at_hash`). It does not serve the `profile` scope, `request`/`request_uri` JWT request objects, or the `claims` request parameter.
 - **Public clients only.** There is no dynamic client registration at `/register`, no developer portal, no confidential client, no `client_secret`, and no `client_credentials` grant.
-- **Two scopes for third-party clients.** `kilo-gateway:inference` and the optional read-only `kilo-gateway:profile.read` are the scopes a third-party client can hold from this guide. Other gateway and account scopes belong to Kilo's own clients. Requesting one answers `invalid_scope`.
+- **Third-party scopes.** Third-party clients can request `kilo-gateway:inference`, `kilo-gateway:profile.read`, `openid`, and `email` (with `openid`). Other gateway and account scopes belong to Kilo's own clients and return `invalid_scope`.
 - **No DPoP for third-party clients.** Do not send a `DPoP` header or `dpop_jkt`. The discovery metadata does not advertise `dpop_signing_alg_values_supported` for third-party use.
 - **No implicit or hybrid flow.** `response_type` must be `code`, and PKCE `S256` is mandatory.
 - **A consent is a grant.** Withdrawing consent at `https://uts.kiloapps.io/signin/apps` ends the grant family. Refresh calls then answer `invalid_grant`, and issued access tokens stop working as the revocation reaches Kilo's services.
