@@ -49,11 +49,13 @@ function memoryKeyring() {
 test("Windows account store owner check accepts TokenUser, TokenOwner, and BUILTIN\\Administrators while rejecting other owners", () => {
   const user = 100n
   const admin = 544n
+  const tokenOwner = 600n
   const other = 1002n
   const equal = (left: bigint, right: bigint) => left === right
   const isAdmin = (sid: bigint) => sid === admin
 
   expect(windowsOwnerTrusted(user, user, user, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(tokenOwner, user, tokenOwner, equal, isAdmin)).toBe(true)
   expect(windowsOwnerTrusted(admin, user, admin, equal, isAdmin)).toBe(true)
   expect(windowsOwnerTrusted(admin, user, user, equal, isAdmin)).toBe(true)
   expect(windowsOwnerTrusted(0n, user, admin, equal, isAdmin)).toBe(false)
