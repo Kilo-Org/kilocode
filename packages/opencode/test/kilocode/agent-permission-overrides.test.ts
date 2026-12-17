@@ -828,6 +828,7 @@ test("ask agent stays read-only after per-agent catch-all, edit, and bash allows
   expect(Permission.evaluate("write", "src/index.ts", ask!.permission).action).toBe("deny")
   expect(Permission.evaluate("task", "general", ask!.permission).action).toBe("deny")
   expect(Permission.evaluate("project_mutator", "write", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("external_directory", "/etc/passwd", ask!.permission).action).toBe("deny")
   expect(Permission.evaluate("filesystem_write_file", "/etc/passwd", ask!.permission).action).toBe("ask")
   expect(Permission.evaluate("read", ".env", ask!.permission).action).toBe("ask")
   expect(Permission.evaluate("bash", "rm -rf /", ask!.permission).action).toBe("deny")
@@ -862,4 +863,32 @@ test("ask agent preserves stricter per-agent and global bash rules after hardeni
   expect(Permission.evaluate("bash", "ls -la", ask!.permission).action).toBe("ask")
   expect(Permission.evaluate("bash", "pwd", ask!.permission).action).toBe("allow")
   expect(Permission.evaluate("bash", "rm -rf /", ask!.permission).action).toBe("deny")
+})
+
+test("ask agent preserves global catch-all and wildcard denies under per-agent allows", async () => {
+  const ask = await get(
+    {
+      permission: {
+        "*": "deny",
+        read: "allow",
+      },
+      agent: {
+        ask: {
+          permission: {
+            "*": "allow",
+            external_directory: "allow",
+          },
+        },
+      },
+    },
+    "ask",
+  )
+  expect(ask).toBeDefined()
+  expect(Permission.evaluate("read", "src/index.ts", ask!.permission).action).toBe("allow")
+  expect(Permission.evaluate("read", ".env", ask!.permission).action).toBe("ask")
+  expect(Permission.evaluate("grep", "TODO", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("glob", "*", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("list", ".", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("webfetch", "https://example.com", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("external_directory", "/etc/passwd", ask!.permission).action).toBe("deny")
 })

@@ -2,6 +2,7 @@ import { test, expect, describe } from "bun:test"
 import { Permission } from "../../src/permission"
 import { hardenAsk, patchAgents, readOnlyBash } from "../../src/kilocode/agent"
 import { pattern } from "../../src/kilocode/mcp/tool-id"
+import * as Truncate from "../../src/tool/truncate"
 
 /** Build the Ask agent ruleset without MCP servers */
 function askRuleset() {
@@ -428,6 +429,7 @@ describe("hardenAsk", () => {
       write: "allow",
       task: "allow",
       agent_manager: "allow",
+      external_directory: "allow",
       bash: { "*": "allow", "rm *": "allow", "python *": "allow" },
     })
     const ask = buildAsk(perAgent, [], { "filesystem_*": "ask", "context7_*": "ask" })
@@ -437,6 +439,8 @@ describe("hardenAsk", () => {
     expect(Permission.evaluate("task", "general", ask.permission).action).toBe("deny")
     expect(Permission.evaluate("agent_manager", "start", ask.permission).action).toBe("deny")
     expect(Permission.evaluate("project_mutator", "write", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("external_directory", "/etc/passwd", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("external_directory", Truncate.GLOB, ask.permission).action).toBe("allow")
     expect(Permission.evaluate("filesystem_write_file", "/etc/passwd", ask.permission).action).toBe("ask")
     expect(Permission.evaluate("context7_query-docs", "*", ask.permission).action).toBe("ask")
     expect(Permission.evaluate("read", ".env", ask.permission).action).toBe("ask")
@@ -513,6 +517,43 @@ describe("hardenAsk", () => {
     expect(Permission.evaluate("read", ".env", ask.permission).action).toBe("deny")
     expect(Permission.evaluate("filesystem_write_file", "/etc/passwd", ask.permission).action).toBe("deny")
     expect(Permission.evaluate("context7_query-docs", "*", ask.permission).action).toBe("allow")
+  })
+
+  test("preserves global catch-all and wildcard-permission denies under per-agent allows", () => {
+    const globalAllowlist = Permission.fromConfig({
+      "*": "deny",
+      read: "allow",
+    })
+    const askAllowlist = buildAsk(Permission.fromConfig({ "*": "allow" }), globalAllowlist, {
+      "filesystem_*": "ask",
+    })
+    expect(Permission.evaluate("read", "src/index.ts", askAllowlist.permission).action).toBe("allow")
+    expect(Permission.evaluate("read", ".env", askAllowlist.permission).action).toBe("ask")
+    expect(Permission.evaluate("grep", "TODO", askAllowlist.permission).action).toBe("deny")
+    expect(Permission.evaluate("glob", "*", askAllowlist.permission).action).toBe("deny")
+    expect(Permission.evaluate("list", ".", askAllowlist.permission).action).toBe("deny")
+    expect(Permission.evaluate("webfetch", "https://example.com", askAllowlist.permission).action).toBe("deny")
+    expect(Permission.evaluate("filesystem_write_file", "/etc/passwd", askAllowlist.permission).action).toBe("deny")
+    expect(Permission.evaluate("external_directory", "/etc/passwd", askAllowlist.permission).action).toBe("deny")
+
+    const wildcardDeny = Permission.fromConfig({
+      "g*": "deny",
+    })
+    const askWildcard = buildAsk(Permission.fromConfig({ glob: "allow", grep: "allow" }), wildcardDeny)
+    expect(Permission.evaluate("glob", "*", askWildcard.permission).action).toBe("deny")
+    expect(Permission.evaluate("grep", "TODO", askWildcard.permission).action).toBe("deny")
+    expect(Permission.evaluate("read", "src/index.ts", askWildcard.permission).action).toBe("allow")
+
+    const partialReadAllowlist = Permission.fromConfig({
+      read: { "*": "deny", "src/*": "allow" },
+    })
+    const askPartial = buildAsk(
+      Permission.fromConfig({ "*": "allow", read: { "src/secret.ts": "deny" } }),
+      partialReadAllowlist,
+    )
+    expect(Permission.evaluate("read", "src/index.ts", askPartial.permission).action).toBe("allow")
+    expect(Permission.evaluate("read", "src/secret.ts", askPartial.permission).action).toBe("deny")
+    expect(Permission.evaluate("read", "README.md", askPartial.permission).action).toBe("deny")
   })
 
   test("preserves per-agent safe tool allows alongside wildcard deny without re-enabling bash or MCP", () => {
