@@ -1,0 +1,221 @@
+import { describe, expect, test } from "bun:test"
+import { MemberPolicySchema } from "@kilocode/kilo-gateway/permission-policy"
+import { Effect } from "effect"
+import * as Managed from "../../../src/kilocode/permission/managed"
+import type { PolicyState } from "../../../src/kilocode/permission/managed-context"
+import { classifyShell } from "../../../src/tool/shell"
+
+const org = "9d278969-5453-4ae3-a51f-a8d2274a7b56"
+const bashBin = Bun.which("bash") ?? "/bin/bash"
+const pwshBin = Bun.which("pwsh") ?? Bun.which("powershell")
+
+function state(layers: unknown[]): PolicyState {
+  const policy = MemberPolicySchema.parse({
+    schema_version: 2,
+    organization_id: org,
+    managed: true,
+    revision: 1,
+    max_age_seconds: 300,
+    policy: { agent_permissions: { layers } },
+  })
+  if (!policy.managed) throw new Error("Expected a managed policy")
+  return {
+    status: "active",
+    organization: org,
+    scope: "scope",
+    stamp: "stamp",
+    unrestricted: true,
+    expiresAt: Date.now() + 60_000,
+    matchesBearer: () => true,
+    locked: false,
+    policy,
+  }
+}
+
+const allow = (rules: unknown[] = [], fallback = "allow", allowed = ["bash", "powershell"]) => ({
+  schema_version: 2,
+  shell: { allowed_shells: allowed, fallback, rules },
+})
+
+async function authorize(
+  request: Parameters<typeof Managed.authorize>[0],
+  layers: unknown[],
+) {
+  const result = await Effect.runPromise(
+    Effect.result(
+      Managed.authorize(
+        request,
+        Effect.succeed(state(layers)),
+        () => Effect.succeed([]),
+      ),
+    ),
+  )
+  return result._tag === "Success" ? result.success : { refused: result.failure.reason, message: result.failure.message }
+}
+
+const scan = (command: string, shell: string) => Effect.runPromise(classifyShell(command, shell))
+
+describe("managed shell policy authorization", () => {
+  test("evaluates explicit Allow, Ask and Deny with the shared list across Bash and PowerShell", async () => {
+    const layers = [
+      allow(
+        [
+          { pattern: "git *", action: "ask" },
+          { pattern: "git status *", action: "allow" },
+          { pattern: "git diff *", action: "deny" },
+          { pattern: "Get-ChildItem Internal *", action: "deny" },
+          { pattern: "Get-Help *", action: "ask" },
+        ],
+        "allow",
+      ),
+    ]
+    const bash = { kind: "bash" as const, commands: ["git status"], uncertain: false }
+    expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: bash }, layers)).toMatchObject({
+      ask: false,
+      enforced: true,
+    })
+    expect(
+      await authorize(
+        { permission: "bash", patterns: ["git pull"], managedShell: { ...bash, commands: ["git pull"] } },
+        layers,
+      ),
+    ).toMatchObject({ ask: true })
+    const denied = await authorize(
+      {
+        permission: "bash",
+        patterns: ["git diff"],
+        managedShell: { ...bash, commands: ["git diff"] },
+      },
+      layers,
+    )
+    expect(denied).toMatchObject({ refused: "denied" })
+
+    const ps = (command: string) => ({ kind: "powershell" as const, commands: [command], uncertain: false })
+    expect(await authorize({ permission: "bash", patterns: ["GET-HELP"], managedShell: ps("GET-HELP") }, layers)).toMatchObject({
+      ask: true,
+    })
+    expect(
+      await authorize(
+        { permission: "bash", patterns: ["Get-ChildItem Internal"], managedShell: ps("Get-ChildItem Internal") },
+        layers,
+      ),
+    ).toMatchObject({ refused: "denied" })
+  })
+
+  test("treats a full empty shell block as deny-all and an omitted block as no shell restriction", async () => {
+    const empty = [{ schema_version: 2, shell: { allowed_shells: [], fallback: "allow", rules: [] } }]
+    const bash = { kind: "bash" as const, commands: ["pwd"], uncertain: false }
+    expect(await authorize({ permission: "bash", patterns: ["pwd"], managedShell: bash }, empty)).toMatchObject({
+      refused: "denied",
+    })
+    const omitted = [{ schema_version: 2, tools: { edit: "allow" } }]
+    expect(await authorize({ permission: "bash", patterns: ["pwd"], managedShell: bash }, omitted)).toMatchObject({
+      ask: false,
+      enforced: false,
+    })
+  })
+
+  test("never allows uncertain decomposition and preserves known denies", async () => {
+    const layers = [
+      allow([{ pattern: "git status *", action: "allow" }, { pattern: "git diff *", action: "deny" }], "allow"),
+    ]
+    const bash = (command: string, uncertain = true) => ({
+      kind: "bash" as const,
+      commands: [command],
+      uncertain,
+    })
+    expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: bash("git status") }, layers)).toMatchObject({
+      ask: true,
+    })
+    expect(await authorize({ permission: "bash", patterns: ["git diff"], managedShell: bash("git diff") }, layers)).toMatchObject({
+      refused: "denied",
+    })
+    expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: bash("git status") }, [allow([{ pattern: "git status *", action: "allow" }], "deny")])).toMatchObject({
+      refused: "denied",
+    })
+  })
+
+  test("combines OS/group layers with strictest-wins and blocks disabled or unsupported shells", async () => {
+    const layers = [
+      allow([{ pattern: "git status *", action: "allow" }], "allow", ["bash", "powershell"]),
+      { schema_version: 2, shell: { allowed_shells: ["powershell"], fallback: "allow", rules: [] } },
+    ]
+    const bash = { kind: "bash" as const, commands: ["git status"], uncertain: false }
+    expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: bash }, layers)).toMatchObject({
+      refused: "denied",
+    })
+    const pwsh = { kind: "powershell" as const, commands: ["git status"], uncertain: false }
+    expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: pwsh }, layers)).toMatchObject({
+      ask: false,
+      enforced: true,
+    })
+    const zsh = { kind: "unsupported" as const, commands: [], uncertain: true }
+    expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: zsh }, layers)).toMatchObject({
+      refused: "denied",
+    })
+    expect(await authorize({ permission: "bash", patterns: ["git status"] }, layers)).toMatchObject({ refused: "denied" })
+  })
+
+  test("keeps a managed deny binding when local rules allow the shell", async () => {
+    const layers = [allow([{ pattern: "git diff *", action: "deny" }], "allow")]
+    const bash = { kind: "bash" as const, commands: ["git diff"], uncertain: false }
+    expect(await authorize({ permission: "bash", patterns: ["git diff"], managedShell: bash }, layers)).toMatchObject({
+      refused: "denied",
+    })
+  })
+
+  test("uses real Bash parser decomposition before making the managed decision", async () => {
+    const layers = [allow([{ pattern: "printf *", action: "allow" }, { pattern: "git diff *", action: "deny" }], "ask")]
+    const decomposed = await scan("printf ready | grep ready", bashBin)
+    expect(decomposed.managedShell).toMatchObject({
+      kind: "bash",
+      commands: ["printf ready", "grep ready"],
+      uncertain: false,
+    })
+    // A pipeline is understood: printf is allowed, grep is unmatched -> ask fallback.
+    expect(
+      await authorize({ permission: "bash", patterns: ["printf ready | grep ready"], managedShell: decomposed.managedShell }, layers),
+    ).toMatchObject({ ask: true })
+
+    const denied = await scan("git diff --stat", bashBin)
+    expect(
+      await authorize({ permission: "bash", patterns: ["git diff --stat"], managedShell: denied.managedShell }, layers),
+    ).toMatchObject({ refused: "denied" })
+  })
+
+  test("uses real PowerShell parser decomposition before making the managed decision", async () => {
+    if (!pwshBin) return
+    const layers = [
+      allow(
+        [
+          { pattern: "Write-Output *", action: "allow" },
+          { pattern: "Get-ChildItem Internal *", action: "deny" },
+          { pattern: "Get-Help *", action: "ask" },
+        ],
+        "allow",
+      ),
+    ]
+    const allowed = await scan("Write-Output 'hello world' | Write-Output", pwshBin)
+    expect(allowed.managedShell).toMatchObject({
+      kind: "powershell",
+      commands: ["Write-Output 'hello world'", "Write-Output"],
+      uncertain: false,
+    })
+    expect(
+      await authorize({ permission: "bash", patterns: ["Write-Output"], managedShell: allowed.managedShell }, layers),
+    ).toMatchObject({ ask: false, enforced: true })
+
+    const denied = await scan("Get-ChildItem Internal", pwshBin)
+    expect(
+      await authorize({ permission: "bash", patterns: ["Get-ChildItem Internal"], managedShell: denied.managedShell }, layers),
+    ).toMatchObject({ refused: "denied" })
+
+    const nested = await scan("Write-Output $(Write-Output nested)", pwshBin)
+    expect(nested.managedShell.uncertain).toBe(true)
+    expect(
+      await authorize({ permission: "bash", patterns: ["Write-Output $(Write-Output nested)"], managedShell: nested.managedShell }, [
+        allow([{ pattern: "Write-Output *", action: "allow" }], "allow"),
+      ]),
+    ).toMatchObject({ ask: true })
+  })
+})

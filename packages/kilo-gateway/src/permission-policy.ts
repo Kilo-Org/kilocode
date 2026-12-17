@@ -115,6 +115,7 @@ export type PolicyShell = {
 
 type Match = (input: string, pattern: string) => boolean
 type Rule = z.infer<typeof rules>[number]
+type PolicyBlock = z.infer<typeof permissions>
 
 function restrict(a: PolicyAction | undefined, b: PolicyAction | undefined): PolicyAction | undefined {
   if (a === "deny" || b === "deny") return "deny"
@@ -133,16 +134,37 @@ function resource(tool: string, input: string) {
 }
 
 export function enforceable(policy: MemberPolicy): boolean {
-  // The wire reader ships ahead of the shell and tool-category evaluators.
+  // Shell rules are enforced here; the tool-category evaluators ship later.
   return (
     !policy.managed ||
-    !policy.policy.agent_permissions?.layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)
+    !policy.policy.agent_permissions?.layers.some((layer) => layer.mcp_tools || layer.custom_tools)
   )
+}
+
+function powershell(input: string, pattern: string, match: Match) {
+  // Cmdlet lookup is case-insensitive even on Unix. Do not fold paths or arguments.
+  const name = input.match(/^\S+/)?.at(0)
+  if (!name || /[\\/:.]/.test(name)) return match(input, pattern)
+  return match(
+    name.toLowerCase() + input.slice(name.length),
+    pattern.replace(/^\S+/, (name) => name.toLowerCase()),
+  )
+}
+
+function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefined, match: Match): PolicyAction | undefined {
+  if (!block) return undefined
+  if (!shell || shell.kind === "unsupported") return "deny"
+  if (!block.allowed_shells.includes(shell.kind)) return "deny"
+  const matcher: Match = shell.kind === "powershell" ? (input, pattern) => powershell(input, pattern, match) : match
+  const uncertain = shell.uncertain || !shell.commands.length
+  const decisions = shell.commands.map((command) => evaluate(block.rules, command, matcher, block.fallback))
+  if (uncertain) return decisions.includes("deny") || block.fallback === "deny" ? "deny" : "ask"
+  return decisions.reduce<PolicyAction | undefined>((value, next) => restrict(value, next), undefined) ?? block.fallback
 }
 
 export function decide(
   policy: MemberPolicy,
-  input: { tool: string; resources?: readonly string[] },
+  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
   match: Match,
 ): PolicyAction | undefined {
   if (!policy.managed) return undefined
@@ -156,6 +178,7 @@ export function decide(
       if (!resources.length) decision = restrict(decision, tool.fallback)
       for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
     }
+    if (input.tool === "bash") decision = restrict(decision, shellDecision(layer.shell, input.shell, match))
     if (decision === "deny") return decision
   }
   return decision
