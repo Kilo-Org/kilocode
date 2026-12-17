@@ -68,11 +68,11 @@ Unlike `/goal`, the agent's call does not cancel the current response. The goal 
 
 **Complete (model-reported)** means the model reported success. Kilo does not independently verify the result. Review the work before you rely on it.
 
-The objective and the last report stay on the session until you clear the goal. They survive session restarts and forks. Active goals become paused after a backend restart; complete goals stay complete. A waiting goal keeps its persisted wait across a backend restart and resumes when the wait fires.
+The objective and the last report stay on the session until you clear the goal. They survive session restarts and forks. Active goals become paused after a backend restart; complete goals stay complete. A waiting goal on a wakeup or cron task keeps its persisted wait across a backend restart and resumes when the wait fires. Background-process records do not survive a backend restart, so a goal waiting on a background process stays waiting without a watcher until you pause and resume it.
 
 ## Waiting on time
 
-Waiting on a time-based event is a normal goal action, not a blocker. When the working model completes a `schedule_wakeup` call, a `cron_create` call, or a `background_process` start or monitor that leaves the process running, the goal suspends in the **Waiting** status instead of running another turn. A turn that arms a timer counts as no progress toward completion, so the goal loop pauses until the wait resumes it. A background process resumes the goal when it exits, fails, stops, or disappears.
+Waiting on a time-based event is a normal goal action, not a blocker. When the working model completes a `schedule_wakeup` call, a `cron_create` call, or a `background_process` start or monitor that leaves the process running, the goal suspends in the **Waiting** status instead of running another turn. A turn that arms a timer counts as no progress toward completion, so the goal loop pauses until the wait resumes it. While the backend is running, a background process resumes the goal when it exits, fails, stops, or disappears.
 
 While a goal is waiting, the `question` and `goal` control tools stay unavailable, just as they are during an active goal turn. Do not report a goal `blocked` because a deploy, build, CI job, or other scheduled event has not happened yet. Report `blocked` only when no scheduled wait can carry the goal forward.
 
@@ -91,7 +91,7 @@ Kilo pauses an active goal when progress stops or the session changes direction:
 - You press Stop.
 - You run a shell command.
 - A permission request or tool call is rejected, which marks the goal blocked instead of paused.
-- The backend restarts. An active goal becomes paused, a waiting goal keeps its wait, and a complete goal stays complete.
+- The backend restarts. An active goal becomes paused, a waiting goal on a wakeup or cron task keeps its wait, a goal waiting on a background process stays waiting without a watcher until you pause and resume it, and a complete goal stays complete.
 
 A new message you send is not an automatic pause. It takes priority for that turn, then the goal continues toward the objective. Use Stop or `/goal pause` to stop active work.
 
@@ -117,7 +117,7 @@ Goal-composer mode accepts multiline objectives and file or image attachments. I
 ## Limits and integration
 
 - A custom command named `goal` (from your config or a plugin) is reserved for this feature. Kilo ignores it, reports a configuration warning, and makes it available as `/goal:command` instead of running it as `/goal`.
-- The goal is stored under the `kilo.goal` session metadata key, including any persisted wait that lets a backend restart restore a waiting goal.
+- The goal is stored under the `kilo.goal` session metadata key, including any persisted wakeup or cron wait that lets a backend restart restore a waiting goal.
 - Headless mode supports only status and controls through `kilo run --command goal`, which accepts no argument, `pause`, or `clear`. The agent can still start or resume a goal itself with the `goal` tool.
 
 ## Related
