@@ -96,6 +96,7 @@ export interface Interface {
   ) => Effect.Effect<boolean>
   readonly pending: (id: string) => Effect.Effect<Request | undefined>
   readonly managedState: () => Effect.Effect<PermissionV1.ManagedState>
+  readonly unattended: (input: Managed.Check) => Effect.Effect<boolean>
   readonly authorizationScope: () => Effect.Effect<string>
   readonly canEnableUnrestricted: () => Effect.Effect<boolean>
   // kilocode_change end
@@ -244,23 +245,30 @@ const layer = Layer.effect(
               approved.filter((rule) => rule.action === "deny"),
             )
           : resolve(permission, pattern, rules, approved, session)
+      const combined = (pattern: string, rules: Ruleset, session: Ruleset, policy: typeof initial, hard?: Ruleset) => {
+        const base = localRule(request.permission, pattern, rules, session, policy.manual)
+        if (!policy.operation || base.action === "deny") return base
+        if (veto(policy.operation, pattern, hard)) return { permission: policy.operation, pattern, action: "deny" as const }
+        const exact = localRule(policy.operation, pattern, rules, session, policy.manual)
+        return exact.action === "allow" ? base : exact
+      }
       const check = Effect.fnUntraced(function* (approvedOnce?: boolean) {
         const next = yield* authorize(request)
         const stamp = Managed.stamp(next.state)
         if (Managed.scope(next.state) !== pin.scope || (approvedOnce !== undefined && stamp !== pin.stamp)) {
           return yield* Managed.refusal("changed")
         }
-        const result = { stamp, revision: Managed.revision(next.state, next.ask || next.manual) }
+        const result = { stamp, revision: Managed.revision(next.state, next.ask || next.manual || !!next.operation) }
         if (approvedOnce === false && next.ask) return yield* Managed.refusal("changed")
         if (next.state.status !== "active" || (request.managedFallback && !next.enforced)) return result
         const latest = reload ? yield* reload() : { ruleset, hardRuleset }
         for (const pattern of request.patterns) {
-          const rule = localRule(
-            request.permission,
+          const rule = combined(
             pattern,
             latest.ruleset,
             s.session[request.sessionID] ?? [],
-            next.manual,
+            next,
+            latest.hardRuleset,
           )
           if (veto(request.permission, pattern, latest.hardRuleset) || rule.action === "deny")
             return yield* Managed.refusal("changed")
@@ -298,7 +306,7 @@ const layer = Layer.effect(
       const forceAsk = request.metadata?.["skillShell"] === true || request.metadata?.["sandboxEscalation"] === true // kilocode_change
       for (const pattern of request.managedOnly && initial.state.status !== "active" ? [] : request.patterns) {
         // kilocode_change
-        const rule = localRule(request.permission, pattern, ruleset, local, initial.manual) // kilocode_change
+        const rule = combined(pattern, ruleset, local, initial, hardRuleset) // kilocode_change
         yield* Effect.logInfo("evaluated", { permission: request.permission, pattern, action: rule })
         // kilocode_change start — saved/session approvals cannot override hard Ask/Plan denials
         if (veto(request.permission, pattern, hardRuleset)) {
@@ -334,7 +342,7 @@ const layer = Layer.effect(
         } // kilocode_change
 
       // kilocode_change start - headless subagent asks fail instead of queuing for a reply that never comes (#11903)
-      const revision = Managed.revision(initial.state, initial.ask || initial.manual)
+      const revision = Managed.revision(initial.state, initial.ask || initial.manual || !!initial.operation)
       if (yield* KiloHeadless.denies(request.sessionID).pipe(Effect.provideService(Database.Service, database))) {
         if (revision !== undefined) return yield* Managed.refusal("interactive-required", request.permission)
         return yield* new DeniedError({ ruleset: subset(request.permission, ruleset) })
@@ -692,6 +700,26 @@ const layer = Layer.effect(
       allowEverything,
       pending,
       managedState,
+      // kilocode_change start
+      unattended: (input) =>
+        Effect.gen(function* () {
+          const result = yield* authorize(input).pipe(
+            Effect.match({ onFailure: () => undefined, onSuccess: (value) => value }),
+          )
+          if (!result || result.ask || result.manual) return false
+          const cfg = yield* config.get()
+          const rules: Ruleset[] = [fromConfig(cfg.permission ?? {})]
+          for (const value of [...Object.values(cfg.agent ?? {}), ...Object.values(cfg.mode ?? {})]) {
+            if (value?.permission) rules.push(fromConfig(value.permission))
+          }
+          const mdm = [...(yield* config.mdmPermissions())]
+          for (const name of new Set([...Object.keys(cfg.agent ?? {}), ...Object.keys(cfg.mode ?? {})])) {
+            mdm.push(...(yield* config.mdmPermissions(name)))
+          }
+          for (const layer of mdm) rules.push(fromConfig(layer))
+          return Managed.localAllows(input, rules)
+        }),
+      // kilocode_change end
       authorizationScope,
       canEnableUnrestricted,
     }) // kilocode_change

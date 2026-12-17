@@ -46,7 +46,9 @@ export type Context<M extends Metadata = Metadata> = {
   // kilocode_change start
   ask(
     input: Omit<PermissionV1.Request, "id" | "sessionID" | "tool" | "managed"> &
-      Partial<Pick<Permission.AskInput, "managedShell" | "managedFallback" | "managedOnly">>,
+      Partial<
+        Pick<Permission.AskInput, "managedShell" | "managedTools" | "managedOperation" | "managedFallback" | "managedOnly">
+      >,
   ): Effect.Effect<void>
   checkManaged?: (input: Omit<PermissionV1.Request, "id" | "sessionID" | "tool" | "managed">) => Effect.Effect<void>
   recheck?: () => Effect.Effect<void>

@@ -17,7 +17,7 @@ import {
   type ClientContextResult,
   type ClientContextState,
 } from "@kilocode/kilo-gateway"
-import { createPolicyClient, enforceable, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
+import { createPolicyClient, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
 import { Global } from "@opencode-ai/core/global"
 import { Context, Effect } from "effect"
 import { createHash, randomUUID } from "node:crypto"
@@ -644,7 +644,6 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
   // Enrollment and the effective policy are independent reads. Do not weaken an
   // enrolled organization on a contradictory response from the policy endpoint.
   if (enrolled && !policy?.managed) return invalidate(deny("policy_invalid", context), "invalid")
-  if (policy && !enforceable(policy)) return invalidate(deny("policy_update_required", context), "update-required")
   const expiresAt = Math.min(
     use?.expiresAt ?? managed?.expiresAt ?? 0,
     entry ? entry.validatedAt + entry.policy.max_age_seconds * 1000 : Infinity,

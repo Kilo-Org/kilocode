@@ -1,5 +1,6 @@
-import { decide, type MemberPolicy, type PolicyShell } from "@kilocode/kilo-gateway/permission-policy"
+import { decide, type MemberPolicy, type PolicyShell, type PolicyTool } from "@kilocode/kilo-gateway/permission-policy"
 import { Wildcard } from "@opencode-ai/core/util/wildcard"
+import { PermissionV2 } from "@opencode-ai/core/permission"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Effect, Schema } from "effect"
 import type { PolicyState } from "./managed-context"
@@ -9,6 +10,8 @@ export type Check = {
   permission: string
   patterns: readonly string[]
   managedShell?: PolicyShell
+  managedTools?: readonly PolicyTool[] | "script"
+  managedOperation?: string
   agent?: string
   managedOnly?: boolean
   managedFallback?: boolean
@@ -49,6 +52,16 @@ export function fallback(tool: string, builtin: boolean) {
 
 export function enablesUnrestricted(rules?: PermissionV1.Ruleset) {
   return rules?.some((rule) => rule.permission === "*" && rule.pattern === "*" && rule.action === "allow") ?? false
+}
+
+export function localAllows(input: Check, rulesets: readonly PermissionV1.Ruleset[]) {
+  const fold = PermissionV2.ignoresCase(input.permission)
+  return rulesets.every((rules) => {
+    const rule = rules.findLast(
+      (rule) => Wildcard.match(input.permission, rule.permission) && Wildcard.match("*", rule.pattern, fold),
+    )
+    return !rule || rule.action === "allow"
+  })
 }
 
 const Reason = Schema.Literals([
@@ -104,6 +117,7 @@ function decision(policy: MemberPolicy, input: Check) {
     policy,
     {
       tool: input.permission,
+      origins: input.managedTools === "script" ? undefined : input.managedTools,
       resources: input.patterns.filter((pattern) => pattern !== "*"),
       shell:
         input.managedShell ??
@@ -122,23 +136,37 @@ export const authorize = Effect.fn("Permission.managed")(function* (
   if (state.status === "unavailable") return yield* refusal(state.reason, undefined, state.denial?.message)
   if (request.scope !== undefined && request.scope !== scope(state)) return yield* refusal("changed")
   if (state.status !== "active") return { state, ask: false, enforced: false, manual: false }
-  const action = decision(state.policy, request)
-  if (action === "deny") return yield* refusal("denied", request.permission)
+  // Until the script runner authorizes each child with its MCP client, it cannot enforce MCP policy.
+  if (
+    request.managedTools === "script" &&
+    state.policy.policy.agent_permissions?.layers.some((layer) => layer.mcp_tools)
+  ) {
+    return yield* refusal("update-required")
+  }
   const layers = yield* mdm()
   const patterns = request.patterns.length ? request.patterns : ["*"]
-  const decisions = layers.flatMap((rules) =>
-    patterns.map(
-      (pattern) =>
-        rules.findLast(
-          (rule) => Wildcard.match(request.permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
-        )?.action,
+  // The MCP resource operation is a fallback permission, but shares the read's policy snapshot and prompt.
+  const decisions = (input: Check) => [
+    decision(state.policy, input),
+    ...layers.flatMap((rules) =>
+      patterns.map(
+        (pattern) =>
+          rules.findLast(
+            (rule) => Wildcard.match(input.permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
+          )?.action,
+      ),
     ),
-  )
-  if (decisions.includes("deny")) return yield* refusal("denied", request.permission)
+  ]
+  const primary = decisions(request)
+  const exact = request.managedOperation ? decisions({ permission: request.managedOperation, patterns }) : []
+  if (primary.includes("deny")) return yield* refusal("denied", request.permission)
+  if (exact.includes("deny")) return yield* refusal("denied", request.managedOperation)
+  const operation = exact.some((value) => value !== undefined) ? request.managedOperation : undefined
   return {
     state,
-    ask: action === "ask" || decisions.includes("ask"),
-    enforced: action !== undefined || decisions.some((value) => value !== undefined),
+    operation,
+    ask: primary.includes("ask") || exact.includes("ask"),
+    enforced: operation !== undefined || primary.some((value) => value !== undefined),
     manual: state.policy.policy.client_configuration?.disable_auto_approve === true,
   }
 })

@@ -7,6 +7,7 @@ import type {
   WorkspaceAdapter as PluginWorkspaceAdapter,
 } from "@kilocode/plugin"
 import { Config } from "@/config/config"
+import * as ManagedTools from "@/kilocode/permission/managed-tools" // kilocode_change
 import { createKiloClient } from "@kilocode/sdk"
 import { ServerAuth } from "@/server/auth"
 import { CodexAuthPlugin } from "./openai/codex"
@@ -197,6 +198,7 @@ const layer = Layer.effect(
           PluginLoader.loadExternal({
             items: plugins,
             kind: "server",
+            finish: async (load, origin) => ({ ...load, origin }), // kilocode_change
             report: {
               start(candidate) {},
               missing(candidate, _retry, message) {},
@@ -232,7 +234,7 @@ const layer = Layer.effect(
           // Keep plugin execution sequential so hook registration and execution
           // order remains deterministic across plugin runs.
           yield* Effect.tryPromise({
-            try: () => applyPlugin(load, input, hooks),
+            try: () => ManagedTools.load(hooks, load, () => applyPlugin(load, input, hooks)), // kilocode_change
             catch: (err) => {
               const message = errorMessage(err)
               return message

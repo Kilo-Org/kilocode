@@ -2,6 +2,9 @@ import { Effect, Schema } from "effect"
 import { HttpApiError } from "effect/unstable/httpapi"
 import type { MCP } from "@/mcp"
 import type { RuntimeFlags } from "@/effect/runtime-flags"
+import type { Permission } from "@/permission"
+import * as ManagedTools from "../permission/managed-tools"
+import { toolName } from "./tool-id"
 
 /**
  * MCP Apps lets MCP servers advertise UI resources alongside their tools. This module owns all the
@@ -49,13 +52,28 @@ export namespace McpApps {
     })
 
   /** Call a tool on a connected MCP server. Used by MCP Apps for widget-initiated tool calls. */
-  export const callTool = (mcp: MCP.Interface, flags: RuntimeFlags.Info) =>
+  export const callTool = (mcp: MCP.Interface, flags: RuntimeFlags.Info, permissions: Permission.Interface) =>
     Effect.fn("McpHttpApi.callTool")(function* (ctx: { payload: typeof CallToolPayload.Type }) {
       if (!flags.experimentalMcpApps) return yield* Effect.fail(new HttpApiError.NotFound({}))
       const client = (yield* mcp.clients())[ctx.payload.server]
       if (!client) return yield* Effect.fail(new HttpApiError.NotFound({}))
+      // Widget calls have no session in which to obtain interactive approval.
+      const entry = Object.values(yield* mcp.tools()).find(
+        (tool) =>
+          tool.clientName === ctx.payload.server && tool.client === client && tool.def.name === ctx.payload.name,
+      )
+      if (!entry) return yield* new HttpApiError.BadRequest({})
+      const key = toolName(ctx.payload.server, entry.def.name)
+      const allowed = yield* permissions.unattended({
+        permission: key,
+        patterns: ["*"],
+        managedTools: [ManagedTools.mcp(key, client)],
+      })
+      if (!allowed || (yield* mcp.clients())[ctx.payload.server] !== client) {
+        return yield* new HttpApiError.BadRequest({})
+      }
       const result = yield* Effect.tryPromise(() =>
-        client.callTool({ name: ctx.payload.name, arguments: ctx.payload.arguments ?? {} }),
+        client.callTool({ name: entry.def.name, arguments: ctx.payload.arguments ?? {} }),
       ).pipe(
         Effect.tapError((err) => Effect.logError("MCP callTool failed", { error: err })),
         Effect.mapError(() => new HttpApiError.BadRequest({})),
