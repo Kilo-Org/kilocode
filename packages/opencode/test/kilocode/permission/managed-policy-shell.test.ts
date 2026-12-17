@@ -211,6 +211,12 @@ describe("managed shell policy authorization", () => {
     "nocorrect noglob git diff",
     "command -p git diff",
     "env LANG=C git diff",
+    "/bin/env git diff",
+    "./env git diff",
+    "command /opt/homebrew/bin/env git diff",
+    "env -C . git diff",
+    'env "MESSAGE=hello world" git diff',
+    'env --chdir . -u LANG MESSAGE="hello world" git diff',
     "=git diff",
     "coproc git diff",
     "git >file diff",
@@ -220,10 +226,29 @@ describe("managed shell policy authorization", () => {
     "git diff && print $path[1]",
   ])("retains a known denial in uncertain zsh input: %s", async (command) => {
     const { managedShell } = await scan(command, "zsh")
+    expect(managedShell.uncertain).toBe(true)
     const rules = ["git diff *", "export VALUE=ok", "unset VALUE"].map((pattern) => ({ pattern, action: "deny" }))
     const layer = allow(rules, "allow", ["zsh"])
     const request = { permission: "bash", patterns: [command], managedShell }
     expect(await authorize(request, [layer])).toMatchObject({ refused: "denied" })
+  })
+
+  test("retains the coprocess command and its quoted external operand", async () => {
+    const command = 'coproc cat "../a b"'
+    const { paths, managedShell } = await scan(command, "zsh")
+    expect([...paths]).toEqual(["../a b"])
+    const request = { permission: "bash", patterns: [command], managedShell }
+    const layer = allow([{ pattern: "cat *", action: "deny" }], "allow", ["zsh"])
+    expect(await authorize(request, [layer])).toMatchObject({ refused: "denied" })
+  })
+
+  test.each(["-v", "-V", "-pv"])("does not apply execution denials to command %s lookups", async (flag) => {
+    const command = `command ${flag} git`
+    const { managedShell } = await scan(command, "zsh")
+    expect(managedShell.commands).toEqual([command])
+    const request = { permission: "bash", patterns: [command], managedShell }
+    const layer = allow([{ pattern: "git *", action: "deny" }], "allow", ["zsh"])
+    expect(await authorize(request, [layer])).toMatchObject({ ask: true })
   })
 
   test("distinguishes an enforced allow fallback from no managed decision", async () => {

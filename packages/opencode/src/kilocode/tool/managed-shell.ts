@@ -1,10 +1,12 @@
 import type { PolicyShell } from "@kilocode/kilo-gateway/permission-policy"
 import { Shell } from "@opencode-ai/core/shell"
+import { posix } from "node:path"
 import type { Node } from "web-tree-sitter"
 
 const UNIX = new Set(["program", "list", "pipeline", "redirected_statement"])
 const PS = new Set(["program", "statement_list", "empty_statement", "pipeline", "pipeline_chain"])
 const PRECOMMAND = new Set(["-", "builtin", "command", "env", "exec", "nocorrect", "noglob", "time"])
+const ENV_OPERAND = /^-(?:[i0v]*[aCuP]|-(?:argv0|chdir|unset))$/
 const DYNAMIC = new Set(["autoload", "emulate", "functions", "let", "set", "setopt", "unsetopt", "zmodload"])
 const INTERPRETER = /(?:^|\/)(?:bash|dash|ksh|sh|zsh|fish|pwsh|powershell)(?:\.exe)?$/i
 const OPERATORS = new Set([";", "\n", "&&", "||", "|"])
@@ -144,23 +146,30 @@ export function classify(
     // Precommands are ordinary words in this grammar. Keep the target's denial
     // even when the modifier or its options prevent a clean decision.
     let i = 0
-    let target = name === "/usr/bin/env" ? "env" : name
+    let target = posix.basename(name)
     while (PRECOMMAND.has(target)) {
       uncertain = true
-      while (text.at(i)?.startsWith("-")) {
-        const flag = text.at(i++)
+      while (i < text.length) {
+        const flag = text.at(i)
+        if (!flag?.startsWith("-")) break
+        i++
         if (flag === "--") break
+        if (target === "command" && /^-p*[vV]/.test(flag)) return
         if (target === "exec" && flag === "-a") i++
-        if (target === "env" && flag === "-u") i++
+        if (target === "env" && ENV_OPERAND.test(flag)) i++
       }
       if (target === "env") {
-        while (/^\w+=/.test(text.at(i) ?? "")) i++
+        while (i < args.length) {
+          const arg = args.at(i)
+          if (!arg || !/^\w+=/.test(literal(arg, false) ?? arg.text)) break
+          i++
+        }
       }
       const next = text.at(i)
       if (!next || !NAME.test(next)) return
       if (next.includes("/")) paths.add(next)
       commands.add(text.slice(i++).join(" "))
-      target = next
+      target = posix.basename(next)
     }
 
     // Background launches do not run the foreground file argument scan.
@@ -174,12 +183,16 @@ export function classify(
   function command(node: Node) {
     count++
     const head = node.childForFieldName(ps ? "command_name" : "name")
-    const word = ps ? head : head?.namedChild(0)
+    // In `coproc cat file`, the grammar puts cat on the parent and file in the command head.
+    const first = zsh && node.parent?.type === "coprocess_statement" && node.parent.childForFieldName("name")
+    const word = ps ? head : first || head?.namedChild(0)
     const name = word && literal(word, ps)
     const elements = ps ? node.childForFieldName("command_elements") : undefined
     const args = (ps ? (elements?.namedChildren ?? []) : node.childrenForFieldName("argument")).filter(
       (arg): arg is Node => !!arg,
     )
+    const operand = first && head?.namedChild(0)
+    if (operand) args.unshift(operand)
     // In `git >file diff` the zsh grammar groups trailing arguments with the destination.
     if (zsh && node.parent?.type === "redirected_statement") {
       for (const redirect of node.parent.childrenForFieldName("redirect")) {
@@ -221,9 +234,6 @@ export function classify(
       if (word) visit(word)
       return
     }
-    // The grammar labels the first word after coproc as a name, not the executable.
-    const first = zsh && node.parent?.type === "coprocess_statement" && node.parent.childForFieldName("name")
-    if (first && word && NAME.test(first.text)) return record(first.text, [word, ...args], [name, ...text])
     record(name, args, text)
     const key = ps ? name.toLowerCase() : name
     if (DISPATCH.has(key)) uncertain = true
