@@ -336,8 +336,9 @@ const Status = z.discriminatedUnion("active", [
     active: z.literal(true),
     iss: z.string(),
     client_id: z.literal(CLIENT),
-    token_type: z.literal("refresh_token"),
+    token_type: z.string().optional(),
     scope: z.string().refine((scope) => scope.split(" ").includes(PROFILE_SCOPE)),
+
     exp: z.number().int().positive(),
   }),
 ])
