@@ -18,6 +18,12 @@ export const RollCallCommand = lazy({
   load: async () => (await import("@/kilocode/cli/cmd/roll-call")).RollCallCommand,
 })
 
+export const KiloAccountCommand = lazy({
+  command: "account [action]",
+  describe: "manage Kilo account sign-in and organizations",
+  load: async () => (await import("@/kilocode/cli/cmd/account")).KiloAccountCommand,
+})
+
 export const ProfileCommand = lazy({
   command: "profile",
   describe: "show Kilo account profile",

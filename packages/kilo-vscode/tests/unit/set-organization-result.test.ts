@@ -278,6 +278,33 @@ describe("handleSetOrganization", () => {
     expect(refresh).toEqual(["provider usage", "provider cache", "config", "providers", "agents", "speech to text"])
   })
 
+  it("holds organizationSwitchResult until post-switch refreshes finish so immediate next switches never race accountScope", async () => {
+    const providerRefresh = Promise.withResolvers<void>()
+    const providerReached = Promise.withResolvers<void>()
+    const { fake, messages } = ctx({
+      set: { status: 200, body: true },
+      profile: { status: 200, body: profile },
+    })
+    const flow = handleSetOrganization(
+      {
+        ...fake,
+        fetchAndSendProviders: async () => {
+          providerReached.resolve()
+          await providerRefresh.promise
+        },
+      },
+      "org-1",
+      "req-order",
+    )
+    await providerReached.promise
+    // Profile already broadcast, but organizationSwitchResult stays held until refreshes finish.
+    expect(profiles(messages)).toBe(1)
+    expect(results(messages)).toEqual([])
+    providerRefresh.resolve()
+    await flow
+    expect(only(messages)).toMatchObject({ requestID: "req-order", ok: true })
+  })
+
   it("broadcasts the actual profile but reports failure when it does not confirm the requested selection", async () => {
     const data = { ...profile, policyOrganization: true }
     const { fake, messages } = ctx({ set: { status: 200, body: true }, profile: { status: 200, body: data } })
@@ -478,7 +505,7 @@ describe("handleSetOrganization", () => {
     expect(only(messages)).toMatchObject({ requestID: "remote", ok: true, data })
   })
 
-  it("waits on a browser challenge without showing a device code", async () => {
+  it("posts a browser challenge without reopening external URL or showing a device code", async () => {
     const { fake, messages, requests, opened } = ctx({
       start: {
         status: 200,
@@ -490,14 +517,13 @@ describe("handleSetOrganization", () => {
     await handleSetOrganization(fake, "org-1", "browser")
 
     expect(opened).toEqual([])
-    const challenged = messages.some(
-      (message) =>
-        typeof message === "object" &&
-        message !== null &&
-        "type" in message &&
-        message.type === "organizationSwitchChallenge",
-    )
-    expect(challenged).toBe(false)
+    expect(messages[0]).toEqual({
+      type: "organizationSwitchChallenge",
+      requestID: "browser",
+      organizationId: "org-1",
+      kind: "browser",
+      url: "https://kilo.test/authorize",
+    })
     expect(requests).toEqual(["POST /kilo/organization/start", "POST /kilo/organization/complete", "GET /kilo/profile"])
     expect(only(messages)).toMatchObject({ requestID: "browser", ok: true })
   })

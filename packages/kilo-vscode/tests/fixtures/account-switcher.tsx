@@ -505,6 +505,37 @@ try {
   assert.equal(trigger().disabled, false, "a cancelled code re-enables the selector")
   assert.equal(alert(), null, "cancelling is not a failure")
 
+  // 9b. A local browser challenge shows status, Open Browser, and Cancel with no device code.
+  await open()
+  row("Org One").click()
+  await settle()
+  const browserPending = switchPost(switchPosts().length - 1)
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: browserPending.requestID,
+    organizationId: "org-1",
+    kind: "browser",
+    url: "https://kilo.test/authorize",
+  })
+  assert.notEqual(card(), null)
+  assert.equal(root.querySelector(".org-device-challenge-code"), null)
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-open")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "openExternal", url: "https://kilo.test/authorize" })
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-cancel")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "cancelOrganizationSwitch", requestID: browserPending.requestID })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: browserPending.requestID,
+    organizationId: "org-1",
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(card(), null)
+  assert.equal(trigger().disabled, false)
+
   // 10. Known refusals name what happened and what to do, never the generic policy failure.
   for (const [reason, retryAfterSeconds, text] of [
     ["browser_unavailable", undefined, /could not open a browser/],

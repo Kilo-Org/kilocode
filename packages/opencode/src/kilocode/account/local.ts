@@ -19,7 +19,14 @@ import {
   type PolicyGrant,
 } from "./uts"
 import { waitForAccount } from "./wait"
-import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore, type PolicyRevocations } from "./store"
+import {
+  accountStoreVersion,
+  withAccountStore,
+  type AccountRecord,
+  type AccountStore,
+  type OrganizationRequired,
+  type PolicyRevocations,
+} from "./store"
 import { keyringFor } from "./keyring"
 import { windowsLocalAppData } from "./windows-shell"
 
@@ -110,16 +117,16 @@ export async function enroll<T>(
     signal.throwIfAborted()
     if ("failure" in login) throw login.failure
     let policy: PolicyGrant | undefined
+    let organizationRequired: OrganizationRequired | undefined
     let pendingOrganization: { org: string; name?: string } | undefined
     if ("interactionRequired" in login) {
-      const { org, name, required } = login.interactionRequired
+      const { org, name, required, locked } = login.interactionRequired
       const account = grant
-      if (required && !options.interactivePolicy)
-        throw new AccountContextError({
-          reason: "policy_unavailable",
-          message: "Could not verify the selected organization's policy. Try again.",
-        })
-      if (required)
+      if (required && !options.interactivePolicy) {
+        // Non-interactive hosts (VS Code / TUI) publish the sign-in in a fail-closed
+        // organization-required state so the user can pick and authorize the org in UI.
+        organizationRequired = locked ? "organization_locked" : "personal_account_disabled"
+      } else if (required) {
         policy = await oauth.acquirePolicy(
           org,
           account,
@@ -137,14 +144,21 @@ export async function enroll<T>(
           },
           flow === "device" ? "device" : "auto",
         )
-      else if (options.interactivePolicy) pendingOrganization = { org, name }
-    } else policy = login.policy
+      } else if (options.interactivePolicy) {
+        pendingOrganization = { org, name }
+      }
+    } else {
+      policy = login.policy
+    }
     signal.throwIfAborted()
     // Only a callback that verified the issuer profile names the subject that may be published.
     store.verify(subject)
-    await store.write({ phase: "active", grant, policy }, signal)
+    await store.write(
+      { phase: "active", grant, policy, ...(organizationRequired ? { organizationRequired } : {}) },
+      signal,
+    )
     signal.throwIfAborted()
-    return { result, policy, pendingOrganization, organizations: login.organizations }
+    return { result, policy, organizationRequired, pendingOrganization, organizations: login.organizations }
   } catch (error) {
     if (grant) {
       // A rejected or cancelled enrollment must not leave the minted grant and its signing key cached for later use.
@@ -163,7 +177,7 @@ type LoginPolicy =
   | { policy?: PolicyGrant; organizations: AvailableOrganization[] }
   | {
       // The organization a sign-in defaults to needs browser consent; `required` when the account cannot work without it.
-      interactionRequired: { org: string; name?: string; required: boolean }
+      interactionRequired: { org: string; name?: string; required: boolean; locked: boolean }
       organizations: AvailableOrganization[]
     }
   | { failure: unknown }
@@ -211,7 +225,8 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
       }),
     }
   }
-  const required = state.lockedOrganizationId === org || !state.hasPersonalAccount
+  const locked = state.lockedOrganizationId === org
+  const required = locked || !state.hasPersonalAccount
   let policy: PolicyGrant | undefined
   try {
     policy = await oauth.silentPolicy(org, grant, signal)
@@ -221,7 +236,7 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
   }
   if (!policy) {
     const name = organizations.find((item) => item.id === org)?.name
-    return { interactionRequired: { org, name, required }, organizations }
+    return { interactionRequired: { org, name, required, locked }, organizations }
   }
   try {
     await verifyOrganizationSelection(org, signal)(oauth, grant, policy)
@@ -400,13 +415,14 @@ export async function selectPolicyOrganization(
   }
   await verify?.(oauth, record.grant)
   const account = record.grant
+  let fence = version
   const publish = (policy: PolicyGrant | undefined) =>
     withPolicyStore(run, async (store) => {
       signal.throwIfAborted()
       if (store.version() !== version) {
         throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
       }
-      if (scope === "window") {
+      if (scope === "window" && !record.organizationRequired) {
         // The grant is already journaled, so logout revokes it; a failed cache write only costs a later consent.
         if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy).catch(() => undefined)
         return
@@ -414,7 +430,8 @@ export async function selectPolicyOrganization(
       // The organization being left stays cached instead of revoked, so switching back needs no consent.
       if (record.policy && dedicated(record.policy, account.refresh)) await store.cachePolicy(record.policy)
       store.verify(account.sub)
-      await store.write({ ...record, policy }, signal)
+      await store.write({ phase: "active", grant: record.grant, policy }, signal)
+      fence = store.version() ?? fence
       if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy).catch(() => undefined)
     })
   let issued: PolicyGrant | undefined
@@ -423,18 +440,19 @@ export async function selectPolicyOrganization(
   try {
     if (org === null) {
       if (scope === "window") {
+        if (record.organizationRequired) await publish(undefined)
         // Window Personal never acquires or retires a policy grant; persist the window default under the live
         // account fence and return without gating on unrelated orphan revocations.
         await withPolicyStore(run, async (store) => {
           signal.throwIfAborted()
-          if (store.version() !== version) {
+          if (store.version() !== fence) {
             throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
           }
           store.rememberWindowOrganization(account.sub, null)
         })
         return { account }
       }
-      if (!record.policy) {
+      if (!record.policy && !record.organizationRequired) {
         // Even when the shared selection is already Personal, an explicit global Personal selection clears any
         // prior window default so subsequent new windows also start on Personal.
         await withPolicyStore(run, async (store) => {
@@ -520,7 +538,7 @@ export async function selectPolicyOrganization(
     // fenced on the same live store version so a cancelled or stale switch never updates new windows.
     await withPolicyStore(run, async (store) => {
       signal.throwIfAborted()
-      if (store.version() !== version) {
+      if (store.version() !== fence) {
         throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
       }
       store.rememberWindowOrganization(account.sub, org)

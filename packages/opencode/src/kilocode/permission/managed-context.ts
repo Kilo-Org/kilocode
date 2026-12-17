@@ -265,6 +265,10 @@ async function managedSelection(override?: string): Promise<Selection> {
     const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant) : undefined
     const policy = own ? own.policy : record?.phase === "active" ? record.policy : undefined
     if (!override && record?.phase === "active" && !policy) {
+      if (record.organizationRequired) {
+        cachedPersonal = undefined
+        return refusal(undefined, deny(record.organizationRequired), "unauthorized")
+      }
       if (policyReadKey(version) === key) {
         cachedPersonal = { key, sub: record.grant.sub, expiresAt: performance.now() + PERSONAL_CACHE_MS }
       }

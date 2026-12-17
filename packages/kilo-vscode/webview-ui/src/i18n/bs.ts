@@ -1376,6 +1376,7 @@ export const dict = {
   "profile.policyOrganization.challenge":
     "Potvrdite ovaj kod na stranici koja se otvorila u pregledniku da promijenite organizaciju.",
   "profile.policyOrganization.challengeExpires": "Kod ističe za {{time}}",
+  "profile.policyOrganization.browserChallenge": "Dovršite promjenu organizacije u svom pregledniku.",
   "profile.policyOrganization.accountMismatch":
     "Odobrite promjenu u pregledniku koristeći isti Kilo račun kao u VS Codeu.",
   "profile.switchingAccount": "Prebacivanje računa…",

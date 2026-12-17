@@ -1333,6 +1333,7 @@ export const dict = {
   "profile.policyOrganization.rateLimitedRetry": "تغييرات كثيرة جدًا في المؤسسة. حاول مرة أخرى بعد {{seconds}} ثانية.",
   "profile.policyOrganization.challenge": "أكّد هذا الرمز في الصفحة التي فُتحت في متصفحك لتغيير المؤسسة.",
   "profile.policyOrganization.challengeExpires": "تنتهي صلاحية الرمز خلال {{time}}",
+  "profile.policyOrganization.browserChallenge": "أكمل تغيير المؤسسة في متصفحك.",
   "profile.policyOrganization.accountMismatch":
     "وافِق على التغيير في متصفحك باستخدام حساب Kilo نفسه الذي تستخدمه في VS Code.",
   "profile.switchingAccount": "جارٍ تبديل الحساب…",

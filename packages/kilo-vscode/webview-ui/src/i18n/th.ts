@@ -1341,6 +1341,7 @@ export const dict = {
   "profile.policyOrganization.rateLimitedRetry": "เปลี่ยนองค์กรบ่อยเกินไป ลองอีกครั้งใน {{seconds}} วินาที",
   "profile.policyOrganization.challenge": "ยืนยันรหัสนี้ในหน้าที่เปิดในเบราว์เซอร์ของคุณเพื่อเปลี่ยนองค์กร",
   "profile.policyOrganization.challengeExpires": "รหัสหมดอายุใน {{time}}",
+  "profile.policyOrganization.browserChallenge": "ดำเนินการเปลี่ยนองค์กรให้เสร็จสิ้นในเบราว์เซอร์ของคุณ",
   "profile.policyOrganization.accountMismatch":
     "อนุมัติการเปลี่ยนแปลงในเบราว์เซอร์ด้วยบัญชี Kilo เดียวกับที่ใช้ใน VS Code",
   "profile.switchingAccount": "กำลังสลับบัญชี…",

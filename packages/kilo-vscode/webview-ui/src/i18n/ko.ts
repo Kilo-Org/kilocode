@@ -1345,6 +1345,7 @@ export const dict = {
   "profile.policyOrganization.rateLimitedRetry": "조직 변경이 너무 많습니다. {{seconds}}초 후에 다시 시도하세요.",
   "profile.policyOrganization.challenge": "조직을 변경하려면 브라우저에 열린 페이지에서 이 코드를 확인하세요.",
   "profile.policyOrganization.challengeExpires": "코드 만료까지 {{time}}",
+  "profile.policyOrganization.browserChallenge": "브라우저에서 조직 변경을 완료하세요.",
   "profile.policyOrganization.accountMismatch": "브라우저에서 VS Code와 동일한 Kilo 계정으로 변경을 승인하세요.",
   "profile.switchingAccount": "계정 전환 중…",
   "profile.unavailableAccount": "사용할 수 없는 계정",

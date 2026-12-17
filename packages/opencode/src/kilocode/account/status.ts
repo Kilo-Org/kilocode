@@ -131,7 +131,9 @@ export async function readAccountStatus<TGrant extends Grant>(input: {
   return formatAccountStatus({ binary, selectedOrg, context })
 }
 
-export type LocalManagedAccountSummary = { state: "active"; organizationId?: string } | { state: "revoking" }
+export type LocalManagedAccountSummary =
+  | { state: "active"; organizationId?: string; organizationRequired?: boolean }
+  | { state: "revoking" }
 
 /**
  * The managed account this machine holds, read from the local store only: no issuer call, and no credential leaves
@@ -145,8 +147,11 @@ export async function readLocalManagedAccountSummary(
     if (localAccountVersion() === null) return undefined
     return await localAccount(async (store): Promise<LocalManagedAccountSummary | undefined> => {
       const record = await store.read(signal)
-      if (record?.phase === "active")
-        return record.policy ? { state: "active", organizationId: record.policy.org } : { state: "active" }
+      if (record?.phase === "active") {
+        if (record.policy) return { state: "active", organizationId: record.policy.org }
+        if (record.organizationRequired) return { state: "active", organizationRequired: true }
+        return { state: "active" }
+      }
       if (record?.phase === "revoking" || record?.phase === "verifying") return { state: "revoking" }
       return undefined
     })

@@ -856,7 +856,7 @@ export function client(
     display: Display,
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
-    browserFallback = true,
+    browserFallback = false,
   ) {
     const device = signer(key)
     function complete({ answer, sub, sid, org }: Issued) {
@@ -867,7 +867,13 @@ export function client(
       return grant.data
     }
     const code =
-      kind === "browser" ? await authorization(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
+      kind === "browser"
+        ? await authorization(where.issuer, grantScope, device.jkt, display, open, signal).catch((error: unknown) => {
+            if (browserFallback && error instanceof AccountError && error.reason === "browser_unavailable")
+              return undefined
+            throw error
+          })
+        : undefined
     if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
     if (code) return complete(await redeem(code, device, signal))
     return complete(await deviceLogin(grantScope, undefined, device, display, signal))

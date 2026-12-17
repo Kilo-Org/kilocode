@@ -1,0 +1,214 @@
+import { onCleanup, onMount, Show } from "solid-js"
+import { TextAttributes } from "@opentui/core"
+import { useKeyboard } from "@opentui/solid"
+import { useDialog } from "@tui/ui/dialog"
+import { useSync } from "@tui/context/sync"
+import { useTheme } from "@tui/context/theme"
+import { useToast } from "@tui/ui/toast"
+import { Link } from "@tui/ui/link"
+import * as Clipboard from "@tui/clipboard"
+import type { KiloClient } from "@kilocode/sdk/v2"
+
+type PendingChallenge =
+  | { status: "pending"; attemptID: string; kind: "browser"; url: string }
+  | {
+      status: "pending"
+      attemptID: string
+      kind: "device"
+      url: string
+      completeUrl?: string
+      code: string
+      expiresAt: number
+    }
+
+const ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  denied: "Organization authorization was denied.",
+  expired: "Organization authorization expired. Try again.",
+  account_mismatch: "Approve the organization change using the same Kilo account.",
+  browser_unavailable: "Could not open a browser to approve the organization change. Try again.",
+  account_busy: "Another Kilo account operation is in progress. Try again in a moment.",
+  revocation_pending: "Previous organization sign-out is still pending. Run `kilo account logout` to finish.",
+  rate_limited: "Too many organization changes. Try again shortly.",
+}
+
+function record(value: unknown): value is { [key: string]: unknown } {
+  return typeof value === "object" && value !== null
+}
+
+/** Map a managed organization switch error into a readable message for TUI toasts. */
+export function organizationSwitchError(error: unknown, fallback: string): string {
+  if (!record(error)) return fallback
+  const message = typeof error.message === "string" && error.message.trim().length > 0 ? error.message.trim() : undefined
+  if (message) return message
+  const code = typeof error.error === "string" ? error.error : undefined
+  if (code === "rate_limited") {
+    const seconds = typeof error.retryAfterSeconds === "number" ? error.retryAfterSeconds : undefined
+    if (seconds !== undefined && seconds > 0) return `Too many organization changes. Try again in ${seconds} seconds.`
+    return ERROR_MESSAGES.rate_limited
+  }
+  if (code && Object.hasOwn(ERROR_MESSAGES, code)) return ERROR_MESSAGES[code]
+  return fallback
+}
+
+export function isAmbiguousSwitchFailure(error: unknown, status: number | undefined, aborted: boolean): {
+  ambiguous: boolean
+  pendingRevocation: boolean
+} {
+  const pendingRevocation = record(error) && error.error === "revocation_pending"
+  const ambiguous =
+    aborted ||
+    (error instanceof DOMException && error.name === "AbortError") ||
+    pendingRevocation ||
+    status === undefined ||
+    status >= 500
+  return { ambiguous, pendingRevocation }
+}
+
+function cancelAttempt(client: KiloClient, attemptID: string) {
+  void client.kilo.organization
+    .cancel({ attemptID, scope: "policy" }, { signal: AbortSignal.timeout(5_000) })
+    .catch(() => undefined)
+}
+
+interface ChallengeProps {
+  challenge: PendingChallenge
+  title: string
+  client: KiloClient
+  fallback: string
+  onRefresh?: () => void
+  onCommitted: (owns: () => boolean) => Promise<void>
+}
+
+export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
+  const { theme } = useTheme()
+  const dialog = useDialog()
+  const sync = useSync()
+  const toast = useToast()
+  const ctrl = new AbortController()
+  let settled = false
+  let mine: (typeof dialog.stack)[number] | undefined
+  const owns = () => dialog.stack.at(-1) === mine
+  const target = () => (props.challenge.kind === "device" ? (props.challenge.completeUrl ?? props.challenge.url) : props.challenge.url)
+
+  onCleanup(() => {
+    if (settled) return
+    ctrl.abort()
+    cancelAttempt(props.client, props.challenge.attemptID)
+  })
+
+  useKeyboard((evt: { name?: string; ctrl?: boolean; meta?: boolean }) => {
+    if (evt.name !== "c" || evt.ctrl || evt.meta) return
+    const text = props.challenge.kind === "device" ? props.challenge.code : props.challenge.url
+    Clipboard.write(text)
+      .then(() => toast.show({ message: "Copied to clipboard", variant: "info" }))
+      .catch(toast.error)
+  })
+
+  onMount(async () => {
+    mine = dialog.stack.at(-1)
+    try {
+      const result = await props.client.kilo.organization.complete(
+        { attemptID: props.challenge.attemptID, scope: "policy" },
+        { signal: ctrl.signal },
+      )
+      settled = true
+      if (result.data !== true) {
+        const err: unknown = result.error
+        if (record(err) && err.error === "cancelled") {
+          if (owns()) dialog.clear()
+          return
+        }
+        const check = isAmbiguousSwitchFailure(err, result.response?.status, ctrl.signal.aborted)
+        if (check.ambiguous) {
+          void sync.bootstrap({ fatal: false }).catch(() => undefined)
+          props.onRefresh?.()
+          if (!ctrl.signal.aborted) {
+            toast.show({
+              variant: "warning",
+              message: check.pendingRevocation
+                ? "Organization change left previous grant revocation pending. Account state is refreshing."
+                : "Could not confirm whether the organization switch completed. Account state is refreshing.",
+            })
+            if (owns()) dialog.clear()
+          }
+          return
+        }
+        if (!ctrl.signal.aborted) {
+          toast.show({ message: organizationSwitchError(err, props.fallback), variant: "error" })
+          if (owns()) dialog.clear()
+        }
+        return
+      }
+      await props.onCommitted(owns)
+    } catch (error) {
+      settled = true
+      if (ctrl.signal.aborted) {
+        void sync.bootstrap({ fatal: false }).catch(() => undefined)
+        props.onRefresh?.()
+        return
+      }
+      if (error instanceof DOMException && error.name === "AbortError") return
+      toast.show({ message: props.fallback, variant: "error" })
+      if (owns()) dialog.clear()
+    }
+  })
+
+  return (
+    <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
+      <box flexDirection="row" justifyContent="space-between">
+        <text attributes={TextAttributes.BOLD} fg={theme.text}>
+          {props.title}
+        </text>
+        <text fg={theme.textMuted}>esc</text>
+      </box>
+
+      <box gap={1}>
+        <Link href={target()} fg={theme.primary} />
+        <Show
+          when={props.challenge.kind === "device" ? props.challenge : undefined}
+          fallback={<text fg={theme.textMuted}>Complete organization authorization in your browser...</text>}
+        >
+          {(device) => (
+            <text fg={theme.text}>
+              Enter code: <span style={{ fg: theme.primary }}>{device().code}</span>
+            </text>
+          )}
+        </Show>
+      </box>
+
+      <text fg={theme.textMuted}>Waiting for authorization...</text>
+
+      <text fg={theme.text}>
+        c <span style={{ fg: theme.textMuted }}>copy</span>
+      </text>
+    </box>
+  )
+}
+
+export async function startKiloOrganizationSwitch(input: {
+  client: KiloClient
+  organizationId: string | null
+  signal: AbortSignal
+}): Promise<
+  | { status: "completed" }
+  | { status: "pending"; challenge: PendingChallenge }
+  | { status: "failed"; error: unknown; httpStatus: number | undefined }
+> {
+  const started = await input.client.kilo.organization.start(
+    { organizationId: input.organizationId, scope: "policy", flow: "auto" },
+    { signal: input.signal },
+  )
+  if (started.data) {
+    if (started.data.status === "completed") return { status: "completed" }
+    return { status: "pending", challenge: started.data }
+  }
+  if (started.response?.status === 404) {
+    const legacy = await input.client.kilo.organization.set(
+      { organizationId: input.organizationId, scope: "policy" },
+      { signal: input.signal },
+    )
+    if (legacy.data === true) return { status: "completed" }
+    return { status: "failed", error: legacy.error, httpStatus: legacy.response?.status }
+  }
+  return { status: "failed", error: started.error, httpStatus: started.response?.status }
+}
