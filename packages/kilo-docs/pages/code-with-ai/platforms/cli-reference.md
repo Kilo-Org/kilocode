@@ -675,6 +675,89 @@ Options:
   --refresh  refresh the models cache from models.dev  [boolean]
 ```
 
+## kilo account
+
+```
+manage Kilo account sign-in and organizations
+
+Commands:
+  kilo account login                     sign in to your Kilo account
+  kilo account select-organization <id>  select a Kilo organization or personal account
+  kilo account personal                  switch to your Kilo personal account
+  kilo account status                    show Kilo account sign-in and organization status
+  kilo account profile                   print Kilo account profile JSON
+  kilo account logout                    sign out of your Kilo account
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo account login
+
+```
+sign in to your Kilo account
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+  --device   use device code flow  [boolean]
+```
+
+### kilo account select-organization
+
+```
+select a Kilo organization or personal account
+
+Positionals:
+  id  organization UUID or `personal`  [string]
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+  --device   use device code flow  [boolean]
+```
+
+### kilo account personal
+
+```
+switch to your Kilo personal account
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo account status
+
+```
+show Kilo account sign-in and organization status
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo account profile
+
+```
+print Kilo account profile JSON
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo account logout
+
+```
+sign out of your Kilo account
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
 ## kilo roll-call
 
 ```
@@ -1128,7 +1211,7 @@ Options:
   --branch        repository branch  [string]
   --model         Cloud Agent model  [string]
   --mode          Cloud Agent mode  [string]
-  --org-id        Kilo organization ID; hosted Cloud Agent tasks are personal only  [string]
+  --org-id        Kilo organization ID; must match the selected Kilo organization  [string]
   --stream        follow the session event feed and print events as JSONL  [boolean]
 ```
 
