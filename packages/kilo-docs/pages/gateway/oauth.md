@@ -22,7 +22,7 @@ For self-service integrations, there is nothing to register: there is no client 
 
 Apps that cannot open a browser, such as CLIs and headless apps, use the [device code flow](#device-code-flow-for-clis-and-headless-apps) instead.
 
-Browser single-page apps can call the discovery, token, revocation, introspection, device authorization, and JWKS endpoints, and the public AI Gateway routes, directly from the browser. Those routes return `Access-Control-Allow-Origin: *` and answer CORS preflight requests. You do not need a proxy solely to satisfy CORS.
+Browser single-page apps can call the discovery, token, revocation, device authorization, and JWKS endpoints, and the public AI Gateway routes, directly from the browser. Those routes return `Access-Control-Allow-Origin: *` and answer CORS preflight requests. You do not need a proxy solely to satisfy CORS.
 
 {% callout type="note" %}
 All endpoints in this guide are production endpoints. Send every URL exactly as written.
