@@ -17,18 +17,18 @@ The extension prompts you to sign in when you first open Kilo Code in VS Code. C
 {% /tab %}
 {% tab label="CLI" %}
 
-Run the auth command and follow the browser-based sign-in flow:
+Run the account login command and follow the browser-based sign-in flow:
 
 ```bash
-kilo auth login
+kilo account login
 ```
 
 This may open your browser to complete authentication. Once signed in, your credentials are stored locally and used for all future sessions.
 
-To verify your auth status:
+To verify your account status:
 
 ```bash
-kilo auth list
+kilo account status
 ```
 
 {% /tab %}
