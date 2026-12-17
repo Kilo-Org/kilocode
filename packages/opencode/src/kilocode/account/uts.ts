@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import { AccountContextError } from "../permission/account-context-wire"
+import { loginFlow } from "./browser"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -493,7 +494,7 @@ export type AccountClient = {
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
-    kind?: "browser" | "device",
+    kind?: "browser" | "device" | "auto",
   ) => Promise<PolicyGrant>
   /**
    * Mints the organization policy credential from the account grant itself, with no browser. Returns undefined when
@@ -755,7 +756,13 @@ export function client(
       throw new AccountError("Unexpected Kilo device verification URL")
     }
     const deadline = started + challenge.expires_in * 1000
-    display({ kind: "device", url: verify, code: challenge.user_code, expiresAt: deadline })
+    display({
+      kind: "device",
+      url: verify,
+      ...(challenge.verification_uri_complete === undefined ? {} : { completeUrl: challenge.verification_uri_complete }),
+      code: challenge.user_code,
+      expiresAt: deadline,
+    })
     const params = tokenParams(
       { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: challenge.device_code },
       target,
@@ -808,18 +815,26 @@ export function client(
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
-    kind: "browser" | "device" = "browser",
+    kind: "browser" | "device" | "auto" = "browser",
   ) {
     const device = signer(grant.key)
     // The organization grant also carries the profile scope, so its holder can read the organization balance.
     const ask = [POLICY_SCOPE, PROFILE_SCOPE, SESSION_READ_SCOPE, ...(where.ingest ? hostedWorkerScopes : [])].join(" ")
+    // `auto` starts in the browser where this host can show one, and falls back to a device code when it cannot.
+    const flow = kind === "auto" ? loginFlow(false, true) : kind
     let issued: Issued
-    if (kind === "device") {
+    if (flow === "device") {
       issued = await deviceLogin(ask, org, device, display, signal, policyTarget)
     } else {
-      const code = await authorization(where.issuer, ask, device.jkt, display, open, signal, org)
-      if (!code) throw new AccountError("Kilo callback listener unavailable")
-      issued = await redeem(code, device, signal, policyTarget)
+      const code = await authorization(where.issuer, ask, device.jkt, display, open, signal, org).catch(
+        (error: unknown) => {
+          if (kind === "auto" && error instanceof AccountError && error.reason === "browser_unavailable") return undefined
+          throw error
+        },
+      )
+      if (code) issued = await redeem(code, device, signal, policyTarget)
+      else if (kind === "auto") issued = await deviceLogin(ask, org, device, display, signal, policyTarget)
+      else throw new AccountError("Kilo callback listener unavailable")
     }
     const { answer, sub, sid, org: issuedOrg } = issued
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
@@ -1468,7 +1483,9 @@ export function client(
 }
 
 export type Display = (
-  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string; expiresAt: number },
+  challenge:
+    | { kind: "browser"; url: string }
+    | { kind: "device"; url: string; completeUrl?: string; code: string; expiresAt: number },
 ) => void
 
 type Callback =
@@ -1578,6 +1595,7 @@ async function loopback(
             "Could not open the browser; run account " +
               (org === undefined ? "login --device" : "select-organization " + org + " --device") +
               " instead",
+            "browser_unavailable",
           ),
         ),
       )

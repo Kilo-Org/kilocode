@@ -78,6 +78,7 @@ export async function enroll<T>(
   signal: AbortSignal,
   beforePublish: (grant: Grant) => Promise<{ result: T; subject: string }>,
   browserFallback: boolean,
+  options: { interactivePolicy?: boolean } = {},
 ) {
   const record = await store.read(signal)
   if (record?.phase === "revoking" || record?.phase === "verifying") {
@@ -94,6 +95,7 @@ export async function enroll<T>(
     .toString("base64url")
   await store.write({ phase: "enrolling", key }, signal)
   let grant: Grant | undefined
+  let consented: PolicyGrant | undefined
   let durable = false
   try {
     grant = await oauth.acquire(flow, key, display, open, signal, browserFallback)
@@ -102,21 +104,52 @@ export async function enroll<T>(
     signal.throwIfAborted()
     const { result, subject } = await beforePublish(grant)
     signal.throwIfAborted()
-    // A preference is optional. Never start a second consent flow or publish an unverified policy.
+    // Never publish an unverified policy. Only an interactive sign-in may start a second consent, and only for an
+    // organization the account cannot work without; an optional one is left to the caller after publication.
     const login = await loginPolicy(oauth, grant, signal)
     signal.throwIfAborted()
     if ("failure" in login) throw login.failure
-    const policy = login.policy
+    let policy: PolicyGrant | undefined
+    let pendingOrganization: { org: string; name?: string } | undefined
+    if ("interactionRequired" in login) {
+      const { org, name, required } = login.interactionRequired
+      const account = grant
+      if (required && !options.interactivePolicy)
+        throw new AccountContextError({
+          reason: "policy_unavailable",
+          message: "Could not verify the selected organization's policy. Try again.",
+        })
+      if (required)
+        policy = await oauth.acquirePolicy(
+          org,
+          account,
+          display,
+          open,
+          signal,
+          async (issued, authorized) => {
+            consented = issued
+            // Journal the grant first, so a failure from here on still revokes it.
+            await store.rememberPolicy(issued)
+            if (!authorized) return
+            await verifyOrganizationSelection(org, signal)(oauth, account, issued).catch((error: unknown) => {
+              if (!(error instanceof AccountContextError && error.reason === "policy_update_required")) throw error
+            })
+          },
+          flow === "device" ? "device" : "auto",
+        )
+      else if (options.interactivePolicy) pendingOrganization = { org, name }
+    } else policy = login.policy
+    signal.throwIfAborted()
     // Only a callback that verified the issuer profile names the subject that may be published.
     store.verify(subject)
     await store.write({ phase: "active", grant, policy }, signal)
     signal.throwIfAborted()
-    return { result, policy }
+    return { result, policy, pendingOrganization, organizations: login.organizations }
   } catch (error) {
     if (grant) {
       // A rejected or cancelled enrollment must not leave the minted grant and its signing key cached for later use.
       try {
-        await revokeGrant(store, oauth, grant.refresh, AbortSignal.timeout(20_000), durable)
+        await revokeGrant(store, oauth, grant.refresh, AbortSignal.timeout(20_000), durable, consented)
       } finally {
         oauth.forget(grant.sid)
       }
@@ -125,7 +158,15 @@ export async function enroll<T>(
   }
 }
 
-type LoginPolicy = { policy?: PolicyGrant } | { failure: unknown }
+export type AvailableOrganization = { id: string; name?: string }
+type LoginPolicy =
+  | { policy?: PolicyGrant; organizations: AvailableOrganization[] }
+  | {
+      // The organization a sign-in defaults to needs browser consent; `required` when the account cannot work without it.
+      interactionRequired: { org: string; name?: string; required: boolean }
+      organizations: AvailableOrganization[]
+    }
+  | { failure: unknown }
 
 async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal): Promise<LoginPolicy> {
   let context: Awaited<ReturnType<AccountClient["organizations"]>>
@@ -145,10 +186,16 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
         message: "Kilo account context is temporarily unavailable. Try again shortly.",
       }),
     }
-  if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked") return {}
+  if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked") return { organizations: [] }
+  const organizations = state.organizations.map(({ id }) => ({
+    id,
+    name:
+      profile.organizations?.find((item) => item.id === id)?.name ??
+      (state.lockedOrganizationId === id ? state.lockedOrganization.name : undefined),
+  }))
   const org = state.lockedOrganizationId ?? defaultOrganizationId(profile)
   if (!org || !state.organizations.some((item) => item.id === org)) {
-    if (state.hasPersonalAccount && !state.lockedOrganizationId) return {}
+    if (state.hasPersonalAccount && !state.lockedOrganizationId) return { organizations }
     return {
       failure: new AccountContextError({
         reason: state.hasPersonalAccount ? "organization_unknown" : "personal_account_disabled",
@@ -164,25 +211,21 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
     policy = await oauth.silentPolicy(org, grant, signal)
   } catch (error) {
     if (required) return { failure: error }
-    return {}
+    return { organizations }
   }
   if (!policy) {
-    if (!required) return {}
-    return {
-      failure: new AccountContextError({
-        reason: "policy_unavailable",
-        message: "Could not verify the selected organization's policy. Try again.",
-      }),
-    }
+    const name = organizations.find((item) => item.id === org)?.name
+    return { interactionRequired: { org, name, required }, organizations }
   }
   try {
     await verifyOrganizationSelection(org, signal)(oauth, grant, policy)
   } catch (error) {
-    if (!required) return {}
-    if (error instanceof AccountContextError && error.reason === "policy_update_required") return { policy }
+    if (!required) return { organizations }
+    if (error instanceof AccountContextError && error.reason === "policy_update_required")
+      return { policy, organizations }
     return { failure: error }
   }
-  return { policy }
+  return { policy, organizations }
 }
 
 async function withPolicyStore<T>(run: LocalAccount, use: (store: AccountStore) => Promise<T>) {
@@ -337,7 +380,7 @@ export async function selectPolicyOrganization(
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
   verify?: (oauth: AccountClient, account: Grant, policy?: PolicyGrant) => Promise<void>,
-  kind: "browser" | "device" = "browser",
+  kind: "browser" | "device" | "auto" = "browser",
   scope: "global" | "window" = "global",
 ): Promise<{ account: Grant; policy?: PolicyGrant }> {
   const { record, oauth, version, rememberPolicy } = await run(async (store, oauth) => ({

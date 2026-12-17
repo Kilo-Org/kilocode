@@ -12,11 +12,24 @@ import { useLanguage } from "../../context/language"
 import { BalanceChip } from "./BalanceChip"
 import type { OrganizationSwitchResultMessage } from "../../types/messages"
 import { allowsPersonal, needsOrganization, switchError } from "../profile/organization"
+import { OrgDeviceChallenge } from "../profile/OrgDeviceChallenge"
 
-/** One request lifecycle: idle, awaiting its correlated result, or failed with its target kept for retry. */
+/**
+ * One request lifecycle: idle, awaiting its correlated result, waiting on a device code the user approves in the
+ * browser, or failed with its target kept for retry.
+ */
 type Switch =
   | { kind: "idle" }
   | { kind: "switching"; requestID: string; target: string | null }
+  | {
+      kind: "challenge"
+      requestID: string
+      target: string | null
+      url: string
+      completeUrl?: string
+      code: string
+      expiresAt: number
+    }
   | { kind: "failed"; result: OrganizationSwitchResultMessage; target: string | null; origin: string | null }
 
 export const AccountSwitcher: Component<{ class?: string }> = (props) => {
@@ -53,10 +66,11 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
     return switchError(state.result, language.t, policy())
   })
 
+  const busy = () => current().kind === "switching" || current().kind === "challenge"
   const scope = () => `${language.t("profile.policyOrganization")}: ${label()}`
   const title = createMemo(() => {
     if (policy()) return failure() ?? scope()
-    if (current().kind === "switching") return language.t("profile.switchingAccount")
+    if (busy()) return language.t("profile.switchingAccount")
     const failed = failure()
     if (failed) return failed
     const org = selected()
@@ -68,7 +82,7 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
   // may move the switcher, so a late reply from an abandoned attempt is ignored.
   function settle(result: OrganizationSwitchResultMessage) {
     const state = current()
-    if (state.kind !== "switching" || state.requestID !== result.requestID) return
+    if ((state.kind !== "switching" && state.kind !== "challenge") || state.requestID !== result.requestID) return
     if (result.ok || result.cancelled) {
       setSwitch({ kind: "idle" })
       return
@@ -79,6 +93,21 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
   const unsubscribe = vscode.onMessage((message) => {
     if (message.type === "organizationSwitchResult") {
       settle(message)
+      return
+    }
+    if (message.type === "organizationSwitchChallenge") {
+      const state = current()
+      if (state.kind !== "switching" || state.requestID !== message.requestID) return
+      const { url, completeUrl, code, expiresAt } = message
+      setSwitch({
+        kind: "challenge",
+        requestID: state.requestID,
+        target: state.target,
+        url,
+        completeUrl,
+        code,
+        expiresAt,
+      })
       return
     }
     if (message.type !== "profileData") return
@@ -143,7 +172,10 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
     })
   })
 
-  const busy = () => current().kind === "switching"
+  const challenge = createMemo(() => {
+    const state = current()
+    return state.kind === "challenge" ? state : undefined
+  })
 
   return (
     <Show when={visible()}>
@@ -190,6 +222,18 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
             <BalanceChip class="account-switcher-balance" />
           </Show>
         </div>
+
+        <Show when={challenge()}>
+          {(state) => (
+            <OrgDeviceChallenge
+              url={state().url}
+              completeUrl={state().completeUrl}
+              code={state().code}
+              expiresAt={state().expiresAt}
+              onCancel={() => vscode.postMessage({ type: "cancelOrganizationSwitch", requestID: state().requestID })}
+            />
+          )}
+        </Show>
 
         <Show when={failure()}>
           {(message) => (

@@ -1324,6 +1324,15 @@ export const dict = {
   "profile.policyOrganization.switchFailed": "تعذّر تأكيد تغيير سياسة المؤسسة.",
   "profile.policyOrganization.denied": "لم تتم الموافقة على تغيير سياسة المؤسسة في متصفحك.",
   "profile.policyOrganization.expired": "انتهت مهلة الموافقة في المتصفح. حاول تغيير سياسة المؤسسة مرة أخرى.",
+  "profile.policyOrganization.browserUnavailable":
+    "تعذّر على Kilo فتح متصفح للموافقة على تغيير المؤسسة. حاول مرة أخرى.",
+  "profile.policyOrganization.accountBusy": "يجري تغيير آخر في حساب Kilo. حاول مرة أخرى بعد قليل.",
+  "profile.policyOrganization.revocationPending":
+    "تعذّر على Kilo تأكيد إلغاء تسجيل دخول سابق إلى مؤسسة. سجّل الخروج من Kilo لإكمال العملية.",
+  "profile.policyOrganization.rateLimited": "تغييرات كثيرة جدًا في المؤسسة. حاول مرة أخرى قريبًا.",
+  "profile.policyOrganization.rateLimitedRetry": "تغييرات كثيرة جدًا في المؤسسة. حاول مرة أخرى بعد {{seconds}} ثانية.",
+  "profile.policyOrganization.challenge": "أكّد هذا الرمز في الصفحة التي فُتحت في متصفحك لتغيير المؤسسة.",
+  "profile.policyOrganization.challengeExpires": "تنتهي صلاحية الرمز خلال {{time}}",
   "profile.policyOrganization.accountMismatch":
     "وافِق على التغيير في متصفحك باستخدام حساب Kilo نفسه الذي تستخدمه في VS Code.",
   "profile.switchingAccount": "جارٍ تبديل الحساب…",

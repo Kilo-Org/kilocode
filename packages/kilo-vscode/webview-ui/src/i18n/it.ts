@@ -1221,6 +1221,16 @@ export const dict = {
   "profile.policyOrganization.denied": "La modifica dei criteri dell’organizzazione non è stata approvata nel browser.",
   "profile.policyOrganization.expired":
     "Il tempo per l’approvazione nel browser è scaduto. Prova di nuovo a modificare i criteri dell’organizzazione.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo non è riuscito ad aprire un browser per approvare il cambio di organizzazione. Riprova.",
+  "profile.policyOrganization.accountBusy": "È in corso un'altra modifica dell'account Kilo. Riprova tra un momento.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo non è riuscito a confermare la revoca di un accesso precedente all'organizzazione. Esci da Kilo per completare.",
+  "profile.policyOrganization.rateLimited": "Troppi cambi di organizzazione. Riprova a breve.",
+  "profile.policyOrganization.rateLimitedRetry": "Troppi cambi di organizzazione. Riprova tra {{seconds}} secondi.",
+  "profile.policyOrganization.challenge":
+    "Conferma questo codice nella pagina aperta nel browser per cambiare organizzazione.",
+  "profile.policyOrganization.challengeExpires": "Il codice scade tra {{time}}",
   "profile.policyOrganization.accountMismatch":
     "Approva la modifica nel browser con lo stesso account Kilo che usi in VS Code.",
   "profile.switchingAccount": "Cambio account...",

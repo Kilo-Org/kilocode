@@ -45,6 +45,21 @@ function readSessions(queries: readonly SessionReadRequest[]) {
   )
 }
 
+function organizationFailure(error: unknown) {
+  if (error instanceof AccountContextError) return error
+  const failure = accountFailure(error)
+  if (failure.reason === "inactive") return new HttpApiError.Unauthorized({})
+  return new ManagedAccountApiError({ error: failure.reason, retryAfterSeconds: failure.retryAfterSeconds })
+}
+
+/** Organization selection governs the local credential store: only a policy-scoped call from a local peer may run it. */
+const localPolicyPeer = Effect.fn("KiloGatewayHttpApi.localPolicyPeer")(function* (scope: "policy" | undefined) {
+  if (scope !== "policy") return yield* new AccountUnavailable({ error: "not_available_in_this_mode" })
+  const req = yield* HttpServerRequest.HttpServerRequest
+  if (!isLocalAccountPeer(req)) return yield* new HttpApiError.Forbidden({})
+  return req
+})
+
 function decode<T>(run: () => T) {
   return Effect.try({
     try: run,
@@ -210,23 +225,54 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       query: { scope?: "policy" }
       payload: { organizationId: string | null }
     }) {
-      if (ctx.query.scope !== "policy") return yield* new AccountUnavailable({ error: "not_available_in_this_mode" })
-      const req = yield* HttpServerRequest.HttpServerRequest
-      if (!isLocalAccountPeer(req)) return yield* new HttpApiError.Forbidden({})
+      const req = yield* localPolicyPeer(ctx.query.scope)
       const id = ctx.payload.organizationId
       const org = id === null ? null : orgId.safeParse(id).data?.toLowerCase()
       if (org === undefined) return yield* new HttpApiError.BadRequest({})
       return yield* Effect.tryPromise({
         try: (signal) => serveAccount.organization(org, openAccountBrowser, signal),
-        catch: (error) => {
-          if (error instanceof AccountContextError) return error
-          const failure = accountFailure(error)
-          if (failure.reason === "inactive") return new HttpApiError.Unauthorized({})
-          return new ManagedAccountApiError({ error: failure.reason, retryAfterSeconds: failure.retryAfterSeconds })
-        },
+        catch: organizationFailure,
       }).pipe(
         Effect.raceFirst(disconnect(req).pipe(Effect.andThen(new ManagedAccountApiError({ error: "cancelled" })))),
       )
+    })
+
+    const organizationStart = Effect.fn("KiloGatewayHttpApi.organizationStart")(function* (ctx: {
+      query: { scope?: "policy" }
+      payload: { organizationId: string | null; flow?: "auto" | "browser" | "device" }
+    }) {
+      const req = yield* localPolicyPeer(ctx.query.scope)
+      const id = ctx.payload.organizationId
+      const org = id === null ? null : orgId.safeParse(id).data?.toLowerCase()
+      if (org === undefined) return yield* new HttpApiError.BadRequest({})
+      const flow = ctx.payload.flow ?? "auto"
+      return yield* Effect.tryPromise({
+        try: (signal) => serveAccount.startOrganization(org, flow, openAccountBrowser, signal),
+        catch: organizationFailure,
+      }).pipe(
+        Effect.raceFirst(disconnect(req).pipe(Effect.andThen(new ManagedAccountApiError({ error: "cancelled" })))),
+      )
+    })
+
+    const organizationComplete = Effect.fn("KiloGatewayHttpApi.organizationComplete")(function* (ctx: {
+      query: { scope?: "policy" }
+      payload: { attemptID: string }
+    }) {
+      const req = yield* localPolicyPeer(ctx.query.scope)
+      const attemptID = ctx.payload.attemptID
+      return yield* Effect.tryPromise({
+        try: (signal) => serveAccount.completeOrganization(attemptID, signal),
+        catch: organizationFailure,
+      }).pipe(
+        Effect.raceFirst(disconnect(req).pipe(Effect.andThen(new ManagedAccountApiError({ error: "cancelled" })))),
+      )
+    })
+
+    const organizationCancel = Effect.fn("KiloGatewayHttpApi.organizationCancel")(function* (ctx: {
+      query: { scope?: "policy"; attemptID?: string }
+    }) {
+      yield* localPolicyPeer(ctx.query.scope)
+      return serveAccount.cancelOrganization(ctx.query.attemptID)
     })
 
     const cloudSessions = Effect.fn("KiloGatewayHttpApi.cloudSessions")(function* (ctx: {
@@ -296,6 +342,9 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       .handle("transcriptionModels", transcriptionModels)
       .handle("notifications", notifications)
       .handle("organization", organization)
+      .handle("organizationStart", organizationStart)
+      .handle("organizationComplete", organizationComplete)
+      .handle("organizationCancel", organizationCancel)
       .handle("cloudSessions", cloudSessions)
       .handle("cloudSession", cloudSession)
       .handle("cloudSessionImport", cloudSessionImport)

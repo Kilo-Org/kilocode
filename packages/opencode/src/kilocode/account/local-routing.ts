@@ -66,10 +66,14 @@ export function isLocalAccountRoute(method: string, pathname: string, matched?: 
   if (
     verb === "POST" &&
     (path === "/kilo/organization" ||
+      path === "/kilo/organization/start" ||
+      path === "/kilo/organization/complete" ||
       path === "/kilo/audio/transcriptions" ||
       path === "/kilocode/provider-usage/refresh")
   )
     return true
+
+  if (verb === "DELETE" && path === "/kilo/organization") return true
 
   // Kilo Gateway destinations whose managed handler answers a typed
   // `not_available_in_this_mode` refusal instead of legacy remote data.

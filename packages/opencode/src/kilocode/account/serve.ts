@@ -47,6 +47,32 @@ export interface HostedAccount {
 }
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
+
+/** The first answer of a challenge-aware organization switch: done without consent, or waiting on the user. */
+export type OrganizationStart =
+  | { status: "completed" }
+  | { status: "pending"; attemptID: string; kind: "browser"; url: string }
+  | {
+      status: "pending"
+      attemptID: string
+      kind: "device"
+      url: string
+      completeUrl?: string
+      code: string
+      expiresAt: number
+    }
+
+/**
+ * The one organization switch a host may run in steps. `starting` waits for the first challenge, `challenged` waits for
+ * the host to attach (and expires when it never does), `completing` is attached.
+ */
+type OrganizationSwitch =
+  | { phase: "starting"; attemptID: string; cancel: AbortController; done: Promise<void> }
+  | { phase: "challenged"; attemptID: string; cancel: AbortController; done: Promise<void>; timer: NodeJS.Timeout }
+  | { phase: "completing"; attemptID: string; cancel: AbortController; done: Promise<void> }
+
+const ORGANIZATION_PICKUP_MS = 60_000
+
 type Failed = Extract<AccountState, { state: "failed" }>
 type SignedInState = Extract<AccountState, { state: "signed_in" }>
 type SignedIn = SignedInState & { version: string }
@@ -240,6 +266,7 @@ export function managedAccount(
   let throttled: { stamp: string | null; until: number } | undefined
   let storeReadReleased: Promise<void> | undefined
   let presence: { stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
+  let organizationSwitch: OrganizationSwitch | undefined
 
   function retirePresence() {
     const previous = presence
@@ -305,6 +332,7 @@ export function managedAccount(
     const attemptID = randomUUID()
     const cancel = new AbortController()
     const { signal } = cancel
+    retireOrganizationSwitch()
     const challenge = Promise.withResolvers<Authorization>()
     const armed = Promise.withResolvers<void>()
     const until = performance.now() + timeout
@@ -683,7 +711,7 @@ export function managedAccount(
 
   async function organization(org: string | null, open: (url: string) => Promise<unknown>, signal: AbortSignal) {
     const owner = state
-    if (owner.phase !== "idle") throw fail("account_busy")
+    if (owner.phase !== "idle" || organizationSwitch) throw fail("account_busy")
     const check = () => {
       signal.throwIfAborted()
       if (state !== owner) throw fail("account_busy")
@@ -699,6 +727,128 @@ export function managedAccount(
       scope.window ? "window" : "global",
     )
     check()
+    adoptOrganization(org, selected)
+    return true
+  }
+
+  /**
+   * Start an organization switch that answers at its first consent challenge instead of holding the request open.
+   * A switch that needs no consent (Personal, a cached grant, a silent mint) completes here. Otherwise the challenge
+   * is returned while the selection keeps running under `attemptID` for `completeOrganization`.
+   */
+  async function startOrganization(
+    org: string | null,
+    flow: "auto" | "browser" | "device",
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+  ): Promise<OrganizationStart> {
+    const owner = state
+    if (owner.phase !== "idle" || organizationSwitch) throw fail("account_busy")
+    signal.throwIfAborted()
+    const attemptID = randomUUID()
+    const cancel = new AbortController()
+    const challenge = Promise.withResolvers<OrganizationStart>()
+    const check = () => {
+      cancel.signal.throwIfAborted()
+      if (state !== owner) throw fail("account_busy")
+    }
+    const done = selectPolicyOrganization(
+      run,
+      org,
+      (value) => {
+        // A device code is the challenge; a browser challenge counts only once the browser actually opened.
+        if (value.kind === "device") challenge.resolve({ status: "pending", attemptID, ...value })
+      },
+      async (url) => {
+        await open(url)
+        challenge.resolve({ status: "pending", attemptID, kind: "browser", url })
+      },
+      cancel.signal,
+      verifyOrganizationSelection(org, cancel.signal, check),
+      flow,
+      scope.window ? "window" : "global",
+    ).then(
+      (selected) => {
+        check()
+        adoptOrganization(org, selected)
+      },
+      (error: unknown) => {
+        if (!cancel.signal.aborted || error instanceof AccountError || error instanceof AccountContextError) throw error
+        throw fail("cancelled")
+      },
+    )
+    // The outcome belongs to `completeOrganization`; an attempt nobody completes must not surface as unhandled.
+    done.catch(() => undefined)
+    organizationSwitch = { phase: "starting", attemptID, cancel, done }
+    const stop = () => cancel.abort(fail("cancelled"))
+    signal.addEventListener("abort", stop, { once: true })
+    try {
+      const result = await Promise.race([
+        challenge.promise,
+        done.then((): OrganizationStart => ({ status: "completed" })),
+      ])
+      if (result.status === "completed") releaseOrganizationSwitch(attemptID)
+      else {
+        const timer = setTimeout(retireOrganizationSwitch, ORGANIZATION_PICKUP_MS, attemptID)
+        timer.unref()
+        organizationSwitch = { phase: "challenged", attemptID, cancel, done, timer }
+      }
+      return result
+    } catch (error) {
+      releaseOrganizationSwitch(attemptID)
+      throw error
+    } finally {
+      signal.removeEventListener("abort", stop)
+    }
+  }
+
+  /** Wait for the switch `startOrganization` returned as pending. Aborting `signal` cancels it. */
+  async function completeOrganization(attemptID: string, signal: AbortSignal) {
+    const current = organizationSwitch
+    if (current?.attemptID !== attemptID || current.phase === "starting") throw fail("invalid_request")
+    if (current.phase === "challenged") {
+      clearTimeout(current.timer)
+      organizationSwitch = { phase: "completing", attemptID, cancel: current.cancel, done: current.done }
+    }
+    const stop = () => current.cancel.abort(fail("cancelled"))
+    signal.addEventListener("abort", stop, { once: true })
+    if (signal.aborted) stop()
+    try {
+      await current.done
+      return true
+    } finally {
+      signal.removeEventListener("abort", stop)
+      releaseOrganizationSwitch(attemptID)
+    }
+  }
+
+  /** Cancel the active stepped switch, or only `attemptID` when given. False when there is none to cancel. */
+  function cancelOrganization(attemptID?: string) {
+    if (!organizationSwitch || (attemptID !== undefined && organizationSwitch.attemptID !== attemptID)) return false
+    retireOrganizationSwitch()
+    return true
+  }
+
+  function retireOrganizationSwitch(attemptID?: string) {
+    const current = organizationSwitch
+    if (!current || (attemptID !== undefined && current.attemptID !== attemptID)) return
+    if (current.phase === "challenged") clearTimeout(current.timer)
+    current.cancel.abort(fail("cancelled"))
+    // Release only once it settled, so an unpublished grant is revoked before another switch may begin.
+    void current.done.then(
+      () => releaseOrganizationSwitch(current.attemptID),
+      () => releaseOrganizationSwitch(current.attemptID),
+    )
+  }
+
+  function releaseOrganizationSwitch(attemptID: string) {
+    const current = organizationSwitch
+    if (current?.attemptID !== attemptID) return
+    if (current.phase === "challenged") clearTimeout(current.timer)
+    organizationSwitch = undefined
+  }
+
+  function adoptOrganization(org: string | null, selected: { account: Grant; policy?: PolicyGrant }) {
     // A global selection supersedes this process's preference; a window selection becomes it.
     const { sub, sid } = selected.account
     preference = scope.window ? { org, sub, sid } : undefined
@@ -709,7 +859,6 @@ export function managedAccount(
     selection = undefined
     flightGeneration++
     retireHostedLeases()
-    return true
   }
 
   /**
@@ -1229,6 +1378,7 @@ export function managedAccount(
     published = undefined
     resolved = undefined
     retireHostedLeases()
+    retireOrganizationSwitch()
     state = { phase: "logging_out", finished }
     retirePresence()
     if (previous.phase === "enrolling") previous.cancel.abort()
@@ -1249,6 +1399,9 @@ export function managedAccount(
     read,
     profile,
     organization,
+    startOrganization,
+    completeOrganization,
+    cancelOrganization,
     selectedOrganization,
     windowSelection,
     windowScoped: () => scope.window,

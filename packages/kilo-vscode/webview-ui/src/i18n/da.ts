@@ -1358,6 +1358,16 @@ export const dict = {
   "profile.policyOrganization.denied": "Ændringen af organisationspolitikken blev ikke godkendt i din browser.",
   "profile.policyOrganization.expired":
     "Fristen for godkendelse i browseren er udløbet. Prøv at ændre organisationspolitikken igen.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo kunne ikke åbne en browser for at godkende organisationsskiftet. Prøv igen.",
+  "profile.policyOrganization.accountBusy": "En anden ændring af Kilo-kontoen er i gang. Prøv igen om et øjeblik.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo kunne ikke bekræfte, at et tidligere organisationslogin blev tilbagekaldt. Log ud af Kilo for at afslutte.",
+  "profile.policyOrganization.rateLimited": "For mange organisationsskift. Prøv igen om lidt.",
+  "profile.policyOrganization.rateLimitedRetry": "For mange organisationsskift. Prøv igen om {{seconds}} sekunder.",
+  "profile.policyOrganization.challenge":
+    "Bekræft denne kode på siden, der blev åbnet i din browser, for at skifte organisation.",
+  "profile.policyOrganization.challengeExpires": "Koden udløber om {{time}}",
   "profile.policyOrganization.accountMismatch":
     "Godkend ændringen i din browser med den samme Kilo-konto som i VS Code.",
   "profile.switchingAccount": "Skifter konto…",

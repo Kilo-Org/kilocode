@@ -1333,6 +1333,16 @@ export const dict = {
   "profile.policyOrganization.denied": "Kuruluş ilkesi değişikliği tarayıcınızda onaylanmadı.",
   "profile.policyOrganization.expired":
     "Tarayıcıda onay verme süresi doldu. Kuruluş ilkesini değiştirmeyi tekrar deneyin.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo, kuruluş değişikliğini onaylamak için bir tarayıcı açamadı. Tekrar deneyin.",
+  "profile.policyOrganization.accountBusy": "Başka bir Kilo hesabı değişikliği sürüyor. Birazdan tekrar deneyin.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo, önceki bir kuruluş oturumunun iptal edildiğini doğrulayamadı. Tamamlamak için Kilo oturumunu kapatın.",
+  "profile.policyOrganization.rateLimited": "Çok fazla kuruluş değişikliği. Kısa süre sonra tekrar deneyin.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "Çok fazla kuruluş değişikliği. {{seconds}} saniye sonra tekrar deneyin.",
+  "profile.policyOrganization.challenge": "Kuruluşu değiştirmek için tarayıcınızda açılan sayfada bu kodu onaylayın.",
+  "profile.policyOrganization.challengeExpires": "Kodun süresi {{time}} içinde doluyor",
   "profile.policyOrganization.accountMismatch":
     "Değişikliği tarayıcınızda VS Code'da kullandığınız Kilo hesabıyla onaylayın.",
 
