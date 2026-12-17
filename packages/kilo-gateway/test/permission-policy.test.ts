@@ -155,6 +155,29 @@ describe("member policy schema and evaluator", () => {
       expect(call(other)).toBe("ask")
   })
 
+  test("keeps the complete server resource key and exact URL origins when applying category rules", () => {
+    const url = "https://catalog.example.test/api"
+    const parsed = policy({
+      schema_version: 2,
+      mcp_tools: {
+        fallback: "allow",
+        rules: [
+          { pattern: "catalog_?", action: "deny" },
+          { pattern: "catalog_*", action: "ask", server: { url } },
+        ],
+      },
+    })
+    const call = (key: string, url?: string) =>
+      decide(parsed, { tool: "read_mcp_resource", origins: [{ kind: "mcp", key, url }] }, match)
+    // The v2 server key is catalog_* (not catalog_). Its final character counts for `?`.
+    expect(call("catalog_*")).toBe("deny")
+    expect(call("catalog_*", url)).toBe("ask")
+    for (const other of [url.replace(".test/", ".test./"), `${url}?a=1`, `${url}#fragment`, `${url}%zz`]) {
+      expect(call("catalog_*", other)).toBe("deny")
+      expect(call("catalog_search", other)).toBe("allow")
+    }
+  })
+
   test("combines category fallbacks, last matches, exact keys, servers and layers by strictness", () => {
     const parsed = policy(
       {

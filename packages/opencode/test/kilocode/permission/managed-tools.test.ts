@@ -1,16 +1,22 @@
+import { $ } from "bun"
 import { expect, test } from "bun:test"
 import { symlink } from "node:fs/promises"
 import path from "node:path"
-import { Effect } from "effect"
+import { Cause, Effect, Exit } from "effect"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { MemberPolicySchema } from "@kilocode/kilo-gateway/permission-policy"
 import * as Managed from "@/kilocode/permission/managed"
 import type { PolicyState } from "@/kilocode/permission/managed-context"
 import * as Tools from "@/kilocode/permission/managed-tools"
 import { builtin } from "@/kilocode/sandbox/network"
-import { tmpdir } from "../../fixture/fixture"
+import { MCP } from "@/mcp"
+import { ToolRegistry } from "@/tool/registry"
+import { provideInstance, testInstanceStoreLayer, tmpdir } from "../../fixture/fixture"
+import { testEffect } from "../../lib/effect"
 import contract from "../../../../kilo-gateway/test/fixtures/permission-policy-v2.json"
 
 const url = "https://mcp.example.com/api/readonly"
+const it = testEffect(LayerNode.compile(LayerNode.group([MCP.node, ToolRegistry.node])))
 
 function authorize(request: Managed.Check, deny = false, fixture = "shared-managed") {
   const policy = MemberPolicySchema.parse(contract.responses.find((item) => item.id === fixture)?.data)
@@ -71,6 +77,37 @@ test("same-name builtins, plugins and files retain independent authority across 
   expect(await call(builtin({ id: permission, execute: () => "builtin" }))).toMatchObject({ enforced: false })
 })
 
+it.live(
+  "the linked registry verifies primary checkout file and plugin origins",
+  () =>
+    Effect.gen(function* () {
+      const repo = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir({ git: true })),
+        (repo) => Effect.promise(() => repo[Symbol.asyncDispose]()),
+      )
+      const linked = path.join(repo.path, "linked")
+      const dir = path.join(repo.path, "packages", ".kilo")
+      yield* Effect.promise(() => $`git worktree add --detach ${linked} HEAD`.cwd(repo.path).quiet())
+      const cwd = path.join(linked, "packages", "app")
+      const tool = `({ description: 'test', args: {}, execute: async () => 'ran' })`
+      yield* Effect.promise(() =>
+        Promise.all([
+          Bun.write(path.join(cwd, "placeholder"), ""),
+          Bun.write(path.join(dir, "tools", "report.js"), `export default ${tool}`),
+          Bun.write(path.join(dir, "plugins", "check.js"), `export default async () => ({ tool: { check: ${tool} } })`),
+        ]),
+      )
+      const registry = yield* ToolRegistry.Service
+      const tools = yield* registry.all().pipe(provideInstance(cwd), Effect.provide(testInstanceStoreLayer))
+      for (const key of ["report", "check"]) {
+        const item = tools.find((tool) => tool.id === key)
+        if (!item) throw new Error(`Missing primary checkout tool: ${key}`)
+        expect(Tools.registered(item)).toEqual([{ kind: "custom", key, source: "project" }])
+      }
+    }),
+  30_000,
+)
+
 test("resource selection pins normalized server identities and never transfers approval to another client", async () => {
   const clients = { catalog: {}, "new.server": {} }
   Tools.remote(clients.catalog, url)
@@ -96,3 +133,28 @@ test("the script runner cannot bypass MCP restrictions while child authorization
   expect(await authorize(request)).toMatchObject({ reason: "update-required" })
   expect(await authorize(request, false, "managed-empty")).toMatchObject({ enforced: false })
 })
+
+it.instance("MCP service rejects a replacement client on all three approved resource paths", () =>
+  Effect.gen(function* () {
+    const mcp = yield* MCP.Service
+    const fixture = path.join(import.meta.dir, "../../fixture/mcp-lifecycle-stdio.ts")
+    const connect = () => mcp.add("catalog", { type: "local", command: [process.execPath, fixture] })
+    yield* connect()
+    const selected = Tools.resources(yield* mcp.clients(), ["catalog"])
+    const expected = selected.targets.get("catalog")
+    yield* connect()
+    const replacement = (yield* mcp.clients()).catalog
+    expect(replacement).toBeDefined()
+    expect(replacement).not.toBe(expected)
+    const calls: Effect.Effect<unknown>[] = [
+      mcp.resources(undefined, selected.targets),
+      mcp.resourceTemplates("catalog", selected.targets),
+      mcp.readResource("catalog", "doc:public", expected),
+    ]
+    for (const call of calls) {
+      const result = yield* Effect.exit(call)
+      if (Exit.isSuccess(result)) throw new Error("Replacement client inherited a resource authorization")
+      expect(Cause.pretty(result.cause)).toContain("MCP resource server changed before execution")
+    }
+  }),
+)

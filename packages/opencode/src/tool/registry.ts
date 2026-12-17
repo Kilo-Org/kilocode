@@ -130,6 +130,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* Config.Service
     const plugin = yield* Plugin.Service
+    const git = yield* Git.Service // kilocode_change
     const agents = yield* Agent.Service
     const truncate = yield* Truncate.Service
     const flags = yield* RuntimeFlags.Service
@@ -283,9 +284,11 @@ const layer = Layer.effect(
           Glob.scanSync("{tool,tools}/*.{js,ts}", { cwd: dir, absolute: true, dot: true, symlink: true }),
         )
         if (matches.length) yield* config.waitForDependencies()
+        const plugins = yield* plugin.list() // kilocode_change
+        const project = yield* ManagedTools.context(ctx, plugins, matches).pipe(Effect.provideService(Git.Service, git)) // kilocode_change
         for (const match of matches) {
           const namespace = path.basename(match, path.extname(match))
-          const source = yield* Effect.promise(() => ManagedTools.project(ctx, match)) // kilocode_change
+          const source = yield* Effect.promise(() => ManagedTools.project(project, match)) // kilocode_change
           // `match` is an absolute filesystem path from `Glob.scanSync(..., { absolute: true })`.
           // Import it as `file://` so Node on Windows accepts the dynamic import.
           const mod = yield* Effect.promise(() => import(pathToFileURL(match).href))
@@ -295,10 +298,10 @@ const layer = Layer.effect(
           }
         }
 
-        const plugins = yield* plugin.list()
         for (const p of plugins) {
+          const source = yield* Effect.promise(() => ManagedTools.plugin(project, plugins, p)) // kilocode_change
           for (const [id, def] of Object.entries(p.tool ?? {})) {
-            yield* register(id, def, "plugin") // kilocode_change
+            yield* register(id, def, source) // kilocode_change
           }
         }
 

@@ -10,6 +10,7 @@ export type Check = {
   patterns: readonly string[]
   managedShell?: PolicyShell
   managedTools?: readonly PolicyTool[] | "script"
+  managedOperation?: string
   agent?: string
   managedOnly?: boolean
   managedFallback?: boolean
@@ -131,23 +132,30 @@ export const authorize = Effect.fn("Permission.managed")(function* (
   ) {
     return yield* refusal("update-required")
   }
-  const action = decision(state.policy, request)
-  if (action === "deny") return yield* refusal("denied", request.permission)
   const layers = yield* mdm()
   const patterns = request.patterns.length ? request.patterns : ["*"]
-  const decisions = layers.flatMap((rules) =>
-    patterns.map(
-      (pattern) =>
-        rules.findLast(
-          (rule) => Wildcard.match(request.permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
-        )?.action,
+  // The MCP resource operation is a fallback permission, but shares the read's policy snapshot and prompt.
+  const decisions = (input: Check) => [
+    decision(state.policy, input),
+    ...layers.flatMap((rules) =>
+      patterns.map(
+        (pattern) =>
+          rules.findLast(
+            (rule) => Wildcard.match(input.permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
+          )?.action,
+      ),
     ),
-  )
-  if (decisions.includes("deny")) return yield* refusal("denied", request.permission)
+  ]
+  const primary = decisions(request)
+  const exact = request.managedOperation ? decisions({ permission: request.managedOperation, patterns }) : []
+  if (primary.includes("deny")) return yield* refusal("denied", request.permission)
+  if (exact.includes("deny")) return yield* refusal("denied", request.managedOperation)
+  const operation = exact.some((value) => value !== undefined) ? request.managedOperation : undefined
   return {
     state,
-    ask: action === "ask" || decisions.includes("ask"),
-    enforced: action !== undefined || decisions.some((value) => value !== undefined),
+    operation,
+    ask: primary.includes("ask") || exact.includes("ask"),
+    enforced: operation !== undefined || primary.some((value) => value !== undefined),
     manual: state.policy.policy.client_configuration?.disable_auto_approve === true,
   }
 })

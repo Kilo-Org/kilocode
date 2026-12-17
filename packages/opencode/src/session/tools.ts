@@ -308,18 +308,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             )
             yield* ctx.ask({
               permission: "read",
+              managedOperation: MCP_RESOURCE_TOOLS.list, // kilocode_change
               managedTools: selected.origins, // kilocode_change
               metadata: parsed.server ? { server: parsed.server } : {},
               patterns: permissionPatterns,
               always: permissionPatterns,
             })
-            yield* ctx.ask({
-              permission: MCP_RESOURCE_TOOLS.list,
-              metadata: {},
-              patterns: permissionPatterns,
-              always: [],
-              managedFallback: true,
-            }) // kilocode_change
             if (ctx.recheck) yield* ctx.recheck() // kilocode_change
 
             const resources = Object.values(yield* mcp.resources(parsed.server, selected.targets)) // kilocode_change
@@ -398,18 +392,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             )
             yield* ctx.ask({
               permission: "read",
+              managedOperation: MCP_RESOURCE_TOOLS.listTemplates, // kilocode_change
               managedTools: selected.origins, // kilocode_change
               metadata: parsed.server ? { server: parsed.server } : {},
               patterns: permissionPatterns,
               always: permissionPatterns,
             })
-            yield* ctx.ask({
-              permission: MCP_RESOURCE_TOOLS.listTemplates,
-              metadata: {},
-              patterns: permissionPatterns,
-              always: [],
-              managedFallback: true,
-            }) // kilocode_change
             if (ctx.recheck) yield* ctx.recheck() // kilocode_change
 
             const templates = Object.values(yield* mcp.resourceTemplates(parsed.server, selected.targets)) // kilocode_change
@@ -484,18 +472,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             )
             yield* ctx.ask({
               permission: "read",
+              managedOperation: MCP_RESOURCE_TOOLS.read, // kilocode_change
               managedTools: [ManagedTools.resource(parsed.server, client)], // kilocode_change
               metadata: { server: parsed.server, uri: parsed.uri },
               patterns: [`mcp:${parsed.server}:${parsed.uri}`],
               always: [`mcp:${parsed.server}:*`],
             })
-            yield* ctx.ask({
-              permission: MCP_RESOURCE_TOOLS.read,
-              metadata: {},
-              patterns: [`mcp:${parsed.server}:${parsed.uri}`],
-              always: [],
-              managedFallback: true,
-            }) // kilocode_change
             if (ctx.recheck) yield* ctx.recheck() // kilocode_change
 
             const content = yield* mcp.readResource(parsed.server, parsed.uri, client) // kilocode_change

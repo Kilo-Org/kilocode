@@ -737,25 +737,29 @@ if (process.platform !== "win32") {
             return reply({ content: [{ type: "text", text: "confirmed" }] })
           },
         })
-        yield* Effect.addFinalizer(() => Effect.sync(() => peer.stop(true)))
+        yield* Effect.addFinalizer(() => Effect.promise(() => peer.stop(true)))
         const url = new URL("/approved", peer.url).href
         const layer = {
           schema_version: 2,
           tools: {
             catalog_private: "deny",
+            list_mcp_resources: "ask",
+            read_mcp_resource: { rules: [{ pattern: "mcp:catalog:doc:blocked", action: "deny" }] },
             read: { rules: [{ pattern: "mcp:catalog:doc:private", action: "deny" }] },
           },
           mcp_tools: {
             fallback: "deny",
             rules: [
               { pattern: "*", action: "allow", server: { url } },
+              { pattern: "catalog_*", action: "ask", server: { url } },
+              { pattern: "catalog_search", action: "allow", server: { url } },
               { pattern: "catalog_review", action: "ask", server: { url } },
             ],
           },
           custom_tools: {
             fallback: "deny",
             rules: [
-              { pattern: "lint_plugin", action: "allow", source: "plugin" },
+              { pattern: "lint_plugin*", action: "allow", source: "plugin" },
               { pattern: "lint_file*", action: "allow", source: "project" },
             ],
           },
@@ -774,6 +778,10 @@ if (process.platform !== "win32") {
         yield* Effect.promise(() =>
           Promise.all([
             Bun.write(plugin, `export default async () => ({ tool: { lint_plugin: ${tool("plugin")} } })`),
+            Bun.write(
+              join(dir, ".kilo", "plugins", "local.js"),
+              `export default async () => ({ tool: { lint_plugin_local: ${tool("local")}, lint_file_local: ${tool("local-file")} } })`,
+            ),
             Bun.write(join(dir, ".kilo", "tools", "lint_file.js"), `export default ${tool("file")}`),
             Bun.write(join(home, ".kilo", "tools", "lint_file_global.js"), `export default ${tool("global")}`),
           ]),
@@ -822,10 +830,13 @@ if (process.platform !== "win32") {
           ["list_mcp_resource_templates", { server: "catalog" }, true],
           ["read_mcp_resource", { server: "other", uri: "doc:public" }, false],
           ["read_mcp_resource", { server: "catalog", uri: "doc:private" }, false],
+          ["read_mcp_resource", { server: "catalog", uri: "doc:blocked" }, false],
           ["read_mcp_resource", { server: "catalog", uri: "doc:public" }, true],
           ["lint_file_global", {}, false],
           ["lint_file", {}, true],
           ["lint_plugin", {}, true],
+          ["lint_plugin_local", {}, false],
+          ["lint_file_local", {}, true],
           ["catalog_review", { source: "project" }, true],
         ] as const
         for (const [name, args] of steps) yield* llm.tool(name, args)
@@ -835,11 +846,32 @@ if (process.platform !== "win32") {
           model: { providerID: "test", modelID: "test-model" },
           parts: [{ type: "text", text: "Check tool permissions" }],
         })
-        const pending = yield* pollWithTimeout(
-          req("/permission").pipe(Effect.map((requests) => requests.at(0))),
-          "Timed out waiting for the managed MCP approval",
-          "30 seconds",
-        )
+        const approval = (permission: string) =>
+          pollWithTimeout(
+            req("/permission").pipe(
+              Effect.map((requests: { id: string; sessionID: string; permission: string }[]) =>
+                requests.find((item) => item.sessionID === session.id && item.permission === permission),
+              ),
+            ),
+            `Timed out waiting for the managed ${permission} approval`,
+            "30 seconds",
+          )
+        // Two asks on list share a prompt; neither read denial may generate a prompt.
+        for (const [pattern, count] of [
+          ["*", 1],
+          ["*", 2],
+          ["doc:public", 3],
+        ] as const) {
+          const read = yield* approval("read")
+          expect(read).toMatchObject({
+            patterns: [`mcp:catalog:${pattern}`],
+            managed: { revision: fixture.revision },
+            always: [],
+          })
+          expect(calls).toHaveLength(count)
+          expect(yield* req(`/permission/${read.id}/reply`, { reply: "once", interactive: true })).toBe(true)
+        }
+        const pending = yield* approval("catalog_review")
         expect(pending).toMatchObject({
           permission: "catalog_review",
           managed: { revision: fixture.revision },
@@ -879,6 +911,8 @@ if (process.platform !== "win32") {
         ])
         expect(existsSync(join(dir, "file"))).toBe(true)
         expect(existsSync(join(dir, "plugin"))).toBe(true)
+        expect(existsSync(join(dir, "local"))).toBe(false)
+        expect(existsSync(join(dir, "local-file"))).toBe(true)
         expect(existsSync(join(dir, "global"))).toBe(false)
       }),
     90_000,
