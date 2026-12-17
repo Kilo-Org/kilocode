@@ -11,7 +11,7 @@ import { fileCredentials } from "../../../src/kilocode/account/file"
 import { accountLocation } from "../../../src/kilocode/account/local"
 import { loadMacAccountBackend, nativeCredentials } from "../../../src/kilocode/account/native"
 import { accountStoreVersion, withAccountStore } from "../../../src/kilocode/account/store"
-import { windowsAccountFile } from "../../../src/kilocode/account/windows-path"
+import { windowsAccountFile, windowsOwnerTrusted } from "../../../src/kilocode/account/windows-path"
 import { openWindowsBrowser } from "../../../src/kilocode/account/windows-shell"
 import { AccountError } from "../../../src/kilocode/account/uts"
 
@@ -406,6 +406,20 @@ test.if(process.platform === "win32")("only owner-private store directories and 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("Windows account store owner check accepts TokenUser, TokenOwner, and BUILTIN\\Administrators while rejecting other owners", () => {
+  const user = 100n
+  const admin = 544n
+  const other = 1002n
+  const equal = (left: bigint, right: bigint) => left === right
+  const isAdmin = (sid: bigint) => sid === admin
+
+  expect(windowsOwnerTrusted(user, user, user, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(admin, user, admin, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(admin, user, user, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(0n, user, admin, equal, isAdmin)).toBe(false)
+  expect(windowsOwnerTrusted(other, user, admin, equal, isAdmin)).toBe(false)
 })
 
 test("a disappearing SQLite sidecar does not hide access errors or invalidate the database", () => {

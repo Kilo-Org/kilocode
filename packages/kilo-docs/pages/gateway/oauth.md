@@ -22,7 +22,7 @@ For self-service integrations, there is nothing to register: there is no client 
 
 Apps that cannot open a browser, such as CLIs and headless apps, use the [device code flow](#device-code-flow-for-clis-and-headless-apps) instead.
 
-Browser single-page apps can call the discovery, token, revocation, introspection, device authorization, and JWKS endpoints, and the public AI Gateway routes, directly from the browser. Those routes return `Access-Control-Allow-Origin: *` and answer CORS preflight requests. You do not need a proxy solely to satisfy CORS.
+Browser single-page apps can call the discovery, token, revocation, device authorization, and JWKS endpoints, and the public AI Gateway routes, directly from the browser. Those routes return `Access-Control-Allow-Origin: *` and answer CORS preflight requests. You do not need a proxy solely to satisfy CORS.
 
 {% callout type="note" %}
 All endpoints in this guide are production endpoints. Send every URL exactly as written.
@@ -45,7 +45,6 @@ The authorization server metadata reports:
 | `authorization_endpoint` | `https://uts.kiloapps.io/authorize` |
 | `token_endpoint` | `https://uts.kiloapps.io/token` |
 | `revocation_endpoint` | `https://uts.kiloapps.io/revoke` |
-| `introspection_endpoint` | `https://uts.kiloapps.io/introspect` |
 | `device_authorization_endpoint` | `https://uts.kiloapps.io/device_authorization` |
 | `response_types_supported` | `["code"]` |
 | `code_challenge_methods_supported` | `["S256"]` |
@@ -56,7 +55,7 @@ The authorization server metadata reports:
 `private_key_jwt` belongs to Kilo's own web client. Your app is a public client and uses `none`.
 
 {% callout type="warning" %}
-The authorization server metadata does not advertise `dpop_signing_alg_values_supported`. Third-party clients must not send a `DPoP` header or a `dpop_jkt` parameter. `/authorize` rejects `dpop_jkt` with `400 invalid_request`, and `/token` and `/introspect` reject a `DPoP` header with `400 invalid_request`. `/revoke` does not check either.
+The authorization server metadata does not advertise `dpop_signing_alg_values_supported` or `introspection_endpoint`. Third-party clients must not send a `DPoP` header or a `dpop_jkt` parameter: `/authorize` rejects `dpop_jkt` with `400 invalid_request`, `/token` rejects a `DPoP` header with `400 invalid_request`, and `/introspect` serves first-party DPoP clients only (returning `400 unauthorized_client` for third-party clients). `/revoke` does not check DPoP.
 {% /callout %}
 
 The AI Gateway metadata names the resource and its authorization server:
@@ -140,12 +139,12 @@ Refresh stays eligible when the document omits `grant_types`, lists `refresh_tok
 
 ### Redirect URI rules
 
-Every entry is matched as an exact string, so register the exact URL your app sends. The value must be in canonical form: no fragment, no user info, and exactly the serialized URL.
+HTTPS and native custom-scheme entries are matched as exact strings. HTTP loopback entries allow any ephemeral port (RFC 8252 section 7.3) while requiring exact scheme, host, path, and query. Every value must be in canonical form: no fragment, no user info, and exactly the serialized URL.
 
 | Kind | Accepted form |
 |---|---|
 | HTTPS | Any exact `https://` URL, for example `https://app.example.com/oauth/callback`. |
-| Loopback | Self-service CIMD: `http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`. Kilo-assigned partner client IDs follow their assigned rule (typically `http://127.0.0.1:<port>/callback` only; `localhost` is refused). `[::1]` is refused for all clients. |
+| Loopback | Self-service CIMD: `http://127.0.0.1`, `http://[::1]`, or `http://localhost` (any ephemeral port, exact path and query). Kilo-assigned partner client IDs follow their assigned rule (typically `http://127.0.0.1:<port>/callback` or `http://[::1]:<port>/callback`; `localhost` is refused). |
 | Native app scheme | A private-use custom scheme, such as `com.example.app:/oauth/callback` or `myapp://callback`. |
 
 Refused schemes include `javascript:`, `data:`, `file:`, `blob:`, `about:`, `vbscript:`, `filesystem:`, `ftp:`, `ws:`, `wss:`, and `mailto:`.
@@ -185,9 +184,9 @@ Kilo fetches the document on the user's authorization request, so a broken docum
 
 | Situation | Result |
 |---|---|
-| Document missing, not JSON, too large, invalid, or naming another `client_id` | `401 invalid_client` with an actionable `error_description`. |
+| Document missing, not JSON, too large, invalid, or naming another `client_id` | `400 invalid_client` with an actionable `error_description`. |
 | Document host answers `5xx`, `429`, `408`, times out, or the connection fails | `503 temporarily_unavailable` with `Retry-After` and no `error_description`. |
-| Document host redirects | `401 invalid_client`. Redirects are never followed. |
+| Document host redirects | `400 invalid_client`. Redirects are never followed. |
 | Too many new clients from one network, or the metadata fetch budget is spent | `429 temporarily_unavailable` with `Retry-After`. |
 
 On a browser navigation to `/authorize`, Kilo renders an HTML error or retry page instead of JSON. For a non-blocked metadata validation failure, that page carries safe detail text naming the problem. Machine calls, such as `/device_authorization` and non-HTML `/authorize` requests, receive the JSON errors above.
@@ -196,7 +195,7 @@ Failed fetches are cached negatively for 60 seconds, doubling up to 1 hour after
 
 ## Authorization code flow with PKCE
 
-Send the user's browser to:
+Send the user's browser to (`POST` with `application/x-www-form-urlencoded` body parameters is also accepted):
 
 ```text
 GET https://uts.kiloapps.io/authorize
@@ -206,7 +205,7 @@ GET https://uts.kiloapps.io/authorize
 |---|---|---|
 | `response_type` | Yes | `code` |
 | `client_id` | Yes | Your Client ID Metadata Document URL (self-service), or your Kilo-assigned partner `client_id`. |
-| `redirect_uri` | Yes | One of the URIs in your document (self-service), or a callback matching your assigned redirect rule (partner). |
+| `redirect_uri` | Conditional | Required when your document registers multiple URIs, uses an ephemeral loopback port, or uses a Kilo-assigned partner `client_id`. Optional for a self-service CIMD client with exactly one registered redirect URI. |
 | `scope` | Yes | `kilo-gateway:inference`, `kilo-gateway:profile.read`, or both (`kilo-gateway:inference kilo-gateway:profile.read`). A profile-only app does not need to request inference. |
 | `resource` | Recommended | `https://ai-gateway.kilo.ai` |
 | `code_challenge` | Yes | `BASE64URL(SHA256(ASCII(code_verifier)))`, 43 characters. |
@@ -250,7 +249,7 @@ Content-Type: application/x-www-form-urlencoded
 | `grant_type` | Yes | `authorization_code` |
 | `client_id` | Yes | Your Client ID Metadata Document URL (self-service), or your Kilo-assigned partner `client_id`. |
 | `code` | Yes | The `code` from the callback. |
-| `redirect_uri` | Yes | Exactly the URI you sent to `/authorize`. |
+| `redirect_uri` | Conditional | Required when sent to `/authorize` (and for multi-URI or partner clients), matching the exact URI sent to `/authorize`. Optional for a self-service CIMD client with exactly one registered redirect URI. |
 | `code_verifier` | Yes | The verifier behind your `code_challenge`. |
 
 Send no `Authorization` header, no client secret, and no `DPoP` header. A third-party token request that carries `DPoP` is refused with `400 invalid_request`.
@@ -561,7 +560,7 @@ POST https://uts.kiloapps.io/device_authorization
 Content-Type: application/x-www-form-urlencoded
 ```
 
-Send `client_id` and `scope`. The response contains `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in`, and `interval` (5 seconds). `expires_in` is an upper bound of up to 600 seconds. Use the returned value.
+Send `client_id`, `scope`, and optionally `resource` (validated against the requested `scope` per RFC 8707). The response contains `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in`, and `interval` (5 seconds). `expires_in` is an upper bound of up to 600 seconds. Use the returned value.
 
 `POST /device_authorization` can answer `429 slow_down` with `Retry-After` when one address has too many pending device codes. Wait for `Retry-After` and request a new device authorization. That `429` is different from the `400 slow_down` polling error below, which asks you to add 5 seconds to your poll interval.
 
@@ -592,7 +591,7 @@ A successful poll returns the same JSON shape as the authorization code exchange
 
 The device code is single use. Redeeming it twice revokes the grant family, exactly like a replayed authorization code. Never retry a poll whose response you lost. Start a new device authorization instead.
 
-## Disconnect, revoke, and introspect
+## Disconnect and revoke
 
 Revoke with the refresh token, never the JWT access token:
 
@@ -605,7 +604,7 @@ Send `client_id` and `token` (the refresh token). Revoking a refresh token ends 
 
 `/revoke` leaves the remembered consent row active, so for self-service CIMD clients, reconnecting the same client, organization, and scopes does not prompt again (Kilo-assigned partner client IDs still show the full browser consent review on reconnect). Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
 
-To check a refresh token, send `client_id` and `token` to `POST https://uts.kiloapps.io/introspect`. An active token answers `200` with `"active": true`. An unknown, revoked, or expired token, and any access token, answers `{"active":false}`.
+`POST https://uts.kiloapps.io/introspect` requires first-party DPoP client authentication per RFC 7662 section 2.1 and returns `400 unauthorized_client` for third-party public clients.
 
 Revocation takes effect in the authorization service immediately. An issued access token can keep working until it expires, at most 10 minutes, if the revocation has not reached the verifying service yet. Do not rely on revocation as an instant kill switch for an in-flight request.
 
