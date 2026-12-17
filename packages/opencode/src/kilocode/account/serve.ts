@@ -728,19 +728,13 @@ export function managedAccount(
       verifyOrganizationSelection(org, cancel.signal, check),
       "browser",
       scope.window ? "window" : "global",
-    ).then(
-      (selected) => {
-        check()
-        adoptOrganization(org, selected)
-      },
-      (error: unknown) => {
-        if (!cancel.signal.aborted || error instanceof AccountError || error instanceof AccountContextError) throw error
-        throw fail("cancelled")
-      },
-    )
+    ).then((selected) => {
+      check()
+      adoptOrganization(org, selected)
+    })
     done.catch(() => undefined)
     organizationSwitch = { phase: "completing", attemptID, cancel, done }
-    const stop = () => cancel.abort(fail("cancelled"))
+    const stop = () => cancel.abort(signal.reason)
     signal.addEventListener("abort", stop, { once: true })
     if (signal.aborted) stop()
     try {
