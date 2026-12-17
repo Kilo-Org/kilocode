@@ -7,7 +7,6 @@ import { classifyShell } from "../../../src/tool/shell"
 
 const org = "9d278969-5453-4ae3-a51f-a8d2274a7b56"
 const bashBin = Bun.which("bash") ?? "/bin/bash"
-const pwshBin = Bun.which("pwsh") ?? Bun.which("powershell")
 
 function state(layers: unknown[]): PolicyState {
   const policy = MemberPolicySchema.parse({
@@ -184,7 +183,6 @@ describe("managed shell policy authorization", () => {
   })
 
   test("uses real PowerShell parser decomposition before making the managed decision", async () => {
-    if (!pwshBin) return
     const layers = [
       allow(
         [
@@ -195,7 +193,7 @@ describe("managed shell policy authorization", () => {
         "allow",
       ),
     ]
-    const allowed = await scan("Write-Output 'hello world' | Write-Output", pwshBin)
+    const allowed = await scan("Write-Output 'hello world' | Write-Output", "pwsh")
     expect(allowed.managedShell).toMatchObject({
       kind: "powershell",
       commands: ["Write-Output 'hello world'", "Write-Output"],
@@ -205,12 +203,12 @@ describe("managed shell policy authorization", () => {
       await authorize({ permission: "bash", patterns: ["Write-Output"], managedShell: allowed.managedShell }, layers),
     ).toMatchObject({ ask: false, enforced: true })
 
-    const denied = await scan("Get-ChildItem Internal", pwshBin)
+    const denied = await scan("Get-ChildItem Internal", "pwsh")
     expect(
       await authorize({ permission: "bash", patterns: ["Get-ChildItem Internal"], managedShell: denied.managedShell }, layers),
     ).toMatchObject({ refused: "denied" })
 
-    const nested = await scan("Write-Output $(Write-Output nested)", pwshBin)
+    const nested = await scan("Write-Output $(Write-Output nested)", "pwsh")
     expect(nested.managedShell.uncertain).toBe(true)
     expect(
       await authorize({ permission: "bash", patterns: ["Write-Output $(Write-Output nested)"], managedShell: nested.managedShell }, [
