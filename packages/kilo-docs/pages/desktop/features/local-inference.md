@@ -24,7 +24,9 @@ Eligible models downloaded with Anaconda Desktop may also be imported automatica
 
 To use a local model in a chat, open the model picker, then select {% svgIcon src="/docs/img/desktop/server.svg" /%} **Local Model Server**. Selecting it can start the server. Choose an available model; it's prepared before your prompt runs. First use may take time while the runtime is installed and the model is prepared.
 
-For coding tools, enable **Coding tools and instructions** in the model's **General** settings and use a model that supports tool calling. This setting is off by default.
+**Coding tools and instructions** is on by default, so the model receives Kilo's coding instructions and tools to edit files and run commands. For catalog models whose metadata indicates they don't support tool calling, it stays off and locked. Turn it off in the model's **General** settings for faster, chat-only replies; workspace instructions (`AGENTS.md`) are still sent, trimmed to fit the context length.
+
+When coding tools are off, the composer shows a **Chat only** badge beside the model chip. Select it to open the **This model can only chat** popover. If you turned coding tools off yourself, the popover includes a **Turn on coding tools** link to the model's settings; models that don't support tool calling don't show this link. If a chat-only reply claims it completed work or says it can't act, Kilo shows a *No files were changed or commands run in this turn.* note beneath the reply.
 
 ## Connect other apps
 
