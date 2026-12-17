@@ -166,6 +166,73 @@ test("the server runs the Kilo agent ceiling after the config plugins", async ()
   }
 }, 30_000)
 
+test("the server applies default shell ask rules to markdown custom agents", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-host-")))
+  const project = path.join(root, "repo")
+  await mkdir(path.join(project, ".kilo2", "agents"), { recursive: true })
+  await writeFile(
+    path.join(project, ".kilo2", "agents", "reviewer.md"),
+    [
+      "---",
+      "mode: primary",
+      "permissions:",
+      "  - action: edit",
+      '    resource: "*"',
+      "    effect: deny",
+      "---",
+      "You are a code reviewer.",
+    ].join("\n"),
+  )
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(
+            createRoutes(
+              {
+                password: "secret",
+                database: { path: ":memory:" },
+                models: { fetch: false },
+                fs: { filewatcher: false },
+                config: { directory: path.join(root, "global"), claude: false },
+              },
+              () => [],
+              KiloHost.overrides,
+            ).pipe(Layer.provide(HttpServer.layerServices)),
+          )
+          const handler = Context.get(context, HttpRouter.HttpRouter)
+            .asHttpEffect()
+            .pipe(HttpEffect.toWebHandlerWith(context))
+          const agents = Effect.promise(async () => {
+            const url = new URL("/api/agent", "http://kilo.local")
+            url.searchParams.set("location[directory]", project)
+            const response = await handler(
+              new Request(url, { headers: { authorization: `Basic ${btoa("opencode:secret")}` } }),
+            )
+            return (await response.json()).data as { id: string; permissions: Permission.Rule[] }[]
+          })
+          const list = yield* eventually(
+            agents,
+            (data) =>
+              data.some((agent) => agent.id === "reviewer") &&
+              !data.some((agent) => agent.id === "kilo-config-permissions"),
+          )
+          const effect = (id: string, action: string, resource: string) =>
+            Permission.evaluate(action, resource, list.find((agent) => agent.id === id)?.permissions ?? []).effect
+
+          expect(effect("reviewer", "edit", "x.txt")).toBe("deny")
+          expect(effect("reviewer", "shell", "printf hi > x.txt")).toBe("ask")
+          expect(effect("reviewer", "shell", "ls -la")).toBe("allow")
+          expect(effect("reviewer", "kilo.plan_exit", "*")).toBe("deny")
+          expect(effect("code", "shell", "printf hi > x.txt")).toBe("ask")
+        }),
+      ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
 // The MCP servers the host starts see the Kilo client identity rather than upstream's: the connect
 // handshake names `kilo`, and OAuth registration uses Kilo's product name and URI. Both come from the
 // `Mcp.node` override, so this fails if that override stops reaching the server graph.

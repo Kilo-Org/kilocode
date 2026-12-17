@@ -472,6 +472,111 @@ describe("KiloAgentPlugin", () => {
     }),
   )
 
+  it.effect("applies default shell and plan permissions to custom agents without weakening edit deny", () =>
+    Effect.gen(function* () {
+      const { agents } = yield* configure({
+        agents: {
+          reviewer: {
+            mode: "primary",
+            permissions: [{ action: "edit", resource: "*", effect: "deny" }],
+          },
+        },
+      })
+      const reviewer = yield* permissions("reviewer")
+      const effect = (action: string, resource: string) => Permission.evaluate(action, resource, reviewer).effect
+      expect(effect("edit", "x.txt")).toBe("deny")
+      expect(effect("shell", "printf hi > x.txt")).toBe("ask")
+      expect(effect("shell", "rm -rf build")).toBe("ask")
+      expect(effect("shell", "ls -la")).toBe("allow")
+      expect(effect("read", "src/index.ts")).toBe("allow")
+      expect(effect("read", ".env")).toBe("ask")
+      expect(effect("kilo.plan_exit", "*")).toBe("deny")
+      // Post-plugin rules still sit at the end.
+      expect(effect("browser", "*")).toBe("deny")
+
+      // Built-ins keep the same single set of shell defaults with no duplication across reloads.
+      const codeBefore = (yield* permissions("code")).length
+      const reviewerBefore = reviewer.length
+      yield* agents.reload()
+      expect((yield* permissions("code")).length).toBe(codeBefore)
+      expect((yield* permissions("reviewer")).length).toBe(reviewerBefore)
+    }),
+  )
+
+  it.effect("preserves explicit custom agent shell rules and global precedence over defaults", () =>
+    Effect.gen(function* () {
+      yield* configure({
+        permissions: [{ action: "shell", resource: "git push *", effect: "deny" }],
+        agents: {
+          allowed: {
+            mode: "primary",
+            permissions: [{ action: "shell", resource: "*", effect: "allow" }],
+          },
+          denied: {
+            mode: "primary",
+            permissions: [{ action: "shell", resource: "*", effect: "deny" }],
+          },
+          scoped: {
+            mode: "primary",
+            permissions: [
+              { action: "shell", resource: "bun test *", effect: "allow" },
+              { action: "shell", resource: "rm *", effect: "deny" },
+              { action: "shell", resource: "touch *", effect: "ask" },
+            ],
+          },
+          locked: {
+            mode: "primary",
+            permissions: [
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "read", resource: "*", effect: "allow" },
+            ],
+          },
+        },
+      })
+      const effect = (id: string, action: string, resource: string) =>
+        Effect.map(permissions(id), (rules) => Permission.evaluate(action, resource, rules).effect)
+
+      // Explicit shell allow overrides both the default ask and global denies.
+      expect(yield* effect("allowed", "shell", "printf hi > x.txt")).toBe("allow")
+      expect(yield* effect("allowed", "shell", "git push origin main")).toBe("allow")
+
+      // Explicit shell deny overrides the default readable allowlist as well as default ask.
+      expect(yield* effect("denied", "shell", "printf hi > x.txt")).toBe("deny")
+      expect(yield* effect("denied", "shell", "ls -la")).toBe("deny")
+
+      // Specific shell patterns override defaults while unmatched commands still ask and global rules apply.
+      expect(yield* effect("scoped", "shell", "bun test agent.test.ts")).toBe("allow")
+      expect(yield* effect("scoped", "shell", "rm -rf tmp")).toBe("deny")
+      expect(yield* effect("scoped", "shell", "touch x.txt")).toBe("ask")
+      expect(yield* effect("scoped", "shell", "git push origin main")).toBe("deny")
+      expect(yield* effect("scoped", "shell", "printf hi > x.txt")).toBe("ask")
+      expect(yield* effect("scoped", "shell", "ls -la")).toBe("allow")
+
+      // Catch-all deny on a custom agent is not weakened by the inserted defaults.
+      expect(yield* effect("locked", "read", "src/index.ts")).toBe("allow")
+      expect(yield* effect("locked", "shell", "ls -la")).toBe("deny")
+      expect(yield* effect("locked", "shell", "printf hi > x.txt")).toBe("deny")
+      expect(yield* effect("locked", "edit", "x.txt")).toBe("deny")
+    }),
+  )
+
+  it.effect("lets global shell allow override custom agent defaults just like built-in Code", () =>
+    Effect.gen(function* () {
+      yield* configure({
+        permissions: [{ action: "shell", resource: "*", effect: "allow" }],
+        agents: {
+          reviewer: {
+            mode: "primary",
+            permissions: [{ action: "edit", resource: "*", effect: "deny" }],
+          },
+        },
+      })
+      expect(Permission.evaluate("shell", "printf hi > x.txt", yield* permissions("code")).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "printf hi > x.txt", yield* permissions("reviewer")).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "x.txt", yield* permissions("reviewer")).effect).toBe("deny")
+    }),
+  )
+
   it.effect("adds one agent-switch reminder per switch with the v1 capability line", () =>
     Effect.gen(function* () {
       const { agents, events, persisted } = yield* setup()

@@ -168,12 +168,14 @@ const exploreShell: Table = {
 // Collects the global config rules: config appends them to every agent, and no config names this
 // agent. The ceiling plugin reads it after config and removes it.
 const probe = Agent.ID.make("kilo-config-permissions")
+// Permission arrays owned by built-in agents at the end of the pre-config transform; keyed on the
+// per-rebuild draft array so separate locations and config reloads stay isolated.
+const builtinPermissions = new WeakSet<readonly Permission.Rule[]>()
 
 export const Plugin = define({
   id: "kilo.agent",
   effect: Effect.fn(function* (ctx) {
     const global = yield* Global.Service
-    const scratchpad = rule("external_directory", Scratchpad.pattern(global.data), "allow")
     const guard = guards(global, ctx.location)
     // Agents that exist before user config. Only their catch-all edit rule describes them reliably.
     const builtins = new Set<string>()
@@ -188,7 +190,7 @@ export const Plugin = define({
         item.name = Agent.Name.make("Code")
         // Only the Plan agent runs the Kilo plan handoff; other agents must not expose plan_exit. open_plan is a
         // read-only document action and stays available to them, inside Code Mode where it can execute.
-        item.permissions.push(...rules("shell", shell), ...planTools, scratchpad)
+        item.permissions.push(...defaultPermissions(global))
       })
       // kilo_port(unattributed:agent:6f9571fe6129)
       // kilo_port(unattributed:agent:a91ca8efa1b6)
@@ -205,9 +207,7 @@ export const Plugin = define({
       })
 
       if (editor.get(general))
-        editor.update(general, (item) =>
-          item.permissions.push(...rules("shell", shell), ...planTools, scratchpad),
-        )
+        editor.update(general, (item) => item.permissions.push(...defaultPermissions(global)))
 
       // Native Explore allows a broad shell. Append the read-only shell table so the later rules win
       // (evaluation takes the last match) and Explore keeps the read-only bash allowlist. The ceiling
@@ -268,6 +268,8 @@ export const Plugin = define({
         item.description = "Plan mode. Can only edit plan files; all other filesystem mutations are denied."
         item.permissions = structuredClone(guard.plan)
       })
+
+      for (const agent of editor.list()) builtinPermissions.add(agent.permissions)
     })
 
     yield* ctx.session.hook("context", (event) =>
@@ -324,7 +326,9 @@ export const Plugin = define({
 export const Ceiling = define({
   id: "kilo.agent.ceiling",
   effect: Effect.fn(function* (ctx) {
-    const guard = guards(yield* Global.Service, ctx.location)
+    const global = yield* Global.Service
+    const guard = guards(global, ctx.location)
+    const baseDefaults = Agent.Info.default(probe).permissions
     yield* ctx.agent.transform((editor) => {
       // The global config rules, then the rules that later post plugins append to every agent (the
       // browser plugin's deny).
@@ -332,14 +336,28 @@ export const Ceiling = define({
       editor.remove(probe)
       for (const agent of editor.list()) {
         const span = KiloOrganizationModes.permissionSpans.get(agent.permissions)
-        if (!span) continue
-        const after = agent.permissions.slice(span[1])
-        // An unknown boundary keeps organization rules last instead of allowing a broad global bypass.
-        const split = boundary(after, appended) ?? after.length
-        // Global defaults precede organization rules, while explicit per-agent config stays last.
+        // Custom agents created after `Plugin` start from upstream `Agent.Info.default`, which allows
+        // shell via catch-all `*`. Insert Kilo's shared defaults right after that prefix so global and
+        // per-agent rules still override them.
+        const insertDefaults =
+          !builtinPermissions.has(agent.permissions) &&
+          starts(agent.permissions, baseDefaults) &&
+          (!span || span[0] >= baseDefaults.length)
+        if (!span && !insertDefaults) continue
         editor.update(agent.id, (item) => {
+          if (!span) {
+            item.permissions = withDefaults(agent.permissions, baseDefaults, defaultPermissions(global))
+            return
+          }
+          const prefix = insertDefaults
+            ? withDefaults(agent.permissions.slice(0, span[0]), baseDefaults, defaultPermissions(global))
+            : agent.permissions.slice(0, span[0])
+          const after = agent.permissions.slice(span[1])
+          // An unknown boundary keeps organization rules last instead of allowing a broad global bypass.
+          const split = boundary(after, appended) ?? after.length
+          // Global defaults precede organization rules, while explicit per-agent config stays last.
           item.permissions = [
-            ...agent.permissions.slice(0, span[0]),
+            ...prefix,
             ...after.slice(0, split),
             ...agent.permissions.slice(span[0], span[1]),
             ...after.slice(split),
@@ -493,6 +511,18 @@ function sequenceEnd(rules: readonly Permission.Rule[], block: readonly Permissi
   for (let start = rules.length - block.length; start >= 0; start--)
     if (starts(rules.slice(start), block)) return start + block.length
   return undefined
+}
+
+function defaultPermissions(global: Global.Interface) {
+  return [...rules("shell", shell), ...planTools, rule("external_directory", Scratchpad.pattern(global.data), "allow")]
+}
+
+function withDefaults(
+  permissions: readonly Permission.Rule[],
+  base: readonly Permission.Rule[],
+  defaults: readonly Permission.Rule[],
+) {
+  return [...permissions.slice(0, base.length), ...defaults, ...permissions.slice(base.length)]
 }
 
 function rule(action: string, resource: string, effect: Permission.Rule["effect"]) {
