@@ -115,6 +115,7 @@ export type PolicyShell = {
 
 type Match = (input: string, pattern: string) => boolean
 type Rule = z.infer<typeof rules>[number]
+type PolicyBlock = z.infer<typeof permissions>
 
 function restrict(a: PolicyAction | undefined, b: PolicyAction | undefined): PolicyAction | undefined {
   if (a === "deny" || b === "deny") return "deny"
@@ -133,16 +134,81 @@ function resource(tool: string, input: string) {
 }
 
 export function enforceable(policy: MemberPolicy): boolean {
-  // The wire reader ships ahead of the shell and tool-category evaluators.
+  // Shell rules are enforced here; the tool-category evaluators ship later.
   return (
-    !policy.managed ||
-    !policy.policy.agent_permissions?.layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)
+    !policy.managed || !policy.policy.agent_permissions?.layers.some((layer) => layer.mcp_tools || layer.custom_tools)
   )
+}
+
+// Unlike resource globs, shell arguments are case-sensitive even on Windows.
+// A wildcard can cross the command boundary, so fold by input position, not pattern token.
+function glob(input: string, pattern: string, fold: number) {
+  let pos = 0
+  let star = -1
+  let retry = 0
+  for (let i = 0; i < input.length; ) {
+    const token = pattern.charAt(pos)
+    if (token === "*") {
+      star = pos++
+      retry = i
+      continue
+    }
+    const char = input.charAt(i)
+    if (token === "?" || token === char || (i < fold && token.toLowerCase() === char.toLowerCase())) {
+      pos++
+      i++
+      continue
+    }
+    if (star < 0) return false
+    pos = star + 1
+    i = ++retry
+  }
+  // Kilo's final " *" also matches a command with no arguments.
+  return /^\**(?: \*)?$/.test(pattern.slice(pos))
+}
+
+// Only trust the built-in's own module qualifier, not a directory with a similar name.
+const cmdlets = new Set<string>()
+for (const [module, names] of Object.entries({
+  core: "get-command get-help invoke-command start-job where-object",
+  management: [
+    "add-content clear-content copy-item get-childitem get-content get-item get-location get-process",
+    "move-item new-item pop-location push-location remove-item rename-item set-content set-location",
+    "start-process stop-process test-path",
+  ].join(" "),
+  utility: "invoke-expression invoke-restmethod invoke-webrequest select-object select-string write-host write-output",
+})) {
+  for (const name of names.split(" ")) {
+    cmdlets.add(name)
+    cmdlets.add(`microsoft.powershell.${module}\\${name}`)
+  }
+}
+
+function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefined): PolicyAction | undefined {
+  if (!block) return undefined
+  if (!shell || shell.kind === "unsupported") return "deny"
+  if (!block.allowed_shells.includes(shell.kind)) return "deny"
+  const uncertain = shell.uncertain || !shell.commands.length
+  const decisions = shell.commands.map((command) => {
+    const input = command.replaceAll("\\", "/")
+    const action = (fold: number) =>
+      evaluate(block.rules, input, (text, pattern) => glob(text, pattern.replaceAll("\\", "/"), fold), block.fallback)
+    if (shell.kind !== "powershell") return action(0)
+    const name = command.match(/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+(?=\s|$)/i)?.at(0)
+    if (!name) return action(0)
+    const folded = action(name.length)
+    if (cmdlets.has(name.toLowerCase())) return folded
+    // An unknown Verb-Noun may be a case-sensitive native executable or a cmdlet.
+    // Neither interpretation may grant access that the other would refuse.
+    return restrict(action(0), folded)
+  })
+  if (uncertain) return decisions.includes("deny") || block.fallback === "deny" ? "deny" : "ask"
+  return decisions.reduce<PolicyAction | undefined>((value, next) => restrict(value, next), undefined) ?? block.fallback
 }
 
 export function decide(
   policy: MemberPolicy,
-  input: { tool: string; resources?: readonly string[] },
+  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
   match: Match,
 ): PolicyAction | undefined {
   if (!policy.managed) return undefined
@@ -156,6 +222,7 @@ export function decide(
       if (!resources.length) decision = restrict(decision, tool.fallback)
       for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
     }
+    if (input.tool === "bash") decision = restrict(decision, shellDecision(layer.shell, input.shell))
     if (decision === "deny") return decision
   }
   return decision
