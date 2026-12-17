@@ -9,6 +9,7 @@ import {
   type MemberPolicy,
   type PolicyEntry,
   type PolicyScope,
+  type PolicyShell,
   unrestricted,
 } from "@kilocode/kilo-gateway/permission-policy"
 import fixtures from "./fixtures/permission-policy-v1.json"
@@ -128,6 +129,7 @@ describe("member policy schema and evaluator", () => {
     const ps = (id: string) => shell(id)
     const psShell = (commands: string[], uncertain = false) => ({
       kind: "powershell" as const,
+      edition: "unix" as const,
       commands,
       uncertain,
     })
@@ -173,13 +175,77 @@ describe("member policy schema and evaluator", () => {
     ["*Get-Widget*", "GET-WIDGET Internal", "deny"],
     ["Get-Content C:/Data/*", "GET-CONTENT C:\\Data\\Secret", "deny"],
     ["Get-Content C:/Data/*", "GET-CONTENT C:\\data\\Secret", "allow"],
+    ["Get-ChildItem*Internal *", "GCI Internal", "deny"],
+    ["G?I*Internal *", "Get-ChildItem internal", "allow"],
+    ["G?I*Internal *", "Get-ChildItem Internal", "deny"],
+    ["gci *", "Microsoft.PowerShell.Management\\GET-CHILDITEM", "deny"],
+    ["Get-Clipboard *", "Microsoft.PowerShell.Management\\GCB", "deny"],
+    ["Get-ChildItem *", "Microsoft.PowerShell.Management\\gci", "allow"],
+    ["gci *", "Other.Module\\Get-ChildItem", "allow"],
+    ["Get-ChildItem *", "gci.exe Internal", "allow"],
+    ["Get-ChildItem *", ".\\gci Internal", "allow"],
+    ["Get-ChildItem *", "bin/gci Internal", "allow"],
+    ["Get-ChildItem *", "C:\\bin\\gci Internal", "allow"],
+    ["Get-ChildItem *", "gci-extra Internal", "allow"],
+    ["mkdir *", "MD Folder", "deny"],
+    ["md *", "mkdir Folder", "allow"],
   ])("PowerShell rule %s matches by input position in %s", (pattern, command, expected) => {
     const parsed = policy({
       schema_version: 2,
       shell: { allowed_shells: ["powershell"], fallback: "allow", rules: [{ pattern, action: "deny" }] },
     })
-    const shell = { kind: "powershell" as const, commands: [command], uncertain: false }
+    const shell: PolicyShell = { kind: "powershell", edition: "unix", commands: [command], uncertain: false }
     expect(decide(parsed, { tool: "bash", shell }, match)).toBe(expected)
+  })
+
+  test.each(["GCI", "dir", "get-CHILDitem"])(
+    "applies last match per spelling and the strictest explicit result before fallback for %s",
+    (name) => {
+      const shell: PolicyShell = { kind: "powershell", edition: "unix", commands: [`${name} Internal`], uncertain: false }
+      const run = (fallback: string, ...entries: [string, string][]) => {
+        const rules = entries.map(([pattern, action]) => ({ pattern, action }))
+        const parsed = policy({ schema_version: 2, shell: { allowed_shells: ["powershell"], fallback, rules } })
+        return decide(parsed, { tool: "bash", shell }, match)
+      }
+      expect(run("deny", ["dir *", "allow"])).toBe("allow")
+      expect(run("deny", ["Get-ChildItem *", "ask"])).toBe("ask")
+      expect(run("deny", ["gci *", "deny"], ["GCI Internal", "allow"])).toBe("allow")
+      expect(run("allow", ["dir *", "ask"], ["gci *", "allow"])).toBe("ask")
+      expect(run("allow", ["gci *", "deny"], ["Get-ChildItem *", "allow"])).toBe("deny")
+      expect(run("allow", ["Get-ChildItem *", "deny"], ["dir *", "allow"])).toBe("deny")
+      expect(run("deny", ["gci Other", "allow"])).toBe("deny")
+    },
+  )
+
+  test.each([
+    ["ls", "Get-ChildItem", "windows"],
+    ["cat", "Get-Content", "windows"],
+    ["rm", "Remove-Item", "windows"],
+    ["curl", "Invoke-WebRequest", "desktop"],
+    ["wget", "Invoke-WebRequest", "desktop"],
+    ["sc", "Set-Content", "desktop"],
+  ])("only recognizes %s as %s in the corresponding PowerShell runtimes", (alias, cmdlet, profile) => {
+    const run = (shell: PolicyShell, name: string) =>
+      decide(
+        policy({
+          schema_version: 2,
+          shell: {
+            allowed_shells: ["bash", "powershell"],
+            fallback: "deny",
+            rules: [{ pattern: name, action: "allow" }],
+          },
+        }),
+        { tool: "bash", shell },
+        match,
+      )
+    for (const edition of ["desktop", "windows", "unix"] as const) {
+      const ps = (name: string) => ({ kind: "powershell" as const, edition, commands: [name], uncertain: false })
+      const expected = edition === "desktop" || edition === profile ? "allow" : "deny"
+      expect(run(ps(alias.toUpperCase()), cmdlet)).toBe(expected)
+      expect(run(ps(cmdlet), alias)).toBe(expected)
+      expect(run(ps(`${alias}.exe`), cmdlet)).toBe("deny")
+    }
+    expect(run({ kind: "bash", commands: [alias], uncertain: false }, cmdlet)).toBe("deny")
   })
 
   test("shell rules preserve native executable and argument case even with a case-insensitive resource matcher", () => {
@@ -196,8 +262,10 @@ describe("member policy schema and evaluator", () => {
     })
     for (const kind of ["bash", "powershell"] as const) {
       const run = (command: string) =>
-        decide(parsed, { tool: "bash", shell: { kind, commands: [command], uncertain: false } }, (input, pattern) =>
-          match(input, pattern, true),
+        decide(
+          parsed,
+          { tool: "bash", shell: { kind, edition: "unix", commands: [command], uncertain: false } },
+          (input, pattern) => match(input, pattern, true),
         )
       expect(run("git branch -d feature")).toBe("allow")
       expect(run("git branch -D feature")).toBe("deny")

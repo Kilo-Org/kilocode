@@ -1,4 +1,4 @@
-import type { PolicyShell } from "@kilocode/kilo-gateway/permission-policy"
+import { type PolicyShell, spellings } from "@kilocode/kilo-gateway/permission-policy"
 import { Shell } from "@opencode-ai/core/shell"
 import type { Node } from "web-tree-sitter"
 
@@ -41,9 +41,13 @@ const LOCATIONS = new Set([
   "pp",
 ])
 
-export function shellKind(shell: string): PolicyShell["kind"] {
-  if (Shell.ps(shell)) return "powershell"
-  return Shell.name(shell) === "bash" ? "bash" : "unsupported"
+export function interpreter(shell: string) {
+  const name = Shell.name(shell)
+  if (!Shell.ps(shell)) return { kind: name === "bash" ? "bash" : "unsupported" } as const
+  return {
+    kind: "powershell",
+    edition: process.platform !== "win32" ? "unix" : name === "powershell" ? "desktop" : "windows",
+  } as const
 }
 
 function covered(node: Node) {
@@ -98,13 +102,18 @@ function literal(node: Node, ps: boolean): string | undefined {
   return undefined
 }
 
-export function classify(root: Node, shell: string, input: string): { managedShell: PolicyShell; paths: Set<string> } {
-  const kind = shellKind(shell)
+export function classify(
+  root: Node,
+  shell: string,
+  input: string,
+  alias?: (node: Node, name: string, cmdlet: string) => void,
+): { managedShell: PolicyShell; paths: Set<string> } {
+  const runtime = interpreter(shell)
   const commands = new Set<string>()
   const paths = new Set<string>()
-  if (kind === "unsupported") return { managedShell: { kind, commands: [], uncertain: true }, paths }
+  if (runtime.kind === "unsupported") return { managedShell: { ...runtime, commands: [], uncertain: true }, paths }
 
-  const ps = kind === "powershell"
+  const ps = runtime.kind === "powershell"
   const structural = ps ? PS : BASH
   let uncertain = root.hasError || NONSPACE.test(input.slice(0, root.startIndex) + input.slice(root.endIndex))
   let location = false
@@ -128,7 +137,8 @@ export function classify(root: Node, shell: string, input: string): { managedShe
     count++
     const head = node.childForFieldName(ps ? "command_name" : "name")
     const word = ps ? head : head?.namedChild(0)
-    const name = word && literal(word, ps)
+    const symbolic = ps && word?.type === "command_name" && (word.text === "?" || word.text === "%")
+    const name = symbolic ? word.text : word && literal(word, ps)
     const elements = ps ? node.childForFieldName("command_elements") : undefined
     const args = (ps ? (elements?.namedChildren ?? []) : node.childrenForFieldName("argument")).filter(
       (arg): arg is Node => !!arg,
@@ -150,15 +160,17 @@ export function classify(root: Node, shell: string, input: string): { managedShe
       if (value === undefined) visit(arg)
       text.push(value && BARE.test(value) ? value : arg.text)
     }
-    if (!name || !NAME.test(name)) {
+    if (!name || (!symbolic && !NAME.test(name))) {
       uncertain = true
       if (word) visit(word)
       return
     }
     commands.add([name, ...text].join(" "))
     const key = ps ? name.toLowerCase() : name
-    if (DISPATCH.has(key)) uncertain = true
-    if (LOCATIONS.has(key)) location = true
+    const canonical = ps ? (spellings(key, runtime.edition)?.at(0) ?? key) : key
+    if (canonical !== key) alias?.(node, key, canonical)
+    if (DISPATCH.has(key) || DISPATCH.has(canonical)) uncertain = true
+    if (LOCATIONS.has(key) || LOCATIONS.has(canonical)) location = true
     if (/^(?:[./]+[\\/]|[A-Za-z]:[\\/]|[\\/])/.test(name)) paths.add(name)
   }
 
@@ -181,7 +193,11 @@ export function classify(root: Node, shell: string, input: string): { managedShe
 
   visit(root)
   return {
-    managedShell: { kind, commands: [...commands], uncertain: uncertain || !commands.size || (location && count > 1) },
+    managedShell: {
+      ...runtime,
+      commands: [...commands],
+      uncertain: uncertain || !commands.size || (location && count > 1),
+    },
     paths,
   }
 }

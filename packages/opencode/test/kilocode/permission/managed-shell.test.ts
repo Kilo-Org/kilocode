@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test"
+import { decide, MemberPolicySchema } from "@kilocode/kilo-gateway/permission-policy"
 import { Shell } from "@opencode-ai/core/shell"
+import { Wildcard } from "@opencode-ai/core/util/wildcard"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { FSUtil } from "@opencode-ai/core/fs-util"
-import { Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
+import { mkdir, symlink } from "node:fs/promises"
 import path from "node:path"
 import { Agent } from "@/agent/agent"
 import { Config } from "@/config/config"
@@ -52,6 +55,7 @@ const cases = [
     commands: ["Write-Output nested", "Write-Output $(Write-Output nested)"],
     uncertain: true,
   },
+  { shell: "pwsh", script: "SAJB task", commands: ["SAJB task"], uncertain: true },
   { shell: "zsh", script: "printf ready", commands: [], uncertain: true },
 ]
 
@@ -59,7 +63,7 @@ test.each(cases)(
   "classifies $shell with conservative coverage: $script",
   async ({ shell, script, commands, uncertain }) => {
     const result = await Effect.runPromise(classifyShell(script, shell))
-    expect(result.managedShell).toEqual({
+    expect(result.managedShell).toMatchObject({
       kind: shell === "bash" ? "bash" : shell === "zsh" ? "unsupported" : "powershell",
       commands,
       uncertain,
@@ -114,6 +118,104 @@ function context(asks: Request[], events: string[]) {
 
 const bash = Bun.which("bash") ?? Shell.gitbash()
 const pwsh = Bun.which("pwsh") ?? Bun.which("powershell") ?? undefined
+
+it.instance("keeps directory checks and the PowerShell interpreter in managed skill batches", () =>
+  Effect.gen(function* () {
+    const cwd = (yield* TestInstance).directory
+    const scan = yield* ShellPermission
+    const requests: Request[] = []
+    const result = yield* SkillInject.render({
+      shell: "pwsh",
+      cwd,
+      content: "!`GC ../outside.txt` !`gci .`",
+      trusted: true,
+      disabled: false,
+      skill: "example",
+      ctx: context(requests, []),
+      decompose: scan.decompose,
+    }).pipe(Effect.exit)
+    expect(Exit.isFailure(result)).toBe(true)
+    expect(requests).toMatchObject([
+      { permission: "external_directory", managedOnly: true },
+      {
+        permission: "bash",
+        managedShell: {
+          kind: "powershell",
+          edition: process.platform === "win32" ? "windows" : "unix",
+          commands: ["GC ../outside.txt", "gci ."],
+        },
+      },
+    ])
+  }),
+)
+
+for (const name of process.platform === "win32" ? ["pwsh", "powershell"] : ["pwsh"]) {
+  const shell = Bun.which(name)
+  if (!shell) continue
+  it.instance(
+    `enforces alias conflicts before dispatch and runs distinct executables in ${name}`,
+    () =>
+      Effect.gen(function* () {
+        const cwd = (yield* TestInstance).directory
+        const tool = yield* (yield* ShellTool).init()
+        const windows = process.platform === "win32"
+        const native = windows ? "where.exe where.exe" : "bin/echo native"
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(cwd, "Input"), "original")
+          if (windows) return
+          await mkdir(path.join(cwd, "bin"))
+          await symlink("/bin/echo", path.join(cwd, "bin", "echo"))
+        })
+        const rules = [
+          { pattern: "Copy-Item Input Blocked", action: "deny" },
+          { pattern: "cpi *", action: "allow" },
+          { pattern: "Where-Object *", action: "deny" },
+          { pattern: "Write-Output *", action: "deny" },
+          { pattern: native, action: "allow" },
+        ]
+        const layer = { schema_version: 2, shell: { allowed_shells: ["powershell"], fallback: "deny", rules } }
+        const policy = MemberPolicySchema.parse({
+          schema_version: 2,
+          managed: true,
+          organization_id: "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+          revision: 1,
+          max_age_seconds: 300,
+          policy: { agent_permissions: { layers: [layer] } },
+        })
+        const denied = new Error("denied")
+        const run = (command: string) =>
+          tool.execute(
+            { command },
+            {
+              ...context([], []),
+              ask: (request) =>
+                Effect.sync(() => {
+                  const decision = decide(
+                    policy,
+                    { tool: request.permission, shell: request.managedShell },
+                    Wildcard.match,
+                  )
+                  if (decision === "deny") throw denied
+                  expect(decision).toBe("allow")
+                }),
+              recheck: () => Effect.void,
+            },
+          )
+        const blocked = yield* run("cPi Input Blocked").pipe(Effect.exit)
+        expect(Exit.isFailure(blocked) && Cause.squash(blocked.cause)).toBe(denied)
+        expect(yield* Effect.promise(() => Bun.file(path.join(cwd, "Blocked")).exists())).toBe(false)
+        for (const command of ["Copy-Item", "CpI"]) {
+          expect((yield* run(`${command} Input ${command}.txt`)).metadata.exit).toBe(0)
+          expect(yield* Effect.promise(() => Bun.file(path.join(cwd, `${command}.txt`)).text())).toBe("original")
+        }
+        const result = yield* run(native)
+        expect(result.metadata.exit).toBe(0)
+        expect(result.output.toLowerCase()).toContain(windows ? "where.exe" : "native")
+      }),
+    { git: true, config: { shell } },
+    30_000,
+  )
+}
 
 for (const [shell, kind, script] of [
   [bash, "bash", "printf approved > marker.txt"],
