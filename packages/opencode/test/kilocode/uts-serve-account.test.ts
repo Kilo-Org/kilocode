@@ -2764,9 +2764,7 @@ test("a browser stepped switch returns the opened URL and completes once approve
 
 test("an abandoned pending switch times out and releases the organization switch slot", async () => {
   using server = policyServer()
-  const org = randomUUID()
-  const storeState = activeRecord()
-  const issuer = mockClient(server, [org])
+  const { store, storeState, issuer, org } = switchable(server)
   const stopped = Promise.withResolvers<void>()
   issuer.acquirePolicy = async (_target, _owner, display, _open, signal) => {
     display({ kind: "device", url: "http://localhost:8800/device", code: "BCDF-GHJK", expiresAt: 1_000 })
@@ -2779,8 +2777,8 @@ test("an abandoned pending switch times out and releases the organization switch
     }
   }
   const managed = managedAccount(
-    async (use) => use(storeState.store, issuer),
-    async () => storeState.version(),
+    async (use) => use(store, issuer),
+    () => storeState.version,
     Date.now,
     30,
   )
