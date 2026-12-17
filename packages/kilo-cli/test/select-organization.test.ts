@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
-import { finishLogin, runAccount } from "../src/account/index"
+import { finishLogin, loginUsesDevice, runAccount } from "../src/account/index"
 import {
   createManagedAccount,
   ManagedAccountError,
@@ -1484,10 +1484,13 @@ test("login chains into the SSO organization's approval with the login's device 
     organizations: [{ id: org, name: "Anaconda" }],
   }
   const flows: (OrganizationFlow | undefined)[] = []
+  // A non-TTY login without --device still resolves to device flow and forwards it to finishLogin.
+  expect(loginUsesDevice(false, false, "darwin", {})).toBe(true)
+  expect(loginUsesDevice(false, true, "darwin", { KILO_VSCODE_REMOTE: "1" })).toBe(true)
   const result = await captured(() =>
     finishLogin(outcome, {
       binary: "kilo",
-      device: true,
+      device: loginUsesDevice(false, false, "darwin", {}),
       signal,
       managed: () => ({
         setOrganization: async (organization, _signal, _version, interaction) => {

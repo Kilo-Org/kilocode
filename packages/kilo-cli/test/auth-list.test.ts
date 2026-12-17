@@ -5,10 +5,11 @@ import { existsSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { EOL, tmpdir } from "node:os"
 import { join } from "node:path"
+import { Effect } from "effect"
 import { drainAccountMaintenance, withAccountStore } from "../src/account/store"
 import { accountLocation } from "../src/account/location"
 import type { Grant } from "../src/account/uts"
-import { listJson, listText, readManagedAccount } from "../src/commands/auth-list"
+import { listJson, listText, readActiveManagedAccount, readManagedAccount } from "../src/commands/auth-list"
 
 const signal = new AbortController().signal
 const dirs: string[] = []
@@ -53,6 +54,7 @@ test("unreadable or invalid managed account environment degrades without failing
   process.env.KILO_CLI_UTS_ENVIRONMENT = "not-a-valid-env"
   try {
     expect(() => accountLocation()).toThrow()
+    expect(await Effect.runPromise(readActiveManagedAccount())).toBeUndefined()
     // Signed-out non-empty text output stays fixed-width 28 even with a 30-char source label.
     const longEnv: IntegrationInfo = {
       id: "custom",

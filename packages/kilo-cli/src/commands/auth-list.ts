@@ -66,14 +66,17 @@ export function listText(integrations: readonly IntegrationInfo[], account: Mana
   return rows.map((row) => row.integration.padEnd(width) + row.source.padEnd(sourceWidth) + row.type).join(EOL)
 }
 
-const list = Effect.fn("cli.auth.list")(function* (input: Runtime.Input<typeof Commands.commands.auth.commands.list>) {
-  const client = yield* createClient()
-  const integrations = (yield* loadIntegrations(client)).filter((integration) => integration.connections.length > 0)
-  // An unreadable store or invalid UTS environment is not a failed listing: integrations still print without the managed row.
-  const account = yield* Effect.tryPromise((signal) => {
+/** Reads the active managed account for the handler; an invalid environment or unreadable store degrades to undefined. */
+export const readActiveManagedAccount = () =>
+  Effect.tryPromise((signal) => {
     const { dir, env } = accountLocation()
     return readManagedAccount(dir, env, signal)
   }).pipe(Effect.orElseSucceed(() => undefined))
+
+const list = Effect.fn("cli.auth.list")(function* (input: Runtime.Input<typeof Commands.commands.auth.commands.list>) {
+  const client = yield* createClient()
+  const integrations = (yield* loadIntegrations(client)).filter((integration) => integration.connections.length > 0)
+  const account = yield* readActiveManagedAccount()
   if (input.format === "json") {
     process.stdout.write(JSON.stringify(listJson(integrations, account), null, 2) + EOL)
     return

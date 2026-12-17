@@ -81,7 +81,7 @@ const model = {
   supported_parameters: ["tools"],
 }
 
-function fixture(input?: { auth?: "authorize" | "reconnect" }) {
+function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean }) {
   const state = {
     version: "v-personal",
     org: null as string | null,
@@ -204,6 +204,9 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     }),
     setOrganization,
     // A switch to an SSO organization waits for a device approval; any other switch completes at once.
+    ...(input?.stepped === false
+      ? {}
+      : {
     startOrganization: async (org, expectedVersion, options, signal) => {
       state.flows.push(options?.flow)
       if (!state.challenge) return { status: "completed", result: await setOrganization(org, signal, expectedVersion) }
@@ -232,6 +235,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
       state.cancelled.push(attemptID)
       pendingSwitch = undefined
     },
+        }),
     policyToken: async () => ({
       access: "policy-token",
       expiresAt: Date.now() + 60_000,
@@ -511,24 +515,31 @@ describe("managed organizations", () => {
   it.live("organization.cancel abandons the attempt and a late complete is expired", () =>
     withSite(fixture, (site) =>
       Effect.gen(function* () {
-        const { rpc } = yield* site.start
+        const { rpc, directory } = yield* site.start
         site.state.challenge = true
         yield* rpc["organization.start"]({ organizationID: orgB })
         expect(yield* rpc["organization.cancel"]({ attemptID: "attempt-1" })).toEqual({})
         expect(site.state.cancelled).toEqual(["attempt-1"])
-        // Interrupting organization.complete after commit still publishes the committed change.
-        const hold = {
-          committed: Promise.withResolvers<void>(),
-          release: Promise.withResolvers<void>(),
+        // Interrupting organization.complete after commit still publishes the committed change via committedLate.
+        let lateChanges = 0
+        const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => lateChanges++)
+        try {
+          const hold = {
+            committed: Promise.withResolvers<void>(),
+            release: Promise.withResolvers<void>(),
+          }
+          site.state.holdAfterCommit = hold
+          yield* rpc["organization.start"]({ organizationID: orgB })
+          const fiber = yield* Effect.forkChild(rpc["organization.complete"]({ attemptID: "attempt-1" }))
+          site.state.approval?.resolve()
+          yield* Effect.promise(() => hold.committed.promise)
+          yield* Fiber.interrupt(fiber)
+          hold.release.resolve()
+          expect(lateChanges).toBeGreaterThan(0)
+          expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
+        } finally {
+          unsubscribe()
         }
-        site.state.holdAfterCommit = hold
-        yield* rpc["organization.start"]({ organizationID: orgB })
-        const fiber = yield* Effect.forkChild(rpc["organization.complete"]({ attemptID: "attempt-1" }))
-        site.state.approval?.resolve()
-        yield* Effect.promise(() => hold.committed.promise)
-        yield* Fiber.interrupt(fiber)
-        hold.release.resolve()
-        expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
         site.state.holdAfterCommit = undefined
         site.state.org = null
         site.state.version = "v-personal"
@@ -538,6 +549,23 @@ describe("managed organizations", () => {
         expect(late).toMatchObject({ type: "failed", data: { reason: "expired" } })
         expect(late.message.length).toBeGreaterThan(0)
         expect(site.state.org).toBeNull()
+      }),
+    ),
+  )
+
+  it.live("organization.start, complete, and cancel refuse when the controller omits stepped methods", () =>
+    withSite(() => fixture({ stepped: false }), (site) =>
+      Effect.gen(function* () {
+        const { rpc } = yield* site.start
+        expect(
+          yield* rpc["organization.start"]({ organizationID: orgB }).pipe(Effect.flip),
+        ).toMatchObject({ type: "not_available_in_this_mode" })
+        expect(
+          yield* rpc["organization.complete"]({ attemptID: "attempt-1" }).pipe(Effect.flip),
+        ).toMatchObject({ type: "not_available_in_this_mode" })
+        expect(
+          yield* rpc["organization.cancel"]({ attemptID: "attempt-1" }).pipe(Effect.flip),
+        ).toMatchObject({ type: "not_available_in_this_mode" })
       }),
     ),
   )

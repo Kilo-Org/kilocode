@@ -57,6 +57,16 @@ function parseAccountArgs(args: string[]): ParsedArgs {
   return { kind: "run", action, option, org, personal, device: selectDevice || option === "--device" }
 }
 
+/** Whether an interactive login and its chained organization authorization should run in device mode. */
+export function loginUsesDevice(
+  device: boolean,
+  tty: boolean,
+  platform = process.platform,
+  env: Readonly<NodeJS.ProcessEnv> = process.env,
+) {
+  return loginFlow(device, tty, platform, env) === "device"
+}
+
 /** The device-flow prompt of an organization authorization, or the browser notice. */
 function showOrganizationChallenge(challenge: Challenge) {
   console.log(
@@ -202,7 +212,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
     if (action === "status") return await runAccountStatus({ dir, env, oauth, binary, signal })
     const database = action === "login" ? await selectLegacyDatabase() : undefined
     let login: LoginOutcome | undefined
-    const flow = loginFlow(device, Boolean(process.stdin.isTTY && process.stdout.isTTY))
+    const deviceLogin = loginUsesDevice(device, Boolean(process.stdin.isTTY && process.stdout.isTTY))
+    const flow = deviceLogin ? "device" : "browser"
     const code = await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
       if (action === "logout") return signOut()
@@ -376,7 +387,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
     // The store is released: an SSO organization's authorization runs through the managed account, never nested.
     if (code !== 0 || !login) return code
     const managed = services.createManagedAccount ?? createManagedAccount
-    return await finishLogin(login, { binary, device: flow === "device", signal, managed })
+    return await finishLogin(login, { binary, device: deviceLogin, signal, managed })
   } catch (error) {
     reportAccountError(error, binary, cancel.signal.aborted)
     return 1
