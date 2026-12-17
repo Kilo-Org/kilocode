@@ -69,8 +69,9 @@ Oathbreaker AI serves abliterated open models including:
 - `oathbreaker-glm-5.3` — 131K context
 - `oathbreaker-glm-5.3-flash` — 131K context
 - `oathbreaker-kimi-k3.1-pro` — 524K context
-- `oathbreaker-deepseek-v4.1-flash` and `oathbreaker-deepseek-v4.1-flash-fast` — 65K context
-- `oathbreaker-qwen4-35b-a3b` (Qwen 4) — 65K context; live on the API, and in the model picker once models.dev lists it
+- `oathbreaker-deepseek-v4.1-flash` and `oathbreaker-deepseek-v4.1-flash-1214` — 262K context
+- `oathbreaker-deepseek-v4.1-flash-fast` — 65K context
+- `oathbreaker-qwen4-35b-a3b` (Qwen 4) — 65K context
 
 Tool calling and reasoning are supported across the model line. These models take text only. See the [Oathbreaker AI models page](https://oathbreaker.ai/models) for the full, current model list.
 
