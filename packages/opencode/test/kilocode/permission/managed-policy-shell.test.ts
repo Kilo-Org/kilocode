@@ -199,6 +199,9 @@ describe("managed shell policy authorization", () => {
     "/usr/bin/env zsh -c 'print hello'",
     'env -S "$COMMAND"',
     "env -S 'git status'",
+    "env -$OPT git status",
+    `env -S 'MESSAGE="unfinished git diff'`,
+    String.raw`env -S 'MESSAGE=bad\q git diff'`,
   ])("never auto-allows uncertain zsh syntax under a declared block: %s", async (command) => {
     const { managedShell } = await scan(command, "/bin/zsh")
     expect(managedShell).toMatchObject({ kind: "zsh", uncertain: true })
@@ -219,6 +222,9 @@ describe("managed shell policy authorization", () => {
     "/bin/env git diff",
     "./env git diff",
     "command /opt/homebrew/bin/env git diff",
+    "env -$OPT git diff",
+    "env -i$EXTRA git diff",
+    'env "-$OPT" git diff',
     "env -C . git diff",
     'env "MESSAGE=hello world" git diff',
     'env --chdir . -u LANG MESSAGE="hello world" git diff',
@@ -227,6 +233,11 @@ describe("managed shell policy authorization", () => {
     "env --split-string='git diff'",
     "env -iS'LANG=C git diff'",
     `env -S 'git "diff"'`,
+    `env -S 'MESSAGE="hello world" git diff'`,
+    `env --split-string="MESSAGE='hello world' git diff"`,
+    `env -S 'MESSAGE=before"hello world"after g"it" d"if"f'`,
+    String.raw`env -S 'MESSAGE="say \"hello world\"" git diff'`,
+    String.raw`env -S 'MESSAGE="hello\_world" git\_diff'`,
     "env -S 'git' diff",
     "env -S 'git diff' --stat",
     "exec -ca foo git diff",
@@ -257,11 +268,19 @@ describe("managed shell policy authorization", () => {
     expect(await authorize(request, [layer])).toMatchObject({ refused: "denied" })
   })
 
-  test("keeps split env operands and trailing paths in the same argument order", async () => {
-    const command = `env -S 'cat "../a b"' ../other`
-    const { paths, managedShell } = await scan(command, "zsh")
-    expect(managedShell.uncertain).toBe(true)
-    expect([...paths]).toEqual(["../a b", "../other"])
+  test.each([`env -S 'cat "../a b"' ../other`, `env -S 'MESSAGE="hello world" cat ../"a b"' ../other`])(
+    "keeps split env operands and trailing paths in the same argument order: %s",
+    async (command) => {
+      const { paths, managedShell } = await scan(command, "zsh")
+      expect(managedShell.uncertain).toBe(true)
+      expect([...paths]).toEqual(["../a b", "../other"])
+    },
+  )
+
+  test("does not treat quoted assignment text or comments as a split env command", async () => {
+    const command = `env -S 'MESSAGE="hello git diff" # git diff'`
+    const { managedShell } = await scan(command, "zsh")
+    expect(managedShell).toMatchObject({ commands: [command], uncertain: true })
   })
 
   test.each(["-v", "-V", "-pv"])("does not apply execution denials to command %s lookups", async (flag) => {

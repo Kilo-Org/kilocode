@@ -2,13 +2,13 @@ import { type PolicyShell, spellings } from "@kilocode/kilo-gateway/permission-p
 import { Shell } from "@opencode-ai/core/shell"
 import { posix } from "node:path"
 import type { Node } from "web-tree-sitter"
-import { splitCommand } from "../util/split-command"
 
 const UNIX = new Set(["program", "list", "pipeline", "redirected_statement"])
 const PS = new Set(["program", "statement_list", "empty_statement", "pipeline", "pipeline_chain"])
 const PRECOMMAND = new Set(["-", "builtin", "command", "env", "exec", "nocorrect", "noglob", "time"])
 const ENV_OPERAND = /^-(?:[i0v]*[aCuP]|-(?:argv0|chdir|unset))$/
 const ENV_SPLIT = /^(?:-[i0v]*S(.+)?|--split-string(?:=(.*))?)$/s
+const ESCAPES: Record<string, string> = { f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", _: " " }
 const DYNAMIC = new Set(["autoload", "emulate", "functions", "let", "set", "setopt", "unsetopt", "zmodload"])
 const INTERPRETER = /(?:^|\/)(?:bash|dash|ksh|sh|zsh|fish|pwsh|powershell)(?:\.exe)?$/i
 const OPERATORS = new Set([";", "\n", "&&", "||", "|"])
@@ -49,6 +49,43 @@ const LOCATIONS = new Set([
 ])
 
 type Word = { text: string; value: string | undefined }
+
+// env -S joins quoted and unquoted fragments of one argument. Decode its escapes
+// without expanding environment variables or interpreting the input as a shell.
+function split(input: string) {
+  const words: Word[] = []
+  let quote = ""
+  let word: string | undefined
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charAt(i)
+    if (!quote && word == null && ch === "#") break
+    if (!quote && (/\s/.test(ch) || input.startsWith("\\_", i))) {
+      if (word != null) words.push({ text: word, value: word })
+      word = undefined
+      if (ch === "\\") i++
+      continue
+    }
+    if (ch === "\\") {
+      const next = input.charAt(i + 1)
+      if (quote !== "'" || next === "'" || next === "\\") {
+        if (!quote && next === "c") break
+        if (!ESCAPES[next] && !/^[#$"'\\]$/.test(next)) return undefined
+        word = (word ?? "") + (ESCAPES[next] ?? next)
+        i++
+        continue
+      }
+    }
+    if ((ch === '"' || ch === "'") && (!quote || quote === ch)) {
+      quote = quote ? "" : ch
+      word ??= ""
+      continue
+    }
+    word = (word ?? "") + ch
+  }
+  if (quote) return undefined
+  if (word != null) words.push({ text: word, value: word })
+  return words
+}
 
 export function interpreter(shell: string) {
   const name = Shell.name(shell)
@@ -158,20 +195,24 @@ export function classify(
     while (PRECOMMAND.has(target)) {
       uncertain = true
       while (i < args.length) {
-        const flag = args.at(i)?.value
-        if (!flag?.startsWith("-")) break
+        const arg = args.at(i)
+        if (!arg || !(arg.value?.startsWith("-") ?? /^["']?-/.test(arg.text))) break
         i++
+        // A dynamic option can precede a known command, but its exact flags are unknown.
+        const flag = arg.value
+        if (flag == null) continue
         if (flag === "--") break
         if (target === "command" && /^-p*[vV]/.test(flag)) return
         if (target === "exec" && /^-[cl]*a$/.test(flag)) i++
         if (target === "env" && ENV_OPERAND.test(flag)) i++
-        const split = target === "env" && ENV_SPLIT.exec(flag)
-        if (split) {
+        const match = target === "env" && ENV_SPLIT.exec(flag)
+        if (match) {
           // env inserts the split words before the remaining argv and resumes option parsing.
           // Recover literal targets for denials only; never evaluate expansions or clear uncertainty.
-          const input = split.at(1) ?? split.at(2) ?? args.at(i++)?.value
+          const input = match.at(1) ?? match.at(2) ?? args.at(i++)?.value
           if (input == null) return
-          const words = splitCommand(input).map((value) => ({ text: value, value }))
+          const words = split(input)
+          if (!words) return
           args = [...words, ...args.slice(i)]
           i = 0
         }
