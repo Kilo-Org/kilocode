@@ -186,6 +186,17 @@ describe("managed shell policy authorization", () => {
     expect(await authorize({ ...request, managedShell: upper.managedShell }, [layer])).toMatchObject({ ask: true })
   })
 
+  test("prompts when raw zsh quoting hides an output option without weakening matching denies", async () => {
+    const layer = allow([{ pattern: "git diff --output=*", action: "deny" }], "allow", ["zsh"])
+    const check = async (command: string) => {
+      const { managedShell } = await scan(command, "zsh")
+      return authorize({ permission: "bash", patterns: [command], managedShell }, [layer])
+    }
+    expect(await check("git diff $'--output=a b'")).toMatchObject({ ask: true })
+    expect(await check("git diff --output=$'a b'")).toMatchObject({ refused: "denied" })
+    expect(await check("git diff $'--output=plain'")).toMatchObject({ refused: "denied" })
+  })
+
   test.each([
     "print -rl -- **/*.ts(.N)",
     "print ${(U)foo}",

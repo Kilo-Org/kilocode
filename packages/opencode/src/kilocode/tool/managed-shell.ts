@@ -288,9 +288,11 @@ export function classify(
         continue
       }
       const value = literal(arg, runtime.kind)
-      if (zsh && arg.text.startsWith("=")) uncertain = true // zsh expands =command to an executable path
+      const bare = value !== undefined && BARE.test(value)
+      // Raw quoting can hide an option from the matcher; zsh also expands =command to a path.
+      if (zsh && (!bare || arg.text.startsWith("="))) uncertain = true
       if (value === undefined) visit(arg)
-      words.push({ text: value && BARE.test(value) ? value : arg.text, value })
+      words.push({ text: bare ? value : arg.text, value })
     }
     if (zsh && name?.startsWith("=") && NAME.test(name.slice(1))) {
       uncertain = true
