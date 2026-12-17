@@ -309,6 +309,13 @@ export function activate(context: ExtensionContext) {
     status: async () =>
       callSpeechRpc({ server: await server.get(), directory, method: "authStatus", body: {} }),
     log: (message) => output.appendLine(message),
+    onLegacyAccount: () => {
+      const open = l10n.t("Open Kilo Profile")
+      const message = l10n.t("Your previous Kilo sign-in is no longer used. Sign in again to continue.")
+      void Promise.resolve(window.showInformationMessage(message, open))
+        .then((choice) => (choice === open ? commands.executeCommand("kilo-code.v2.profile") : undefined))
+        .catch((error: unknown) => output.appendLine(`Legacy sign-in notice: ${String(error)}`))
+    },
   })
   context.subscriptions.push({ dispose: organizationBadge.dispose }, { dispose: disposeWorkspaceOrganization })
   context.subscriptions.push({ dispose: disposeGitChangesTarget })

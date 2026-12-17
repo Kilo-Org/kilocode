@@ -100,6 +100,13 @@ async function dropLegacy(state: State) {
   ])
 }
 
+/** True when the server reports an unmigrated legacy login with no active managed grant. */
+function legacyAccountNeedsSignIn(status: KiloGatewayRpc.AuthStatus) {
+  if (status.legacyAccount !== true || !status.uts) return false
+  if (status.uts.state === "signed_out") return status.uts.version === null
+  return status.uts.state === "failed" && status.uts.reason === "inactive"
+}
+
 /**
  * Drives the badge from the server's reported account state, never from the saved choice alone: hidden until the
  * server reports a signed-in account, then naming the organization the server actually uses. A confirmed sign-out
@@ -110,14 +117,20 @@ export function watchWorkspaceOrganization(input: {
   connection: Pick<AgentManagerConnection, "onEvent" | "onState" | "state">
   status: () => Promise<unknown>
   log: (message: string) => void
+  onLegacyAccount?: () => void
 }) {
   let latest = 0
   let disposed = false
+  let notifiedLegacy = false
 
   async function reconcile() {
     const run = ++latest
     const status = Option.getOrUndefined(decodeStatus(await input.status()))
     if (disposed || run !== latest || !status) return
+    if (!notifiedLegacy && legacyAccountNeedsSignIn(status)) {
+      notifiedLegacy = true
+      input.onLegacyAccount?.()
+    }
     const signedOut = status.uts ? status.uts.state === "signed_out" : !status.authenticated
     if (signedOut) {
       indicator?.hide()

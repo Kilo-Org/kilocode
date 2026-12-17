@@ -39,6 +39,7 @@ type Scope = {
   deferExactStatus(): () => void
   setConfirm(fn: () => Promise<{ confirmationRequired: false } | void>): void
   connectCalls(): number
+  logoutCalls(): number
   deferConnect(): () => void
   failConnect(error: unknown): void
   retryCalls(): number
@@ -56,6 +57,7 @@ function scope(): Scope {
   const cancels: Scope["cancels"] = []
   const gates: Array<Promise<void>> = []
   let connectCalls = 0
+  let logoutCalls = 0
   let connectError: unknown
   let authReads = 0
   let statusReads = 0
@@ -71,14 +73,18 @@ function scope(): Scope {
         authenticated: account.signedIn,
         method: account.signedIn ? "oauth" : "none",
         organizationID: null,
-        ...(account.legacy && {
-          legacyAccount: true,
-          uts:
-            account.managed ??
-            (account.signedIn
-              ? { state: "signed_in" as const, displayName: "Dev", version: account.version }
-              : { state: "signed_out" as const, version: null }),
-        }),
+        ...(account.legacy
+          ? {
+              legacyAccount: true,
+              uts:
+                account.managed ??
+                (account.signedIn
+                  ? { state: "signed_in" as const, displayName: "Dev", version: account.version }
+                  : { state: "signed_out" as const, version: null }),
+            }
+          : account.managed
+            ? { uts: account.managed }
+            : {}),
         ...(!account.legacy && account.signedIn && account.cleanupPending
           ? { uts: { state: "signed_in" as const, displayName: "dev@example.test", cleanupPending: true } }
           : {}),
@@ -112,7 +118,12 @@ function scope(): Scope {
     balance: async () =>
       account.version === undefined ? null : { balance: account.balance ?? 17, accountVersion: account.version },
     kiloPass: async () => undefined,
-    "auth.logout": async () => ({}),
+    "auth.logout": async () => {
+      logoutCalls++
+      account.signedIn = false
+      account.managed = { state: "signed_out", version: null }
+      return {}
+    },
     "organization.set": async () => ({}),
   }
   const usage = { get: async () => undefined, refresh: async () => undefined }
@@ -225,6 +236,7 @@ function scope(): Scope {
       confirm = fn
     },
     connectCalls: () => connectCalls,
+    logoutCalls: () => logoutCalls,
     retryCalls: () => retryCalls,
     failRetry: (error: unknown) => {
       retryError = error
@@ -428,6 +440,40 @@ describe("profile sign-in cancellation", () => {
       expect(site.connectCalls()).toBe(1)
       expect(profile.auth()).toMatchObject({ status: "pending", attemptID: "attempt-1" })
       unanswered()
+    }))
+
+  it("clears an inactive managed grant via auth.logout before starting a new login", () =>
+    run(async (profile, site) => {
+      site.account.managed = { state: "failed", reason: "inactive" }
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      expect(profile.status()).toBe("expired")
+
+      profile.login()
+      await flush()
+      expect(site.logoutCalls()).toBe(1)
+      expect(site.connectCalls()).toBe(1)
+      expect(profile.auth()).toMatchObject({ status: "pending", attemptID: "attempt-1" })
+    }))
+
+  it("clears an inactive managed grant on a legacy account and surfaces the guided reconnect offer", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      site.account.managed = { state: "failed", reason: "inactive" }
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      expect(profile.status()).toBe("expired")
+      expect(profile.offer()).toBeUndefined()
+
+      profile.login()
+      await flush()
+      expect(site.logoutCalls()).toBe(1)
+      expect(site.connectCalls()).toBe(0)
+      expect(profile.auth().status).toBe("idle")
+      expect(profile.status()).toBe("reconnect")
+      expect(profile.offer()).toBeDefined()
     }))
 })
 
