@@ -12,6 +12,7 @@ const MANAGED_FAILURE_REASONS = {
   already_signed_in: true,
   account_busy: true,
   account_mismatch: true,
+  browser_unavailable: true,
   cancelled: true,
   denied: true,
   expired: true,

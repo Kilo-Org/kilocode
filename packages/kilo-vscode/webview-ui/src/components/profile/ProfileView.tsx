@@ -14,6 +14,7 @@ import type {
   OrganizationSwitchResultMessage,
 } from "../../types/messages"
 import { ProviderUsageCards } from "./ProviderUsageCards"
+import { OrgDeviceChallenge } from "./OrgDeviceChallenge"
 import { allowsPersonal, needsOrganization, switchError } from "./organization"
 
 export type { ProfileData }
@@ -61,10 +62,22 @@ const shownAccount = (profile: ProfileData | null | undefined): string | undefin
   return profile?.profile.organizations?.[0]?.id ?? PERSONAL
 }
 
-/** One switch attempt: awaiting its correlated result, or failed with its message and target kept for retry. */
+/**
+ * One switch attempt: awaiting its correlated result, waiting on a device code the user approves in the browser, or
+ * failed with its message and target kept for retry.
+ */
 type Attempt =
   | { kind: "idle" }
   | { kind: "pending"; requestID: string; target: string }
+  | {
+      kind: "challenge"
+      requestID: string
+      target: string
+      url: string
+      completeUrl?: string
+      code: string
+      expiresAt: number
+    }
   | { kind: "failed"; result: OrganizationSwitchResultMessage; target: string; origin: string | undefined }
 
 const ProfileView: Component<ProfileViewProps> = (props) => {
@@ -107,8 +120,22 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
       }
       return
     }
+    if (message.type === "organizationSwitchChallenge") {
+      if (state.kind !== "pending" || state.requestID !== message.requestID) return
+      const { url, completeUrl, code, expiresAt } = message
+      setAttempt({
+        kind: "challenge",
+        requestID: state.requestID,
+        target: state.target,
+        url,
+        completeUrl,
+        code,
+        expiresAt,
+      })
+      return
+    }
     if (message.type !== "organizationSwitchResult") return
-    if (state.kind !== "pending" || state.requestID !== message.requestID) return
+    if ((state.kind !== "pending" && state.kind !== "challenge") || state.requestID !== message.requestID) return
     if (message.ok || message.cancelled) {
       setAttempt({ kind: "idle" })
       return
@@ -131,7 +158,12 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   // The selector is locked for the whole attempt, not just until the refreshed
   // profile arrives: the host pushes that profile before the result, and an
   // early second pick would replace the attempt and discard the first reply.
-  const switching = createMemo(() => attempt().kind === "pending")
+  const switching = createMemo(() => attempt().kind === "pending" || attempt().kind === "challenge")
+
+  const challenge = createMemo(() => {
+    const state = attempt()
+    return state.kind === "challenge" ? state : undefined
+  })
 
   const failure = createMemo(() => {
     const state = attempt()
@@ -459,6 +491,19 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     }}
                     disabled={switching() || orgOptions().length === 0}
                   />
+                  <Show when={challenge()}>
+                    {(state) => (
+                      <OrgDeviceChallenge
+                        url={state().url}
+                        completeUrl={state().completeUrl}
+                        code={state().code}
+                        expiresAt={state().expiresAt}
+                        onCancel={() =>
+                          vscode.postMessage({ type: "cancelOrganizationSwitch", requestID: state().requestID })
+                        }
+                      />
+                    )}
+                  </Show>
                   <Show when={failure()}>
                     {(message) => (
                       <div

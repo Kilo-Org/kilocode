@@ -1335,6 +1335,16 @@ export const dict = {
   "profile.policyOrganization.denied": "Зміну політики організації не було схвалено в браузері.",
   "profile.policyOrganization.expired":
     "Час на схвалення в браузері вичерпано. Спробуйте змінити політику організації ще раз.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo не вдалося відкрити браузер для підтвердження зміни організації. Спробуйте ще раз.",
+  "profile.policyOrganization.accountBusy": "Триває інша зміна облікового запису Kilo. Спробуйте ще раз за мить.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo не вдалося підтвердити відкликання попереднього входу в організацію. Вийдіть із Kilo, щоб завершити.",
+  "profile.policyOrganization.rateLimited": "Забагато змін організації. Спробуйте ще раз згодом.",
+  "profile.policyOrganization.rateLimitedRetry": "Забагато змін організації. Спробуйте ще раз через {{seconds}} с.",
+  "profile.policyOrganization.challenge":
+    "Підтвердьте цей код на сторінці, що відкрилася в браузері, щоб змінити організацію.",
+  "profile.policyOrganization.challengeExpires": "Код спливає через {{time}}",
   "profile.policyOrganization.accountMismatch":
     "Схваліть зміну в браузері, використовуючи той самий акаунт Kilo, що й у VS Code.",
 

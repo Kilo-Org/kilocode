@@ -4,6 +4,7 @@ export const AccountFailureReason = Schema.Literals([
   "already_signed_in",
   "account_busy",
   "account_mismatch",
+  "browser_unavailable",
   "cancelled",
   "denied",
   "expired",

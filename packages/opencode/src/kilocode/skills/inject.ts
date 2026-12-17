@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { ConfigMarkdown } from "@/config/markdown"
 import { Process } from "@/util/process"
 import { SKILL_SHELL_DISABLED, SKILL_SHELL_UNTRUSTED } from "@/kilocode/skills/display"
-import { shellKind } from "@/kilocode/tool/managed-shell"
+import { interpreter } from "@/kilocode/tool/managed-shell"
 import type { PolicyShell } from "@kilocode/kilo-gateway/permission-policy"
 import type * as Tool from "@/tool/tool"
 
@@ -69,7 +69,7 @@ export namespace SkillInject {
     const dirs = new Set<string>()
     const managed = new Set<string>()
     const external = new Set<string>()
-    const kind = shellKind(shell)
+    const runtime = interpreter(shell)
     let uncertain = false
     for (const command of commands) {
       patterns.add(command)
@@ -77,10 +77,10 @@ export namespace SkillInject {
       for (const pattern of scan.patterns) patterns.add(pattern)
       for (const dir of scan.dirs) dirs.add(dir)
       for (const dir of scan.managedDirs ?? []) external.add(dir)
-      if (scan.managedShell?.kind === kind) {
+      if (scan.managedShell?.kind === runtime.kind) {
         for (const segment of scan.managedShell.commands) managed.add(segment)
       }
-      if (scan.managedShell?.kind !== kind || scan.managedShell.uncertain) uncertain = true
+      if (scan.managedShell?.kind !== runtime.kind || scan.managedShell.uncertain) uncertain = true
     }
 
     // Fail closed: an empty pattern set would auto-approve the ask below. Unreachable since
@@ -114,7 +114,7 @@ export namespace SkillInject {
       patterns: Array.from(patterns),
       always: [],
       metadata,
-      managedShell: { kind, commands: [...managed], uncertain },
+      managedShell: { ...runtime, commands: [...managed], uncertain },
     })
 
     // Run each command, bounded per-command by ctx.abort/timeout and by an aggregate budget.

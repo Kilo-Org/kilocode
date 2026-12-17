@@ -105,6 +105,9 @@ function decision(policy: MemberPolicy, input: Check) {
     {
       tool: input.permission,
       resources: input.patterns.filter((pattern) => pattern !== "*"),
+      shell:
+        input.managedShell ??
+        (input.permission === "bash" ? { kind: "unsupported", commands: [], uncertain: true } : undefined),
     },
     Wildcard.match,
   )

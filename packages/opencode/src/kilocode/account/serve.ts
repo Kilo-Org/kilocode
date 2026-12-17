@@ -23,7 +23,7 @@ import {
   type AccountClient,
   type Environment,
   type Grant,
-  type HostedScope,
+  type HostedCredentialScope,
   type PersonalProfile,
   type PolicyGrant,
   type SessionReadRequest,
@@ -33,6 +33,7 @@ import { waitForAccount } from "./wait"
 
 export interface HostedAccount {
   userID: string
+  organizationID?: string
   /** The Session Ingest owner of this account; acknowledged ingest for its hosted work uploads only as this owner. */
   ingestOwner: string
   signal: AbortSignal
@@ -42,17 +43,36 @@ export interface HostedAccount {
    * polled so a change by another process aborts `signal`; with none held, nothing polls.
    */
   hold(): () => void
-  credential(scope: HostedScope, signal: AbortSignal): Promise<string>
-}
-
-/** The account has an organization selected (`kilo account select-organization`), which hosted sessions cannot use yet. */
-export class HostedOrganizationSelected extends AccountError {
-  constructor() {
-    super("Hosted sessions do not support the selected organization", "not_available_in_this_mode")
-  }
+  credential(scope: HostedCredentialScope, signal: AbortSignal): Promise<string>
 }
 
 type Authorization = { attemptID: string; url: string; method: "auto"; instructions: string; expiresAt?: number }
+
+/** The first answer of a challenge-aware organization switch: done without consent, or waiting on the user. */
+export type OrganizationStart =
+  | { status: "completed" }
+  | { status: "pending"; attemptID: string; kind: "browser"; url: string }
+  | {
+      status: "pending"
+      attemptID: string
+      kind: "device"
+      url: string
+      completeUrl?: string
+      code: string
+      expiresAt: number
+    }
+
+/**
+ * The one organization switch a host may run in steps. `starting` waits for the first challenge, `challenged` waits for
+ * the host to attach (and expires when it never does), `completing` is attached.
+ */
+type OrganizationSwitch =
+  | { phase: "starting"; attemptID: string; cancel: AbortController; done: Promise<void> }
+  | { phase: "challenged"; attemptID: string; cancel: AbortController; done: Promise<void>; timer: NodeJS.Timeout }
+  | { phase: "completing"; attemptID: string; cancel: AbortController; done: Promise<void> }
+
+const ORGANIZATION_PICKUP_MS = 60_000
+
 type Failed = Extract<AccountState, { state: "failed" }>
 type SignedInState = Extract<AccountState, { state: "signed_in" }>
 type SignedIn = SignedInState & { version: string }
@@ -212,8 +232,10 @@ export function managedAccount(
 ) {
   let state: FlowState = { phase: "idle" }
   // This process's own organization choice and, once the issuer admitted it for one grant, the policy that serves it.
-  let preference = scope.org === undefined ? undefined : { org: scope.org }
+  let preference: { org: string | null; sub?: string; sid?: string } | undefined =
+    scope.org === undefined ? undefined : { org: scope.org }
   let resolved: { sub: string; sid: string; org: string | null; policy?: PolicyGrant } | undefined
+  let startupDefault: { sub: string; sid: string } | undefined
   // The store version and organization of the last verified snapshot. Unlike `cached`, an unrelated failed sign-in
   // does not clear it, so a live relay bound to that projection keeps its binding.
   let published: { version: string | null; organization?: string } | undefined
@@ -231,14 +253,20 @@ export function managedAccount(
     return lease.version === null ? undefined : projectedVersion(lease.version, lease.organization)
   }
   let cached: Snapshot | undefined
-  let hostedLease:
-    | { stamp: string | null; cancel: AbortController; held: number; timer: NodeJS.Timeout | undefined }
-    | undefined
+  type HostedLease = {
+    key: string
+    stamp: string | null
+    cancel: AbortController
+    held: number
+    timer: NodeJS.Timeout | undefined
+  }
+  const hostedLeases = new Map<string, HostedLease>()
   let refreshing: Flight | undefined
   let flightGeneration = 0
   let throttled: { stamp: string | null; until: number } | undefined
   let storeReadReleased: Promise<void> | undefined
   let presence: { stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
+  let organizationSwitch: OrganizationSwitch | undefined
 
   function retirePresence() {
     const previous = presence
@@ -254,12 +282,16 @@ export function managedAccount(
     }
   }
 
-  function retireHostedLease() {
-    if (!hostedLease) return
-    const { cancel, timer } = hostedLease
-    hostedLease = undefined
+  function retireHostedLease(lease: HostedLease) {
+    if (hostedLeases.get(lease.key) !== lease) return
+    hostedLeases.delete(lease.key)
+    const { cancel, timer } = lease
     clearInterval(timer)
     cancel.abort(fail("inactive"))
+  }
+
+  function retireHostedLeases() {
+    for (const lease of hostedLeases.values()) retireHostedLease(lease)
   }
 
   async function waitForStoreRead(released: Promise<void>, signal: AbortSignal) {
@@ -300,6 +332,7 @@ export function managedAccount(
     const attemptID = randomUUID()
     const cancel = new AbortController()
     const { signal } = cancel
+    retireOrganizationSwitch()
     const challenge = Promise.withResolvers<Authorization>()
     const armed = Promise.withResolvers<void>()
     const until = performance.now() + timeout
@@ -387,6 +420,7 @@ export function managedAccount(
           const organization = policy?.org
           const projection = project(profile, projectedVersion(version, organization), organization)
           // A window preference is resolved by the next read, so this sign-in never serves the stored selection instead.
+          if (scope.window && !preference) startupDefault = { sub: grant.sub, sid: grant.sid }
           cached = preference ? undefined : { lease: { version, grant, oauth, organization, policy }, projection, expiresAt }
           published = preference ? undefined : { version, organization }
           state = {
@@ -429,7 +463,7 @@ export function managedAccount(
       ...(reconnect ? { reconnect } : {}),
     } satisfies FlowState
     cached = undefined
-    retireHostedLease()
+    retireHostedLeases()
     state = owner
     return challenge.promise
   }
@@ -453,11 +487,12 @@ export function managedAccount(
     const signal = AbortSignal.timeout(40_000)
     const local = await coordinateStoreRead(() => {
       if (owner !== state) throw staleRead
-      return run(async (store, oauth) => ({
-        record: await store.read(signal),
-        version: store.version(),
-        oauth,
-      }))
+      return run(async (store, oauth) => {
+        const record = await store.read(signal)
+        const windowDefault =
+          scope.window && record?.phase === "active" ? store.windowOrganization(record.grant.sub) : undefined
+        return { record, version: store.version(), oauth, windowDefault }
+      })
     }, signal)
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
@@ -485,7 +520,7 @@ export function managedAccount(
     if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     check()
-    const selected = await effectiveOrganization(local.record, oauth, signal, check)
+    const selected = await effectiveOrganization(local.record, oauth, signal, check, local.windowDefault)
     check()
     return {
       lease: { version: local.version, grant, oauth, organization: selected.org, policy: selected.policy },
@@ -500,16 +535,37 @@ export function managedAccount(
    * dropped for this process; the stored selection was verified when it was published. Any other failure is
    * transient: the read fails and the preference is kept for the next one.
    */
+  function ownedPreference(sub: string, sid: string) {
+    if (!preference) return undefined
+    if (preference.sub !== undefined && (preference.sub !== sub || preference.sid !== sid)) return undefined
+    return preference
+  }
+
   async function effectiveOrganization(
     record: { grant: Grant; policy?: PolicyGrant },
     oauth: AccountClient,
     signal: AbortSignal,
     check: () => void,
+    windowDefault?: { org: string | null },
   ) {
+    const { sub, sid } = record.grant
+    // Discard any preference bound to an earlier account session (e.g. standalone CLI sign-out/sign-in).
+    if (preference && !ownedPreference(sub, sid)) {
+      preference = undefined
+      resolved = undefined
+    }
+    // A fresh window with no explicit workspace organization adopts this account's last confirmed window selection
+    // once; a window that started with an explicit workspace override also records startup as resolved for this
+    // session so a refused override falls back cleanly to the stored selection instead of looping.
+    if (scope.window && (startupDefault?.sub !== sub || startupDefault.sid !== sid)) {
+      startupDefault = { sub, sid }
+      if (!preference && windowDefault !== undefined) preference = { org: windowDefault.org, sub, sid }
+    }
+    // Bind an initial env preference to the first active session so a later replacement account cannot inherit it.
+    if (preference && preference.sub === undefined) preference = { org: preference.org, sub, sid }
     const wanted = preference
     const stored = record.policy?.org
     if (!wanted) return { org: stored, policy: record.policy }
-    const { sub, sid } = record.grant
     if (wanted.org === (stored ?? null)) {
       resolved = { sub, sid, org: wanted.org, policy: record.policy }
       return { org: stored, policy: record.policy }
@@ -548,7 +604,9 @@ export function managedAccount(
       let readGeneration = flightGeneration
       try {
         stamp = version()
-        if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
+        for (const lease of hostedLeases.values()) {
+          if (lease.stamp !== stamp) retireHostedLease(lease)
+        }
         const force = refresh && retry === 0
         let snapshot = cached
         if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
@@ -653,31 +711,176 @@ export function managedAccount(
 
   async function organization(org: string | null, open: (url: string) => Promise<unknown>, signal: AbortSignal) {
     const owner = state
-    if (owner.phase !== "idle") throw fail("account_busy")
+    if (owner.phase !== "idle" || organizationSwitch) throw fail("account_busy")
+    signal.throwIfAborted()
+    const attemptID = randomUUID()
+    const cancel = new AbortController()
     const check = () => {
-      signal.throwIfAborted()
+      cancel.signal.throwIfAborted()
       if (state !== owner) throw fail("account_busy")
     }
-    const selected = await selectPolicyOrganization(
+    const done = selectPolicyOrganization(
       run,
       org,
       () => undefined,
       open,
-      signal,
-      verifyOrganizationSelection(org, signal, check),
+      cancel.signal,
+      verifyOrganizationSelection(org, cancel.signal, check),
       "browser",
       scope.window ? "window" : "global",
+    ).then((selected) => {
+      check()
+      adoptOrganization(org, selected)
+    })
+    done.catch(() => undefined)
+    organizationSwitch = { phase: "completing", attemptID, cancel, done }
+    const stop = () => cancel.abort(signal.reason)
+    signal.addEventListener("abort", stop, { once: true })
+    if (signal.aborted) stop()
+    try {
+      await done
+      return true
+    } finally {
+      signal.removeEventListener("abort", stop)
+      releaseOrganizationSwitch(attemptID)
+    }
+  }
+
+  /**
+   * Start an organization switch that answers at its first consent challenge instead of holding the request open.
+   * A switch that needs no consent (Personal, a cached grant, a silent mint) completes here. Otherwise the challenge
+   * is returned while the selection keeps running under `attemptID` for `completeOrganization`.
+   */
+  async function startOrganization(
+    org: string | null,
+    flow: "auto" | "browser" | "device",
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+  ): Promise<OrganizationStart> {
+    const owner = state
+    if (owner.phase !== "idle" || organizationSwitch) throw fail("account_busy")
+    signal.throwIfAborted()
+    const attemptID = randomUUID()
+    const cancel = new AbortController()
+    const challenge = Promise.withResolvers<OrganizationStart>()
+    const check = () => {
+      cancel.signal.throwIfAborted()
+      if (state !== owner) throw fail("account_busy")
+    }
+    const done = selectPolicyOrganization(
+      run,
+      org,
+      (value) => {
+        // A device code is the challenge; a browser challenge counts only once the browser actually opened.
+        if (value.kind === "device" && !cancel.signal.aborted)
+          challenge.resolve({ status: "pending", attemptID, ...value })
+      },
+      async (url) => {
+        await open(url)
+        if (!cancel.signal.aborted) challenge.resolve({ status: "pending", attemptID, kind: "browser", url })
+      },
+      cancel.signal,
+      verifyOrganizationSelection(org, cancel.signal, check),
+      flow,
+      scope.window ? "window" : "global",
+    ).then(
+      (selected) => {
+        check()
+        adoptOrganization(org, selected)
+      },
+      (error: unknown) => {
+        if (!cancel.signal.aborted || error instanceof AccountError || error instanceof AccountContextError) throw error
+        throw fail("cancelled")
+      },
     )
-    check()
+    // The outcome belongs to `completeOrganization`; an attempt nobody completes must not surface as unhandled.
+    done.catch(() => undefined)
+    organizationSwitch = { phase: "starting", attemptID, cancel, done }
+    const stop = () => cancel.abort(fail("cancelled"))
+    signal.addEventListener("abort", stop, { once: true })
+    let retired = false
+    try {
+      const result = await Promise.race([
+        challenge.promise,
+        done.then((): OrganizationStart => ({ status: "completed" })),
+      ])
+      if (cancel.signal.aborted) {
+        retired = true
+        retireOrganizationSwitch(attemptID)
+        throw fail("cancelled")
+      }
+      if (result.status === "completed") releaseOrganizationSwitch(attemptID)
+      else {
+        const timer = setTimeout(retireOrganizationSwitch, Math.min(ORGANIZATION_PICKUP_MS, timeout), attemptID)
+        timer.unref()
+        organizationSwitch = { phase: "challenged", attemptID, cancel, done, timer }
+      }
+      return result
+    } catch (error) {
+      if (!retired) releaseOrganizationSwitch(attemptID)
+      throw error
+    } finally {
+      signal.removeEventListener("abort", stop)
+    }
+  }
+
+  /** Wait for the switch `startOrganization` returned as pending. Aborting `signal` cancels it. */
+  async function completeOrganization(attemptID: string, signal: AbortSignal) {
+    const current = organizationSwitch
+    if (current?.attemptID !== attemptID || current.phase === "starting") throw fail("invalid_request")
+    if (current.phase === "challenged") {
+      clearTimeout(current.timer)
+      organizationSwitch = { phase: "completing", attemptID, cancel: current.cancel, done: current.done }
+    }
+    const stop = () => current.cancel.abort(fail("cancelled"))
+    signal.addEventListener("abort", stop, { once: true })
+    if (signal.aborted) stop()
+    try {
+      await current.done
+      return true
+    } finally {
+      signal.removeEventListener("abort", stop)
+      releaseOrganizationSwitch(attemptID)
+    }
+  }
+
+  /** Cancel the active stepped switch, or only `attemptID` when given. False when there is none to cancel. */
+  function cancelOrganization(attemptID?: string) {
+    if (!organizationSwitch || (attemptID !== undefined && organizationSwitch.attemptID !== attemptID)) return false
+    retireOrganizationSwitch()
+    return true
+  }
+
+  function retireOrganizationSwitch(attemptID?: string) {
+    const current = organizationSwitch
+    if (!current || (attemptID !== undefined && current.attemptID !== attemptID)) return
+    if (current.phase === "challenged") clearTimeout(current.timer)
+    current.cancel.abort(fail("cancelled"))
+    // Release only once it settled, so an unpublished grant is revoked before another switch may begin.
+    void current.done.then(
+      () => releaseOrganizationSwitch(current.attemptID),
+      () => releaseOrganizationSwitch(current.attemptID),
+    )
+  }
+
+  function releaseOrganizationSwitch(attemptID: string) {
+    const current = organizationSwitch
+    if (current?.attemptID !== attemptID) return
+    if (current.phase === "challenged") clearTimeout(current.timer)
+    organizationSwitch = undefined
+  }
+
+  function adoptOrganization(org: string | null, selected: { account: Grant; policy?: PolicyGrant }) {
     // A global selection supersedes this process's preference; a window selection becomes it.
     const { sub, sid } = selected.account
-    preference = scope.window ? { org } : undefined
+    preference = scope.window ? { org, sub, sid } : undefined
     resolved = scope.window ? { sub, sid, org, policy: selected.policy } : undefined
+    startupDefault = scope.window ? { sub, sid } : undefined
     cached = undefined
     published = undefined
     selection = undefined
     flightGeneration++
-    return true
+    retireHostedLeases()
   }
 
   /**
@@ -686,11 +889,19 @@ export function managedAccount(
    * for this grant fails closed instead of falling back to the stored selection.
    */
   async function windowSelection(grant: Grant) {
-    const held = () =>
-      resolved?.sub === grant.sub && resolved.sid === grant.sid && resolved.org === preference?.org ? resolved : undefined
-    if (!preference) return undefined
+    const current = () => ownedPreference(grant.sub, grant.sid)
+    const held = () => {
+      const pref = current()
+      return pref && resolved?.sub === grant.sub && resolved.sid === grant.sid && resolved.org === pref.org
+        ? resolved
+        : undefined
+    }
+    const needsAdopt = () =>
+      scope.window && !current() && (startupDefault?.sub !== grant.sub || startupDefault.sid !== grant.sid)
+    if (!current() && !needsAdopt()) return undefined
     if (!held()) await read()
-    if (!preference) return undefined
+    if (needsAdopt()) throw fail("unavailable")
+    if (!current()) return undefined
     const own = held()
     if (!own) throw fail("unavailable")
     return { org: own.org, policy: own.policy }
@@ -975,42 +1186,47 @@ export function managedAccount(
   }
 
   // The stored organization selection per account store version, read locally: no issuer request and no policy mint.
-  let selection: { stamp: string | null; org: string | undefined } | undefined
+  let selection: { stamp: string | null; org: string | undefined; grant?: { sub: string; sid: string } } | undefined
   async function selectedOrganization() {
-    if (preference) {
+    const unresolvedWindow = (grant?: { sub: string; sid: string }) =>
+      preference !== undefined ||
+      (scope.window &&
+        (!startupDefault || (grant !== undefined && (startupDefault.sub !== grant.sub || startupDefault.sid !== grant.sid))))
+    const resolveWindow = async (grant?: { sub: string; sid: string }) => {
       const { state: status } = await read()
       const lease = cached?.lease
       if (lease && lease.version === version()) return lease.organization
       // An unresolved window preference never falls back to the stored selection; the read reports why.
-      if (preference) {
+      if (unresolvedWindow(grant)) {
         if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
         if (status.state === "pending") throw fail("sign_in_in_progress")
         if (status.state === "signed_in") throw fail("unavailable")
         return undefined
       }
+      return undefined
     }
-    if (selection?.stamp === version()) return selection.org
-    const signal = AbortSignal.timeout(STORE_READ_WAIT_MS)
-    selection = await coordinateStoreRead(
-      () =>
-        run(async (store) => {
-          const record = await store.read(signal)
-          return { stamp: store.version(), org: record?.phase === "active" ? record.policy?.org : undefined }
-        }),
-      signal,
-    )
+    if (unresolvedWindow()) return resolveWindow()
+    if (selection?.stamp !== version()) {
+      const signal = AbortSignal.timeout(STORE_READ_WAIT_MS)
+      selection = await coordinateStoreRead(
+        () =>
+          run(async (store) => {
+            const record = await store.read(signal)
+            return {
+              stamp: store.version(),
+              org: record?.phase === "active" ? record.policy?.org : undefined,
+              grant: record?.phase === "active" ? { sub: record.grant.sub, sid: record.grant.sid } : undefined,
+            }
+          }),
+        signal,
+      )
+    }
+    if (unresolvedWindow(selection.grant)) return resolveWindow(selection.grant)
     return selection.org
   }
 
-  /**
-   * The managed account for hosted work. Unless the action is explicitly personal, a stored organization selection
-   * refuses it: the local selection is checked before any account validation, and the validated snapshot's own record
-   * is checked again, so a selection published while validating never yields a personal credential.
-   */
+  /** The managed account for hosted work, bound to either Personal or the selected organization policy. */
   async function hostedAccount(options?: { personal?: boolean }): Promise<HostedAccount> {
-    if (!options?.personal && state.phase === "idle" && (await selectedOrganization())) {
-      throw new HostedOrganizationSelected()
-    }
     const { state: status } = await read()
     const owner = state
     const snapshot = cached
@@ -1018,29 +1234,49 @@ export function managedAccount(
     if (status.state !== "signed_in" || !snapshot) {
       throw fail(status.state === "pending" ? "sign_in_in_progress" : "inactive")
     }
-    const { grant, oauth, version: stamp, organization } = snapshot.lease
-    if (!options?.personal && organization) throw new HostedOrganizationSelected()
+    const { grant, oauth, version: stamp, organization, policy } = snapshot.lease
+    if (!options?.personal && organization !== policy?.org) {
+      throw fail("organization_access_blocked", undefined, "Authorize the selected organization to use hosted sessions")
+    }
+    const tenant = { organization, policy }
+    const bound = options?.personal ? undefined : organization
+    const credentialPolicy = options?.personal ? undefined : policy
     const check = () => {
-      if (state !== owner || version() !== stamp) throw fail("inactive")
+      const current = cached?.lease
+      if (
+        !current ||
+        state !== owner ||
+        version() !== stamp ||
+        current.organization !== tenant.organization ||
+        current.policy?.refresh !== tenant.policy?.refresh
+      ) {
+        throw fail("inactive")
+      }
     }
     check()
     const ingestOwner = ingestOwnerId(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), grant.sub)
-    if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
-    hostedLease ??= { stamp, cancel: new AbortController(), held: 0, timer: undefined }
-    const lease = hostedLease
+    const key = [stamp, options?.personal ? "personal" : "organization", organization, policy?.sid].join(":")
+    const lease =
+      hostedLeases.get(key) ??
+      (() => {
+        const created: HostedLease = { key, stamp, cancel: new AbortController(), held: 0, timer: undefined }
+        hostedLeases.set(key, created)
+        return created
+      })()
     const leaseSignal = lease.cancel.signal
     return {
       userID: grant.sub,
+      ...(bound ? { organizationID: bound } : {}),
       ingestOwner,
       signal: leaseSignal,
       check,
       hold() {
-        if (lease.held++ === 0 && hostedLease === lease) {
+        if (lease.held++ === 0 && hostedLeases.get(key) === lease) {
           lease.timer = setInterval(() => {
             try {
               check()
             } catch {
-              retireHostedLease()
+              retireHostedLease(lease)
             }
           }, 500).unref()
         }
@@ -1053,9 +1289,14 @@ export function managedAccount(
           lease.timer = undefined
         }
       },
-      async credential(scope: HostedScope, signal: AbortSignal) {
+      async credential(scope: HostedCredentialScope, signal: AbortSignal) {
         check()
-        const token = await oauth.hostedCredential(grant, scope, AbortSignal.any([signal, leaseSignal]))
+        const token = await oauth.hostedCredential(
+          grant,
+          credentialPolicy,
+          scope,
+          AbortSignal.any([signal, leaseSignal]),
+        )
         check()
         return token
       },
@@ -1146,6 +1387,7 @@ export function managedAccount(
         // The next sign-in may be another account: no organization choice carries over to it. A failed logout keeps
         // the window's choice for the account that is still signed in.
         preference = undefined
+        startupDefault = undefined
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
         return outcome
       } catch (error) {
@@ -1157,7 +1399,8 @@ export function managedAccount(
     cached = undefined
     published = undefined
     resolved = undefined
-    retireHostedLease()
+    retireHostedLeases()
+    retireOrganizationSwitch()
     state = { phase: "logging_out", finished }
     retirePresence()
     if (previous.phase === "enrolling") previous.cancel.abort()
@@ -1178,8 +1421,12 @@ export function managedAccount(
     read,
     profile,
     organization,
+    startOrganization,
+    completeOrganization,
+    cancelOrganization,
     selectedOrganization,
     windowSelection,
+    windowScoped: () => scope.window,
     windowOrganization: () => preference?.org,
     windowScope: () => (preference === undefined ? "inherited" : preference.org === null ? "personal" : `org:${preference.org}`),
     identity,

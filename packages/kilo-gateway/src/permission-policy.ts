@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { readBoundedJson } from "./api/bounded-json.js"
+import { type Edition, spellings } from "./powershell.js"
+
+export { spellings }
 
 // Cloud c791e5778d2ae7785270b6276838ac4fff356682: packages/web-shared/src/lib/organizations/group-policies/permission-policy/policy-v2.md
 const VERSION = 2
@@ -108,13 +111,13 @@ export const MemberPolicySchema = z
 export type MemberPolicy = z.infer<typeof MemberPolicySchema>
 export type PolicyAction = z.infer<typeof action>
 export type PolicyShell = {
-  kind: "bash" | "powershell" | "unsupported"
   commands: readonly string[]
   uncertain: boolean
-}
+} & ({ kind: "bash" | "unsupported" } | { kind: "powershell"; edition: Edition })
 
 type Match = (input: string, pattern: string) => boolean
 type Rule = z.infer<typeof rules>[number]
+type PolicyBlock = z.infer<typeof permissions>
 
 function restrict(a: PolicyAction | undefined, b: PolicyAction | undefined): PolicyAction | undefined {
   if (a === "deny" || b === "deny") return "deny"
@@ -133,16 +136,75 @@ function resource(tool: string, input: string) {
 }
 
 export function enforceable(policy: MemberPolicy): boolean {
-  // The wire reader ships ahead of the shell and tool-category evaluators.
+  // Shell rules are enforced here; the tool-category evaluators ship later.
   return (
-    !policy.managed ||
-    !policy.policy.agent_permissions?.layers.some((layer) => layer.shell || layer.mcp_tools || layer.custom_tools)
+    !policy.managed || !policy.policy.agent_permissions?.layers.some((layer) => layer.mcp_tools || layer.custom_tools)
   )
+}
+
+// Unlike resource globs, shell arguments are case-sensitive even on Windows.
+// A wildcard can cross the command boundary, so fold by input position, not pattern token.
+function glob(input: string, pattern: string, fold: number) {
+  let pos = 0
+  let star = -1
+  let retry = 0
+  for (let i = 0; i < input.length; ) {
+    const token = pattern.charAt(pos)
+    if (token === "*") {
+      star = pos++
+      retry = i
+      continue
+    }
+    const char = input.charAt(i)
+    if (token === "?" || token === char || (i < fold && token.toLowerCase() === char.toLowerCase())) {
+      pos++
+      i++
+      continue
+    }
+    if (star < 0) return false
+    pos = star + 1
+    i = ++retry
+  }
+  // Kilo's final " *" also matches a command with no arguments.
+  return /^\**(?: \*)?$/.test(pattern.slice(pos))
+}
+
+function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefined): PolicyAction | undefined {
+  if (!block) return undefined
+  if (!shell || shell.kind === "unsupported") return "deny"
+  if (!block.allowed_shells.includes(shell.kind)) return "deny"
+  const uncertain = shell.uncertain || !shell.commands.length
+  const decisions = shell.commands.map((command) => {
+    const input = command.replaceAll("\\", "/")
+    const action = (text: string, fold: number) =>
+      evaluate(block.rules, text, (value, pattern) => glob(value, pattern.replaceAll("\\", "/"), fold))
+    if (shell.kind !== "powershell") return action(input, 0) ?? block.fallback
+    const name = command.match(/^\S+/)?.at(0) ?? ""
+    const names = spellings(name, shell.edition)
+    if (names) {
+      // Each spelling has its own last match. An unmatched sibling must not
+      // introduce a fallback that overrides an explicit rule.
+      const args = input.slice(name.length)
+      const result = names.reduce<PolicyAction | undefined>((value, key) => {
+        // Native targets of one-way aliases (e.g. Unix md -> mkdir) are not indexed.
+        const fold = spellings(key, shell.edition) ? key.length : 0
+        return restrict(value, action(key.replaceAll("\\", "/") + args, fold))
+      }, undefined)
+      return result ?? block.fallback
+    }
+    const literal = action(input, 0) ?? block.fallback
+    if (!/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+$/i.test(name)) return literal
+    // An unknown Verb-Noun may be a case-sensitive native executable or a cmdlet.
+    // Neither interpretation may grant access that the other would refuse.
+    return restrict(literal, action(input, name.length) ?? block.fallback)
+  })
+  if (uncertain) return decisions.includes("deny") || block.fallback === "deny" ? "deny" : "ask"
+  return decisions.reduce<PolicyAction | undefined>((value, next) => restrict(value, next), undefined) ?? block.fallback
 }
 
 export function decide(
   policy: MemberPolicy,
-  input: { tool: string; resources?: readonly string[] },
+  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
   match: Match,
 ): PolicyAction | undefined {
   if (!policy.managed) return undefined
@@ -156,6 +218,7 @@ export function decide(
       if (!resources.length) decision = restrict(decision, tool.fallback)
       for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
     }
+    if (input.tool === "bash") decision = restrict(decision, shellDecision(layer.shell, input.shell))
     if (decision === "deny") return decision
   }
   return decision

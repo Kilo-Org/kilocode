@@ -202,6 +202,149 @@ test("an unresolved window organization reports the account read's own failure",
   expect(await team.selectedOrganization()).toBe(org)
 })
 
+test("a new window inherits the last confirmed window organization without changing the shared store or open windows", async () => {
+  const org = randomUUID()
+  await using account = await sharedAccount(org, false)
+  const initial = account.version()
+  const existing = account.window({ window: true })
+  const switcher = account.window({ window: true })
+
+  // Existing window starts on Personal before any window default exists.
+  expect(organizationOf(await existing.read())).toBeNull()
+  expect(organizationOf(await switcher.read())).toBeNull()
+
+  // Switcher selects the organization in window scope: shared store version and policy stay untouched.
+  expect(await switcher.organization(org, noBrowser, AbortSignal.timeout(5_000))).toBe(true)
+  expect(account.version()).toBe(initial)
+  expect(await account.storedPolicy()).toBeUndefined()
+
+  // A new empty window (File -> New Window) inherits the account's default organization silently.
+  const fresh = account.window({ window: true })
+  expect(organizationOf(await fresh.read())).toBe(org)
+  expect(await fresh.windowSelection(grant)).toEqual({ org, policy: { ...grant, org } })
+  // An already-open window stays on Personal even after a forced reload; an explicit workspace choice overrides too.
+  expect(organizationOf(await existing.read(false, true))).toBeNull()
+  const personalOverride = account.window({ window: true, org: null })
+  expect(organizationOf(await personalOverride.read())).toBeNull()
+
+  // Switching a window back to Personal updates the default for subsequent new windows.
+  expect(await switcher.organization(null, noBrowser, AbortSignal.timeout(5_000))).toBe(true)
+  const afterPersonal = account.window({ window: true })
+  expect(organizationOf(await afterPersonal.read())).toBeNull()
+  // The earlier fresh window stays pinned on the organization it started with across a forced reload.
+  expect(organizationOf(await fresh.read(false, true))).toBe(org)
+})
+
+test("explicit global Personal selection clears the window default and transient startup failures fail closed", async () => {
+  const org = randomUUID()
+  await using account = await sharedAccount(org, false)
+  const switcher = account.window({ window: true })
+  expect(await switcher.organization(org, noBrowser, AbortSignal.timeout(5_000))).toBe(true)
+
+  // Transient initial read failure on a fresh window fails closed instead of classifying as Personal.
+  const transient = account.window({ window: true })
+  account.faults.transient = 2
+  await rejects(transient.windowSelection(grant), { reason: "unavailable" })
+  await rejects(transient.selectedOrganization(), { reason: "unavailable" })
+  expect(await transient.selectedOrganization()).toBe(org)
+
+  // A refused workspace override falls back cleanly to the stored selection without re-adopting window_default on reload.
+  const refusedOverride = account.window({ window: true, org: randomUUID() })
+  expect(organizationOf(await refusedOverride.read())).toBeNull()
+  expect(organizationOf(await refusedOverride.read(false, true))).toBeNull()
+
+  // An explicit global Personal selection (even when shared policy is already Personal) clears the window default.
+  const cli = account.window({ window: false })
+  expect(await cli.organization(null, noBrowser, AbortSignal.timeout(5_000))).toBe(true)
+  const afterGlobalPersonal = account.window({ window: true })
+  expect(organizationOf(await afterGlobalPersonal.read())).toBeNull()
+})
+
+test("window defaults in SQLite are subject-bound and cleared atomically on active publish or sign-out", async () => {
+  const first = randomUUID()
+  const second = randomUUID()
+  const root = await mkdtemp(join(tmpdir(), "kilo-window-default-"))
+  const dir = join(root, "store")
+  try {
+    await withAccountStore(
+      dir,
+      env,
+      async (store) => {
+        store.verify(sub)
+        await store.write({ phase: "active", grant })
+        store.rememberWindowOrganization?.(sub, first)
+        expect(store.windowOrganization?.(sub)).toEqual({ org: first })
+        // A different subject never reads the prior account's default.
+        expect(store.windowOrganization?.("other-subject")).toBeUndefined()
+        // Any active publish (account replacement or global org switch) atomically clears window_default.
+        store.verify(sub)
+        await store.write({ phase: "active", grant })
+        expect(store.windowOrganization?.(sub)).toBeUndefined()
+        // Account switch drops any prior default too.
+        store.rememberWindowOrganization?.(sub, second)
+        store.verify("other-subject")
+        await store.write({ phase: "active", grant: { ...grant, sub: "other-subject" } })
+        expect(store.windowOrganization?.(sub)).toBeUndefined()
+        expect(store.windowOrganization?.("other-subject")).toBeUndefined()
+        // Sign-out clears the window default even when called again with no active handle.
+        store.rememberWindowOrganization?.("other-subject", second)
+        await store.clear()
+        expect(store.windowOrganization?.("other-subject")).toBeUndefined()
+        store.rememberWindowOrganization?.("other-subject", second)
+        await store.clear()
+        expect(store.windowOrganization?.("other-subject")).toBeUndefined()
+      },
+      fileCredentials(dir),
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a fresh window that signs in via start() resolves windowSelection() immediately without failing closed", async () => {
+  const org = randomUUID()
+  const root = await mkdtemp(join(tmpdir(), "kilo-window-signin-"))
+  const dir = join(root, "store")
+  try {
+    const oauth: AccountClient = {
+      ...client(env, async () => {
+        throw new Error("Unexpected issuer request")
+      }),
+      async acquire(_flow, _key, display) {
+        display({ kind: "device", url: "https://issuer.invalid/device", code: "ABCD-1234", expiresAt: Date.now() + 60_000 })
+        return grant
+      },
+      async status() {
+        return true
+      },
+      async profile() {
+        return { profile: { email: "window@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
+      },
+      async organizations() {
+        return {
+          state: {
+            status: "available",
+            hasPersonalAccount: true,
+            organizations: [{ id: org, managed: false }],
+            lockedOrganizationId: null,
+          },
+          profile: { email: "window@example.invalid", organizations: [{ id: org, name: "Team", role: "member" }] },
+          account: sub,
+          expiresAt: Date.now() + 60_000,
+        }
+      },
+    }
+    const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+    const fresh = managedAccount(run, () => accountStoreVersion(dir, env), Date.now, 600_000, { window: true })
+    const challenge = await fresh.start("device")
+    await fresh.complete(challenge.attemptID)
+    expect(await fresh.windowSelection(grant)).toBeUndefined()
+    expect(await fresh.selectedOrganization()).toBeUndefined()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test("a locked account stays in its organization in every window, whatever the window remembered", async () => {
   const org = randomUUID()
   await using account = await sharedAccount(org, true, { ...grant, org })
@@ -214,3 +357,77 @@ test("a locked account stays in its organization in every window, whatever the w
   expect(organizationOf(await personal.read())).toBe(org)
   expect(await account.storedPolicy()).toEqual({ ...grant, org })
 })
+
+async function probeWithoutAccount(env: Record<string, string>) {
+  const root = await mkdtemp(join(tmpdir(), "kilo-window-policy-"))
+  try {
+    const script = `
+      import { Effect } from "effect"
+      import { Auth } from "./src/auth"
+      import { admit, resolve } from "./src/kilocode/permission/managed-context"
+      import { TestConfig } from "./test/fixture/config"
+      const auth = await Effect.runPromise(Auth.Service.pipe(Effect.provide(Auth.defaultLayer)))
+      const state = await Effect.runPromise(resolve(auth, TestConfig.make()))
+      const admitted = await Effect.runPromise(Effect.result(admit(auth, TestConfig.make())))
+      console.log(JSON.stringify({
+        state: { status: state.status, organization: state.organization, reason: state.reason },
+        local: !!state.local,
+        denied: admitted._tag === "Failure" ? { reason: admitted.failure.reason, message: admitted.failure.message } : null,
+      }))
+    `
+    const base: Record<string, string | undefined> = {
+      ...process.env,
+      HOME: root,
+      XDG_DATA_HOME: root,
+      KILO_CLI_UTS_ENVIRONMENT: "development",
+    }
+    delete base.KILO_ORG_ID
+    delete base.KILO_ORGANIZATION_ID
+    delete base.KILO_ORGANIZATION_SCOPE
+    const child = Bun.spawn([process.execPath, "--conditions=browser", "-e", script], {
+      cwd: join(import.meta.dir, "../.."),
+      env: { ...base, ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [exit, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    if (exit !== 0) throw new Error("Window policy probe failed: " + stderr)
+    const line = stdout.trim().split("\n").at(-1)
+    if (!line) throw new Error("Missing window policy probe output")
+    return JSON.parse(line)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+test.skipIf(process.platform === "win32")(
+  "without an account, inherited and explicit personal window preferences allow local admission while organization scopes fail closed",
+  async () => {
+    const org = randomUUID()
+    const scenarios: { env: Record<string, string>; personal: boolean }[] = [
+      { env: {}, personal: true },
+      { env: { KILO_ORGANIZATION_ID: "personal" }, personal: true },
+      { env: { KILO_ORGANIZATION_ID: "personal", KILO_ORGANIZATION_SCOPE: "window" }, personal: true },
+      { env: { KILO_ORG_ID: org, KILO_ORGANIZATION_ID: "personal" }, personal: false },
+      { env: { KILO_ORGANIZATION_ID: org }, personal: false },
+      { env: { KILO_ORGANIZATION_ID: org, KILO_ORGANIZATION_SCOPE: "window" }, personal: false },
+    ]
+    for (const scenario of scenarios) {
+      const result = await probeWithoutAccount(scenario.env)
+      if (scenario.personal) {
+        expect(result).toEqual({ state: { status: "personal" }, local: false, denied: null })
+      } else {
+        expect(result).toMatchObject({
+          state: { status: "unavailable", organization: org, reason: "unauthorized" },
+          local: false,
+          denied: { reason: "credential_rejected" },
+        })
+      }
+    }
+  },
+  60_000,
+)

@@ -1,6 +1,6 @@
 import type { ClientContextResult } from "@kilocode/kilo-gateway"
 import { AccountError, type Grant } from "./uts"
-import type { LocalAccount } from "./local"
+import { localAccount, localAccountVersion, type LocalAccount } from "./local"
 
 const STATUS_CONTEXT_TIMEOUT = 10_000
 
@@ -18,7 +18,7 @@ function sanitizeDisplayText(value: string): string {
     .trim()
 }
 
-function formatOrgLabel(id: string, rawName: string | undefined): string {
+export function formatOrgLabel(id: string, rawName: string | undefined): string {
   const name = rawName ? sanitizeDisplayText(rawName) : ""
   return name ? `${name} (${id})` : id
 }
@@ -129,6 +129,30 @@ export async function readAccountStatus<TGrant extends Grant>(input: {
     if (!(await checkActive(grant, signal))) throw inactiveError()
   }
   return formatAccountStatus({ binary, selectedOrg, context })
+}
+
+export type LocalManagedAccountSummary = { state: "active"; organizationId?: string } | { state: "revoking" }
+
+/**
+ * The managed account this machine holds, read from the local store only: no issuer call, and no credential leaves
+ * this function. Undefined when signed out or when the store cannot be read.
+ */
+export async function readLocalManagedAccountSummary(
+  signal?: AbortSignal,
+): Promise<LocalManagedAccountSummary | undefined> {
+  try {
+    // A missing store is signed out; never create one just to list credentials.
+    if (localAccountVersion() === null) return undefined
+    return await localAccount(async (store): Promise<LocalManagedAccountSummary | undefined> => {
+      const record = await store.read(signal)
+      if (record?.phase === "active")
+        return record.policy ? { state: "active", organizationId: record.policy.org } : { state: "active" }
+      if (record?.phase === "revoking" || record?.phase === "verifying") return { state: "revoking" }
+      return undefined
+    })
+  } catch {
+    return undefined
+  }
 }
 
 export async function runAccountStatus(input: {

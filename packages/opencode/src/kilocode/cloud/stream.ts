@@ -1,4 +1,5 @@
-import { HostedScopes } from "@/kilocode/account/uts"
+import { AccountError, HostedScopes } from "@/kilocode/account/uts"
+import { buildKiloHeaders } from "@kilocode/kilo-gateway"
 import { Effect } from "effect"
 import { CloudAuth } from "./auth"
 import { CloudError, ServiceRedirectError, ServiceTransportError } from "./errors"
@@ -42,11 +43,25 @@ export function streamManagedEvents(options: Options): Effect.Effect<void, Cloud
       () =>
         Effect.tryPromise({
           try: async () => {
+            options.auth.account.check()
             const response = await http.request({
               method: "GET",
               path: `/kilo/event?directory=${encodeURIComponent(PUBLIC_DIRECTORY_PREFIX + options.sessionID)}`,
-              headers: { accept: "text/event-stream" },
+              headers: {
+                accept: "text/event-stream",
+                ...buildKiloHeaders(
+                  undefined,
+                  options.auth.organizationID ? { kilocodeOrganizationId: options.auth.organizationID } : undefined,
+                ),
+              },
+              signal: options.auth.account.signal,
             })
+            try {
+              options.auth.account.check()
+            } catch (error) {
+              await response.body?.cancel().catch(() => undefined)
+              throw error
+            }
             if (!response.ok) {
               await response.body?.cancel().catch(() => undefined)
               throw new CloudError(
@@ -57,12 +72,17 @@ export function streamManagedEvents(options: Options): Effect.Effect<void, Cloud
             }
             await consume(response, options)
           },
-          catch: (error) =>
-            error instanceof CloudError
+          catch: (error) => {
+            if (error instanceof AccountError) return CloudAuth.hostedFailure(error, options.auth.organizationID)
+            if (options.auth.account.signal.aborted) {
+              return CloudAuth.hostedFailure(options.auth.account.signal.reason, options.auth.organizationID)
+            }
+            return error instanceof CloudError
               ? error
               : error instanceof ServiceTransportError || error instanceof ServiceRedirectError
                 ? new CloudError("Unable to reach the managed event stream")
-                : new CloudError("Managed event stream failed"),
+                : new CloudError("Managed event stream failed")
+          },
         }),
       (release) => Effect.sync(release),
     )

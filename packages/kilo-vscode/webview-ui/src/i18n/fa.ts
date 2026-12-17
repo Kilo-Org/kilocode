@@ -1354,6 +1354,16 @@ export const dict = {
   "profile.policyOrganization.switchFailed": "تغییر سیاست سازمان تأیید نشد.",
   "profile.policyOrganization.denied": "تغییر سیاست سازمان در مرورگر شما تأیید نشد.",
   "profile.policyOrganization.expired": "مهلت تأیید در مرورگر به پایان رسید. دوباره برای تغییر سیاست سازمان تلاش کنید.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo نتوانست مرورگری برای تأیید تغییر سازمان باز کند. دوباره تلاش کنید.",
+  "profile.policyOrganization.accountBusy": "تغییر دیگری در حساب Kilo در حال انجام است. کمی بعد دوباره تلاش کنید.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo نتوانست لغو ورود قبلی به سازمان را تأیید کند. برای تکمیل، از Kilo خارج شوید.",
+  "profile.policyOrganization.rateLimited": "تعداد تغییرات سازمان بیش از حد است. کمی بعد دوباره تلاش کنید.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "تعداد تغییرات سازمان بیش از حد است. {{seconds}} ثانیه دیگر دوباره تلاش کنید.",
+  "profile.policyOrganization.challenge": "برای تغییر سازمان، این کد را در صفحه‌ای که در مرورگر شما باز شد تأیید کنید.",
+  "profile.policyOrganization.challengeExpires": "کد تا {{time}} دیگر منقضی می‌شود",
   "profile.policyOrganization.accountMismatch":
     "تغییر را در مرورگر با همان حساب Kilo که در VS Code استفاده می‌کنید تأیید کنید.",
   "profile.switchingAccount": "در حال تغییر حساب…",

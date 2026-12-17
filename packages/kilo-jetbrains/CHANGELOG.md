@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.10.0
+
+### Minor Changes
+
+- [#16879](https://github.com/Kilo-Org/kilocode/pull/16879) [`7f3e8bf`](https://github.com/Kilo-Org/kilocode/commit/7f3e8bf955a6c879fe049ccab0ef2067f529e94c) - Add a Copy Link Address action to the JetBrains chat context menu when right-clicking a Markdown link.
+
+### Patch Changes
+
+- [#16879](https://github.com/Kilo-Org/kilocode/pull/16879) [`7f3e8bf`](https://github.com/Kilo-Org/kilocode/commit/7f3e8bf955a6c879fe049ccab0ef2067f529e94c) - Prevent opening chat links when invoking their context menu.
+
+- [#17219](https://github.com/Kilo-Org/kilocode/pull/17219) [`f7d336c`](https://github.com/Kilo-Org/kilocode/commit/f7d336c342d41f31b7780124d162ce97f0228f67) - Prevent valid managed-account profile metadata from blocking JetBrains plugin startup.
+
+- [#17196](https://github.com/Kilo-Org/kilocode/pull/17196) [`58fc5fb`](https://github.com/Kilo-Org/kilocode/commit/58fc5fb27a6a36487a3d904ebadc6b3b09cf7bd4) - Deleting a worktree in the JetBrains Agent Manager no longer reloads the app or interrupts agents running in other worktrees.
+
 ## 7.9.0
 
 ### Minor Changes
@@ -821,6 +835,33 @@
 - [#12059](https://github.com/Kilo-Org/kilocode/pull/12059) [`8ea3f10`](https://github.com/Kilo-Org/kilocode/commit/8ea3f10495e28c8a131b805d51f8f7524895148b) - Increase spacing before non-initial user prompts in the JetBrains session transcript.
 
 ## [Unreleased]
+
+## [7.2.1-rc.16] - 2026-12-16
+
+### Fixed
+
+- Load managed account profiles after the Kilo Core 7.9.0 response adds `clientContext` metadata, so signed-in JetBrains users no longer hit a core startup error.
+- Scope worktree deletion so only the deleted directory's CLI instance is disposed; agents in other worktrees keep running and Agent Manager no longer flashes a global loading state.
+- Keep sessions in a required organization blocked with an update prompt when the policy endpoint serves an unsupported managed version, instead of treating the account as personal.
+- Restore signed-out anonymous Kilo Gateway access to `kilo-auto/free` and other free models after the 7.9.0 regression.
+
+## [7.2.1-rc.15] - 2026-12-16
+
+### Added
+
+- Copy Markdown link addresses directly from the JetBrains chat context menu.
+
+### Fixed
+
+- Keep Kilo sign-in active with managed, short-lived credentials instead of the legacy device bearer that could repeatedly require reauthorization.
+- Preserve the selected and default organization after sign-in, across silent organization switches, and independently in each IDE window.
+- Show the correct personal or organization balance and selected account throughout profile, status, and account flows.
+- Surface account authorization, keyring, and login failures with their useful server-provided details.
+- Use signed macOS Kilo Core binaries to avoid runtime verification failures after download.
+
+### Changed
+
+- Update the pinned Kilo Core runtime from 7.8.40 to 7.9.0, including the managed account and UTS-only authentication architecture.
 
 ## [7.2.1-rc.14] - 2026-12-03
 

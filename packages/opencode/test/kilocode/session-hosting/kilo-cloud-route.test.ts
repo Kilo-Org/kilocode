@@ -1,4 +1,5 @@
 import { AccountError, HostedScopes } from "@/kilocode/account/uts"
+import { MAX_CLOUD_AGENT_RESPONSE_BYTES } from "@/kilocode/cloud/response-json"
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import type { HostedSessionID, NativeRequest } from "@/kilocode/session-hosting/types"
 import { expect } from "bun:test"
@@ -167,5 +168,44 @@ it.effect("distinguishes credential storage failures from a signed-out provider"
     expect(yield* cloud.availability).toMatchObject({ state: "unavailable", reason: "unreachable" })
     const failure = yield* Effect.flip(cloud.list({}))
     expect(failure).toMatchObject({ code: "auth_unavailable", retryable: true })
+  })
+})
+
+it.live("settles oversized native authorization failures and releases the account hold", () => {
+  let active = 0
+  const cloud = kiloCloud({
+    env: testHostedEnv("http://cloud.test"),
+    account: async () => ({
+      userID: "fixture",
+      ingestOwner: "fixture-owner",
+      signal: new AbortController().signal,
+      check() {},
+      hold() {
+        active++
+        return () => {
+          active--
+        }
+      },
+      credential: async (scope) => scope,
+    }),
+    fetch: Object.assign(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(MAX_CLOUD_AGENT_RESPONSE_BYTES + 1))
+            },
+          }),
+          { status: 403 },
+        ),
+      { preconnect() {} },
+    ),
+  })
+  return Effect.gen(function* () {
+    const route = cloud.route
+    if (!route) throw new Error("kilo-cloud must implement native routing")
+    const error = yield* route(native(`/session/${SESSION}`)).pipe(Effect.flip, Effect.timeout("1 second"))
+    expect(error).toMatchObject({ code: "unauthorized", status: 403 })
+    expect(active).toBe(0)
   })
 })

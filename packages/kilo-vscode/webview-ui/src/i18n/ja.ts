@@ -1354,6 +1354,17 @@ export const dict = {
   "profile.policyOrganization.denied": "ブラウザーで組織ポリシーの変更が承認されませんでした。",
   "profile.policyOrganization.expired":
     "ブラウザーでの承認期限が切れました。組織ポリシーの変更をもう一度お試しください。",
+  "profile.policyOrganization.browserUnavailable":
+    "組織の変更を承認するためのブラウザーを Kilo が開けませんでした。もう一度お試しください。",
+  "profile.policyOrganization.accountBusy":
+    "Kilo アカウントの別の変更が進行中です。しばらくしてからもう一度お試しください。",
+  "profile.policyOrganization.revocationPending":
+    "以前の組織サインインの取り消しを Kilo が確認できませんでした。完了するには Kilo からサインアウトしてください。",
+  "profile.policyOrganization.rateLimited": "組織の変更が多すぎます。しばらくしてからもう一度お試しください。",
+  "profile.policyOrganization.rateLimitedRetry": "組織の変更が多すぎます。{{seconds}} 秒後にもう一度お試しください。",
+  "profile.policyOrganization.challenge":
+    "組織を変更するには、ブラウザーで開いたページでこのコードを確認してください。",
+  "profile.policyOrganization.challengeExpires": "コードの有効期限まで {{time}}",
   "profile.policyOrganization.accountMismatch":
     "VS Code と同じ Kilo アカウントを使い、ブラウザーで変更を承認してください。",
   "profile.switchingAccount": "アカウントを切り替え中…",

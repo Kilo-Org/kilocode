@@ -46,7 +46,9 @@ type Personal = {
 }
 export type WorkBinding = { origin: string; account: string; organization: string | null; locked: boolean }
 export type WorkPin = Omit<WorkBinding, "locked">
-export const Current = Context.Reference<WorkPin | null | undefined>("@kilo/CurrentWorkBinding", {
+export type SessionBinding = WorkBinding | { readonly anonymous: false }
+export type SessionPin = WorkPin | { readonly anonymous: false }
+export const Current = Context.Reference<SessionPin | null | undefined>("@kilo/CurrentWorkBinding", {
   defaultValue: () => undefined,
 })
 type Snapshot = {
@@ -191,7 +193,9 @@ function header(headers: unknown) {
     .map(([, value]): unknown => value)
 }
 
-type PolicyRead = { record: AccountRecord | undefined; oauth: AccountClient } | undefined
+type PolicyRead =
+  | { record: AccountRecord | undefined; oauth: AccountClient; windowDefault?: { org: string | null } }
+  | undefined
 type PersonalCache = { key: string; sub: string; expiresAt: number }
 const policyReads = new Map<string, Promise<PolicyRead>>()
 // Bounded non-secret personal-account classification cache (monotonic clock) to avoid hot-path SQLite lock/keyring reads.
@@ -209,7 +213,12 @@ function readManagedPolicy(version: string) {
   if (pending) return pending
   const flight = localAccount(async (store, oauth) => {
     if (store.version() !== version) return undefined
-    return { record: await store.read(AbortSignal.timeout(10_000)), oauth }
+    const record = await store.read(AbortSignal.timeout(10_000))
+    const windowDefault =
+      serveAccount.windowScoped() && record?.phase === "active"
+        ? store.windowOrganization(record.grant.sub)
+        : undefined
+    return { record, oauth, windowDefault }
   }).finally(() => policyReads.delete(key))
   policyReads.set(key, flight)
   return flight
@@ -218,15 +227,15 @@ function readManagedPolicy(version: string) {
 async function managedSelection(override?: string): Promise<Selection> {
   const window = serveAccount.windowOrganization()
   let org = override ?? window ?? undefined
-  // A failed optional account lookup must not block local work, but an unverified selection must.
+  // A failed optional account lookup must not block local work, but an unverified selection — or any unreadable
+  // store/version check in a window-scoped process that may hold a SQLite window default — must fail closed.
   const unresolved = (reason: Reason, denial?: WorkDenied): Unavailable => ({
     ...unavailable(org ?? "unknown", reason),
     ...(denial && { denial }),
-    ...(org === undefined && window === undefined && { local: true }),
+    ...(org === undefined && window === undefined && !serveAccount.windowScoped() && { local: true }),
   })
   try {
-    const noSelection = () =>
-      org !== undefined || window !== undefined ? unresolved("unauthorized") : ({ status: "personal" } as const)
+    const noSelection = () => (org !== undefined ? unresolved("unauthorized") : ({ status: "personal" } as const))
     const version = localAccountVersion()
     if (!version) {
       cachedPersonal = undefined
@@ -245,8 +254,10 @@ async function managedSelection(override?: string): Promise<Selection> {
     }
     const snapshot = await readManagedPolicy(version)
     if (!snapshot) return unresolved("unavailable")
-    const { record, oauth } = snapshot
-    if (window === undefined && (record?.phase === "active" || record?.phase === "revoking")) org ??= record.policy?.org
+    const { record, oauth, windowDefault } = snapshot
+    if (window === undefined && (record?.phase === "active" || record?.phase === "revoking")) {
+      org ??= record.policy?.org ?? (record.phase === "active" ? (windowDefault?.org ?? undefined) : undefined)
+    }
     if (localAccountVersion() !== version) return unresolved("unavailable")
     if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
     // A window-scoped serve process runs its own organization; the stored selection governs every other process. An
@@ -669,17 +680,32 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
 export const admit = Effect.fn("ManagedPermission.admit")(function* (auth: Auth.Interface, cfg: Config.Interface) {
   const state = yield* resolve(auth, cfg)
   if (state.status === "unavailable" && !state.local) {
-    yield* new AccountContextError(state.denial ?? invalid(state))
+    return yield* new AccountContextError(state.denial ?? invalid(state))
   }
+  return state
 })
 
-export function matches(expected: WorkPin | null, current?: WorkPin) {
-  return expected === null
-    ? current === undefined
-    : !!current &&
-        expected.origin === current.origin &&
-        expected.account === current.account &&
-        expected.organization === current.organization
+export function activeBinding(state: PolicyState): WorkBinding | undefined {
+  if (state.status === "unavailable" || state.status === "personal") return undefined
+  if (state.binding) return state.binding
+  const owner = attribution(state)
+  return owner
+    ? { origin: owner.origin, account: owner.account, organization: state.organization, locked: state.locked }
+    : undefined
+}
+
+export function isWorkPin(pin: SessionPin | null | undefined): pin is WorkPin {
+  return pin != null && "origin" in pin
+}
+
+export function matches(expected: SessionPin | null, current?: WorkPin) {
+  if (!isWorkPin(expected)) return current === undefined
+  return (
+    !!current &&
+    expected.origin === current.origin &&
+    expected.account === current.account &&
+    expected.organization === current.organization
+  )
 }
 
 export const catalog = Effect.fn("ManagedPermission.catalog")(function* () {

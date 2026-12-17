@@ -281,6 +281,7 @@ export type KiloManagedAccountError = {
     | "already_signed_in"
     | "account_busy"
     | "account_mismatch"
+    | "browser_unavailable"
     | "cancelled"
     | "denied"
     | "expired"
@@ -3400,6 +3401,7 @@ export type ProviderAuthError1 = {
       | "already_signed_in"
       | "account_busy"
       | "account_mismatch"
+      | "browser_unavailable"
       | "cancelled"
       | "denied"
       | "expired"
@@ -17695,6 +17697,7 @@ export type KiloAuthStatusResponses = {
             | "already_signed_in"
             | "account_busy"
             | "account_mismatch"
+            | "browser_unavailable"
             | "cancelled"
             | "denied"
             | "expired"
@@ -17941,6 +17944,44 @@ export type KiloNotificationsResponses = {
 
 export type KiloNotificationsResponse = KiloNotificationsResponses[keyof KiloNotificationsResponses]
 
+export type KiloOrganizationCancelData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    scope?: "policy"
+    attemptID?: string
+  }
+  url: "/kilo/organization"
+}
+
+export type KiloOrganizationCancelErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * Forbidden | KiloAccountUnavailable
+   */
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
+  /**
+   * KiloAccountContextError | KiloManagedAccountError
+   */
+  409: KiloAccountContextError | KiloManagedAccountError
+}
+
+export type KiloOrganizationCancelError = KiloOrganizationCancelErrors[keyof KiloOrganizationCancelErrors]
+
+export type KiloOrganizationCancelResponses = {
+  /**
+   * Whether a pending organization switch was cancelled
+   */
+  200: boolean
+}
+
+export type KiloOrganizationCancelResponse = KiloOrganizationCancelResponses[keyof KiloOrganizationCancelResponses]
+
 export type KiloOrganizationSetData = {
   body?: {
     organizationId: string | null
@@ -17979,6 +18020,104 @@ export type KiloOrganizationSetResponses = {
 }
 
 export type KiloOrganizationSetResponse = KiloOrganizationSetResponses[keyof KiloOrganizationSetResponses]
+
+export type KiloOrganizationStartData = {
+  body?: {
+    organizationId: string | null
+    flow?: "auto" | "browser" | "device"
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    scope?: "policy"
+  }
+  url: "/kilo/organization/start"
+}
+
+export type KiloOrganizationStartErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * Forbidden | KiloAccountUnavailable
+   */
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
+  /**
+   * KiloAccountContextError | KiloManagedAccountError
+   */
+  409: KiloAccountContextError | KiloManagedAccountError
+}
+
+export type KiloOrganizationStartError = KiloOrganizationStartErrors[keyof KiloOrganizationStartErrors]
+
+export type KiloOrganizationStartResponses = {
+  /**
+   * Organization switch completed, or its consent challenge
+   */
+  200:
+    | {
+        status: "completed"
+      }
+    | {
+        status: "pending"
+        attemptID: string
+        kind: "browser"
+        url: string
+      }
+    | {
+        status: "pending"
+        attemptID: string
+        kind: "device"
+        url: string
+        completeUrl?: string
+        code: string
+        expiresAt: number
+      }
+}
+
+export type KiloOrganizationStartResponse = KiloOrganizationStartResponses[keyof KiloOrganizationStartResponses]
+
+export type KiloOrganizationCompleteData = {
+  body?: {
+    attemptID: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    scope?: "policy"
+  }
+  url: "/kilo/organization/complete"
+}
+
+export type KiloOrganizationCompleteErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * Forbidden | KiloAccountUnavailable
+   */
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
+  /**
+   * KiloAccountContextError | KiloManagedAccountError
+   */
+  409: KiloAccountContextError | KiloManagedAccountError
+}
+
+export type KiloOrganizationCompleteError = KiloOrganizationCompleteErrors[keyof KiloOrganizationCompleteErrors]
+
+export type KiloOrganizationCompleteResponses = {
+  /**
+   * Organization updated successfully
+   */
+  200: boolean
+}
+
+export type KiloOrganizationCompleteResponse =
+  KiloOrganizationCompleteResponses[keyof KiloOrganizationCompleteResponses]
 
 export type KiloCloudSessionsData = {
   body?: never

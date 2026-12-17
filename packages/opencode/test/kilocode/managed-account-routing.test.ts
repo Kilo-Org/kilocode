@@ -183,6 +183,18 @@ const AccountProbeApi = HttpApi.make("managed-account-routing-probe").add(
         query: WorkspaceRoutingQuery,
         success: Local,
       }),
+      HttpApiEndpoint.post("organizationStart", "/kilo/organization/start", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
+      HttpApiEndpoint.post("organizationComplete", "/kilo/organization/complete", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
+      HttpApiEndpoint.delete("organizationCancel", "/kilo/organization", {
+        query: WorkspaceRoutingQuery,
+        success: Local,
+      }),
       HttpApiEndpoint.get("cloudSessions", "/kilo/cloud-sessions", {
         query: WorkspaceRoutingQuery,
         success: Local,
@@ -246,6 +258,9 @@ const probeHandlers = HttpApiBuilder.group(AccountProbeApi, "account", (handlers
     .handle("modes", () => localResponse)
     .handle("notifications", () => localResponse)
     .handle("organization", () => localResponse)
+    .handle("organizationStart", () => localResponse)
+    .handle("organizationComplete", () => localResponse)
+    .handle("organizationCancel", () => localResponse)
     .handle("cloudSessions", () => localResponse)
     .handle("cloudSession", () => localResponse)
     .handle("cloudSessionImport", () => localResponse)
@@ -278,6 +293,9 @@ const ACCOUNT_REQUESTS = [
   ["GET", "/kilo/modes"],
   ["GET", "/kilo/notifications"],
   ["POST", "/kilo/organization"],
+  ["POST", "/kilo/organization/start"],
+  ["POST", "/kilo/organization/complete"],
+  ["DELETE", "/kilo/organization"],
   ["GET", "/kilo/cloud-sessions"],
   ["GET", "/kilo/cloud/session/ses_probe"],
   ["POST", "/kilo/cloud/session/import"],

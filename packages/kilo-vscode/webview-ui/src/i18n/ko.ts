@@ -1336,6 +1336,15 @@ export const dict = {
   "profile.policyOrganization.denied": "브라우저에서 조직 정책 변경이 승인되지 않았습니다.",
   "profile.policyOrganization.expired":
     "브라우저에서 승인할 수 있는 시간이 지났습니다. 조직 정책을 다시 변경해 보세요.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo가 조직 변경을 승인할 브라우저를 열 수 없습니다. 다시 시도하세요.",
+  "profile.policyOrganization.accountBusy": "다른 Kilo 계정 변경이 진행 중입니다. 잠시 후 다시 시도하세요.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo가 이전 조직 로그인의 취소를 확인할 수 없습니다. 완료하려면 Kilo에서 로그아웃하세요.",
+  "profile.policyOrganization.rateLimited": "조직 변경이 너무 많습니다. 잠시 후 다시 시도하세요.",
+  "profile.policyOrganization.rateLimitedRetry": "조직 변경이 너무 많습니다. {{seconds}}초 후에 다시 시도하세요.",
+  "profile.policyOrganization.challenge": "조직을 변경하려면 브라우저에 열린 페이지에서 이 코드를 확인하세요.",
+  "profile.policyOrganization.challengeExpires": "코드 만료까지 {{time}}",
   "profile.policyOrganization.accountMismatch": "브라우저에서 VS Code와 동일한 Kilo 계정으로 변경을 승인하세요.",
   "profile.switchingAccount": "계정 전환 중…",
   "profile.unavailableAccount": "사용할 수 없는 계정",
