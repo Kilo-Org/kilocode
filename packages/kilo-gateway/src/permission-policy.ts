@@ -108,7 +108,7 @@ export const MemberPolicySchema = z
 export type MemberPolicy = z.infer<typeof MemberPolicySchema>
 export type PolicyAction = z.infer<typeof action>
 export type PolicyShell = {
-  kind: "bash" | "powershell" | "unsupported"
+  kind: "bash" | "powershell" | "zsh" | "unsupported"
   commands: readonly string[]
   uncertain: boolean
 }

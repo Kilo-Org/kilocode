@@ -148,13 +148,82 @@ describe("managed shell policy authorization", () => {
       ask: false,
       enforced: true,
     })
-    const zsh = { kind: "unsupported" as const, commands: [], uncertain: true }
-    expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: zsh }, layers)).toMatchObject({
+    const { managedShell } = await scan("git status", "/bin/zsh")
+    expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell }, layers)).toMatchObject({
       refused: "denied",
     })
     expect(await authorize({ permission: "bash", patterns: ["git status"] }, layers)).toMatchObject({
       refused: "denied",
     })
+  })
+
+  test.each(["sh", "dash", "ksh"])("does not treat %s as an enabled shell", async (shell) => {
+    const { managedShell } = await scan("print hello", shell)
+    expect(managedShell.kind).toBe("unsupported")
+    const request = { permission: "bash", patterns: ["print hello"], managedShell }
+    expect(await authorize(request, [allow([], "allow", [shell])])).toMatchObject({ refused: "denied" })
+  })
+
+  test("checks literal zsh constituents with case-sensitive shared rules and strictest-wins eligibility", async () => {
+    const layer = allow(
+      [
+        { pattern: "git *", action: "ask" },
+        { pattern: "git status *", action: "allow" },
+        { pattern: "print *", action: "allow" },
+      ],
+      "deny",
+      ["bash", "zsh"],
+    )
+    const command = "git 'status' | print -r -- ok"
+    const { managedShell } = await scan(command, "/bin/zsh")
+    const request = { permission: "bash", patterns: [command], managedShell }
+    expect(await authorize(request, [layer])).toMatchObject({ ask: false, enforced: true })
+    expect(await authorize(request, [layer, allow()])).toMatchObject({ refused: "denied" })
+    const upper = await scan("git STATUS", "zsh")
+    expect(await authorize({ ...request, managedShell: upper.managedShell }, [layer])).toMatchObject({ ask: true })
+  })
+
+  test.each([
+    "print -rl -- **/*.ts(.N)",
+    "print ${(U)foo}",
+    "print $path[1]",
+    "print =git",
+    "print hello &!",
+    "print $(",
+    "print ok >! file",
+    "cat <<EOF\nhello\nEOF",
+    "/bin/zsh -c 'print hello'",
+    "/usr/bin/env zsh -c 'print hello'",
+  ])("never auto-allows uncertain zsh syntax under a declared block: %s", async (command) => {
+    const { managedShell } = await scan(command, "/bin/zsh")
+    expect(managedShell).toMatchObject({ kind: "zsh", uncertain: true })
+    const request = { permission: "bash", patterns: [command], managedShell }
+    const rules = [{ pattern: "*", action: "allow" }]
+    expect(await authorize(request, [allow(rules, "allow", ["zsh"])])).toMatchObject({ ask: true })
+    expect(await authorize(request, [allow(rules, "deny", ["zsh"])])).toMatchObject({ refused: "denied" })
+    expect(await authorize(request, [{ schema_version: 2 }])).toMatchObject({ ask: false, enforced: false })
+  })
+
+  test.each([
+    "print ${foo:-$(git diff)}",
+    "cat =(git diff)",
+    "repeat 2 git diff",
+    "nocorrect noglob git diff",
+    "command -p git diff",
+    "env LANG=C git diff",
+    "=git diff",
+    "coproc git diff",
+    "git >file diff",
+    "git <<EOF diff\nhello\nEOF",
+    "export VALUE=ok",
+    "unset VALUE",
+    "git diff && print $path[1]",
+  ])("retains a known denial in uncertain zsh input: %s", async (command) => {
+    const { managedShell } = await scan(command, "zsh")
+    const rules = ["git diff *", "export VALUE=ok", "unset VALUE"].map((pattern) => ({ pattern, action: "deny" }))
+    const layer = allow(rules, "allow", ["zsh"])
+    const request = { permission: "bash", patterns: [command], managedShell }
+    expect(await authorize(request, [layer])).toMatchObject({ refused: "denied" })
   })
 
   test("distinguishes an enforced allow fallback from no managed decision", async () => {

@@ -52,7 +52,17 @@ const cases = [
     commands: ["Write-Output nested", "Write-Output $(Write-Output nested)"],
     uncertain: true,
   },
-  { shell: "zsh", script: "printf ready", commands: [], uncertain: true },
+  {
+    shell: "zsh",
+    script: "git status && print -r -- ok | grep ok",
+    commands: ["git status", "print -r -- ok", "grep ok"],
+    uncertain: false,
+  },
+  { shell: "zsh", script: "repeat 2 git diff", commands: ["git diff"], uncertain: true },
+  { shell: "zsh", script: "cat =(git diff)", commands: ["git diff", "cat =(git diff)"], uncertain: true },
+  { shell: "zsh", script: "noglob git diff", commands: ["noglob git diff", "git diff"], uncertain: true },
+  { shell: "zsh", script: "git >file diff", commands: ["git diff"], uncertain: true },
+  { shell: "zsh", script: "coproc git diff", commands: ["git diff"], uncertain: true },
 ]
 
 test.each(cases)(
@@ -60,7 +70,7 @@ test.each(cases)(
   async ({ shell, script, commands, uncertain }) => {
     const result = await Effect.runPromise(classifyShell(script, shell))
     expect(result.managedShell).toEqual({
-      kind: shell === "bash" ? "bash" : shell === "zsh" ? "unsupported" : "powershell",
+      kind: shell === "bash" || shell === "zsh" ? shell : "powershell",
       commands,
       uncertain,
     })
@@ -70,10 +80,23 @@ test.each(cases)(
 test.each([
   ["bash", "printf ready > ../note.txt"],
   ["pwsh", "Write-Output ready > ../note.txt"],
+  ["/bin/zsh", "print ready >! ../note.txt"],
 ])("retains a static file destination independently: %s", async (shell, script) => {
   const scan = await Effect.runPromise(classifyShell(script, shell))
   expect([...scan.paths]).toEqual(["../note.txt"])
   expect(scan.managedShell.uncertain).toBe(true)
+})
+
+test.each([
+  ["git >../file diff", ["../file"]],
+  ["print ok 2>&1", []],
+  ["cat '../a b'", ["../a b"]],
+  ["noglob cat ../input", ["../input"]],
+  ["command ../bin/tool", ["../bin/tool"]],
+  ["print ok >! ../one >>! ../two", ["../one", "../two"]],
+] as const)("retains only static zsh paths for background checks: %s", async (script, paths) => {
+  const scan = await Effect.runPromise(classifyShell(script, "zsh"))
+  expect([...scan.paths]).toEqual([...paths])
 })
 
 const it = testEffect(
@@ -114,10 +137,12 @@ function context(asks: Request[], events: string[]) {
 
 const bash = Bun.which("bash") ?? Shell.gitbash()
 const pwsh = Bun.which("pwsh") ?? Bun.which("powershell") ?? undefined
+const zsh = process.platform === "darwin" ? "/bin/zsh" : (Bun.which("zsh") ?? undefined)
 
 for (const [shell, kind, script] of [
   [bash, "bash", "printf approved > marker.txt"],
   [pwsh, "powershell", "Write-Output approved > marker.txt"],
+  [zsh, "zsh", "print -r -- ${(L):-APPROVED} >! marker.txt"],
 ] as const) {
   const run = shell ? it.instance : it.instance.skip
   run(
@@ -147,6 +172,21 @@ for (const [shell, kind, script] of [
 }
 
 const unix = process.platform !== "win32" && bash ? it.instance : it.instance.skip
+
+it.instance("keeps external zsh glob arguments and multios destinations in the skill scan", () =>
+  Effect.gen(function* () {
+    const inst = yield* TestInstance
+    const scan = yield* ShellPermission
+    const result = yield* scan.decompose({
+      shell: "/bin/zsh",
+      command: "cat ../*.txt(.N) >! ../../one >! ../../two",
+      cwd: inst.directory,
+    })
+    expect(result.managedShell).toMatchObject({ kind: "zsh", uncertain: true })
+    expect(result.dirs).toContain(FSUtil.normalizePathPattern(path.resolve(inst.directory, "../*")))
+    expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.resolve(inst.directory, "../../*"))])
+  }),
+)
 
 unix(
   "rechecks the full shell operation after sandbox escalation",

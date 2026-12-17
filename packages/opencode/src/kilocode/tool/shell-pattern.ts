@@ -18,7 +18,7 @@ import type { ShellID } from "@/tool/shell/id"
 
 const MASK = "_"
 const OPERATORS = /[<>|&;$`\n]/g
-const LITERAL = new Set(["word", "number", "string_content", "raw_string", "ansi_c_string", "heredoc_start"])
+const LITERAL = new Set(["word", "number", "string_content", "heredoc_start"])
 const DISCARD = new Set([">", ">>", ">|", "&>", "&>>", "<"])
 const DUP = new Set([">&", "<&"])
 const CLOSE = new Set([">&-", "<&-"])
@@ -44,6 +44,9 @@ function inert(node: Node) {
 }
 
 function render(node: Node, text: boolean): string {
+  // Zsh exposes the quote delimiters as children of these literal nodes.
+  if ((node.type === "raw_string" || node.type === "ansi_c_string") && node.namedChildCount === 0)
+    return mask(node.text)
   if (LITERAL.has(node.type) && node.childCount === 0) return mask(node.text)
   if (node.type === "heredoc_body" && node.childCount === 0) return mask(node.text)
   if (node.type === "file_redirect" && inert(node)) return mask(node.text)

@@ -2,8 +2,11 @@ import type { PolicyShell } from "@kilocode/kilo-gateway/permission-policy"
 import { Shell } from "@opencode-ai/core/shell"
 import type { Node } from "web-tree-sitter"
 
-const BASH = new Set(["program", "list", "pipeline", "redirected_statement"])
+const UNIX = new Set(["program", "list", "pipeline", "redirected_statement"])
 const PS = new Set(["program", "statement_list", "empty_statement", "pipeline", "pipeline_chain"])
+const PRECOMMAND = new Set(["-", "builtin", "command", "env", "exec", "nocorrect", "noglob", "time"])
+const DYNAMIC = new Set(["autoload", "emulate", "functions", "let", "set", "setopt", "unsetopt", "zmodload"])
+const INTERPRETER = /(?:^|\/)(?:bash|dash|ksh|sh|zsh|fish|pwsh|powershell)(?:\.exe)?$/i
 const OPERATORS = new Set([";", "\n", "&&", "||", "|"])
 const REDIRECTS = new Set([">", ">>", ">|", "&>", "&>>", "<", "<>"])
 const BARE = /^[\w./:+%,=@-]+$/
@@ -43,7 +46,8 @@ const LOCATIONS = new Set([
 
 export function shellKind(shell: string): PolicyShell["kind"] {
   if (Shell.ps(shell)) return "powershell"
-  return Shell.name(shell) === "bash" ? "bash" : "unsupported"
+  const name = Shell.name(shell)
+  return name === "bash" || name === "zsh" ? name : "unsupported"
 }
 
 function covered(node: Node) {
@@ -98,29 +102,72 @@ function literal(node: Node, ps: boolean): string | undefined {
   return undefined
 }
 
-export function classify(root: Node, shell: string, input: string): { managedShell: PolicyShell; paths: Set<string> } {
+export function classify(
+  root: Node,
+  shell: string,
+  input: string,
+  files: ReadonlySet<string>,
+): { managedShell: PolicyShell; paths: Set<string> } {
   const kind = shellKind(shell)
   const commands = new Set<string>()
   const paths = new Set<string>()
   if (kind === "unsupported") return { managedShell: { kind, commands: [], uncertain: true }, paths }
 
   const ps = kind === "powershell"
-  const structural = ps ? PS : BASH
+  const zsh = kind === "zsh"
+  const structural = ps ? PS : UNIX
   let uncertain = root.hasError || NONSPACE.test(input.slice(0, root.startIndex) + input.slice(root.endIndex))
   let location = false
   let count = 0
 
   function redirect(node: Node) {
     uncertain = true
-    if (!ps && !node.children.some((child) => child && REDIRECTS.has(child.type))) return
+    if (!ps && !zsh && !node.children.some((child) => child && REDIRECTS.has(child.type))) return
     const targets = ps
       ? (node.namedChildren
           .find((child) => child?.type === "redirected_file_name")
           ?.namedChildren.filter((child) => child?.type !== "command_argument_sep") ?? [])
       : node.childrenForFieldName("destination")
-    for (const target of targets) {
+    for (const target of zsh ? targets.slice(0, 1) : targets) {
+      if (zsh && target?.type === "number" && node.children.some((child) => child?.type === ">&")) continue
       const file = target && literal(target, ps)
       if (file && file !== "/dev/null") paths.add(file)
+    }
+  }
+
+  function record(name: string, args: Node[], text: string[]) {
+    commands.add([name, ...text].join(" "))
+    if ((zsh && name.includes("/")) || /^(?:[./]+[\\/]|[A-Za-z]:[\\/]|[\\/])/.test(name)) paths.add(name)
+    if (!zsh) return
+    if (DYNAMIC.has(name) || INTERPRETER.test(name)) uncertain = true
+
+    // Precommands are ordinary words in this grammar. Keep the target's denial
+    // even when the modifier or its options prevent a clean decision.
+    let i = 0
+    let target = name === "/usr/bin/env" ? "env" : name
+    while (PRECOMMAND.has(target)) {
+      uncertain = true
+      while (text.at(i)?.startsWith("-")) {
+        const flag = text.at(i++)
+        if (flag === "--") break
+        if (target === "exec" && flag === "-a") i++
+        if (target === "env" && flag === "-u") i++
+      }
+      if (target === "env") {
+        while (/^\w+=/.test(text.at(i) ?? "")) i++
+      }
+      const next = text.at(i)
+      if (!next || !NAME.test(next)) return
+      if (next.includes("/")) paths.add(next)
+      commands.add(text.slice(i++).join(" "))
+      target = next
+    }
+
+    // Background launches do not run the foreground file argument scan.
+    if (!files.has(target)) return
+    for (const arg of args.slice(i)) {
+      const file = literal(arg, false)
+      if (file && !file.startsWith("-") && !arg.text.startsWith("=")) paths.add(file)
     }
   }
 
@@ -133,6 +180,19 @@ export function classify(root: Node, shell: string, input: string): { managedShe
     const args = (ps ? (elements?.namedChildren ?? []) : node.childrenForFieldName("argument")).filter(
       (arg): arg is Node => !!arg,
     )
+    // In `git >file diff` the zsh grammar groups trailing arguments with the destination.
+    if (zsh && node.parent?.type === "redirected_statement") {
+      for (const redirect of node.parent.childrenForFieldName("redirect")) {
+        if (!redirect) continue
+        const trailing =
+          redirect.type === "file_redirect"
+            ? redirect.childrenForFieldName("destination").slice(1)
+            : redirect.childrenForFieldName("argument")
+        for (const arg of trailing) {
+          if (arg) args.push(arg)
+        }
+      }
+    }
     const ids = new Set(args.map((arg) => arg.id))
     const text: string[] = []
     if (!covered(node) || (elements && !covered(elements))) uncertain = true
@@ -147,24 +207,36 @@ export function classify(root: Node, shell: string, input: string): { managedShe
         continue
       }
       const value = literal(arg, ps)
+      if (zsh && arg.text.startsWith("=")) uncertain = true // zsh expands =command to an executable path
       if (value === undefined) visit(arg)
       text.push(value && BARE.test(value) ? value : arg.text)
+    }
+    if (zsh && name?.startsWith("=") && NAME.test(name.slice(1))) {
+      uncertain = true
+      commands.add([name, ...text].join(" "))
+      return record(name.slice(1), args, text)
     }
     if (!name || !NAME.test(name)) {
       uncertain = true
       if (word) visit(word)
       return
     }
-    commands.add([name, ...text].join(" "))
+    // The grammar labels the first word after coproc as a name, not the executable.
+    const first = zsh && node.parent?.type === "coprocess_statement" && node.parent.childForFieldName("name")
+    if (first && word && NAME.test(first.text)) return record(first.text, [word, ...args], [name, ...text])
+    record(name, args, text)
     const key = ps ? name.toLowerCase() : name
     if (DISPATCH.has(key)) uncertain = true
     if (LOCATIONS.has(key)) location = true
-    if (/^(?:[./]+[\\/]|[A-Za-z]:[\\/]|[\\/])/.test(name)) paths.add(name)
   }
 
   function visit(node: Node) {
     if (node.type === "comment") return
     if (node.type === "command") return command(node)
+    if (zsh && (node.type === "declaration_command" || node.type === "unset_command")) {
+      const words = node.children.map((child) => child && (literal(child, false) ?? child.text))
+      commands.add(words.join(" "))
+    }
     if (node.type === "file_redirect" || node.type === "redirection") redirect(node)
     if (!structural.has(node.type) || !covered(node)) uncertain = true
     // Don't discard recognizable descendants of an unsupported construct.
