@@ -73,6 +73,7 @@ import { Git } from "@/git" // kilocode_change
 import { BackgroundJob } from "@/background/job"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import * as ToolNetwork from "@/kilocode/sandbox/network" // kilocode_change
+import * as ManagedTools from "@/kilocode/permission/managed-tools" // kilocode_change
 import { MemoryService } from "@kilocode/kilo-memory/effect/service" // kilocode_change
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
@@ -256,7 +257,11 @@ const layer = Layer.effect(
         // abort the whole registry: `zodJsonSchema` throws for `z.custom`, `z.instanceof`, `z.symbol`,
         // BigInt defaults and duplicate `meta({ id })`, and the throw used to escape the state
         // constructor so the session received no tools at all.
-        const register = Effect.fn("ToolRegistry.registerPlugin")(function* (id: string, def: ToolDefinition) {
+        const register = Effect.fn("ToolRegistry.registerPlugin")(function* (
+          id: string,
+          def: ToolDefinition,
+          source: "plugin" | "project" | undefined,
+        ) {
           const result = Result.try({
             try: () => fromPlugin(id, def),
             catch: (error) => error,
@@ -268,6 +273,7 @@ const layer = Layer.effect(
             })
             return
           }
+          ManagedTools.register(result.success.execute, source)
           custom.push(result.success)
         })
         // kilocode_change end
@@ -279,19 +285,20 @@ const layer = Layer.effect(
         if (matches.length) yield* config.waitForDependencies()
         for (const match of matches) {
           const namespace = path.basename(match, path.extname(match))
+          const source = yield* Effect.promise(() => ManagedTools.project(ctx, match)) // kilocode_change
           // `match` is an absolute filesystem path from `Glob.scanSync(..., { absolute: true })`.
           // Import it as `file://` so Node on Windows accepts the dynamic import.
           const mod = yield* Effect.promise(() => import(pathToFileURL(match).href))
           for (const [id, def] of Object.entries(mod)) {
             if (!isPluginTool(def)) continue
-            yield* register(id === "default" ? namespace : `${namespace}_${id}`, def) // kilocode_change
+            yield* register(id === "default" ? namespace : `${namespace}_${id}`, def, source) // kilocode_change
           }
         }
 
         const plugins = yield* plugin.list()
         for (const p of plugins) {
           for (const [id, def] of Object.entries(p.tool ?? {})) {
-            yield* register(id, def) // kilocode_change
+            yield* register(id, def, "plugin") // kilocode_change
           }
         }
 

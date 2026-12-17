@@ -1,4 +1,4 @@
-import { decide, type MemberPolicy, type PolicyShell } from "@kilocode/kilo-gateway/permission-policy"
+import { decide, type MemberPolicy, type PolicyShell, type PolicyTool } from "@kilocode/kilo-gateway/permission-policy"
 import { Wildcard } from "@opencode-ai/core/util/wildcard"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Effect, Schema } from "effect"
@@ -9,6 +9,7 @@ export type Check = {
   permission: string
   patterns: readonly string[]
   managedShell?: PolicyShell
+  managedTools?: readonly PolicyTool[] | "script"
   agent?: string
   managedOnly?: boolean
   managedFallback?: boolean
@@ -104,6 +105,7 @@ function decision(policy: MemberPolicy, input: Check) {
     policy,
     {
       tool: input.permission,
+      origins: input.managedTools === "script" ? undefined : input.managedTools,
       resources: input.patterns.filter((pattern) => pattern !== "*"),
       shell:
         input.managedShell ??
@@ -122,6 +124,13 @@ export const authorize = Effect.fn("Permission.managed")(function* (
   if (state.status === "unavailable") return yield* refusal(state.reason, undefined, state.denial?.message)
   if (request.scope !== undefined && request.scope !== scope(state)) return yield* refusal("changed")
   if (state.status !== "active") return { state, ask: false, enforced: false, manual: false }
+  // Until the script runner authorizes each child with its MCP client, it cannot enforce MCP policy.
+  if (
+    request.managedTools === "script" &&
+    state.policy.policy.agent_permissions?.layers.some((layer) => layer.mcp_tools)
+  ) {
+    return yield* refusal("update-required")
+  }
   const action = decision(state.policy, request)
   if (action === "deny") return yield* refusal("denied", request.permission)
   const layers = yield* mdm()

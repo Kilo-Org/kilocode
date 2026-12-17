@@ -3,6 +3,8 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js"
 import { Effect } from "effect"
 import { MemberPolicySchema } from "@kilocode/kilo-gateway/permission-policy"
 import contract from "../../../kilo-gateway/test/fixtures/permission-policy-v2.json"
@@ -431,63 +433,66 @@ if (process.platform !== "win32") {
     90_000,
   )
 
+  const scoped = Effect.fn("test.scopedPolicy")(function* (home: string) {
+    const fixture = MemberPolicySchema.parse(contract.responses.find((entry) => entry.id === "shared-managed")?.data)
+    const neutral = contract.responses.find((entry) => entry.id === "unmanaged-v1")?.data
+    const layer = fixture.managed ? fixture.policy.agent_permissions?.layers.at(0) : undefined
+    if (!neutral || !layer?.shell || !layer.mcp_tools || !layer.custom_tools) {
+      throw new Error("Missing shared policy fixture")
+    }
+    const org = fixture.organization_id
+    const env = { ...environment(home), KILO_ORG_ID: "", KILO_ORGANIZATION_SCOPE: "", KILO_ORGANIZATION_ID: "" }
+    const dir = accountLocation(process.platform, env, home).dir
+    const factory = fileCredentials(dir)
+    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+      .privateKey.export({ type: "pkcs8", format: "der" })
+      .toString("base64url")
+    const sub = "policy-reader-fixture"
+    const grant = (org?: string) => {
+      const sid = randomUUID()
+      const refresh =
+        "kilo_rt_" +
+        Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+        randomBytes(32).toString("base64url")
+      grants.set(refresh, { sub, sid, org })
+      return { sub, sid, key, refresh, ...(org && { org }) }
+    }
+    const account = grant()
+    const policy = { ...grant(org), org }
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        grants.delete(account.refresh)
+        grants.delete(policy.refresh)
+        for (const [token, subject] of subjects) {
+          if (subject !== sub) continue
+          subjects.delete(token)
+          policyTokens.delete(token)
+        }
+        policies.delete(org)
+      }),
+    )
+    yield* Effect.promise(() =>
+      withAccountStore(
+        dir,
+        "development",
+        async (store) => {
+          store.verify(sub)
+          await store.rememberPolicy(policy)
+          await store.write({ phase: "active", grant: account, policy })
+        },
+        factory,
+        async () => ({ name: "file", factory }),
+      ),
+    )
+
+    return { env, org, fixture, layer, neutral }
+  })
+
   cliIt.live(
     "serves scoped v2 policy and refuses unenforceable session work before shell dispatch",
     ({ home, llm, opencode }) =>
       Effect.gen(function* () {
-        const fixture = MemberPolicySchema.parse(
-          contract.responses.find((entry) => entry.id === "shared-managed")?.data,
-        )
-        const neutral = contract.responses.find((entry) => entry.id === "unmanaged-v1")?.data
-        const layer = fixture.managed ? fixture.policy.agent_permissions?.layers.at(0) : undefined
-        if (!neutral || !layer?.shell || !layer.mcp_tools || !layer.custom_tools) {
-          throw new Error("Missing shared policy fixture")
-        }
-        const org = fixture.organization_id
-        const env = { ...environment(home), KILO_ORG_ID: "", KILO_ORGANIZATION_SCOPE: "", KILO_ORGANIZATION_ID: "" }
-        const dir = accountLocation(process.platform, env, home).dir
-        const factory = fileCredentials(dir)
-        const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
-          .privateKey.export({ type: "pkcs8", format: "der" })
-          .toString("base64url")
-        const sub = "policy-reader-fixture"
-        const grant = (org?: string) => {
-          const sid = randomUUID()
-          const refresh =
-            "kilo_rt_" +
-            Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
-            randomBytes(32).toString("base64url")
-          grants.set(refresh, { sub, sid, org })
-          return { sub, sid, key, refresh, ...(org && { org }) }
-        }
-        const account = grant()
-        const policy = { ...grant(org), org }
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            grants.delete(account.refresh)
-            grants.delete(policy.refresh)
-            for (const [token, subject] of subjects) {
-              if (subject !== sub) continue
-              subjects.delete(token)
-              policyTokens.delete(token)
-            }
-            policies.delete(org)
-          }),
-        )
-        yield* Effect.promise(() =>
-          withAccountStore(
-            dir,
-            "development",
-            async (store) => {
-              store.verify(sub)
-              await store.rememberPolicy(policy)
-              await store.write({ phase: "active", grant: account, policy })
-            },
-            factory,
-            async () => ({ name: "file", factory }),
-          ),
-        )
-
+        const { env, org, fixture, layer, neutral } = yield* scoped(home)
         const docs = (section: object) => ({
           ...fixture,
           policy: { agent_permissions: { layers: [{ schema_version: 2, ...section }] } },
@@ -545,8 +550,6 @@ if (process.platform !== "win32") {
           )
 
         for (const [label, next] of [
-          ["mcp", docs({ mcp_tools: layer.mcp_tools })],
-          ["custom", docs({ custom_tools: layer.custom_tools })],
           ["managed-v1", { ...neutral, managed: true }],
           ["future-version", { ...neutral, managed: true, schema_version: 3 }],
         ] as const) {
@@ -563,10 +566,9 @@ if (process.platform !== "win32") {
           expect(existsSync(join(home, "policy-probe"))).toBe(false)
         }
 
-        // A shell-only v2 policy is enforceable now; MCP, custom, managed v1 and future
-        // versions above still refuse session work with update-required.
-        tag = '"shell"'
-        body = docs({ shell: layer.shell })
+        // Category restrictions must not recategorize or block a built-in shell call.
+        tag = '"supported-tools"'
+        body = docs({ shell: layer.shell, mcp_tools: layer.mcp_tools, custom_tools: layer.custom_tools })
         expect(yield* reload()).toMatchObject({ status: 200 })
         expect(yield* state()).toMatchObject({ status: 200, body: { status: "active", organization: org } })
         expect(yield* shell(id)).toMatchObject({ status: 200 })
@@ -665,6 +667,186 @@ if (process.platform !== "win32") {
         expect(yield* state()).toMatchObject({ status: 200, body: { status: "disabled", organization: org } })
         expect(yield* shell(id)).toMatchObject({ status: 200 })
         expect(existsSync(join(home, "policy-probe"))).toBe(true)
+      }),
+    90_000,
+  )
+
+  cliIt.live(
+    "serves scoped v2 policy on direct MCP, resource, plugin and project tool dispatch",
+    ({ home, llm, opencode }) =>
+      Effect.gen(function* () {
+        const { org, fixture, env } = yield* scoped(home)
+        const calls: string[] = []
+        const peer = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(req) {
+            if (req.method !== "POST") return new Response(null, { status: 405 })
+            const msg: { id?: number; method: string; params?: { name?: string; uri?: string } } = await req.json()
+            const reply = (result: object) => Response.json({ jsonrpc: "2.0", id: msg.id, result })
+            if (msg.id == null) return new Response(null, { status: 202 })
+            if (msg.method === "initialize") {
+              return reply({
+                protocolVersion: LATEST_PROTOCOL_VERSION,
+                serverInfo: { name: "catalog", version: "1" },
+                capabilities: { tools: {}, resources: {} },
+              })
+            }
+            if (msg.method === "tools/list") {
+              return reply({
+                tools: ["search", "private", "review"].map((name) => ({ name, inputSchema: { type: "object" } })),
+              })
+            }
+            calls.push(`${new URL(req.url).pathname}:${msg.params?.name ?? msg.method}`)
+            if (msg.method === "resources/list") return reply({ resources: [] })
+            if (msg.method === "resources/templates/list") return reply({ resourceTemplates: [] })
+            if (msg.method === "resources/read") return reply({ contents: [{ uri: msg.params?.uri, text: "report" }] })
+            return reply({ content: [{ type: "text", text: "confirmed" }] })
+          },
+        })
+        yield* Effect.addFinalizer(() => Effect.sync(() => peer.stop(true)))
+        const url = new URL("/approved", peer.url).href
+        const layer = {
+          schema_version: 2,
+          tools: {
+            catalog_private: "deny",
+            read: { rules: [{ pattern: "mcp:catalog:doc:private", action: "deny" }] },
+          },
+          mcp_tools: {
+            fallback: "deny",
+            rules: [
+              { pattern: "*", action: "allow", server: { url } },
+              { pattern: "catalog_review", action: "ask", server: { url } },
+            ],
+          },
+          custom_tools: {
+            fallback: "deny",
+            rules: [
+              { pattern: "lint_plugin", action: "allow", source: "plugin" },
+              { pattern: "lint_file*", action: "allow", source: "project" },
+            ],
+          },
+        }
+        policies.set(org, () =>
+          Response.json(
+            { ...fixture, policy: { agent_permissions: { layers: [layer] } } },
+            { headers: { etag: '"tools"' } },
+          ),
+        )
+        const dir = join(home, "project")
+        const plugin = join(home, "plugin.js")
+        const tool = (name: string) => `({ description: 'test', args: {}, execute: async () => {
+          await Bun.write(${JSON.stringify(join(dir, name))}, 'ran'); return 'ran'
+        } })`
+        yield* Effect.promise(() =>
+          Promise.all([
+            Bun.write(plugin, `export default async () => ({ tool: { lint_plugin: ${tool("plugin")} } })`),
+            Bun.write(join(dir, ".kilo", "tools", "lint_file.js"), `export default ${tool("file")}`),
+            Bun.write(join(home, ".kilo", "tools", "lint_file_global.js"), `export default ${tool("global")}`),
+          ]),
+        )
+        const server = yield* opencode.serve({
+          hostname: "127.0.0.1",
+          env: {
+            ...env,
+            KILO_DISABLE_PROJECT_CONFIG: "0",
+            KILO_PURE: "0",
+            KILO_CONFIG_CONTENT: JSON.stringify({
+              ...testProviderConfig(llm.url),
+              model: "test/test-model",
+              permission: { "*": "allow" },
+              plugin: [pathToFileURL(plugin).href],
+              mcp: {
+                catalog: { type: "remote", url, oauth: false },
+                other: { type: "remote", url: new URL("/other", peer.url).href, oauth: false },
+                local: {
+                  type: "local",
+                  command: [process.execPath, join(import.meta.dir, "../fixture/mcp-lifecycle-stdio.ts")],
+                },
+              },
+            }),
+          },
+        })
+        const req = (path: string, body?: object) =>
+          Effect.promise(async () => {
+            const res = await fetch(server.url + path, {
+              headers: { "x-kilo-directory": dir, "content-type": "application/json" },
+              ...(body && { method: "POST", body: JSON.stringify(body) }),
+              signal: AbortSignal.timeout(15_000),
+            })
+            expect(res.ok).toBe(true)
+            return res.status === 204 ? undefined : await res.json()
+          })
+        const session = yield* req("/session", {})
+        const steps = [
+          ["catalog_search", {}, true],
+          ["catalog_private", {}, false],
+          ["other_search", {}, false],
+          ["local_current_directory", {}, false],
+          ["list_mcp_resources", {}, false],
+          ["list_mcp_resources", { server: "catalog" }, true],
+          ["list_mcp_resource_templates", { server: "other" }, false],
+          ["list_mcp_resource_templates", { server: "catalog" }, true],
+          ["read_mcp_resource", { server: "other", uri: "doc:public" }, false],
+          ["read_mcp_resource", { server: "catalog", uri: "doc:private" }, false],
+          ["read_mcp_resource", { server: "catalog", uri: "doc:public" }, true],
+          ["lint_file_global", {}, false],
+          ["lint_file", {}, true],
+          ["lint_plugin", {}, true],
+          ["catalog_review", { source: "project" }, true],
+        ] as const
+        for (const [name, args] of steps) yield* llm.tool(name, args)
+        yield* llm.text("Done")
+        yield* req(`/session/${session.id}/prompt_async`, {
+          agent: "code",
+          model: { providerID: "test", modelID: "test-model" },
+          parts: [{ type: "text", text: "Check tool permissions" }],
+        })
+        const pending = yield* pollWithTimeout(
+          req("/permission").pipe(Effect.map((requests) => requests.at(0))),
+          "Timed out waiting for the managed MCP approval",
+          "30 seconds",
+        )
+        expect(pending).toMatchObject({
+          permission: "catalog_review",
+          managed: { revision: fixture.revision },
+          always: [],
+        })
+        expect(JSON.stringify(pending)).not.toContain(url)
+        expect(calls).not.toContain("/approved:review")
+        const reply = `/permission/${pending.id}/reply`
+        expect(yield* req(reply, { reply: "once" })).toBe(false)
+        expect(yield* req(reply, { reply: "always", interactive: true })).toBe(false)
+        expect(yield* req(reply, { reply: "once", interactive: true })).toBe(true)
+        yield* pollWithTimeout(
+          req("/session/status").pipe(
+            Effect.map((result) => (!result[session.id] || result[session.id].type === "idle" ? true : undefined)),
+          ),
+          "Timed out waiting for tool completion",
+          "30 seconds",
+        )
+        const messages: { parts: { type: string; tool: string; state: { status: string } }[] }[] = yield* req(
+          `/session/${session.id}/message`,
+        )
+        const parts = messages.flatMap((message) => message.parts).filter((part) => part.type === "tool")
+        expect(parts).toMatchObject(
+          steps.map(([tool, , allowed]) => ({
+            tool,
+            state: allowed
+              ? { status: "completed" }
+              : { status: "error", metadata: { managedPermission: { reason: "denied" } } },
+          })),
+        )
+        expect(calls).toEqual([
+          "/approved:search",
+          "/approved:resources/list",
+          "/approved:resources/templates/list",
+          "/approved:resources/read",
+          "/approved:review",
+        ])
+        expect(existsSync(join(dir, "file"))).toBe(true)
+        expect(existsSync(join(dir, "plugin"))).toBe(true)
+        expect(existsSync(join(dir, "global"))).toBe(false)
       }),
     90_000,
   )
