@@ -35,7 +35,8 @@ sealed class ConnectionState {
     data class Downloading(val percent: Int, val version: String, val platform: String) : ConnectionState()
     data object Connecting : ConnectionState()
     data class Connected(val port: Int, val password: String) : ConnectionState()
-    data class Error(val message: String, val details: String? = null) : ConnectionState()
+    /** [code] is the CLI's exit code when it exited before announcing a port. */
+    data class Error(val message: String, val details: String? = null, val code: Int? = null) : ConnectionState()
 }
 
 data class SseEvent(val type: String, val data: String)
@@ -209,7 +210,7 @@ class KiloConnectionService(
         )
 
         if (result is CliServer.State.Error) {
-            setState(ConnectionState.Error(result.message, result.details))
+            setState(ConnectionState.Error(result.message, result.details, result.code))
             return
         }
 

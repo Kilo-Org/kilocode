@@ -28,12 +28,24 @@ data class LoadProgressDto(
     val profile: ProfileStatusDto = ProfileStatusDto.PENDING,
 )
 
+/**
+ * For resource `connection`, [status] is the CLI's exit code when it exited before announcing a port.
+ */
 @Serializable
 data class LoadErrorDto(
     val resource: String,
     val status: Int? = null,
     val detail: String? = null,
 )
+
+/** Exit codes of the Kilo CLI that clients map to their own message. */
+object KiloCliExit {
+    /**
+     * The Kilo v1 CLI stopped because Kilo v2 has taken over this machine (`<XDG data home>/kilo/v2-install.json`
+     * exists). Owned by `packages/opencode/src/kilocode/cli/moved.ts`.
+     */
+    const val MOVED_TO_V2 = 78
+}
 
 @Serializable
 data class ConfigWarningDto(

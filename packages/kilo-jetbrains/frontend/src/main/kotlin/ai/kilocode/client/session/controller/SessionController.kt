@@ -45,6 +45,7 @@ import ai.kilocode.rpc.dto.ConfigWarningDto
 import ai.kilocode.rpc.dto.EditorContextDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloCliExit
 import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.MessageDto
@@ -3574,6 +3575,14 @@ class SessionController(
         assertEdt()
         val app = model.app
         val workspace = model.workspace
+
+        if (app.status == KiloAppStatusDto.ERROR && app.errors.any { it.resource == "connection" && it.status == KiloCliExit.MOVED_TO_V2 }) {
+            return SessionControllerEvent.ConnectionChanged.ShowError(
+                KiloBundle.message("session.connection.movedToV2"),
+                app.errors.toErrorText() ?: app.error,
+                restore = true,
+            )
+        }
 
         if (app.status == KiloAppStatusDto.ERROR) {
             return SessionControllerEvent.ConnectionChanged.ShowError(

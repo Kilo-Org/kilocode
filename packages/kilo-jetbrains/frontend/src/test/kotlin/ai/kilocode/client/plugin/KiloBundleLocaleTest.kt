@@ -383,6 +383,8 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
         )
 
         val PLAIN = listOf(
+            "session.connection.movedToV2",
+            "session.connection.movedToV2.restore",
             "session.empty.branch.link",
             "session.empty.worktree.unknown",
             "action.Kilo.NewSession.toolbar",

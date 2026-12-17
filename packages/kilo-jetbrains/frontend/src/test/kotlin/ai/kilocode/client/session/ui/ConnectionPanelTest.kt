@@ -25,6 +25,11 @@ class ConnectionPanelTest : SessionControllerTestBase() {
         flush()
     }
 
+    fun `test plain errors hide the restore steps`() {
+        edt { panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError("CLI startup failed", "stderr")) }
+        assertFalse(panel.restoreVisible())
+    }
+
     fun `test loading hides retry and details`() {
         edt {
             panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowConnecting)
@@ -80,6 +85,29 @@ class ConnectionPanelTest : SessionControllerTestBase() {
 
         assertFalse(panel.toggleExpanded())
         assertFalse(panel.detailsVisible())
+    }
+
+    fun `test moved to v2 error offers the restore steps beside retry`() {
+        edt {
+            panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError(
+                KiloBundle.message("session.connection.movedToV2"),
+                "You've moved to v2, please update",
+                restore = true,
+            ))
+        }
+
+        assertEquals("You've moved to v2, please update", panel.summaryText())
+        assertTrue(panel.restoreVisible())
+        assertEquals("Open restore steps", panel.restoreText())
+        assertTrue(panel.retryVisible())
+        assertEquals("https://kilo.ai/docs/getting-started/restore-v1", ConnectionPanel.RESTORE_URL)
+
+        edt { panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError("CLI startup failed", null)) }
+        assertFalse(panel.restoreVisible())
+
+        edt { panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError("moved", null, restore = true)) }
+        edt { panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowConnecting) }
+        assertFalse(panel.restoreVisible())
     }
 
     fun `test workspace error shows retry without details`() {
