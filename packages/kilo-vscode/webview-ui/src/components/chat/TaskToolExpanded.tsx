@@ -133,16 +133,19 @@ const TaskToolRenderer: Component<ToolProps> = (props) => {
   })
 
   let synced: string | undefined
+  let loaded: string | undefined
   createEffect(() => {
     const id = taskVisible(open(), childSessionId())
     if (synced === id) return
     if (synced) session.unsyncSession(synced)
     synced = id
     if (!id) return
+    loaded = id
     session.syncSession(id)
   })
   onCleanup(() => {
     if (synced) session.unsyncSession(synced)
+    if (loaded) session.releaseSession(loaded)
   })
 
   const title = createMemo(() =>

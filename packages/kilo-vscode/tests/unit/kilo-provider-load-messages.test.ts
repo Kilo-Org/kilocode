@@ -292,6 +292,7 @@ type ProviderInternals = {
     sid: string,
     opts?: { mode?: string; before?: string; limit?: number; focus?: boolean },
   ) => Promise<void>
+  adoptChildSession: (sid: string, parent?: string) => Promise<void>
   handleSyncSession: (sid: string, parent?: string) => Promise<void>
   releaseChildSession: (sid: string) => void
   handleDeleteSession: (sid: string) => Promise<void>
@@ -685,6 +686,52 @@ describe("KiloProvider session status reconciliation", () => {
     } finally {
       log.mockRestore()
     }
+  })
+
+  it("adopts hidden child sessions without fetching their transcript", async () => {
+    const client = createClient({ sessionData: { ...mkSession(), id: "child", directory: "/repo" } })
+    const { internal, sent } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: new ProjectRouteService(),
+    })
+
+    await internal.adoptChildSession("child", "parent")
+
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.syncedChildSessions.has("child")).toBe(false)
+    expect(client.calls).toHaveLength(0)
+    expect(sent.some((message) => (message as { type?: string }).type === "messagesLoaded")).toBe(false)
+    expect(sent).toContainEqual(expect.objectContaining({ type: "sessionUpdated" }))
+
+    await internal.handleSyncSession("child", "parent")
+    expect(client.calls).toHaveLength(1)
+    expect(sent).toContainEqual(expect.objectContaining({ type: "messagesLoaded", sessionID: "child" }))
+  })
+
+  it("drops hidden child transcript events until the child is synced", async () => {
+    const client = createClient({ sessionData: { ...mkSession(), id: "child", directory: "/repo" } })
+    const { internal, sent } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: new ProjectRouteService(),
+    })
+    const event = {
+      type: "message.part.updated",
+      properties: {
+        sessionID: "child",
+        part: { id: "p1", messageID: "m1", sessionID: "child", type: "text", text: "hi" },
+      },
+    }
+    await internal.adoptChildSession("child", "parent")
+    internal.handleEvent(event, "/repo")
+    await Bun.sleep(60)
+    expect(sent.some((message) => (message as { type?: string }).type === "partUpdated")).toBe(false)
+
+    await internal.handleSyncSession("child", "parent")
+    internal.handleEvent(event, "/repo")
+    await Bun.sleep(500)
+    expect(sent.some((message) => (message as { type?: string }).type === "partUpdated")).toBe(true)
   })
 
   it("reconciles a released child from its owning directory snapshot", async () => {
