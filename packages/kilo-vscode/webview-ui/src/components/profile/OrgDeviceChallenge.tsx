@@ -31,39 +31,40 @@ export const OrgDeviceChallenge: Component<OrgDeviceChallengeProps> = (props) =>
   }
 
   const copy = () => {
-    void navigator.clipboard.writeText(props.code)
-    showToast({ variant: "success", title: language.t("deviceAuth.toast.codeCopied") })
+    const clipboard = navigator.clipboard
+    if (!clipboard?.writeText) return
+    void clipboard
+      .writeText(props.code)
+      .then(
+        () => showToast({ variant: "success", title: language.t("deviceAuth.toast.codeCopied") }),
+        () => undefined,
+      )
   }
 
   return (
     <Card
       class="org-device-challenge"
-      role="status"
       style={{ display: "flex", "flex-direction": "column", gap: "8px", margin: "8px 0 0 0" }}
     >
-      <p style={{ "font-size": "var(--kilo-font-size-12)", color: "var(--vscode-foreground)", margin: 0 }}>
+      <p role="status" style={{ "font-size": "var(--kilo-font-size-12)", color: "var(--vscode-foreground)", margin: 0 }}>
         {language.t("profile.policyOrganization.challenge")}
       </p>
-      <button
-        type="button"
+      <Button
+        variant="secondary"
         class="org-device-challenge-code"
         onClick={copy}
+        aria-label={`${language.t("deviceAuth.action.clickToCopy")}: ${props.code}`}
         title={language.t("deviceAuth.action.clickToCopy")}
         style={{
-          background: "var(--vscode-input-background)",
-          border: "1px solid var(--vscode-focusBorder, var(--vscode-panel-border))",
-          "border-radius": "4px",
-          padding: "8px",
-          color: "var(--vscode-input-foreground)",
           "font-size": "var(--kilo-font-size-18)",
           "font-weight": "700",
           "font-family": "var(--vscode-editor-font-family, monospace)",
           "letter-spacing": "3px",
-          cursor: "pointer",
+          width: "100%",
         }}
       >
         {props.code}
-      </button>
+      </Button>
       <p
         class="org-device-challenge-expiry"
         style={{ "font-size": "var(--kilo-font-size-11)", color: "var(--vscode-descriptionForeground)", margin: 0 }}

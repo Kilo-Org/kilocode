@@ -1135,6 +1135,19 @@ linux(
     expect(selected).toContain(`managed account (organization ${org})`)
     expect(selected).toContain("1 credentials")
 
+    await withAccountStore(storeDir, "development", async (store) => {
+      const record = await store.read()
+      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+      await store.write({ phase: "revoking", refresh: record.grant.refresh })
+    }, fileCredentials(storeDir))
+    const revoking = await list()
+    expect(revoking).toContain("managed account (sign-out pending)")
+    expect(revoking).toContain("0 credentials")
+
+    await withAccountStore(storeDir, "development", async (store) => {
+      await store.clear()
+    }, fileCredentials(storeDir))
+    expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
     expect((await run(dir, ["account", "logout"])).exit).toBe(0)
     const loggedOut = await list()
     expect(loggedOut).toContain("0 credentials")

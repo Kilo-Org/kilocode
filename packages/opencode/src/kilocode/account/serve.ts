@@ -772,11 +772,12 @@ export function managedAccount(
       org,
       (value) => {
         // A device code is the challenge; a browser challenge counts only once the browser actually opened.
-        if (value.kind === "device") challenge.resolve({ status: "pending", attemptID, ...value })
+        if (value.kind === "device" && !cancel.signal.aborted)
+          challenge.resolve({ status: "pending", attemptID, ...value })
       },
       async (url) => {
         await open(url)
-        challenge.resolve({ status: "pending", attemptID, kind: "browser", url })
+        if (!cancel.signal.aborted) challenge.resolve({ status: "pending", attemptID, kind: "browser", url })
       },
       cancel.signal,
       verifyOrganizationSelection(org, cancel.signal, check),
@@ -802,9 +803,13 @@ export function managedAccount(
         challenge.promise,
         done.then((): OrganizationStart => ({ status: "completed" })),
       ])
+      if (cancel.signal.aborted) {
+        retireOrganizationSwitch(attemptID)
+        throw fail("cancelled")
+      }
       if (result.status === "completed") releaseOrganizationSwitch(attemptID)
       else {
-        const timer = setTimeout(retireOrganizationSwitch, ORGANIZATION_PICKUP_MS, attemptID)
+        const timer = setTimeout(retireOrganizationSwitch, Math.min(ORGANIZATION_PICKUP_MS, timeout), attemptID)
         timer.unref()
         organizationSwitch = { phase: "challenged", attemptID, cancel, done, timer }
       }

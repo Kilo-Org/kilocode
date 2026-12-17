@@ -1003,7 +1003,7 @@ async function requestOrganization(
   if ("error" in started) {
     const { error } = started
     if (signal?.aborted) {
-      cancelSwitch()
+      if (errorBody(error)?.error !== "account_busy") cancelSwitch()
       return failedWrite(error, signal)
     }
     if (error instanceof Error && record(error.cause) && error.cause.status === 404)
@@ -1020,9 +1020,11 @@ async function requestOrganization(
     return { ok: false, cancelled: true }
   }
   if (start.kind === "device") {
-    void Promise.resolve(ctx.openExternal?.(start.completeUrl ?? start.url)).catch((error: unknown) =>
-      console.error("[Kilo New] KiloProvider: Failed to open the organization approval page:", error),
-    )
+    void Promise.resolve()
+      .then(() => ctx.openExternal?.(start.completeUrl ?? start.url))
+      .catch((error: unknown) =>
+        console.error("[Kilo New] KiloProvider: Failed to open the organization approval page:", error),
+      )
     const challenge: OrganizationSwitchChallengeMessage = {
       type: "organizationSwitchChallenge",
       requestID,

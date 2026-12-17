@@ -107,9 +107,21 @@ export async function runAccount(args: string[], binary: string): Promise<number
           )
           console.log(`Signed in to Kilo organization ${org}`)
         } catch (error) {
-          console.log("Signed in to the Kilo personal account")
-          if (!signal.aborted && (error instanceof AccountError || error instanceof AccountContextError))
+          if (error instanceof AccountError && error.reason === "revocation_pending") {
+            console.log(`Signed in to Kilo organization ${org}`)
             console.error(error.message)
+            return 0
+          }
+          console.log("Signed in to the Kilo personal account")
+          if (!signal.aborted) {
+            const detail =
+              error instanceof AccountError || error instanceof AccountContextError
+                ? error.message
+                : error instanceof Error
+                  ? error.message
+                  : String(error)
+            if (detail) console.error(detail)
+          }
           console.error(
             `Kilo organization ${formatOrgLabel(org, name)} is not authorized yet; run ${selectCommand(org)} to use it.`,
           )

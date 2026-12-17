@@ -2729,6 +2729,70 @@ test("a local auto switch falls back to a device code when the browser cannot op
   }
 })
 
+test("a browser stepped switch returns the opened URL and completes once approved", async () => {
+  using server = policyServer()
+  const { managed, issuer, org, consented, selected } = switchable(server)
+  const policy = consented()
+  const approval = Promise.withResolvers<void>()
+  const opened: string[] = []
+  issuer.acquirePolicy = async (target, _owner, _display, open, _signal, receive) => {
+    await open("http://localhost:8800/authorize?org=" + target)
+    await approval.promise
+    await receive(policy, true)
+    return policy
+  }
+  const start = await managed.startOrganization(
+    org,
+    "browser",
+    async (url) => {
+      opened.push(url)
+    },
+    AbortSignal.timeout(5_000),
+  )
+  expect(opened).toEqual(["http://localhost:8800/authorize?org=" + org])
+  expect(start).toMatchObject({
+    status: "pending",
+    kind: "browser",
+    url: "http://localhost:8800/authorize?org=" + org,
+  })
+  if (start.status !== "pending") throw new Error("expected a pending browser switch")
+  const completion = managed.completeOrganization(start.attemptID, AbortSignal.timeout(5_000))
+  approval.resolve()
+  expect(await completion).toBe(true)
+  expect(selected()).toBe(org)
+})
+
+test("an abandoned pending switch times out and releases the organization switch slot", async () => {
+  using server = policyServer()
+  const org = randomUUID()
+  const storeState = activeRecord()
+  const issuer = mockClient(server, [org])
+  const stopped = Promise.withResolvers<void>()
+  issuer.acquirePolicy = async (_target, _owner, display, _open, signal) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "BCDF-GHJK", expiresAt: 1_000 })
+    const aborted = Promise.withResolvers<never>()
+    signal.addEventListener("abort", () => aborted.reject(signal.reason), { once: true })
+    try {
+      return await aborted.promise
+    } finally {
+      stopped.resolve()
+    }
+  }
+  const managed = managedAccount(
+    async (use) => use(storeState.store, issuer),
+    async () => storeState.version(),
+    Date.now,
+    30,
+  )
+  const start = await managed.startOrganization(org, "device", async () => {}, AbortSignal.timeout(5_000))
+  expect(start.status).toBe("pending")
+  await stopped.promise
+  issuer.silentPolicy = async (target, owner) => ({ ...owner, org: target })
+  expect(await managed.startOrganization(org, "auto", async () => {}, AbortSignal.timeout(5_000))).toEqual({
+    status: "completed",
+  })
+})
+
 test("an explicit browser switch reports that the browser could not open", async () => {
   using server = policyServer()
   const { managed, issuer, org, consented, selected } = switchable(server)
