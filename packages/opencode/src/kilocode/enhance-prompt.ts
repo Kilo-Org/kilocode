@@ -7,6 +7,7 @@ import { AppRuntime } from "@/effect/app-runtime"
 import { Effect } from "effect"
 import * as Log from "@opencode-ai/core/util/log"
 import { opencodeSessionHeaders } from "@/kilocode/provider/opencode-session-headers"
+import { stripInternalModelOptions } from "@/kilocode/agent/options"
 
 const log = Log.create({ service: "enhance-prompt" })
 
@@ -48,7 +49,7 @@ export async function enhancePrompt(text: string): Promise<string> {
     temperature: resolved.model.capabilities.temperature ? 0.7 : undefined,
     providerOptions: ProviderTransform.providerOptions(
       resolved.model,
-      mergeDeep(ProviderTransform.smallOptions(resolved.model), resolved.model.options),
+      mergeDeep(ProviderTransform.smallOptions(resolved.model), stripInternalModelOptions(resolved.model.options)),
     ),
     maxRetries: 3,
     system: INSTRUCTION,
