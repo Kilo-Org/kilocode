@@ -7527,6 +7527,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.anacondaDesktop.dispose()
     for (const controller of this.retryAbortControllers.values()) controller.abort()
     this.retryAbortControllers.clear()
+    for (const controller of this.organizationSwitches.values()) controller.abort()
+    this.organizationSwitches.clear()
     this.aborts.clear()
     this.requests.clear()
     this.epochs.clear()

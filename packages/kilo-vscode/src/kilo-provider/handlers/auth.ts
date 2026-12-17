@@ -995,7 +995,7 @@ async function requestOrganization(
     )
   const cancelSwitch = (attemptID?: string) => {
     void client.kilo.organization
-      .cancel({ ...(attemptID === undefined ? {} : { attemptID }), scope: "policy" })
+      .cancel({ ...(attemptID === undefined ? {} : { attemptID }), scope: "policy" }, { throwOnError: true })
       .catch((error: unknown) =>
         console.error("[Kilo New] KiloProvider: Failed to cancel the organization switch:", error),
       )
