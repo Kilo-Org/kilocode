@@ -24,7 +24,7 @@ import { CommandTimeout } from "@/kilocode/command-timeout" // kilocode_change
 import { heredocs } from "@/kilocode/tool/shell-heredoc" // kilocode_change
 import { unparsed } from "@/kilocode/tool/shell-unparsed" // kilocode_change
 import { pattern } from "@/kilocode/tool/shell-pattern" // kilocode_change
-import { classify, shellKind } from "@/kilocode/tool/managed-shell" // kilocode_change
+import { classify, interpreter } from "@/kilocode/tool/managed-shell" // kilocode_change
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { ShellPrompt, type Parameters } from "./shell/prompt"
@@ -286,7 +286,7 @@ function tail(text: string, maxLines: number, maxBytes: number) {
 const parse = Effect.fn("ShellTool.parse")(function* (command: string, shell: string) {
   const tree = yield* Effect.promise(async () => {
     const p = await parser()
-    const kind = shellKind(shell)
+    const kind = interpreter(shell).kind
     const grammar = kind === "zsh" ? await p.zsh() : kind === "powershell" ? p.ps : p.bash
     return grammar.parse(command)
   })
@@ -468,7 +468,17 @@ export const ShellPermission = Effect.gen(function* () {
     instance: InstanceContext,
     scanned: Set<string>,
   ) {
-    const { managedShell, paths } = classify(root, input.shell, input.command, FILES) // kilocode_change
+    // kilocode_change start - check file aliases without changing local permission patterns
+    const args = new Set<string>()
+    const { managedShell, paths } = classify(root, input.shell, input.command, FILES, (node, name, cmdlet) => {
+      if (FILES.has(name) || !FILES.has(cmdlet)) return
+      for (const arg of pathArgs(parts(node), true)) args.add(arg)
+    })
+    for (const arg of args) {
+      const file = yield* argpath(arg, input.cwd, true, input.shell)
+      if (file) paths.add(file)
+    }
+    // kilocode_change end
     const dirs = new Set<string>()
     for (const file of paths) {
       const resolved = yield* resolve(file, input.cwd, input.shell)

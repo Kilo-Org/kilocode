@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { readBoundedJson } from "./api/bounded-json.js"
+import { type Edition, spellings } from "./powershell.js"
+
+export { spellings }
 
 // Cloud c791e5778d2ae7785270b6276838ac4fff356682: packages/web-shared/src/lib/organizations/group-policies/permission-policy/policy-v2.md
 const VERSION = 2
@@ -108,10 +111,9 @@ export const MemberPolicySchema = z
 export type MemberPolicy = z.infer<typeof MemberPolicySchema>
 export type PolicyAction = z.infer<typeof action>
 export type PolicyShell = {
-  kind: "bash" | "powershell" | "zsh" | "unsupported"
   commands: readonly string[]
   uncertain: boolean
-}
+} & ({ kind: "bash" | "zsh" | "unsupported" } | { kind: "powershell"; edition: Edition })
 
 type Match = (input: string, pattern: string) => boolean
 type Rule = z.infer<typeof rules>[number]
@@ -167,23 +169,6 @@ function glob(input: string, pattern: string, fold: number) {
   return /^\**(?: \*)?$/.test(pattern.slice(pos))
 }
 
-// Only trust the built-in's own module qualifier, not a directory with a similar name.
-const cmdlets = new Set<string>()
-for (const [module, names] of Object.entries({
-  core: "get-command get-help invoke-command start-job where-object",
-  management: [
-    "add-content clear-content copy-item get-childitem get-content get-item get-location get-process",
-    "move-item new-item pop-location push-location remove-item rename-item set-content set-location",
-    "start-process stop-process test-path",
-  ].join(" "),
-  utility: "invoke-expression invoke-restmethod invoke-webrequest select-object select-string write-host write-output",
-})) {
-  for (const name of names.split(" ")) {
-    cmdlets.add(name)
-    cmdlets.add(`microsoft.powershell.${module}\\${name}`)
-  }
-}
-
 function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefined): PolicyAction | undefined {
   if (!block) return undefined
   if (!shell || shell.kind === "unsupported") return "deny"
@@ -191,16 +176,27 @@ function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefin
   const uncertain = shell.uncertain || !shell.commands.length
   const decisions = shell.commands.map((command) => {
     const input = command.replaceAll("\\", "/")
-    const action = (fold: number) =>
-      evaluate(block.rules, input, (text, pattern) => glob(text, pattern.replaceAll("\\", "/"), fold), block.fallback)
-    if (shell.kind !== "powershell") return action(0)
-    const name = command.match(/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+(?=\s|$)/i)?.at(0)
-    if (!name) return action(0)
-    const folded = action(name.length)
-    if (cmdlets.has(name.toLowerCase())) return folded
+    const action = (text: string, fold: number) =>
+      evaluate(block.rules, text, (value, pattern) => glob(value, pattern.replaceAll("\\", "/"), fold))
+    if (shell.kind !== "powershell") return action(input, 0) ?? block.fallback
+    const name = command.match(/^\S+/)?.at(0) ?? ""
+    const names = spellings(name, shell.edition)
+    if (names) {
+      // Each spelling has its own last match. An unmatched sibling must not
+      // introduce a fallback that overrides an explicit rule.
+      const args = input.slice(name.length)
+      const result = names.reduce<PolicyAction | undefined>((value, key) => {
+        // Native targets of one-way aliases (e.g. Unix md -> mkdir) are not indexed.
+        const fold = spellings(key, shell.edition) ? key.length : 0
+        return restrict(value, action(key.replaceAll("\\", "/") + args, fold))
+      }, undefined)
+      return result ?? block.fallback
+    }
+    const literal = action(input, 0) ?? block.fallback
+    if (!/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+$/i.test(name)) return literal
     // An unknown Verb-Noun may be a case-sensitive native executable or a cmdlet.
     // Neither interpretation may grant access that the other would refuse.
-    return restrict(action(0), folded)
+    return restrict(literal, action(input, name.length) ?? block.fallback)
   })
   if (uncertain) return decisions.includes("deny") || block.fallback === "deny" ? "deny" : "ask"
   return decisions.reduce<PolicyAction | undefined>((value, next) => restrict(value, next), undefined) ?? block.fallback

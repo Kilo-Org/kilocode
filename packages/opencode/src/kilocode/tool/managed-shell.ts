@@ -1,4 +1,4 @@
-import type { PolicyShell } from "@kilocode/kilo-gateway/permission-policy"
+import { type PolicyShell, spellings } from "@kilocode/kilo-gateway/permission-policy"
 import { Shell } from "@opencode-ai/core/shell"
 import { posix } from "node:path"
 import type { Node } from "web-tree-sitter"
@@ -50,10 +50,13 @@ const LOCATIONS = new Set([
 
 type Word = { text: string; value: string | undefined }
 
-export function shellKind(shell: string): PolicyShell["kind"] {
-  if (Shell.ps(shell)) return "powershell"
+export function interpreter(shell: string) {
   const name = Shell.name(shell)
-  return name === "bash" || name === "zsh" ? name : "unsupported"
+  if (!Shell.ps(shell)) return { kind: name === "bash" || name === "zsh" ? name : "unsupported" } as const
+  return {
+    kind: "powershell",
+    edition: process.platform !== "win32" ? "unix" : name === "powershell" ? "desktop" : "windows",
+  } as const
 }
 
 function covered(node: Node) {
@@ -113,14 +116,15 @@ export function classify(
   shell: string,
   input: string,
   files: ReadonlySet<string>,
+  alias?: (node: Node, name: string, cmdlet: string) => void,
 ): { managedShell: PolicyShell; paths: Set<string> } {
-  const kind = shellKind(shell)
+  const runtime = interpreter(shell)
   const commands = new Set<string>()
   const paths = new Set<string>()
-  if (kind === "unsupported") return { managedShell: { kind, commands: [], uncertain: true }, paths }
+  if (runtime.kind === "unsupported") return { managedShell: { ...runtime, commands: [], uncertain: true }, paths }
 
-  const ps = kind === "powershell"
-  const zsh = kind === "zsh"
+  const ps = runtime.kind === "powershell"
+  const zsh = runtime.kind === "zsh"
   const structural = ps ? PS : UNIX
   let uncertain = root.hasError || NONSPACE.test(input.slice(0, root.startIndex) + input.slice(root.endIndex))
   let location = false
@@ -206,7 +210,8 @@ export function classify(
     // In `coproc cat file`, the grammar puts cat on the parent and file in the command head.
     const first = zsh && node.parent?.type === "coprocess_statement" && node.parent.childForFieldName("name")
     const word = ps ? head : first || head?.namedChild(0)
-    const name = word && literal(word, ps)
+    const symbolic = ps && word?.type === "command_name" && (word.text === "?" || word.text === "%")
+    const name = symbolic ? word.text : word && literal(word, ps)
     const elements = ps ? node.childForFieldName("command_elements") : undefined
     const args = (ps ? (elements?.namedChildren ?? []) : node.childrenForFieldName("argument")).filter(
       (arg): arg is Node => !!arg,
@@ -249,15 +254,17 @@ export function classify(
       commands.add([name, ...words.map((arg) => arg.text)].join(" "))
       return record(name.slice(1), words)
     }
-    if (!name || !NAME.test(name)) {
+    if (!name || (!symbolic && !NAME.test(name))) {
       uncertain = true
       if (word) visit(word)
       return
     }
     record(name, words)
     const key = ps ? name.toLowerCase() : name
-    if (DISPATCH.has(key)) uncertain = true
-    if (LOCATIONS.has(key)) location = true
+    const canonical = ps ? (spellings(key, runtime.edition)?.at(0) ?? key) : key
+    if (canonical !== key) alias?.(node, key, canonical)
+    if (DISPATCH.has(key) || DISPATCH.has(canonical)) uncertain = true
+    if (LOCATIONS.has(key) || LOCATIONS.has(canonical)) location = true
   }
 
   function visit(node: Node) {
@@ -283,7 +290,11 @@ export function classify(
 
   visit(root)
   return {
-    managedShell: { kind, commands: [...commands], uncertain: uncertain || !commands.size || (location && count > 1) },
+    managedShell: {
+      ...runtime,
+      commands: [...commands],
+      uncertain: uncertain || !commands.size || (location && count > 1),
+    },
     paths,
   }
 }

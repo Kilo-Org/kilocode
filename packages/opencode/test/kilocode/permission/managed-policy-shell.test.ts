@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { MemberPolicySchema } from "@kilocode/kilo-gateway/permission-policy"
+import { MemberPolicySchema, spellings } from "@kilocode/kilo-gateway/permission-policy"
+import { Shell } from "@opencode-ai/core/shell"
 import { Effect } from "effect"
+import { Process } from "@/util/process"
 import * as Managed from "../../../src/kilocode/permission/managed"
 import type { PolicyState } from "../../../src/kilocode/permission/managed-context"
 import { classifyShell } from "../../../src/tool/shell"
@@ -89,7 +91,8 @@ describe("managed shell policy authorization", () => {
     )
     expect(denied).toMatchObject({ refused: "denied" })
 
-    const ps = (command: string) => ({ kind: "powershell" as const, commands: [command], uncertain: false })
+    const ps = (command: string) =>
+      ({ kind: "powershell", edition: "unix", commands: [command], uncertain: false }) as const
     expect(await authorize({ permission: "bash", patterns: ["GET-HELP"], managedShell: ps("GET-HELP") }, layers)).toMatchObject({
       ask: true,
     })
@@ -143,7 +146,7 @@ describe("managed shell policy authorization", () => {
     expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: bash }, layers)).toMatchObject({
       refused: "denied",
     })
-    const pwsh = { kind: "powershell" as const, commands: ["git status"], uncertain: false }
+    const pwsh = { kind: "powershell", edition: "unix", commands: ["git status"], uncertain: false } as const
     expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: pwsh }, layers)).toMatchObject({
       ask: false,
       enforced: true,
@@ -355,4 +358,74 @@ describe("managed shell policy authorization", () => {
       ),
     ).toMatchObject({ ask: true })
   })
+
+  test("enforces alias conflicts on parsed PowerShell commands without rewriting executable paths or arguments", async () => {
+    const check = async (command: string, shell = "pwsh") => {
+      const { managedShell } = await scan(command, shell)
+      return authorize({ permission: "bash", patterns: [command], managedShell }, [
+        allow([
+          { pattern: "Get-ChildItem Internal *", action: "deny" },
+          { pattern: "gci *", action: "allow" },
+          { pattern: "GC File", action: "ask" },
+          { pattern: "Get-Content *", action: "allow" },
+          { pattern: "Where-Object *", action: "deny" },
+          { pattern: "ForEach-Object *", action: "deny" },
+          { pattern: "Start-Job *", action: "deny" },
+        ]),
+        allow([{ pattern: "dir Restricted", action: "deny" }]),
+      ])
+    }
+    for (const command of [
+      "GCI Internal",
+      "Get-ChildItem Restricted",
+      "Write-Output OK; DiR Internal",
+      "dir | ? Name",
+      "dir | % Name",
+      "dir | ? { $_.Name }",
+      "sajb job",
+    ]) {
+      expect(await check(command)).toMatchObject({ refused: "denied" })
+    }
+    expect(await check("Get-Content File")).toMatchObject({ ask: true })
+    for (const command of ["Get-Content file", "GCI internal", "gci.exe Internal", ".\\gci Internal"]) {
+      expect(await check(command)).toMatchObject({ ask: false, enforced: true })
+    }
+    expect(await check("gci Internal", bashBin)).toMatchObject({ ask: false, enforced: true })
+  })
+
+  for (const name of process.platform === "win32" ? ["pwsh", "powershell"] : ["pwsh"]) {
+    const shell = Bun.which(name)
+    if (!shell) continue
+    test(`matches stock aliases and native commands reported by ${name} without profiles`, async () => {
+      const script = "Get-Alias | Where-Object { -not $_.Source } | ForEach-Object { $_.Name + '=' + $_.Definition }"
+      const rows = await Process.lines([shell, ...Shell.args(shell, script, process.cwd())])
+      expect(rows).toContain("gci=Get-ChildItem")
+      const { managedShell } = await scan("GCI", shell)
+      if (managedShell.kind !== "powershell") throw new Error("Expected PowerShell")
+      for (const row of rows) {
+        const [alias, target] = row.toLowerCase().split("=")
+        expect(spellings(alias, managedShell.edition)?.at(0), row).toBe(target)
+      }
+      const layers = [
+        allow([
+          { pattern: "Get-ChildItem *", action: "deny" },
+          { pattern: "dir *", action: "allow" },
+          { pattern: "Invoke-WebRequest *", action: "deny" },
+          { pattern: "Where-Object *", action: "deny" },
+        ]),
+      ]
+      const check = async (command: string) => {
+        const { managedShell } = await scan(command, shell)
+        return authorize({ permission: "bash", patterns: [command], managedShell }, layers)
+      }
+      expect(await check("DiR")).toMatchObject({ refused: "denied" })
+      expect(await check("ls")).toMatchObject(
+        rows.includes("ls=Get-ChildItem") ? { refused: "denied" } : { ask: false },
+      )
+      expect(await check("curl")).toMatchObject(
+        rows.includes("curl=Invoke-WebRequest") ? { refused: "denied" } : { ask: false },
+      )
+      expect(await check("where.exe")).toMatchObject({ ask: false, enforced: true })
+    }, 20_000)
+  }
 })
