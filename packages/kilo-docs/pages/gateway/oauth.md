@@ -210,7 +210,7 @@ GET https://uts.kiloapps.io/authorize
 | `client_id` | Yes | Your Client ID Metadata Document URL (self-service), or your Kilo-assigned partner `client_id`. |
 | `redirect_uri` | Conditional | Required when your document registers multiple URIs, uses an ephemeral loopback port, or uses a Kilo-assigned partner `client_id`. Optional for a self-service CIMD client with exactly one registered redirect URI. |
 | `scope` | Yes | Any allowed combination of `kilo-gateway:inference`, `kilo-gateway:profile.read`, `openid`, and `email` (where `email` requires `openid`). |
-| `resource` | Recommended | `https://ai-gateway.kilo.ai` (for gateway scopes; OIDC scopes identify the issuer and do not require an RFC 8707 `resource`). |
+| `resource` | Recommended | `https://ai-gateway.kilo.ai` for gateway scopes (also valid on mixed requests such as `scope=openid kilo-gateway:inference` because OIDC scopes target the issuer and are excluded from `resource` matching; omit `resource` for OIDC-only requests). |
 | `code_challenge` | Yes | `BASE64URL(SHA256(ASCII(code_verifier)))`, 43 characters. |
 | `code_challenge_method` | Yes | `S256` |
 | `state` | Recommended | A fresh unpredictable value per attempt, at most 1024 characters. |
@@ -227,7 +227,7 @@ After signing in to Kilo, the user sees a consent page showing your `client_name
 
 The organization picker preselects the organization of the user's most recent active consent for your app. The `org` parameter only decides the preselection when the account holds no active organization consent for your app, and the user can always change the selection. Treat `org` as a hint, not as a binding request. When your app needs a specific organization, read the issued token's `org` claim.
 
-Approving is a sensitive action. A plain `Allow` completes the request without another passkey check when the browser sign-in is less than 10 minutes old, when this browser session already passed a passkey step-up in the last 10 minutes, or when the approved organization already holds an active consent for your app with the exact requested scope set. Otherwise the page labels its button `Allow with passkey` and runs the passkey check. When the browser sign-in is more than 10 minutes old and no recent step-up exists, the user must pass that check or sign in again.
+Approving is a sensitive action. A plain `Allow` completes the request without another passkey check when the browser sign-in is less than 10 minutes old, when this browser session already passed a passkey step-up in the last 10 minutes, or when the approved organization already holds an active consent for your app with the exact requested scope and `resource` set. Otherwise the page labels its button `Allow with passkey` and runs the passkey check. When the browser sign-in is more than 10 minutes old and no recent step-up exists, the user must pass that check or sign in again.
 
 For loopback and custom-scheme callbacks, Kilo shows a "Continue to the app" confirmation page when it reuses an existing consent. The hand-off completes only when the user submits that page. This stops a page load, an image, or a link from silently delivering a code to a local listener or scheme handler. It does not prove which local app owns the port or scheme. PKCE and your `state` check bind the code to your app.
 
@@ -608,7 +608,7 @@ Content-Type: application/x-www-form-urlencoded
 
 Send `client_id` and `token` (the refresh token). Revoking a refresh token ends the whole grant family. A successful call answers `200` with an empty body. Passing a JWT access token answers `400 unsupported_token_type`.
 
-`/revoke` leaves the remembered consent row active, so for self-service CIMD clients, reconnecting the same client, organization, and scopes does not prompt again (Kilo-assigned partner client IDs still show the full browser consent review on reconnect). Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
+`/revoke` leaves the remembered consent row active, so for self-service CIMD clients, reconnecting the same client, organization, scopes, and canonical `resource` set does not prompt again (Kilo-assigned partner client IDs still show the full browser consent review on reconnect). Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
 
 `POST https://uts.kiloapps.io/introspect` requires first-party DPoP client authentication per RFC 7662 section 2.1 and returns `400 unauthorized_client` for third-party public clients.
 
