@@ -29,29 +29,34 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   account_busy: "Another Kilo account operation is in progress. Try again in a moment.",
   rate_limited: "Too many organization changes. Try again shortly.",
   organization_access_blocked: "Access to the selected Kilo organization is blocked.",
-  inactive: "Your Kilo sign-in is inactive. Sign in again to switch organizations.",
   invalid_request: "The organization switch request is no longer valid. Try again.",
   not_available_in_this_mode: "Organization switching is not available in this session mode.",
   store_unavailable: "Could not update the local Kilo account store. Try again.",
   unavailable: "Kilo account service is temporarily unavailable. Try again shortly.",
 }
 
+const INACTIVE_MESSAGE = "Your Kilo sign-in is inactive. Sign in again to switch organizations."
+
 function record(value: unknown): value is { [key: string]: unknown } {
   return typeof value === "object" && value !== null
 }
 
 /** Map a managed organization switch error into a readable message for TUI toasts. */
-export function organizationSwitchError(error: unknown, fallback: string): string {
-  if (!record(error)) return fallback
-  const message = typeof error.message === "string" && error.message.trim().length > 0 ? error.message.trim() : undefined
-  if (message) return message
-  const code = typeof error.error === "string" ? error.error : undefined
-  if (code === "rate_limited") {
-    const seconds = typeof error.retryAfterSeconds === "number" ? error.retryAfterSeconds : undefined
-    if (seconds !== undefined && seconds > 0) return `Too many organization changes. Try again in ${seconds} seconds.`
-    return ERROR_MESSAGES.rate_limited
+export function organizationSwitchError(error: unknown, fallback: string, status?: number): string {
+  if (record(error)) {
+    const message =
+      typeof error.message === "string" && error.message.trim().length > 0 ? error.message.trim() : undefined
+    if (message) return message
+    const code = typeof error.error === "string" ? error.error : undefined
+    if (code === "rate_limited") {
+      const seconds = typeof error.retryAfterSeconds === "number" ? error.retryAfterSeconds : undefined
+      if (seconds !== undefined && seconds > 0)
+        return `Too many organization changes. Try again in ${seconds} seconds.`
+      return ERROR_MESSAGES.rate_limited
+    }
+    if (code && Object.hasOwn(ERROR_MESSAGES, code)) return ERROR_MESSAGES[code]
   }
-  if (code && Object.hasOwn(ERROR_MESSAGES, code)) return ERROR_MESSAGES[code]
+  if (status === 401) return INACTIVE_MESSAGE
   return fallback
 }
 
@@ -140,7 +145,10 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
           return
         }
         if (!ctrl.signal.aborted) {
-          toast.show({ message: organizationSwitchError(err, props.fallback), variant: "error" })
+          toast.show({
+            message: organizationSwitchError(err, props.fallback, result.response?.status),
+            variant: "error",
+          })
           if (owns()) dialog.clear()
         }
         return
@@ -161,7 +169,14 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
     if (!committed) return
     try {
       await props.onCommitted(owns)
-    } catch {
+    } catch (error) {
+      console.warn("Organization switch committed, but post-commit refresh failed:", error)
+      void sync.bootstrap({ fatal: false }).catch(() => undefined)
+      props.onRefresh?.()
+      toast.show({
+        variant: "warning",
+        message: "Organization changed, but refreshing the workspace failed.",
+      })
       if (owns()) dialog.clear()
     }
   })
@@ -229,14 +244,13 @@ export async function startKiloOrganizationSwitch(input: {
     return { status: "pending", challenge: started.data }
   }
   if (input.signal.aborted) {
-    const err: unknown = started.error
-    const code = record(err) && typeof err.error === "string" ? err.error : undefined
-    if (code !== "account_busy") {
+    const status = started.response?.status
+    if (status === undefined || status >= 500) {
       void input.client.kilo.organization
         .cancel({ scope: "policy" }, { signal: AbortSignal.timeout(5_000) })
         .catch(() => undefined)
     }
-    return { status: "failed", error: started.error, httpStatus: started.response?.status }
+    return { status: "failed", error: started.error, httpStatus: status }
   }
   if (started.response?.status === 404) {
     const legacy = await input.client.kilo.organization.set(

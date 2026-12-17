@@ -190,7 +190,11 @@ for (const outcome of [
       }
       if (request.method === "DELETE") return json(true)
       if (url.pathname === "/kilo/organization/complete") {
-        return orgCompleteGate.promise
+        const aborted = Promise.withResolvers<Response>()
+        const fail = () => aborted.reject(new DOMException("Aborted", "AbortError"))
+        if (request.signal.aborted) fail()
+        else request.signal.addEventListener("abort", fail, { once: true })
+        return Promise.race([orgCompleteGate.promise, aborted.promise])
       }
       if (url.pathname === "/kilo/organization/start" || url.pathname === "/kilo/organization") {
         seen.orgSet = true
@@ -511,12 +515,16 @@ for (const outcome of [
         await wait(() => app.captureCharFrame().includes("BCDF-GHJK"))
         await wait(() => wire.some((item) => item.path === "/kilo/organization/complete"))
         if (orgChallengeDismissed) {
+          const before = { ...catalog }
           app.mockInput.pressEscape()
           await wait(() => wire.some((item) => item.method === "DELETE" && item.path === "/kilo/organization"))
+          expect(wire.find((item) => item.path === "/kilo/organization/complete")?.signal.aborted).toBe(true)
           expect(wire.find((item) => item.method === "DELETE" && item.path === "/kilo/organization")).toMatchObject({
             query: "org-attempt-1",
             scope: "policy",
           })
+          await app.flush()
+          expect(catalog.disposed).toBe(before.disposed)
           expect(exited).toBeUndefined()
           return
         }

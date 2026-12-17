@@ -104,7 +104,10 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
             }
             if (closed) void sync.bootstrap({ fatal: false }).catch(() => undefined)
             if (!closed)
-              toast.show({ message: organizationSwitchError(outcome.error, "Failed to set organization"), variant: "error" })
+              toast.show({
+                message: organizationSwitchError(outcome.error, "Failed to set organization", outcome.httpStatus),
+                variant: "error",
+              })
             return
           }
           await finish(() => !closed)

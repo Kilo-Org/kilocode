@@ -17,7 +17,7 @@ import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { managedAccountOperation } from "../../src/kilocode/account/http"
 import { accountFailure, ingestOwnerId, managedAccount, serveAccount } from "../../src/kilocode/account/serve"
-import { formatAccountStatus } from "../../src/kilocode/account/status"
+import { runAccountStatus } from "../../src/kilocode/account/status"
 import { AccountContextError } from "../../src/kilocode/permission/account-context-wire"
 import { ManagedAccountApiError } from "../../src/kilocode/account/wire"
 import { readIngestOwner } from "../../src/kilocode/session/ingest-owner"
@@ -3003,20 +3003,35 @@ test("non-interactive serve sign-in for a locked SSO org commits fail-closed unt
   expect(base.counts.events).toBe(1)
 })
 
-test("formatAccountStatus reflects organizationRequired when Personal becomes available on server", () => {
-  const status = formatAccountStatus({
-    binary: "kilo",
-    organizationRequired: true,
-    context: {
-      account: grant.sub,
-      expiresAt: Date.now() + 60_000,
-      profile: { email: profile.email, organizations: [] },
-      state: { status: "available", hasPersonalAccount: true, lockedOrganizationId: null, organizations: [] },
-    },
+test("runAccountStatus threads stored organizationRequired through readAccountStatus when Personal becomes available on server", async () => {
+  const base = fixture()
+  base.storeState.record = { phase: "active", grant, organizationRequired: "organization_locked" }
+  base.storeState.version = "v-org-req"
+  base.issuer.organizations = async () => ({
+    account: grant.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: profile.email, organizations: [] },
+    state: { status: "available", hasPersonalAccount: true, lockedOrganizationId: null, organizations: [] },
   })
-  expect(status).toContain("organization authorization required")
-  expect(status).toContain("kilo account personal")
-  expect(status).not.toContain("Selected account: Personal")
+  const lines: string[] = []
+  const log = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+    lines.push(args.map(String).join(" "))
+  })
+  try {
+    const exit = await runAccountStatus({
+      run: async (use) => use(base.store, base.issuer),
+      readVersion: () => base.store.version(),
+      binary: "kilo",
+      signal: AbortSignal.timeout(5_000),
+    })
+    expect(exit).toBe(0)
+  } finally {
+    log.mockRestore()
+  }
+  const output = lines.join("\n")
+  expect(output).toContain("organization authorization required")
+  expect(output).toContain("kilo account personal")
+  expect(output).not.toContain("Selected account: Personal")
 })
 
 test("selecting Personal after an admin lifts an org lock clears organizationRequired and admits gateway work", async () => {

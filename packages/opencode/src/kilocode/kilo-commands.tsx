@@ -355,7 +355,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                       }
                       if (!signal.aborted)
                         toast.show({
-                          message: organizationSwitchError(outcome.error, "Failed to switch team"),
+                          message: organizationSwitchError(outcome.error, "Failed to switch team", outcome.httpStatus),
                           variant: "error",
                         })
                       return

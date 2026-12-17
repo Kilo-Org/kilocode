@@ -94,8 +94,8 @@ describe("startKiloOrganizationSwitch", () => {
     })
   })
 
-  test("cancels a pending server attempt if the caller signal aborted before start settled", async () => {
-    const cancelled: string[] = []
+  test("cancels a pending server attempt with full scope params if the caller signal aborted before start settled", async () => {
+    const cancelled: unknown[] = []
     const ctrl = new AbortController()
     const client = mockClient({
       start: async () => {
@@ -113,25 +113,71 @@ describe("startKiloOrganizationSwitch", () => {
         }
       },
       cancel: async (params) => {
-        const id = (params as { attemptID?: string } | undefined)?.attemptID
-        if (id) cancelled.push(id)
+        cancelled.push(params)
         return { data: true, response: new Response(null, { status: 200 }) }
       },
     })
     const res = await startKiloOrganizationSwitch({ client, organizationId: "org-1", signal: ctrl.signal })
     expect(res.status).toBe("failed")
-    expect(cancelled).toEqual(["att-aborted"])
+    if (res.status === "failed") {
+      expect(res.error).toBeInstanceOf(DOMException)
+      expect((res.error as DOMException).name).toBe("AbortError")
+      expect(res.httpStatus).toBeUndefined()
+    }
+    expect(cancelled).toEqual([{ attemptID: "att-aborted", scope: "policy" }])
+  })
+
+  test("cancels unscoped policy attempt only on ambiguous aborted start errors, never on definitive 4xx refusals", async () => {
+    const cancelled: unknown[] = []
+    const ctrlAmbiguous = new AbortController()
+    const ambiguousClient = mockClient({
+      start: async () => {
+        ctrlAmbiguous.abort()
+        return { error: new DOMException("Aborted", "AbortError"), response: undefined }
+      },
+      cancel: async (params) => {
+        cancelled.push(params)
+        return { data: true, response: new Response(null, { status: 200 }) }
+      },
+    })
+    const r1 = await startKiloOrganizationSwitch({
+      client: ambiguousClient,
+      organizationId: "org-1",
+      signal: ctrlAmbiguous.signal,
+    })
+    expect(r1.status).toBe("failed")
+    expect(cancelled).toEqual([{ scope: "policy" }])
+
+    const cancelledDefinitive: unknown[] = []
+    const ctrlBusy = new AbortController()
+    const busyClient = mockClient({
+      start: async () => {
+        ctrlBusy.abort()
+        return { error: { error: "account_busy" }, response: new Response(null, { status: 409 }) }
+      },
+      cancel: async (params) => {
+        cancelledDefinitive.push(params)
+        return { data: true, response: new Response(null, { status: 200 }) }
+      },
+    })
+    const r2 = await startKiloOrganizationSwitch({
+      client: busyClient,
+      organizationId: "org-1",
+      signal: ctrlBusy.signal,
+    })
+    expect(r2).toEqual({ status: "failed", error: { error: "account_busy" }, httpStatus: 409 })
+    expect(cancelledDefinitive).toEqual([])
   })
 })
 
 describe("organizationSwitchError & ambiguity detection", () => {
-  test("maps managed error codes and preserves explicit AccountContextError messages", () => {
+  test("maps managed error codes, HTTP 401 inactive status, and preserves explicit AccountContextError messages", () => {
     expect(organizationSwitchError({ error: "denied" }, "fallback")).toContain("denied")
     expect(organizationSwitchError({ error: "expired" }, "fallback")).toContain("expired")
     expect(organizationSwitchError({ error: "browser_unavailable" }, "fallback")).toContain("browser")
     expect(organizationSwitchError({ error: "account_mismatch" }, "fallback")).toContain("same Kilo account")
     expect(organizationSwitchError({ error: "organization_access_blocked" }, "fallback")).toContain("blocked")
-    expect(organizationSwitchError({ error: "inactive" }, "fallback")).toContain("inactive")
+    expect(organizationSwitchError(undefined, "fallback", 401)).toContain("inactive")
     expect(organizationSwitchError({ error: "store_unavailable" }, "fallback")).toContain("store")
     expect(organizationSwitchError({ error: "unavailable" }, "fallback")).toContain("unavailable")
     expect(organizationSwitchError({ error: "invalid_request" }, "fallback")).toContain("no longer valid")
