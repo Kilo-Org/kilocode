@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import { HEADER_ORGANIZATIONID, type ClientContextState } from "@kilocode/kilo-gateway"
+import type { OrganizationRequired } from "./store"
 import { z } from "zod"
 import { AccountContextError } from "../permission/account-context-wire"
 import {
@@ -116,7 +117,14 @@ type FlowState =
   | { phase: "cooldown"; retryNotBefore: number }
 
 /** `organization` is the stored organization selection of the record this lease was read from. */
-type Lease = { version: string | null; oauth: AccountClient; grant: Grant; organization?: string; policy?: PolicyGrant }
+type Lease = {
+  version: string | null
+  oauth: AccountClient
+  grant: Grant
+  organization?: string
+  policy?: PolicyGrant
+  organizationRequired?: OrganizationRequired
+}
 type RelayBinding = { accountVersion: string; environment: Environment; owner: string }
 type Snapshot = {
   lease: Lease
@@ -140,8 +148,22 @@ const staleRead = Symbol("stale managed account read")
 const STORE_READ_WAIT_MS = 3_000
 const STORE_BUSY_RETRY_MS = 100
 
+const blockedContextReasons: Readonly<Record<string, true>> = {
+  organization_access_blocked: true,
+  organization_locked: true,
+  locked_organization_access_blocked: true,
+  personal_account_disabled: true,
+  lock_conflict: true,
+  locked_elsewhere: true,
+}
+
 export function accountFailure(error: unknown): Failed {
-  return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
+  if (error instanceof AccountError) return failure(error.reason, error.retryAfterSeconds)
+  if (error instanceof AccountContextError) {
+    if (Object.hasOwn(blockedContextReasons, error.reason)) return failure("organization_access_blocked")
+    if (error.reason === "credential_rejected") return failure("inactive")
+  }
+  return failure("unavailable")
 }
 
 function fail(
@@ -346,7 +368,7 @@ export function managedAccount(
           // The only identity a reconnect may attach without asking is one this store already published after a
           // verified profile exchange; anything else waits for the user's confirmation below.
           const prior = reconnect ? store.verifiedSubject() : null
-          const { result, policy } = await enroll(
+          const { result, policy, organizationRequired } = await enroll(
             store,
             oauth,
             flow === "device" ? "device" : "browser",
@@ -421,7 +443,9 @@ export function managedAccount(
           const projection = project(profile, projectedVersion(version, organization), organization)
           // A window preference is resolved by the next read, so this sign-in never serves the stored selection instead.
           if (scope.window && !preference) startupDefault = { sub: grant.sub, sid: grant.sid }
-          cached = preference ? undefined : { lease: { version, grant, oauth, organization, policy }, projection, expiresAt }
+          cached = preference
+            ? undefined
+            : { lease: { version, grant, oauth, organization, policy, organizationRequired }, projection, expiresAt }
           published = preference ? undefined : { version, organization }
           state = {
             phase: "idle",
@@ -522,8 +546,16 @@ export function managedAccount(
     check()
     const selected = await effectiveOrganization(local.record, oauth, signal, check, local.windowDefault)
     check()
+    const organizationRequired = selected.policy ? undefined : local.record.organizationRequired
     return {
-      lease: { version: local.version, grant, oauth, organization: selected.org, policy: selected.policy },
+      lease: {
+        version: local.version,
+        grant,
+        oauth,
+        organization: selected.org,
+        policy: selected.policy,
+        organizationRequired,
+      },
       projection: project(profile, projectedVersion(local.version, selected.org), selected.org),
       expiresAt,
     }
@@ -641,6 +673,8 @@ export function managedAccount(
           published = { version: loaded.lease.version, organization: loaded.lease.organization }
         } else snapshot = hit
         if (!includeBalance) return snapshot.projection
+        // An account awaiting required-organization authorization has no personal billing scope yet.
+        if (snapshot.lease.organizationRequired && !snapshot.lease.policy) return snapshot.projection
         const { grant, oauth, version: leaseVersion } = snapshot.lease
         const { expiresAt } = snapshot
         const generation = flightGeneration
@@ -1018,7 +1052,10 @@ export function managedAccount(
     const snapshot = cached
     if (status.state !== "signed_in" || (accountVersion !== undefined && status.version !== accountVersion) || !snapshot)
       throw fail("inactive")
-    const { grant, oauth, organization, policy, version: stamp } = snapshot.lease
+    const { grant, oauth, organization, policy, organizationRequired, version: stamp } = snapshot.lease
+    if (organizationRequired && !policy) {
+      throw fail("organization_access_blocked", undefined, "Authorize your required Kilo organization to continue")
+    }
     // An unversioned caller binds to the tenant it started with: a refresh of the same lease keeps it current,
     // while a cleared or switched organization selection does not.
     const sameTenant = () => {
@@ -1110,7 +1147,12 @@ export function managedAccount(
             return run(async (store) => {
               if (retry?.aborted || store.version() !== snapshot.stamp || !snapshot.isCurrent()) return
               const record = await store.read(AbortSignal.timeout(STORE_READ_WAIT_MS))
-              if (record?.phase !== "active" || record.grant.sub !== store.verifiedSubject() || !snapshot.isCurrent())
+              if (
+                record?.phase !== "active" ||
+                (record.organizationRequired && !record.policy) ||
+                record.grant.sub !== store.verifiedSubject() ||
+                !snapshot.isCurrent()
+              )
                 return
               return ingestOwnerId(snapshot.env, record.grant.sub)
             })
@@ -1135,7 +1177,13 @@ export function managedAccount(
     if (!snapshot) return
     const { state: status } = await read()
     const lease = cached?.lease
-    if (status.state !== "signed_in" || lease?.version !== snapshot.stamp || !snapshot.isCurrent()) return
+    if (
+      status.state !== "signed_in" ||
+      lease?.version !== snapshot.stamp ||
+      (lease.organizationRequired && !lease.policy) ||
+      !snapshot.isCurrent()
+    )
+      return
     const { grant, oauth } = lease
     const owner = ingestOwnerId(snapshot.env, grant.sub)
     if (owner !== expectedOwner) return
@@ -1177,6 +1225,7 @@ export function managedAccount(
         if (status.state !== "signed_in") throw fail(status.state === "failed" ? status.reason : "account_busy")
         const snapshot = cached
         if (snapshot?.lease.version !== stamp) throw fail("account_busy")
+        if (snapshot.lease.organizationRequired && !snapshot.lease.policy) return undefined
         const { grant, oauth } = snapshot.lease
         return oauth.eventTicket(grant, base, signal, check)
       },
@@ -1234,8 +1283,8 @@ export function managedAccount(
     if (status.state !== "signed_in" || !snapshot) {
       throw fail(status.state === "pending" ? "sign_in_in_progress" : "inactive")
     }
-    const { grant, oauth, version: stamp, organization, policy } = snapshot.lease
-    if (!options?.personal && organization !== policy?.org) {
+    const { grant, oauth, version: stamp, organization, policy, organizationRequired } = snapshot.lease
+    if ((organizationRequired && !policy) || (!options?.personal && organization !== policy?.org)) {
       throw fail("organization_access_blocked", undefined, "Authorize the selected organization to use hosted sessions")
     }
     const tenant = { organization, policy }
@@ -1326,11 +1375,21 @@ export function managedAccount(
       const stamp = store.version()
       // The organization this process last verified for the same store version names the relay's projection.
       const organization = published?.version === stamp ? published.organization : undefined
-      return { grant: record.grant, oauth, version: stamp, organization }
+      return {
+        grant: record.grant,
+        oauth,
+        version: stamp,
+        organization,
+        policy: record.policy,
+        organizationRequired: record.organizationRequired,
+      }
     })
     signal.throwIfAborted()
     checkLiveConnectBinding(binding)
     if (leaseVersion(lease) !== binding.accountVersion) throw fail("inactive")
+    if (lease.organizationRequired && !lease.policy) {
+      throw fail("organization_access_blocked", undefined, "Authorize your required Kilo organization to continue")
+    }
     return lease
   }
 
@@ -1355,6 +1414,9 @@ export function managedAccount(
     if (status.state === "pending") throw fail("sign_in_in_progress")
     const lease = cached?.lease
     if (!lease || leaseVersion(lease) !== status.version) throw fail("inactive")
+    if (lease.organizationRequired && !lease.policy) {
+      throw fail("organization_access_blocked", undefined, "Authorize your required Kilo organization to continue")
+    }
     const binding = { accountVersion: status.version, environment: env, owner: ingestOwnerId(env, lease.grant.sub) }
     const owner = state
     checkLiveConnectBinding(binding)

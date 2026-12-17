@@ -16,7 +16,9 @@ import { Effect, Fiber, Layer, Schema } from "effect"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { managedAccountOperation } from "../../src/kilocode/account/http"
-import { managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { accountFailure, ingestOwnerId, managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { runAccountStatus } from "../../src/kilocode/account/status"
+import { AccountContextError } from "../../src/kilocode/permission/account-context-wire"
 import { ManagedAccountApiError } from "../../src/kilocode/account/wire"
 import { readIngestOwner } from "../../src/kilocode/session/ingest-owner"
 import { Session } from "../../src/session/session"
@@ -24,7 +26,7 @@ import { Storage } from "../../src/storage/storage"
 import { TestConfig } from "../fixture/config"
 import { testEffect } from "../lib/effect"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore } from "../../src/kilocode/account/store"
-import { AccountError, client, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
+import { AccountError, client, environment, type AccountClient, type ValidatedProfile } from "../../src/kilocode/account/uts"
 import { PROVIDER, provider } from "../../src/kilocode/session-hosting/kilo-cloud"
 import type { Provider } from "../../src/kilocode/session-hosting/types"
 import { testHostedEnv } from "./session-hosting/hosted-account-fixture"
@@ -705,7 +707,7 @@ test.each(["locked", "disabled"])(
   },
 )
 
-test.each(["context", "policy", "consent"])(
+test.each(["context", "policy"])(
   "fresh enrollment fails instead of publishing a policy-less account for a required organization: %s",
   async (fault) => {
     const { account, issuer, issued, storeState, events } = fixture()
@@ -738,8 +740,7 @@ test.each(["context", "policy", "consent"])(
         },
       }
     }
-    if (fault === "consent") issuer.silentPolicy = async () => undefined
-    else issuer.silentPolicy = async (target) => ({ ...grant, org: target })
+    issuer.silentPolicy = async (target) => ({ ...grant, org: target })
     if (fault === "policy")
       issuer.policy = async () => {
         throw new AccountError("Kilo token service refused the policy request", "denied")
@@ -780,16 +781,20 @@ test.each(["mismatch", "unavailable", "no-org"])(
         state: { status: "available", organizations: [], hasPersonalAccount: false, lockedOrganizationId: null },
       }
     }
+    const expected =
+      fault === "mismatch"
+        ? "account_mismatch"
+        : fault === "no-org"
+          ? "organization_access_blocked"
+          : "unavailable"
     const challenge = await account.start("device")
     issued.resolve(grant)
-    await rejects(account.complete(challenge.attemptID), {
-      reason: fault === "mismatch" ? "account_mismatch" : "unavailable",
-    })
+    await rejects(account.complete(challenge.attemptID), { reason: expected })
     expect(storeState.record).toBeUndefined()
     expect(events).toContain("revoking")
     expect(events).toContain("revoke")
     expect(await account.read()).toMatchObject({
-      state: { state: "failed", reason: fault === "mismatch" ? "account_mismatch" : "unavailable" },
+      state: { state: "failed", reason: expected },
     })
   },
 )
@@ -2860,3 +2865,221 @@ test.each(["cancel", "disconnect", "logout"] as const)(
     }
   },
 )
+
+test("accountFailure preserves AccountContextError reasons instead of collapsing them to unavailable", () => {
+  expect(
+    accountFailure(
+      new AccountContextError({
+        reason: "locked_organization_access_blocked",
+        message: "Access to the required Kilo organization is blocked.",
+      }),
+    ),
+  ).toEqual({ state: "failed", reason: "organization_access_blocked" })
+  expect(
+    accountFailure(new AccountContextError({ reason: "lock_conflict", message: "Multiple organizations restrict this account" })),
+  ).toEqual({ state: "failed", reason: "organization_access_blocked" })
+  expect(
+    accountFailure(new AccountContextError({ reason: "credential_rejected", message: "Credential rejected" })),
+  ).toEqual({ state: "failed", reason: "inactive" })
+})
+
+test("non-interactive serve sign-in for a locked SSO org commits fail-closed until the org is authorized", async () => {
+  using server = policyServer()
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policyGrant = {
+    sub: grant.sub,
+    key: grant.key,
+    org,
+    sid: policySid,
+    refresh:
+      "kilo_rt_" +
+      Buffer.from(policySid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url"),
+  }
+  const base = fixture()
+  let gatewayCalls = 0
+  base.issuer.silentPolicy = async () => undefined
+  base.issuer.organizations = async () => ({
+    account: grant.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: profile.email, organizations: [{ id: org, name: "Locked SSO Org", role: "member" }] },
+    state: {
+      status: "available",
+      hasPersonalAccount: false,
+      lockedOrganizationId: org,
+      lockedOrganization: { status: "available", name: "Locked SSO Org" },
+      organizations: [{ id: org, managed: true }],
+    },
+  })
+  base.issuer.gateway = async () => {
+    gatewayCalls++
+    return Response.json({ ok: true })
+  }
+  let ingestCalls = 0
+  base.issuer.ingestCredential = async () => {
+    ingestCalls++
+    return "ingest-token"
+  }
+  base.issuer.policy = async () => ({ access: "policy-token", expiresAt: Date.now() + 60_000, origin: server.url.origin })
+  base.issuer.acquirePolicy = async (_target, _owner, display, _open, _signal, receive) => {
+    display({
+      kind: "device",
+      url: "http://localhost:8800/device",
+      completeUrl: "http://localhost:8800/device#user_code=LMNP-QRST",
+      code: "LMNP-QRST",
+      expiresAt: Date.now() + 60_000,
+    })
+    await receive(policyGrant, true)
+    return policyGrant
+  }
+  base.store.rememberPolicy = async () => {}
+  base.store.cachePolicy = async () => {}
+
+  const managed = managedAccount(
+    (use) => use(base.store, base.issuer),
+    () => base.store.version(),
+    () => base.clock.now,
+    60_000,
+    { window: true },
+  )
+
+  // 1. Background enrollment succeeds in a fail-closed organizationRequired state (never revoking the grant).
+  const auth = await managed.start("device")
+  base.issued.resolve(grant)
+  await managed.complete(auth.attemptID)
+  expect(base.storeState.record).toMatchObject({
+    phase: "active",
+    grant: { sub: grant.sub },
+    organizationRequired: "organization_locked",
+  })
+
+  // 2. Profile read succeeds (so VS Code / TUI can show the org picker) and skips personal balance.
+  const prof = await managed.profile(false, AbortSignal.timeout(5_000))
+  expect("profile" in prof).toBe(true)
+  if ("profile" in prof) {
+    expect(prof.organization).toBeUndefined()
+    expect(prof.balance).toBeUndefined()
+  }
+  expect(base.counts.balance).toBe(0)
+
+  // 3. Gateway, Cloud Sessions, Hosted Account, Ingest, Presence, and Live Connect ALL fail closed before the required org is authorized.
+  const current = await managed.read()
+  expect(current.state.state).toBe("signed_in")
+  const ver = current.state.state === "signed_in" ? current.state.version! : ""
+  const owner = ingestOwnerId(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), grant.sub)
+  await rejects(managed.gateway(ver, "http://localhost:3010/api/v1/models", {}), { reason: "organization_access_blocked" })
+  await rejects(managed.readSessions([], AbortSignal.timeout(5_000)), { reason: "organization_access_blocked" })
+  await rejects(managed.hostedAccount({ personal: true }), { reason: "organization_access_blocked" })
+  expect(await managed.sessionIngestCredential(owner)).toBeUndefined()
+  expect(ingestCalls).toBe(0)
+  const presenceBefore = managed.presenceSession()
+  expect(presenceBefore).toBeDefined()
+  expect(await presenceBefore!.requestTicket("http://localhost:3010", AbortSignal.timeout(5_000))).toBeUndefined()
+  expect(base.counts.events).toBe(0)
+  await rejects(managed.liveConnectCredential(), { reason: "organization_access_blocked" })
+  expect(gatewayCalls).toBe(0)
+
+  // 4. Authorizing the required org clears organizationRequired and unblocks gateway dispatch.
+  const started = await managed.startOrganization(org, "device", async () => {}, AbortSignal.timeout(5_000))
+  expect(started).toMatchObject({ status: "pending", kind: "device", code: "LMNP-QRST" })
+  if (started.status !== "pending") throw new Error("expected pending")
+  expect(await managed.completeOrganization(started.attemptID, AbortSignal.timeout(5_000))).toBe(true)
+  expect(base.storeState.record).toEqual({ phase: "active", grant, policy: policyGrant })
+
+  const after = await managed.read()
+  expect(after.state.state).toBe("signed_in")
+  const afterVer = after.state.state === "signed_in" ? after.state.version! : ""
+  const res = await managed.gateway(afterVer, "http://localhost:3010/api/v1/models", {})
+  expect(res.status).toBe(200)
+  expect(gatewayCalls).toBe(1)
+  const ingestAfter = await managed.sessionIngestCredential(owner)
+  expect(ingestAfter?.token).toBe("ingest-token")
+  expect(ingestCalls).toBe(1)
+  const presenceAfter = managed.presenceSession()
+  expect(presenceAfter).toBeDefined()
+  const ticketAfter = await presenceAfter!.requestTicket("http://localhost:3010", AbortSignal.timeout(5_000))
+  expect(ticketAfter?.status).toBe(200)
+  expect(base.counts.events).toBe(1)
+})
+
+test("runAccountStatus threads stored organizationRequired through readAccountStatus when Personal becomes available on server", async () => {
+  const base = fixture()
+  base.storeState.record = { phase: "active", grant, organizationRequired: "organization_locked" }
+  base.storeState.version = "v-org-req"
+  base.issuer.organizations = async () => ({
+    account: grant.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: profile.email, organizations: [] },
+    state: { status: "available", hasPersonalAccount: true, lockedOrganizationId: null, organizations: [] },
+  })
+  const lines: string[] = []
+  const log = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+    lines.push(args.map(String).join(" "))
+  })
+  try {
+    const exit = await runAccountStatus({
+      run: async (use) => use(base.store, base.issuer),
+      readVersion: () => base.store.version(),
+      binary: "kilo",
+      signal: AbortSignal.timeout(5_000),
+    })
+    expect(exit).toBe(0)
+  } finally {
+    log.mockRestore()
+  }
+  const output = lines.join("\n")
+  expect(output).toContain("organization authorization required")
+  expect(output).toContain("kilo account personal")
+  expect(output).not.toContain("Selected account: Personal")
+})
+
+test("selecting Personal after an admin lifts an org lock clears organizationRequired and admits gateway work", async () => {
+  const { account: managed, issuer, issued, storeState } = fixture()
+  const org = randomUUID()
+  const expiresAt = Date.now() + 60_000
+  let locked = true
+  let gatewayCalls = 0
+  issuer.organizations = async () => ({
+    account: grant.sub,
+    expiresAt,
+    profile: { email: profile.email, organizations: [{ id: org, name: "Locked SSO Org", role: "member" }] },
+    state: locked
+      ? {
+          status: "available",
+          hasPersonalAccount: false,
+          lockedOrganizationId: org,
+          lockedOrganization: { name: "Locked SSO Org", status: "available" },
+          organizations: [{ id: org, managed: true }],
+        }
+      : {
+          status: "available",
+          hasPersonalAccount: true,
+          lockedOrganizationId: null,
+          organizations: [{ id: org, managed: true }],
+        },
+  })
+  issuer.silentPolicy = async () => undefined
+  issuer.gateway = async () => {
+    gatewayCalls++
+    return new Response(JSON.stringify({ ok: true }), { status: 200 })
+  }
+
+  const started = await managed.start("device")
+  issued.resolve(grant)
+  await managed.complete(started.attemptID)
+  expect(storeState.record).toMatchObject({ phase: "active", organizationRequired: "organization_locked" })
+
+  // Admin lifts the org lock and enables Personal access; selecting Personal clears organizationRequired.
+  locked = false
+  const switched = await managed.startOrganization(null, "auto", async () => {}, AbortSignal.timeout(5_000))
+  expect(switched).toEqual({ status: "completed" })
+  expect(storeState.record).toMatchObject({ phase: "active" })
+  expect(storeState.record && "organizationRequired" in storeState.record ? storeState.record.organizationRequired : undefined).toBeUndefined()
+
+  const after = await managed.read(true)
+  const afterVer = after.state.state === "signed_in" ? after.state.version! : ""
+  const res = await managed.gateway(afterVer, "http://localhost:3010/api/v1/models", {})
+  expect(res.status).toBe(200)
+  expect(gatewayCalls).toBe(1)
+})

@@ -413,6 +413,38 @@ try {
   assert.equal(trigger().disabled, false)
   assert.match(alert()?.textContent ?? "", /approval expired/)
 
+  // A local browser challenge shows status, Open Browser, and Cancel (with no device code or countdown).
+  await open()
+  await press(option("Org Two"))
+  const browserSwitch = switchPost()
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: browserSwitch.requestID,
+    organizationId: "org-2",
+    kind: "browser",
+    url: "https://kilo.test/authorize",
+  })
+  assert.notEqual(root.querySelector(".org-device-challenge"), null)
+  assert.equal(root.querySelector(".org-device-challenge-code"), null, "browser challenge renders no device code")
+  assert.equal(root.querySelector(".org-device-challenge-expiry"), null, "browser challenge renders no countdown")
+  assert.match(root.querySelector('[role="status"]')?.textContent ?? "", /browser/i)
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-open")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "openExternal", url: "https://kilo.test/authorize" })
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-cancel")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "cancelOrganizationSwitch", requestID: browserSwitch.requestID })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: browserSwitch.requestID,
+    organizationId: "org-2",
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(root.querySelector(".org-device-challenge"), null)
+  assert.equal(trigger().disabled, false)
+
   // A selection the account no longer lists stays an unavailable account rather than a pick prompt.
   await push({ type: "profileData", data: { ...managed, currentOrgId: "org-gone" } })
   assert.match(trigger().textContent ?? "", /Unavailable account/)

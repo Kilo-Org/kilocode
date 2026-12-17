@@ -11,6 +11,7 @@ import type {
   ProfileData,
   ProviderUsageData,
   DeviceAuthState,
+  OrganizationSwitchChallengeMessage,
   OrganizationSwitchResultMessage,
 } from "../../types/messages"
 import { ProviderUsageCards } from "./ProviderUsageCards"
@@ -69,15 +70,7 @@ const shownAccount = (profile: ProfileData | null | undefined): string | undefin
 type Attempt =
   | { kind: "idle" }
   | { kind: "pending"; requestID: string; target: string }
-  | {
-      kind: "challenge"
-      requestID: string
-      target: string
-      url: string
-      completeUrl?: string
-      code: string
-      expiresAt: number
-    }
+  | { kind: "challenge"; requestID: string; target: string; challenge: OrganizationSwitchChallengeMessage }
   | { kind: "failed"; result: OrganizationSwitchResultMessage; target: string; origin: string | undefined }
 
 const ProfileView: Component<ProfileViewProps> = (props) => {
@@ -122,15 +115,11 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     }
     if (message.type === "organizationSwitchChallenge") {
       if (state.kind !== "pending" || state.requestID !== message.requestID) return
-      const { url, completeUrl, code, expiresAt } = message
       setAttempt({
         kind: "challenge",
         requestID: state.requestID,
         target: state.target,
-        url,
-        completeUrl,
-        code,
-        expiresAt,
+        challenge: message,
       })
       return
     }
@@ -494,10 +483,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   <Show when={challenge()}>
                     {(state) => (
                       <OrgDeviceChallenge
-                        url={state().url}
-                        completeUrl={state().completeUrl}
-                        code={state().code}
-                        expiresAt={state().expiresAt}
+                        challenge={state().challenge}
                         onCancel={() =>
                           vscode.postMessage({ type: "cancelOrganizationSwitch", requestID: state().requestID })
                         }

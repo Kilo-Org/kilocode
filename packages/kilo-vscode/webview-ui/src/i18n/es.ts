@@ -1396,6 +1396,7 @@ export const dict = {
   "profile.policyOrganization.challenge":
     "Confirma este código en la página que se abrió en tu navegador para cambiar de organización.",
   "profile.policyOrganization.challengeExpires": "El código caduca en {{time}}",
+  "profile.policyOrganization.browserChallenge": "Completa el cambio de organización en tu navegador.",
   "profile.policyOrganization.accountMismatch":
     "Aprueba el cambio en el navegador con la misma cuenta de Kilo que usas en VS Code.",
   "profile.switchingAccount": "Cambiando de cuenta…",

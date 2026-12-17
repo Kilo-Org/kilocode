@@ -1364,6 +1364,7 @@ export const dict = {
     "تعداد تغییرات سازمان بیش از حد است. {{seconds}} ثانیه دیگر دوباره تلاش کنید.",
   "profile.policyOrganization.challenge": "برای تغییر سازمان، این کد را در صفحه‌ای که در مرورگر شما باز شد تأیید کنید.",
   "profile.policyOrganization.challengeExpires": "کد تا {{time}} دیگر منقضی می‌شود",
+  "profile.policyOrganization.browserChallenge": "تغییر سازمان را در مرورگر خود تکمیل کنید.",
   "profile.policyOrganization.accountMismatch":
     "تغییر را در مرورگر با همان حساب Kilo که در VS Code استفاده می‌کنید تأیید کنید.",
   "profile.switchingAccount": "در حال تغییر حساب…",

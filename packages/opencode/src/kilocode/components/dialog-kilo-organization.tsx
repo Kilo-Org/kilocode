@@ -12,6 +12,12 @@ import { useToast } from "@tui/ui/toast"
 import { DialogSelect } from "@tui/ui/dialog-select"
 import type { Organization } from "@kilocode/kilo-gateway"
 import { getOrganizationOptions, getDefaultOrganizationSelection } from "@kilocode/kilo-gateway/tui"
+import {
+  DialogKiloOrganizationChallenge,
+  isAmbiguousSwitchFailure,
+  organizationSwitchError,
+  startKiloOrganizationSwitch,
+} from "./kilo-organization-switch.js"
 
 // These types are OpenCode-internal and imported at runtime
 type UseSDK = any
@@ -53,40 +59,42 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
       title={`Select Account (${props.userEmail})`}
       options={options}
       current={defaultSelection}
-      onSelect={async (option: any) => {
+      onSelect={async (option: { value: string | null }) => {
+        const orgId = option.value
+        const name = orgId ? (props.organizations.find((item) => item.id === orgId)?.name ?? orgId) : "Personal"
+        const finish = async (canReplace: () => boolean) => {
+          await sdk.client.instance.dispose()
+          await sync.bootstrap({ fatal: false }).catch(() => undefined)
+          if (!canReplace()) return
+          dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
+        }
         try {
-          const orgId = option.value
-
-          // Update auth to include organization ID using server endpoint
-          const result = await sdk.client.kilo.organization.set(
-            {
-              organizationId: orgId,
-              scope: "policy",
-            },
-            { signal: cancel.signal },
-          )
-          if (result.data !== true) {
-            // The SDK returns { error } (it does not throw) for fetch aborts, transport
-            // failures, and post-commit revocation-pending answers. Those outcomes are
-            // ambiguous — the switch may have committed — and the active organization alone
-            // cannot prove it (reselecting the current org, or a concurrent switch, would
-            // falsely match). So never guess: refresh account state in the background and
-            // close the picker rather than prompt for a duplicate approval.
-            const err = result.error
-            const pendingRevocation =
-              typeof err === "object" && err !== null && "error" in err && err.error === "revocation_pending"
-            const ambiguous =
-              cancel.signal.aborted ||
-              (err instanceof DOMException && err.name === "AbortError") ||
-              pendingRevocation ||
-              result.response === undefined ||
-              result.response.status >= 500
-            if (ambiguous) {
+          const outcome = await startKiloOrganizationSwitch({
+            client: sdk.client,
+            organizationId: orgId,
+            signal: cancel.signal,
+          })
+          if (outcome.status === "pending") {
+            if (closed || cancel.signal.aborted) return
+            dialog.replace(() => (
+              <DialogKiloOrganizationChallenge
+                challenge={outcome.challenge}
+                title={`Authorize ${name}`}
+                client={sdk.client}
+                fallback="Failed to set organization"
+                onCommitted={finish}
+              />
+            ))
+            return
+          }
+          if (outcome.status === "failed") {
+            const check = isAmbiguousSwitchFailure(outcome.error, outcome.httpStatus, cancel.signal.aborted)
+            if (check.ambiguous) {
               void sync.bootstrap({ fatal: false }).catch(() => undefined)
               if (!closed) {
                 toast.show({
                   variant: "warning",
-                  message: pendingRevocation
+                  message: check.pendingRevocation
                     ? "Organization change left previous grant revocation pending. Account state is refreshing."
                     : "Could not confirm whether the organization switch completed. Account state is refreshing.",
                 })
@@ -96,23 +104,15 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
             }
             if (closed) void sync.bootstrap({ fatal: false }).catch(() => undefined)
             if (!closed)
-              toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })
+              toast.show({
+                message: organizationSwitchError(outcome.error, "Failed to set organization", outcome.httpStatus),
+                variant: "error",
+              })
             return
           }
-
-          // The switch committed even if the picker was dismissed while it ran: reconcile
-          // account state (never the dialog stack) so the catalog cannot stay stale.
-          await sdk.client.instance.dispose()
-          await sync.bootstrap({ fatal: false }).catch(() => undefined)
-          if (closed) return
-
-          // Proceed to model selection
-          dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
+          await finish(() => !closed)
         } catch (error) {
           if (closed || cancel.signal.aborted) {
-            // Aborted after the request was sent: the switch may have committed, so re-read
-            // account state in the background without disposing (commit is unproven) and
-            // without touching the dialog stack.
             void sync.bootstrap({ fatal: false }).catch(() => undefined)
             return
           }

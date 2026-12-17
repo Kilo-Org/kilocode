@@ -1838,3 +1838,52 @@ test("retries revoke only on explicit unavailability and does not refresh an ina
   expect(delays).toEqual([2000])
   expect(revoked).toBe(2)
 })
+
+test("acquire falls back to device flow when browser open fails and browserFallback is enabled", async () => {
+  const displayed: Parameters<Display>[0][] = []
+  let deviceCalls = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      const form = new URLSearchParams(await request.text())
+      if (request.url === issuer + "/device_authorization") {
+        deviceCalls++
+        return Response.json({
+          device_code: "dev_fallback",
+          user_code: "BCDF-GHJK",
+          verification_uri: issuer + "/device",
+          verification_uri_complete: issuer + "/device#user_code=BCDF-GHJK",
+          interval: 1,
+          expires_in: 60,
+        })
+      }
+      expect(request.url).toBe(issuer + "/token")
+      expect(form.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+      return tokens(grant.refresh)
+    }),
+    async () => {},
+  )
+  let openCalls = 0
+  const failingOpen = async () => {
+    openCalls++
+    throw new Error("xdg-open failed")
+  }
+  const acquired = await oauth.acquire(
+    "browser",
+    key,
+    (challenge) => displayed.push(challenge),
+    failingOpen,
+    signal,
+    true,
+  )
+  expect(acquired).toEqual(grant)
+  expect(openCalls).toBe(1)
+  expect(deviceCalls).toBe(1)
+  expect(displayed.map((c) => c.kind)).toEqual(["browser", "device"])
+  expect(displayed[1]).toMatchObject({ kind: "device", code: "BCDF-GHJK" })
+
+  // With browserFallback=false, browser launch failure must stay a typed browser_unavailable refusal.
+  await rejects(oauth.acquire("browser", key, () => {}, failingOpen, signal, false), {
+    reason: "browser_unavailable",
+  })
+})

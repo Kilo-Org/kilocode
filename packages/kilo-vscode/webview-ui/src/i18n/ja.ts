@@ -1365,6 +1365,7 @@ export const dict = {
   "profile.policyOrganization.challenge":
     "組織を変更するには、ブラウザーで開いたページでこのコードを確認してください。",
   "profile.policyOrganization.challengeExpires": "コードの有効期限まで {{time}}",
+  "profile.policyOrganization.browserChallenge": "ブラウザで組織の変更を完了してください。",
   "profile.policyOrganization.accountMismatch":
     "VS Code と同じ Kilo アカウントを使い、ブラウザーで変更を承認してください。",
   "profile.switchingAccount": "アカウントを切り替え中…",

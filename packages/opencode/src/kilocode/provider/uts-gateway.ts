@@ -219,7 +219,11 @@ function failure(error: NonNullable<KiloModelsResult["error"]>): CatalogFailure 
 }
 
 function reason(error: unknown): CatalogFailure {
-  if (error instanceof GatewayReauthorizationRequired || issuerRefusal(error) !== undefined)
+  if (
+    error instanceof GatewayReauthorizationRequired ||
+    (error instanceof AccountError && error.reason === "organization_access_blocked") ||
+    issuerRefusal(error) !== undefined
+  )
     return { kind: "unauthorized" }
   return { kind: transient(error) ? "network" : "http" }
 }
@@ -396,7 +400,10 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
   const unavailable = (item: CatalogFailure, error?: unknown): CatalogResult => ({
     status: "unavailable",
     message:
-      error instanceof GatewayReauthorizationRequired ? error.message : "The managed Kilo model catalog is unavailable.",
+      error instanceof GatewayReauthorizationRequired ||
+      (error instanceof AccountError && error.reason === "organization_access_blocked")
+        ? error.message
+        : "The managed Kilo model catalog is unavailable.",
     failure: item,
   })
   const entry: Entry = { key, expires: Date.now() + CATALOG_TTL_MS, pending: Promise.resolve(undefined) }

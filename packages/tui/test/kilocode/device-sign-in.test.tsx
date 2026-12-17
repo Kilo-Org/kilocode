@@ -46,6 +46,8 @@ for (const outcome of [
   "approved with organizations",
   "approved organizations while another dialog opened",
   "organization switch dismissed while pending",
+  "organization switch pending device challenge approved",
+  "organization switch pending device challenge dismissed",
   "reconnect confirmation approved",
   "reconnect confirmation dismissed",
   "reconnect confirmation unknown then committed",
@@ -76,6 +78,10 @@ for (const outcome of [
     const orgs = outcome === "approved with organizations"
     const gatedProfile = outcome === "approved organizations while another dialog opened"
     const orgDismissed = outcome === "organization switch dismissed while pending"
+    const orgChallengeApproved = outcome === "organization switch pending device challenge approved"
+    const orgChallengeDismissed = outcome === "organization switch pending device challenge dismissed"
+    const orgChallenge = orgChallengeApproved || orgChallengeDismissed
+    const orgCompleteGate = Promise.withResolvers<Response>()
     const blockedContext = outcome === "approved with unavailable organization context"
     const lockedOrg = outcome === "approved locked to the selected organization"
     const profileDown = outcome === "approved with policy profile unavailable"
@@ -127,7 +133,7 @@ for (const outcome of [
     async function fetch(input: RequestInfo | URL, init?: RequestInit) {
       const request = new Request(input, init)
       const url = new URL(request.url)
-      if (!url.pathname.startsWith("/provider/kilo/oauth") && url.pathname !== "/kilo/profile" && url.pathname !== "/kilo/organization") {
+      if (!url.pathname.startsWith("/provider/kilo/oauth") && url.pathname !== "/kilo/profile" && !url.pathname.startsWith("/kilo/organization")) {
         return calls.fetch(request)
       }
       wire.push({
@@ -183,11 +189,29 @@ for (const outcome of [
         })
       }
       if (request.method === "DELETE") return json(true)
-      if (url.pathname === "/kilo/organization") {
+      if (url.pathname === "/kilo/organization/complete") {
+        const aborted = Promise.withResolvers<Response>()
+        const fail = () => aborted.reject(new DOMException("Aborted", "AbortError"))
+        if (request.signal.aborted) fail()
+        else request.signal.addEventListener("abort", fail, { once: true })
+        return Promise.race([orgCompleteGate.promise, aborted.promise])
+      }
+      if (url.pathname === "/kilo/organization/start" || url.pathname === "/kilo/organization") {
         seen.orgSet = true
         if (pendingCommitted) return json({ error: "revocation_pending" }, { status: 409 })
         if (unknownSwitch) return json({ name: "UnknownError", data: { message: "boom" } }, { status: 500 })
-        if (!orgDismissed) return json(true)
+        if (orgChallenge && url.pathname.endsWith("/start")) {
+          return json({
+            status: "pending",
+            attemptID: "org-attempt-1",
+            kind: "device",
+            url: "https://uts.example.invalid/device",
+            completeUrl: "https://uts.example.invalid/device#user_code=BCDF-GHJK",
+            code: "BCDF-GHJK",
+            expiresAt: Date.now() + 60_000,
+          })
+        }
+        if (!orgDismissed) return json(url.pathname.endsWith("/start") ? { status: "completed" } : true)
         // Like a real fetch under an aborted signal: the request never answers, it rejects,
         // and the SDK surfaces that rejection as an { error } result.
         const aborted = Promise.withResolvers<Response>()
@@ -246,7 +270,7 @@ for (const outcome of [
           profile: {
             email: "test@example.invalid",
             organizations:
-              legacy || orgs || orgDismissed || pendingCommitted || unknownSwitch ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
+              legacy || orgs || orgDismissed || orgChallenge || pendingCommitted || unknownSwitch ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
             hasPersonalAccount: true,
           },
           currentOrgId: null,
@@ -448,11 +472,11 @@ for (const outcome of [
         expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
         expect(wire.at(-1)).toMatchObject({ path: "/kilo/profile", method: "GET", scope: "policy" })
         app.mockInput.pressEnter()
-        await wait(() => wire.some((item) => item.path === "/kilo/organization"))
-        expect(wire.find((item) => item.path === "/kilo/organization")).toMatchObject({
+        await wait(() => wire.some((item) => item.path === "/kilo/organization/start"))
+        expect(wire.find((item) => item.path === "/kilo/organization/start")).toMatchObject({
           method: "POST",
           scope: "policy",
-          body: { organizationId: "fixture-org" },
+          body: { organizationId: "fixture-org", flow: "auto" },
         })
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         expect(exited).toBeUndefined()
@@ -480,7 +504,34 @@ for (const outcome of [
         await app.flush()
         expect(app.captureCharFrame()).toContain("Another dialog")
         expect(app.captureCharFrame()).not.toContain("Select Account")
-        expect(wire.some((item) => item.path === "/kilo/organization")).toBe(false)
+        expect(wire.some((item) => item.path.startsWith("/kilo/organization"))).toBe(false)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (orgChallenge) {
+        callback.resolve(json(true))
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        app.mockInput.pressEnter()
+        await wait(() => app.captureCharFrame().includes("BCDF-GHJK"))
+        await wait(() => wire.some((item) => item.path === "/kilo/organization/complete"))
+        if (orgChallengeDismissed) {
+          const before = { ...catalog }
+          app.mockInput.pressEscape()
+          await wait(() => wire.some((item) => item.method === "DELETE" && item.path === "/kilo/organization"))
+          expect(wire.find((item) => item.path === "/kilo/organization/complete")?.signal.aborted).toBe(true)
+          expect(wire.find((item) => item.method === "DELETE" && item.path === "/kilo/organization")).toMatchObject({
+            query: "org-attempt-1",
+            scope: "policy",
+          })
+          await app.flush()
+          expect(catalog.disposed).toBe(before.disposed)
+          expect(exited).toBeUndefined()
+          return
+        }
+        const before = { ...catalog }
+        orgCompleteGate.resolve(json(true))
+        await wait(() => catalog.disposed > before.disposed && catalog.lists > before.lists)
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         expect(exited).toBeUndefined()
         return
       }
@@ -489,8 +540,8 @@ for (const outcome of [
         await wait(() => app.captureCharFrame().includes("Fixture Organization"))
         const before = { ...catalog }
         app.mockInput.pressEnter()
-        await wait(() => wire.some((item) => item.path === "/kilo/organization"))
-        const call = wire.find((item) => item.path === "/kilo/organization")!
+        await wait(() => wire.some((item) => item.path === "/kilo/organization/start"))
+        const call = wire.find((item) => item.path === "/kilo/organization/start")!
         app.mockInput.pressKey("o", { ctrl: true })
         await wait(() => app.captureCharFrame().includes("Another dialog"))
         expect(call.signal.aborted).toBe(true)
@@ -624,6 +675,7 @@ for (const outcome of [
       refreshGate.resolve(json({ all: [], default: {}, connected: [] }))
       profileGate.resolve(json({ profile: { email: "test@example.invalid", organizations: [] }, currentOrgId: null }))
       orgGate.resolve(json(true))
+      orgCompleteGate.resolve(json(false))
       app.renderer.destroy()
     }
   })

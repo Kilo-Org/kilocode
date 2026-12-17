@@ -55,7 +55,11 @@ export async function runAccount(args: string[], binary: string): Promise<number
         openAccountBrowser,
         signal,
         verifyOrganizationSelection(org ?? null, signal),
-        org ? loginFlow(device, process.stdin.isTTY && process.stdout.isTTY) : "browser",
+        org
+          ? loginFlow(device, process.stdin.isTTY && process.stdout.isTTY) === "device"
+            ? "device"
+            : "auto"
+          : "browser",
       )
       console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
       return 0

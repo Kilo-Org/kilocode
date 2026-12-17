@@ -63,7 +63,11 @@ function formatSelectedStatus(
   return `Signed in to Kilo\nSelected organization: ${label}`
 }
 
-function formatUnselectedStatus(binary: string, context: ClientContextResult | undefined): string {
+function formatUnselectedStatus(
+  binary: string,
+  context: ClientContextResult | undefined,
+  organizationRequired?: boolean,
+): string {
   const state = context?.state
   if (state?.status === "conflict") {
     return "Signed in to Kilo\nSelected organization: none (multiple organizations restrict this account; contact an organization administrator)"
@@ -82,6 +86,9 @@ function formatUnselectedStatus(binary: string, context: ClientContextResult | u
     if (!state.hasPersonalAccount) {
       return `Signed in to Kilo\nSelected organization: none (personal account disabled; run \`${binary} account select-organization <id>\`)`
     }
+    if (organizationRequired) {
+      return `Signed in to Kilo\nSelected organization: none (organization authorization required; run \`${binary} account personal\` or \`${binary} account select-organization <id>\`)`
+    }
     return "Signed in to Kilo\nSelected account: Personal"
   }
   return "Signed in to Kilo\nSelected organization: none (account context unavailable)"
@@ -90,11 +97,12 @@ function formatUnselectedStatus(binary: string, context: ClientContextResult | u
 export function formatAccountStatus(input: {
   readonly binary: string
   readonly selectedOrg?: string
+  readonly organizationRequired?: boolean
   readonly context?: ClientContextResult
 }): string {
-  const { binary, selectedOrg, context } = input
+  const { binary, selectedOrg, organizationRequired, context } = input
   if (selectedOrg) return formatSelectedStatus(binary, selectedOrg, context)
-  return formatUnselectedStatus(binary, context)
+  return formatUnselectedStatus(binary, context, organizationRequired)
 }
 
 function isDefinitiveAccountFailure(error: unknown): boolean {
@@ -106,12 +114,13 @@ function isDefinitiveAccountFailure(error: unknown): boolean {
 export async function readAccountStatus<TGrant extends Grant>(input: {
   readonly grant: TGrant
   readonly selectedOrg?: string
+  readonly organizationRequired?: boolean
   readonly binary: string
   readonly checkActive: (grant: TGrant, signal: AbortSignal) => Promise<boolean>
   readonly readContext: (grant: TGrant, signal: AbortSignal) => Promise<ClientContextResult>
   readonly signal: AbortSignal
 }): Promise<string> {
-  const { grant, selectedOrg, binary, checkActive, readContext, signal } = input
+  const { grant, selectedOrg, organizationRequired, binary, checkActive, readContext, signal } = input
   const inactiveError = () =>
     new AccountError("Kilo sign-in is inactive; run " + binary + " account logout before signing in again", "inactive")
   if (!(await checkActive(grant, signal))) throw inactiveError()
@@ -128,10 +137,12 @@ export async function readAccountStatus<TGrant extends Grant>(input: {
   if (context?.state.status === "unavailable" && context.state.reason === "credential_rejected") {
     if (!(await checkActive(grant, signal))) throw inactiveError()
   }
-  return formatAccountStatus({ binary, selectedOrg, context })
+  return formatAccountStatus({ binary, selectedOrg, organizationRequired, context })
 }
 
-export type LocalManagedAccountSummary = { state: "active"; organizationId?: string } | { state: "revoking" }
+export type LocalManagedAccountSummary =
+  | { state: "active"; organizationId?: string; organizationRequired?: boolean }
+  | { state: "revoking" }
 
 /**
  * The managed account this machine holds, read from the local store only: no issuer call, and no credential leaves
@@ -145,8 +156,11 @@ export async function readLocalManagedAccountSummary(
     if (localAccountVersion() === null) return undefined
     return await localAccount(async (store): Promise<LocalManagedAccountSummary | undefined> => {
       const record = await store.read(signal)
-      if (record?.phase === "active")
-        return record.policy ? { state: "active", organizationId: record.policy.org } : { state: "active" }
+      if (record?.phase === "active") {
+        if (record.policy) return { state: "active", organizationId: record.policy.org }
+        if (record.organizationRequired) return { state: "active", organizationRequired: true }
+        return { state: "active" }
+      }
       if (record?.phase === "revoking" || record?.phase === "verifying") return { state: "revoking" }
       return undefined
     })
@@ -175,6 +189,7 @@ export async function runAccountStatus(input: {
     return {
       grant: record.grant,
       selectedOrg: record.policy?.org,
+      organizationRequired: Boolean(record.organizationRequired && !record.policy),
       version: store.version(),
       oauth,
     }
@@ -182,6 +197,7 @@ export async function runAccountStatus(input: {
   const output = await readAccountStatus({
     grant: snapshot.grant,
     selectedOrg: snapshot.selectedOrg,
+    organizationRequired: snapshot.organizationRequired,
     binary,
     checkActive: snapshot.oauth.status,
     readContext: snapshot.oauth.organizations,

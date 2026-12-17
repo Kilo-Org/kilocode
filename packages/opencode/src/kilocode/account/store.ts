@@ -10,10 +10,20 @@ import { privateDirectory } from "./file"
 import { keyring, type AccountBackend, type KeyringFactory } from "./keyring"
 import { windowsAccountDirectory, windowsAccountFile } from "./windows-path"
 
+const OrganizationRequired = z.enum(["organization_locked", "personal_account_disabled"])
+export type OrganizationRequired = z.infer<typeof OrganizationRequired>
+
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
   z.strictObject({ phase: z.literal("verifying"), grant: Grant }),
-  z.strictObject({ phase: z.literal("active"), grant: Grant, policy: PolicyGrant.optional() }),
+  z
+    .strictObject({
+      phase: z.literal("active"),
+      grant: Grant,
+      policy: PolicyGrant.optional(),
+      organizationRequired: OrganizationRequired.optional(),
+    })
+    .refine((value) => !(value.policy && value.organizationRequired)),
   z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken, policy: PolicyGrant.optional() }),
 ])
 type Record = z.infer<typeof Record>
