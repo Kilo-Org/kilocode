@@ -1,0 +1,8 @@
+export { probeKiloServer, type KiloDaemonStatus } from "./backend.ts"
+export { buildDashboardSnapshot, DASHBOARD_URI, renderDashboardHtml, type DashboardSnapshot } from "./dashboard.ts"
+export { listMemories, recallMemory, redactSecrets, saveMemory, type MemoryCategory, type MemoryRecord } from "./memory.ts"
+export { extractDocument } from "./office.ts"
+export { inspectRepo, renderOverview, type OverviewSummary } from "./overview.ts"
+export { canonicalRoot, projectId, storageRoot, tokenize } from "./paths.ts"
+export { chunkSource, renderIndexStatus, searchCodebase, syncCodebaseIndex, type CodeChunk, type SearchStats } from "./search.ts"
+export { dispatchRpc, TOOL_DEFINITIONS, type JsonRpcRequest, type JsonRpcResponse } from "./server.ts"

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+export PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.bun/bin:${HOME}/.nvm/current/bin:${PATH:-/usr/bin:/bin}"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+if command -v bun >/dev/null 2>&1; then
+  exec bun "${SCRIPT_DIR}/../src/cli.ts" "$@"
+fi
+exec node "${SCRIPT_DIR}/../src/cli.ts" "$@"

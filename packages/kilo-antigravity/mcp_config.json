@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "server": {
+      "command": "/bin/sh",
+      "args": ["${PLUGIN_ROOT}/bin/kilo-antigravity-mcp"],
+      "env": {
+        "KILO_ANTIGRAVITY_DATA_DIR": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}
