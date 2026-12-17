@@ -152,19 +152,29 @@ describe("managed shell policy authorization", () => {
     expect(await authorize({ permission: "bash", patterns: ["git status"], managedShell: zsh }, layers)).toMatchObject({
       refused: "denied",
     })
-    expect(await authorize({ permission: "bash", patterns: ["git status"] }, layers)).toMatchObject({ refused: "denied" })
-  })
-
-  test("keeps a managed deny binding when local rules allow the shell", async () => {
-    const layers = [allow([{ pattern: "git diff *", action: "deny" }], "allow")]
-    const bash = { kind: "bash" as const, commands: ["git diff"], uncertain: false }
-    expect(await authorize({ permission: "bash", patterns: ["git diff"], managedShell: bash }, layers)).toMatchObject({
+    expect(await authorize({ permission: "bash", patterns: ["git status"] }, layers)).toMatchObject({
       refused: "denied",
     })
   })
 
+  test("distinguishes an enforced allow fallback from no managed decision", async () => {
+    const command = "touch ./policy-e2e-allowed.txt"
+    const { managedShell } = await scan(command, bashBin)
+    const request = { permission: "bash", patterns: [command], managedShell }
+    expect(await authorize(request, [allow()])).toMatchObject({ ask: false, enforced: true })
+    expect(await authorize(request, [{ schema_version: 2 }])).toMatchObject({ ask: false, enforced: false })
+  })
+
   test("uses real Bash parser decomposition before making the managed decision", async () => {
-    const layers = [allow([{ pattern: "printf *", action: "allow" }, { pattern: "git diff *", action: "deny" }], "ask")]
+    const layers = [
+      allow(
+        [
+          { pattern: "printf *", action: "allow" },
+          { pattern: "git diff *", action: "deny" },
+        ],
+        "ask",
+      ),
+    ]
     const decomposed = await scan("printf ready | grep ready", bashBin)
     expect(decomposed.managedShell).toMatchObject({
       kind: "bash",
@@ -173,7 +183,10 @@ describe("managed shell policy authorization", () => {
     })
     // A pipeline is understood: printf is allowed, grep is unmatched -> ask fallback.
     expect(
-      await authorize({ permission: "bash", patterns: ["printf ready | grep ready"], managedShell: decomposed.managedShell }, layers),
+      await authorize(
+        { permission: "bash", patterns: ["printf ready | grep ready"], managedShell: decomposed.managedShell },
+        layers,
+      ),
     ).toMatchObject({ ask: true })
 
     const denied = await scan("git diff --stat", bashBin)
@@ -205,15 +218,28 @@ describe("managed shell policy authorization", () => {
 
     const denied = await scan("Get-ChildItem Internal", "pwsh")
     expect(
-      await authorize({ permission: "bash", patterns: ["Get-ChildItem Internal"], managedShell: denied.managedShell }, layers),
+      await authorize(
+        { permission: "bash", patterns: ["Get-ChildItem Internal"], managedShell: denied.managedShell },
+        layers,
+      ),
+    ).toMatchObject({ refused: "denied" })
+
+    const command = "Microsoft.PowerShell.Management\\GET-CHILDITEM Internal"
+    const { managedShell } = await scan(command, "pwsh")
+    expect(managedShell).toMatchObject({ commands: [command], uncertain: false })
+    expect(
+      await authorize({ permission: "bash", patterns: [command], managedShell }, [
+        allow([{ pattern: "*Get-ChildItem*Internal *", action: "deny" }]),
+      ]),
     ).toMatchObject({ refused: "denied" })
 
     const nested = await scan("Write-Output $(Write-Output nested)", "pwsh")
     expect(nested.managedShell.uncertain).toBe(true)
     expect(
-      await authorize({ permission: "bash", patterns: ["Write-Output $(Write-Output nested)"], managedShell: nested.managedShell }, [
-        allow([{ pattern: "Write-Output *", action: "allow" }], "allow"),
-      ]),
+      await authorize(
+        { permission: "bash", patterns: ["Write-Output $(Write-Output nested)"], managedShell: nested.managedShell },
+        [allow([{ pattern: "Write-Output *", action: "allow" }], "allow")],
+      ),
     ).toMatchObject({ ask: true })
   })
 })

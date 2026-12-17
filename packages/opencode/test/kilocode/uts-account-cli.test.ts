@@ -502,7 +502,8 @@ if (process.platform !== "win32") {
             KILO_CONFIG_CONTENT: JSON.stringify({
               ...testProviderConfig(llm.url),
               model: "test/test-model",
-              shell: process.platform === "win32" ? "pwsh" : "/bin/bash",
+              shell: "/bin/bash",
+              permission: { bash: "allow" },
             }),
           },
           readyTimeoutMs: 60_000,
@@ -514,7 +515,7 @@ if (process.platform !== "win32") {
               ...(body && { method: "POST", body: JSON.stringify(body) }),
               signal: AbortSignal.timeout(15_000),
             })
-            return { status: res.status, body: await res.json() }
+            return { status: res.status, body: res.status === 204 ? undefined : await res.json() }
           })
         const state = () => req("/permission/policy")
         const reload = () => req("/instance/reload", {})
@@ -564,25 +565,17 @@ if (process.platform !== "win32") {
         expect(existsSync(join(home, "policy-probe"))).toBe(true)
         rmSync(join(home, "policy-probe"), { force: true })
 
-        // Model-driven bash tool calls exercise the real managed shell decision path.
+        // A local allow cannot override managed deny/ask. The touch probe checks dispatch
+        // when both permit it; the Core authorization test isolates the managed fallback.
         const e2e = yield* req("/session", {})
         expect(e2e.status).toBe(200)
         const eid = e2e.body.id
         if (typeof eid !== "string") throw new Error("Missing e2e session ID")
-        const send = (path: string, payload?: object) =>
-          Effect.promise(async () => {
-            const res = await fetch(server.url + path, {
-              headers: { "x-kilo-directory": home, "content-type": "application/json" },
-              ...(payload && { method: "POST", body: JSON.stringify(payload) }),
-              signal: AbortSignal.timeout(15_000),
-            })
-            return { status: res.status, body: payload ? undefined : await res.json() }
-          })
         yield* llm.tool("bash", { command: "git diff", description: "Denied by policy" })
-        yield* llm.tool("bash", { command: "touch ./policy-e2e-allowed.txt", description: "Allowed by fallback" })
+        yield* llm.tool("bash", { command: "touch ./policy-e2e-allowed.txt", description: "Create a local marker" })
         yield* llm.tool("bash", { command: "echo $(", description: "Uncertain decomposition" })
         yield* llm.text("Done")
-        const prompted = yield* send(`/session/${eid}/prompt_async`, {
+        const prompted = yield* req(`/session/${eid}/prompt_async`, {
           agent: "code",
           model: { providerID: "test", modelID: "test-model" },
           parts: [{ type: "text", text: "Run the shell checks" }],
@@ -590,28 +583,30 @@ if (process.platform !== "win32") {
         expect(prompted.status).toBe(204)
         const isRecord = (value: unknown): value is Record<string, unknown> =>
           typeof value === "object" && value !== null
-        const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []).map((item) => item)
-        const pending = yield* pollWithTimeout(
-          req("/permission", undefined).pipe(
-            Effect.map((result) => {
-              const items = records(result.body)
-              return items.some((item) => item.sessionID === eid && item.permission === "bash") ? items : undefined
-            }),
+        const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : [])
+        const request = yield* pollWithTimeout(
+          req("/permission").pipe(
+            Effect.map((result) =>
+              records(result.body).find((item) => item.sessionID === eid && item.permission === "bash"),
+            ),
           ),
           "Timed out waiting for uncertain shell approval request",
           "30 seconds",
         )
-        const request = pending.find((item) => item.sessionID === eid && item.permission === "bash")
-        const metadata = isRecord(request?.metadata) ? request.metadata : undefined
-        expect(metadata?.command).toBe("echo $(")
-        expect(yield* req(`/permission/${String(request?.id)}/reply`, { reply: "reject" })).toMatchObject({
+        expect(request).toMatchObject({
+          metadata: { command: "echo $(" },
+          managed: { revision: fixture.revision },
+          always: [],
+        })
+        expect(yield* req(`/permission/${String(request.id)}/reply`, { reply: "reject" })).toMatchObject({
           status: 200,
         })
         yield* pollWithTimeout(
           req("/session/status").pipe(
             Effect.map((result) => {
-              const status = isRecord(result.body) && isRecord(result.body[eid]) ? result.body[eid] : undefined
-              return !isRecord(status) || status.type !== "busy" ? true : undefined
+              if (result.status !== 200 || !isRecord(result.body)) return undefined
+              const status = result.body[eid]
+              return status === undefined || (isRecord(status) && status.type === "idle") ? true : undefined
             }),
           ),
           "Timed out waiting for session idle after shell checks",
@@ -621,15 +616,11 @@ if (process.platform !== "win32") {
         const parts = records(messages.body)
           .flatMap((message) => records(message.parts))
           .filter((part) => part.type === "tool" && part.tool === "bash")
-          .map((part) => {
-            const state = records([part.state]).at(0)
-            const input = records([state?.input]).at(0)
-            return [input?.command, state?.status]
-          })
-        expect(parts).toEqual([
-          ["git diff", "error"],
-          ["touch ./policy-e2e-allowed.txt", "completed"],
-          ["echo $(", "error"],
+          .map((part) => part.state)
+        expect(parts).toMatchObject([
+          { input: { command: "git diff" }, status: "error", metadata: { managedPermission: { reason: "denied" } } },
+          { input: { command: "touch ./policy-e2e-allowed.txt" }, status: "completed" },
+          { input: { command: "echo $(" }, status: "error" },
         ])
         expect(existsSync(join(home, "policy-e2e-allowed.txt"))).toBe(true)
         rmSync(join(home, "policy-e2e-allowed.txt"), { force: true })

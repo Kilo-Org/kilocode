@@ -2,4 +2,4 @@
 "@kilocode/cli": patch
 ---
 
-Enforce organization permission policy shell rules in Core v1 with one shared allow/ask/deny list and fallback across Bash and PowerShell, refusing disabled or unsupported interpreters and never auto-allowing uncertain commands.
+Enforce your organization's Bash and PowerShell rules. Refuse disabled shells and ask for approval or block execution when Kilo cannot safely analyze a command.
