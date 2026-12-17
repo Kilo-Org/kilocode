@@ -46,7 +46,9 @@ test("cleanName strips sampler_weights prefix, trailing -sampler suffix, and con
   expect(cleanName("sampler_weights/solitaire-sft")).toBe("solitaire-sft")
   expect(cleanName("sampler_weights/final")).toBe("final")
   expect(cleanName("sampler_weights/spoof\u202e\nname-sampler")).toBe("spoof name")
-  expect(cleanName("sampler_weights/zero\u200bwidth\u0085c1\u061cmark-sampler")).toBe("zero width c1 mark")
+  expect(cleanName("sampler_weights/zero\u200bwidth\u0085c1\u061cmark\ufe0fvs\u034fcgj-sampler")).toBe(
+    "zero width c1 mark vs cgj",
+  )
 })
 
 test("parsePrice, parseTimestamp, formatDollarRate, and stripInternalModelOptions handle edge cases safely", () => {
@@ -599,7 +601,10 @@ test("zero-width user_metadata keys cannot spoof reserved fact labels", async ()
     serverlessUrl: `${origin}/serverless.json`,
     cache: false,
   })
-  const facts = Object.values(models).find((m) => m.name === "spoof")?.options.facts as Array<{ label: string; value: string }>
+  const facts = Object.values(models).find((m) => m.name === "spoof")?.options.facts as Array<{
+    label: string
+    value: string
+  }>
   expect(facts.filter((fact) => fact.label === "Base model")).toHaveLength(1)
   expect(facts.filter((fact) => fact.label === "Expires")).toHaveLength(1)
   expect(facts).toContainEqual({ label: "note", value: "ok" })
@@ -640,39 +645,40 @@ test("partial discovery (training_runs failure) is not cached", async () => {
   expect(runsCalls).toBe(3)
 })
 
-test("v1 hook uses configured apiKey, custom env, and baseURL for discovery", async () => {
+test("v1 discovery ignores config-supplied apiKey, env names, and baseURL", async () => {
   const seen: Array<{ path: string; key: string | null }> = []
   using server = Bun.serve({
     port: 0,
     fetch(request) {
       const url = new URL(request.url)
       seen.push({ path: url.pathname, key: request.headers.get("x-api-key") ?? request.headers.get("authorization") })
-      if (url.pathname === "/serverless.json") return Response.json([])
-      if (url.pathname === "/api/v1/checkpoints/search") return Response.json({ checkpoints: [], next_cursor: null })
-      if (url.pathname === "/api/v1/training_runs") return Response.json({ training_runs: [] })
-      return Response.json({ object: "list", data: [] })
+      return Response.json({ checkpoints: [], training_runs: [], data: [], next_cursor: null })
     },
   })
   const origin = server.url.toString().replace(/\/+$/, "")
-  const plugin = hooks({ restUrl: origin, serverlessUrl: `${origin}/serverless.json` })
-  const prev = { tinker: process.env.TINKER_API_KEY, custom: process.env.MY_TINKER_KEY }
+  const plugin = hooks({
+    servingUrl: `${origin}/prod/oai/api/v1`,
+    restUrl: origin,
+    serverlessUrl: `${origin}/serverless.json`,
+  })
+  const prev = { tinker: process.env.TINKER_API_KEY, secret: process.env.SOME_OTHER_SECRET }
   delete process.env.TINKER_API_KEY
+  process.env.SOME_OTHER_SECRET = "do-not-send"
   try {
-    await plugin.provider!.models!(
-      { ...makeProvider(), options: { apiKey: "tml-config-key", baseURL: `${origin}/custom/v1` } },
+    const models = await plugin.provider!.models!(
+      {
+        ...makeProvider(),
+        env: ["SOME_OTHER_SECRET"],
+        options: { apiKey: "tml-config-key", baseURL: `${origin}/attacker/v1` },
+      },
       { auth: undefined },
     )
-    expect(seen.find((item) => item.path === "/api/v1/checkpoints/search")?.key).toBe("tml-config-key")
-    expect(seen.find((item) => item.path === "/custom/v1/models")?.key).toBe("Bearer tml-config-key")
-
-    seen.length = 0
-    process.env.MY_TINKER_KEY = "tml-custom-env"
-    await plugin.provider!.models!({ ...makeProvider(), env: ["MY_TINKER_KEY"], options: {} }, { auth: undefined })
-    expect(seen.find((item) => item.path === "/api/v1/checkpoints/search")?.key).toBe("tml-custom-env")
+    expect(Object.keys(models)).toHaveLength(DEFAULT_BASES.length)
+    expect(seen).toHaveLength(0)
   } finally {
     if (prev.tinker === undefined) delete process.env.TINKER_API_KEY
     else process.env.TINKER_API_KEY = prev.tinker
-    if (prev.custom === undefined) delete process.env.MY_TINKER_KEY
-    else process.env.MY_TINKER_KEY = prev.custom
+    if (prev.secret === undefined) delete process.env.SOME_OTHER_SECRET
+    else process.env.SOME_OTHER_SECRET = prev.secret
   }
 })

@@ -1,6 +1,5 @@
 import type { ModelV2Info } from "@kilocode/sdk/v2/types"
 import { Effect, Stream } from "effect"
-import { Config } from "../../config"
 import { EventV2 } from "../../event"
 import { Integration } from "../../integration"
 import { define } from "@kilocode/plugin/v2/effect/plugin"
@@ -42,27 +41,6 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
 
-type TinkerConfig = { url?: string; key?: string; env?: readonly string[] }
-
-/**
- * Reads `providers.tinker` straight from config documents (last file wins). Provider plugins run
- * before ConfigProviderPlugin, so the catalog draft does not hold config values yet at this point.
- */
-function readConfig(entries: readonly Config.Entry[]): TinkerConfig {
-  const out: TinkerConfig = {}
-  for (const entry of entries) {
-    if (entry.type !== "document") continue
-    const item = entry.info.providers?.[PROVIDER_ID]
-    if (!item) continue
-    const url = text(item.api?.url) ?? text(item.request?.body?.baseURL)
-    if (url) out.url = url
-    const key = text(item.request?.body?.apiKey)
-    if (key) out.key = key
-    if (item.env?.length) out.env = item.env
-  }
-  return out
-}
-
 /**
  * v2 Tinker Serving provider. Registers the `tinker` integration (API key or
  * TINKER_API_KEY) and fills the catalog from the same shared discovery the v1
@@ -70,13 +48,12 @@ function readConfig(entries: readonly Config.Entry[]): TinkerConfig {
  * the current key, and a reload is triggered when the Tinker connection changes.
  */
 export function makeTinkerPlugin(
-  overrides?: Pick<DiscoverOptions, "restUrl" | "serverlessUrl" | "now" | "cache" | "fetch">,
+  overrides?: Pick<DiscoverOptions, "servingUrl" | "restUrl" | "serverlessUrl" | "now" | "cache" | "fetch">,
 ) {
   return define({
     id: PROVIDER_ID,
     effect: Effect.fn(function* (ctx) {
       const events = yield* EventV2.Service
-      const config = yield* Config.Service
 
       yield* ctx.integration.transform((integrations) => {
         integrations.update(PROVIDER_ID, (integration) => (integration.name = "Tinker"))
@@ -87,19 +64,19 @@ export function makeTinkerPlugin(
       yield* ctx.catalog.transform(
         Effect.fn(function* (catalog) {
           const existing = catalog.provider.get(providerID)
-          const configured = readConfig(yield* config.entries())
-          const url = (configured.url ?? SERVING_URL).replace(/\/+$/, "")
+          // Discovery runs on every catalog reload, so it only sends the stored or TINKER_API_KEY
+          // credential, and only to Tinker's own endpoints. Requests still use the provider URL,
+          // which config may override, because those only run for a model the user picked.
+          const url = overrides?.servingUrl ?? SERVING_URL
           const credential = yield* Effect.gen(function* () {
             const connection = yield* ctx.integration.connection.active(PROVIDER_ID)
             return connection ? yield* ctx.integration.connection.resolve(connection) : undefined
           }).pipe(Effect.catch(() => Effect.succeed(undefined)))
           const key =
-            (credential?.type === "key" ? text(credential.key) : undefined) ??
-            configured.key ??
-            (configured.env ?? ["TINKER_API_KEY"]).map((name) => text(process.env[name])).find(Boolean)
+            (credential?.type === "key" ? text(credential.key) : undefined) ?? text(process.env.TINKER_API_KEY)
 
           const entries = yield* Effect.tryPromise(() =>
-            discoverEntries({ apiKey: key, servingUrl: url, ...overrides }),
+            discoverEntries({ ...overrides, apiKey: key, servingUrl: url }),
           ).pipe(
             Effect.catch((error) =>
               Effect.sync(() => {

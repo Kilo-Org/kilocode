@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
-import { Effect, Schema } from "effect"
-import { Config } from "@opencode-ai/core/config"
+import { Effect } from "effect"
 import { Catalog } from "@opencode-ai/core/catalog"
 import { EventV2 } from "@opencode-ai/core/event"
 import { Integration } from "@opencode-ai/core/integration"
@@ -63,30 +62,12 @@ afterAll(() => {
 
 const plugin = () =>
   makeTinkerPlugin({
+    servingUrl: `${origin}/serve/v1`,
     restUrl: origin,
     serverlessUrl: `${origin}/serverless.json`,
     cache: false,
     fetch: (input, init) => fetch(input, init),
   })
-
-const decodeConfig = Schema.decodeUnknownSync(Config.Info)
-
-/** Stub config with `providers.tinker`; read directly by the plugin, independent of plugin order. */
-const configWith = (tinkerProvider?: Record<string, unknown>) =>
-  Config.Service.of({
-    entries: () =>
-      Effect.succeed(
-        tinkerProvider
-          ? [
-              new Config.Document({
-                type: "document",
-                path: "/tmp/kilo.json",
-                info: decodeConfig({ providers: { tinker: tinkerProvider } }),
-              }),
-            ]
-          : [],
-      ),
-  } as unknown as Config.Interface)
 
 const tinkerModels = Effect.fn(function* () {
   const catalog = yield* Catalog.Service
@@ -98,17 +79,13 @@ const checkpoint = Effect.fn(function* () {
   return yield* catalog.model.get(tinker, ModelV2.ID.make(CHECKPOINT))
 })
 
-const addPlugin = Effect.fn(function* (tinkerProvider?: Record<string, unknown>) {
+const addPlugin = Effect.fn(function* () {
   const host = yield* PluginHost.make(yield* PluginV2.Service)
   const events = yield* EventV2.Service
   const integration = yield* Integration.Service
   yield* plugin()
     .effect(host)
-    .pipe(
-      Effect.provideService(EventV2.Service, events),
-      Effect.provideService(Integration.Service, integration),
-      Effect.provideService(Config.Service, configWith(tinkerProvider)),
-    )
+    .pipe(Effect.provideService(EventV2.Service, events), Effect.provideService(Integration.Service, integration))
 })
 
 const servingConfig = () => ({
@@ -188,7 +165,7 @@ describe("Tinker v2 plugin", () => {
     withEnv("tml-env-key", () =>
       Effect.gen(function* () {
         requests.length = 0
-        yield* addPlugin(servingConfig())
+        yield* addPlugin()
 
         const model = yield* checkpoint()
         expect(model?.name).toBe("pageling-1.3-small")
@@ -215,19 +192,20 @@ describe("Tinker v2 plugin", () => {
     ),
   )
 
-  it.effect("reads configured apiKey and baseURL from config without a pre-seeded catalog provider", () =>
+  it.effect("never sends a config-supplied apiKey during discovery", () =>
     withEnv(undefined, () =>
       Effect.gen(function* () {
         requests.length = 0
-        yield* addPlugin({
-          request: { headers: {}, body: { apiKey: "tml-config-key", baseURL: `${origin}/serve/v1` } },
+        const catalog = yield* Catalog.Service
+        yield* catalog.transform((draft) => {
+          draft.provider.update(tinker, (provider) => {
+            provider.request.body.apiKey = "tml-config-key"
+          })
         })
+        yield* addPlugin()
 
-        const model = yield* checkpoint()
-        expect(model?.name).toBe("pageling-1.3-small")
-        expect(model?.api.url).toBe(`${origin}/serve/v1`)
-        expect(requests.find((item) => item.path === "/api/v1/checkpoints/search")?.key).toBe("tml-config-key")
-        expect(requests.find((item) => item.path === "/serve/v1/models")?.auth).toBe("Bearer tml-config-key")
+        expect(yield* checkpoint()).toBeUndefined()
+        expect(requests).toHaveLength(0)
       }),
     ),
   )
@@ -235,7 +213,7 @@ describe("Tinker v2 plugin", () => {
   it.effect("reloads the catalog with checkpoints when a Tinker API key is connected", () =>
     withEnv(undefined, () =>
       Effect.gen(function* () {
-        yield* addPlugin(servingConfig())
+        yield* addPlugin()
 
         expect(yield* checkpoint()).toBeUndefined()
 

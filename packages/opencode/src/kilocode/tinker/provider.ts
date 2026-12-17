@@ -7,22 +7,12 @@ export { CatalogProvider, overlay, PROVIDER_ID, SERVING_URL }
 
 const log = Log.create({ service: "tinker-provider" })
 
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined
-}
-
-function resolveKey(
-  auth: { type: string; key?: string } | undefined,
-  provider: { env?: readonly string[]; options?: Record<string, unknown> },
-): string | undefined {
-  if (auth?.type === "api" && text(auth.key)) return text(auth.key)
-  const configured = text(provider.options?.apiKey)
-  if (configured) return configured
-  for (const name of provider.env?.length ? provider.env : ["TINKER_API_KEY"]) {
-    const value = text(process.env[name])
-    if (value) return value
-  }
-  return undefined
+// Discovery runs automatically on Provider.list(), so it only sends stored or TINKER_API_KEY
+// credentials, and only to Tinker's own endpoints. Config-controlled URLs and env names are not
+// used here: a checked-in project config must not be able to route a secret to another host.
+function resolveKey(auth: { type: string; key?: string } | undefined): string | undefined {
+  if (auth?.type === "api" && auth.key?.trim()) return auth.key.trim()
+  return process.env.TINKER_API_KEY?.trim() || undefined
 }
 
 export function hooks(
@@ -41,11 +31,11 @@ export function hooks(
     provider: {
       id: PROVIDER_ID,
       async models(provider, ctx) {
-        const key = resolveKey(ctx.auth, provider)
+        const key = resolveKey(ctx.auth)
         try {
           const next = await discoverModels({
             apiKey: key,
-            servingUrl: text(provider.options?.baseURL) ?? SERVING_URL,
+            servingUrl: SERVING_URL,
             ...(overrides ? { cache: false, ...overrides } : {}),
           })
           if (Object.keys(next).length > 0) return next

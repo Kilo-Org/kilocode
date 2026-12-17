@@ -177,7 +177,7 @@ function sanitizeText(raw: string, maxLen: number): string {
   // Strip control (Cc, incl. C1) and format (Cf: zero-width, bidi marks/overrides) chars so names
   // and user_metadata labels can't render as spoofed reserved facts.
   const cleaned = raw
-    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned
@@ -387,7 +387,11 @@ async function fetchTrainingRuns(
   let ok = false
 
   async function page(offset: number, depth: number): Promise<void> {
-    if (depth >= MAX_RUN_PAGES || signal.aborted) return
+    if (signal.aborted) {
+      ok = false
+      return
+    }
+    if (depth >= MAX_RUN_PAGES) return
     const url = `${normalizeUrl(restUrl)}/api/v1/training_runs?limit=${RUNS_LIMIT}&offset=${offset}`
     const res = await fetchJson(
       fetcher,
@@ -503,7 +507,11 @@ async function fetchSearchCheckpoints(
   let ok = false
 
   async function page(cursor: unknown, depth: number): Promise<void> {
-    if (depth >= MAX_PAGES || signal.aborted) return
+    if (signal.aborted) {
+      ok = false
+      return
+    }
+    if (depth >= MAX_PAGES) return
     const payload = {
       checkpoint_type: "sampler",
       owner: { type: "accessible" },

@@ -1548,18 +1548,8 @@ const layer = Layer.effect(
           if (!provider) continue
           const pluginAuth = yield* auth.get(providerID).pipe(Effect.orDie)
 
-          // kilocode_change start - hooks see configured options/env (e.g. apiKey, baseURL) before the config merge below
-          const configured = cfg.provider?.[providerID]
-          const hookInfo = configured
-            ? {
-                ...provider,
-                env: configured.env ?? provider.env,
-                options: mergeDeep(provider.options ?? {}, configured.options ?? {}),
-              }
-            : provider
-          // kilocode_change end
           provider.models = yield* Effect.promise(async () => {
-            const next = await models(toPublicInfo(hookInfo), { auth: pluginAuth }) // kilocode_change
+            const next = await models(toPublicInfo(provider), { auth: pluginAuth })
             return Object.fromEntries(
               Object.entries(next).map(([id, model]) => [
                 id,
