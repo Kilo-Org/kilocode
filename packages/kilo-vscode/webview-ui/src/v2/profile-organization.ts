@@ -205,8 +205,7 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
   // stale one, and only the outcome of the account that made the request lands.
   const switchTo = async (organizationID: string | null) => {
     const phase = state().kind
-    if (host.disposed() || host.signingOut() || phase === "switching" || phase === "challenge" || phase === "reconciling")
-      return
+    if (host.disposed() || host.signingOut() || (phase !== "idle" && phase !== "failed" && phase !== "warning")) return
     const id = ++attempt
     const mine = new AbortController()
     controller = mine
@@ -228,20 +227,16 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     }
     if (controller === mine) controller = undefined
     if (host.disposed() || id !== attempt) return
+    const didCommit = refusal === undefined || committed(refusal)
     // The switch committed (success, or a committed refusal): persist this workspace's choice. A Deny or cancel
     // never reaches here, so the saved selection — and this window's server — stay on the current organization.
-    if (refusal === undefined || committed(refusal))
-      host.persist?.(organizationID, nameOf(host.data(), organizationID))
+    if (didCommit) host.persist?.(organizationID, nameOf(host.data(), organizationID))
     // `organization.set` has settled; leave the cancellable phase before running post-RPC reconciliation.
     setState({ kind: "reconciling", id, ...correlation })
     // Reuse any refresh `provider.updated` already started for this switch; otherwise refresh once so refusals
     // and delayed server events still reconcile the shown account.
     try {
-      await host.sync({
-        committed: refusal === undefined || committed(refusal),
-        beforeVersion: correlation.version,
-        target: correlation.target,
-      })
+      await host.sync({ committed: didCommit, beforeVersion: correlation.version, target: correlation.target })
     } catch (error) {
       host.report(error)
     }
