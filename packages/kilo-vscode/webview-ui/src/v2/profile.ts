@@ -740,13 +740,16 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
     signingOut: leaving,
     disposed: () => disposed,
     report: v2.report,
-    set: (input) => {
+    start: (input) => {
       switchEpoch = statusRefreshEpoch
-      return rpc["organization.set"](
+      return rpc["organization.start"](
         { organizationID: input.organizationID, accountVersion: input.accountVersion },
         { location, signal: input.signal },
       )
     },
+    complete: (input) => rpc["organization.complete"]({ attemptID: input.attemptID }, { location, signal: input.signal }),
+    abandon: (attemptID) => void rpc["organization.cancel"]({ attemptID }, { location }).catch(v2.report),
+    open: (url) => v2.open(url, true),
     // A committed switch persists this workspace's organization in the host, so the next server start in this
     // window resumes on it. A refusal never reaches here.
     persist: persistOrganization,

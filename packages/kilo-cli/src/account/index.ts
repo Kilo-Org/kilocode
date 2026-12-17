@@ -12,21 +12,29 @@ import {
   type ManagedSetOrganizationResult,
 } from "./managed"
 import { runAccountStatus } from "./status"
-import { loginRecord } from "./managed-organization"
+import { loginOutcome, type LoginOutcome } from "./managed-organization"
 import { withAccountStore, type LegacyCleanup } from "./store"
+import type { Challenge } from "./uts-loopback"
 
 const ACTIONS = ["login", "select-organization", "status", "profile", "balance", "models", "logout"] as const
 type AccountAction = (typeof ACTIONS)[number]
 type ParsedArgs =
   | { kind: "help" }
   | { kind: "invalid" }
-  | { kind: "run"; action: AccountAction; option: string | undefined; org: string | undefined; personal: boolean }
+  | {
+      kind: "run"
+      action: AccountAction
+      option: string | undefined
+      org: string | undefined
+      personal: boolean
+      device: boolean
+    }
 
 function usageFor(binary: string) {
   return (
     "Usage: " +
     binary +
-    " account login [--device] | select-organization <id>|personal | status | profile | balance | models | logout"
+    " account login [--device] | select-organization <id>|personal [--device] | status | profile | balance | models | logout"
   )
 }
 
@@ -42,9 +50,74 @@ function parseAccountArgs(args: string[]): ParsedArgs {
   const action = ACTIONS.find((item) => item === rawAction)
   const personal = action === "select-organization" && option === "personal"
   const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
-  if (command !== "account" || !action || rest.length) return { kind: "invalid" }
+  // `select-organization <id> --device` asks for the device flow; `login --device` carries it as its option.
+  const selectDevice = action === "select-organization" && rest.length === 1 && rest[0] === "--device"
+  if (command !== "account" || !action || (rest.length && !selectDevice)) return { kind: "invalid" }
   if (!validOption(action, option, org, personal)) return { kind: "invalid" }
-  return { kind: "run", action, option, org, personal }
+  return { kind: "run", action, option, org, personal, device: selectDevice || option === "--device" }
+}
+
+/** The device-flow prompt of an organization authorization, or the browser notice. */
+function showOrganizationChallenge(challenge: Challenge) {
+  console.log(
+    challenge.kind === "device"
+      ? "Open " + (challenge.completeUrl ?? challenge.url) + " and enter code: " + challenge.code
+      : "Complete organization selection in your browser.",
+  )
+}
+
+/**
+ * After a fresh interactive login: an organization that needs SSO is authorized right away with the login's flow.
+ * The personal grant is already saved, so a cancelled or refused authorization keeps it signed in and names the
+ * command that finishes the switch. Without a default organization, the available ones are listed.
+ */
+export async function finishLogin(
+  outcome: LoginOutcome,
+  input: { binary: string; device: boolean; signal: AbortSignal; managed: () => OrganizationSelector },
+) {
+  const select = (id: string) =>
+    input.binary + " account select-organization " + id + (input.device ? " --device" : "")
+  const pending = outcome.interactionRequired
+  if (outcome.policy) {
+    const name = outcome.organizations.find((item) => item.id === outcome.policy?.org)?.name
+    console.log("Signed in to Kilo organization " + (name ?? outcome.policy.org))
+    return 0
+  }
+  if (!pending) {
+    if (!outcome.organizations.length) {
+      console.log("Signed in to Kilo")
+      return 0
+    }
+    console.log("Signed in to the Kilo personal account")
+    const listed = outcome.organizations.map((item) => (item.name ? item.name + " (" + item.id + ")" : item.id))
+    console.log("Available Kilo organizations: " + listed.join(", ") + ". Run " + select("<id>") + " to switch.")
+    return 0
+  }
+  const label = pending.name ?? pending.org
+  console.log("Signed in to the Kilo personal account")
+  console.log("Authorizing Kilo organization " + label + "...")
+  try {
+    await input.managed().setOrganization(pending.org, input.signal, undefined, {
+      flow: input.device ? "device" : "auto",
+      display: showOrganizationChallenge,
+      open: openAccountBrowser,
+    })
+  } catch (error) {
+    const why = error instanceof ManagedAccountError ? " (" + error.reason + ")" : ""
+    console.error(
+      "Kilo organization " +
+        label +
+        (pending.required ? ", which this account requires," : "") +
+        " was not authorized" +
+        why +
+        ". The personal account stays signed in; run " +
+        select(pending.org) +
+        " to finish.",
+    )
+    return pending.required ? 1 : 0
+  }
+  console.log("Signed in to Kilo organization " + label)
+  return 0
 }
 
 function reportAccountError(error: unknown, binary: string, cancelled: boolean) {
@@ -71,7 +144,7 @@ function managedErrorMessage(error: ManagedAccountError, binary: string) {
 }
 
 /** The one managed-account operation the standalone command runs, injectable so a test owns the store. */
-interface OrganizationSelector {
+export interface OrganizationSelector {
   readonly setOrganization: (
     organization: string | null,
     signal?: AbortSignal,
@@ -95,7 +168,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
     console.error(usage)
     return 1
   }
-  const { action, option, org } = parsed
+  const { action, option, org, device } = parsed
   const cancel = new AbortController()
   const abort = () => cancel.abort()
   process.once("SIGINT", abort)
@@ -106,12 +179,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
       const managed = (services.createManagedAccount ?? createManagedAccount)()
       const result = await managed.setOrganization(org ?? null, signal, undefined, {
         // Without a browser the selection falls back to the device flow: print where to enter its code.
-        display: (challenge) =>
-          console.log(
-            challenge.kind === "device"
-              ? "Open " + challenge.url + " and enter code: " + challenge.code
-              : "Complete organization selection in your browser.",
-          ),
+        flow: device ? "device" : "auto",
+        display: showOrganizationChallenge,
         open: openAccountBrowser,
       })
       console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
@@ -129,7 +198,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
     const oauth = client(env)
     if (action === "status") return await runAccountStatus({ dir, env, oauth, binary, signal })
     const database = action === "login" ? await selectLegacyDatabase() : undefined
-    return await withAccountStore(dir, env, async (store) => {
+    let login: LoginOutcome | undefined
+    const code = await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
       if (action === "logout") return signOut()
       if (record?.phase === "verifying")
@@ -281,8 +351,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
           verifying = true
           cleanup = await verifyReconnect(expected, grant)
           signal.throwIfAborted()
-          const login = await loginRecord(oauth, grant, signal)
-          await store.write(login, signal, cleanup)
+          login = await loginOutcome(oauth, grant, signal)
+          await store.write({ phase: "active", grant, policy: login.policy }, signal, cleanup)
         } catch (error) {
           if (verifying) await store.fenceRevocation().catch(() => undefined)
           try {
@@ -296,10 +366,13 @@ export async function runAccount(args: string[], binary: string, services: Accou
           throw error
         }
         if (cleanup && !(await finishCleanup(cleanup))) return 1
-        console.log("Signed in to Kilo")
         return 0
       }
     })
+    // The store is released: an SSO organization's authorization runs through the managed account, never nested.
+    if (code !== 0 || !login) return code
+    const managed = services.createManagedAccount ?? createManagedAccount
+    return await finishLogin(login, { binary, device, signal, managed })
   } catch (error) {
     reportAccountError(error, binary, cancel.signal.aborted)
     return 1

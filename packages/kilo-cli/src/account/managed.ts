@@ -41,6 +41,7 @@ import {
   type StoredAccountRecord,
 } from "./managed-shared"
 import { createOrganizationActions, loginRecord } from "./managed-organization"
+import { createOrganizationAttempts } from "./managed-organization-attempt"
 import { createGatewayActions } from "./managed-gateway"
 import { createWindowScope } from "./managed-window"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
@@ -988,12 +989,11 @@ export function createManagedAccount(
     gatewayFetch,
     organization,
     organizations,
-    setOrganization,
+    ...createOrganizationAttempts(setOrganization, logout),
     policyToken,
     autoRoutingToken,
     autoRoutingFetch,
     autoRouting: autoRoutingFetch,
     retryLegacyCleanup,
-    logout,
   }
 }

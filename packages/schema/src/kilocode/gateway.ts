@@ -17,6 +17,49 @@ const Failure = {
   not_available_in_this_mode: portable(Schema.Undefined),
 }
 const OrganizationID = Schema.NullOr(Schema.String)
+// The `failed` data of an organization switch: `committed` when the selection was published but finishing the switch
+// failed, or the refusal's `reason` so a client can act on it (Retry, the device flow, sign in again).
+const OrganizationFailureReason = Schema.Literals([
+  "account_mismatch",
+  "browser_unavailable",
+  "denied",
+  "expired",
+  "rate_limited",
+  "account_busy",
+  "revocation_pending",
+  "unavailable",
+])
+export type OrganizationFailureReason = typeof OrganizationFailureReason.Type
+const OrganizationFailure = {
+  ...Failure,
+  failed: portable(
+    Schema.Union([
+      Schema.Undefined,
+      Schema.Struct({ committed: Schema.Literal(true), accountVersion: optional(Schema.String) }),
+      Schema.Struct({ reason: OrganizationFailureReason }),
+    ]),
+  ),
+}
+// `auto` resolves on the server host: the device flow without a local browser (SSH, VS Code Remote), else the browser
+// with a device fallback.
+const OrganizationFlow = Schema.Literals(["auto", "browser", "device"])
+const OrganizationSelection = Schema.Struct({
+  organizationID: OrganizationID,
+  accountVersion: optional(Schema.String),
+})
+/** A switch waiting for the user's approval in their own browser: the device code and where to enter it. */
+export const OrganizationChallenge = Schema.Struct({
+  status: Schema.Literal("pending"),
+  attemptID: Schema.String,
+  kind: Schema.Literal("device"),
+  url: Schema.String,
+  completeUrl: optional(Schema.String),
+  code: Schema.String,
+  expiresAt: optional(Schema.Number),
+})
+export type OrganizationChallenge = typeof OrganizationChallenge.Type
+export const OrganizationStart = Schema.Union([Schema.Struct({ status: Schema.Literal("completed") }), OrganizationChallenge])
+export type OrganizationStart = typeof OrganizationStart.Type
 
 export const Profile = Schema.Struct({
   email: Schema.String,
@@ -438,18 +481,32 @@ export const Definition = Rpc.define({
     "organization.set": {
       // `accountVersion` is the generation the picker showed: a concurrent switch rejects the stale choice.
       // `failed` carries `committed` when the selection was published but finishing the switch failed.
-      input: portable(Schema.Struct({ organizationID: OrganizationID, accountVersion: optional(Schema.String) })),
+      input: portable(OrganizationSelection),
       output: portable(Schema.Struct({})),
-      errors: {
-        ...Failure,
-        failed: portable(
-          Schema.Union([
-            Schema.Undefined,
-            Schema.Struct({ committed: Schema.Literal(true), accountVersion: optional(Schema.String) }),
-            Schema.Struct({ reason: Schema.Literal("account_mismatch") }),
-          ]),
-        ),
-      },
+      errors: OrganizationFailure,
+    },
+    // The challenge-aware switch: `start` completes a switch that needs no approval, or returns its device challenge
+    // at once; `complete` waits for that attempt (aborting the call cancels it); `cancel` abandons it.
+    "organization.start": {
+      input: portable(
+        Schema.Struct({
+          organizationID: OrganizationID,
+          accountVersion: optional(Schema.String),
+          flow: optional(OrganizationFlow),
+        }),
+      ),
+      output: portable(OrganizationStart),
+      errors: OrganizationFailure,
+    },
+    "organization.complete": {
+      input: portable(Schema.Struct({ attemptID: Schema.String })),
+      output: portable(Schema.Struct({})),
+      errors: OrganizationFailure,
+    },
+    "organization.cancel": {
+      input: portable(Schema.Struct({ attemptID: optional(Schema.String) })),
+      output: portable(Schema.Struct({})),
+      errors: Failure,
     },
     modes: {
       input: portable(Schema.Struct({})),

@@ -74,6 +74,12 @@ const listeners = new Set<(event: { location?: { directory?: string } }) => void
 const orgCalls: OrgInput[] = []
 const orgSignals: Array<AbortSignal | undefined> = []
 let orgSet: (input: OrgInput, options?: { signal?: AbortSignal }) => Promise<unknown> = async () => ({})
+// A scenario's switch settles as `organization.set` did; a pending device challenge passes through as returned.
+const startResult = (value: unknown) =>
+  typeof value === "object" && value !== null && "status" in value ? value : { status: "completed" }
+let orgComplete: (input: { attemptID: string }, options?: { signal?: AbortSignal }) => Promise<unknown> = async () => ({})
+const orgCancels: (string | undefined)[] = []
+const opened: { url: string; external: boolean | undefined }[] = []
 const logoutCalls: number[] = []
 let logoutSet: () => Promise<unknown> = async () => ({})
 
@@ -85,10 +91,16 @@ const gatewayRpc = {
   },
   balance: () => scenario.balance?.() ?? Promise.resolve({ balance: 4.25 }),
   kiloPass: async () => null,
-  "organization.set": (input: OrgInput, options?: { location?: unknown; signal?: AbortSignal }) => {
+  "organization.start": (input: OrgInput, options?: { location?: unknown; signal?: AbortSignal }) => {
     orgCalls.push(input)
     orgSignals.push(options?.signal)
-    return orgSet(input, { signal: options?.signal })
+    return orgSet(input, { signal: options?.signal }).then(startResult)
+  },
+  "organization.complete": (input: { attemptID: string }, options?: { location?: unknown; signal?: AbortSignal }) =>
+    orgComplete(input, { signal: options?.signal }),
+  "organization.cancel": async (input: { attemptID?: string }) => {
+    orgCancels.push(input.attemptID)
+    return {}
   },
   "auth.logout": () => {
     logoutCalls.push(1)
@@ -119,7 +131,9 @@ const scope = {
   report: (error: unknown) => {
     throw error
   },
-  open: () => undefined,
+  open: (url: string, external?: boolean) => {
+    opened.push({ url, external })
+  },
 }
 
 let control: ReturnType<typeof createProfile> | undefined
@@ -1343,6 +1357,73 @@ try {
   assert.equal(usageRefreshCalls, usageAfterManual, "stale retained observation was fenced and did not run applyAccountStatus")
   assert.equal(triggerText(), "Beta Team", "stale retained observation did not switch back to Locked Team")
   assert.equal(control!.data()?.profile.accountVersion, "v-fence-3", "newer manual publication stays intact")
+
+  // 35. An SSO organization approved through the device flow: the prefilled page opens in the user's own browser,
+  //     the card shows the code until approval, and approval lands the switch. Cancel abandons a second attempt.
+  account.organizationID = locked
+  account.version = "v-device-1"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  const challenge = {
+    status: "pending",
+    attemptID: "attempt-device",
+    kind: "device",
+    url: "https://issuer.example.test/device",
+    completeUrl: "https://issuer.example.test/device#user_code=WXYZ-2345",
+    code: "WXYZ-2345",
+    expiresAt: Date.now() + 600_000,
+  }
+  const approval = Promise.withResolvers<void>()
+  const completed: string[] = []
+  orgSet = async () => challenge
+  orgComplete = async (input) => {
+    completed.push(input.attemptID)
+    await approval.promise
+    account.organizationID = beta
+    account.version = "v-device-2"
+    return {}
+  }
+  opened.length = 0
+  await chooseAccount("Beta Team")
+  await settle()
+  assert.deepEqual(opened, [{ url: challenge.completeUrl, external: true }], "the prefilled page opens externally")
+  assert.ok(text().includes("WXYZ-2345"), "the card shows the device code")
+  assert.deepEqual(completed, ["attempt-device"], "the webview waits for exactly this attempt")
+  assert.equal(trigger()?.hasAttribute("disabled"), true, "the selector stays locked while approval is pending")
+  approval.resolve()
+  await settle()
+  assert.equal(triggerText(), "Beta Team", "the approved switch lands")
+  assert.ok(!text().includes("WXYZ-2345"), "the card is gone after approval")
+
+  account.organizationID = locked
+  account.version = "v-device-3"
+  control!.refresh()
+  await settle()
+  let aborted = false
+  orgCancels.length = 0
+  orgComplete = (_input, options) =>
+    new Promise((_resolve, reject) =>
+      options?.signal?.addEventListener("abort", () => {
+        aborted = true
+        reject(new DOMException("aborted", "AbortError"))
+      }),
+    )
+  await chooseAccount("Beta Team")
+  await settle()
+  assert.ok(text().includes("WXYZ-2345"), "the second attempt shows its card")
+  const cancelChallenge = button("Cancel")
+  assert.ok(cancelChallenge, "the device card offers Cancel")
+  cancelChallenge.click()
+  await settle()
+  assert.deepEqual(orgCancels, ["attempt-device"], "Cancel abandons the server's attempt")
+  assert.equal(aborted, true, "Cancel aborts the pending wait")
+  assert.ok(!text().includes("WXYZ-2345"), "the card is gone after Cancel")
+  assert.equal(triggerText(), "Locked Team", "the current account stays selected")
 } finally {
   dispose()
   root.remove()

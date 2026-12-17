@@ -96,6 +96,10 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     policyOrg: undefined as string | undefined,
     expected: undefined as string | undefined,
     detail: undefined as string | undefined,
+    refusal: undefined as { reason: string; detail?: string } | undefined,
+    challenge: false,
+    approval: undefined as PromiseWithResolvers<void> | undefined,
+    cancelled: [] as (string | undefined)[],
     holdBeforeCommit: undefined as
       | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }
       | undefined,
@@ -132,6 +136,32 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     },
     cancel: () => {},
   })
+  const setOrganization: NonNullable<ManagedAccountController["setOrganization"]> = async (org, signal, expectedVersion) => {
+    state.expected = expectedVersion
+    if (expectedVersion !== undefined && expectedVersion !== state.version)
+      throw Object.assign(new Error("stale"), { reason: "account_mismatch" })
+    if (state.detail) throw Object.assign(new Error("refused"), { reason: "denied", detail: state.detail })
+    if (state.refusal) throw Object.assign(new Error("refused"), state.refusal)
+    if (state.locked && org !== orgA)
+      throw Object.assign(new Error("locked"), { reason: "denied", detail: "organization_locked" })
+    if (state.holdBeforeCommit) {
+      state.holdBeforeCommit.entered.resolve()
+      await state.holdBeforeCommit.release.promise
+      signal?.throwIfAborted()
+    }
+    state.org = org
+    state.version = `v-${org ?? "personal"}`
+    if (state.holdAfterCommit) {
+      state.holdAfterCommit.committed.resolve()
+      await state.holdAfterCommit.release.promise
+    }
+    return {
+      organization: org,
+      accountVersion: state.version,
+      ...(state.revocationPending ? { revocationPending: true as const } : {}),
+    }
+  }
+  let pendingSwitch: Promise<{ organization: string | null; accountVersion: string }> | undefined
   const account: ManagedAccountController = {
     gatewayBase: () => `${origin}/api/v1`,
     managedApiBase: () => origin,
@@ -171,29 +201,31 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
       ...(state.locked ? { lockedOrganization: { name: "Acme", status: "available" as const } } : {}),
       ...(state.rejected ? { contextStatus: "credential_rejected" as const } : {}),
     }),
-    setOrganization: async (org, signal, expectedVersion) => {
-      state.expected = expectedVersion
-      if (expectedVersion !== undefined && expectedVersion !== state.version)
-        throw Object.assign(new Error("stale"), { reason: "account_mismatch" })
-      if (state.detail) throw Object.assign(new Error("refused"), { reason: "denied", detail: state.detail })
-      if (state.locked && org !== orgA)
-        throw Object.assign(new Error("locked"), { reason: "denied", detail: "organization_locked" })
-      if (state.holdBeforeCommit) {
-        state.holdBeforeCommit.entered.resolve()
-        await state.holdBeforeCommit.release.promise
-        signal?.throwIfAborted()
-      }
-      state.org = org
-      state.version = `v-${org ?? "personal"}`
-      if (state.holdAfterCommit) {
-        state.holdAfterCommit.committed.resolve()
-        await state.holdAfterCommit.release.promise
-      }
+    setOrganization,
+    // A switch to an SSO organization waits for a device approval; any other switch completes at once.
+    startOrganization: async (org, expectedVersion, _options, signal) => {
+      if (!state.challenge) return { status: "completed", result: await setOrganization(org, signal, expectedVersion) }
+      state.approval = Promise.withResolvers<void>()
+      const approval = state.approval
+      pendingSwitch = approval.promise.then(() => setOrganization(org, undefined, expectedVersion))
       return {
-        organization: org,
-        accountVersion: state.version,
-        ...(state.revocationPending ? { revocationPending: true as const } : {}),
+        status: "pending",
+        attemptID: "attempt-1",
+        kind: "device",
+        url: `${origin}/device`,
+        completeUrl: `${origin}/device#user_code=ABCD-EFGH`,
+        code: "ABCD-EFGH",
+        expiresAt: Date.now() + 600_000,
       }
+    },
+    completeOrganization: async (attemptID) => {
+      if (attemptID !== "attempt-1" || !pendingSwitch)
+        throw Object.assign(new Error("expired"), { reason: "expired" })
+      return pendingSwitch
+    },
+    cancelOrganization: (attemptID) => {
+      state.cancelled.push(attemptID)
+      pendingSwitch = undefined
     },
     policyToken: async () => ({
       access: "policy-token",
@@ -424,6 +456,93 @@ describe("managed organizations", () => {
         expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgA })
         yield* rpc["organization.set"]({ organizationID: orgB, accountVersion: `v-${orgA}` })
         expect(site.state.org).toBe(orgB)
+      }),
+    ),
+  )
+
+  it.live("organization.start completes a switch that needs no approval in one call", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { rpc } = yield* site.start
+        expect(yield* rpc["organization.start"]({ organizationID: orgB })).toEqual({ status: "completed" })
+        expect(site.state.org).toBe(orgB)
+        expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
+      }),
+    ),
+  )
+
+  it.live("organization.start returns the device challenge; complete commits and publishes the switch", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { rpc, directory } = yield* site.start
+        site.state.challenge = true
+        let changes = 0
+        const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => changes++)
+        try {
+          const started = yield* rpc["organization.start"]({ organizationID: orgB })
+          expect(started).toMatchObject({
+            status: "pending",
+            attemptID: "attempt-1",
+            kind: "device",
+            code: "ABCD-EFGH",
+            completeUrl: `${site.server.url.origin}/device#user_code=ABCD-EFGH`,
+          })
+          // Nothing committed while the approval is pending: the current account stays active.
+          expect(site.state.org).toBeNull()
+          expect(changes).toBe(0)
+          site.state.approval?.resolve()
+          expect(yield* rpc["organization.complete"]({ attemptID: "attempt-1" })).toEqual({})
+        } finally {
+          unsubscribe()
+        }
+        expect(site.state.org).toBe(orgB)
+        expect(changes).toBeGreaterThan(0)
+        expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
+      }),
+    ),
+  )
+
+  it.live("organization.cancel abandons the attempt and a late complete is expired", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { rpc } = yield* site.start
+        site.state.challenge = true
+        yield* rpc["organization.start"]({ organizationID: orgB })
+        expect(yield* rpc["organization.cancel"]({ attemptID: "attempt-1" })).toEqual({})
+        expect(site.state.cancelled).toEqual(["attempt-1"])
+        const late = yield* rpc["organization.complete"]({ attemptID: "attempt-1" }).pipe(Effect.flip)
+        expect(late).toMatchObject({ type: "failed", data: { reason: "expired" } })
+        expect(late.message.length).toBeGreaterThan(0)
+        expect(site.state.org).toBeNull()
+      }),
+    ),
+  )
+
+  it.live("organization switch refusals carry an actionable message and a reason", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { rpc } = yield* site.start
+        site.state.refusal = { reason: "unavailable", detail: "browser_unavailable" }
+        const browser = yield* rpc["organization.start"]({ organizationID: orgB }).pipe(Effect.flip)
+        expect(browser).toMatchObject({
+          type: "failed",
+          message:
+            "Could not open your browser to confirm the organization change. Retry or run `kilo account select-organization <id> --device`.",
+          data: { reason: "browser_unavailable" },
+        })
+        const legacy = yield* rpc["organization.set"]({ organizationID: orgB }).pipe(Effect.flip)
+        expect(legacy).toMatchObject({ type: "failed", data: { reason: "browser_unavailable" } })
+        for (const reason of ["denied", "expired", "rate_limited", "account_busy", "revocation_pending"]) {
+          site.state.refusal = { reason }
+          const refused = yield* rpc["organization.start"]({ organizationID: orgB }).pipe(Effect.flip)
+          expect(refused).toMatchObject({ type: "failed", data: { reason } })
+          expect(refused.message.trim().length).toBeGreaterThan(0)
+        }
+        site.state.refusal = { reason: "inactive" }
+        expect(yield* rpc["organization.start"]({ organizationID: orgB }).pipe(Effect.flip)).toMatchObject({
+          type: "unauthorized",
+        })
+        expect(site.state.org).toBeNull()
       }),
     ),
   )

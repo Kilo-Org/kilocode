@@ -1,7 +1,8 @@
 import { KiloPermissionPolicy, KiloProfile } from "@kilocode/gateway-core"
 import { setTimeout as sleep } from "node:timers/promises"
-import { AccountError, type ClientContextResult, type Grant, type PolicyGrant } from "./uts"
-import { openAccountBrowser } from "./browser"
+import { AccountError, type ClientContextResult, type Grant, type OrganizationFlow, type PolicyGrant } from "./uts"
+import { loginFlow, openAccountBrowser } from "./browser"
+import { BrowserUnavailableError } from "./uts-loopback"
 import type { AccountMetadata, PolicyRevocations } from "./store"
 import {
   ManagedAccountError,
@@ -34,23 +35,56 @@ const policyOs =
 
 export type Enrollment = { readonly id: string; readonly managed: boolean }
 
-// Only a fresh login adopts the issuer default. An org needing SSO remains an explicit switch.
+/**
+ * The authorization path of an explicit switch: an `auto` flow on a host without a local browser (SSH, headless
+ * Linux, VS Code Remote) goes straight to the device flow. Without a flow, a caller that can show the device code
+ * keeps the device fallback and any other caller stays browser only.
+ */
+export function organizationFlow(
+  interaction: ManagedOrganizationInteraction | undefined,
+  platform = process.platform,
+  env: Readonly<NodeJS.ProcessEnv> = process.env,
+): OrganizationFlow {
+  const flow = interaction?.flow ?? (interaction?.display === undefined ? "browser" : "auto")
+  if (interaction?.flow !== "auto") return flow
+  return loginFlow(false, true, platform, env) === "device" ? "device" : "auto"
+}
+
+/** What a fresh login found: the silent policy it adopted, the organization still needing interaction, and the list. */
+export type LoginOutcome = {
+  policy?: PolicyGrant
+  /** The default (or required) organization whose policy needs browser or device approval (SSO). */
+  interactionRequired?: { org: string; name?: string; required: boolean }
+  organizations: { id: string; name?: string }[]
+}
+
+// Only a fresh login adopts the issuer default silently. An org needing SSO is reported so an interactive login can
+// ask for it explicitly; background enrollment keeps the personal record.
 export async function loginRecord(oauth: AccountClient, grant: Grant, signal: AbortSignal) {
-  const policy = await loginPolicy(oauth, grant, signal).catch((error: unknown) => {
-    signal.throwIfAborted()
-    if (error instanceof AccountError || error instanceof ManagedAccountError) return undefined
-    throw error
-  })
-  signal.throwIfAborted()
+  const { policy } = await loginOutcome(oauth, grant, signal)
   return { phase: "active" as const, grant, policy }
 }
 
-async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal) {
+export async function loginOutcome(oauth: AccountClient, grant: Grant, signal: AbortSignal): Promise<LoginOutcome> {
+  const outcome = await loginPolicy(oauth, grant, signal).catch((error: unknown): LoginOutcome => {
+    signal.throwIfAborted()
+    if (error instanceof AccountError || error instanceof ManagedAccountError) return { organizations: [] }
+    throw error
+  })
+  signal.throwIfAborted()
+  return outcome
+}
+
+async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal): Promise<LoginOutcome> {
   const resolve = oauth.organizations ?? oauth.clientContext
-  if (!resolve || !oauth.silentPolicy) return
+  if (!resolve || !oauth.silentPolicy) return { organizations: [] }
   const context = await resolve(grant, signal, true)
   const { state, profile } = context
-  if (state.status !== "available") return
+  if (state.status !== "available") return { organizations: [] }
+  const organizations = state.organizations.map(({ id }) => {
+    const name = profile?.organizations?.find((item) => item.id === id)?.name
+    return name === undefined ? { id } : { id, name }
+  })
   const org =
     state.lockedOrganizationId ??
     (profile &&
@@ -59,12 +93,16 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
         organizations: profile.organizations ?? [],
         hasPersonalAccount: state.hasPersonalAccount,
       }))
-  if (!org) return
+  if (!org) return { organizations }
   const enrollment = verifyContext(context, org, signal)
   const policy = await silentOrganizationPolicy(oauth, grant, org, signal)
-  if (!policy) return
+  if (!policy) {
+    const name = organizations.find((item) => item.id === org)?.name
+    const required = state.lockedOrganizationId === org
+    return { organizations, interactionRequired: name === undefined ? { org, required } : { org, name, required } }
+  }
   await verifyPolicy(oauth, grant, policy, enrollment, signal)
-  return policy
+  return { policy, organizations }
 }
 
 // The enterprise verification of v1 `verifyOrganizationSelection`, enforced so neither the CLI nor the RPC can
@@ -555,7 +593,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
           await verifyPolicy(input.oauth, input.grant, policyGrant, fresh ?? input.enrollment, input.sig)
           issued.result = await applyWindow(input, policyGrant, policyGrant)
         },
-        input.interaction?.display !== undefined,
+        organizationFlow(input.interaction),
       )
     } catch (error) {
       // The grant never became this window's organization: revoke that exact grant and retire its journal row.
@@ -671,7 +709,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         input.sig.throwIfAborted()
         published = (await publishSelection(input.grant, input.handleVersion, policyGrant, input.sig)).accountVersion
       },
-      input.interaction?.display !== undefined,
+      organizationFlow(input.interaction),
     )
     if (published === undefined) throw new ManagedAccountError("unavailable")
     return published
@@ -826,7 +864,9 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       const revocationPending = await retireOrphans(oauth)
       return { organization: org, accountVersion, ...(revocationPending ? { revocationPending: true as const } : {}) }
     } catch (error) {
-      throw deps.normalize(error, sig)
+      // A browser-only switch whose browser could not run names that detail, so the copy can offer the device flow.
+      const named = error instanceof BrowserUnavailableError ? organizationRefusal("unavailable", "browser_unavailable") : error
+      throw deps.normalize(named, sig)
     }
   }
 

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
-import { runAccount } from "../src/account/index"
+import { finishLogin, runAccount } from "../src/account/index"
 import {
   createManagedAccount,
+  ManagedAccountError,
   type AccountClient,
   type AccountStore,
   type LocalAccount,
@@ -17,7 +18,10 @@ import {
 } from "../src/account/uts"
 import { openAccountBrowser } from "../src/account/browser"
 import type { LegacyCleanup } from "../src/account/store"
-import { OrganizationAccessBlockedError } from "../src/account/uts-loopback"
+import { BrowserUnavailableError, OrganizationAccessBlockedError } from "../src/account/uts-loopback"
+import { loginOutcome, organizationFlow, type LoginOutcome } from "../src/account/managed-organization"
+import { createOrganizationAttempts } from "../src/account/managed-organization-attempt"
+import type { OrganizationFlow } from "../src/account/uts"
 import { OAuthError } from "../src/account/uts-transport"
 
 const signal = new AbortController().signal
@@ -179,6 +183,12 @@ function setup() {
     ) => Promise<PolicyGrant>
     open?: (url: string) => Promise<unknown>
     autoRoutingReauthorize: boolean
+    /** The flow of the last interactive authorization. */
+    flow?: OrganizationFlow
+    /** Answer interactively with a device challenge that waits for this approval. */
+    approval?: PromiseWithResolvers<void>
+    /** A browser-only authorization whose browser could not open. */
+    noBrowser?: boolean
   } = { denied: false, contexts: [], autoRoutingReauthorize: false }
   const oauth: AccountClient = {
     async acquire() {
@@ -206,10 +216,24 @@ function setup() {
     forget(refresh) {
       if (refresh !== undefined) forgotten.push(refresh)
     },
-    async acquirePolicy(org, grant, display, open, acquireSignal, receive) {
+    async acquirePolicy(org, grant, display, open, acquireSignal, receive, flow) {
       state.open = open
+      state.flow = flow
       if (state.acquireHook) return state.acquireHook(org, grant, acquireSignal, receive)
       acquireSignal.throwIfAborted()
+      if (state.noBrowser) throw new BrowserUnavailableError()
+      if (state.approval) {
+        display({
+          kind: "device",
+          url: "https://uts.test/device",
+          completeUrl: "https://uts.test/device#user_code=BCDF-GHJK",
+          code: "BCDF-GHJK",
+          expiresAt: Date.now() + 600_000,
+        })
+        const aborted = Promise.withResolvers<never>()
+        acquireSignal.addEventListener("abort", () => aborted.reject(new AccountError("Kilo sign-in cancelled")))
+        await Promise.race([state.approval.promise, aborted.promise])
+      }
       // The loopback result the issuer sends for an account that cannot authorize this organization.
       if (state.blocked) throw new OrganizationAccessBlockedError()
       const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org }
@@ -249,7 +273,7 @@ function setup() {
     run: (work) => work(store, oauth),
     handle: () => store.metadata(),
   }
-  return { store, revoked, forgotten, issued, state, account: createManagedAccount(local) }
+  return { store, revoked, forgotten, issued, state, oauth, account: createManagedAccount(local) }
 }
 
 function issuerContext(input?: {
@@ -1202,4 +1226,321 @@ test("in-flight acquisition pins publicationVersion against concurrent retiremen
     refresh: cancelledGrant.refresh,
     publicationVersion: undefined,
   })
+})
+
+test("an auto flow uses the device flow on a host without a local browser, else the browser with a fallback", () => {
+  const display = () => {}
+  expect(organizationFlow({ flow: "auto" }, "darwin", {})).toBe("auto")
+  expect(organizationFlow({ flow: "auto" }, "darwin", { SSH_CONNECTION: "1 2 3 4" })).toBe("device")
+  expect(organizationFlow({ flow: "auto" }, "linux", {})).toBe("device")
+  expect(organizationFlow({ flow: "auto" }, "linux", { DISPLAY: ":0" })).toBe("auto")
+  expect(organizationFlow({ flow: "auto" }, "darwin", { KILO_VSCODE_REMOTE: "1" })).toBe("device")
+  expect(organizationFlow({ flow: "device" }, "darwin", {})).toBe("device")
+  expect(organizationFlow({ flow: "browser" }, "linux", {})).toBe("browser")
+  // Without a flow: a caller that can show the device code keeps the device fallback; any other is browser only.
+  expect(organizationFlow({ display }, "linux", {})).toBe("auto")
+  expect(organizationFlow(undefined, "linux", {})).toBe("browser")
+})
+
+test("a browser-only switch whose browser cannot open names browser_unavailable and keeps the selection", async () => {
+  const { store, state, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  state.noBrowser = true
+  await expect(account.setOrganization(randomUUID(), signal)).rejects.toMatchObject({
+    reason: "unavailable",
+    detail: "browser_unavailable",
+  })
+  expect(state.flow).toBe("browser")
+  expect(await account.organization()).toBeNull()
+})
+
+test("startOrganization completes a switch that needs no approval in one step", async () => {
+  const { store, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  const started = await account.startOrganization(null)
+  expect(started).toMatchObject({ status: "completed", result: { organization: null } })
+})
+
+test("startOrganization returns the device challenge at once and completeOrganization publishes the switch", async () => {
+  const { store, issued, state, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  state.approval = Promise.withResolvers<void>()
+  const org = randomUUID()
+  const started = await account.startOrganization(org, undefined, { flow: "device" })
+  expect(state.flow).toBe("device")
+  if (started.status !== "pending") throw new Error("expected a pending challenge")
+  expect(started).toMatchObject({
+    kind: "device",
+    code: "BCDF-GHJK",
+    url: "https://uts.test/device",
+    completeUrl: "https://uts.test/device#user_code=BCDF-GHJK",
+  })
+  expect(started.expiresAt).toBeGreaterThan(Date.now())
+  // Nothing is published while the approval is pending.
+  expect(await account.organization()).toBeNull()
+  state.approval.resolve()
+  const done = await account.completeOrganization(started.attemptID, signal)
+  expect(done.organization).toBe(org)
+  expect(store.record).toEqual({ phase: "active", grant, policy: issued[0] })
+  // The attempt is spent: completing it again is expired.
+  await expect(account.completeOrganization(started.attemptID)).rejects.toMatchObject({ reason: "expired" })
+})
+
+test("cancelOrganization aborts the pending attempt and keeps the current selection", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  state.approval = Promise.withResolvers<void>()
+  const started = await account.startOrganization(randomUUID(), undefined, { flow: "device" })
+  if (started.status !== "pending") throw new Error("expected a pending challenge")
+  const waiting = account.completeOrganization(started.attemptID)
+  account.cancelOrganization("another-attempt")
+  account.cancelOrganization(started.attemptID)
+  await expect(waiting).rejects.toMatchObject({ reason: "cancelled" })
+  expect(await account.organization()).toBeNull()
+  await expect(account.completeOrganization(started.attemptID)).rejects.toMatchObject({ reason: "expired" })
+})
+
+test("aborting completeOrganization cancels the attempt, and sign-out aborts a pending one", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  state.approval = Promise.withResolvers<void>()
+  const first = await account.startOrganization(randomUUID(), undefined, { flow: "device" })
+  if (first.status !== "pending") throw new Error("expected a pending challenge")
+  const abort = new AbortController()
+  const waiting = account.completeOrganization(first.attemptID, abort.signal)
+  abort.abort()
+  await expect(waiting).rejects.toMatchObject({ reason: "cancelled" })
+
+  const logouts: AbortSignal[] = []
+  const switches: AbortSignal[] = []
+  const attempts = createOrganizationAttempts(
+    (_org, attemptSignal, _version, interaction) => {
+      if (attemptSignal) switches.push(attemptSignal)
+      interaction?.display?.({ kind: "device", url: "https://uts.test/device", code: "BCDF-GHJK" })
+      return new Promise(() => {})
+    },
+    async (logoutSignal) => {
+      logouts.push(logoutSignal)
+    },
+  )
+  const pending = await attempts.startOrganization("org")
+  expect(pending.status).toBe("pending")
+  expect(switches.map((item) => item.aborted)).toEqual([false])
+  await attempts.logout(signal)
+  expect(switches.map((item) => item.aborted)).toEqual([true])
+  expect(logouts).toEqual([signal])
+})
+
+test("an attempt nobody completes is aborted after the idle timeout", async () => {
+  const set = Promise.withResolvers<never>()
+  const attempts = createOrganizationAttempts(
+    async (_org, attemptSignal, _version, interaction) => {
+      interaction?.display?.({ kind: "device", url: "https://uts.test/device", code: "BCDF-GHJK" })
+      attemptSignal?.addEventListener("abort", () => set.reject(new Error("idle")))
+      return set.promise
+    },
+    async () => {},
+    0,
+  )
+  const pending = await attempts.startOrganization("org")
+  if (pending.status !== "pending") throw new Error("expected a pending challenge")
+  await expect(set.promise).rejects.toThrow("idle")
+  await expect(attempts.completeOrganization(pending.attemptID)).rejects.toMatchObject({ reason: "expired" })
+})
+
+test("a refused start leaves no attempt behind", async () => {
+  const attempts = createOrganizationAttempts(
+    async () => {
+      throw new Error("refused")
+    },
+    async () => {},
+  )
+  await expect(attempts.startOrganization("org")).rejects.toThrow("refused")
+  await expect(attempts.completeOrganization("any")).rejects.toMatchObject({ reason: "expired" })
+})
+
+test("select-organization --device asks for the device flow and prints the prefilled URL", async () => {
+  const logged: string[] = []
+  const log = console.log
+  console.log = (...values: unknown[]) => logged.push(values.join(" "))
+  const org = randomUUID()
+  const flows: (OrganizationFlow | undefined)[] = []
+  try {
+    expect(
+      await runAccount(["account", "select-organization", org, "--device"], "kilo", {
+        createManagedAccount: () => ({
+          setOrganization: async (organization, _signal, _version, interaction) => {
+            flows.push(interaction?.flow)
+            interaction?.display?.({
+              kind: "device",
+              url: "https://uts.test/device",
+              completeUrl: "https://uts.test/device#user_code=BCDF-GHJK",
+              code: "BCDF-GHJK",
+            })
+            return { organization, accountVersion: "v-org" }
+          },
+        }),
+      }),
+    ).toBe(0)
+    expect(flows).toEqual(["device"])
+    expect(logged.join("\n")).toContain("Open https://uts.test/device#user_code=BCDF-GHJK and enter code: BCDF-GHJK")
+    flows.length = 0
+    expect(
+      await runAccount(["account", "select-organization", org], "kilo", {
+        createManagedAccount: () => ({
+          setOrganization: async (organization, _signal, _version, interaction) => {
+            flows.push(interaction?.flow)
+            return { organization, accountVersion: "v-org" }
+          },
+        }),
+      }),
+    ).toBe(0)
+    expect(flows).toEqual(["auto"])
+    expect(await runAccount(["account", "select-organization", org, "--browser"], "kilo")).toBe(1)
+  } finally {
+    console.log = log
+  }
+})
+
+test("a fresh login reports the SSO organization still needing approval, and the available list", async () => {
+  const { state, oauth } = setup()
+  const grant = grantFor()
+  const sso = randomUUID()
+  const other = randomUUID()
+  const base = issuerContext({ enrolled: [{ id: sso, managed: true }, { id: other, managed: false }] })
+  // The backend's default team: a fresh login adopts it, or reports that it needs SSO first.
+  state.context = base.profile ? { ...base, profile: { ...base.profile, selectedOrganizationId: sso } } : base
+  const silent: string[] = []
+  const withSilent = Object.assign(Object.create(oauth), {
+    silentPolicy: async (org: string) => {
+      silent.push(org)
+      return undefined
+    },
+  })
+  const outcome = await loginOutcome(withSilent, grant, signal)
+  expect(silent).toEqual([sso])
+  expect(outcome.policy).toBeUndefined()
+  expect(outcome.interactionRequired).toEqual({ org: sso, name: "Organization", required: false })
+  expect(outcome.organizations).toEqual([
+    { id: sso, name: "Organization" },
+    { id: other, name: "Organization" },
+  ])
+  // A required (locked) organization is flagged so the login cannot quietly settle for Personal.
+  state.context = issuerContext({ enrolled: [{ id: sso, managed: true }], locked: sso })
+  expect((await loginOutcome(withSilent, grant, signal)).interactionRequired).toMatchObject({ org: sso, required: true })
+  // Without an issuer context the login still succeeds with nothing to report.
+  state.context = undefined
+  expect(await loginOutcome(withSilent, grant, signal)).toEqual({ organizations: [] })
+})
+
+async function captured(run: () => Promise<number>) {
+  const logged: string[] = []
+  const errors: string[] = []
+  const log = console.log
+  const error = console.error
+  console.log = (...values: unknown[]) => logged.push(values.join(" "))
+  console.error = (...values: unknown[]) => errors.push(values.join(" "))
+  try {
+    return { code: await run(), out: logged.join("\n"), err: errors.join("\n") }
+  } finally {
+    console.log = log
+    console.error = error
+  }
+}
+
+test("login chains into the SSO organization's approval with the login's device flow", async () => {
+  const org = randomUUID()
+  const outcome: LoginOutcome = {
+    interactionRequired: { org, name: "Anaconda", required: false },
+    organizations: [{ id: org, name: "Anaconda" }],
+  }
+  const flows: (OrganizationFlow | undefined)[] = []
+  const result = await captured(() =>
+    finishLogin(outcome, {
+      binary: "kilo",
+      device: true,
+      signal,
+      managed: () => ({
+        setOrganization: async (organization, _signal, _version, interaction) => {
+          flows.push(interaction?.flow)
+          interaction?.display?.({ kind: "device", url: "https://uts.test/device", code: "BCDF-GHJK" })
+          return { organization, accountVersion: "v-org" }
+        },
+      }),
+    }),
+  )
+  expect(result.code).toBe(0)
+  expect(flows).toEqual(["device"])
+  expect(result.out).toContain("Authorizing Kilo organization Anaconda...")
+  expect(result.out).toContain("Open https://uts.test/device and enter code: BCDF-GHJK")
+  expect(result.out).toContain("Signed in to Kilo organization Anaconda")
+})
+
+test("a cancelled optional organization approval keeps Personal signed in and names the command", async () => {
+  const org = randomUUID()
+  const result = await captured(() =>
+    finishLogin(
+      { interactionRequired: { org, name: "Anaconda", required: false }, organizations: [{ id: org, name: "Anaconda" }] },
+      {
+        binary: "kilo",
+        device: true,
+        signal,
+        managed: () => ({
+          setOrganization: async () => {
+            throw new ManagedAccountError("cancelled")
+          },
+        }),
+      },
+    ),
+  )
+  expect(result.code).toBe(0)
+  expect(result.out).toContain("Signed in to the Kilo personal account")
+  expect(result.err).toContain("Kilo organization Anaconda was not authorized (cancelled)")
+  expect(result.err).toContain("run kilo account select-organization " + org + " --device to finish")
+})
+
+test("a refused required organization approval fails the login with the command that finishes it", async () => {
+  const org = randomUUID()
+  const result = await captured(() =>
+    finishLogin(
+      { interactionRequired: { org, required: true }, organizations: [{ id: org }] },
+      {
+        binary: "kilo",
+        device: false,
+        signal,
+        managed: () => ({
+          setOrganization: async () => {
+            throw new ManagedAccountError("denied")
+          },
+        }),
+      },
+    ),
+  )
+  expect(result.code).toBe(1)
+  expect(result.err).toContain("Kilo organization " + org + ", which this account requires, was not authorized (denied)")
+  expect(result.err).toContain("run kilo account select-organization " + org + " to finish")
+})
+
+test("login names the adopted organization, or Personal with the organizations it can switch to", async () => {
+  const org = randomUUID()
+  const unused = () => {
+    throw new Error("no approval expected")
+  }
+  const managed = () => ({ setOrganization: unused })
+  const policy: PolicyGrant = { ...grantFor(), org }
+  const adopted = await captured(() =>
+    finishLogin({ policy, organizations: [{ id: org, name: "Acme" }] }, { binary: "kilo", device: false, signal, managed }),
+  )
+  expect(adopted).toMatchObject({ code: 0, out: "Signed in to Kilo organization Acme" })
+  const listed = await captured(() =>
+    finishLogin({ organizations: [{ id: org, name: "Acme" }] }, { binary: "kilo", device: true, signal, managed }),
+  )
+  expect(listed.code).toBe(0)
+  expect(listed.out).toContain("Signed in to the Kilo personal account")
+  expect(listed.out).toContain("Available Kilo organizations: Acme (" + org + ")")
+  expect(listed.out).toContain("kilo account select-organization <id> --device")
+  const plain = await captured(() => finishLogin({ organizations: [] }, { binary: "kilo", device: false, signal, managed }))
+  expect(plain).toMatchObject({ code: 0, out: "Signed in to Kilo" })
 })

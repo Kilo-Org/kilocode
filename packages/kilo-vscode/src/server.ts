@@ -63,6 +63,8 @@ const MANAGED = [
   "KILO_ORGANIZATION_SCOPE",
   "KILO_ORGANIZATION_ID",
   "KILO_ORGANIZATION_WINDOW",
+  // Remote-host detection is this window's own (`vscode.env.remoteName`); never inherit another host's value.
+  "KILO_VSCODE_REMOTE",
 ]
 
 /**

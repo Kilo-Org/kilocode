@@ -11,7 +11,7 @@ import {
   type StoredAccountRecord,
 } from "../src/account/managed"
 import { client, PolicyGrant, type ClientContextResult, type Grant } from "../src/account/uts"
-import { OrganizationAccessBlockedError } from "../src/account/uts-loopback"
+import { BrowserUnavailableError, OrganizationAccessBlockedError, type Challenge } from "../src/account/uts-loopback"
 import { scopeServeOrganization } from "../src/account/managed-window"
 import { withAccountStore, type LegacyCleanup } from "../src/account/store"
 
@@ -225,14 +225,60 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
     async (grant, authorized) => {
       received.push({ org: grant.org, authorized })
     },
-    true,
+    "auto",
   )
   expect(policy.org).toBe(org)
   expect(received).toEqual([{ org, authorized: true }])
   expect(challenges.some((challenge) => challenge.kind === "device" && challenge.code === "BCDF-GHJK")).toBe(true)
 })
 
-test("acquirePolicy without a device fallback fails fast and never starts a device authorization", async () => {
+test("acquirePolicy with the device flow never opens a browser and shows the prefilled URL and expiry", async () => {
+  const org = randomUUID()
+  const challenges: Challenge[] = []
+  let opened = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/device_authorization")
+        return Response.json({
+          device_code: "fixture-device-code",
+          user_code: "BCDF-GHJK",
+          verification_uri: issuer + "/device",
+          verification_uri_complete: issuer + "/device#user_code=BCDF-GHJK",
+          expires_in: 600,
+          interval: 1,
+        })
+      return scopedToken({ scope: policyScope, org, sid: primary.sid, sub: primary.sub, refresh: primaryGrant.refresh })
+    }),
+    async () => {},
+  )
+  const before = Date.now()
+  const policy = await oauth.acquirePolicy(
+    org,
+    primaryGrant,
+    (challenge) => challenges.push(challenge),
+    async () => {
+      opened++
+    },
+    signal,
+    async () => {},
+    "device",
+  )
+  expect(policy.org).toBe(org)
+  expect(opened).toBe(0)
+  expect(challenges).toHaveLength(1)
+  const [shown] = challenges
+  expect(shown).toMatchObject({
+    kind: "device",
+    url: issuer + "/device",
+    code: "BCDF-GHJK",
+    completeUrl: issuer + "/device#user_code=BCDF-GHJK",
+  })
+  if (shown?.kind !== "device") throw new Error("expected a device challenge")
+  expect(shown.expiresAt).toBeGreaterThanOrEqual(before + 600_000)
+})
+
+test("a browser-only acquirePolicy whose browser cannot open names it and never starts a device flow", async () => {
   const requests: string[] = []
   const received: string[] = []
   const oauth = client(
@@ -256,7 +302,7 @@ test("acquirePolicy without a device fallback fails fast and never starts a devi
         received.push(grant.org)
       },
     ),
-  ).rejects.toThrow("Kilo callback listener unavailable")
+  ).rejects.toBeInstanceOf(BrowserUnavailableError)
   expect(requests).toEqual([])
   expect(received).toEqual([])
 })

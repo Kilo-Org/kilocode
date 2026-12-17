@@ -1,6 +1,7 @@
 // The organization switch of the profile panel: the picker's value namespace, one correlated attempt, and its
 // outcome. A switch belongs to the account that made it (version when the issuer provides one, else its display
 // email), so another account never inherits its refusal, and a committed selection is a warning, never a Retry.
+import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { createSignal } from "solid-js"
 import type { ProfileData } from "./profile-account"
 
@@ -28,6 +29,22 @@ const sameOwner = (shown: ProfileData | undefined, owner: Owner) =>
 export type OrgSwitchState =
   | { kind: "idle" }
   | { kind: "switching"; id: number; target: string; email: string | undefined; version: string | undefined }
+  /**
+   * The organization needs the user's approval in their own browser (SSO through the device flow, e.g. on a remote
+   * host): the code and where to enter it. The current account stays active until the approval lands.
+   */
+  | {
+      kind: "challenge"
+      id: number
+      attemptID: string
+      target: string
+      email: string | undefined
+      version: string | undefined
+      url: string
+      completeUrl?: string
+      code: string
+      expiresAt?: number
+    }
   /** `organization.set` has already returned; post-RPC reconciliation is running and no longer cancellable. */
   | { kind: "reconciling"; id: number; target: string; email: string | undefined; version: string | undefined }
   | {
@@ -41,7 +58,8 @@ export type OrgSwitchState =
   /** The selection committed; this is what still needs attention. It never offers a mutation Retry. */
   | { kind: "warning"; email: string | undefined; accountVersion: string | undefined; message: string }
 
-// A real Gateway refusal is a `{ type, message }` object with a declared error name. A transport, decoding or
+// A real Gateway refusal is a `{ type, message }` object with a declared error name, and its message is the server's
+// fixed, actionable sentence (e.g. the device-flow hint when the browser could not open). A transport, decoding or
 // unknown error is not a user-facing sentence: its message may carry raw HTTP or content-type text, so it yields an
 // empty string and the view renders its translated fallback.
 const ORG_REFUSALS: Record<string, true> = {
@@ -78,7 +96,18 @@ export type OrganizationSwitchHost = {
   report: (error: unknown) => void
   signingOut: () => boolean
   disposed: () => boolean
-  set: (input: { organizationID: string | null; accountVersion?: string; signal?: AbortSignal }) => Promise<unknown>
+  /** `organization.start`: completes a switch that needs no approval, or returns its device challenge. */
+  start: (input: {
+    organizationID: string | null
+    accountVersion?: string
+    signal?: AbortSignal
+  }) => Promise<KiloGatewayRpc.OrganizationStart>
+  /** `organization.complete`: waits for the approval of a pending attempt; aborting `signal` cancels it. */
+  complete: (input: { attemptID: string; signal?: AbortSignal }) => Promise<unknown>
+  /** `organization.cancel`: abandons the pending attempt on the server. */
+  abandon: (attemptID: string) => void
+  /** Opens a URL in the user's own browser (the local machine, also for a remote workspace). */
+  open: (url: string) => void
   /**
    * Persists the confirmed selection for this workspace, with the target organization's own name (never the name of
    * the organization the view showed before). Called only after the switch committed.
@@ -191,7 +220,8 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     setState({ kind: "switching", id, ...correlation })
     let refusal: unknown
     try {
-      await host.set({ organizationID, accountVersion: correlation.version, signal: mine.signal })
+      const started = await host.start({ organizationID, accountVersion: correlation.version, signal: mine.signal })
+      if (started.status === "pending") await approve(id, correlation, started, mine.signal)
     } catch (error) {
       refusal = error
     }
@@ -217,13 +247,31 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     settle({ id, ...correlation, refusal })
   }
 
-  // Cancels the in-flight switch: aborting the signal stops the pending loopback on the host, and bumping
-  // the attempt drops any late result so the current account stays active and usable.
+  // A device challenge: open the prefilled verification page in the user's own browser at once, show the code, and
+  // wait for the approval. A switch cancelled meanwhile abandons the server's attempt instead of showing it.
+  const approve = async (
+    id: number,
+    correlation: Owner & { target: string },
+    challenge: KiloGatewayRpc.OrganizationChallenge,
+    signal: AbortSignal,
+  ) => {
+    if (id !== attempt || signal.aborted) return host.abandon(challenge.attemptID)
+    const { attemptID, url, completeUrl, code, expiresAt } = challenge
+    host.open(completeUrl ?? url)
+    setState({ kind: "challenge", id, ...correlation, attemptID, url, completeUrl, code, expiresAt })
+    await host.complete({ attemptID, signal })
+  }
+
+  // Cancels the in-flight switch: aborting the signal stops the pending loopback or device poll on the host, a
+  // pending challenge is abandoned on the server, and bumping the attempt drops any late result so the current
+  // account stays active and usable.
   const cancel = () => {
-    if (state().kind !== "switching") return
+    const phase = state()
+    if (phase.kind !== "switching" && phase.kind !== "challenge") return
     ++attempt
     controller?.abort()
     controller = undefined
+    if (phase.kind === "challenge") host.abandon(phase.attemptID)
     setState({ kind: "idle" })
   }
 

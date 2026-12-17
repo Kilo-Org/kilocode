@@ -202,7 +202,7 @@ export function activate(context: ExtensionContext) {
       ...notebook,
       ...indexingEnvironment(workspace.workspaceFolders?.length),
       // This window's organization: workspace choice plus an opaque window ID so server restarts keep this window's scope.
-      ...workspaceOrganizationEnv(savedWorkspaceOrganization(context.workspaceState)?.id, windowID),
+      ...workspaceOrganizationEnv(savedWorkspaceOrganization(context.workspaceState)?.id, windowID, Boolean(env.remoteName)),
     }
   }
   const shutdown = createShutdown({ log: (text) => output.appendLine(text) })

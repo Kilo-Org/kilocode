@@ -91,6 +91,15 @@ it.live("socketless account requests are trusted only under embedded composition
     expect(JSON.parse(refusedRpc.text)).toMatchObject({ _tag: "ForbiddenError" })
     const refusedPolicy = yield* request(network.handler, "/api/rpc/kilocode.gateway/sessionSyncPolicy", { input: {} })
     expect(refusedPolicy.status).toBe(403)
+    // Every step of a challenge-aware organization switch is an account mutation: a network peer is refused.
+    for (const [method, input] of [
+      ["organization.start", { organizationID: null }],
+      ["organization.complete", { attemptID: "attempt" }],
+      ["organization.cancel", {}],
+    ] as const) {
+      const refusedSwitch = yield* request(network.handler, `/api/rpc/kilocode.gateway/${method}`, { input })
+      expect(refusedSwitch.status).toBe(403)
+    }
     expect(calls).toEqual([])
 
     const embeddedContext = yield* Layer.build(
