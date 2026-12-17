@@ -3,7 +3,7 @@ import type { IntegrationInfo } from "@opencode/client"
 import { randomBytes, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { EOL, tmpdir } from "node:os"
 import { join } from "node:path"
 import { drainAccountMaintenance, withAccountStore } from "../src/account/store"
 import type { Grant } from "../src/account/uts"
@@ -62,8 +62,8 @@ test("an active managed account is listed with its organization, or as personal"
   )
   const account = await readManagedAccount(dir, "development", signal)
   expect(account).toEqual({ organizationID: org })
-  expect(listText([], account)).toBe("Kilo  managed account (organization " + org + ")managed")
-  expect(listText([openai], { organizationID: null }).split("\n")).toEqual([
+  expect(listText([], account)).toBe("Kilo  managed account (organization " + org + ")  managed")
+  expect(listText([openai], { organizationID: null }).split(EOL)).toEqual([
     "OpenAI  " + "OPENAI_API_KEY".padEnd(28) + "environment",
     "Kilo    " + "managed account (personal)".padEnd(28) + "managed",
   ])

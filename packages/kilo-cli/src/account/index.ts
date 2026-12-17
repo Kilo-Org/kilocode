@@ -94,7 +94,7 @@ export async function finishLogin(
     return 0
   }
   const label = pending.name ?? pending.org
-  console.log("Signed in to the Kilo personal account")
+  if (!pending.required) console.log("Signed in to the Kilo personal account")
   console.log("Authorizing Kilo organization " + label + "...")
   try {
     await input.managed().setOrganization(pending.org, input.signal, undefined, {
@@ -104,13 +104,16 @@ export async function finishLogin(
     })
   } catch (error) {
     const why = error instanceof ManagedAccountError ? " (" + error.reason + ")" : ""
+    const remainder = pending.required
+      ? ". The account stays signed in without an active organization; run "
+      : ". The personal account stays signed in; run "
     console.error(
       "Kilo organization " +
         label +
         (pending.required ? ", which this account requires," : "") +
         " was not authorized" +
         why +
-        ". The personal account stays signed in; run " +
+        remainder +
         select(pending.org) +
         " to finish.",
     )

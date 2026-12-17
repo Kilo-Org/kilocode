@@ -62,17 +62,18 @@ export function listText(integrations: readonly IntegrationInfo[], account: Mana
   if (account) rows.push({ integration: "Kilo", source: managedLabel(account), type: "managed" })
   if (rows.length === 0) return "No authenticated integrations"
   const width = Math.max(...rows.map((row) => row.integration.length)) + 2
-  return rows.map((row) => row.integration.padEnd(width) + row.source.padEnd(28) + row.type).join(EOL)
+  const sourceWidth = Math.max(28, ...rows.map((row) => row.source.length + 2))
+  return rows.map((row) => row.integration.padEnd(width) + row.source.padEnd(sourceWidth) + row.type).join(EOL)
 }
 
 const list = Effect.fn("cli.auth.list")(function* (input: Runtime.Input<typeof Commands.commands.auth.commands.list>) {
   const client = yield* createClient()
   const integrations = (yield* loadIntegrations(client)).filter((integration) => integration.connections.length > 0)
-  const { dir, env } = accountLocation()
-  // An unreadable store is not a failed listing: the integrations still print, without the managed row.
-  const account = yield* Effect.tryPromise((signal) => readManagedAccount(dir, env, signal)).pipe(
-    Effect.orElseSucceed(() => undefined),
-  )
+  // An unreadable store or invalid UTS environment is not a failed listing: integrations still print without the managed row.
+  const account = yield* Effect.tryPromise((signal) => {
+    const { dir, env } = accountLocation()
+    return readManagedAccount(dir, env, signal)
+  }).pipe(Effect.orElseSucceed(() => undefined))
   if (input.format === "json") {
     process.stdout.write(JSON.stringify(listJson(integrations, account), null, 2) + EOL)
     return

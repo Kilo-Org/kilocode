@@ -98,7 +98,7 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
   const policy = await silentOrganizationPolicy(oauth, grant, org, signal)
   if (!policy) {
     const name = organizations.find((item) => item.id === org)?.name
-    const required = state.lockedOrganizationId === org
+    const required = state.lockedOrganizationId === org || !state.hasPersonalAccount
     return { organizations, interactionRequired: name === undefined ? { org, required } : { org, name, required } }
   }
   await verifyPolicy(oauth, grant, policy, enrollment, signal)
