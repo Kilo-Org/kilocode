@@ -386,6 +386,32 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test live popup expands to the widest agent until reaching two thirds of the frame`() {
+        val toolbar = toolbar()
+        toolbar.update(listOf(agent("a", BackgroundAgentStatus.RUNNING, title = "Short agent")))
+        val root = layout(toolbar, 1200)
+        val popup = checkNotNull(capturePopup { click(checkNotNull(toolbar.triggerAvatar("a"))) })
+        try {
+            val list = Tree(popup.content).activeList()
+            val initial = list.parent.preferredSize.width
+            assertEquals(JBUI.scale(380), initial)
+
+            toolbar.update(
+                listOf(agent("a", BackgroundAgentStatus.RUNNING, title = "Plan a picnic location everyone can reach comfortably")),
+            )
+            val resized = list.parent.preferredSize.width
+            assertTrue("resized=$resized measured=${list.preferredWidth()} initial=$initial", resized > initial)
+            assertEquals(resized, popup.size.width)
+
+            toolbar.update(
+                listOf(agent("a", BackgroundAgentStatus.RUNNING, title = "Extremely wide background agent ".repeat(100))),
+            )
+            assertEquals(root.width * 2 / 3, popup.size.width)
+        } finally {
+            popup.cancel()
+        }
+    }
+
     fun `test clear beside done label clears every agent`() {
         val cleared = mutableListOf<Set<String>>()
         val toolbar = toolbar(onClear = { cleared.add(it) })

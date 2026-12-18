@@ -393,6 +393,18 @@ internal class ActiveRenderer(
         return height
     }
 
+    /** Natural row width before the tracked text column is constrained to its host viewport. */
+    @RequiresEdt
+    fun bodyPreferredWidth(state: ActiveRenderState): Int = LayoutPass.measure {
+        render(state)
+        val layout = row.layout as BorderLayout
+        val west = layout.getLayoutComponent(BorderLayout.WEST)?.takeIf { it.isVisible }?.preferredSize?.width ?: 0
+        val east = layout.getLayoutComponent(BorderLayout.EAST)?.takeIf { it.isVisible }?.preferredSize?.width ?: 0
+        val center = maxOf(titleGroup.preferredSize.width, descLine.preferredSize.width)
+        val gaps = layout.hgap * ((if (west > 0) 1 else 0) + (if (east > 0) 1 else 0))
+        row.insets.left + row.insets.right + west + center + east + gaps
+    }
+
     /**
      * Paints the row body into an image, together with the body's origin inside the cell so callers
      * can map a grab point in cell coordinates onto the image. Rendered as the focused selection so

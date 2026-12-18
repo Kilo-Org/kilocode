@@ -45,13 +45,18 @@ internal object PopupChrome {
         }
     }
 
-    /** Fit every row when possible, but never let the whole popup exceed two-thirds of the IDE frame. */
+    /** Fit every row when possible, but never let the popup exceed two-thirds of the IDE frame. */
     @RequiresEdt
-    fun fit(list: ActiveList, width: Int, head: JComponent, anchor: JComponent) {
+    fun fit(list: ActiveList, minimum: Int, head: JComponent, anchor: JComponent) {
+        val frame = SwingUtilities.getWindowAncestor(anchor)?.size?.takeIf { it.width > 0 && it.height > 0 }
+            ?: SwingUtilities.getRootPane(anchor)?.size?.takeIf { it.width > 0 && it.height > 0 }
+        val limit = frame?.width?.let { it * 2 / 3 } ?: Int.MAX_VALUE
+        val available = frame?.height?.let { it * 2 / 3 - head.preferredSize.height } ?: Int.MAX_VALUE
+        fun measure(bar: Boolean) = maxOf(minimum, list.preferredWidth(bar), head.preferredSize.width)
+            .coerceAtMost(limit)
+        val initial = measure(false)
+        val width = measure(list.preferredHeight(initial) > available)
         val preferred = list.preferredHeight(width)
-        val height = SwingUtilities.getWindowAncestor(anchor)?.height?.takeIf { it > 0 }
-            ?: SwingUtilities.getRootPane(anchor)?.height?.takeIf { it > 0 }
-        val available = height?.let { it * 2 / 3 - head.preferredSize.height } ?: preferred
         list.preferredSize = Dimension(width, preferred.coerceAtMost(available.coerceAtLeast(0)))
     }
 

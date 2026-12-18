@@ -233,8 +233,8 @@ internal class TodoToolbar(
 
     @RequiresEdt
     private fun sizeList(list: ActiveList, head: JComponent) {
-        val width = JBUI.scale(POPUP_WIDTH)
-        PopupChrome.fit(list, width, head, area)
+        val minimum = JBUI.scale(MIN_POPUP_WIDTH)
+        PopupChrome.fit(list, minimum, head, area)
     }
 
     @RequiresEdt
@@ -417,7 +417,7 @@ internal class TodoToolbar(
         const val IN_PROGRESS = "in_progress"
         const val PENDING = "pending"
         const val SEGMENT_LIMIT = 12
-        const val POPUP_WIDTH = 300
+        const val MIN_POPUP_WIDTH = 300
         const val MIN_WIDTH = 20
         val WORD = Regex("[\\p{L}\\p{N}]+")
         val STOP_WORDS = setOf(

@@ -295,6 +295,28 @@ class TodoToolbarTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test live popup expands to the widest todo until reaching two thirds of the frame`() {
+        val toolbar = TodoToolbar()
+        toolbar.update(listOf(todo("Short task", "pending")))
+        val root = layout(toolbar, width = 900)
+        val popup = checkNotNull(capturePopup { click(toolbar.ringComponent()) })
+        try {
+            val list = Tree(popup.content).activeList()
+            val initial = list.parent.preferredSize.width
+            assertEquals(JBUI.scale(300), initial)
+
+            toolbar.update(listOf(todo("Plan a picnic location that everyone can reach comfortably", "pending")))
+            val resized = list.parent.preferredSize.width
+            assertTrue("resized=$resized measured=${list.preferredWidth()} initial=$initial", resized > initial)
+            assertEquals(resized, popup.size.width)
+
+            toolbar.update(listOf(todo("Extremely wide task ".repeat(100), "pending")))
+            assertEquals(root.width * 2 / 3, popup.size.width)
+        } finally {
+            popup.cancel()
+        }
+    }
+
     fun `test live popup updates and closes when todos clear`() {
         val toolbar = TodoToolbar()
         toolbar.update(listOf(todo("Working", "in_progress")))
@@ -326,12 +348,12 @@ class TodoToolbarTest : BasePlatformTestCase() {
 
     private fun todo(content: String, status: String) = TodoDto(content, status, "medium")
 
-    private fun layout(toolbar: TodoToolbar, height: Int = 600): JRootPane {
+    private fun layout(toolbar: TodoToolbar, width: Int = 400, height: Int = 600): JRootPane {
         val root = JRootPane()
         root.contentPane.layout = null
         root.contentPane.add(toolbar)
-        root.setSize(400, height)
-        toolbar.setSize(400, 40)
+        root.setSize(width, height)
+        toolbar.setSize(width, 40)
         toolbar.doLayout()
         layoutTree(toolbar)
         return root

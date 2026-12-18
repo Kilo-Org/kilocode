@@ -250,8 +250,8 @@ internal class BackgroundAgentToolbar(
 
     @RequiresEdt
     private fun sizeList(list: ActiveList, head: JComponent) {
-        val width = JBUI.scale(POPUP_WIDTH)
-        PopupChrome.fit(list, width, head, area)
+        val minimum = JBUI.scale(MIN_POPUP_WIDTH)
+        PopupChrome.fit(list, minimum, head, area)
     }
 
     @RequiresEdt
@@ -676,7 +676,7 @@ internal class BackgroundAgentToolbar(
 
     private companion object {
         const val MAX_TRIGGER_AVATARS = 3
-        const val POPUP_WIDTH = 380
+        const val MIN_POPUP_WIDTH = 380
         const val MIN_TRIGGER_WIDTH = 20
         const val TERMINAL_ALPHA = 0.4f
         const val STOP_CELL = "stop"
