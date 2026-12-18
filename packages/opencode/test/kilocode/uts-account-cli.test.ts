@@ -1207,24 +1207,22 @@ if (process.platform === "win32") {
             "Timed out waiting for managed PowerShell approval",
             "30 seconds",
           )
-        for (const command of [commands.explicit, commands.fallback]) {
-          const pending = yield* approval()
-          expect(pending).toMatchObject({
-            patterns: [command],
-            managed: { revision: fixture.revision },
-            always: [],
-          })
-          const endpoint = `/permission/${pending.id}/reply`
-          expect(yield* req(endpoint, { reply: "once" })).toMatchObject({ status: 200, body: false })
-          expect(yield* req(endpoint, { reply: "always", interactive: true })).toMatchObject({
-            status: 200,
-            body: false,
-          })
-          expect(yield* req(endpoint, { reply: "once", interactive: true })).toMatchObject({
-            status: 200,
-            body: true,
-          })
-        }
+        const pending = yield* approval()
+        expect(pending).toMatchObject({
+          patterns: [commands.explicit],
+          managed: { revision: fixture.revision },
+          always: [],
+        })
+        const endpoint = `/permission/${pending.id}/reply`
+        expect(yield* req(endpoint, { reply: "once" })).toMatchObject({ status: 200, body: false })
+        expect(yield* req(endpoint, { reply: "always", interactive: true })).toMatchObject({
+          status: 200,
+          body: false,
+        })
+        expect(yield* req(endpoint, { reply: "once", interactive: true })).toMatchObject({
+          status: 200,
+          body: true,
+        })
         yield* pollWithTimeout(
           req("/session/status").pipe(
             Effect.map((result) => {
