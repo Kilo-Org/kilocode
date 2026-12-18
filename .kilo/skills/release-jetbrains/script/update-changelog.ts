@@ -33,18 +33,23 @@ validate(section, ver)
 const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? (await $`gh auth token`.text()).trim()
 
 const ref = await call(`/repos/${repo}/git/ref/heads/${branch}`)
+if (ref.status === 404) throw new Error(`Release branch ${branch} does not exist: ${detail(ref.body) || ref.text}`)
+if (ref.status !== 200) throw new Error(`Could not read ${branch}: ${detail(ref.body) || ref.text}`)
 const head = field(field(ref.body, "object"), "sha")
-if (ref.status !== 200 || typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) {
-  throw new Error(`Could not read ${branch}: ${detail(ref.body) || ref.text}`)
+if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) {
+  throw new Error(`Malformed response reading ${branch}: expected a 40-character head OID`)
 }
 
-const current = await call(`/repos/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`)
-if (current.status !== 200) throw new Error(`Could not read ${path}: ${detail(current.body) || current.text}`)
+const current = await call(`/repos/${repo}/contents/${path}?ref=${encodeURIComponent(head)}`)
+if (current.status !== 200) {
+  throw new Error(`Could not read ${path} at ${head} from ${branch}: ${detail(current.body) || current.text}`)
+}
 const encoding = field(current.body, "encoding")
-if (encoding !== "base64") throw new Error(`Unexpected content encoding: ${String(encoding)}`)
-
 const content = field(current.body, "content")
-const text = Buffer.from(typeof content === "string" ? content.replace(/\s/g, "") : "", "base64").toString("utf8")
+if (encoding !== "base64" || typeof content !== "string") {
+  throw new Error(`Malformed response reading ${path} at ${head}: expected base64 content`)
+}
+const text = Buffer.from(content.replace(/\s/g, ""), "base64").toString("utf8")
 const pattern = regex(ver)
 if (!pattern.test(text)) throw new Error(`${path} is missing a section for ${ver} on ${branch}`)
 
@@ -86,7 +91,11 @@ if (commit.status !== 200 || typeof oid !== "string" || !/^[0-9a-f]{40}$/.test(o
         })
         .join("; ")
     : ""
-  throw new Error(`Could not commit changelog to ${branch}: ${errors || detail(commit.body) || commit.text}`)
+  const reason =
+    errors ||
+    detail(commit.body) ||
+    (commit.status === 200 ? "malformed GraphQL response: expected a 40-character commit OID" : commit.text)
+  throw new Error(`Could not commit changelog to ${branch}: ${reason}`)
 }
 console.log(`Committed changelog update ${oid} to ${branch}`)
 
