@@ -183,7 +183,7 @@ After you report a comment from a pull request discussion, a report receipt scre
 
 Open **Provider keys (BYOK)** from the **Profile** tab for your account, or from an organization hub for that organization. See [Bring Your Own Key (BYOK)](/docs/getting-started/byok) for what a key does and how requests use it.
 
-- Any organization member can view its keys. Only an owner, admin, or billing manager can add, replace, enable or disable, test, or delete one. A member who opens the form sees the permission state instead of an input the server would reject.
+- Any organization member can view its keys. Only an owner or admin can add, replace, enable or disable, test, or delete one. A member who opens the form sees the permission state instead of an input the server would reject.
 - A key row offers **Test**, **Edit**, and **Remove**. Editing means entering a new value, because the server never returns the stored one.
 - Azure Foundry, AWS Bedrock (an API key or an access key pair), and Google Vertex AI use native forms instead of a raw JSON field. The app stores the same credential JSON as the web.
 - Secret fields turn off autocorrect, suggestions, autofill, and spell check. Single-line secrets are masked. The multiline Vertex private key opens no keyboard, so paste it in.

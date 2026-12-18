@@ -29,7 +29,7 @@ The underlying models behind each Auto Model tier are updated server-side as bet
 
 ## Tiers
 
-- **Frontier** — Routes to the latest and most capable paid models. Uses different models for reasoning-heavy tasks (planning, architecture, debugging) versus implementation tasks (coding, building, exploring), pairing the right capability to each type of work.
+- **Frontier** — Routes to the latest and most capable paid models. Dynamically selects each request's model from a platform-managed pool of frontier models rather than a fixed mode-to-model mapping, pairing the right capability to each request.
 - **Efficient** — Session-aware routing that classifies the difficulty of each request in real time and routes it to the cheapest model proven accurate enough for that task, based on Kilo's continuously-run benchmarks. Routine work stays lean while harder tasks get a more capable model. Because it watches your session in context, it keeps using a model across related turns and only switches when a cheaper option is clearly worth it. If a routing decision can't be made, it falls back to a fixed, cost-effective baseline model, so quality never drops below that baseline. A good default for most developers who want strong AI assistance without paying frontier prices.
 - **Free** — Routes to the best available free models on OpenRouter, splitting traffic across them. Because free model availability shifts over time as providers change promotional periods, the mapping is updated server-side — you always get the best free option without having to track what's currently available. Quality will be lower than paid tiers, and the models may change over time.
 
@@ -79,7 +79,7 @@ Automatically uses the best model for a given task, selecting the best balance o
 
 ### No Configuration Required
 
-No need to manually switch models when changing modes. Auto Model handles routing transparently in the background.
+No need to manually switch models as your task changes. Auto Model handles routing transparently in the background.
 
 ### Flexible Cost Control
 
@@ -88,7 +88,7 @@ Pick the tier that fits your budget. Frontier gives you the best models for dema
 ## Requirements
 
 {% callout type="warning" title="Version Requirements" %}
-Auto Model requires **VS Code/JetBrains extension v5.2.3+** or **CLI v1.0.15+** for automatic mode-based switching. On older versions, Auto Model tiers will default to a single model for all requests.
+Auto Model requires **VS Code/JetBrains extension v5.2.3+** or **CLI v1.0.15+** for dynamic model routing. On older versions, Auto Model tiers will default to a single model for all requests.
 {% /callout %}
 
 ## Getting Started
@@ -100,7 +100,7 @@ Select an Auto Model tier from the model dropdown in the Kilo Code chat interfac
 1. Open Kilo Code in VS Code or JetBrains
 2. Click the model selector dropdown
 3. Choose an Auto Model such as `kilo-auto/frontier` or `kilo-auto/efficient`
-4. Start chatting - the right model is selected automatically based on your current mode
+4. Start chatting - the right model is selected automatically for each request
 
 ## When to Use Auto Model
 

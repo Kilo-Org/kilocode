@@ -29,16 +29,21 @@ Use your provider API key to route matching models through your account:
 - Anthropic
 - AWS Bedrock
 - Azure Foundry (experimental)
+- Cohere
 - DeepSeek
+- Eden AI
 - Fireworks
 - Google AI Studio
-- Inception
 - Minimax
 - Mistral AI
 - Moonshot AI (Kimi)
+- Morph BYOK
 - Nebius Token Factory
 - Novita
 - OpenAI
+- OpenRouter
+- Vercel AI Gateway
+- Vertex AI
 - Xiaomi
 - SpaceXAI
 - Z.ai
@@ -47,6 +52,7 @@ Use your provider API key to route matching models through your account:
 
 These providers offer coding-focused subscriptions or dedicated endpoints. Bring the API key issued by your plan to use its included models through the Kilo Gateway:
 
+- Alibaba Token Plan
 - BytePlus Coding Plan
 - Chutes BYOK
 - CrofAI
@@ -170,7 +176,7 @@ If a request fails with this error, Azure found no deployment with the requested
 [BYOK] The API deployment for this resource does not exist. If you created the deployment within the last 5 minutes, please wait a moment and try again.
 ```
 
-Kilo returns Azure's error and doesn't fall back to Kilo's keys. Check these causes:
+By default, Kilo returns Azure's error and doesn't fall back to Kilo's keys. If you enable **Fall back to Kilo credits** in your BYOK settings, Kilo falls back to its own keys instead and bills the request to your Kilo credits. Check these causes:
 
 - **The model isn't deployed.** For example, `gpt-6.2-sol` is deployed but `gpt-6.2-astra` is selected. Deploy the model or select the deployed one.
 - **The deployment has a custom name.** Add a `modelMappings` entry, or rename the deployment to the model name.
@@ -190,7 +196,7 @@ These rules apply to saved API keys. Eligible requests use a connected ChatGPT s
 
 - When you use the **Kilo Gateway** provider, Kilo checks if there's a BYOK key for the selected model's provider.
 - If a matching BYOK key exists and the request is not served by a connected subscription like ChatGPT or a Claude billing link, the request is routed using your key.
-- If the key is invalid, the request fails. It does not fall back to using Kilo's keys.
+- If every BYOK key fails, the request fails by default and does not fall back to using Kilo's keys. Enable **Fall back to Kilo credits** in your BYOK settings to fall back to Kilo's keys and bill the request to your Kilo credits.
 - Subscription-based providers (such as the Z.ai Coding Plan or Kimi Code) only expose the models included in that plan. Select one of those models to route traffic through your subscription.
 
 ## Using BYOK in the Extensions and CLI

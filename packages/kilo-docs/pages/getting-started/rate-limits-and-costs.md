@@ -13,7 +13,7 @@ Auto Model is Kilo's smart routing system. Instead of selecting a specific provi
 
 | Tier | Name | Best For | Cost |
 |---|---|---|---|
-| `kilo-auto/frontier` | Auto Frontier | Maximum capability — routes to top-tier models for planning/architect/debug and high-quality models for coding | Paid (highest) |
+| `kilo-auto/frontier` | Auto Frontier | Maximum capability — dynamically selects each request's model from a platform-managed pool of frontier models | Paid (highest) |
 | `kilo-auto/efficient` | Auto Efficient | Lowest cost per task — classifies each request by difficulty and routes to the cheapest benchmark-proven model for that task | Paid (lowest) |
 | `kilo-auto/free` | Auto Free | No credits required — rotates through available free models | Free |
 
@@ -67,7 +67,7 @@ Kilo automatically applies prompt caching on supported providers. Repeated conte
 
 ## Rate Limits
 
-- **Free models** (`kilo-auto/free`): 200 requests per hour per IP.
+- **Free models** (`kilo-auto/free`): 100 requests per hour per IP.
 - **Paid models**: Kilo does not impose gateway-level rate limits on paid traffic. However, [org-level per-user daily spending limits](/docs/gateway/usage-and-billing) and upstream provider rate limits can still apply.
 
 
