@@ -11,7 +11,9 @@ Open Settings with the {% svgIcon src="/docs/img/desktop/settings.svg" /%} gear 
 
 The **Agent Behavior** section is where you review and install the [agents](/docs/code-with-ai/agents/using-agents), [skills](/docs/customize/skills), and [MCP servers](/docs/automate/mcp/what-is-mcp) Kilo can use.
 
-Installed items are grouped by type, and you can search them or filter by **Agents**, **MCPs**, or **Skills**. You can also filter by {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} **Workspace**. Each item shows the workspaces it applies to (such as **All workspaces**) and its author. Expand an item to see its details and to remove it; an MCP also shows whether it's **Connected**. **Refresh** re-checks for changes.
+Installed items are grouped by type, and you can search them or filter by **Agents**, **MCPs**, or **Skills**. The {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} filter menu groups filters under **Show** (**User** and **Built-in**), **Workspaces**, and **Reset filters**. Each item shows the workspaces it applies to (such as **All workspaces**) and its author; remote MCP servers also show a **Remote** badge.
+
+Expand an item to see its details and to remove it. MCP cards and expanded location rows show the server's status: **Connected**, **Disabled**, **Needs sign-in** (or **Sign in**), **Needs attention** (or **Failed**), or **Requires setup**. Use **Refresh** in the section header to re-check all installed items for changes. The **Refresh tools** action appears on an MCP card header when it has a single available location or uses a built-in server, and on each expanded location row, to refresh the tools for that MCP.
 
 Select **+ Add** to open the **Kilo Marketplace**, where you can browse specialized agents, skills, and MCPs by category and install them. See [Marketplace](/docs/customize/marketplace) for the full catalog and how installing works.
 
