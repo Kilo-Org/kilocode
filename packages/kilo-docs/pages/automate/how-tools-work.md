@@ -12,8 +12,8 @@ Kilo Code uses tools to interact with your code and environment. These specializ
 Describe what you want to accomplish in natural language, and Kilo Code will:
 
 1. Select the appropriate tool based on your request
-2. Present the tool with its parameters for your review
-3. Execute the approved tool and show you the results
+2. Check the tool against your permission rules
+3. Execute the tool and show you the results
 4. Continue this process until your task is complete
 
 ## Tool Categories
@@ -24,39 +24,39 @@ Describe what you want to accomplish in natural language, and Kilo Code will:
 | Edit | Create or modify files and code | `edit`, `write`, `apply_patch` |
 | Execute | Run commands and perform system operations | `bash` |
 | Web | Fetch and search web content | `webfetch`, `websearch` |
-| Workflow | Manage task flow and sub-agents | `question`, `task`, `todowrite`, `todoread`, `plan`, `skill` |
+| Workflow | Manage task flow and sub-agents | `question`, `task`, `todowrite`, `plan`, `skill` |
 
 ## Example: Using Tools
 
 Here's how a typical tool interaction works:
 
 {% callout type="info" title="Tool Approval UI" %}
-When a tool is proposed, you'll see an approval prompt in the **Permission Dock** at the bottom of the chat. You can approve once, approve always (saves to config), or deny.
+When a tool requires approval, you see a permission prompt in the **Permission Dock** at the bottom of the chat. You can approve once, approve always (saves to config), or deny.
 {% /callout %}
 
 **User:** Create a file named `greeting.js` that logs a greeting message
 
 **Kilo Code:** (Proposes the `write` tool)
 
-The extension shows the file path and proposed content for review. Click **Approve** to execute or **Deny** to cancel.
+In the VS Code extension and CLI, the `write` tool runs without prompting under the default permissions. In the JetBrains plugin, Kilo shows the file path and proposed content for review — click **Approve** to execute or **Deny** to cancel.
 
 ## Tool Safety and Approval
 
-Every tool use is subject to a permission check. The default action for any tool with no matching rule in your config is **`ask`** — meaning Kilo will pause and prompt you before executing it.
+Every tool use is subject to a permission check. The default `code` agent starts from a catch-all `"*": "allow"` baseline, so most tools run without prompting. The permission evaluator falls back to **`ask`** only when no rule matches. Modes such as `ask` and `plan` apply stricter, read-only defaults.
 
 **Default permissions by tool:**
 
 | Tool(s) | Default |
 |:---|:---|
-| `read`, `glob`, `grep` | `ask` |
-| `edit`, `write`, `apply_patch` | `ask` |
-| `bash` | `ask` (per-command) |
-| `external_directory` | `ask` (when accessing paths outside the project) |
-| `task` | `ask` |
-| `webfetch`, `websearch` | `ask` |
-| `todowrite`, `todoread`, `question`, `skill` | `ask` |
+| `read`, `glob`, `grep` | `allow`; `read` asks for `*.env` and `*.env.*` files, while `*.env.example` is allowed |
+| `edit`, `write`, `apply_patch` | `allow` in CLI and VS Code (`edit` permission); `ask` in the JetBrains plugin |
+| `bash` | `ask` per command, with an allowlist of common read-only and basic file/build commands (still asks when reading `.env` files) |
+| `external_directory` | `ask` outside the project (internal whitelisted directories are excluded) |
+| `task`, `webfetch`, `websearch`, `todowrite`, `skill` | `allow` |
+| `question` | `allow` in primary agents; `deny` for non-interactive subagents |
+| `doom_loop` | `ask` |
 
-No tools are auto-approved out of the box. You must explicitly grant `allow` in your config, or approve them at runtime.
+To change these defaults, set rules in your config or approve a tool at runtime. See [Auto-approving actions](/docs/getting-started/settings/auto-approving-actions) for the full rules and platform-specific settings.
 
 **At runtime**, the **Permission Dock** floating UI in the chat panel shows each pending approval. For each tool call you can:
 
@@ -64,16 +64,17 @@ No tools are auto-approved out of the box. You must explicitly grant `allow` in 
 - **Approve always** — save an `allow` rule to your config so future matching calls are auto-approved
 - **Deny** — cancel the tool call
 
-To pre-configure permissions in your config file:
+To override permissions in your config file:
 
-```json
+```jsonc
 {
   "permission": {
-    "read": "allow",
-    "glob": "allow",
-    "grep": "allow",
     "edit": "ask",
-    "bash": "ask"
+    "bash": {
+      "*": "ask",
+      "git status *": "allow",
+      "rm *": "deny"
+    }
   }
 }
 ```
@@ -96,7 +97,6 @@ This safety mechanism ensures you maintain control over which files are modified
 | `question` | Asks you a clarifying question with selectable options | Workflow |
 | `task` | Spawns a sub-agent session | Workflow |
 | `todowrite` | Creates and updates a session TODO list | Workflow |
-| `todoread` | Reads the current session TODO list | Workflow |
 | `plan` | Enters structured planning mode | Workflow |
 | `skill` | Invokes a reusable skill (Markdown instruction module) | Workflow |
 
