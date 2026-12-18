@@ -252,7 +252,7 @@ By default, the gateway forwards each request to OpenRouter using the platform c
 
 Any System One model in OpenRouter's catalog is accepted; non-System One models return `404`. When a request omits the model, it defaults to `typesafe/jev-1.13`, and the bare `jev-1.13` SDK model ID is accepted as an alias for it.
 
-Gateway authentication, rate limits, balance checks, and organization policy apply. Upstream usage on default routes is billed to your Kilo account. BYOK routes don't require Kilo credits and bill upstream usage to the BYOK provider key instead.
+Gateway authentication, rate limits, and organization policy apply, and balance checks apply to default routes. Upstream usage on default routes is billed to your Kilo account. BYOK routes don't require Kilo credits and bill upstream usage to the BYOK provider key instead.
 
 Request limits:
 
