@@ -9,9 +9,9 @@ description: "Control which AI models your team can access"
 This is an **Enterprise-only** feature. Organizations on other plans have unrestricted access to all models and providers.
 {% /callout %}
 
-**Model Access Controls** let organization owners block specific AI models or providers for all team members. The system uses a **blocklist** approach: everything is allowed by default, and admins explicitly block what should not be accessible.
+**Model Access Controls** let organization owners and admins block specific AI models or providers for all team members. The system uses a **blocklist** approach: everything is allowed by default, and admins explicitly block what should not be accessible.
 
-This means newly added models and providers are automatically available to your team without any manual action required.
+By default, newly added models and providers are automatically available to your team without any manual action required. You can change this behavior on the **Advanced policies** tab.
 
 ## How It Works
 
@@ -20,16 +20,14 @@ This means newly added models and providers are automatically available to your 
 | No blocks configured | All models and providers are available (default) |
 | Provider blocked | All current and future models from that provider are unavailable |
 | Specific model blocked | Only that model is unavailable; other models from the same provider remain accessible |
+| **Enable new models by default** on | New models from enabled providers are enabled automatically |
+| **Enable new models by default** off | Newly added models stay disabled until an owner or admin enables them on the **Models** tab; existing enabled models remain enabled |
 
 ## Managing Model Access
 
 Navigate to your organization's **Providers & Models** page to configure access controls.
 
-The page has an **Auto routing** card followed by two tabs.
-
-### Auto routing Card
-
-Holds your organization's Auto routing settings: the **Platform routing mode** that controls how `kilo-auto/efficient` and `kilo-auto/frontier` are routed, and any **Custom routers** (`kilo-auto/custom/org/<slug>`) with their own pools of model and thinking-variant pairs. Owners, admins, and billing managers can edit these settings; members see a read-only view. The card saves its own changes. See [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and [Custom routers](/docs/code-with-ai/agents/auto-model#custom-routers) for how each setting is applied and routed.
+The page has four tabs, in order: **Models**, **Providers**, **Auto routing**, and **Advanced policies**.
 
 ### Models Tab
 
@@ -49,6 +47,35 @@ Lists all providers. For each provider you can:
 
 When you toggle a provider off, all models it offers become unavailable to team members. Re-enabling the provider restores access to all its models.
 
+### Auto routing Tab
+
+The **Auto routing** tab contains two cards: **Platform routing mode** and **Custom routers**.
+
+- **Platform routing mode** controls how `kilo-auto/efficient` and `kilo-auto/frontier` are routed.
+- **Custom routers** (`kilo-auto/custom/org/<slug>`) hold pools of model and thinking-variant pairs.
+
+Each card saves its own changes independently. Owners, admins, and billing managers can edit these settings; members see a read-only view. See [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and [Custom routers](/docs/code-with-ai/agents/auto-model#custom-routers) for how each setting is applied and routed.
+
+### Advanced policies Tab
+
+The **Advanced policies** tab contains the **New models** and **Request routing** cards. Owners and admins can edit these settings; members see a read-only view. Changes save immediately when you change them.
+
+#### New models
+
+The **New models** card has an **Enable new models by default** toggle.
+
+- When it is on, new models from enabled providers are enabled automatically.
+- When you turn it off, newly added models stay disabled until an owner or admin enables them on the **Models** tab. Each new model is recorded in the audit log, and existing enabled models remain enabled.
+
+#### Request routing
+
+The **Request routing** card controls where requests are routed and how OpenRouter is used.
+
+- **Inference region** selects where inference requests are routed: **Global**, **United States**, **European Union**, **Australia**, or **Japan**.
+- **Allow OpenRouter** controls whether requests can be routed through OpenRouter. Selecting a specific inference region automatically disables **Allow OpenRouter**.
+- Requests that use your own provider keys (BYOK) are exempt from these routing rules.
+- Routing through OpenRouter is required for some features, such as voice transcription and per-request spending limits.
+
 ### Provider details dialog
 
 Select a provider to open its details dialog. It lists that provider's models with a **Model allowed** checkbox for each. **Select all** and **Deselect all** above the list allow or deny every model the dialog lists in one action. The change goes into the same unsaved draft as the per-model checkboxes and applies only after you save. The controls are unavailable when you do not have permission to edit.
@@ -66,6 +93,8 @@ Bulk actions are useful for onboarding a whole provider at once or blocking a gr
 ### Saving Changes
 
 A status bar appears at the bottom of the page whenever you have unsaved changes on the **Models** or **Providers** tab. Click **Save** to apply your changes, or **Cancel** to discard them. Changes take effect immediately for all team members once saved.
+
+The **Auto routing** and **Advanced policies** tabs save their changes directly and do not use the bottom status bar.
 
 ## Virtual models
 
@@ -106,7 +135,8 @@ Use filters to find the models or providers you want to block:
 
 ## Notes
 
-- Only **Owners** can modify model access controls.
+- **Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs.
+- **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Members** have read-only access.
 - Individual users cannot override organization-level restrictions.
 - Blocking a provider blocks all its models, including models added by that provider in the future.
 - Unblocking a provider immediately restores access to all its models.
