@@ -85,7 +85,7 @@ A reusable named Agent permission policy controls capabilities across the config
 | `unrestricted_mode` | Whether unrestricted mode is available |
 | `by_os` | Per-OS permissions composed with the base settings |
 
-Each permission resolves to **allow**, **ask**, or **deny**. Use the **Visual** tab to edit rules in a structured view, or the **JSON** tab to edit the same policy as JSON. For the execution OS, both the base settings and the matching `by_os` layer apply, and they compose with the same strictest-wins rule as other layers.
+Rule actions resolve to **allow**, **ask**, or **deny**; `unrestricted_mode` is **allow** or **deny**. Use the **Visual** tab to edit rules in a structured view, or the **JSON** tab to edit the same policy as JSON. For the execution OS, both the base settings and the matching `by_os` layer apply, and they compose with the same strictest-wins rule as other layers.
 
 ### Client configuration
 
