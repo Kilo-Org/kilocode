@@ -60,7 +60,7 @@ Set a per-session USD threshold to show a non-blocking alert when a session's cu
 
 - Enter a whole-dollar amount from 1 upward. Fractional positive values round up to the next whole dollar, and `0` or an empty value disables the alert.
 - **VS Code:** **Settings → Auto-Approve → Session Cost Alert** (`kilo-code.new.maxCost`).
-- **CLI TUI:** run `/cost-alert <amount|off>` (alias `/cost`). Run `/cost-alert off` or `/cost-alert 0` to disable it for the session.
+- **CLI TUI:** run `/cost-alert <amount|off>` (alias `/cost`). In the CLI TUI the threshold is shared across all sessions in the current TUI run and is not saved to `kilo.jsonc`, so `/cost-alert off` or `/cost-alert 0` disables the alert for the rest of the TUI run.
 
 ### Spend alerts
 
