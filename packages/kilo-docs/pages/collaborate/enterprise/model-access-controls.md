@@ -29,7 +29,7 @@ The page has an **Auto routing** card followed by two tabs.
 
 ### Auto routing Card
 
-Holds your organization's Auto routing settings, including the Efficient model pool that constrains `kilo-auto/efficient` to specific model and thinking-variant pairs. Owners, admins, and billing managers can edit these settings; members see a read-only view. The card saves its own changes. See [Custom Efficient pools](/docs/code-with-ai/agents/auto-model#custom-efficient-pools) for how the pool is benchmarked and routed.
+Holds your organization's Auto routing settings: the **Platform routing mode** that controls how `kilo-auto/efficient` and `kilo-auto/frontier` are routed, and any **Custom routers** (`kilo-auto/custom/org/<slug>`) with their own pools of model and thinking-variant pairs. Owners, admins, and billing managers can edit these settings; members see a read-only view. The card saves its own changes. See [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and [Custom routers](/docs/code-with-ai/agents/auto-model#custom-routers) for how each setting is applied and routed.
 
 ### Models Tab
 
