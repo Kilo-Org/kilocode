@@ -16,6 +16,7 @@ const context = {
   agent: plan,
   messageID: SessionMessage.ID.create(),
   id: Tool.CallID.make("call-plan"),
+  tool: { call: () => Effect.die("Unexpected nested tool call") },
   progress: () => Effect.void,
 }
 

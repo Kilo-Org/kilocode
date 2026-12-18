@@ -3,6 +3,7 @@ import type { AgentManagerConnection } from "../src/agent-manager/connection"
 import type { OpenCodeClient } from "@opencode/client"
 import { TerminalRouter } from "../src/agent-manager/terminal-routing"
 import type { AgentManagerOutMessage } from "../src/agent-manager/types"
+import type { SavedTerminals } from "../src/agent-manager/terminal-layout"
 
 const font = { fontFamily: "Menlo", fontSize: 12 }
 
@@ -93,6 +94,47 @@ async function until(check: () => boolean) {
 }
 
 describe("Agent Manager terminal routing", () => {
+  it("restores stable tab and PTY identities without allocating shells, and never restores a dismissed tab", async () => {
+    let saved: SavedTerminals | undefined = {
+      tabs: [
+        { terminalId: "terminal:main", projectId: "prj-1", ptyID: "pty-1", worktreeId: "wt-1", cwd: "/workspace/wt-1", title: "Terminal 1", placement: "tab" },
+        { terminalId: "terminal:side", projectId: "prj-1", ptyID: "pty-2", worktreeId: "wt-1", cwd: "/workspace/wt-1", title: "Terminal 2", placement: "side" },
+      ],
+      layouts: {
+        "prj-1:wt-1": { main: "terminal:main", side: "terminal:side", order: ["terminal:side"], visible: true },
+      },
+    }
+    const calls: string[] = []
+    let offline = true
+    const deps = {
+      connection: connection({ pty: { remove: ({ ptyID }: { ptyID: string }) => {
+        calls.push(ptyID)
+        if (offline) throw new Error("offline")
+      } } }),
+      storage: { read: () => saved, write: async (value: SavedTerminals) => { saved = structuredClone(value) } },
+      getRoot: () => "/workspace",
+      getWorktreePath: () => "/workspace/wt-1",
+      getProjectId: () => "prj-1",
+      log: () => {},
+      post: () => {},
+      closed: () => {},
+      getTerminalFont: () => font,
+    }
+    const router = new TerminalRouter(deps)
+    expect(router.snapshot("prj-2").tabs).toEqual([])
+    expect(router.snapshot("prj-1").tabs.map((tab) => tab.placement)).toEqual(["tab", "side"])
+    expect(router.ptyFor("terminal:main")).toEqual({ ptyID: "pty-1", directory: "/workspace/wt-1" })
+    expect(calls).toEqual([])
+    router.handle({ type: "agentManager.terminal.close", terminalId: "terminal:main" })
+    await until(() => calls.length === 1)
+    expect(router.snapshot("prj-1").tabs.map((tab) => tab.terminalId)).toEqual(["terminal:side"])
+    expect(new TerminalRouter(deps).ptyFor("terminal:main")).toBeUndefined()
+    offline = false
+    router.retryDismissed()
+    await until(() => calls.length === 2)
+    expect(calls).toEqual(["pty-1", "pty-1"])
+  })
+
   it("releases a retired manager when its late replacement cleanup succeeds", async () => {
     const test = ownership(false)
     test.router.handle({

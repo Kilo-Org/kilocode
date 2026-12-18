@@ -96,6 +96,7 @@ export interface SessionHttpRequest {
   readonly model: Model.Ref
   readonly kind: SessionRequestKind
   request: Request
+  response?: Response
 }
 
 export interface SessionHttpResponse {
@@ -180,6 +181,11 @@ export type SessionIdleBackground =
       readonly sessionID: Session.ID
       readonly path: string
       readonly model: string
+    }
+  | {
+      readonly kind: "video"
+      readonly sessionID: Session.ID
+      readonly path: string
     }
 
 /**

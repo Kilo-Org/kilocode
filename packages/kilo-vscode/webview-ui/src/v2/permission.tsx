@@ -25,6 +25,7 @@ const LABELS: Record<string, string> = {
 
 export function PermissionDock(props: {
   request: PermissionRequest
+  beforeReply?: () => Promise<void> | undefined
   /** Opens the proposed file changes of an edit request; the Agent Manager shows them in its edit preview. */
   onPreview?: (files: FileDiffInfo[], sessionID: string) => void
 }) {
@@ -60,8 +61,10 @@ export function PermissionDock(props: {
 
   const wider = () => widerRule(props.request)
 
-  const answer = (decision: "once" | "always" | "reject", broader?: string, message?: string) => {
+  const answer = async (decision: "once" | "always" | "reject", broader?: string, message?: string) => {
     const request = props.request
+    const binding = props.beforeReply?.()
+    if (binding) await binding
     const trimmed = message?.trim()
     const reply = (input: {
       sessionID: string
@@ -166,14 +169,18 @@ export function PermissionDock(props: {
                 {language.t("agentManager.editPreview.openInPanel")}
               </Button>
             </Show>
-            <div data-slot="permission-patterns">
-              <span data-slot="permission-patterns-title">{action()}</span>
-              <For each={props.request.resources}>
-                {(resource) => (
-                  <code data-slot="permission-pattern">{displayResource(props.request.action, resource)}</code>
-                )}
-              </For>
-            </div>
+            {/* v1 showed a shell command once, in its own scroll box; the parsed resources would repeat it as a long list.
+                Other command-bearing asks, such as an automation's external_directory request, keep their resources. */}
+            <Show when={!command() || props.request.action !== "shell"}>
+              <div data-slot="permission-patterns">
+                <span data-slot="permission-patterns-title">{action()}</span>
+                <For each={props.request.resources}>
+                  {(resource) => (
+                    <code data-slot="permission-pattern">{displayResource(props.request.action, resource)}</code>
+                  )}
+                </For>
+              </div>
+            </Show>
             <Show when={files().length > 0}>
               <PermissionDiff files={files()} />
             </Show>

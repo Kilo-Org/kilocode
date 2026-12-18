@@ -395,6 +395,53 @@ describe("SourceController.revertFile", () => {
 })
 
 describe("SourceController.requestFile", () => {
+  it("retries a superseded detail once even if the summary changes during both reads", async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let text = "first"
+    let reads = 0
+    const detail = (after: string) => ({
+      file: "a.ts",
+      before: "base",
+      after,
+      additions: 1,
+      deletions: 1,
+      stamp: after,
+    })
+    const { controller, posted } = make({
+      workspace: {
+        descriptor: WORKSPACE_DESC,
+        async fetch() {
+          return { diffs: [detail(text)] }
+        },
+        async fetchFile() {
+          reads++
+          const value = text
+          if (value === "first") {
+            entered.resolve()
+            await release.promise
+          }
+          if (value === "second") {
+            text = "third"
+            await controller.invalidate()
+          }
+          return detail(value)
+        },
+      },
+    })
+    controller.setContext({ workspaceRoot: "/repo" })
+    await controller.activate("workspace", { poll: false })
+    const request = controller.requestFile("a.ts")
+    await entered.promise
+    text = "second"
+    await controller.invalidate()
+    release.resolve()
+    await request
+    expect(reads).toBe(2)
+    expect(byType(posted, "diffViewer.diffFile").map((msg) => msg.diff)).toEqual([detail("second")])
+    controller.stop()
+  })
+
   it("posts null when the source does not support per-file detail", async () => {
     const session: DiffSource = {
       descriptor: SESSION_DESC,

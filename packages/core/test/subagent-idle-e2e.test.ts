@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import path from "path"
-import { LanguageModel } from "@opencode/ai/effect"
-import type { LLMClientService } from "@opencode/ai/effect"
+import { sql } from "drizzle-orm"
+import { AI, LanguageModel } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -69,12 +69,14 @@ const pluginSupervisor = makeLocationNode({
     FileAccess.node,
     Flag.node,
     Job.node,
+    Location.node,
     Model.node,
     Permission.node,
     PluginHooks.node,
     Session.node,
     Shell.node,
     ShellSelect.node,
+    Bus.node,
     SubagentJob.node,
     Tool.node,
   ],
@@ -95,6 +97,7 @@ const nodes = LayerNode.group([
 const modelLayer = Layer.succeed(
   SessionRunnerModel.Service,
   SessionRunnerModel.Service.of({
+    select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
     resolve: (_session, _available, request) =>
       Effect.succeed(
         SessionRunnerModel.resolved(
@@ -145,6 +148,27 @@ const crashInbox = (crashed: Deferred.Deferred<void>) =>
 
 type InboxNode = ReturnType<typeof crashInbox>
 
+// Keep the SQLite image at acknowledgement, before the caller can ring the parent's doorbell.
+const snapshotOnAck = (file: string) =>
+  makeGlobalNode({
+    service: Job.Service,
+    deps: [Database.node],
+    layer: Layer.effect(
+      Job.Service,
+      Effect.gen(function* () {
+        const jobs = yield* Job.make
+        const database = yield* Database.Service
+        return Job.Service.of({
+          ...jobs,
+          completeBackground: (...args) =>
+            jobs
+              .completeBackground(...args)
+              .pipe(Effect.andThen(database.db.run(sql`VACUUM INTO ${file}`).pipe(Effect.orDie)), Effect.asVoid),
+        })
+      }),
+    ),
+  })
+
 type Response = ReturnType<typeof TestLLM.text>
 
 const script = (responses: Record<string, ReadonlyArray<Response>>) => {
@@ -161,8 +185,9 @@ const boot = (
   input: {
     readonly database: string
     readonly global: Context.Context<Global.Service>
-    readonly llm: Context.Context<LLMClientService>
+    readonly llm: Context.Context<AI.Service>
     readonly inbox?: InboxNode
+    readonly snapshotOnAck?: string
   },
 ) =>
   Effect.gen(function* () {
@@ -172,9 +197,10 @@ const boot = (
         Global.node.replace(Layer.succeedContext(input.global)),
         offlineModels,
         PluginSupervisor.node.replace(pluginSupervisor),
-        LayerNodePlatform.llmClient.replace(Layer.succeedContext(input.llm)),
+        LayerNodePlatform.aiClient.replace(Layer.succeedContext(input.llm)),
         SessionRunnerModel.node.replace(modelLayer),
         ...(input.inbox ? [SessionInbox.node.replace(input.inbox)] : []),
+        ...(input.snapshotOnAck ? [Job.node.replace(snapshotOnAck(input.snapshotOnAck))] : []),
       ]),
       scope,
     )
@@ -191,6 +217,7 @@ const boot = (
   })
 
 type HarnessInput = {
+  readonly snapshotOnAck?: string
   readonly config?: Record<string, unknown>
   readonly database?: string
   readonly inbox?: InboxNode
@@ -245,6 +272,7 @@ const harness = Effect.fnUntraced(function* (input?: HarnessInput) {
     global: base.global,
     llm: base.llmContext,
     inbox: input?.inbox,
+    snapshotOnAck: input?.snapshotOnAck,
   })
   yield* prepareLocation(app, base.location)
   const registry = yield* Tool.Service.pipe(Effect.provide(app.locations.get(base.location)))
@@ -353,7 +381,7 @@ describe("Code Mode session jobs", () => {
       Effect.gen(function* () {
         const s = yield* launch(enabled)
         if (!enabled) {
-          yield* TestClock.adjust("11 seconds")
+          yield* TestClock.adjust("121 seconds")
           expect(yield* s.state).toMatchObject({ state: { status: "running" } })
         }
         yield* s.release
@@ -369,7 +397,7 @@ describe("Code Mode session jobs", () => {
   e2e.effect("a slow script returns a receipt, then wakes its session with the result", () =>
     Effect.gen(function* () {
       const s = yield* launch(true)
-      yield* TestClock.adjust("10 seconds")
+      yield* TestClock.adjust("2 minutes")
       yield* s.idle
       const [job] = yield* s.h.jobs.pendingBackground
       expect(job).toMatchObject({ status: "running", recovery: { kind: "codemode", sessionID: s.h.parent.id } })
@@ -392,7 +420,7 @@ describe("Code Mode session jobs", () => {
       yield* Fiber.join(delivered)
       yield* s.idle
       expect(yield* s.h.jobs.pendingBackground).toEqual([])
-      const text = `<codemode id="${job.id}" state="completed">\nresult: done\n</codemode>`
+      const text = `<background-result kind="codemode" id="${job.id}" state="completed">\nresult: done\n</background-result>`
       expect((yield* s.h.llm.requests()).at(-1)?.messages).toContainEqual(
         expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ type: "text", text })]) }),
       )
@@ -428,7 +456,9 @@ describe("subagent idle reports end to end", () => {
         yield* waitForReports(h, h.parent.id, 1)
         const first = yield* deliveredReports(h, h.parent.id)
         expect(first).toHaveLength(1)
-        expect(first[0]?.text).toContain(`sessionID="${outputSessionID(launched.metadata)}" state="running"`)
+        expect(first[0]?.text).toContain(
+          `<background-result kind="subagent" sessionID="${outputSessionID(launched.metadata)}" state="running"`,
+        )
         expect(first[0]?.metadata?.state).toBe("completed")
         expect(first[0]!.text).toContain("Started tests")
         expect(first[0]!.text).toContain("Background work still running:\n- shell (")
@@ -439,7 +469,9 @@ describe("subagent idle reports end to end", () => {
         const second = yield* deliveredReports(h, h.parent.id)
         expect(second).toHaveLength(2)
         expect(second[1]!.id).not.toBe(first[0]!.id)
-        expect(second[1]?.text).toContain(`sessionID="${outputSessionID(launched.metadata)}" state="completed"`)
+        expect(second[1]?.text).toContain(
+          `<background-result kind="subagent" sessionID="${outputSessionID(launched.metadata)}" state="completed"`,
+        )
         expect(second[1]?.metadata?.state).toBe("completed")
         expect(second[1]!.text).toContain("Tests green")
         expect(second[1]!.text).not.toContain("Started tests")
@@ -468,14 +500,16 @@ describe("subagent idle reports end to end", () => {
         const launched = yield* h.call("call-launch")
         const childID = outputSessionID(launched.metadata)
         yield* waitForReports(h, h.parent.id, 1)
-        const text = `<subagent sessionID="${childID}" state="completed" description="review">\n${quote}\n</subagent>`
+        const text = `<background-result kind="subagent" sessionID="${childID}" state="completed" description="review">\n${quote}\n</background-result>`
         expect((yield* deliveredReports(h, h.parent.id))[0]).toMatchObject({
           text,
           metadata: { source: "subagent", childID, agent: "reviewer", state: "completed" },
         })
         const parent = (yield* h.llm.requests()).find((request) => request.model.id === "build")
         expect(parent?.messages).toContainEqual(
-          expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ type: "text", text })]) }),
+          expect.objectContaining({
+            content: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
+          }),
         )
         yield* h.sessions.wait(childID)
         yield* h.jobs.wait({ id: childID })
@@ -608,12 +642,52 @@ describe("subagent idle reports end to end", () => {
         expect(rootReports.some((report) => report.text.includes("child saw grandchild finish"))).toBe(true)
         expect(rootReports.every((report) => report.metadata?.childID === childID)).toBe(true)
         // A grandchild's shell is named in the child's background list, but the grandchild
-        // never sends its own `<subagent>` report to the root.
-        expect(rootReports.some((report) => report.text.includes(`<subagent sessionID="${grandchildID}"`))).toBe(false)
+        // never sends its own `<background-result kind="subagent">` report to the root.
+        expect(
+          rootReports.some((report) =>
+            report.text.includes(`<background-result kind="subagent" sessionID="${grandchildID}"`),
+          ),
+        ).toBe(false)
         expect(yield* h.jobs.pendingBackground).toEqual([])
       }),
     30_000,
   )
+
+  for (const replay of [false, true]) {
+    e2e.live(`recovers the parent wake after ${replay ? "replayed" : "live"} report acknowledgement`, () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const database = path.join(dir.path, "ack.sqlite")
+        const crashed = yield* Deferred.make<void>()
+        const h = yield* harness({ snapshotOnAck: database, inbox: replay ? crashInbox(crashed) : undefined })
+        const launched = yield* h.call("launch")
+        const child = outputSessionID(launched.metadata)
+        yield* h.execution.awaitIdle(child)
+        yield* h.jobs.wait({ id: child })
+        if (replay) yield* h.restart.resumeSuspendedSessions
+        yield* h.execution.awaitIdle(h.parent.id)
+
+        const next = yield* boot(yield* Effect.scope, { database, global: h.global, llm: h.llmContext })
+        yield* prepareLocation(next, h.location)
+        const pending = yield* next.sessions.inbox(h.parent.id)
+        expect(pending).toMatchObject([{ type: "synthetic", payload: { metadata: { childID: child } } }])
+        expect(yield* next.jobs.pendingBackground).toEqual([])
+        expect(yield* next.store.listSuspended()).toEqual([])
+        const parked = yield* next.sessions.create({ location: h.location })
+        yield* next.sessions.synthetic({
+          sessionID: parked.id,
+          text: "admit only",
+          metadata: { source: "subagent" },
+          resume: false,
+        })
+        yield* next.restart.resumeSuspendedSessions
+        yield* next.execution.awaitIdle(h.parent.id)
+        expect((yield* deliveredReports(next, h.parent.id)).map((notice) => notice.id)).toEqual([pending[0]!.id])
+        expect(yield* next.sessions.inbox(h.parent.id)).toEqual([])
+        expect(yield* next.sessions.inbox(parked.id)).toHaveLength(1)
+      }),
+    )
+  }
 
   e2e.live(
     "replays the report committed before a crash without running the child again",

@@ -1,7 +1,22 @@
 import { describe, expect, test } from "bun:test"
-import { createGate, writeScope } from "../webview-ui/src/v2/settings-scope"
+import { AbsolutePath } from "@opencode/schema/schema"
+import { createGate, recapWriteScope, writeScope } from "../webview-ui/src/v2/settings-scope"
 
 const loaded = () => Promise.resolve()
+
+test("the recap switch only edits the effective source or a writable default", () => {
+  const global = AbsolutePath.make("/home/config/kilo2.json")
+  const project = AbsolutePath.make("/repo/kilo2.json")
+  expect(recapWriteScope(global, global, project, "project")).toBe("global")
+  expect(recapWriteScope(project, global, project, "global")).toBe("project")
+  expect(recapWriteScope("default", global, project, undefined)).toBe("global")
+  expect(recapWriteScope("default", global, project, "project")).toBe("project")
+  expect(recapWriteScope("environment", global, project, "project")).toBeUndefined()
+  expect(recapWriteScope("managed", global, project, "project")).toBeUndefined()
+  expect(recapWriteScope(AbsolutePath.make("/etc/kilo/kilo.json"), global, project, "project")).toBeUndefined()
+  expect(recapWriteScope(undefined, global, project, "project")).toBeUndefined()
+  expect(recapWriteScope("default", undefined, undefined, "project")).toBeUndefined()
+})
 
 describe("createGate", () => {
   test("holds every waiter until open, then releases them all", async () => {

@@ -9,6 +9,7 @@ import {
 } from "../webview-ui/diff-viewer/review-annotations"
 import { sendPRComment, sendThreads } from "../webview-ui/agent-manager/pr/pr-actions"
 import { commentState } from "../webview-ui/agent-manager/pr/pr-comment-state"
+import { appendReviewToPrompt } from "../webview-ui/agent-manager/project/review-routing"
 import { formatReviewCommentsMarkdown, type ReviewCommentData } from "../src/shared/review-comments"
 import type { PRComment } from "../webview-ui/agent-manager/pr/pr-types"
 
@@ -58,6 +59,17 @@ function terminalConsumer(terminalId: string, pasted: string[]) {
 }
 
 describe("review comment delivery", () => {
+  it("only acknowledges a prompt handoff after a mounted composer accepts the batch", () => {
+    const batch: AppendReviewCommentsDetail = { comments: [local()], autoSend: true }
+    expect(appendReviewToPrompt(batch)).toBe(false)
+    expect(batch.handled).toBeUndefined()
+    const received: string[] = []
+    expect(appendReviewToPrompt(batch, undefined, (text) => received.push(text))).toBe(true)
+    expect(received).toEqual([formatReviewCommentsMarkdown(batch.comments)])
+    expect(appendReviewToPrompt(batch)).toBe(false)
+    expect(batch.handled).toBe(true)
+  })
+
   it("reports a batch as unhandled when no consumer takes it", () => {
     const view = setup()
     expect(sendReviewComments([local()])).toBe(false)

@@ -13,6 +13,7 @@ export function profile(input: { context: ExtensionContext; server: Manager; dir
   const handle = (message: ToHost) => {
     if (message.type !== "profileReady") return false
     state.ready = true
+    post({ type: "profileVisibility", visible: base.panel()?.visible === true })
     if (state.pendingLogin) {
       state.pendingLogin = false
       post({ type: "profileLogin" })
@@ -27,6 +28,9 @@ export function profile(input: { context: ExtensionContext; server: Manager; dir
     title: "Kilo Profile",
     view: "profile",
     handle,
+    onVisibilityChange: (visible) => {
+      if (state.ready) post({ type: "profileVisibility", visible })
+    },
   })
   const open = (opts?: { login?: boolean }) => {
     const login = opts?.login === true

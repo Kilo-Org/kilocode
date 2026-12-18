@@ -1,6 +1,6 @@
 // The expanded model picker preview of v1: the highlighted model's badges, prices, context, Terminal Bench,
 // capabilities, description and auto routing choices, from the v2 catalog and the Kilo Gateway metadata.
-import { Show, For, type Component } from "solid-js"
+import { createMemo, Show, For, type Component } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useModelPreferences } from "../../context/model-preferences"
 import { Icon } from "@kilocode/kilo-ui/icon"
@@ -69,7 +69,7 @@ export const ModelPreview: Component<Props> = (props) => {
           const freeLabel = () => language.t("model.tag.free")
           const dataLabel = () => freeDataLabel(language.t("model.tag.free"), language.t("model.tag.dataCollected"))
           const autoLabel = () => autoSummary(model())
-          const choices = () => autoChoices(model(), props.models ?? [])
+          const choices = createMemo(() => autoChoices(model(), props.models ?? []))
           const choicesLabel = () => language.t("model.preview.group.autoEfficientChoices")
           const ctx = () => model().limit?.context
           const caps = () => model().capabilities

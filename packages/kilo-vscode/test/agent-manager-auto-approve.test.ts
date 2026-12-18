@@ -83,6 +83,80 @@ function fakeClient(pending: Map<string, unknown[]>, replied: string[]) {
 }
 
 describe("host auto-approve sweep", () => {
+  test("an already answered permission neither prompts the user nor retries on a stale event", async () => {
+    const failures: string[] = []
+    setHostAutoApprove({ enabled: () => true, directory: "/ws", failed: (id) => failures.push(id) })
+    const replies: string[] = []
+    const client = fakeClient(new Map(), replies)
+    client.permission.reply = async ({ requestID }) => {
+      replies.push(requestID)
+      throw { _tag: "PermissionNotFoundError", requestID, message: "Permission request not found" }
+    }
+    const auto = createHostAutoApprove({
+      client: async () => client as never,
+      directories: () => [],
+      log: () => undefined,
+    })
+    auto.event(asked("resolved", "/ws"))
+    await tick()
+    auto.event(asked("resolved", "/ws"))
+    await tick()
+    expect(replies).toEqual(["resolved"])
+    expect(failures).toEqual([])
+  })
+
+  test("live requests run concurrently and only a rejected reply asks for help", async () => {
+    const failed = Promise.withResolvers<string>()
+    setHostAutoApprove({ enabled: () => true, directory: "/ws", failed: failed.resolve })
+    const slow = Promise.withResolvers<void>()
+    const replied: string[] = []
+    const client = fakeClient(new Map(), replied)
+    client.permission.reply = async (input) => {
+      replied.push(input.requestID)
+      if (input.requestID === "slow") return slow.promise
+      throw new Error("reply failed")
+    }
+    const auto = createHostAutoApprove({
+      client: async () => client as never,
+      directories: () => [],
+      log: () => undefined,
+    })
+    auto.event(asked("slow", "/ws"))
+    auto.event(asked("failed", "/ws"))
+    expect(await failed.promise).toBe("failed")
+    expect(replied).toEqual(["slow", "failed"])
+    slow.resolve()
+  })
+
+  test("a slow worktree does not hold up approvals in another directory", async () => {
+    let enabled = true
+    setHostAutoApprove({ enabled: () => enabled, directory: "/ws" })
+    const slow = Promise.withResolvers<void>()
+    const replied: string[] = []
+    const pending = new Map([
+      ["/ws", [request("fast")]],
+      ["/tree", [request("slow")]],
+    ])
+    const client = fakeClient(pending, replied)
+    const list = client.permission.request.list
+    client.permission.request.list = async (input) => {
+      if (input.location.directory === "/tree") await slow.promise
+      return list(input)
+    }
+    const auto = createHostAutoApprove({
+      client: async () => client as never,
+      directories: () => ["/tree"],
+      log: () => undefined,
+    })
+    auto.sweep()
+    await tick()
+    expect(replied).toEqual(["fast"])
+    enabled = false
+    slow.resolve()
+    await tick()
+    expect(replied).toEqual(["fast"])
+  })
+
   test("approves a permission event with no webview mounted", async () => {
     let enabled = true
     setHostAutoApprove({ enabled: () => enabled, directory: "/ws" })
@@ -116,7 +190,14 @@ describe("host auto-approve sweep", () => {
       log: () => undefined,
     })
 
+    auto.event(asked("per_tree", "/repo/.kilo/worktrees/one"))
     auto.sweep()
+    await tick()
+    expect(replied).toEqual([])
+
+    enabled = true
+    auto.sweep()
+    enabled = false // The user switched it off while requests were being fetched.
     await tick()
     expect(replied).toEqual([])
 

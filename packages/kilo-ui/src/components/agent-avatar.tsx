@@ -28,14 +28,13 @@ export function useAgentAvatarIds() {
 
 // Corner cells are dropped so the dot grid reads as a circle.
 const GRID = Array.from({ length: 25 }, (_, index) => index).filter((index) => ![0, 4, 20, 24].includes(index))
+// Interleave the frame dots so the shimmer costs three opacity animations per
+// running avatar, regardless of how many dots surround its glyph.
+const FRAME = [0, 1, 2].map((phase) => GRID.filter((cell) => cell % 3 === phase))
 
-// Every avatar pins its looping animations to the document timeline, so all
-// avatars of one agent (task card, strip, dock) pulse in phase. Without this each
-// copy starts its loop when it mounts or moves, and copies drift apart.
-function sync(event: AnimationEvent) {
-  if (!(event.target instanceof Element)) return
-  for (const animation of event.target.getAnimations()) {
-    if (animation.effect?.getTiming().iterations !== Infinity) continue
+// Keep copies in the Swarm summary and newly expanded rows in phase.
+function sync(event: AnimationEvent & { currentTarget: SVGGElement }) {
+  for (const animation of event.currentTarget.getAnimations()) {
     animation.startTime = 0
   }
 }
@@ -54,21 +53,24 @@ export function AgentAvatar(props: { id: string; status?: AgentAvatarStatus }) {
       height="18"
       viewBox="0 0 19 19"
       aria-hidden="true"
-      onAnimationStart={sync}
     >
-      <For each={GRID}>
+      <For each={FRAME}>
+        {(group) => (
+          <g onAnimationStart={sync}>
+            <For each={group.filter((cell) => !lit().has(cell))}>
+              {(cell) => <circle cx={(cell % 5) * 4 + 1.5} cy={Math.floor(cell / 5) * 4 + 1.5} r="1.5" />}
+            </For>
+          </g>
+        )}
+      </For>
+      <For each={avatar().cells}>
         {(cell) => (
           <circle
-            data-lit={lit().has(cell) || undefined}
+            data-lit="true"
             cx={(cell % 5) * 4 + 1.5}
             cy={Math.floor(cell / 5) * 4 + 1.5}
             r="1.5"
-            style={{
-              // Shimmer desync and resolve order are separate so a dot can keep
-              // its shimmer phase while the resolve staggers in grid order.
-              "--agent-avatar-delay": `${-(((cell * 7) % 11) / 11) * 1.4}s`,
-              "--agent-avatar-order": `${cell}`,
-            }}
+            style={{ "--agent-avatar-order": `${cell}` }}
           />
         )}
       </For>

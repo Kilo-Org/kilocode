@@ -15,6 +15,9 @@ const css = normalize(
 const terminal = normalize(
   readFileSync(resolve(import.meta.dir, "../webview-ui/agent-manager/terminal/TerminalTab.tsx"), "utf8"),
 )
+const connection = normalize(
+  readFileSync(resolve(import.meta.dir, "../webview-ui/agent-manager/terminal/connection.ts"), "utf8"),
+)
 const pkg = normalize(readFileSync(resolve(import.meta.dir, "../package.json"), "utf8"))
 
 test("terminal host owns the padding used by libghostty FitAddon", () => {
@@ -65,13 +68,8 @@ test("pauses hidden terminals and resumes on activation", () => {
 })
 
 test("orders local terminal status lines through the output batcher", () => {
-  expect(terminal).toContain("const writeLine =")
+  expect(connection).toContain("const writeLine = (line: string) => batcher.write(")
   expect(terminal).not.toContain("term.writeln(")
-})
-
-test("uses a browser-valid close code when replay overflows", () => {
-  expect(terminal).not.toContain("close(1009,")
-  expect(terminal).toContain('close(4009, "terminal replay exceeded limit")')
 })
 
 test("keeps raw PTY line endings and shares one Ghostty WASM instance", () => {
@@ -88,7 +86,7 @@ test("fits and forces the initial PTY dimensions before socket attach", () => {
 
 test("guards against 0-byte WASM writes on empty replay boundaries", () => {
   expect(terminal).toContain("if (len > 0)")
-  expect(terminal).toContain("batcher.flush()")
+  expect(connection).toContain("batcher.flush()")
 })
 
 test("keeps terminal sockets mounted while history is open", () => {

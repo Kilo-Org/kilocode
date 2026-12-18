@@ -6,12 +6,12 @@ import { Credential } from "@opencode/core/credential"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
 import { Integration } from "@opencode/core/integration"
+import { KV } from "@opencode/core/kv"
 import { KiloMcpRecovery } from "@opencode/core/kilocode/mcp/recovery"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { McpPool } from "@opencode/core/mcp/pool"
 import { AbsolutePath } from "@opencode/core/schema"
-import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, PubSub, Schedule, Stream } from "effect"
 import { hostEnvironmentLayer } from "../../fixture/environment"
@@ -20,11 +20,10 @@ import { echoMcpHandler } from "../../fixture/mcp-echo"
 import { testEffect } from "../../lib/effect"
 
 // Publishes in memory so the recovery loop sees the MCP service's status changes, as on the real Bus.
-const bus = Layer.effect(
-  Bus.Service,
+const bus = Layer.unwrap(
   Effect.gen(function* () {
     const events = yield* PubSub.unbounded<Payload>()
-    return Bus.Service.of({
+    return Layer.mock(Bus.Service, {
       publish: (definition, data) =>
         Effect.gen(function* () {
           const event = { id: ID.create(), type: definition.type, data } as Payload<typeof definition>
@@ -35,7 +34,7 @@ const bus = Layer.effect(
         Stream.fromPubSub(events).pipe(
           Stream.filter((event) => !definition || event.type === definition.type),
         )) as Bus.Interface["subscribe"],
-    } as Bus.Interface)
+    })
   }),
 )
 
@@ -45,13 +44,11 @@ const mcpLayer = KiloMcpRecovery.layer(Mcp.layer()).pipe(
   Layer.provide(
     Layer.mergeAll(
       bus,
-      McpPool.layer.pipe(Layer.provide(LayerNode.compile(CrossSpawnSpawner.node))),
+      LayerNode.compile(McpPool.node),
+      LayerNode.compile(KV.node),
       Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(import.meta.dir) }))),
       Layer.mock(Form.Service, {}),
-      Layer.mock(Flag.Service, {
-        resolve: () => ({}) as Record<Flag.Key, Flag.State>,
-        enabled: () => Effect.succeed(false),
-      }),
+      Flag.testLayer([]),
       // `oauth: false` servers never register an integration or read a credential.
       Layer.mock(Integration.Service, {
         revision: () => 0,
@@ -61,7 +58,6 @@ const mcpLayer = KiloMcpRecovery.layer(Mcp.layer()).pipe(
           key: unused,
           external: unused,
           activate: unused,
-          update: unused,
           remove: unused,
           status: unused,
         },

@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "เอเจนต์ Swarm",
+  "agentManager.worker.add": "เพิ่มเอเจนต์ Swarm…",
+  "agentManager.worker.new": "เอเจนต์ Swarm ใหม่…",
+  "agentManager.worker.start": "เริ่มเอเจนต์ Swarm",
+  "agentManager.worker.joins": "เซสชันหลัก:",
+  "agentManager.worker.choose": "เลือกเซสชันหลัก",
+  "agentManager.worker.unavailable": "เซสชันไม่พร้อมใช้งาน",
+  "agentManager.worker.hint": "ใช้บอร์ดและสมุดบันทึกร่วมกันโดยไม่ขัดจังหวะเซสชันหลัก",
+  "session.model.connecting": "กำลังเชื่อมต่อกับโมเดล…",
+  "session.model.switch": "เปลี่ยนโมเดล…",
+  "session.provider.unavailable": "ผู้ให้บริการไม่พร้อมใช้งานชั่วคราว",
+  "session.retry.countdown": "ลองอีกครั้งใน {{seconds}} วินาที",
+  "session.model.connectionFailed": "Kilo ไม่สามารถเชื่อมต่อกับ {{model}} ได้",
+  "session.model.unavailable": "Kilo ไม่สามารถเชื่อมต่อกับ {{model}} ได้ ลองอีกครั้งหรือเลือกโมเดลอื่น",
+
+  "settings.aboutKiloCode.sessionSync.title": "ซิงค์เซสชันกับ Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "สำรองข้อมูลการสนทนา ดูบนโทรศัพท์ หรือทำงานต่อด้วย Cloud Agent เมื่อเปิดใช้การควบคุม Remote คุณยังโต้ตอบกับเซสชันที่กำลังทำงานบนเดสก์ท็อปผ่านโทรศัพท์หรือเบราว์เซอร์ได้ด้วย",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "การตั้งค่าของคุณ",
+  "settings.aboutKiloCode.sessionSync.off":
+    "เซสชันใหม่และการอัปเดตจากอุปกรณ์นี้จะไม่ซิงค์กับ Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.unavailable": "ไม่พร้อมใช้งาน",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "การซิงค์ของ {{organization}} ปิดอยู่ องค์กรของคุณไม่อนุญาตให้ซิงค์เซสชันในเครื่องกับ Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "องค์กรของคุณไม่อนุญาตให้ซิงค์เซสชันในเครื่องกับ Kilo Cloud",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "สำหรับสถิติการใช้งานเพิ่มเติม โปรดใช้ ",
   "provider.connect.kiloGateway.byok.link": "BYOK ผ่าน Kilo's Gateway",
@@ -224,4 +251,11 @@ export const dict = {
   "session.recap.label": "สรุป",
   "session.recap.generating": "กำลังสรุปจุดที่คุณทำค้างไว้…",
   "session.recap.dismiss": "ปิด",
+
+  // Side question (/btw)
+  "session.btw.description": "ถามคำถามเสริมโดยไม่เพิ่มลงในบทสนทนา",
+  "session.btw.generating": "กำลังคิด…",
+  "session.btw.empty": "ไม่มีคำตอบที่ส่งกลับมา",
+  "session.btw.copy": "คัดลอกคำตอบ",
+  "session.btw.dismiss": "ปิด",
 }

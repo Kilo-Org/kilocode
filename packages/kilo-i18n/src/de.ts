@@ -1,4 +1,32 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm-Agent",
+  "agentManager.worker.add": "Swarm-Agent hinzufügen…",
+  "agentManager.worker.new": "Neuer Swarm-Agent…",
+  "agentManager.worker.start": "Swarm-Agent starten",
+  "agentManager.worker.joins": "Übergeordnete Sitzung:",
+  "agentManager.worker.choose": "Übergeordnete Sitzung auswählen",
+  "agentManager.worker.unavailable": "Sitzung nicht verfügbar",
+  "agentManager.worker.hint": "Teilt Board und Notizblock, ohne die übergeordnete Sitzung zu unterbrechen.",
+  "session.model.connecting": "Verbindung zum Modell wird hergestellt…",
+  "session.model.switch": "Modell wechseln…",
+  "session.provider.unavailable": "Anbieter vorübergehend nicht verfügbar",
+  "session.retry.countdown": "Erneuter Versuch in {{seconds}} s",
+  "session.model.connectionFailed": "Kilo konnte keine Verbindung zu {{model}} herstellen.",
+  "session.model.unavailable":
+    "Kilo konnte keine Verbindung zu {{model}} herstellen. Versuche es erneut oder wähle ein anderes Modell.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Sitzungen mit Kilo Cloud synchronisieren",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Sichern Sie Ihre Gespräche, sehen Sie sie auf dem Smartphone an oder setzen Sie sie mit Cloud Agent fort. Wenn die Remote-Steuerung aktiviert ist, können Sie eine laufende Desktop-Sitzung auch vom Smartphone oder Browser aus bedienen.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Ihre Einstellung",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Neue Sitzungen und Änderungen auf diesem Gerät werden nicht mit Kilo Cloud synchronisiert.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Nicht verfügbar",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Die Synchronisierung ist für {{organization}} deaktiviert. Ihre Organisation erlaubt es nicht, lokale Sitzungen mit Kilo Cloud zu synchronisieren.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Ihre Organisation erlaubt es nicht, lokale Sitzungen mit Kilo Cloud zu synchronisieren.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Für weitere Nutzungsstatistiken ",
   "provider.connect.kiloGateway.byok.link": "BYOK via Kilo's Gateway",
@@ -233,4 +261,11 @@ export const dict = {
   "session.recap.label": "Zusammenfassung",
   "session.recap.generating": "Fasse zusammen, wo du aufgehört hast…",
   "session.recap.dismiss": "Verwerfen",
+
+  // Side question (/btw)
+  "session.btw.description": "Eine Nebenfrage stellen, ohne sie zur Unterhaltung hinzuzufügen",
+  "session.btw.generating": "Denkt nach…",
+  "session.btw.empty": "Es wurde keine Antwort zurückgegeben.",
+  "session.btw.copy": "Antwort kopieren",
+  "session.btw.dismiss": "Verwerfen",
 }

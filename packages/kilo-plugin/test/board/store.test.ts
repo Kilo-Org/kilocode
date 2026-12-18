@@ -12,6 +12,60 @@ const post = (
 ) => BoardStore.post(board.runtime, { sessionID: "ses_root", to: "ALL", type: "INFO", body: "note", ...input }).pipe(Effect.map((result) => result.message))
 
 describe("BoardStore", () => {
+  test("keeps cursors, replies, availability and resets inside the selected scope", async () => {
+    const board = fixture()
+    const runtime = { ...board.runtime, worktrees: true }
+    const worker = "ses_worker"
+    const child = "ses_local"
+    board.add({ id: worker, directory: "/one", epic: root })
+    board.add({ id: child, directory: "/one", parentID: worker })
+    board.add({ id: "ses_deep", directory: "/one", parentID: child, epic: root })
+    board.add({ id: "ses_peer", directory: "/two", epic: root })
+    board.add({ id: "ses_foreign", directory: "/two", parentID: "ses_peer" })
+    await run(BoardStore.access(runtime, worker))
+    await run(BoardStore.access(runtime, "ses_peer"))
+    const note = { sessionID: worker, messageID: "msg_team", to: "ALL", type: "INFO", body: "team" } as const
+    expect((await flip(BoardStore.post(runtime, note))).message).toContain("Two audiences")
+    const team = await run(BoardStore.post(runtime, { ...note, scope: "swarm" }))
+    expect(team.availability.total).toBe(2)
+    const local = await run(BoardStore.post(runtime, { ...note, scope: "local", messageID: "msg_local", body: "here" }))
+    expect(local.availability.total).toBe(2)
+    const result = await run(BoardStore.read(runtime, { sessionID: "ses_deep", since: team.message.id }))
+    expect(result).toMatchObject({ scope: "local", recovered: true, messages: [local.message] })
+    expect(result.participants.map((p) => p.sessionID)).toEqual([worker, "ses_deep", child])
+    expect((await flip(BoardStore.read(runtime, { sessionID: "ses_deep", scope: "swarm" }))).message).toContain("not a participant")
+    const reply = { ...note, to: "main", messageID: "msg_reply", reply_to: local.message.id }
+    expect((await flip(BoardStore.post(runtime, reply))).message).toContain("not on this board")
+    for (const to of ["ses_foreign", root, "ses_peer"]) {
+      expect((await flip(BoardStore.post(runtime, { ...note, sessionID: child, to }))).message).toContain("not a participant")
+    }
+    await run(BoardStore.reset(runtime, { sessionID: root, directory: board.directory, revision: 1 }))
+    expect((await run(BoardStore.read(runtime, { sessionID: worker }))).messages).toEqual([])
+    expect((await run(BoardStore.read(runtime, { sessionID: child }))).messages).toEqual([local.message])
+    await run(BoardStore.removeEpic(board.storage, root))
+    expect((await run(BoardStore.read(runtime, { sessionID: child }))).messages).toEqual([local.message])
+  })
+
+  test("pre-split managed history stays with the coordinator and does not replay to native children", async () => {
+    const board = fixture()
+    const previous = await run(post(board, { messageID: "msg_previous" }))
+    board.storage.entries.set(`board/${root}/worker/ses_worker`, "ses_worker")
+    board.add({ id: "ses_worker", directory: "/one", epic: root })
+    const runtime = { ...board.runtime, worktrees: true }
+    for (const sessionID of [root, "ses_worker"]) {
+      expect(await run(BoardStore.read(runtime, { sessionID }))).toMatchObject({ scope: "swarm", messages: [previous] })
+    }
+    expect((await run(BoardStore.read(runtime, { sessionID: "ses_child" }))).messages).toEqual([])
+    await run(BoardStore.post(runtime, { sessionID: "ses_child", messageID: "msg_child", to: "main", type: "INFO", body: "local" }))
+    expect((await run(BoardStore.read(runtime, { sessionID: root, scope: "local" }))).messages).toMatchObject([{ body: "local" }])
+    expect((await run(BoardStore.read(runtime, { sessionID: root }))).messages).toEqual([previous])
+    expect((await run(BoardStore.read(board.runtime, { sessionID: "ses_child" }))).messages).toMatchObject([{ body: "local" }])
+    await run(BoardStore.removeEpic(board.storage, root))
+    expect((await run(BoardStore.read(runtime, { sessionID: root }))).messages).toMatchObject([{ body: "local" }])
+    await run(BoardStore.remove(board.storage, root))
+    expect(board.storage.entries.size).toBe(0)
+  })
+
   test("observes without creating a board and pages the latest messages in time order", async () => {
     const board = fixture()
     const input = { sessionID: "ses_child", directory: board.directory, limit: 2 }
@@ -76,7 +130,7 @@ describe("BoardStore", () => {
       messages: [],
       hasMore: false,
     })
-    expect(await run(BoardStore.activity(board.runtime, { sessionID: "ses_root", after: 0 }))).toEqual({
+    expect((await run(BoardStore.activity(board.runtime, root, { local: 0, swarm: 0 }))).local).toEqual({
       cursor: 1,
       message: 0,
     })
@@ -95,7 +149,7 @@ describe("BoardStore", () => {
     expect((await run(BoardStore.read(board.runtime, { sessionID: "ses_root", since: first.id }))).messages).toEqual([
       next,
     ])
-    expect(await run(BoardStore.activity(board.runtime, { sessionID: "ses_root", after: 1 }))).toEqual({
+    expect((await run(BoardStore.activity(board.runtime, root, { local: 1, swarm: 0 }))).local).toEqual({
       cursor: 2,
       message: 2,
     })
@@ -198,22 +252,21 @@ describe("BoardStore", () => {
   test("does not report direct messages for another participant as activity", async () => {
     const board = fixture()
     const sent = await run(post(board, { sessionID: "ses_child", messageID: "msg_direct", to: "main" }))
-    expect(await run(BoardStore.activity(board.runtime, { sessionID: "ses_root", after: 0 }))).toEqual({
+    const after = { local: 0, swarm: 0 }
+    expect((await run(BoardStore.activity(board.runtime, root, after))).local).toEqual({
       cursor: 1,
       message: 1,
     })
-    expect(await run(BoardStore.activity(board.runtime, { sessionID: "ses_sibling", after: 0 }))).toEqual({
+    expect((await run(BoardStore.activity(board.runtime, "ses_sibling", after))).local).toEqual({
       cursor: 1,
       message: 0,
     })
-    expect(await run(BoardStore.activity(board.runtime, { sessionID: "ses_child", after: 0 }))).toEqual({
+    expect((await run(BoardStore.activity(board.runtime, "ses_child", after))).local).toEqual({
       cursor: 1,
       message: 0,
     })
     expect((await run(BoardStore.read(board.runtime, { sessionID: "ses_sibling" }))).messages).toContainEqual(sent)
-    expect(
-      await run(BoardStore.activity(board.runtime, { sessionID: "ses_root", after: 0, read: sent.id })),
-    ).toEqual({ cursor: 1, message: 0 })
+    expect((await run(BoardStore.activity(board.runtime, root, after, sent.id))).local).toEqual({ cursor: 1, message: 0 })
   })
 
   test("returns cursors on final and empty pages and recovers a stale cursor", async () => {

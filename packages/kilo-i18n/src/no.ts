@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm-agent",
+  "agentManager.worker.add": "Legg til Swarm-agent…",
+  "agentManager.worker.new": "Ny Swarm-agent…",
+  "agentManager.worker.start": "Start Swarm-agent",
+  "agentManager.worker.joins": "Overordnet økt:",
+  "agentManager.worker.choose": "Velg en overordnet økt",
+  "agentManager.worker.unavailable": "Økten er utilgjengelig",
+  "agentManager.worker.hint": "Deler tavlen og notatblokken uten å avbryte den overordnede økten.",
+  "session.model.connecting": "Kobler til modellen…",
+  "session.model.switch": "Bytt modell…",
+  "session.provider.unavailable": "Leverandøren er midlertidig utilgjengelig",
+  "session.retry.countdown": "Prøver igjen om {{seconds}} s",
+  "session.model.connectionFailed": "Kilo kunne ikke koble til {{model}}.",
+  "session.model.unavailable": "Kilo kunne ikke koble til {{model}}. Prøv igjen eller velg en annen modell.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Synkroniser økter med Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Sikkerhetskopier samtalene dine, se dem på telefonen eller fortsett med Cloud Agent. Med Remote-kontroll aktivert kan du også bruke telefonen eller nettleseren til å jobbe i en pågående økt på datamaskinen.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Ditt valg",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Nye økter og endringer på denne enheten blir ikke synkronisert med Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Utilgjengelig",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Synkronisering er slått av for {{organization}}. Organisasjonen din tillater ikke at lokale økter synkroniseres med Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Organisasjonen din tillater ikke at lokale økter synkroniseres med Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "For mer bruksstatistikk, bruk ",
   "provider.connect.kiloGateway.byok.link": "BYOK via Kilo's Gateway",
@@ -228,4 +255,11 @@ export const dict = {
   "session.recap.label": "Oppsummering",
   "session.recap.generating": "Oppsummerer hvor du slapp…",
   "session.recap.dismiss": "Avvis",
+
+  // Side question (/btw)
+  "session.btw.description": "Still et sidespørsmål uten å legge det til i samtalen",
+  "session.btw.generating": "Tenker…",
+  "session.btw.empty": "Ingen svar ble returnert.",
+  "session.btw.copy": "Kopier svar",
+  "session.btw.dismiss": "Avvis",
 }

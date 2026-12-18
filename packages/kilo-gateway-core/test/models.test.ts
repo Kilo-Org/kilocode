@@ -4,6 +4,14 @@ import { KiloDefaults, KiloModels } from "../src/index.js"
 import { fixture } from "../src/testing.js"
 
 describe("KiloModels", () => {
+  test("distinguishes a decoded catalog with no chat model from malformed catalog rows", () => {
+    const onlyMedia = { id: "fixture/image", name: "Fixture", context_length: 8192, supported_parameters: ["temperature"], architecture: { output_modalities: ["image"] } }
+    const catalog = KiloModels.catalogDecode({ data: [onlyMedia, { id: 9 }] }, false)
+    expect(catalog).toMatchObject({ models: [], decoded: 1 })
+    expect(catalog.images.map((model) => model.id)).toEqual([onlyMedia.id])
+    expect(KiloModels.catalogDecode({ data: [{ id: 9 }] }, false)).toEqual({ models: [], images: [], decoded: 0 })
+  })
+
   test("fetches personal models with pricing, variants, dialect, prompt, autoRouting, and terminalBench", async () => {
     using backend = fixture()
     const result = await Effect.runPromise(KiloModels.get({ server: backend.url, token: "token" }))
@@ -181,6 +189,30 @@ describe("KiloModels", () => {
     expect(models[0]?.aiSDKProvider).toBeUndefined()
     expect(models[0]?.prompt).toBeUndefined()
     expect(models[0]?.limit).toEqual({ context: 128000, output: 25600 })
+  })
+
+  test("decodes every known ai_sdk_provider and drops unknown ones", () => {
+    const providers = ["anthropic", "google", "openai", "openai-compatible", "openrouter", "vertex", 7]
+    const models = KiloModels.catalogModels(
+      {
+        data: providers.map((provider, index) => ({
+          id: `test/dialect-${index}`,
+          name: "Dialect",
+          context_length: 128000,
+          opencode: { ai_sdk_provider: provider },
+        })),
+      },
+      false,
+    )
+    expect(models.map((model) => model.aiSDKProvider)).toEqual([
+      "anthropic",
+      "google",
+      "openai",
+      "openai-compatible",
+      "openrouter",
+      undefined,
+      undefined,
+    ])
   })
 
   test("preserves supported prompt selectors and flat explicit variants from the HTTP catalog", async () => {

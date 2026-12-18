@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { OpenCode } from "@opencode/client"
 import { OPENCODE_CHANNEL, OPENCODE_VERSION } from "@opencode/cli/version"
 import { App } from "@opencode/core/app"
-import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { createRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
@@ -14,9 +13,7 @@ import { KiloHost } from "../src/host"
 import { loadPlugins } from "./lib/plugins"
 
 // The identity headers that leave the process on a model request, per provider, with and without the Kilo host.
-// Only the HTTP peer is a stand-in: one loopback server takes the place of every provider and of the Kilo API. The
-// server graph, the plugins, the hook pipeline, the provider catalog and the provider protocols are real. The run is
-// signed out, so nothing but the peer is contacted.
+// Only the HTTP peer is a stand-in. The server graph, plugins, hook pipeline, and provider protocols are real.
 const repo = path.resolve(import.meta.dir, "../../..")
 const upstream = App.useragent(App.make({ ...KiloApp, product: undefined }))
 const clientAgent = `kilo/${OPENCODE_CHANNEL}/${OPENCODE_VERSION}/${KiloApp.name}`
@@ -24,7 +21,6 @@ const productAgent = `Kilo-Code/${OPENCODE_VERSION}`
 const kiloReferer = { referer: "https://kilocode.ai", title: "Kilo Code" }
 const none = { referer: null, title: null }
 const configured = { referer: "https://configured.example", title: "Configured" }
-const gatewayModel = "kilo-auto/frontier"
 
 const hosted = {
   // The client user agent, and no referer.
@@ -40,8 +36,6 @@ const hosted = {
   openai: { userAgent: upstream, ...none },
   "github-copilot": { userAgent: upstream, ...none },
   xai: { userAgent: upstream, ...none },
-  // The Gateway plugin's own identity.
-  kilo: { userAgent: `Kilo-Code/v2/${OPENCODE_VERSION}`, ...kiloReferer },
 }
 
 const unhostedAgent = App.useragent(App.make())
@@ -57,21 +51,16 @@ const unhosted = {
   xai: { userAgent: unhostedAgent, ...none },
 }
 
-test("with the Kilo host, each provider gets its identity, config keeps its own referer and title, and the Gateway, OpenAI, Copilot and xAI keep theirs", async () => {
+test("the Kilo host gives each external provider its identity and preserves configured attribution", async () => {
   using backend = peer()
   await boot(backend.url, KiloHost.overrides, async (client, directory) => {
-    // A real client waits for the Gateway catalog the same way before it prompts a Kilo model.
-    const models = await client.rpc(KiloGatewayRpc.Definition).models({}, { location: { directory } })
-    expect(models.map((model) => model.id)).toContain(gatewayModel)
-    for (const id of Object.keys(hosted))
-      await prompt(client, directory, { providerID: id, id: id === "kilo" ? gatewayModel : "echo" })
+    for (const id of Object.keys(hosted)) await prompt(client, directory, { providerID: id, id: "echo" })
   })
   expect(identities(backend.requests, Object.keys(hosted))).toEqual(hosted)
-  // The upstream request identity is neither renamed nor dropped; only the Gateway removes it.
+  // The host does not rename or drop upstream request identity on BYOK requests.
   const byok = backend.requests.filter((request) => request.provider === "byok")
   expect(byok.map((request) => request.headers.get("x-opencode-client"))).toEqual(byok.map(() => KiloApp.name))
   expect(names(backend.requests, "byok")).toEqual(names(backend.requests, "anthropic"))
-  expect(names(backend.requests, "kilo")).toEqual([])
 }, 60_000)
 
 test("without the host, every provider gets the upstream identity", async () => {
@@ -154,8 +143,7 @@ async function prompt(
   await client.session.wait({ sessionID: session.id })
 }
 
-// Requests under `/<provider>/` are model requests of that provider; `/api/` is the Kilo API and Gateway. A chat
-// completion gets a minimal answer; every other model route is refused, which still records its headers.
+// Every model request records its identity; the peer returns a minimal answer for chat completions.
 function peer() {
   const requests: Captured[] = []
   const chunk = (input: object) => `data: ${JSON.stringify({ id: "chatcmpl-fixture", model: "echo", ...input })}\n\n`
@@ -164,27 +152,7 @@ function peer() {
     port: 0,
     fetch(request) {
       const pathname = new URL(request.url).pathname
-      if (pathname === "/api/profile")
-        return Response.json({ user: { email: "identity@example.test" }, organizations: [], hasPersonalAccount: true })
-      if (pathname === "/api/defaults") return Response.json({ defaultModel: gatewayModel })
-      if (pathname === "/api/gateway/v1/models")
-        return Response.json({
-          data: [
-            {
-              id: gatewayModel,
-              name: "Kilo Auto Frontier",
-              context_length: 200000,
-              max_completion_tokens: 32000,
-              supported_parameters: ["tools"],
-              pricing: { prompt: "0.00001", completion: "0.00002" },
-              isFree: true,
-              opencode: { ai_sdk_provider: "openrouter" },
-            },
-          ],
-        })
-      const provider = pathname.startsWith("/api/gateway/") ? "kilo" : pathname.split("/")[1]
-      if (pathname.startsWith("/api/") && provider !== "kilo") return new Response(null, { status: 404 })
-      if (!pathname.endsWith("/chat/completions") && provider === "kilo") return new Response(null, { status: 404 })
+      const provider = pathname.split("/")[1]
       requests.push({ provider, headers: new Headers(request.headers) })
       if (!pathname.endsWith("/chat/completions"))
         return Response.json(
@@ -215,15 +183,19 @@ async function boot(
   const root = await mkdtemp(path.join(os.tmpdir(), "kilo-request-identity-"))
   const directory = path.join(root, "repo")
   await Bun.write(path.join(directory, ".keep"), "")
-  // Keep the developer's Kilo account and client environment out of the run. Signed out, the host starts no session
-  // sync and the Gateway serves its free model to the anonymous account.
+  // Keep the developer's Kilo account and client environment out of the run.
   const variables = {
+    HOME: root,
+    LOCALAPPDATA: root,
+    USERPROFILE: root,
+    XDG_DATA_HOME: path.join(root, "data"),
     KILO_API_URL: url,
     KILO_API_KEY: undefined,
     KILOCODE_TOKEN: undefined,
     KILO_AUTH_CONTENT: undefined,
     KILO_ORG_ID: undefined,
     KILO_AI_GATEWAY_URL: undefined,
+    KILO_CLI_UTS_ENVIRONMENT: "development",
     KILO_PLATFORM: undefined,
     KILOCODE_FEATURE: undefined,
     KILOCODE_VERSION: undefined,
@@ -289,8 +261,7 @@ async function boot(
               { preconnect: fetch.preconnect },
             ),
           })
-          // The server no longer waits for a Location's plugins in rpc.call, so this one-shot caller waits itself
-          // for the Location the RPC targets before it dispatches the Gateway RPC.
+          // Wait for the Location's plugins before making one-shot client requests.
           yield* loadPlugins(context, directory)
           yield* Effect.promise(() => body(client, directory))
         }),

@@ -9,21 +9,24 @@ import { BUDGET, isTimeout } from "./command-budget"
 import { Quarantine } from "./quarantine"
 import type { Semaphore } from "./semaphore"
 import {
+  collectThreadIds,
   parsePRResult,
   checkStatus,
   signature,
   formatCheckDuration,
   parseComments,
   parseReviewers,
+  parseThreadPage,
   related,
   summarize,
+  threadActivity,
 } from "./pr/am-pr-utils"
 import { TIMELINE_QUERY, parseTimeline } from "./pr/timeline"
+import { CHUNK, LATEST } from "./pr/am-pr-batch"
 import { seed } from "./pr/am-pr-seed"
 import type { SeedHost, Seeds } from "./pr/am-pr-seed"
 import type { PRResult, GhThread, GhReviewRequest, GhReview, GhTimelineItem } from "./pr/am-pr-types"
 import { withContext } from "./pr/pr-comment-context"
-import { oid } from "../shared/pr-comment-preview"
 
 interface PRStatusPollerOptions {
   getWorktrees: () => Worktree[]
@@ -75,6 +78,7 @@ export class PRStatusPoller {
   private activeWorktreeId: string | undefined
   private cachedRepo: RepoInfo | undefined
   private repoRequest: { root: string; promise: Promise<RepoInfo> } | undefined
+  private children?: { targets: Map<string, Worktree>; promise: Promise<Seeds | undefined> }
   private prCache = new Map<string, { result: PRResult | null; expires: number }>()
   /** Reviewer avatars are stable, so look them up once per login and reuse them. */
   private readonly avatars = new Map<string, string>()
@@ -128,23 +132,20 @@ export class PRStatusPoller {
     if (this.visible === visible) return
     this.visible = visible
     if (!this.active) return
-    if (visible) {
-      // Resume — expire all PR caches and fetch all worktrees once to catch up,
-      // then resume the normal active-only poll cycle.
-      if (this.timer) clearTimeout(this.timer)
-      this.timer = undefined
-      this.prCache.clear()
-      this.lastHash.clear()
-      this.lastFullSync = 0
-      void this.poll()
-      return
-    }
-    // Pause — cancel pending timer
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timer = undefined
-    }
+    if (visible) return this.refreshAll()
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = undefined
     this.clearRefreshTimers()
+  }
+
+  refreshAll(): void {
+    if (!this.active || !this.visible) return
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = undefined
+    this.prCache.clear()
+    this.lastHash.clear()
+    this.lastFullSync = 0
+    void this.poll()
   }
 
   stop(): void {
@@ -163,6 +164,7 @@ export class PRStatusPoller {
     this.rich = true
     this.cachedRepo = undefined
     this.repoRequest = undefined
+    this.children = undefined
     this.prCache.clear()
     this.avatars.clear()
     this.resolvedAvatars.clear()
@@ -229,6 +231,61 @@ export class PRStatusPoller {
     // badge updates without waiting for the next poll cycle.
     // fetchOne reports its failure itself and rethrows only for the poll cycle's backoff.
     if (id && id !== prev && this.active) void this.fetchOne(id).catch(() => undefined)
+  }
+
+  /** A worker can open or update a PR between the two-minute background syncs. */
+  async refreshChild(id: string): Promise<void> {
+    if (!this.active || !this.visible) return
+    const wt = this.target(id)
+    if (!wt) return
+    this.prCache.delete(this.key(wt.branch, wt.path))
+    const generation = this.generation
+    const batch = (this.children ??= this.childBatch(generation))
+    const target = { ...wt }
+    batch.targets.set(id, target)
+    if (batch.targets.size === CHUNK) this.children = undefined
+    const seeds = await batch.promise
+    if (this.stale(generation) || !this.visible || this.target(id)?.branch !== target.branch) return
+    // A group of completions is still a partial sync: a CI failure must bring sibling checks forward.
+    await this.fetchOne(id, generation, false, seeds?.get(id), false).catch(() => undefined)
+  }
+
+  /** Group same-turn completions without delaying a worker that finishes on its own. */
+  private childBatch(generation: number) {
+    const targets = new Map<string, Worktree>()
+    const promise = Promise.resolve().then(() => {
+      if (this.children?.targets === targets) this.children = undefined
+      if (!this.visible || this.stale(generation)) return
+      // With the repo already known, a single rich query also replaces `pr view` plus a thread read.
+      if (targets.size === 1 && (!this.cachedRepo || !this.rich)) return
+      return this.lookup([...targets.values()], generation)
+    })
+    return { targets, promise }
+  }
+
+  /** Explicit verification, even when background polling is hidden. Missing entries are unverified. */
+  async refreshPRs(ids: string[]) {
+    const fresh = new Map<string, PRStatus | null>()
+    const generation = this.generation
+    // WorktreeStateManager changes branches in place while the query is in flight.
+    const targets = this.options.getWorktrees().flatMap((wt) => (ids.includes(wt.id) ? [{ ...wt }] : []))
+    const seeds = await seed(targets, this.host(generation, true))
+    const repo = this.cachedRepo
+    if (!repo || this.stale(generation)) return fresh
+    for (const wt of targets) {
+      const found = seeds.get(wt.id)
+      if (found === undefined) continue
+      const pr = await this.claimed(found, wt.path)
+      if (this.stale(generation)) break
+      if (this.target(wt.id)?.branch !== wt.branch) continue
+      this.prCache.delete(this.key(wt.branch, wt.path))
+      if (found === null) fresh.set(wt.id, null)
+      if (!pr?.checks || !pr.reviewers) continue
+      const status = this.status(pr, repo, pr.checks, pr.reviewers)
+      this.publish(wt, wt.branch, status, true)
+      fresh.set(wt.id, status)
+    }
+    return fresh
   }
 
   private start(): void {
@@ -317,12 +374,7 @@ export class PRStatusPoller {
     // Full syncs resolve every worktree in one GraphQL request (see pr/am-pr-seed.ts)
     // so the per-worktree `fetchOne` calls below skip their own `gh` lookups. A seed
     // failure must never abort the sync; those worktrees just fall back to fetchOne.
-    const seeds: Seeds = full
-      ? await seed(targets, this.host(generation)).catch((err: unknown) => {
-          this.options.log("Batched PR lookup failed:", err instanceof Error ? err.message : String(err))
-          return new Map()
-        })
-      : new Map()
+    const seeds: Seeds = full ? await this.lookup(targets, generation, this.activeWorktreeId) : new Map()
     if (this.stale(generation)) return
 
     const thunks = targets.map((wt) => () => this.fetchOne(wt.id, generation, undefined, seeds.get(wt.id)))
@@ -349,19 +401,26 @@ export class PRStatusPoller {
     this.failures++
   }
 
+  private lookup(targets: Worktree[], generation: number, active?: string): Promise<Seeds> {
+    return seed(targets, { ...this.host(generation), active }).catch((err: unknown) => {
+      this.options.log("Batched PR lookup failed:", err instanceof Error ? err.message : String(err))
+      return new Map()
+    })
+  }
+
   /** Callbacks the batched seed needs, bound to one poll generation. */
-  private host(generation: number): SeedHost {
+  private host(generation: number, summary = false): SeedHost {
     return {
+      summary,
       branch: (wt) => (this.options.getBranch ? this.options.getBranch(wt) : Promise.resolve(wt.branch)),
       // The same budgets the per-worktree ladder runs on. A batch is one request for up to CHUNK
       // worktrees, so a wider budget here would only mean a longer stall before the fallback runs.
       git: (args, cwd) => this.shell("git", args, { cwd, timeout: BUDGET.probe }).then((r) => r.stdout),
       gh: (args, cwd) => this.gh(args, { cwd, timeout: BUDGET.gh }).then((r) => r.stdout),
       repo: (cwd) => this.getRepoInfo(cwd),
-      // peek, not blocked: a worktree that is parked must stay out of the batch without spending the
-      // single retry its elapsed window allows — that retry belongs to the per-worktree path, which
-      // can attribute what happens to the worktree it polled.
-      skip: (id) => this.options.isUnhealthy?.(id) === true || this.quarantine.peek(id),
+      // Full syncs reserve the retry for fetchOne. Explicit refresh has no per-worktree fallback.
+      skip: (id) =>
+        this.options.isUnhealthy?.(id) === true || (summary ? this.quarantine.blocked(id) : this.quarantine.peek(id)),
       rich: () => this.rich,
       degrade: () => {
         this.rich = false
@@ -376,6 +435,7 @@ export class PRStatusPoller {
     generation = this.generation,
     full = this.activeWorktreeId === worktreeId,
     seeded?: PRResult | null,
+    batched = !!seeded,
   ): Promise<void> {
     const wt = this.target(worktreeId)
     if (!wt) return
@@ -384,53 +444,56 @@ export class PRStatusPoller {
     try {
       branch = this.options.getBranch ? await this.options.getBranch(wt) : wt.branch
       if (this.stale(generation)) return
-      const found = seeded === undefined ? await this.cachedFetchPR(branch ?? wt.branch, wt.path) : seeded
+      const found = seeded === undefined ? await this.cachedFetchPR(branch ?? wt.branch, wt) : seeded
       if (this.stale(generation)) return
-      const pr = await this.claimed(found, wt.path)
+      const claimed = await this.claimed(found, wt.path)
       if (this.stale(generation)) return
-      if (!pr) return this.empty(worktreeId, branch ?? wt.branch, branch)
+      if (!claimed) return this.empty(worktreeId, branch ?? wt.branch, branch)
 
+      const { unresolvedThreads, reviewActivity, ...pr } = claimed
       const repo = await this.getRepoInfo(wt.path)
       const [checks, reviewers, threads] = await Promise.all([
         ...this.extras(pr, wt.path),
-        this.fetchThreads(pr.number, wt.path, full),
+        full || unresolvedThreads === undefined
+          ? this.fetchThreads(pr.number, wt.path, full, !!wt.ownerSessionId)
+          : { baseRefOid: pr.baseRefOid, headRefOid: pr.headRefOid, unresolvedThreads, reviewActivity },
       ])
       if (this.stale(generation)) return
       this.invalidateThreadCache(pr, threads, branch ?? wt.branch, wt.path)
 
-      const merge = mergeStatus(pr.merge, repo, this.options.getPRMergeMethod?.(`${repo.owner}/${repo.name}`))
-      const status: PRStatus = {
-        id: pr.id,
-        number: pr.number,
-        baseRefOid: pr.baseRefOid,
-        headRefOid: pr.headRefOid,
-        title: pr.title,
-        body: pr.body,
-        author: pr.author,
-        createdAt: pr.createdAt,
-        url: pr.url,
-        state: pr.state,
-        review: pr.review,
-        ...(merge ? { merge } : {}),
-        checks,
-        reviewers,
-        ...threads,
-        additions: pr.additions,
-        deletions: pr.deletions,
-        files: pr.files,
-      }
-
-      this.quarantine.clear(worktreeId)
-      const hash = `${worktreeId}:${branch ?? wt.branch}:${signature(status)}`
-      if (this.lastHash.get(worktreeId) === hash) return
-      this.lastHash.set(worktreeId, hash)
-
-      this.options.onStatus(worktreeId, status, undefined, branch)
+      this.publish(wt, branch, { ...this.status(pr, repo, checks, reviewers), ...threads }, batched)
     } catch (err) {
       if (this.stale(generation)) return
       this.handleError(worktreeId, branch, wt.path, err)
       throw err // propagate so fetchAll can track failures for backoff
     }
+  }
+
+  private status(pr: PRResult, repo: RepoInfo, checks: PRStatus["checks"], reviewers: PRReviewer[]): PRStatus {
+    const { merge, mergeCommit, ...fields } = pr
+    if (!merge) return { ...fields, checks, reviewers }
+    const saved = this.options.getPRMergeMethod?.(`${repo.owner}/${repo.name}`)
+    const method =
+      saved && repo.methods.includes(saved)
+        ? saved
+        : (repo.methods.find((item) => item === "squash") ?? repo.methods[0] ?? "squash")
+    return {
+      ...fields,
+      checks,
+      reviewers,
+      merge: { ...merge, methods: repo.methods, method, autoAllowed: repo.autoAllowed, canWrite: repo.canWrite },
+    }
+  }
+
+  private publish(wt: Worktree, branch: string | undefined, status: PRStatus, batched: boolean) {
+    this.quarantine.clear(wt.id)
+    const hash = `${wt.id}:${branch ?? wt.branch}:${signature(status)}`
+    if (this.lastHash.get(wt.id) === hash) return
+    this.lastHash.set(wt.id, hash)
+    // A single-worker refresh can see an outage two minutes before its siblings.
+    // Bring the next batched lookup inside the parent's one-minute alert window.
+    if (!batched && wt.ownerSessionId && status.checks.status === "failure") this.lastFullSync = 0
+    this.options.onStatus(wt.id, status, undefined, branch)
   }
 
   /** Drop a merged or closed PR that a recreated branch name inherited from its old branch. */
@@ -515,17 +578,20 @@ export class PRStatusPoller {
   }
 
   private static readonly BASE_JSON_FIELDS =
-    "id,number,title,body,url,state,isDraft,reviewDecision,additions,deletions,changedFiles,headRefName,baseRefOid,headRefOid,mergeCommit,author,createdAt"
+    "id,number,title,body,url,state,isDraft,reviewDecision,additions,deletions,changedFiles,headRefName,baseRefName,baseRefOid,headRefOid,mergeCommit,author,createdAt"
   private static readonly PR_JSON_FIELDS = `${PRStatusPoller.BASE_JSON_FIELDS},statusCheckRollup,reviewRequests,reviews,mergeable,mergeStateStatus,autoMergeRequest`
 
   /** Return a cached PR lookup if still fresh, otherwise fetch and cache.
    *  Keyed by branch name so multiple worktrees on the same branch share
    *  the cache, and a branch switch in a worktree naturally misses. */
-  private async cachedFetchPR(branch: string, cwd: string): Promise<PRResult | null> {
-    const key = this.key(branch, cwd)
+  private async cachedFetchPR(branch: string, wt: Worktree): Promise<PRResult | null> {
+    const key = this.key(branch, wt.path)
     const cached = this.prCache.get(key)
     if (cached && Date.now() < cached.expires) return cached.result
-    const result = await this.fetchPRForBranch(branch, cwd)
+    // Managed branches can share a commit or track their base before the worker pushes.
+    const result = wt.ownerSessionId
+      ? await this.ghPRView(wt.path, branch)
+      : await this.fetchPRForBranch(branch, wt.path)
     this.prCache.set(key, { result, expires: Date.now() + PR_LOOKUP_TTL })
     return result
   }
@@ -576,9 +642,9 @@ export class PRStatusPoller {
       // The bare form resolves the current branch, which a detached HEAD lacks; the SHA search answers it instead.
       if (!branch && msg.includes("not on any branch")) return null
       // A hanging lookup is not evidence that the PR does not exist; let the next strategy answer.
-      if (isTimeout(err)) {
+      if (timeouts && isTimeout(err)) {
         this.options.log(`PR lookup timed out (${branch ?? "current branch"}), trying next strategy`)
-        timeouts?.push(err)
+        timeouts.push(err)
         return null
       }
       throw err
@@ -759,15 +825,12 @@ export class PRStatusPoller {
     }
   }
 
-  private async fetchThreads(
-    prNumber: number,
-    cwd: string,
-    full: boolean,
-  ): Promise<
+  private async fetchThreads(prNumber: number, cwd: string, full: boolean, owned: boolean): Promise<
     | Pick<
         PRStatus,
         | "comments"
         | "unresolvedThreads"
+        | "reviewActivity"
         | "conversation"
         | "conversationHasEarlier"
         | "baseRefOid"
@@ -790,7 +853,7 @@ export class PRStatusPoller {
            originalStartLine
            startDiffSide
            latest: comments(last: 10) {
-             nodes { id author { login avatarUrl } body viewerDidAuthor viewerCanUpdate viewerCanDelete }
+             nodes { id author { __typename login avatarUrl } body viewerDidAuthor viewerCanUpdate viewerCanDelete }
            }
            comments(first: 10) {
              nodes {
@@ -807,7 +870,9 @@ export class PRStatusPoller {
                 viewerDidAuthor viewerCanUpdate viewerCanDelete
              }
            }`
-        : ""
+        : owned
+          ? LATEST
+          : ""
       // Keep the timeline in the first review-thread request. This avoids a
       // second GitHub round trip while leaving non-active worktree polls cheap.
       let extra = full ? TIMELINE_QUERY : ""
@@ -850,7 +915,7 @@ export class PRStatusPoller {
           ],
           { cwd, timeout: 15_000 },
         )
-        const page = threads(stdout)
+        const page = parseThreadPage(stdout)
         const previous = refs
         refs = { baseRefOid: page.baseRefOid, headRefOid: page.headRefOid }
         if (previous && (previous.baseRefOid !== refs.baseRefOid || previous.headRefOid !== refs.headRefOid)) {
@@ -858,12 +923,7 @@ export class PRStatusPoller {
         }
         if (total !== undefined && total !== page.totalCount) throw new Error("PR review thread count changed")
         total = page.totalCount
-        if (full) {
-          for (const node of page.nodes) {
-            if (!node.id || ids.has(node.id)) throw new Error("Invalid PR review thread identity")
-            ids.add(node.id)
-          }
-        }
+        if (full) collectThreadIds(page.nodes, ids)
         nodes.push(...page.nodes)
         if (extra) {
           const parsed = parseConversationPayload(stdout)
@@ -874,8 +934,8 @@ export class PRStatusPoller {
         if (nodes.length > total) throw new Error("Incomplete PR review threads")
         if (!page.pageInfo.hasNextPage) {
           if (nodes.length !== total) throw new Error("Incomplete PR review threads")
-          const unresolved = nodes.filter((node) => !node.isResolved).length
-          if (!full) return { ...refs, unresolvedThreads: unresolved }
+          const activity = threadActivity(nodes, owned)
+          if (!full) return { ...refs, ...activity }
           const comments = await withContext(cwd, parseComments(nodes), {
             repo,
             base: refs.baseRefOid,
@@ -886,8 +946,8 @@ export class PRStatusPoller {
           return {
             ...refs,
             viewerDidAuthor: page.viewerDidAuthor,
-            unresolvedThreads: unresolved,
-            comments: { total, unresolved, comments },
+            ...activity,
+            comments: { total, unresolved: activity.unresolvedThreads, comments },
             conversation,
             conversationHasEarlier,
           }
@@ -905,39 +965,6 @@ function advance(value: unknown, cursors: Set<string>): string {
   if (typeof value !== "string" || !value || cursors.has(value)) throw new Error("Invalid PR review thread cursor")
   cursors.add(value)
   return value
-}
-
-function threads(json: string) {
-  const result = JSON.parse(json) as {
-    errors?: unknown[]
-    data?: {
-      repository?: {
-        pullRequest?: {
-          baseRefOid?: string
-          headRefOid?: string
-          viewerDidAuthor?: boolean
-          reviewThreads?: {
-            totalCount: number
-            pageInfo: { hasNextPage: boolean; endCursor?: string | null }
-            nodes: GhThread[]
-          }
-        }
-      }
-    }
-  }
-  const pr = result.data?.repository?.pullRequest
-  const page = pr?.reviewThreads
-  if (!oid(pr?.baseRefOid) || !oid(pr?.headRefOid)) throw new Error("Missing PR revision")
-  if (result.errors?.length || !page || !Array.isArray(page.nodes) || !Number.isInteger(page.totalCount)) {
-    throw new Error("Invalid PR review threads response")
-  }
-  if (
-    typeof page.pageInfo?.hasNextPage !== "boolean" ||
-    page.nodes.some((node) => typeof node?.isResolved !== "boolean")
-  ) {
-    throw new Error("Incomplete PR review threads response")
-  }
-  return { ...page, baseRefOid: pr.baseRefOid, headRefOid: pr.headRefOid, viewerDidAuthor: pr.viewerDidAuthor }
 }
 
 /** Run async thunks with bounded concurrency, returning settled results. */
@@ -965,20 +992,5 @@ function parseConversationPayload(stdout: string): { items?: PRTimelineItem[]; h
   return {
     items: parseTimeline(page.nodes as Array<GhTimelineItem | null>),
     hasEarlier: page.pageInfo?.hasPreviousPage === true,
-  }
-}
-
-function mergeStatus(merge: PRResult["merge"], repo: RepoInfo, saved: PRMergeMethod | undefined): PRStatus["merge"] {
-  if (!merge) return undefined
-  const method =
-    saved && repo.methods.includes(saved)
-      ? saved
-      : (repo.methods.find((item) => item === "squash") ?? repo.methods[0] ?? "squash")
-  return {
-    ...merge,
-    methods: repo.methods,
-    method,
-    autoAllowed: repo.autoAllowed,
-    canWrite: repo.canWrite,
   }
 }

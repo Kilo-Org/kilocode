@@ -130,6 +130,19 @@ const ExperimentalTabContent: Component = () => {
         </SettingsRow>
 
         <SettingsRow
+          title={language.t("settings.experimental.swarmWorktrees.title")}
+          description={language.t("settings.experimental.swarmWorktrees.description")}
+        >
+          <Switch
+            checked={config.setting("experimental.swarmWorktrees") === true}
+            onChange={(checked) => config.setSetting("experimental.swarmWorktrees", checked)}
+            hideLabel
+          >
+            {language.t("settings.experimental.swarmWorktrees.title")}
+          </Switch>
+        </SettingsRow>
+
+        <SettingsRow
           title={language.t("settings.experimental.nativeNotebookTools.title")}
           description={language.t("settings.experimental.nativeNotebookTools.description")}
           last

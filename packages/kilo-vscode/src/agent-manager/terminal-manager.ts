@@ -3,9 +3,7 @@
  *
  * Maps Agent Manager terminal IDs to server PTY IDs. Creation, resize, close,
  * and bulk dispose all funnel through `client.pty.{create,update,remove}`. The
- * server runs a real shell and streams the output over the
- * `/api/pty/:id/connect` WebSocket. The webview connects directly to that URL,
- * so raw bytes do not travel through postMessage.
+ * server runs each shell; the extension host relays its WebSocket to the webview.
  *
  * Each socket needs its own single-use connect ticket, so the WebSocket URL is
  * minted on demand and never cached across socket opens.
@@ -17,10 +15,11 @@
 import type { AgentManagerConnection } from "./connection"
 import { getErrorMessage } from "./errors"
 import { block, ptyMissing } from "./pty-cleanup"
+import type { SavedTerminal } from "./terminal-layout"
 import path from "node:path"
 
 // A Kilo TUI running in one of these terminals reports its session activity as
-// OSC 777 packets, which the terminal tab reads for its activity indicator.
+// OSC 777 packets, which the server-side PTY observer reads for activity indicators.
 // libghostty natively rasterizes Unicode sextant glyphs via its sprite engine.
 const env = { KILO_UNICODE_LOGO: "1", KILO_TERMINAL_ACTIVITY: "1" }
 
@@ -32,14 +31,14 @@ function key(directory: string) {
 /**
  * Build a fresh single-use PTY WebSocket URL.
  *
- * The ticket is bound to the PTY and its directory, so the URL carries no
- * credentials or location parameters. A reconnect must call this again.
+ * The ticket is bound to the PTY and its directory. A reconnect must call this again.
  */
 export async function ptySocketUrl(
   connection: AgentManagerConnection,
   directory: string,
   ptyID: string,
   replayExited = false,
+  cursor = 0,
 ): Promise<string> {
   const client = await connection.client()
   const server = connection.server()
@@ -53,10 +52,9 @@ export async function ptySocketUrl(
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
   // The ticket is bound to the directory it was minted for, so the socket must name the same one.
   url.searchParams.set("location[directory]", directory)
-  // A new terminal has one initial attachment. Replay its retained startup
-  // bytes so libghostty can answer shell capability queries emitted before the
-  // WebSocket connected; tailing from -1 can make shells wait for a timeout.
-  url.searchParams.set("cursor", "0")
+  // A fresh renderer starts at zero to replay retained output, including any
+  // startup capability queries. A mounted renderer resumes from its cursor.
+  url.searchParams.set("cursor", String(cursor))
   url.searchParams.set("ticket", data.ticket)
   if (replayExited) url.searchParams.set("replayExited", "1")
   return url.toString()
@@ -70,6 +68,8 @@ export interface TerminalManagerDeps {
   connection: AgentManagerConnection
   /** Short logger, routed to the Agent Manager output channel. */
   log(...args: unknown[]): void
+  changed?(): void
+  saved?: SavedTerminal[]
 }
 
 /**
@@ -78,18 +78,12 @@ export interface TerminalManagerDeps {
  * `cwd` is stored because it is required on every PTY call: the server routes
  * each request to the directory's PTY map (it also scopes the connect ticket).
  */
-interface Entry {
-  terminalId: string
-  ptyID: string
+interface Entry extends SavedTerminal {
   /** Includes replacements and exited PTYs until their removal succeeds. */
   ptys: Set<string>
   revision: number
   closing?: Promise<boolean>
-  worktreeId: string | null
-  /** The Agent Manager project that opened the terminal, so removing the project closes it. */
-  projectId?: string
-  cwd: string
-  title: string
+  hidden?: boolean
   /** Last known dimensions, reused when a restart does not carry a new size. */
   size?: { cols: number; rows: number }
 }
@@ -103,7 +97,27 @@ export class TerminalManager {
   private readonly creates = new Map<string, Set<Promise<unknown>>>()
   private readonly blocked = new Map<string, number>()
 
-  constructor(private readonly deps: TerminalManagerDeps) {}
+  constructor(private readonly deps: TerminalManagerDeps) {
+    for (const tab of deps.saved ?? []) {
+      const entry = { ...tab, ptys: new Set([tab.ptyID]), revision: 0 }
+      this.entries.set(tab.terminalId, entry)
+      this.owned.add(entry)
+    }
+  }
+
+  snapshot(): SavedTerminal[] {
+    return [...this.entries.values()]
+      .filter((entry) => !entry.hidden && !entry.closing)
+      .map((entry) => ({
+        terminalId: entry.terminalId,
+        ptyID: entry.ptyID,
+        worktreeId: entry.worktreeId,
+        projectId: entry.projectId,
+        cwd: entry.cwd,
+        title: entry.title,
+        placement: entry.placement,
+      }))
+  }
 
   /** A retired manager must stay reachable until all late allocations settle. */
   hasPendingCleanup(): boolean {
@@ -124,6 +138,7 @@ export class TerminalManager {
     projectId?: string
     cwd: string
     title: string
+    placement?: SavedTerminal["placement"]
     cols?: number
     rows?: number
   }): Promise<{ terminalId: string; worktreeId: string | null; title: string }> {
@@ -175,7 +190,7 @@ export class TerminalManager {
   /** The server PTY behind a webview terminal, or undefined when it is gone. */
   ptyFor(terminalId: string): { ptyID: string; directory: string } | undefined {
     const entry = this.entries.get(terminalId)
-    if (!entry || entry.closing) return
+    if (!entry || entry.closing || entry.hidden) return
     return { ptyID: entry.ptyID, directory: entry.cwd }
   }
 
@@ -185,6 +200,7 @@ export class TerminalManager {
     projectId?: string
     cwd: string
     title: string
+    placement?: SavedTerminal["placement"]
     cols?: number
     rows?: number
   }): Promise<{ terminalId: string; worktreeId: string | null; title: string }> {
@@ -216,10 +232,12 @@ export class TerminalManager {
       projectId: params.projectId,
       cwd: params.cwd,
       title: data.title ?? params.title,
+      placement: params.placement ?? "tab",
       size: initial,
     }
     this.entries.set(params.terminalId, entry)
     this.owned.add(entry)
+    this.deps.changed?.()
     // If a resize arrived while pty.create was in flight that differed from
     // `initial`, apply it now.
     const queued = this.pending.get(params.terminalId)
@@ -285,12 +303,24 @@ export class TerminalManager {
     return results.every((ok) => ok)
   }
 
+  /** The tab is already closed in the UI, even if server cleanup must be retried. */
+  dismiss(terminalId: string): Promise<boolean> {
+    const entry = this.entries.get(terminalId)
+    if (entry) entry.hidden = true
+    return this.close(terminalId)
+  }
+
+  retryDismissed(): void {
+    for (const entry of this.owned) if (entry.hidden && !entry.closing) void this.closeEntry(entry)
+  }
+
   private closeEntry(entry: Entry): Promise<boolean> {
     if (entry.closing) return entry.closing
     // Invalidate the restart even if cleanup fails and the entry is reopened.
     entry.revision++
     const task = this.cleanup(entry)
     entry.closing = task
+    this.deps.changed?.()
     return task.finally(() => {
       entry.closing = undefined
       this.release(entry)
@@ -318,7 +348,7 @@ export class TerminalManager {
   /** Replace the terminal's PTY. True when the webview should open a new socket. */
   async restart(terminalId: string, cols?: number, rows?: number): Promise<boolean | undefined> {
     const entry = this.entries.get(terminalId)
-    if (!entry || entry.closing) return
+    if (!entry || entry.closing || entry.hidden) return
     const task = this.restarts.get(entry) ?? this.restartEntry(entry, entry.revision, cols, rows)
     this.restarts.set(entry, task)
     try {
@@ -332,9 +362,7 @@ export class TerminalManager {
   }
 
   /**
-   * Kill every managed terminal. Invoked from AgentManagerProvider.dispose()
-   * so PTYs do not outlive a webview drop that bypasses the explicit close
-   * messages.
+   * Explicitly kill every managed terminal. A webview drop must detach instead.
    *
    * Closing intent is set synchronously for every owned entry. Late restart
    * allocations clean themselves up without blocking disposal. Failed removals
@@ -395,6 +423,7 @@ export class TerminalManager {
         if (entry.revision !== revision || this.entries.get(entry.terminalId) !== entry) return false
         entry.size = size
         entry.ptyID = info.id
+        this.deps.changed?.()
         await this.remove(entry, old)
         if (entry.revision !== revision || this.entries.get(entry.terminalId) !== entry) return false
         this.deps.log(`Terminal restarted (${entry.terminalId} pty=${entry.ptyID})`)

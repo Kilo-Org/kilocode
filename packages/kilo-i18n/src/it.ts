@@ -1,6 +1,33 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
+  "agentManager.worker.mode": "Agente Swarm",
+  "agentManager.worker.add": "Aggiungi agente Swarm…",
+  "agentManager.worker.new": "Nuovo agente Swarm…",
+  "agentManager.worker.start": "Avvia agente Swarm",
+  "agentManager.worker.joins": "Sessione principale:",
+  "agentManager.worker.choose": "Seleziona una sessione principale",
+  "agentManager.worker.unavailable": "Sessione non disponibile",
+  "agentManager.worker.hint": "Condivide la bacheca e il blocco note senza interrompere la sessione principale.",
+  "session.model.connecting": "Connessione al modello…",
+  "session.model.switch": "Cambia modello…",
+  "session.provider.unavailable": "Provider temporaneamente non disponibile",
+  "session.retry.countdown": "Nuovo tentativo tra {{seconds}} s",
+  "session.model.connectionFailed": "Kilo non è riuscito a connettersi a {{model}}.",
+  "session.model.unavailable": "Kilo non è riuscito a connettersi a {{model}}. Riprova o scegli un altro modello.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Sincronizza le sessioni con Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Salva una copia delle conversazioni, consultale sul telefono o prosegui con Cloud Agent. Con il controllo remoto attivo puoi anche interagire con una sessione desktop in corso dal telefono o dal browser.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "La tua preferenza",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Le nuove sessioni e le modifiche su questo dispositivo non verranno sincronizzate con Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Non disponibile",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "La sincronizzazione è disattivata per {{organization}}. La tua organizzazione non consente di sincronizzare le sessioni locali con Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "La tua organizzazione non consente di sincronizzare le sessioni locali con Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Per ulteriori statistiche sull'utilizzo, utilizza ",
   "provider.connect.kiloGateway.byok.link": "BYOK tramite Kilo's Gateway",
@@ -231,4 +258,11 @@ export const dict = {
   "session.recap.label": "Riepilogo",
   "session.recap.generating": "Riepilogo di dove eri rimasto…",
   "session.recap.dismiss": "Ignora",
+
+  // Side question (/btw)
+  "session.btw.description": "Fai una domanda a margine senza aggiungerla alla conversazione",
+  "session.btw.generating": "Sto pensando…",
+  "session.btw.empty": "Nessuna risposta restituita.",
+  "session.btw.copy": "Copia risposta",
+  "session.btw.dismiss": "Ignora",
 }

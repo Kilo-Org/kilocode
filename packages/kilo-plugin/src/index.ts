@@ -7,11 +7,11 @@ import { KiloPlanPlugin } from "./plan"
 import { KiloGoal } from "./goal"
 import { KiloBranchNamePlugin } from "./branch-name"
 import { KiloCommitMessagePlugin } from "./commit-message"
-// kilo_port(gateway:17e39e074eaf) v1 registered the Gateway auth plugin in the upstream plugin list.
-import { KiloGatewayPlugin } from "./gateway"
+import { KiloManagedGatewayPlugin, ManagedAccount } from "./gateway/managed"
 import { OpencodeFreeTier } from "./gateway/opencode"
-import { KiloGatewayPolicyPlugin } from "./gateway/policy"
 import { GatewayOptions } from "./gateway/options"
+import { KiloGatewayPolicyPlugin } from "./gateway/policy"
+import { KiloOrganizationPolicyPlugin } from "./gateway/organization-policy"
 import { KiloHandshakePlugin } from "./handshake"
 // kilo_port(provider-usage:ce8e021f1ef6) v1 imported the ProviderUsage Location service into location-services.ts.
 import { KiloProviderUsagePlugin } from "./provider-usage"
@@ -24,10 +24,16 @@ import { KiloRemote } from "./remote"
 
 export { KiloSessionSync }
 export { KiloRemote }
+export { KiloManagedGatewayPlugin, ManagedAccount }
+export type { ManagedAccountController, ManagedOrganizations } from "./gateway/managed"
+export { KiloOrganizationPolicyPlugin }
+export type { OrganizationPolicySnapshot } from "./gateway/organization-policy"
 import { KiloPrivacyPlugin } from "./privacy"
 import { KiloFlowPlugin } from "./flow"
 import { KiloSettingsPlugin } from "./settings"
 import { KiloSkillPlugin } from "./skill"
+import { KiloHomeMemory } from "./home-memory"
+import { KiloProjectRules } from "./project-rules"
 import { KiloSkillConfigPlugin } from "./skill/config"
 import { KiloTodoPlugin } from "./todo"
 import { KiloBrowserToolPlugin } from "./browser"
@@ -42,16 +48,18 @@ import { KiloQuestionPlugin } from "./question"
 import { KiloWakeupPlugin } from "./wakeup"
 // kilo_port(agent-manager:648a508ad347) the protection guard now lives in the Agent Manager plugin.
 import { KiloAgentManagerPlugin } from "./agent-manager"
+import { KiloTerminalActivityPlugin } from "./terminal-activity"
 import { KiloBackgroundJobs } from "./background-jobs"
 import { KiloSessionDrain } from "./session-drain"
+import { KiloRetentionPlugin } from "./retention"
 import { KiloSubagentDelegationPlugin } from "./subagent-delegation"
 import { KiloRecallPlugin } from "./recall"
 import { KiloIndexingPlugin } from "./indexing"
-import { KiloPagesPlugin } from "./pages"
 import { KiloSandbox } from "./sandbox"
 import { KiloBoard } from "./board"
 import { KiloSoulPlugin } from "./soul"
 import { KiloRecap } from "./recap"
+import { ProjectIgnorePlugin } from "./project-ignore"
 
 export { KiloSandbox }
 
@@ -69,6 +77,7 @@ export { KiloSandbox }
 // the RPC of a plugin in this list.
 export const KiloPlugins = [
   KiloHandshakePlugin,
+  KiloProjectRules,
   // Global saved auto-approve: runs before Flow, Browser, Agent Manager, managed Policy and Sandbox hardening hooks.
   KiloAutoApprovePlugin,
   // v1 imported the Kilo agent module into agent.ts. kilo_port(agent:2e5632e7bfc6)
@@ -79,15 +88,17 @@ export const KiloPlugins = [
   // The Kilo user agent on model requests to other providers. Before the Gateway, whose request headers are its
   // own, and before the config plugins, so a user plugin can still replace it.
   KiloRequestIdentity.Plugin,
-  KiloGatewayPlugin,
+  // The managed account Gateway: the only Kilo account surface on this client. It reads the live grant only through
+  // the host-injected `ManagedAccount`, never a stored legacy credential or the environment.
+  KiloManagedGatewayPlugin,
   // v1 listed the ProviderUsage node in the Location services. kilo_port(provider-usage:b0945f511fb3)
   KiloProviderUsagePlugin,
   KiloOpenAIPlugin,
   KiloMarketplacePlugin,
   KiloFlowPlugin,
-  KiloSessionSync.plugin,
   KiloRemote.plugin,
   KiloSkillPlugin,
+  KiloHomeMemory,
   // Replaces the upstream OpenCode and report built-in skills with Kilo's config guide.
   KiloSkillConfigPlugin.Plugin,
   KiloAgentRemovePlugin,
@@ -107,15 +118,17 @@ export const KiloPlugins = [
   KiloSettingsPlugin,
   KiloBranchNamePlugin,
   KiloAgentManagerPlugin,
+  KiloTerminalActivityPlugin,
   // Per-job list and stop for the background subagents of one session.
   KiloBackgroundJobs.Plugin,
   // Waits until a session and the work it started have gone quiet. kilo_port(goals:b983b6af7e4b)
   KiloSessionDrain.Plugin,
+  KiloRetentionPlugin,
+  KiloSessionSync.plugin,
   KiloRecallPlugin,
-  // v1 enabled codebase indexing through a built-in plugin entry. kilo_port(indexing:2e5dfe2574c6)
+  // Codebase indexing: its engine and `semantic_search`; the `kilo` embedder demand-mints through the Gateway
+  // account registry, every other embedder keeps its own credentials.
   KiloIndexingPlugin,
-  // The remote `pages` MCP server, authenticated with the Kilo sign-in. The host composes the transport wrapper (rung 2).
-  KiloPagesPlugin,
   // The Kilo review command replaces the built-in `review`. kilo_port(review:efc710228c1f)
   KiloReview.Plugin,
   KiloQuestionPlugin.Plugin,
@@ -129,9 +142,15 @@ export const KiloPlugins = [
 
 /** Kilo plugins that run after the config plugins: the host registers them with phase `post`. */
 export const KiloPostPlugins = [
-  KiloGatewayPolicyPlugin,
   KiloAgentPlugin.Ceiling,
+  // Config can add model aliases after Gateway discovery; apply the hide policy to the final inventory by outbound id.
+  KiloGatewayPolicyPlugin,
+  // The selected organization's permission policy, enforced after auto-approve and the config policies so an
+  // organization deny or `disable_auto_approve` still wins.
+  KiloOrganizationPolicyPlugin,
+  // Config transforms run after the Gateway; normalize and strip the legacy account keys they can overlay back in.
   GatewayOptions.Plugin,
+  // Upstream's own free-tier policy: independent of Kilo credentials and still needed for the `opencode` provider.
   OpencodeFreeTier.Plugin,
   // The default Kilo referer and title of the other providers, where config did not set its own.
   KiloRequestIdentity.Referer,
@@ -141,4 +160,5 @@ export const KiloPostPlugins = [
   KiloSubagentDelegationPlugin,
   // Leads the system prompt with the Kilo persona, after every plugin that replaces the first system part.
   KiloSoulPlugin,
+  ProjectIgnorePlugin,
 ] as const

@@ -24,6 +24,11 @@ export namespace KiloBrowserPolicy {
     readonly organizationID?: string | null
     // The configured or token-embedded server URL, before it becomes the canonical API root.
     readonly endpoint?: string
+    /**
+     * A server the host already trusts, such as a managed account's API root. Only a value that resolves to the
+     * same origin as `server` bypasses the environment allowlist; a user-configured endpoint never may.
+     */
+    readonly pinnedServer?: string
   }
 
   /** `true` when the endpoint is the Kilo API, so a custom or self-hosted server gets no request. */
@@ -39,18 +44,21 @@ export namespace KiloBrowserPolicy {
     return { control: parsed.value.browserControl, origins: parsed.value.browserAllowedOrigins ?? [] }
   }
 
+  /** Whether the host's own trusted server is the one this request would use. */
+  function pinned(scope: Scope) {
+    if (!scope.pinnedServer) return false
+    const trusted = URL.parse(scope.pinnedServer)
+    const server = URL.parse(scope.server)
+    return trusted !== null && server !== null && trusted.origin === server.origin
+  }
+
   /** The organization's policy, or `undefined` when there is none to apply. */
   export function get(scope: Scope): Effect.Effect<Policy | undefined> {
-    if (scope.endpoint && !kiloOrigin(scope.endpoint)) return Effect.succeed(undefined)
+    if (!pinned(scope) && scope.endpoint && !kiloOrigin(scope.endpoint)) return Effect.succeed(undefined)
     const organizationID = scope.organizationID
     if (!organizationID) return Effect.succeed(undefined)
     return Effect.gen(function* () {
-      const url = KiloServer.apiUrl(
-        scope.server,
-        "organizations",
-        encodeURIComponent(organizationID),
-        "browser-policy",
-      )
+      const url = KiloServer.apiUrl(scope.server, "organizations", encodeURIComponent(organizationID), "browser-policy")
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         ...(scope.token ? { Authorization: `Bearer ${scope.token}` } : {}),

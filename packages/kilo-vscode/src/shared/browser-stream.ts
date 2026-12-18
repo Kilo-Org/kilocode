@@ -42,6 +42,12 @@ export interface BrowserStateFields {
   streamUrl?: string
 }
 
+export interface BrowserStateMessage extends BrowserStateFields {
+  type: "agentManager.browserState"
+  /** One-shot navigation intent; stream updates and replay must not select the panel. */
+  reveal?: boolean
+}
+
 // Only CSS keywords can cross the browser boundary, never page-provided cursor images or URLs.
 export const CURSORS = new Set([
   "default",

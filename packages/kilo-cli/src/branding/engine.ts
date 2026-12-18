@@ -18,12 +18,12 @@ export interface Span {
  * user-visible text span. This is the one place that decides what counts as
  * branding-eligible text (string literals, template text, JSX text, minus the
  * protected code contexts), shared by the rebrander and the branding audit.
- * A `.txt` prompt template is bundled as a string and read by the model, so
+ * A `.txt` or `.md` prompt is bundled as a string and read by the model, so
  * its whole content is one user-visible span.
  */
 export function userVisibleSpans(filePath: string, source: string): { normalized: string; spans: Span[] } {
   const normalized = source.replaceAll("\r\n", "\n")
-  if (filePath.endsWith(".txt"))
+  if (filePath.endsWith(".txt") || filePath.endsWith(".md"))
     return {
       normalized,
       spans: [{ start: 0, end: normalized.length, raw: normalized, bareStringLiteral: false }],
@@ -54,6 +54,8 @@ export function userVisibleSpans(filePath: string, source: string): { normalized
       typeof node.end === "number"
     ) {
       // The static text of a template that names a trace span is part of the name.
+      // Base64.encode(`opencode:${password}`) contains the wire username, not display text.
+      if (grand?.type === "CallExpression" && normalized.slice(grand.start!, (grand.callee as Node).end!) === "Base64.encode") return
       if (!grand || spanName(grand) !== parent)
         spans.push({
           start: node.start,

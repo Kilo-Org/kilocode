@@ -176,6 +176,10 @@ export function surface() {
   return scope(PATHSPECS, INCLUDE)
 }
 
+export function namespaceSurface() {
+  return scope(NAMESPACE_PATHSPECS, NAMESPACE_INCLUDE)
+}
+
 /**
  * One file against its entry in `entries`: every finding, the ones the entry does not account for, the identity
  * snippets that account for none, and the ones that are only the product name. A snippet is stale when the audit
@@ -211,7 +215,7 @@ export function check(key: string, source: string, entries: typeof allow = allow
 /** Scan the committed working-tree surface and classify findings against the allowlist. */
 export async function run(entries: typeof allow = allow): Promise<AuditResult> {
   const scoped = await surface()
-  const namespaced = await scope(NAMESPACE_PATHSPECS, NAMESPACE_INCLUDE)
+  const namespaced = await namespaceSurface()
   const read = async (file: string) => {
     const key = file.slice("packages/".length)
     return { key, source: await Bun.file(path.join(repo, file)).text() }

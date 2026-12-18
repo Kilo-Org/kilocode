@@ -33,7 +33,7 @@ Object.assign(globalThis, {
   }),
 })
 
-const { createSignal } = await import("solid-js")
+const { createRoot, createSignal } = await import("solid-js")
 const { render } = await import("solid-js/web")
 const { LanguageContext } = await import("../../webview-ui/src/context/language")
 const { resolveTemplate } = await import("../../webview-ui/src/context/language-utils")
@@ -46,6 +46,7 @@ const { failureMessage, signInAction } = await import("../../webview-ui/src/v2/k
 const { createModelDrafts } = await import("../../webview-ui/src/v2/model-draft")
 const { createSelection, Selectors } = await import("../../webview-ui/src/v2/selectors")
 const { ModelSelectorBase } = await import("../../webview-ui/src/components/shared/ModelSelector")
+const { createModelTree } = await import("../../webview-ui/src/components/shared/model-selector-state")
 
 const language = {
   locale: () => "en" as const,
@@ -194,6 +195,117 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
   host.remove()
 }
 
+// Refreshing metadata while browsing must not move focus or preview back to the current session model.
+{
+  const [models, setModels] = createSignal(["Alpha", "Beta"].map((name) => ({
+    id: name, name, providerID: "test", providerName: "Test",
+  })))
+  const { tree, dispose } = createRoot((dispose) => ({
+    dispose,
+    tree: createModelTree({
+      open: () => true,
+      visible: models,
+      active: () => models()[0],
+      value: () => ({ providerID: "test" }),
+      allowClear: () => false,
+      favorites: () => undefined,
+      usage: () => undefined,
+      recents: () => undefined,
+      labels: () => ({ favorites: "", auto: "", recommended: "", mostUsed: "" }),
+      toggleFavorite() {},
+      onSelect() {},
+      close() {},
+      cancel() {},
+    }),
+  }))
+  await Promise.resolve()
+  tree.preview("model:test/Beta")
+  setModels(models().map((model) => ({ ...model, name: `${model.name} updated` })))
+  await Promise.resolve()
+  assert.equal(tree.selectedKey(), "model:test/Beta")
+  assert.equal(tree.previewModel()?.name, "Beta updated")
+  setModels(models().slice(0, 1))
+  assert.ok(!tree.keys().includes("model:test/Beta"), "removed models leave the live picker")
+  assert.equal(tree.selectedKey(), "model:test/Alpha", "virtual focus falls back to the active model")
+  dispose()
+}
+
+// A clearable picker opened before the catalog loads leaves "Not set" once the models arrive.
+{
+  const [models, setModels] = createSignal<{ id: string; name: string; providerID: string; providerName: string }[]>([])
+  const { tree, dispose } = createRoot((dispose) => ({
+    dispose,
+    tree: createModelTree({
+      open: () => true,
+      visible: models,
+      active: () => undefined,
+      value: () => ({ providerID: "test", modelID: "saved" }),
+      allowClear: () => true,
+      favorites: () => undefined,
+      usage: () => undefined,
+      recents: () => undefined,
+      labels: () => ({ favorites: "", auto: "", recommended: "", mostUsed: "" }),
+      toggleFavorite() {},
+      onSelect() {},
+      close() {},
+      cancel() {},
+    }),
+  }))
+  await Promise.resolve()
+  assert.equal(tree.selectedKey(), "clear")
+  setModels([{ id: "Alpha", name: "Alpha", providerID: "test", providerName: "Test" }])
+  await Promise.resolve()
+  assert.equal(tree.selectedKey(), "model:test/Alpha")
+  dispose()
+}
+
+// A catalog-driven selection scrolls into view, and reopening recenters on the active model.
+{
+  type Item = { id: string; name: string; providerID: string; providerName: string }
+  const [models, setModels] = createSignal<Item[]>([])
+  const [open, setOpen] = createSignal(true)
+  const calls: Array<{ index: number; align: string | undefined }> = []
+  const { tree, dispose } = createRoot((dispose) => ({
+    dispose,
+    tree: createModelTree({
+      open,
+      visible: models,
+      active: () => models()[0],
+      value: () => ({ providerID: "test" }),
+      allowClear: () => false,
+      favorites: () => undefined,
+      usage: () => undefined,
+      recents: () => undefined,
+      labels: () => ({ favorites: "", auto: "", recommended: "", mostUsed: "" }),
+      toggleFavorite() {},
+      onSelect() {},
+      close() {},
+      cancel() {},
+    }),
+  }))
+  tree.setVirtualizer({
+    scrollToIndex(index: number, options?: { align?: string }) {
+      calls.push({ index, align: options?.align })
+    },
+  } as never)
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  setModels([
+    { id: "Alpha", name: "Alpha", providerID: "test", providerName: "Test" },
+    { id: "Beta", name: "Beta", providerID: "test", providerName: "Test" },
+  ])
+  await Promise.resolve()
+  await frame()
+  const alpha = tree.nodes().findIndex((node) => node.key === "model:test/Alpha")
+  assert.ok(calls.some((call) => call.index === alpha && call.align === "nearest"), "catalog load scrolls the selection")
+  calls.length = 0
+  setOpen(false)
+  setOpen(true)
+  await frame()
+  await frame()
+  assert.ok(calls.some((call) => call.index === alpha && call.align === "center"), "reopening recenters the active model")
+  dispose()
+}
+
 // 6. ModelSelectorBase with a non-auth catalog failure keeps the trigger disabled.
 {
   let triggered = 0
@@ -296,6 +408,8 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
 
   const trigger = host.querySelector<HTMLButtonElement>("[data-part='model'] [data-slot='popover-trigger']")
   assert.ok(trigger, "expected model selector trigger inside Selectors")
+  const label = trigger.querySelector(".model-selector-trigger-label")
+  assert.ok(label)
   assert.equal(trigger.disabled, false)
   trigger.click()
   assert.ok(
@@ -310,6 +424,9 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
   setModels([makeModel("kilo", "free", "Free", true)])
   selection.selectModel("kilo", "free")
   assert.deepEqual(selection.model(), { providerID: "kilo", id: "free" })
+  assert.equal(label.textContent, "Free")
+  assert.equal(trigger.querySelector(".model-selector-trigger-label"), label, "a pick updates the mounted label")
+  assert.ok(trigger.isConnected, "catalog recovery must not remount the picker")
 
   // Empty Wave 1 must preserve draftModel.
   setModels([])

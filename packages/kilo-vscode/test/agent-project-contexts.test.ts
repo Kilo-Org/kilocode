@@ -1,4 +1,5 @@
 import { describe, it, expect } from "bun:test"
+import os from "node:os"
 import { ProjectContexts } from "../src/agent-manager/project/contexts"
 import type { StoredProject } from "../src/agent-manager/project/registry"
 import { canonicalizePath, projectIdFor } from "../src/agent-manager/project/paths"
@@ -53,6 +54,15 @@ describe("ProjectContexts", () => {
     const { contexts } = setup()
     expect(contexts.active()).toBeUndefined()
     expect(contexts.snapshots()).toEqual([])
+  })
+
+  it("reports a restricted home workspace before initialization and clears the active restriction on switch", () => {
+    const extra = stored("prj-extra")
+    const { contexts, created } = setup({ workspace: os.homedir(), projects: [extra] })
+    expect(contexts.snapshots().find((project) => project.active)?.restricted).toBe(true)
+    contexts.activate(extra.id)
+    expect(contexts.snapshots().find((project) => project.active)?.restricted).toBe(false)
+    expect(created).toEqual([])
   })
 
   it("falls back to the first registry project without a workspace", () => {

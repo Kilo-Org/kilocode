@@ -1,4 +1,5 @@
 import { OpenAICompatibleEmbedder } from "./openai-compatible"
+import type { EmbedderFetch } from "./openai-compatible"
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces/embedder"
 import { GEMINI_MAX_ITEM_TOKENS } from "../constants"
 import { Log } from "../../util/log"
@@ -24,7 +25,7 @@ export class GeminiEmbedder implements IEmbedder {
    * @param apiKey The Gemini API key for authentication
    * @param modelId The model ID to use (defaults to gemini-embedding-001)
    */
-  constructor(apiKey: string, modelId?: string) {
+  constructor(apiKey: string, modelId?: string, fetch?: EmbedderFetch) {
     if (!apiKey) {
       throw new Error("API key is required for Gemini embedder")
     }
@@ -38,6 +39,7 @@ export class GeminiEmbedder implements IEmbedder {
       apiKey,
       this.modelId,
       GEMINI_MAX_ITEM_TOKENS,
+      { ...(fetch ? { fetch } : {}) },
     )
   }
 

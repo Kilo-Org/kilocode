@@ -1,80 +1,56 @@
 import { describe, expect, test } from "bun:test"
 import { createPresenceTracker } from "../webview-ui/src/v2/recap-tracker"
 
+function presence() {
+  const events: string[] = []
+  const tracker = createPresenceTracker({
+    onReturn: (sessionID) => events.push(`return ${sessionID}`),
+    onLeave: (sessionID) => events.push(`leave ${sessionID}`),
+  })
+  return { events, tracker }
+}
+
 describe("VS Code recap presence tracker", () => {
-  test("triggers on initial visible session, OS window blur/focus, and tab switching", () => {
-    let clock = 1_000
-    const calls: Array<{ sessionID: string; awayMs: number | undefined }> = []
-    const tracker = createPresenceTracker({
-      now: () => clock,
-      onReturn: (sessionID, awayMs) => calls.push({ sessionID, awayMs }),
-    })
+  test("reports returns and leaves across visibility, OS window focus, and session switches", () => {
+    const { events, tracker } = presence()
 
-    // Initial open while visible lets the server check session idle time.
     tracker.update("ses_a", true)
-    expect(calls).toEqual([{ sessionID: "ses_a", awayMs: undefined }])
+    expect(events).toEqual(["return ses_a"])
+    expect(tracker.present()).toBe("ses_a")
 
-    // Losing OS window focus or hiding the view starts the away timer; returning reports elapsed ms.
-    clock = 5_000
+    // Losing OS window focus or hiding the view leaves the session; coming back is a return.
     tracker.update("ses_a", false)
-    expect(calls).toHaveLength(1)
-    clock = 205_000
+    expect(tracker.present()).toBeUndefined()
     tracker.update("ses_a", true)
-    expect(calls.at(-1)).toEqual({ sessionID: "ses_a", awayMs: 200_000 })
+    expect(events).toEqual(["return ses_a", "leave ses_a", "return ses_a"])
 
-    // Switching to another session tab and returning later reports elapsed duration for ses_a.
-    clock = 210_000
+    // Switching sessions leaves the previous one and returns to the next.
     tracker.update("ses_b", true)
-    expect(calls.at(-1)).toEqual({ sessionID: "ses_b", awayMs: undefined })
-    clock = 450_000
-    tracker.update("ses_a", true)
-    expect(calls.at(-1)).toEqual({ sessionID: "ses_a", awayMs: 240_000 })
+    expect(events.slice(-2)).toEqual(["leave ses_a", "return ses_b"])
+
+    // Repeated updates without a change report nothing.
+    const count = events.length
+    tracker.update("ses_b", true)
+    expect(events).toHaveLength(count)
   })
 
-  test("does not fire while hidden and fires once visible again", () => {
-    let clock = 1_000
-    const calls: Array<{ sessionID: string; awayMs: number | undefined }> = []
-    const tracker = createPresenceTracker({
-      now: () => clock,
-      onReturn: (sessionID, awayMs) => calls.push({ sessionID, awayMs }),
-    })
+  test("does not report a hidden session", () => {
+    const { events, tracker } = presence()
 
     tracker.update("ses_a", false)
-    expect(calls).toHaveLength(0)
-
-    clock = 200_000
+    expect(events).toHaveLength(0)
     tracker.update("ses_a", true)
-    expect(calls).toEqual([{ sessionID: "ses_a", awayMs: undefined }])
-
-    // Now that it was present, leaving and coming back tracks away duration.
-    clock = 205_000
-    tracker.update("ses_a", false)
-    clock = 405_000
-    tracker.update("ses_a", true)
-    expect(calls).toEqual([
-      { sessionID: "ses_a", awayMs: undefined },
-      { sessionID: "ses_a", awayMs: 200_000 },
-    ])
+    expect(events).toEqual(["return ses_a"])
   })
 
-  test("triggers when a visible sidebar loses webview focus to an editor and later regains focus", () => {
-    let clock = 1_000
-    const calls: Array<{ sessionID: string; awayMs: number | undefined }> = []
-    const tracker = createPresenceTracker({
-      now: () => clock,
-      onReturn: (sessionID, awayMs) => calls.push({ sessionID, awayMs }),
-    })
+  test("a visible sidebar regaining webview focus is a return without leaving", () => {
+    const { events, tracker } = presence()
 
     tracker.update("ses_a", true, true)
-    clock = 10_000
-    // Sidebar stays visible while user edits a code file in the main editor.
+    // Sidebar stays visible (and on screen) while the user edits a code file in the main editor.
     tracker.update("ses_a", true, false)
-    clock = 250_000
-    // User clicks back into the Kilo chat sidebar 4 minutes later.
+    expect(tracker.present()).toBe("ses_a")
     tracker.update("ses_a", true, true)
-    expect(calls).toEqual([
-      { sessionID: "ses_a", awayMs: undefined },
-      { sessionID: "ses_a", awayMs: 240_000 },
-    ])
+    expect(events).toEqual(["return ses_a", "return ses_a"])
   })
 })

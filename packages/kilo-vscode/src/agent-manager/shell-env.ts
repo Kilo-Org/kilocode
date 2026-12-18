@@ -12,7 +12,7 @@
  */
 
 import { type ExecFileOptionsWithStringEncoding } from "child_process"
-import * as os from "os"
+import { cleanHome } from "../util/env-paths"
 import { exec } from "../util/process"
 
 // Environment variable keys match: letters, digits, underscores, starting with a non-digit.
@@ -79,7 +79,7 @@ export async function getShellEnvironment(): Promise<Record<string, string>> {
   try {
     const { stdout } = await exec(shell, ["-lc", "env"], {
       timeout: 10_000,
-      env: { ...process.env, HOME: os.homedir() },
+      env: { ...process.env, HOME: cleanHome() },
     })
 
     const env = parseEnvOutput(stdout)

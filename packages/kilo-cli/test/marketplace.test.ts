@@ -77,6 +77,7 @@ test("lists, installs and removes skills and MCPs through the generated client",
     },
   })
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-marketplace-")))
+  await Bun.$`git -C ${directory} init --quiet`
   const previous = process.env.KILO_API_URL
   process.env.KILO_API_URL = backend.url.origin
   try {
@@ -282,6 +283,8 @@ test("native watchers activate and remove installed skills and MCPs without loca
       if (url.pathname !== "/mcp") return new Response(null, { status: 404 })
       if (request.method !== "POST") return new Response(null, { status: 405 })
       const message: { id?: number; method: string } = await request.json()
+      if (message.method === "server/discover")
+        return Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } })
       if (message.id === undefined) return new Response(null, { status: 202 })
       return Response.json({
         jsonrpc: "2.0",
@@ -294,6 +297,8 @@ test("native watchers activate and remove installed skills and MCPs without loca
     },
   })
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-marketplace-watch-")))
+  // Bound project discovery to this fixture, including when a parent of the temp directory contains skills.
+  await Bun.$`git -C ${directory} init --quiet`
   const previous = process.env.KILO_API_URL
   process.env.KILO_API_URL = backend.url.origin
   try {

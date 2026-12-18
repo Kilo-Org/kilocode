@@ -92,7 +92,7 @@ export function actionDescription(code: ActionCode): string {
 export function actionLine(rawBody: string | unknown, status?: number): string | undefined {
   const code = actionCode(rawBody, status)
   if (!code) return undefined
-  return `${actionTitle(code)}. Run \`kilo auth login\` to connect to Kilo Gateway.`
+  return `${actionTitle(code)}. Run \`kilo account login\` to connect to Kilo Gateway.`
 }
 
 // Parses both Kilo Gateway error envelopes (from `apps/web/src/app/api/openrouter/[...path]/route.ts` and

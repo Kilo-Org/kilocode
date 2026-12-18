@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { oid } from "../../shared/pr-comment-preview"
 import { serialize } from "../../util/serialize"
 import type {
   CheckStatus,
@@ -23,6 +24,7 @@ import type {
   GhComment,
   GhReactionGroup,
   GhThread,
+  GhThreadData,
   GhReviewRequest,
   GhReview,
   GhConversationComment,
@@ -38,6 +40,8 @@ export function parsePRResult(json: string): PRResult | null {
   const result: PRResult = {
     id: data.id,
     number: data.number,
+    ...(typeof data.baseRefName === "string" ? { baseRefName: data.baseRefName } : {}),
+    ...(typeof data.headRefName === "string" ? { headRefName: data.headRefName } : {}),
     ...oids(data),
     title: data.title ?? "",
     body: data.body ?? "",
@@ -328,9 +332,42 @@ export function parseReviewers(requests: GhReviewRequest[], reviews: GhReview[])
   return [...map.values()]
 }
 
-function bot(author?: GhAuthor & { __typename?: string }): boolean {
+export function bot(author?: GhAuthor & { __typename?: string }): boolean {
   if (!author?.login) return false
   return author.__typename === "Bot" || author.login.endsWith("[bot]") || author.login === "kilo-code-bot"
+}
+
+export function threadPage(pr: GhThreadData | undefined) {
+  const page = pr?.reviewThreads
+  if (!oid(pr?.baseRefOid) || !oid(pr?.headRefOid)) return
+  if (!page || !Array.isArray(page.nodes) || !Number.isInteger(page.totalCount)) return
+  if (typeof page.pageInfo?.hasNextPage !== "boolean" || page.nodes.some((node) => typeof node?.isResolved !== "boolean"))
+    return
+  return { ...page, baseRefOid: pr.baseRefOid, headRefOid: pr.headRefOid, viewerDidAuthor: pr.viewerDidAuthor }
+}
+
+export function parseThreadPage(json: string) {
+  const result = JSON.parse(json) as { errors?: unknown[]; data?: { repository?: { pullRequest?: GhThreadData } } }
+  const page = threadPage(result.data?.repository?.pullRequest)
+  if (result.errors?.length || !page) throw new Error("Invalid PR review threads response")
+  return page
+}
+
+export function collectThreadIds(nodes: GhThread[], ids: Set<string>) {
+  for (const node of nodes) {
+    if (!node.id || ids.has(node.id)) throw new Error("Invalid PR review thread identity")
+    ids.add(node.id)
+  }
+}
+
+export function threadActivity(nodes: GhThread[], owned: boolean) {
+  const open = nodes.filter((thread) => !thread.isResolved)
+  if (!owned) return { unresolvedThreads: open.length }
+  const reviewActivity = open.flatMap((thread) => {
+    const last = thread.latest?.nodes?.at(-1)
+    return last ? [{ id: last.id, bot: bot(last.author) }] : []
+  })
+  return { unresolvedThreads: open.length, reviewActivity }
 }
 
 export function commentItem(node: GhConversationComment): PRConversationComment | null {
@@ -394,13 +431,17 @@ export function ghErrorReason(message: string): string {
  */
 export function mergePRStatus(prev: PRStatus | undefined, next: PRStatus): PRStatus {
   if (!prev || prev.number !== next.number || prev.url !== next.url) return next
-  const current = prev.baseRefOid === next.baseRefOid && prev.headRefOid === next.headRefOid ? prev : undefined
+  const current =
+    prev.baseRefName === next.baseRefName && prev.baseRefOid === next.baseRefOid && prev.headRefOid === next.headRefOid
+      ? prev
+      : undefined
   return {
     ...next,
     viewerDidAuthor: next.viewerDidAuthor ?? prev.viewerDidAuthor,
     id: next.id ?? prev.id,
     comments: next.comments ?? current?.comments,
     unresolvedThreads: next.unresolvedThreads ?? next.comments?.unresolved ?? current?.unresolvedThreads,
+    reviewActivity: next.reviewActivity ?? current?.reviewActivity,
     conversation: next.conversation ?? prev.conversation,
     conversationHasEarlier: next.conversationHasEarlier ?? prev.conversationHasEarlier,
   }
@@ -412,11 +453,15 @@ export function signature(pr: PRStatus): string {
     pr.id,
     pr.url,
     pr.number,
+    pr.baseRefName,
     pr.baseRefOid ?? null,
+    pr.headRefName ?? null,
     pr.headRefOid ?? null,
     pr.title,
     pr.state,
     pr.review,
+    pr.merge?.mergeable,
+    pr.merge?.state,
     [
       pr.checks.status,
       pr.checks.passed,
@@ -429,6 +474,7 @@ export function signature(pr: PRStatus): string {
       pr.comments?.total ?? null,
       pr.comments?.unresolved ?? null,
       pr.unresolvedThreads ?? null,
+      pr.reviewActivity?.map((item) => [item.id, item.bot]),
       commentsSig(pr.comments?.comments),
     ],
     pr.conversation?.map((item) =>

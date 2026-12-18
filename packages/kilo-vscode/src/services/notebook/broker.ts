@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { KiloNotebook } from "@opencode/schema/kilocode/notebook"
-import { FileIgnoreController } from "../autocomplete/shims/FileIgnoreController"
+import { FileIgnoreController } from "../ignore/FileIgnoreController"
 import { NotebookAdapter } from "./adapter"
 import { NotebookError } from "./path"
 

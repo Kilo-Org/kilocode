@@ -1,6 +1,34 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
+  "agentManager.worker.mode": "Swarm-agent",
+  "agentManager.worker.add": "Swarm-agent toevoegen…",
+  "agentManager.worker.new": "Nieuwe Swarm-agent…",
+  "agentManager.worker.start": "Swarm-agent starten",
+  "agentManager.worker.joins": "Bovenliggende sessie:",
+  "agentManager.worker.choose": "Selecteer een bovenliggende sessie",
+  "agentManager.worker.unavailable": "Sessie niet beschikbaar",
+  "agentManager.worker.hint": "Deelt het bord en het kladblok zonder de bovenliggende sessie te onderbreken.",
+  "session.model.connecting": "Verbinding maken met het model…",
+  "session.model.switch": "Model wisselen…",
+  "session.provider.unavailable": "Provider tijdelijk niet beschikbaar",
+  "session.retry.countdown": "Nieuwe poging over {{seconds}} s",
+  "session.model.connectionFailed": "Kilo kon geen verbinding maken met {{model}}.",
+  "session.model.unavailable":
+    "Kilo kon geen verbinding maken met {{model}}. Probeer het opnieuw of kies een ander model.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Sessies synchroniseren met Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Maak een back-up van je gesprekken, bekijk ze op je telefoon of ga verder met Cloud Agent. Met Remote-bediening kun je ook vanaf je telefoon of browser werken in een actieve sessie op je computer.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Je voorkeur",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Nieuwe sessies en wijzigingen op dit apparaat worden niet gesynchroniseerd met Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Niet beschikbaar",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Synchronisatie is uitgeschakeld voor {{organization}}. Je organisatie staat niet toe dat lokale sessies met Kilo Cloud worden gesynchroniseerd.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Je organisatie staat niet toe dat lokale sessies met Kilo Cloud worden gesynchroniseerd.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Voor meer gebruiksstatistieken, gebruik ",
   "provider.connect.kiloGateway.byok.link": "BYOK via Kilo's Gateway",
@@ -233,4 +261,11 @@ export const dict = {
   "session.recap.label": "Samenvatting",
   "session.recap.generating": "Samenvatten waar je gebleven was…",
   "session.recap.dismiss": "Negeren",
+
+  // Side question (/btw)
+  "session.btw.description": "Stel een zijvraag zonder deze aan het gesprek toe te voegen",
+  "session.btw.generating": "Aan het nadenken…",
+  "session.btw.empty": "Er is geen antwoord teruggegeven.",
+  "session.btw.copy": "Antwoord kopiëren",
+  "session.btw.dismiss": "Negeren",
 }

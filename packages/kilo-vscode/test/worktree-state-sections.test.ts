@@ -20,6 +20,15 @@ describe("WorktreeStateManager sections", () => {
   })
 
   describe("addSection", () => {
+    it("keeps landed and later-created siblings in the same section and pin state", () => {
+      const add = (branch: string) => mgr.addWorktree({ branch, path: `/tmp/${branch}`, parentBranch: "main", groupId: "grp" })
+      const first = add("one")
+      const second = add("two")
+      const sec = mgr.addSection("Versions", null, [second.id])
+      mgr.setWorktreePinned(first.id, true)
+      const last = add("three")
+      for (const wt of [first, second, last]) expect(wt).toMatchObject({ sectionId: sec.id, pinned: true })
+    })
     it("creates a section with correct defaults", () => {
       const sec = mgr.addSection("Backend", "Blue")
       expect(sec.id).toMatch(/^sec-/)

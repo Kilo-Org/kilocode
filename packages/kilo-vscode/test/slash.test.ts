@@ -89,7 +89,7 @@ describe("slash actions", () => {
     expect(parseSlash(list, "/caffeinate")?.entry.name).toBe("caffeinate")
     expect(parseSlash(list, "/caffenate")?.entry.name).toBe("caffeinate")
     const entry = list[0]
-    if (entry?.kind === "action") entry.run()
+    if (entry?.kind === "action") entry.run("")
     expect(calls).toEqual([1])
   })
 
@@ -100,6 +100,25 @@ describe("slash actions", () => {
       expect(parseSlash(list, `/${name}`)?.entry).toBe(list[0])
     }
     expect(slashActions({}, (key) => key)).toEqual([])
+  })
+
+  test("offers btw as an action that takes the side question as its arguments", async () => {
+    const asked: string[] = []
+    const list = slashActions({ btw: (question) => asked.push(question) }, (key) => `t:${key}`)
+    expect(list).toMatchObject([
+      { kind: "action", name: "btw", description: "t:session.btw.description", hints: ["aside", "side"], args: true },
+    ])
+    expect(slashActions({ new: () => {} }, (key) => key)[0]).not.toHaveProperty("args")
+    const target = parseSlash(list, "/btw what does this hook do?")
+    expect(target).toMatchObject({ entry: { name: "btw" }, args: "what does this hook do?" })
+    const fail = async (): Promise<never> => {
+      throw new Error("an action runs without a session")
+    }
+    await dispatchSlash(
+      { entry: target!.entry, args: target!.args },
+      { session: fail, selected: () => undefined, switchModel: fail, command: fail, prompt: fail },
+    )
+    expect(asked).toEqual(["what does this hook do?"])
   })
 
   test("lists update-from-base only for a worktree that supplies the handler", () => {
@@ -118,7 +137,7 @@ describe("slash actions", () => {
     ])
     expect(parseSlash(list, "/update-from-base")?.entry.name).toBe("update-from-base")
     const entry = list[0]
-    if (entry?.kind === "action") entry.run()
+    if (entry?.kind === "action") entry.run("")
     expect(calls).toEqual([1])
   })
 })

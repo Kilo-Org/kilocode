@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm 智能体",
+  "agentManager.worker.add": "添加 Swarm 智能体…",
+  "agentManager.worker.new": "新建 Swarm 智能体…",
+  "agentManager.worker.start": "启动 Swarm 智能体",
+  "agentManager.worker.joins": "父会话：",
+  "agentManager.worker.choose": "选择父会话",
+  "agentManager.worker.unavailable": "会话不可用",
+  "agentManager.worker.hint": "共享看板和记事本，不会打断父会话。",
+  "session.model.connecting": "正在连接模型…",
+  "session.model.switch": "切换模型…",
+  "session.provider.unavailable": "提供商暂时不可用",
+  "session.retry.countdown": "将在 {{seconds}} 秒后重试",
+  "session.model.connectionFailed": "Kilo 无法连接到 {{model}}。",
+  "session.model.unavailable": "Kilo 无法连接到 {{model}}。请重试或选择其他模型。",
+
+  "settings.aboutKiloCode.sessionSync.title": "与 Kilo Cloud 同步会话",
+  "settings.aboutKiloCode.sessionSync.description":
+    "备份对话，在手机上查看，或使用 Cloud Agent 继续工作。启用 Remote 控制后，还可以通过手机或浏览器操作正在运行的桌面会话。",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "你的偏好设置",
+  "settings.aboutKiloCode.sessionSync.off":
+    "此设备上的新会话和更新不会同步到 Kilo Cloud。",
+  "settings.aboutKiloCode.sessionSync.unavailable": "不可用",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "“{{organization}}”的同步功能已关闭。你的组织不允许将本地会话同步到 Kilo Cloud。",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "你的组织不允许将本地会话同步到 Kilo Cloud。",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "如需更多使用统计信息，请",
   "provider.connect.kiloGateway.byok.link": "通过 Kilo's Gateway 进行 BYOK",
@@ -211,4 +238,11 @@ export const dict = {
   "session.recap.label": "回顾",
   "session.recap.generating": "正在总结上次进度…",
   "session.recap.dismiss": "忽略",
+
+  // Side question (/btw)
+  "session.btw.description": "提出附带问题，不将其添加到对话中",
+  "session.btw.generating": "思考中…",
+  "session.btw.empty": "未返回任何回答。",
+  "session.btw.copy": "复制回答",
+  "session.btw.dismiss": "忽略",
 }

@@ -18,6 +18,7 @@ async function fixture() {
   await r.remove(".github/workflows/deploy.yml")
   await r.write(".github/workflows/kilo-v2.yml", "name: kilo-v2\n")
   await r.write(".github/workflows/kilo-v2-publish.yml", "name: kilo-v2-publish\n")
+  await r.write(".github/workflows/native-key-custody.yml", "name: native key custody\n")
   await r.write("script/check-workflows.ts", await Bun.file(guard).text())
   await r.commit("chore(ci): kilo workflows")
   await r.git("switch", "-q", "dev")

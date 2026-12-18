@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, type Component } from "solid-js"
+import type { ModelRef } from "@opencode/client"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
 import type {
@@ -6,7 +7,6 @@ import type {
   AgentManagerStateMessage,
   AgentProjectSnapshot,
   LocalGitStats,
-  PRStatus,
   ProjectSessionInfo,
   RunStatus,
   WorktreeGitStats,
@@ -19,11 +19,15 @@ import { ProjectSidebarBody } from "./ProjectSidebarBody"
 import { SidebarSearchMenu, type SidebarSearchMenuRef } from "./SidebarSearchMenu"
 import type { SidebarSearchItem } from "./sidebar-search"
 import { label, type Activity } from "./v2/activity"
+import { families } from "./coordination/children"
+import type { ProjectNav } from "./project-nav"
+import { openSubagent } from "../src/v2/open-subagent"
 import { LOCAL } from "./navigate"
 import { NewProjectDialog } from "./NewProjectDialog"
 import { CloneProjectDialog } from "./CloneProjectDialog"
 import { randomColor } from "./section-colors"
 import { createProjectStore, type ProjectStore } from "./project/store"
+import { groupProjectSessions } from "./project/sessions-live"
 import { createWorktreeDelete, type WorktreeDelete } from "./worktree-delete"
 import type { ModeRouter } from "./mode-router"
 import { CaffeinationButton } from "./CaffeinationButton"
@@ -41,18 +45,20 @@ interface Props {
   store?: (projectId: string) => ProjectStore
   stats: Record<string, Record<string, WorktreeGitStats>>
   local: Record<string, LocalGitStats>
-  prs: Record<string, Record<string, PRStatus | null>>
   sessions: Record<string, ProjectSessionInfo[]>
   selectedProject?: string
   selection?: string
   currentSessionID?: () => string | undefined
+  draftModel?: (sessionID: string) => ModelRef | undefined
   mode: ModeRouter
   /** Open the New Worktree dialog for a project; the app owns the catalogs it needs. */
   onNewWorktree?: (projectId: string) => void
+  onNewWorker?: (projectId: string, worktreeId?: string) => (() => void) | undefined
   defaultBase?: (projectId: string) => string | undefined
   onCreate?: (projectId: string) => void
   onSelect?: (target: AgentManagerSidebarTarget, restore?: boolean) => void
   onOpenComments?: (projectId: string, worktreeId: string) => void
+  resetReview: (worktreeId: string, projectId: string) => void
   onOpenPR?: (projectId: string, worktreeId: string) => void
   busy: (projectId: string, id: string) => boolean
   blocked: (projectId: string, id: string) => boolean
@@ -65,16 +71,31 @@ interface Props {
   onDelete?: (projectId: string, worktreeId: string) => void
   onShortcuts: () => void
   onHistory: (projectId: string) => void
-  shortcutMap?: () => Map<string, number>
+  nav: ProjectNav
 }
 
 export const ProjectList: Component<Props> = (props) => {
   const vscode = useBridge()
   const dialog = useDialog()
+  const [conversation, setConversation] = createSignal<{
+    projectId: string
+    sessionID: string
+    parentSessionID: string
+    title: string
+  }>()
   const select = (target: AgentManagerSidebarTarget, restore?: boolean) => {
+    setConversation(undefined)
     if (props.onSelect) return props.onSelect(target, restore)
     vscode.postMessage({ type: "agentManager.activateSelection", target, restore })
   }
+  // Switching projects is asynchronous. The inspector accepts the event only once it owns the parent session.
+  createEffect(() => {
+    const target = conversation()
+    if (!target || target.projectId !== props.selectedProject || target.parentSessionID !== props.currentSessionID?.())
+      return
+    setConversation(undefined)
+    openSubagent({ ...target, surface: "inspector", post: vscode.postMessage })
+  })
   const stores = new Map<string, ProjectStore>()
   const store = (id: string) => {
     if (!props.projects.some((project) => project.id === id)) return
@@ -89,22 +110,39 @@ export const ProjectList: Component<Props> = (props) => {
     if (props.store) return
     for (const [id, state] of Object.entries(props.states)) store(id)?.applyState(state)
   })
+  const childBlocked = (projectId: string, id: string) => {
+    const current = store(projectId)
+    if (!current) return false
+    const family = families(current.managedSessions(), current.worktrees(), [], current.pending())
+    if (family.grouped.has(id)) {
+      const owner = family.owner.get(id)
+      return owner === undefined || (owner !== null && current.busy().has(owner))
+    }
+    const children = family.rows.get(id) ?? []
+    // The host stops owned workers and checks for other sessions before removing their checkouts.
+    return children.some((childId) => props.busy(projectId, childId) || operationBusy(current, childId))
+  }
+  const blocked = (projectId: string, id: string) => props.blocked(projectId, id) || childBlocked(projectId, id)
   const deletion = createWorktreeDelete({
     store,
     project: () => props.selectedProject,
     selection: () => props.selection,
     busy: (projectId, id) => props.busy(projectId, id) || store(projectId)?.busy().has(id) === true,
-    blocked: (projectId, id) => props.blocked(projectId, id),
+    blocked,
     select,
-    remove: (projectId, worktreeId) => {
-      props.onDelete?.(projectId, worktreeId)
-      vscode.postMessage({ type: "agentManager.deleteWorktree", projectId, worktreeId })
+    remove: (target) => {
+      props.onDelete?.(target.projectId, target.worktreeId)
+      vscode.postMessage({ type: "agentManager.deleteWorktree", ...target })
     },
-    reveal: (projectId, worktreeId) => {
+    reveal: (projectId, worktreeId, parent) => {
       if (!props.projects.find((project) => project.id === projectId)?.expanded)
         vscode.postMessage({ type: "agentManager.setProjectExpanded", projectId, expanded: true })
       const state = store(projectId)
-      const section = state?.worktrees().find((wt) => wt.id === worktreeId)?.sectionId
+      if (parent !== undefined) {
+        const key = `${projectId}:${parent ?? "local"}`
+        if (!props.nav.expanded.has(key)) props.nav.expanded.toggle(key)
+      }
+      const section = state?.worktrees().find((wt) => wt.id === (parent ?? worktreeId))?.sectionId
       if (section && state?.sections().find((item) => item.id === section)?.collapsed)
         vscode.postMessage({ type: "agentManager.toggleSectionCollapsed", projectId, sectionId: section })
     },
@@ -124,24 +162,21 @@ export const ProjectList: Component<Props> = (props) => {
     for (const project of props.projects) {
       const state = props.states[project.id]
       if (!state) continue
-      const local: ProjectSessionInfo[] = []
-      const worktrees = new Map<string, ProjectSessionInfo[]>()
-      for (const session of props.sessions[project.id] ?? []) {
-        if (session.worktreeId === null) {
-          local.push(session)
-          continue
-        }
-        const list = worktrees.get(session.worktreeId)
-        if (list) list.push(session)
-        else worktrees.set(session.worktreeId, [session])
-      }
       result.set(project.id, {
-        local,
-        worktrees,
+        ...groupProjectSessions(props.sessions[project.id] ?? []),
         byId: new Map(state.worktrees.map((worktree) => [worktree.id, worktree])),
       })
     }
     return result
+  })
+  createEffect(() => {
+    const projects = new Set(props.projects.map((project) => project.id))
+    // The catalog can be empty during a refresh, and collapsed projects may not have sent their worktrees yet.
+    if (!projects.size) return
+    const loaded = catalogs()
+    props.nav.expanded.prune(
+      (project, row) => projects.has(project) && (row === "local" || (loaded.get(project)?.byId.has(row) ?? true)),
+    )
   })
   const search = createMemo(() => {
     const items: SidebarSearchItem[] = []
@@ -312,6 +347,7 @@ export const ProjectList: Component<Props> = (props) => {
       onRemove={(projectId) => vscode.postMessage({ type: "agentManager.removeProject", projectId })}
       onHistory={props.onHistory}
       onNew={newWorktree}
+      onNewWorker={props.onNewWorker}
       onCreate={(projectId) => props.onCreate?.(projectId)}
       onSection={(projectId) => newSection(projectId)}
       onSettings={(projectId) => vscode.postMessage({ type: "openSettingsPanel", tab: "agentManager", projectId })}
@@ -324,35 +360,52 @@ export const ProjectList: Component<Props> = (props) => {
       }
       onReorder={(order) => vscode.postMessage({ type: "agentManager.setProjectOrder", order })}
       count={(projectId) => {
-        const state = props.states[projectId]
-        return state ? state.worktrees.length + 1 : undefined
+        const current = store(projectId)
+        if (!props.states[projectId] || !current) return undefined
+        const ids = new Set(current.worktrees().map((wt) => wt.id))
+        return ids.size + current.pending().filter((item) => !item.worktreeId || !ids.has(item.worktreeId)).length + 1
       }}
       body={(project) => (
         <ProjectSidebarBody
           project={project}
+          onNewWorker={(id) => props.onNewWorker?.(project.id, id)}
+          nav={props.nav}
           state={props.states[project.id]}
           store={store(project.id)!}
           deletion={deletion}
           busy={(id) => props.busy(project.id, id)}
-          blocked={(id) => props.blocked(project.id, id)}
+          blocked={(id) => blocked(project.id, id)}
           activityFor={(id) => props.activityFor(project.id, id)}
+          sessionActivity={props.sessionActivity}
           stats={props.stats[project.id]}
           local={props.local[project.id]}
-          prs={props.prs[project.id]}
           sessions={props.sessions[project.id]}
           selectedProject={props.selectedProject}
           selection={props.selection}
           currentSessionID={props.currentSessionID}
+          draftModel={props.draftModel}
           bindings={props.bindings}
           t={props.t}
           onSelectLocal={(projectId) => select({ projectId, kind: "local" })}
           onSelectWorktree={(projectId, worktreeId) => select({ projectId, kind: "worktree", worktreeId })}
+          onViewChild={(child) => {
+            if (!child.sessionId) return
+            if (child.worktree) return select({ projectId: project.id, kind: "session", sessionId: child.sessionId })
+            if (!child.parentSessionId) return
+            select({ projectId: project.id, kind: "session", sessionId: child.parentSessionId })
+            setConversation({
+              projectId: project.id,
+              sessionID: child.sessionId,
+              parentSessionID: child.parentSessionId,
+              title: child.title,
+            })
+          }}
           onOpenComments={props.onOpenComments}
+          resetReview={props.resetReview}
           onOpenPR={props.onOpenPR}
           onCreateSection={(worktreeIds) => newSection(project.id, worktreeIds)}
           renamingSection={renamingSection}
           onRenameEnd={() => setRenamingSection(undefined)}
-          shortcutMap={props.shortcutMap}
         />
       )}
     />

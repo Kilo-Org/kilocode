@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, mock } from "bun:test"
 import * as vscode from "vscode"
 import type { OpenCodeClient, SessionInfo } from "@opencode/client"
 import { SessionID } from "@opencode/schema/session-id"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { parseToolRequest, startFromTool, type ToolDeps, type ToolRequest } from "../src/agent-manager/tool-start"
+import { withDeleting } from "../src/agent-manager/coordination/cascade"
 import type { CreateWorktreeResult } from "../src/agent-manager/WorktreeManager"
 import { handleToolEvent } from "../src/agent-manager/tool-project"
 import { createSessionInWorktree } from "../src/agent-manager/provider-session"
@@ -41,21 +43,32 @@ function result(path: string): CreateWorktreeResult {
   return { path, branch: "kilo/test", parentBranch: "main", startPointSource: "fallback" } as CreateWorktreeResult
 }
 
+function assignment(from: string, body: string) {
+  return expect.stringMatching(new RegExp(`assignment from ${RegExp.escape(from)}\\].*\\n\\n${RegExp.escape(body)}$`, "s"))
+}
+
 function deps(overrides: Partial<ToolDeps> = {}): ToolDeps {
   const calls: unknown[] = []
   const panel = {
     waitForReady: mock(async () => calls.push("waitForReady")),
   }
   return {
+    swarmWorktrees: true,
     getClient: () =>
       ({
         session: {
           create: mock(async () => session("ses-local")),
           prompt: mock(async () => undefined),
+          synthetic: mock(async () => undefined),
         },
       }) as unknown as OpenCodeClient,
     getRoot: () => "/repo",
-    getState: () => ({ addSession: mock(() => calls.push("addSession")) }) as never,
+    getState: () =>
+      ({
+        getSession: () => undefined,
+        addSession: mock(() => calls.push("addSession")),
+        ownWorktree: mock(() => {}),
+      }) as never,
     getPanel: () => panel as never,
     openPanel: mock(() => {
       calls.push("openPanel")
@@ -153,12 +166,14 @@ describe("agent manager tool start", () => {
           tasks: [{ prompt: " First " }, { prompt: "Second" }, { name: "Prepared" }],
         })!
         await startFromTool(c, req)
-        expect(client.session.prompt).toHaveBeenCalledTimes(2)
+        const deliver = source ? client.session.synthetic : client.session.prompt
+        expect(deliver).toHaveBeenCalledTimes(2)
         for (const text of ["First", "Second"]) {
-          expect(client.session.prompt).toHaveBeenCalledWith({
+          expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
             sessionID: mode === "local" ? "ses-local" : "ses-wt",
-            text: source ? `${text}\n\n<!-- kilo-agent-manager source=${source} -->` : text,
-          })
+            text: source ? assignment(source, text) : text,
+            ...(source && { description: text }),
+          }))
         }
       })
     }
@@ -197,10 +212,12 @@ describe("agent manager tool start", () => {
         },
       )
       await done.promise
-      expect(client.session.prompt).toHaveBeenCalledWith({
+      expect(client.session.synthetic).toHaveBeenCalledWith(expect.objectContaining({
         sessionID: mode === "local" ? "ses-local" : "ses-wt",
-        text: "Initial delivery\n\n<!-- kilo-agent-manager source=ses_caller -->",
-      })
+        text: assignment("ses_caller", "Initial delivery"),
+        description: "Initial delivery",
+        metadata: expect.objectContaining({ sourceSessionID: "ses_caller" }),
+      }))
     })
   }
 
@@ -287,7 +304,7 @@ describe("agent manager tool start", () => {
       metadata: PLATFORM_METADATA,
       model: { id: "model", providerID: "test", variant: "high" },
     })
-    expect(state.addSession).toHaveBeenCalledWith("ses-target", wt.id)
+    expect(state.addSession).toHaveBeenCalledWith("ses-target", wt.id, undefined)
     expect(c.registerWorktreeSession).toHaveBeenCalledWith("ses-target", wt.path)
     expect(c.post).toHaveBeenCalledWith({
       type: "agentManager.sessionAdded",
@@ -321,6 +338,57 @@ describe("agent manager tool start", () => {
       expect.objectContaining({ type: "error", message: expect.stringContaining("wt-foreign") }),
     )
   })
+
+  it.each(["removed parent", "deleting parent", "removed worktree", "deleting worktree"])(
+    "discards a local session created while its filing becomes invalid (%s)",
+    async (reason) => {
+      const parent = { id: "ses-parent", worktreeId: null }
+      const wt = { id: "wt-target", path: "/repo/target", branch: "target", parentBranch: "main", createdAt: "now" }
+      const sessions = new Map([[parent.id, parent]])
+      const worktrees = new Map([[wt.id, wt]])
+      const state = {
+        getSession: (id: string) => sessions.get(id),
+        getWorktree: (id: string) => worktrees.get(id),
+        addSession: mock(() => {}),
+      }
+      const creating = Promise.withResolvers<void>()
+      const created = Promise.withResolvers<SessionInfo>()
+      const client = {
+        session: {
+          create: mock(() => {
+            creating.resolve()
+            return created.promise
+          }),
+          remove: mock(async () => undefined),
+          synthetic: mock(async () => undefined),
+        },
+      }
+      const host = deps({ getClient: () => client as never, getState: () => state as never })
+      const pending = startFromTool(host, {
+        requestID: "am-guest",
+        sessionID: parent.id,
+        swarm: true,
+        mode: "local",
+        worktreeID: reason.endsWith("worktree") ? wt.id : undefined,
+        tasks: [{ prompt: "Fix" }, { prompt: "Check" }],
+      })
+      await creating.promise
+      if (reason === "removed parent") sessions.delete(parent.id)
+      if (reason === "removed worktree") worktrees.delete(wt.id)
+      await withDeleting(reason === "deleting parent" ? [parent.id] : [], reason === "deleting worktree" ? [wt] : [], () => {
+        created.resolve(session("ses-new"))
+        return pending
+      })
+      expect(client.session.create).toHaveBeenCalledTimes(1)
+      expect(client.session.remove).toHaveBeenCalledWith({ sessionID: "ses-new" })
+      expect(state.addSession).not.toHaveBeenCalled()
+      expect(host.registerWorktreeSession).not.toHaveBeenCalled()
+      expect(host.post).not.toHaveBeenCalledWith(expect.objectContaining({ type: "agentManager.sessionAdded" }))
+      expect(host.cleanupWorktree).not.toHaveBeenCalled()
+      expect(client.session.synthetic).not.toHaveBeenCalled()
+      expect(host.error).toHaveBeenCalled()
+    },
+  )
 
   it("parses tool start events defensively", () => {
     const parsed = parseToolRequest({
@@ -428,7 +496,7 @@ describe("agent manager tool start", () => {
       sessionID: "ses-local",
       text: "Do work",
     })
-    expect(state.addSession).toHaveBeenCalledWith("ses-local", null)
+    expect(state.addSession).toHaveBeenCalledWith("ses-local", null, undefined)
     expect(state.findWorktreeByPath).not.toHaveBeenCalled()
     expect(c.error).not.toHaveBeenCalled()
   })
@@ -437,13 +505,19 @@ describe("agent manager tool start", () => {
     const client = {
       session: {
         create: mock(async () => session("ses-local")),
-        prompt: mock(async () => undefined),
+        synthetic: mock(async () => undefined),
       },
     }
-    const c = deps({ getClient: () => client as never })
+    const state = {
+      getSession: (id: string) => (id === "ses-parent" ? { id, worktreeId: null } : undefined),
+      addSession: mock(() => {}),
+      ownWorktree: mock(() => {}),
+    }
+    const c = deps({ getClient: () => client as never, getState: () => state as never, delegated: mock(() => {}) })
     await startFromTool(c, {
       requestID: "am-2",
       sessionID: "ses-parent",
+      swarm: true,
       mode: "worktree",
       tasks: [
         {
@@ -463,18 +537,95 @@ describe("agent manager tool start", () => {
       "/repo/.kilo/worktrees/wt-1",
       "kilo/test",
       "wt-1",
-      { sessionID: "ses-parent" },
-      expect.any(Object),
+      { sessionID: "ses-parent", sender: { from: "ses-parent" } },
+      expect.objectContaining({ title: "one two 3" }),
       expect.any(Object),
       { providerID: "test", modelID: "reasoning/model", variant: "low" },
       undefined,
     )
     expect(c.registerWorktreeSession).toHaveBeenCalledWith("ses-wt", "/repo/.kilo/worktrees/wt-1")
+    expect(state.addSession).toHaveBeenCalledWith("ses-wt", "wt-1", "ses-parent")
+    expect(state.ownWorktree).toHaveBeenCalledWith("wt-1", "ses-wt")
+    expect(c.delegated).toHaveBeenCalledWith("ses-wt")
     expect(c.notifyReady).toHaveBeenCalled()
-    expect(client.session.prompt).toHaveBeenCalledWith({
+    expect(client.session.synthetic).toHaveBeenCalledWith({
       sessionID: "ses-wt",
-      text: "Fix\n\n<!-- kilo-agent-manager source=ses-parent -->",
+      text: assignment("ses-parent", "Fix"),
+      metadata: {
+        source: "agent-manager",
+        "kilo.epicMessages": [{ from: "ses-parent", to: "ses-wt", toLabel: "one two 3", body: "Fix", event: false }],
+      },
     })
+    expect(c.post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "agentManager.multiVersionProgress",
+        pending: [expect.objectContaining({ parentSessionId: "ses-parent" })],
+      }),
+    )
+  })
+
+  it("shares notes with local helpers but follows only owned worktree links for Swarm membership", async () => {
+    const client = deps().getClient()
+    const sessions = [
+      { id: "ses_root", worktreeId: null },
+      { id: "ses_worker", worktreeId: "wt-existing", parentSessionId: "ses_root" },
+      { id: "ses_guest", worktreeId: "wt-existing", parentSessionId: "ses_root" },
+    ]
+    const state = {
+      getSession: (id: string) => sessions.find((session) => session.id === id),
+      getWorktree: (id: string) => ({ id, ownerSessionId: "ses_worker" }),
+      addSession: mock(() => {}),
+      ownWorktree: mock(() => {}),
+    }
+    const metadata: Array<Record<string, unknown> | undefined> = []
+    const host = deps({
+      getClient: () => client,
+      getState: () => state as never,
+      delegated: mock(() => {}),
+      createSessionInWorktree: async (_dir, _branch, _id, _source, boot) => {
+        metadata.push(await boot?.metadata())
+        return session(`ses_child_${metadata.length}`)
+      },
+    })
+    const tasks = [{ prompt: "Check" }]
+    for (const sessionID of ["ses_worker", "ses_guest", "ses_unfiled"])
+      await startFromTool(host, { requestID: `am-${sessionID}`, sessionID, swarm: true, mode: "worktree", tasks })
+    await startFromTool(host, { requestID: "am-local", sessionID: "ses_worker", swarm: true, mode: "local", tasks })
+    const shared = { ...PLATFORM_METADATA, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "ses_root" }
+    expect(metadata[0]).toEqual({ ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_root" })
+    expect(metadata[1]).toEqual({ ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_guest" })
+    expect(metadata[2]).toEqual(PLATFORM_METADATA)
+    expect(client.session.create).toHaveBeenCalledWith(expect.objectContaining({ metadata: shared }))
+    expect(state.addSession).toHaveBeenLastCalledWith("ses-local", null, "ses_worker")
+    expect(host.delegated).toHaveBeenCalledTimes(2)
+
+    // A sidebar conversation can already have a Local filing in the same project.
+    await startFromTool(host, parseToolRequest({ sessionID: "ses_root", mode: "worktree", swarm: false, tasks })!)
+    expect(metadata[3]).toEqual(PLATFORM_METADATA)
+    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_4", "wt-1", undefined)
+    await startFromTool(host, { requestID: "am-sidebar", sessionID: "ses_root", mode: "local", tasks })
+    expect(state.addSession).toHaveBeenLastCalledWith("ses-local", null, undefined)
+    host.swarmWorktrees = false
+    await startFromTool(host, { requestID: "am-off", sessionID: "ses_root", swarm: true, mode: "worktree", tasks })
+    expect(metadata[4]).toEqual(PLATFORM_METADATA)
+    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_5", "wt-1", undefined)
+    expect(state.ownWorktree).toHaveBeenCalledTimes(2)
+    expect(host.delegated).toHaveBeenCalledTimes(2)
+  })
+
+  it("cleans up a checkout if the parent disappears during creation", async () => {
+    const parent = { id: "ses_parent", worktreeId: null }
+    const sessions = new Map([[parent.id, parent]])
+    const host = deps({
+      getState: () => ({ getSession: (id: string) => sessions.get(id) }) as never,
+      createWorktree: async (options) => {
+        sessions.delete(parent.id)
+        return deps().createWorktree(options)
+      },
+    })
+    await startFromTool(host, { requestID: "am-late", sessionID: parent.id, swarm: true, mode: "worktree", tasks: [{ prompt: "Fix" }] })
+    expect(host.cleanupWorktree).toHaveBeenCalledWith("wt-1", "/repo/.kilo/worktrees/wt-1")
+    expect(host.createSessionInWorktree).not.toHaveBeenCalled()
   })
 
   it("deduplicates repeated delivery of the same exact request", async () => {
@@ -765,11 +916,13 @@ describe("agent manager worktree session creation", () => {
       undefined,
       { providerID: "test", modelID: "reasoning/model", variant: "high" },
       "candidate",
+      { title: "theme toggle", at: 0, metadata: async () => ({}) },
     )
 
     expect(created?.id).toBe("ses-wt")
     expect(create).toHaveBeenCalledWith({
       location: { directory: "/repo/.kilo/worktrees/wt-1" },
+      title: "theme toggle",
       metadata: PLATFORM_METADATA,
       agent: "candidate",
       model: { id: "reasoning/model", providerID: "test", variant: "high" },
@@ -793,7 +946,7 @@ function fakePanel(): PanelContext {
 }
 
 describe("agent manager provider tool routing", () => {
-  it("passes the tool model, variant, and agent through startToolRequest to session.create", async () => {
+  function fixture() {
     const create = mock(async () => session("ses-wt"))
     const client = {
       config: { get: mock(async () => ({})) },
@@ -839,13 +992,15 @@ describe("agent manager provider tool routing", () => {
       },
     }) as unknown as Host
     const panel = fakePanel()
+    const post = mock((_message: unknown) => {})
+    panel.postMessage = post
     const provider = new AgentManagerProvider(host, connection, {
       open: () => panel,
       restore: () => panel,
     } as never)
 
     provider.getRoot = () => "/repo"
-    provider.getStateManager = () => ({ addSession: mock(() => {}) }) as never
+    provider.getStateManager = () => ({ addSession: mock(() => {}), ownWorktree: mock(() => {}) }) as never
     provider.createWorktreeOnDisk = async () => ({
       worktree: { id: "wt-1" } as never,
       result: result("/repo/.kilo/worktrees/wt-1"),
@@ -853,10 +1008,37 @@ describe("agent manager provider tool routing", () => {
     provider.runSetupScriptForWorktree = async () => undefined
     provider.getSetupScriptService = () => undefined
     provider.pushState = () => undefined
-    provider.postToWebview = () => undefined
     provider.registerWorktreeSession = () => undefined
-    provider.notifyWorktreeReady = () => undefined
+    return { provider, create, post }
+  }
 
+  it("keeps overlapping user setup messages in the foreground while a tool creates a worktree", async () => {
+    const { provider, post } = fixture()
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    provider.runSetupScriptForWorktree = async () => {
+      entered.resolve()
+      await resume.promise
+    }
+    const pending = provider.startToolRequest({ requestID: "am-tool", mode: "worktree", tasks: [{ prompt: "Fix" }] })
+    try {
+      await entered.promise
+      provider.notifyWorktreeReady("ses-user", result("/repo/user"), "wt-user")
+      provider.postToWebview({ type: "agentManager.worktreeSetup", status: "error", message: "user error" })
+      resume.resolve()
+      await pending
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "ses-user", background: undefined }))
+      expect(post).toHaveBeenCalledWith({ type: "agentManager.worktreeSetup", status: "error", message: "user error" })
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ worktreeId: "wt-1", status: "starting", background: true }))
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "ses-wt", status: "ready", background: true }))
+    } finally {
+      resume.resolve()
+      await provider.dispose()
+    }
+  })
+
+  it("passes the tool model, variant, and agent through startToolRequest to session.create", async () => {
+    const { provider, create } = fixture()
     try {
       await provider.startToolRequest({
         requestID: "am-provider",

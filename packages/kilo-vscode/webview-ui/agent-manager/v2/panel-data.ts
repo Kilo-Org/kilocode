@@ -2,7 +2,7 @@
 // directory the panel shows (the pinned root, expanded projects and open worktrees). `createData` binds a single
 // directory, so the panel routes each event to the store of `event.location.directory`.
 import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from "@opencode/client"
-import { createRoot, createSignal, onCleanup } from "solid-js"
+import { batch, createComputed, createRoot, createSignal, onCleanup } from "solid-js"
 import { createV2Scope, type V2 } from "../../src/v2/scope"
 import { createConnectionMetadata } from "../../src/v2/connection-metadata"
 import { createHostConnection } from "../../src/v2/host-connection"
@@ -57,6 +57,7 @@ export function createPanelData(input: {
   const bridge = transport(input.post)
   const api = input.api ?? OpenCode.make({ baseUrl: "http://kilo.invalid", fetch: bridge.fetch })
   const stores = new Map<string, Entry>()
+  const aliases = new Map<string, Set<Entry["emit"]>>()
   const [bindings, setBindings] = createSignal<Record<string, string>>({})
   const [selection, setSelection] = createSignal(false)
   const commands = new Set<(name: string) => void>()
@@ -77,13 +78,12 @@ export function createPanelData(input: {
     }
     const directory = event.location?.directory
     if (!directory || BROADCAST.has(event.type)) {
-      stores.forEach((entry) => entry.emit(event))
+      batch(() => stores.forEach((entry) => entry.emit(event)))
       return
     }
     const target = key(directory)
-    stores.forEach((entry, id) => {
-      if (id === target || key(entry.scope.data.location.default().directory) === target) entry.emit(event)
-    })
+    stores.get(target)?.emit(event)
+    aliases.get(target)?.forEach((emit) => emit(event))
   }
   const host = createHostConnection({ api, onEvent: route, post: input.post, pageLifecycle: true })
   const connection = host.connection
@@ -133,6 +133,19 @@ export function createPanelData(input: {
         onCommand,
         open,
         scheduled: wakeups.scheduled,
+      })
+      // The server can resolve a symlink after the store opens. Index aliases on change rather than
+      // normalizing every open directory for every streamed token.
+      createComputed(() => {
+        const canonical = key(scope.data.location.default().directory)
+        if (canonical === id) return
+        const subscribers = aliases.get(canonical) ?? new Set<Entry["emit"]>()
+        subscribers.add(event.emit)
+        aliases.set(canonical, subscribers)
+        onCleanup(() => {
+          subscribers.delete(event.emit)
+          if (!subscribers.size) aliases.delete(canonical)
+        })
       })
       // A store created after the server connected never saw the connect event; it loads its directory once shown.
       return {

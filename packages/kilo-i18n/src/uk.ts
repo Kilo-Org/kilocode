@@ -1,4 +1,32 @@
 export const dict = {
+  "agentManager.worker.mode": "Агент Swarm",
+  "agentManager.worker.add": "Додати агента Swarm…",
+  "agentManager.worker.new": "Новий агент Swarm…",
+  "agentManager.worker.start": "Запустити агента Swarm",
+  "agentManager.worker.joins": "Батьківська сесія:",
+  "agentManager.worker.choose": "Виберіть батьківську сесію",
+  "agentManager.worker.unavailable": "Сесія недоступна",
+  "agentManager.worker.hint": "Використовує спільну дошку й блокнот, не перериваючи батьківську сесію.",
+  "session.model.connecting": "Підключення до моделі…",
+  "session.model.switch": "Змінити модель…",
+  "session.provider.unavailable": "Постачальник тимчасово недоступний",
+  "session.retry.countdown": "Повторна спроба через {{seconds}} с",
+  "session.model.connectionFailed": "Kilo не вдалося підключитися до моделі {{model}}.",
+  "session.model.unavailable":
+    "Kilo не вдалося підключитися до моделі {{model}}. Повторіть спробу або виберіть іншу модель.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Синхронізувати сеанси з Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Зберігайте резервні копії розмов, переглядайте їх на телефоні або продовжуйте роботу з Cloud Agent. Увімкніть керування Remote, щоб працювати в активному сеансі на комп’ютері з телефона або браузера.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Ваш вибір",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Нові сеанси та зміни на цьому пристрої не синхронізуватимуться з Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Недоступно",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Для організації «{{organization}}» синхронізацію вимкнено. Ваша організація не дозволяє синхронізувати локальні сеанси з Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Ваша організація не дозволяє синхронізувати локальні сеанси з Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Для отримання додаткової статистики використання використовуйте ",
   "provider.connect.kiloGateway.byok.link": "BYOK через Kilo's Gateway",
@@ -230,4 +258,11 @@ export const dict = {
   "session.recap.label": "Підсумок",
   "session.recap.generating": "Підсумовуємо, на чому ви зупинилися…",
   "session.recap.dismiss": "Закрити",
+
+  // Side question (/btw)
+  "session.btw.description": "Поставити побічне запитання, не додаючи його до розмови",
+  "session.btw.generating": "Думаю…",
+  "session.btw.empty": "Відповідь не отримано.",
+  "session.btw.copy": "Копіювати відповідь",
+  "session.btw.dismiss": "Закрити",
 }

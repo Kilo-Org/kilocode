@@ -654,7 +654,13 @@ export const dict = {
   "profile.expired": "انتهت صلاحية تسجيل دخولك إلى Kilo أو تم إلغاؤه. سجّل الدخول مرة أخرى للمتابعة.",
   "profile.unavailable": "تعذّر تحميل ملفك الشخصي في Kilo. قد يتعذّر الوصول إلى Kilo حاليًا.",
   "profile.stale": "تعذّر تحديث ملفك الشخصي. يتم عرض آخر بيانات تم تحميلها.",
+  "profile.rateLimited": "محاولات تسجيل الدخول كثيرة جدًا. يُرجى الانتظار {{seconds}} ثانية قبل إعادة المحاولة.",
   "profile.action.login": "تسجيل الدخول باستخدام Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "الرصيد",
   "profile.balance.refresh": "تحديث الرصيد",
   "profile.usage.title": "الخطط والاستخدام",
@@ -713,9 +719,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "اجعل البحث على الويب متاحًا لنماذج جميع المزوّدين.",
   "settings.checkpoints.title": "نقاط التحقق",
   "settings.display.title": "العرض",
-  "settings.autocomplete.title": "الإكمال التلقائي",
-  "settings.autocomplete.model.title": "نموذج الإكمال التلقائي",
-  "settings.autocomplete.model.description": "حدد النموذج المستخدم لإكمال الكود المضمن (inline completions)",
   "settings.notifications.title": "الإشعارات",
   "settings.context.title": "السياق",
   "settings.indexing.title": "الفهرسة",
@@ -914,13 +917,6 @@ export const dict = {
 
   "common.add": "إضافة",
 
-  "settings.autocomplete.autoTrigger.title": "تمكين الإكمال التلقائي المضمّن",
-  "settings.autocomplete.autoTrigger.description": "عرض اقتراحات الإكمال المضمّن تلقائياً أثناء الكتابة",
-  "settings.autocomplete.smartKeybinding.title": "تمكين اختصار المهمة المضمّنة الذكي",
-  "settings.autocomplete.smartKeybinding.description": "استخدام اختصار ذكي لتشغيل المهام المضمّنة",
-  "settings.autocomplete.chatAutocomplete.title": "تمكين الإكمال التلقائي للدردشة",
-  "settings.autocomplete.chatAutocomplete.description": "عرض اقتراحات الإكمال التلقائي في مربع الدردشة",
-  "settings.autocomplete.modelsHint": "لاختيار النموذج المستخدم للإكمال التلقائي، راجع إعدادات النماذج.",
   "settings.notifications.sounds": "أصوات",
   "settings.notifications.enable.title": "تمكين الإشعارات الصوتية",
   "settings.notifications.enable.description": "تشغيل أصوات عند اكتمال الجلسات أو حدوث خطأ أو الحاجة إلى ردّك",
@@ -951,6 +947,11 @@ export const dict = {
   "settings.experimental.batch.description": "تمكين المعالجة الدفعية لاستدعاءات الأدوات",
   "settings.experimental.imageGeneration.title": "توليد الصور",
   "settings.experimental.imageGeneration.description": "تمكين توليد الصور بالذكاء الاصطناعي",
+  "settings.agentBehaviour.delegation.title": "تفويض المهام إلى الوكلاء الفرعيين",
+  "settings.agentBehaviour.delegation.description": "متى يستخدم Kilo وكلاء الخلفية. الوضع التلقائي هو الافتراضي، ولا يمنح صلاحيات ولا يحدد عدد الوكلاء.",
+  "settings.agentBehaviour.delegation.only_when_asked": "عند الطلب فقط",
+  "settings.agentBehaviour.delegation.auto": "تلقائي",
+  "settings.agentBehaviour.delegation.prefer_parallel": "تفضيل التنفيذ المتوازي",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "شارك لوحة بين جلسة رئيسية ووكلائها الفرعيين المكلّفين بالمهام، بما يشمل الوكلاء الفرعيين المتداخلين. استخدمها لمحاولات حل متوازية أو أعمال متكاملة، وليس لكل مهمة.",
@@ -975,6 +976,9 @@ export const dict = {
     "الإدخال الصوتي غير متاح في النوافذ البعيدة. افتح Kilo في نافذة محلية لاستخدام الميكروفون.",
   "settings.models.speechToTextModel.title": "نموذج تحويل الصوت إلى نص",
   "settings.models.speechToTextModel.description": "اختر نموذج نسخ Kilo Gateway للإدخال الصوتي.",
+  "settings.experimental.swarmWorktrees.title": "أشجار عمل Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "اسمح لـ Kilo بتفويض المهام إلى وكلاء في أشجار عمل Git منفصلة ومتابعة طلبات السحب الخاصة بهم.",
   "settings.experimental.nativeNotebookTools.title": "أدوات الدفاتر الأصلية",
   "settings.experimental.nativeNotebookTools.description":
     "تمكين الأدوات التجريبية لقراءة دفاتر VS Code وتحريرها وتنفيذها",
@@ -1217,6 +1221,7 @@ export const dict = {
     "حذف سجل الجلسات القديم تلقائيًا بعد عدد ثابت من الأيام، عبر جميع المشاريع وكل عميل Kilo على هذا الجهاز، وليس هذه النافذة فقط. لا يتم حذف الجلسات قيد التشغيل حاليًا، ولا الجلسات ذات التفرعات الحديثة أبدًا. الحذف نهائي.",
   "settings.autoCleanup.defaultRetention.title": "الاحتفاظ بالجلسات (أيام)",
   "settings.autoCleanup.defaultRetention.description": "مدة الاحتفاظ بسجل الجلسات قبل أن يحذفه التنظيف التلقائي.",
+  "settings.autoCleanup.defaultRetention.invalid": "أدخل عددًا صحيحًا من الأيام من 1 إلى {{max}}.",
   "settings.autoCleanup.lastRun.title": "التنظيف الأخير",
   "settings.autoCleanup.lastRun.never": "لم يُشغّل أبدًا",
   "settings.autoCleanup.result":
@@ -1290,7 +1295,7 @@ export const dict = {
 
   "settings.display.preview.title": "معاينة",
   "settings.display.presets.title": "إعدادات العرض المسبقة",
-  "settings.display.presets.description": "يغيّر خيارات العرض أدناه، وليس الأذونات. احفظ للتطبيق.",
+  "settings.display.presets.description": "يغيّر خيارات العرض أدناه، وليس الأذونات.",
   "settings.display.preview.model": "نموذج تجريبي",
   "settings.display.preview.prompt": "أزل المسافات الزائدة من التحية وتحقق من الاختبارات.",
   "settings.display.preview.reasoning":
@@ -1311,6 +1316,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "موسّعة",
   "settings.display.reasoningDisplay.preview": "معاينة",
   "settings.display.reasoningDisplay.headline": "عنوان",
+  "settings.display.chatMaxWidth.title": "الحد الأقصى لعرض الجلسة",
+  "settings.display.chatMaxWidth.description": "العرض بوحدات الأحرف (ch). أدخل 0 للعرض الكامل أو أفرغ الحقل لاستعادة الإعداد الافتراضي.",
   "settings.display.shiftTabCycle.title": "تبديل جهد الاستدلال باستخدام Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "اضغط على Shift+Tab في حقل إدخال الموجه للتبديل إلى مستوى جهد الاستدلال التالي. عطّل هذا الخيار للاحتفاظ بـ Shift+Tab للتنقل بين عناصر التركيز باستخدام لوحة المفاتيح.",
@@ -1339,6 +1346,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "إظهار إنتاجية الرموز",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "ملخصات الجلسات التلقائية",
+  "settings.display.sessionRecap.description": "عرض ملخص عند العودة إلى الجلسة بعد فترة من الغياب.",
   "settings.display.autoApprovalReason.title": "إظهار سبب الموافقة التلقائية",
   "settings.display.autoApprovalReason.description":
     "يظهر سبب الموافقة التلقائية على استدعاء أداة، مثل قاعدة إذن مطابقة أو إعداد افتراضي للوكيل.",

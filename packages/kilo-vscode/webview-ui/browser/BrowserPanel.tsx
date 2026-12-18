@@ -304,14 +304,17 @@ const Tools: Component<{ url: string; labels: BrowserLabels }> = (props) => (
   </section>
 )
 
-const Diagnostics: Component<{ logs: string[]; errors: number; labels: BrowserLabels }> = (props) => {
+const Diagnostics: Component<{ logs: string[]; errors: number; loading: boolean; labels: BrowserLabels }> = (props) => {
+  // Navigation clears the logs before the new page can report any. Removing the row in between
+  // resizes the viewport twice and restarts capture for a size the user never requested.
+  const visible = createMemo<boolean>((shown) => !!props.logs.length || !!props.errors || (shown && props.loading), false)
   const entries = createMemo(() => {
     const counts = new Map<string, number>()
     for (const text of props.logs) counts.set(text, (counts.get(text) ?? 0) + 1)
     return Array.from(counts, ([text, count]) => ({ text, count }))
   })
   return (
-    <Show when={props.logs.length || props.errors}>
+    <Show when={visible()}>
       <Collapsible variant="ghost" class="am-browser-diagnostics">
         <Collapsible.Trigger>
           <span>{props.errors ? props.labels.errors(props.errors) : props.labels.diagnostics}</span>
@@ -386,7 +389,12 @@ export const BrowserPanel: Component<BrowserPanelProps> = (props) => {
           {(entry) => <Tools url={entry.url} labels={props.labels} />}
         </Show>
       </div>
-      <Diagnostics logs={state()?.logs ?? []} errors={state()?.errors ?? 0} labels={props.labels} />
+      <Diagnostics
+        logs={state()?.logs ?? []}
+        errors={state()?.errors ?? 0}
+        loading={controller.loading()}
+        labels={props.labels}
+      />
     </div>
   )
 }

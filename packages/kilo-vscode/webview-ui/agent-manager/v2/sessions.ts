@@ -1,7 +1,7 @@
 // The sessions of the Agent Manager over the per-directory stores of the panel. A session lives in the store of its
 // directory: a worktree session in the store of the worktree path, a local session in the store of the project root.
 // The sidebar, the tabs and the history read the root sessions of the directories whose stores are shown.
-import type { SessionInfo } from "@opencode/client"
+import type { ModelRef, SessionInfo } from "@opencode/client"
 import { createEffect, createMemo, createSignal, untrack } from "solid-js"
 import type { V2 } from "../../src/v2/scope"
 import { activityOf, sessionActivity, type Activity, type Outcome } from "./activity"
@@ -115,6 +115,7 @@ export function createSessions(input: {
     sessions,
     scope,
     get: (sessionID: string): SessionInfo | undefined => scope(sessionID)?.data.session.get(sessionID),
+    draftModel: (sessionID: string): ModelRef | undefined => scope(sessionID)?.drafts.get(sessionID),
     currentSessionID: current,
     setCurrentSessionID: setCurrent,
     selectSession: (sessionID: string) => setCurrent(sessionID),

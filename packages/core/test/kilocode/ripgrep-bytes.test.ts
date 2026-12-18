@@ -3,13 +3,15 @@ import path from "path"
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Environment } from "@opencode/core/environment/index"
+import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Location } from "@opencode/core/location"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { tmpdir } from "../fixture/tmpdir"
 import { tempLocationLayer } from "../fixture/location"
 import { testEffect } from "../lib/effect"
 
-const it = testEffect(AppNodeBuilder.build(Ripgrep.node, [Location.node.replace(tempLocationLayer)]))
+const it = testEffect(AppNodeBuilder.build(LayerNode.group([Ripgrep.node, Environment.node]), [Location.node.replace(tempLocationLayer)]))
 
 describe("Ripgrep non-UTF-8 matches", () => {
   // A non-UTF-8 path cannot be created portably on Windows, so only the line and submatch bytes shapes have tests.
@@ -27,7 +29,8 @@ describe("Ripgrep non-UTF-8 matches", () => {
           )
 
           const ripgrep = yield* Ripgrep.Service
-          const matches = yield* ripgrep.grep({ cwd: tmp.path, pattern: "needle", limit: 10 })
+          const environment = yield* Environment.Service
+          const matches = yield* ripgrep.grep({ environment, cwd: tmp.path, pattern: "needle", limit: 10 })
 
           expect(matches).toHaveLength(1)
           expect(matches[0]?.text).toBe("needle:\uFFFD\n")
@@ -47,7 +50,8 @@ describe("Ripgrep non-UTF-8 matches", () => {
           )
 
           const ripgrep = yield* Ripgrep.Service
-          const matches = yield* ripgrep.grep({ cwd: tmp.path, pattern: "(?-u:.)", limit: 10 })
+          const environment = yield* Environment.Service
+          const matches = yield* ripgrep.grep({ environment, cwd: tmp.path, pattern: "(?-u:.)", limit: 10 })
 
           expect(matches).toHaveLength(1)
           expect(matches[0]?.submatches.at(-1)).toEqual({ text: "\uFFFD", start: 4, end: 5 })

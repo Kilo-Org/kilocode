@@ -17,6 +17,7 @@ import { BUDGET } from "../src/agent-manager/command-budget"
 import { simpleGit } from "simple-git"
 import { parseWorktreeList } from "../src/agent-manager/git-import"
 import { pathKey } from "../src/agent-manager/project/paths"
+import { WorktreeCreationBatch } from "../src/agent-manager/worktree-batch"
 import { failure } from "./setup/failure"
 
 // Each test gets its own temp directory -- no shared state, safe to run in parallel.
@@ -534,6 +535,56 @@ describe("WorktreeManager.createWorktree", () => {
     expect(existsSync(result.path)).toBe(true)
     expect(parseWorktreeList(await simpleGit(root).raw(["worktree", "list", "--porcelain"]))
       .some((entry) => pathKey(entry.path) === pathKey(result.path))).toBe(true)
+  })
+
+  it("reuses the checkout worker decision for a batch and re-reads it for the next request", async () => {
+    const root = await createTempRepo()
+    const hook = path.join(root, ".git", "hooks", "post-checkout")
+    const file = path.join(root, "workers")
+    await fs.writeFile(hook, `#!/bin/sh\ngit config --get checkout.workers > "${file}"\n`)
+    await fs.chmod(hook, 0o755)
+
+    const mgr = createManager(root)
+    const batch = new WorktreeCreationBatch()
+
+    await mgr.createWorktree({ branchName: "batched-first" }, batch)
+    expect((await fs.readFile(file, "utf8")).trim()).toBe("4")
+
+    // The batch keeps the decision it made for its first worktree.
+    gitExec(["git", "-C", root, "config", "checkout.workers", "1"])
+    await mgr.createWorktree({ branchName: "batched-second" }, batch)
+    expect((await fs.readFile(file, "utf8")).trim()).toBe("4")
+
+    await mgr.createWorktree({ branchName: "next-request" })
+    expect((await fs.readFile(file, "utf8")).trim()).toBe("1")
+  }, 60_000)
+
+  it("selects the default base branch per creation request, not per worktree", async () => {
+    const root = await createTempRepo()
+    const mgr = createManager(root)
+    const batch = new WorktreeCreationBatch()
+
+    const first = await mgr.createWorktree({ branchName: "on-main" }, batch)
+    expect(first.parentBranch).toBe("main")
+
+    // The batch keeps the base it resolved for its first worktree.
+    gitExec(["git", "-C", root, "checkout", "-b", "next-base"])
+    const batched = await mgr.createWorktree({ branchName: "still-main" }, batch)
+    expect(batched.parentBranch).toBe("main")
+
+    const next = await mgr.createWorktree({ branchName: "on-next" })
+    expect(next.parentBranch).toBe("next-base")
+  }, 60_000)
+
+  it("retries an unavailable base and still validates later branch names in the batch", async () => {
+    const root = await createTempRepo()
+    const mgr = createManager(root)
+    const batch = new WorktreeCreationBatch()
+    const request = { branchName: "worker", baseBranch: "next" }
+    await expect(mgr.createWorktree(request, batch)).rejects.toThrow("Could not resolve start point")
+    gitExec(["git", "-C", root, "branch", "next"])
+    expect((await mgr.createWorktree(request, batch)).parentBranch).toBe("next")
+    await expect(mgr.createWorktree({ ...request, branchName: "invalid..name" }, batch)).rejects.toThrow()
   })
 })
 
@@ -1794,6 +1845,23 @@ describe("WorktreeManager.createWorktree advanced", () => {
     const worktreeHead = (await simpleGit(result.path).revparse(["HEAD"])).trim()
 
     expect(worktreeHead).toBe(remoteHead)
+  })
+
+  it("bypasses a warm base cache on restart and refuses to reuse stale tracking refs", async () => {
+    const { bare, clone } = await createTempRepoWithOrigin()
+    const manager = createManager(clone)
+    await manager.prefetchBase("main")
+    const git = simpleGit(clone)
+    const before = await git.revparse(["origin/main"])
+    await git.raw(["commit", "--allow-empty", "-m", "remote update"])
+    const head = await git.revparse(["HEAD"])
+    await git.push("origin", "main")
+    await git.raw(["update-ref", "refs/remotes/origin/main", before])
+    const opts = { baseBranch: "main", freshBase: { remote: "origin" } }
+    const result = await manager.createWorktree(opts)
+    expect(await simpleGit(result.path).revparse(["HEAD"])).toBe(head)
+    await git.remote(["set-url", "origin", path.join(bare, "missing")])
+    await expect(manager.createWorktree(opts)).rejects.toThrow()
   })
 
   it("does not fetch with an inherited GIT_SSH_COMMAND", async () => {

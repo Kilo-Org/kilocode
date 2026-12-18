@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Config } from "@opencode/core/config"
+import { Flag } from "@opencode/core/flag"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { SkillPlugin } from "@opencode/core/plugin/skill"
 import { Skill } from "@opencode/core/skill"
@@ -7,10 +8,11 @@ import { Document, Info } from "@opencode/schema/config"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Effect, Layer, Stream } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
+import { hostEnvironmentLayer } from "../../core/test/fixture/environment"
 import { host } from "../../core/test/plugin/host"
 import { KiloSkillConfigPlugin } from "../src/skill/config"
 
-const it = testEffect(AppNodeBuilder.build(Skill.node))
+const it = testEffect(Layer.merge(AppNodeBuilder.build(Skill.node), hostEnvironmentLayer))
 const config = Layer.succeed(
   Config.Service,
   Config.Service.of({
@@ -33,7 +35,7 @@ describe("Kilo builtin config skill", () => {
     Effect.gen(function* () {
       const skill = yield* Skill.Service
       const ctx = context(skill)
-      yield* SkillPlugin.Plugin.effect(ctx).pipe(Effect.provide(config))
+      yield* SkillPlugin.Plugin.effect(ctx).pipe(Effect.provide(config), Effect.provide(Flag.testLayer([])))
       expect((yield* skill.list()).map((item) => String(item.id))).toEqual(["opencode", "report"])
 
       yield* KiloSkillConfigPlugin.Plugin.effect(ctx)
@@ -59,7 +61,7 @@ describe("Kilo builtin config skill", () => {
     Effect.gen(function* () {
       const skill = yield* Skill.Service
       const ctx = context(skill)
-      yield* SkillPlugin.Plugin.effect(ctx).pipe(Effect.provide(config))
+      yield* SkillPlugin.Plugin.effect(ctx).pipe(Effect.provide(config), Effect.provide(Flag.testLayer([])))
       yield* KiloSkillConfigPlugin.Plugin.effect(ctx)
       yield* skill.transform((editor) => {
         editor.add(

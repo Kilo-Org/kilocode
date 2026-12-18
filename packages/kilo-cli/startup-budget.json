@@ -1,5 +1,5 @@
 {
-  "$comment": "Startup ratchet budgets (#15244), read by script/startup.ts (`bun run startup`). Values are milliseconds. `plugins`: median activation time of each Kilo plugin while the local Kilo API answers after `latency` ms. `overhead`: median time until all Location plugins are active with the Kilo host overrides, minus the median without them. `modules`: median time for a fresh process to import the upstream server routes and the Kilo host (every Kilo server plugin and its dependencies), minus the median without the host. `warmups` boots of each kind run before the `runs` measured ones. Each budget is the measured value plus a small margin; `overhead` is a difference of two noisy medians, so its margin covers about three standard deviations of its expected spread at 25 boots (about 7 ms, from a 52 ms mean and a 12 ms standard deviation over 42 CI runs measured with 5 boots, 10 of them over the former 60 ms budget). Raise a budget only with the reason in the PR that needs it, and lower it when a change makes startup faster.",
+  "$comment": "Startup ratchet budgets (#15244), read by script/startup.ts (`bun run startup`). Values are milliseconds. `plugins`: median activation time of each Kilo plugin while the local Kilo API answers after `latency` ms. `overhead`: median time until all Location plugins are active with the Kilo host overrides, minus the median without them. `modules`: median time to import the Kilo host (every Kilo server plugin and its dependencies) immediately after importing the upstream server routes in each fresh process. `warmups` boots of each kind run before the `runs` measured ones. Each budget is the measured value plus a small margin; `overhead` is a difference of two noisy medians, so its margin covers about three standard deviations of its expected spread at 25 boots (about 7 ms, from a 52 ms mean and a 12 ms standard deviation over 42 CI runs measured with 5 boots, 10 of them over the former 60 ms budget). Raise a budget only with the reason in the PR that needs it, and lower it when a change makes startup faster.",
   "latency": 300,
   "warmups": 3,
   "runs": 25,
@@ -7,7 +7,7 @@
   "plugins": {
     "kilocode.handshake": 50,
     "kilocode.auto-approve": 10,
-    "kilocode.gateway": 50,
+    "kilocode.gateway.managed": 50,
     "kilocode.provider-usage": 10,
     "kilocode.openai": 10,
     "kilocode.marketplace": 10,
@@ -15,7 +15,9 @@
     "kilocode.session-sync": 10,
     "kilocode.remote": 10,
     "kilocode.skill": 10,
+    "kilocode.home-memory": 10,
     "kilocode.skill-config": 10,
+    "kilocode.project-rules": 10,
     "kilocode.agent": 10,
     "kilocode.tool-todo": 10,
     "kilocode.tool-write": 10,
@@ -28,11 +30,12 @@
     "kilocode.settings": 10,
     "kilocode.branch-name": 10,
     "kilocode.agent-manager": 10,
+    "kilocode.terminal-activity": 10,
     "kilocode.background-jobs": 10,
     "kilocode.session-drain": 10,
+    "kilocode.retention": 10,
     "kilocode.recall": 10,
     "kilocode.indexing": 30,
-    "kilocode.pages": 10,
     "kilocode.review": 10,
     "kilocode.plan": 10,
     "kilocode.goal": 10,
@@ -43,6 +46,7 @@
     "kilocode.recap": 10,
     "kilocode.request-identity": 10,
     "kilocode.gateway.policy": 15,
+    "kilocode.gateway.organization-policy": 10,
     "kilo.agent": 50,
     "kilo.agent.ceiling": 50,
     "kilocode.gateway.options": 10,
@@ -50,7 +54,8 @@
     "kilocode.request-identity.referer": 10,
     "kilocode.sandbox": 10,
     "kilocode.subagent-delegation": 10,
-    "kilocode.soul": 10
+    "kilocode.soul": 10,
+    "kilocode.project-ignore": 10
   },
   "overhead": 75,
   "modules": 180

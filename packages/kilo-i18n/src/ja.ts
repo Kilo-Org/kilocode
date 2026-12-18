@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm エージェント",
+  "agentManager.worker.add": "Swarm エージェントを追加…",
+  "agentManager.worker.new": "新規 Swarm エージェント…",
+  "agentManager.worker.start": "Swarm エージェントを開始",
+  "agentManager.worker.joins": "親セッション:",
+  "agentManager.worker.choose": "親セッションを選択",
+  "agentManager.worker.unavailable": "セッションを利用できません",
+  "agentManager.worker.hint": "親セッションを中断せずにボードとメモ帳を共有します。",
+  "session.model.connecting": "モデルに接続しています…",
+  "session.model.switch": "モデルを切り替え…",
+  "session.provider.unavailable": "プロバイダーを一時的に利用できません",
+  "session.retry.countdown": "{{seconds}} 秒後に再試行します",
+  "session.model.connectionFailed": "Kilo は {{model}} に接続できませんでした。",
+  "session.model.unavailable": "Kilo は {{model}} に接続できませんでした。再試行するか、別のモデルを選択してください。",
+
+  "settings.aboutKiloCode.sessionSync.title": "セッションを Kilo Cloud と同期",
+  "settings.aboutKiloCode.sessionSync.description":
+    "会話をバックアップして、スマートフォンで確認したり、Cloud Agent で続きを進めたりできます。Remote コントロールを有効にすると、スマートフォンやブラウザーから実行中のデスクトップセッションを操作することもできます。",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "個人の設定",
+  "settings.aboutKiloCode.sessionSync.off":
+    "このデバイスの新しいセッションや変更は Kilo Cloud に同期されません。",
+  "settings.aboutKiloCode.sessionSync.unavailable": "利用できません",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "「{{organization}}」では同期がオフになっています。所属組織では、ローカルセッションを Kilo Cloud と同期することは許可されていません。",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "所属組織では、ローカルセッションを Kilo Cloud と同期することは許可されていません。",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "詳細な使用統計については、",
   "provider.connect.kiloGateway.byok.link": "Kilo's Gateway経由でBYOK",
@@ -226,4 +253,11 @@ export const dict = {
   "session.recap.label": "要約",
   "session.recap.generating": "前回の続きを要約しています…",
   "session.recap.dismiss": "閉じる",
+
+  // Side question (/btw)
+  "session.btw.description": "会話に追加せずに補足の質問をする",
+  "session.btw.generating": "考え中…",
+  "session.btw.empty": "回答が返されませんでした。",
+  "session.btw.copy": "回答をコピー",
+  "session.btw.dismiss": "閉じる",
 }

@@ -6,10 +6,12 @@ import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Session } from "@opencode/core/session"
 import type { AssertInput } from "@opencode/plugin/permission"
 import { Document } from "@opencode/schema/config"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
 import { SessionID } from "@opencode/schema/session-id"
 import { Tool } from "@opencode/schema/tool"
 import { DateTime, Effect, Exit, Queue, Schema, Scope, Stream } from "effect"
+import { withEnv } from "../../core/test/fixture/env"
 import { KiloBoard } from "../src/board"
 import { BoardContext } from "../src/board/context"
 import { BoardNotice } from "../src/board/notice"
@@ -18,6 +20,7 @@ import { fixture } from "./board/support"
 
 type Handlers = Record<string, (input: unknown, context: { error: (type: string, message: string) => unknown }) => Effect.Effect<unknown, unknown>>
 type Hook = (event: Record<string, unknown>) => Effect.Effect<void, unknown>
+type BoardEvent = { type: string; data: Record<string, unknown> }
 
 const root = SessionID.make("ses_root")
 
@@ -37,7 +40,7 @@ async function boot(options: { enabled?: boolean } = {}) {
   const emitted: KiloBoardRpc.Changed[] = []
   const handlers: { value?: Handlers } = {}
   const reloads = { count: 0 }
-  const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+  const events = await Effect.runPromise(Queue.unbounded<Stream.Stream<BoardEvent>>())
   const active = new Set<string>(["ses_child", "ses_sibling"])
   const jobs = new Map<string, Job.Info>()
   const hook = (name: string, callback: Hook) =>
@@ -46,7 +49,7 @@ async function boot(options: { enabled?: boolean } = {}) {
       return { dispose: Effect.void }
     })
   const ctx = {
-    location: { directory: board.directory },
+    location: { directory: board.directory, project: { id: "p" } },
     storage: board.storage,
     rpc: {
       register: (_: unknown, value: Handlers) =>
@@ -68,7 +71,7 @@ async function boot(options: { enabled?: boolean } = {}) {
           return input.agent === "denied" ? Effect.fail(new Tool.Error({ message: "denied" })) : Effect.void
         }),
     },
-    event: { subscribe: () => Stream.fromQueue(events) },
+    event: { subscribe: () => Stream.flatten(Stream.fromQueue(events)) },
   }
   const config = {
     entries: () =>
@@ -88,6 +91,7 @@ async function boot(options: { enabled?: boolean } = {}) {
         projectID: member.projectID,
         title: member.title,
         agent: member.agent,
+        metadata: member.epic ? { [KiloAgentManagerRpc.SWARM_METADATA_KEY]: member.epic } : undefined,
         location: { directory: member.directory },
         time: { created: DateTime.makeUnsafe(member.created), updated: DateTime.makeUnsafe(member.created) },
       })
@@ -127,6 +131,7 @@ async function boot(options: { enabled?: boolean } = {}) {
         agent: (options.agent ?? "code") as never,
         messageID: (options.messageID ?? `msg_${Math.random()}`) as never,
         id: (options.id ?? `call_${Math.random()}`) as never,
+        tool: { call: () => Effect.die("Unexpected nested tool call") },
         progress: () => Effect.void,
       }),
     )
@@ -135,9 +140,11 @@ async function boot(options: { enabled?: boolean } = {}) {
     await Effect.runPromise(Effect.forEach(hooks[name] ?? [], (callback) => callback(event), { discard: true }))
     return event
   }
-  const publish = async (event: { type: string; data: Record<string, unknown> }) => {
-    await Effect.runPromise(Queue.offer(events, event))
-    await Bun.sleep(5)
+  const publish = async (event: BoardEvent) => {
+    // The subscriber asks for the next event after finishing this one.
+    const done = Promise.withResolvers<void>()
+    await Effect.runPromise(Queue.offer(events, Stream.make(event).pipe(Stream.onEnd(Effect.sync(done.resolve)))))
+    return done.promise
   }
   return { board, setting, tools, call, trigger, publish, asserts, emitted, handlers, reloads, active, jobs }
 }
@@ -145,6 +152,140 @@ async function boot(options: { enabled?: boolean } = {}) {
 const content = (result: Tool.Result) => JSON.parse(result.content as string)
 
 describe("shared board tools", () => {
+  test("attaching a worktree keeps the coordinator's prior native conversation local and excludes guests", async () => {
+    const host = await Effect.runPromise(
+      withEnv({ KILO_AGENT_MANAGER_HOST: "1", KILO_SWARM_WORKTREES: "1" }, () => Effect.promise(() => boot())),
+    )
+    await host.call("board_post", { to: "ALL", type: "INFO", body: "Existing plan" }, "ses_root")
+    host.board.add({ id: "ses_worker", epic: "ses_root", directory: "/worker" })
+    host.board.add({ id: "ses_nested", parentID: "ses_worker", directory: "/worker" })
+    host.board.add({ id: "ses_other", epic: "ses_root", projectID: "other", directory: "/other" })
+    host.board.add({ id: "ses_guest", directory: "/worker" })
+    const context = (sessionID: string) =>
+      host.trigger("session.context", { sessionID, tools: { board_read: {}, board_post: {} }, system: [], messages: [] })
+    expect((await context("ses_other")).tools).toEqual({})
+    expect((await context("ses_guest")).tools).toEqual({})
+    await context("ses_worker")
+    const read = async (id: string, scope?: string) => content(await host.call("board_read", { scope }, id))
+    const board = await read("ses_worker")
+    expect(board.messages).toEqual([])
+    expect(board.participants.map((member: { id: string }) => member.id)).toEqual(["main", "ses_worker"])
+    expect((await read(root, "local")).messages).toMatchObject([{ body: "Existing plan" }])
+    expect((await read("ses_child")).messages).toMatchObject([{ body: "Existing plan" }])
+    expect((await read("ses_nested")).messages).toEqual([])
+    await expect(read("ses_nested", "swarm")).rejects.toThrow("not a participant")
+    const note = { to: "ses_child", type: "RESULT", body: "Ready" }
+    await expect(host.call("board_post", note, "ses_worker")).rejects.toThrow("not a participant")
+    await host.call("board_post", { ...note, scope: "local" })
+    expect((await read("ses_child")).messages.at(-1)).toMatchObject({ from: "main", body: "Ready" })
+    expect((await read("ses_worker")).messages).toEqual([])
+  })
+
+  test("coalesces local and Swarm bursts independently across retries, reads and automatic resumes", async () => {
+    const host = await Effect.runPromise(
+      withEnv({ KILO_AGENT_MANAGER_HOST: "1", KILO_SWARM_WORKTREES: "1" }, () => Effect.promise(() => boot())),
+    )
+    const worker = "ses_worker"
+    const child = "ses_nested"
+    host.board.add({ id: worker, epic: root, directory: "/worker" })
+    host.board.add({ id: child, parentID: worker, directory: "/worker" })
+    host.board.add({ id: "ses_peer", epic: root, directory: "/peer" })
+    const prepare = async (sessionID: string) => {
+      const event = await host.trigger("session.context", {
+        sessionID, tools: { board_read: {}, board_post: {} }, system: [], messages: [Message.user("continue")],
+      })
+      return (event.system as { text: string }[]).slice(1).map((part) => part.text)
+    }
+    const post = (id: string, to: string, body: string) =>
+      host.call("board_post", { to, type: "INFO", body, scope: id === root ? "swarm" : undefined }, id)
+    const after = async (id: string, tool = "read", result: Tool.Result = { content: "ok" }) => {
+      const event = await host.trigger("tool.execute.after", { sessionID: worker, id, tool, result, status: "completed" })
+      return (event.result as Tool.Result).metadata?.[BoardNotice.key]
+    }
+    await prepare(worker)
+    await prepare("ses_peer")
+    for (let i = 0; i < 24; i++) await post(child, "ALL", `local ${i}`)
+    expect(await prepare(root)).toEqual([])
+    expect(await prepare("ses_peer")).toEqual([])
+    expect(await prepare(worker)).toEqual([BoardContext.local])
+    await post(root, worker, "private decision")
+    expect(await prepare(worker)).toEqual([BoardContext.both])
+    expect(await prepare(worker)).toEqual([BoardContext.both])
+    expect(await prepare(child)).toEqual([])
+    expect(await prepare("ses_peer")).toEqual([])
+    await post(child, "main", "later")
+    expect(await after("call_local")).toBe("local")
+    expect(await after("call_quiet")).toBeUndefined()
+    await post(root, "ALL", "shared")
+    await post(child, "main", "independent")
+    const local = await host.call("board_read", { scope: "local" }, worker)
+    expect(content(local).hasMore).toBe(true)
+    expect(await after("call_both", "board_read", local)).toBe("both")
+    expect(await after("call_quiet2")).toBeUndefined()
+    await post(root, worker, "new")
+    await post(child, "main", "still local")
+    const read = await host.call("board_read", {}, worker)
+    expect(await after("call_read", "board_read", read)).toBe("local")
+    expect(await prepare(worker)).toEqual([])
+    expect(await prepare("ses_peer")).toEqual([BoardContext.pending])
+    await host.trigger("session.experimental.idle", { sessionID: "ses_peer", background: [] })
+    expect(await prepare("ses_peer")).toEqual([])
+    expect(host.emitted.map((event) => event.sessionID)).toEqual([root, root, root])
+    expect(BoardNotice.notice("both")).toContain('scopes "swarm" and "local"')
+    expect(BoardNotice.notice("local")).toContain('scope: "local"')
+    expect(BoardNotice.notice("swarm")).toContain('scope: "swarm"')
+  })
+
+  test("only deleting the owning session removes an ordinary board", async () => {
+    const host = await boot()
+    await host.call("board_post", { to: "main", type: "INFO", body: "Retained" }, "ses_child")
+    await Effect.runPromise(host.handlers.value!.removeEpic({ sessionID: root }, { error: () => undefined }))
+    host.board.sessions.delete("ses_child")
+    await host.publish({ type: "session.deleted", data: { sessionID: "ses_child" } })
+    expect(content(await host.call("board_read", {})).messages).toMatchObject([{ body: "Retained" }])
+
+    host.board.storage.entries.set("board/ses_root2/meta", {})
+    host.board.sessions.delete(root)
+    await host.publish({ type: "session.deleted", data: { sessionID: root } })
+    expect([...host.board.storage.entries.keys()]).toEqual(["board/ses_root2/meta"])
+  })
+
+  test("explicit epic cleanup removes the indexed owner's history, never a worker's shared board", async () => {
+    const host = await Effect.runPromise(
+      withEnv({ KILO_AGENT_MANAGER_HOST: "1", KILO_SWARM_WORKTREES: "1" }, () => Effect.promise(() => boot())),
+    )
+    host.board.add({ id: "ses_worker", epic: root, directory: "/worker" })
+    await host.trigger("session.context", { sessionID: "ses_worker", tools: { board_read: {} }, system: [], messages: [] })
+    await host.call("board_post", { to: "main", type: "INFO", body: "Shared" }, "ses_worker")
+    const remove = (sessionID: string) =>
+      Effect.runPromise(host.handlers.value!.removeEpic({ sessionID }, { error: () => undefined }))
+    await remove("ses_worker")
+    host.board.sessions.delete("ses_worker")
+    await host.publish({ type: "session.deleted", data: { sessionID: "ses_worker" } })
+    expect(content(await host.call("board_read", {})).messages).toMatchObject([{ body: "Shared" }])
+    await remove(root)
+    expect(host.board.storage.entries.size).toBe(0)
+  })
+
+  test("board and notice storage failures do not stop cleanup or later configuration updates", async () => {
+    const host = await boot()
+    const storage = host.board.storage
+    storage.entries.set("notice/ses_root/call", 1)
+    storage.entries.set("notice/ses_child/call", 1)
+    const scan = storage.scan
+    storage.scan = (options) => (options.prefix === `board/${root}/` ? Effect.die("scan failed") : scan(options))
+    const remove = storage.remove
+    storage.remove = (key) => (key.startsWith("notice/ses_child/") ? Effect.die("remove failed") : remove(key))
+
+    await host.publish({ type: "session.deleted", data: { sessionID: root } })
+    expect(storage.entries.has("notice/ses_root/call")).toBe(false)
+    await host.publish({ type: "session.deleted", data: { sessionID: "ses_child" } })
+    expect(storage.entries.has("notice/ses_child/call")).toBe(true)
+    host.setting.enabled = false
+    await host.publish({ type: "config.updated", data: {} })
+    expect(Object.keys(host.tools())).toEqual([])
+  })
+
   test("registers both tools by default, with the descriptions and parameters", async () => {
     const host = await boot()
     const tools = host.tools()
@@ -152,9 +293,7 @@ describe("shared board tools", () => {
     // Direct calls keep the client rendering; the tools are also callable inside Code Mode `execute`.
     expect(tools.board_read.options).toEqual({ direct: true })
     expect(tools.board_post.options).toEqual({ direct: true })
-    expect(tools.board_read.description).toStartWith(
-      "Read the shared board for this main session and its subagent children when peer context is relevant",
-    )
+    expect(tools.board_read.description).toContain("including across managed worktrees")
     expect(tools.board_post.description).toEndWith("The complete formatted message must fit within 4 KiB.")
   })
 
@@ -250,7 +389,11 @@ describe("shared board tools", () => {
     host.jobs.set("ses_child", { id: "ses_child", type: "subagent", status: "completed", started_at: 1 })
     const finished = await request()
     expect(Object.keys(finished.tools as object)).toEqual(["board_read"])
-    expect(finished.system).toEqual([{ type: "text", text: BoardContext.readOnly }])
+    // The child's last finding still matters when its job has just finished.
+    expect(finished.system).toEqual([
+      { type: "text", text: BoardContext.readOnly },
+      { type: "text", text: BoardContext.local },
+    ])
     await expect(host.call("board_post", note)).rejects.toThrow("finished")
     expect(content(await host.call("board_post", note, root, identity)).id).toBe(sent.id)
     expect(content(await host.call("board_read", {})).messages).toHaveLength(3)
@@ -278,9 +421,53 @@ describe("shared board tools", () => {
       messages: [],
     })
     expect(offered.system).toEqual([{ type: "text", text: BoardContext.instructions }])
-    expect(BoardContext.instructions.split("\n")).toHaveLength(11)
+    expect(BoardContext.instructions).toContain('board_post({to: "ALL"')
+    expect(BoardContext.instructions).toContain("Subagents report automatically when idle")
+    expect(BoardContext.instructions).not.toContain("Agent Manager")
     const hidden = await host.trigger("session.context", { sessionID: "ses_sibling", tools: {}, system: [], messages: [] })
     expect(hidden.system).toEqual([])
+  })
+
+  test("replays a Swarm start notice on retries until a tool runs or the session finishes", async () => {
+    const host = await Effect.runPromise(
+      withEnv({ KILO_AGENT_MANAGER_HOST: "1", KILO_SWARM_WORKTREES: "1" }, () => Effect.promise(() => boot())),
+    )
+    const sessionID = "ses_worker"
+    host.board.add({ id: sessionID, epic: root, directory: "/worker" })
+    const prepare = async () => {
+      const event = await host.trigger("session.context", {
+        sessionID, tools: { board_read: {}, board_post: {} }, system: [], messages: [Message.user("continue")],
+      })
+      return event.system
+    }
+    const post = () => host.call("board_post", { scope: "swarm", to: "ALL", type: "INFO", body: "private decision" })
+    const notice = { type: "text", text: BoardContext.pending }
+    await prepare()
+    await post()
+    expect(await prepare()).toContainEqual(notice)
+    // The failed request never reached a tool. The runner builds a fresh context from the same transcript.
+    const retry = await prepare()
+    expect(retry).toContainEqual(notice)
+    expect(JSON.stringify(retry)).not.toContain("private decision")
+    await host.trigger("session.experimental.idle", { sessionID, background: [] })
+    expect(await prepare()).not.toContainEqual(notice)
+
+    await post()
+    expect(await prepare()).toContainEqual(notice)
+    const first = await host.trigger("tool.execute.after", {
+      sessionID, id: "call_1", tool: "read", status: "completed", result: { content: "ok" },
+    })
+    expect(first.result).toEqual({ content: "ok" })
+    expect(await prepare()).not.toContainEqual(notice)
+
+    await post()
+    expect(await prepare()).toContainEqual(notice)
+    await post()
+    const tool = await host.trigger("tool.execute.after", {
+      sessionID, id: "call_2", tool: "read", status: "completed", result: { content: "ok" },
+    })
+    expect(tool.result).toEqual({ content: "ok", metadata: { [BoardNotice.key]: "swarm" } })
+    expect(await prepare()).not.toContainEqual(notice)
   })
 
   test("flags the next tool result after addressed activity once, for the model only", async () => {

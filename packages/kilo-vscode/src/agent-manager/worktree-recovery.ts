@@ -26,7 +26,7 @@ export interface RecoveryHost {
    * user just repaired can sit parked for the rest of a quarantine window — up to half an hour of
    * badges that do not move, which is the symptom the recovery action was clicked to end.
    */
-  refresh: (worktreeId: string) => void
+  refresh: (worktreeId: string, projectId: string) => void
   /** Reveal a path in the OS file manager. A no-op on hosts where that is meaningless. */
   reveal: (path: string) => void
   /** Tear down backend PTYs/instance state rooted at a worktree before its directory is staged. */
@@ -75,7 +75,7 @@ export async function restoreWorktree(ctx: ProjectContext, host: RecoveryHost, w
   }
   ctx.stale.delete(worktreeId)
   await host.reconcile(ctx)
-  host.refresh(worktreeId)
+  host.refresh(worktreeId, ctx.id)
   host.push()
   host.log(`Restored worktree ${worktreeId} (${worktree.branch})`)
 }
@@ -104,13 +104,25 @@ export async function cleanOrphans(ctx: ProjectContext, host: RecoveryHost, path
   let failed = 0
   let removedBytes = 0
   let sizeKnown = true
+  let cancelledRun = false
   pauseOrphanSizes(ctx)
   try {
     await host.withProgress("Removing leftover worktree folders", async (cancelled) => {
       const fresh = await host.reconcile(ctx)
-      const known = new Set(fresh?.orphans.map((orphan) => orphan.path) ?? [])
+      if (cancelled()) {
+        cancelledRun = true
+        return
+      }
+      if (!fresh || fresh.degraded) {
+        failed = paths.length
+        return
+      }
+      const known = new Set(fresh.orphans.map((orphan) => orphan.path))
       for (const target of paths) {
-        if (cancelled()) break
+        if (cancelled()) {
+          cancelledRun = true
+          break
+        }
         if (!known.has(target)) {
           host.log(`Ignored cleanup for a path that is not a known orphan: ${target}`)
           continue
@@ -143,8 +155,10 @@ export async function cleanOrphans(ctx: ProjectContext, host: RecoveryHost, path
   // Unconditional: this refreshes the report after failures *and* is what restarts the size pass that
   // was paused above, for the leftovers that are still on disk.
   await host.reconcile(ctx)
-  if (removed > 0) host.push()
-  notifyCleanupResult(host, removed, failed, paths.length, sizeKnown ? removedBytes : undefined)
+  host.push()
+  // A cancelled cleanup says nothing about the folders it never reached, so it reports no result at
+  // all: a success would hide the remainder and a failure would blame folders the user still sees.
+  if (!cancelledRun) notifyCleanupResult(host, removed, failed, sizeKnown ? removedBytes : undefined)
   host.log(`Removed ${removed} orphaned worktree director${removed === 1 ? "y" : "ies"}`)
 }
 
@@ -152,19 +166,19 @@ function notifyCleanupResult(
   host: RecoveryHost,
   removed: number,
   failed: number,
-  total: number,
   bytes: number | undefined,
 ): void {
+  if (!removed && !failed) return
   const size = bytes !== undefined ? ` (${formatBytes(bytes)})` : ""
-  if (failed === 0 && removed === total) {
+  if (failed === 0) {
     host.notifyResult("info", `Removed ${removed} folder${removed === 1 ? "" : "s"}${size}`)
     return
   }
   if (removed > 0) {
-    host.notifyResult("warning", `Removed ${removed} of ${total}, ${failed} failed`)
+    host.notifyResult("warning", `Removed ${removed} of ${removed + failed}, ${failed} failed`)
     return
   }
-  host.notifyResult("error", `Failed to remove ${total} folder${total === 1 ? "" : "s"}`)
+  host.notifyResult("error", `Failed to remove ${failed} folder${failed === 1 ? "" : "s"}`)
 }
 
 /** Apparent size formatted for a completion notification, e.g. `1.2 GB`. */

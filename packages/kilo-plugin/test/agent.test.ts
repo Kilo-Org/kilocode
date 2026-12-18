@@ -20,7 +20,7 @@ import { Global } from "@opencode/util/global"
 import { agentHost, host } from "../../core/test/plugin/host"
 import { testEffect } from "../../core/test/lib/effect"
 import { KiloAgentPlugin } from "../src/agent"
-import { KiloReview } from "../src/review"
+import { generatePrompt } from "../src/review/prompt"
 
 const it = testEffect(AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, FSUtil.node, Global.node])))
 
@@ -175,6 +175,8 @@ describe("KiloAgentPlugin", () => {
       expect(effect("question", "*")).toBe("allow")
       expect(effect("skill", "review")).toBe("allow")
       expect(effect("external_directory", path.join(global.data, "tool-output", "*"))).toBe("allow")
+      expect(effect("external_directory", path.join(global.data, "scratchpads", "ses_parent", "*"))).toBe("allow")
+      expect(effect("edit", path.join(global.data, "scratchpads", "ses_parent", "plan.md"))).toBe("deny")
       expect(effect("external_directory", "/outside/*")).toBe("deny")
     }),
   )
@@ -273,20 +275,25 @@ describe("KiloAgentPlugin", () => {
     Effect.gen(function* () {
       yield* configure({})
       const rules = yield* permissions("explore")
-      const commands = [...KiloReview.template("").matchAll(/`(git [^`]*<merge-base>[^`]*)`/g)].map(
-        ([, command]) => command,
-      )
-      // Every documented command must work under the review subagent's policy, and the scope
-      // bullets must keep the merge base: a bare `git diff` would pass the allowlist while
-      // silently dropping the review scope.
-      expect(commands.length).toBeGreaterThanOrEqual(2)
-      expect([...KiloReview.template("").matchAll(/For (?:branch|worktree) review, use `([^`]+)`/g)].map(([, c]) => c)).toEqual([
-        "git diff <merge-base>",
-        "git diff <merge-base>",
-      ])
+      const base = { ref: "origin/v2", source: "reflog" } as const
+      const resolved = { branch: "feature", base, files: [], size: { lines: 0, files: 0, tier: "small" } } as const
+      const prompts = [
+        generatePrompt({ args: { effort: "normal", guidance: "" }, scope: { target: "branch", ...resolved } }),
+        generatePrompt({ args: { effort: "normal", guidance: "" }, scope: { target: "worktree", ...resolved } }),
+      ]
+      const commands = prompts.flatMap((text) => [...text.matchAll(/`(git [^`]*)`/g)].map(([, command]) => command))
+      // Every documented command must work under the review subagent's policy, and the branch and worktree reads
+      // must keep the merge base: a bare `git diff` would pass the allowlist while silently dropping the review scope.
+      expect(commands.length).toBeGreaterThanOrEqual(4)
+      for (const text of prompts) expect(text).toContain("`git diff <merge-base>`")
       for (const command of commands)
         expect(
-          Permission.evaluate("shell", command.replaceAll("<merge-base>", "abc1234").replaceAll("<file>", "a.ts"), rules)
+          Permission.evaluate(
+            "shell",
+            // The prompt shell-quotes refs; the shell strips the quotes before the command runs.
+            command.replaceAll("<merge-base>", "abc1234").replaceAll("<file>", "a.ts").replaceAll("'", ""),
+            rules,
+          )
             .effect,
         ).toBe("allow")
     }),
@@ -389,6 +396,7 @@ describe("KiloAgentPlugin", () => {
       expect(effect("edit", ".kilo2/plans/1000-cache-plan.md")).toBe("allow")
       expect(effect("edit", "plans/cache.md")).toBe("allow")
       expect(effect("edit", ".kilo2/plans/notes.txt")).toBe("deny")
+      expect(effect("edit", path.join(global.data, "scratchpads", "ses_parent", "plan.md"))).toBe("deny")
       expect(effect("edit", path.join(directory, "cache.md"))).toBe("allow")
       expect(effect("external_directory", path.join(directory, "*"))).toBe("allow")
       expect(effect("edit", path.join(global.home, ".opencode", "plan", "cache.md"))).toBe("deny")

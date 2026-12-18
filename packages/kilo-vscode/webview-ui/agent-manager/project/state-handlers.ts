@@ -41,7 +41,7 @@ export function createProjectStateHandlers(opts: {
 
   /** A browser action in the shown session of the active project reveals the side panel. */
   const browser = (msg: ExtensionMessage) => {
-    if (msg.type !== "agentManager.browserState") return
+    if (msg.type !== "agentManager.browserState" || !msg.reveal) return
     if (msg.status === "closed" || msg.status === "error") return
     if (msg.projectId !== undefined && msg.projectId !== opts.activeProject()) return
     if (msg.sessionId !== opts.currentSession()) return

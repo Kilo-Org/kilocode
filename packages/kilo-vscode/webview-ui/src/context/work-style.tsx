@@ -9,6 +9,7 @@ import {
   type ParentComponent,
 } from "solid-js"
 import type { WorkStyle, WorkStyleState } from "../../../src/shared/work-style-presets"
+import { readableMessage } from "../v2/error"
 import { useLanguage } from "./language"
 import { useVSCode } from "./vscode"
 import { resolveWorkStyleOnboarding } from "./work-style-state"
@@ -57,7 +58,7 @@ export const WorkStyleProvider: ParentComponent = (props) => {
     showToast({
       variant: "error",
       title: language.t("common.requestFailed"),
-      description: message.message,
+      description: readableMessage(message.message, language.t),
       persistent: message.rollbackFailed,
     })
   })

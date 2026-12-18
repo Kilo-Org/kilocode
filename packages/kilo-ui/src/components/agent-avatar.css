@@ -9,22 +9,26 @@
   color: color-mix(in oklch, var(--agent-avatar-a), var(--agent-avatar-b));
   fill: currentColor;
 
-  /* Unlit dots stay faintly visible, like the spinner's outer ring, but low
-     enough that the lit glyph stays readable. */
-  circle {
+  g {
     opacity: 0.1;
   }
 
-  circle[data-lit] {
-    opacity: 1;
+  &[data-status="running"] g {
+    opacity: 0.35;
   }
 
-  /* While running, the glyph stays solid and the frame dots shimmer around
-     it. The peak is bright enough to read as activity at a glance, while the
-     desynced phases keep the lit glyph recognizable. */
-  &[data-status="running"] circle:not([data-lit]) {
-    animation: agent-avatar-pulse 1.4s ease-in-out infinite both;
-    animation-delay: var(--agent-avatar-delay);
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-status="running"] g {
+      animation: agent-avatar-pulse 1.4s ease-in-out infinite;
+
+      &:nth-of-type(2) {
+        animation-delay: -0.467s;
+      }
+
+      &:nth-of-type(3) {
+        animation-delay: -0.933s;
+      }
+    }
   }
 
   /* Eight well-separated hues: the six VS Code chart colors plus teal and pink,
@@ -71,6 +75,16 @@
   }
 }
 
+@keyframes agent-avatar-pulse {
+  0%,
+  100% {
+    opacity: 0.12;
+  }
+  50% {
+    opacity: 0.65;
+  }
+}
+
 [data-component="board-participant-stack"] {
   display: inline-flex;
   align-items: center;
@@ -85,22 +99,5 @@
     flex: 0 0 18px;
     width: 18px;
     height: 18px;
-  }
-}
-
-@keyframes agent-avatar-pulse {
-  0%,
-  100% {
-    opacity: 0.12;
-  }
-  50% {
-    opacity: 0.65;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-component="agent-avatar"][data-status="running"] circle:not([data-lit]) {
-    animation: none;
-    opacity: 0.35;
   }
 }

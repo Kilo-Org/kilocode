@@ -9,10 +9,20 @@
 import { For, lazy, Show, Suspense } from "solid-js"
 import type { Accessor, JSX } from "solid-js"
 import { SortableTerminalTab } from "./SortableTerminalTab"
+import { TerminalLoadError } from "./TerminalLoadError"
 import type { TerminalStateControls } from "./state"
 
 // Loaded on first terminal mount so `ghostty-web` stays out of initial Agent Manager startup.
-const TerminalTab = lazy(() => import("./TerminalTab").then((mod) => ({ default: mod.TerminalTab })))
+const TerminalTab = lazy(() =>
+  import("./TerminalTab").then(
+    (mod) => ({ default: mod.TerminalTab }),
+    (error: unknown) => {
+      // The webview caches failed module URLs, so opening another tab cannot retry this import.
+      console.warn("[Kilo New] Failed to load the terminal renderer", error)
+      return { default: TerminalLoadError }
+    },
+  ),
+)
 
 /** Serial of the latest focus request addressed to `id`, or 0. Read
  *  inside JSX so the effect re-runs when a request lands. */
@@ -106,7 +116,7 @@ export function renderTerminalTab(deps: TerminalTabRenderDeps): JSX.Element {
  */
 export function renderTerminalLayer(props: {
   state: TerminalStateControls
-  onFocusPrompt: () => void
+  focusOnActivate: () => boolean
   onFocusChange?: (focused: boolean) => void
 }): JSX.Element {
   const layerActive = () => props.state.activeId() !== undefined
@@ -124,13 +134,13 @@ export function renderTerminalLayer(props: {
                   <TerminalTab
                     terminalId={term.id}
                     restartable={term.kind === undefined}
+                    restored={term.restored}
                     active={visible()}
+                    focusOnActivate={props.focusOnActivate()}
                     focusSerial={focusSerial(props.state, term.id)}
                     font={term.font}
                     onFocusChange={focus(props.state, term.id, props.onFocusChange)}
-                    onFocusPrompt={props.onFocusPrompt}
                     onTitleChange={(title) => props.state.setTitle(term.id, title)}
-                    onActivityChange={(state) => props.state.setActivity(term.id, state)}
                   />
                 </Suspense>
               </div>
@@ -157,7 +167,6 @@ export function renderSideTerminalLayer(props: {
   state: TerminalStateControls
   contextKey: Accessor<string>
   visible: Accessor<boolean>
-  onFocusPrompt: () => void
   onFocusChange?: (focused: boolean) => void
 }): JSX.Element {
   return (
@@ -179,11 +188,10 @@ export function renderSideTerminalLayer(props: {
                   font={term.font}
                   status={() => props.state.scriptStatus(term.id)}
                   restartable={term.kind === undefined}
+                  restored={term.restored}
                   pending={term.pending === true}
                   onFocusChange={focus(props.state, term.id, props.onFocusChange)}
-                  onFocusPrompt={props.onFocusPrompt}
                   onTitleChange={(title) => props.state.setTitle(term.id, title)}
-                  onActivityChange={(state) => props.state.setActivity(term.id, state)}
                 />
               </Suspense>
             </div>

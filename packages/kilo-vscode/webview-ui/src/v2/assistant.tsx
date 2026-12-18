@@ -19,6 +19,7 @@ import { partKey, timelinePart } from "../utils/timeline/timeline-parts"
 import { useV2, useV2Optional } from "./client"
 import { displaySettings } from "./display-settings"
 import { isAuthSessionError, isSignedOutError, readableMessage } from "./error"
+import { unavailableModel, type ModelRecovery } from "./model-retry"
 import { tokenThroughputVisible } from "./kilo-settings"
 import { mcpServerFromError } from "./mcp-error"
 import { formatTokenThroughput, type TurnMetadata } from "./message-status"
@@ -27,6 +28,7 @@ import { turnDiffs, type TurnFile } from "./turn-diffs"
 
 export function AssistantMessage(props: {
   message: SessionMessageAssistant
+  recovery?: ModelRecovery
   session: string
   actions?: ToolActions
   /** Instruction files one read loaded, by read tool part ID. */
@@ -232,7 +234,7 @@ export function AssistantMessage(props: {
         </Show>
         {/* A step the user stopped is not a failure: its partial output stays and the run continues or ends. */}
         <Show when={lastChunk() && props.message.error?.type !== "aborted" ? props.message.error : undefined}>
-          {(error) => <ErrorCard error={error()} />}
+          {(error) => <ErrorCard error={error()} recovery={props.recovery} />}
         </Show>
       </div>
     </div>
@@ -241,22 +243,47 @@ export function AssistantMessage(props: {
 
 /** The error card of an assistant step. The message list also uses it for a run that fails before a step. */
 export function ErrorCard(props: {
+  recovery?: ModelRecovery
   error: { type?: string; message: string; status?: number; response?: { body: string } }
 }) {
   const language = useLanguage()
   const vscode = useVSCode()
   const v2 = useV2Optional()
+  const reason = () => {
+    const model = unavailableModel(props.error)
+    if (!model) return readableMessage(props.error, language.t)
+    return language.t(props.recovery ? "session.model.unavailable" : "session.model.connectionFailed", { model })
+  }
   const kilo = () => v2?.data.location.provider.list()?.find((item) => item.id === "kilo")?.name ?? "Kilo Gateway"
   const signIn = () => vscode.postMessage({ type: "openProfile", login: true } satisfies ToHost as never)
   return (
     <Show
       when={isSignedOutError(props.error)}
       fallback={
-        <Card variant="error" class="error-card" role="alert">
+        <Card variant="error" class="error-card">
           <div class="error-card-body">
             <Icon name="warning" size="small" />
-            <div class="error-card-message">{readableMessage(props.error, language.t)}</div>
+            <div class="error-card-message" role="alert">
+              {reason()}
+            </div>
           </div>
+          <Show when={props.recovery}>
+            {(actions) => (
+              <div class="error-card-actions" aria-busy={actions().busy}>
+                <Button variant="primary" size="small" disabled={actions().busy} onClick={() => actions().retry()}>
+                  {language.t("common.retry")}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabled={actions().busy}
+                  onClick={() => actions().switchModel()}
+                >
+                  {language.t("session.model.switch")}
+                </Button>
+              </div>
+            )}
+          </Show>
           <Show when={isAuthSessionError(props.error)}>
             <div class="error-card-actions">
               <Button variant="secondary" size="small" onClick={signIn}>

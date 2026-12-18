@@ -7,7 +7,9 @@ import { AgentAvatarPalette } from "@kilocode/kilo-ui/agent-avatar"
 import { BoardSessionsProvider } from "@kilocode/kilo-ui/context/board-navigation"
 import { ToolChildSessionProvider, type ToolChildSession } from "@kilocode/kilo-ui/tool-child-session"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js"
+import { createStore } from "solid-js/store"
 import type { PromptAttachment, ToHost } from "../../../src/protocol"
+import { bindSurface, PLATFORM_METADATA } from "../../../src/agent-manager/session-create"
 import { REVERT_ERROR_CODE } from "../../../src/shared/revert-error"
 import type { MentionFile } from "../hooks/context-mention-utils"
 import type { GitChangesTarget } from "../hooks/useGitChangesContext"
@@ -17,20 +19,30 @@ import { useLanguage } from "../context/language"
 import { focusPrompt } from "../utils/tab-navigation"
 import { useModelPreferences } from "../context/model-preferences"
 import { useWorkStyleOptional } from "../context/work-style"
-import { getVSCodeAPI } from "../context/vscode"
+import { getVSCodeAPI, useVSCode } from "../context/vscode"
 import { movePromptHistory } from "../hooks/usePromptHistory"
-import { kiloSettings } from "./kilo-settings"
+import { chatMaxWidth, kiloSettings } from "./kilo-settings"
 import { TaskHeader } from "../components/chat/TaskHeader"
 import { SessionDock } from "../components/chat/SessionDockWorking"
-import type { AppendHandler, ReferenceHandler, ReplyHandler, ReviewAppendHandler } from "./append-ready"
+import {
+  registerAppend,
+  type AppendHandler,
+  type ModelHandler,
+  type ReferenceHandler,
+  type ReplyHandler,
+  type ReviewAppendHandler,
+} from "./append-ready"
 import type { ComposerHandle } from "./composer"
 import { promptFiles } from "./prompt-attachments"
 import { transcriptChildren } from "../components/chat/background-agents"
+import { swarmParent } from "../components/chat/swarm-board"
 import { useV2 } from "./client"
 import { useDisplaySettings } from "./display-settings"
 import { createBannerState, ErrorBanner } from "./error-banner"
 import { createRecap } from "./recap"
 import { RecapBanner } from "./recap-banner"
+import { createBtw } from "./btw"
+import { BtwBanner } from "./btw-banner"
 import { createInboxRefresh } from "./inbox-refresh"
 import { sessionMissing } from "./scope"
 import { childTools, createChildSessions } from "./child-session"
@@ -38,16 +50,17 @@ import { MessageList } from "./messages"
 import { PermissionDock } from "./permission"
 import { createPermissionPresentation } from "./permission-presentation"
 import { PromptInput, setPromptDraft, type SendTarget } from "./prompt"
+import { QuestionDock } from "./question"
 import { answerQuestion } from "./question-answer"
 import { createRevertQueue, EMPTY_DRAFT, redoTarget, restoredDraft, type ComposerDraft } from "./revert"
 import { sendBinding } from "./send-binding"
 import { createSelection, Selectors } from "./selectors"
 import type { ManagerContext } from "./shortcut-hint"
 import { settledLoader, startingLoader } from "./session-loading"
-import { createAutoApprove } from "./auto-approve"
 import { createSandbox } from "./sandbox"
 import { createBackgroundJobs } from "./background-jobs"
 import { createWorking } from "./working"
+import { retryInput, retryTarget } from "./model-retry"
 import { createGoal } from "./goal"
 import { createPending } from "./pending"
 import { promptInterrupt, type SendMode } from "./pending-actions"
@@ -100,6 +113,8 @@ export function SessionView(props: {
   onReferenceReady?: (add: ReferenceHandler | undefined) => void
   /** Receives the composer for editor and terminal context actions, and undefined when that composer unmounts. */
   onComposerReady?: (composer: ComposerHandle | undefined) => void
+  /** Receives a reader for the model the composer shows for the active session, and undefined on unmount. */
+  onModelReady?: (model: ModelHandler | undefined) => void
   /** Receives each prompt the server admitted, with the model it runs on. */
   onPrompted?: (sessionID: string, text: string, model: ModelRef | undefined) => void
   /** Forks the session before a user message; each message shows the action when set. */
@@ -162,7 +177,10 @@ export function SessionView(props: {
   const boardSessions = (id: string) =>
     [id, ...v2.data.session.family(id)].flatMap((item) => {
       const info = v2.data.session.get(item)
-      return info ? [{ id: info.id, parentID: info.parentID, title: info.title }] : []
+      if (!info) return []
+      const parent = swarmParent(info)
+      const node = { id: info.id, parentID: info.parentID ?? parent, title: info.title }
+      return parent ? [node, { id: parent, title: v2.data.session.get(parent)?.title }] : [node]
     })
   createEffect(on(session, (id, previous) => children.switchTo(id, previous), { defer: true }))
   createEffect(
@@ -267,6 +285,7 @@ export function SessionView(props: {
   // Only a pending permission changes the Send label. A pending question leaves Send in place instead of Stop.
   const questioning = () => !blocked() && forms().length > 0
   const selection = createSelection(session, draftKey)
+  registerAppend(props.onModelReady, (id) => (!props.readOnly && session() === id ? selection.model() : undefined))
   // Emit one-shot startup marks when the composer becomes connected and its agent catalog lands
   // so performance profiles capture exact time-to-interactive without polling jitter.
   let markedInteractive = false
@@ -278,11 +297,12 @@ export function SessionView(props: {
     if (typeof performance !== "undefined") performance.mark("kilo.startup.interactive")
   })
   const preferences = useModelPreferences()
-  const autoApprove = createAutoApprove()
+  const autoApprove = useVSCode().autoApprove
   const visiblePermission = createPermissionPresentation({
     session,
     requests: permissions,
     autoApprove: autoApprove.enabled,
+    failed: autoApprove.failed,
   })
   const sandbox = createSandbox({ session, gate: selection.created })
   const sandboxControl = {
@@ -305,6 +325,7 @@ export function SessionView(props: {
   const working = createWorking(session)
   const goal = createGoal(session, (id) => selection.commit(id, selection.draft(id)))
   const recap = createRecap({ session, draftKey, readOnly: () => !!props.readOnly })
+  const btw = createBtw({ session })
   // Subagent jobs feed the dock's agent stack and the stop and "continue in background" actions of subagent cards. A
   // read-only view has no dock and offers neither action.
   const jobs = createBackgroundJobs({ session })
@@ -411,6 +432,12 @@ export function SessionView(props: {
     return !!id && (v2.data.session.message.list(id).length > 0 || working.submitting())
   })
 
+  // Answering a dock resumes the existing run without sending a prompt. Bind the open root even for a child's ask.
+  const beforeReply = () => {
+    const id = session()
+    if (id && kiloSettings()["experimental.swarmWorktrees"] === true) return bindSurface(v2.api, id, !!props.manager)
+  }
+
   // Prompts and slash commands share the same session binding and delivery rules.
   const begin = async (mode: SendMode, target?: SendTarget) => {
     // A workspace restore can take a while and the composer stays enabled, so the send is bound to the session and
@@ -424,11 +451,15 @@ export function SessionView(props: {
     // The first prompt is a task start too; skip an unset work style so the picker does not return later.
     work?.skip()
     // A created session is seeded with the resolved sandbox default before the first prompt.
-    const seed = existing ? undefined : await sandbox.metadata()
-    const id = existing ?? selection.create(seed, choice)
+    const manager = !!props.manager
+    const id = existing ?? selection.create({ ...(await sandbox.metadata()), ...(manager && PLATFORM_METADATA) }, choice)
     // The composer's model describes this session only while its tab is still the one shown.
     if (existing && existing === session()) selection.ensure(id)
-    const gate = selection.gate(id)
+    // createData waits for session.create, but the platform and sandbox metadata are written just after it.
+    const gate = Promise.all([selection.created(id), selection.gate(id)]).then(() => {
+      if (existing && kiloSettings()["experimental.swarmWorktrees"] === true)
+        return bindSurface(v2.api, id, manager, v2.data.session.get(id))
+    })
     // The prompt runs on what the composer shows: its draft, which the send commits, or the session's own model.
     // Read both before onSession changes the session identity. The active selection belongs to the active tab, so it
     // only describes this send while that tab is still open; otherwise the pinned session's own selection applies.
@@ -508,6 +539,33 @@ export function SessionView(props: {
   )
   // The selectors listen for these events, so a slash action opens the same picker as a click.
   const picker = (name: string) => () => window.dispatchEvent(new CustomEvent(name))
+  const [retrying, setRetrying] = createStore<Record<string, boolean | undefined>>({})
+  const recovery = createMemo(() => {
+    const id = session()
+    if (!id || props.readOnly || running() || working.submitting() || dockBlocked() || reverts.busy(id)) return
+    if (v2.data.session.get(id)?.revert || v2.data.session.pending.list(id).length) return
+    const failure = retryTarget(v2.data.session.message.list(id))
+    if (!failure) return
+    return {
+      failure,
+      get busy() {
+        return !!retrying[failure]
+      },
+      switchModel: picker("openModelPicker"),
+      async retry() {
+        if (recovery()?.failure !== failure || retrying[failure]) return
+        setRetrying(failure, true)
+        try {
+          await selection.commit(id, selection.draft(id))
+          await v2.api.session.synthetic(retryInput(id, failure))
+        } catch (error) {
+          v2.report(error)
+        } finally {
+          setRetrying(failure, undefined)
+        }
+      },
+    }
+  })
   // Compaction runs on the composer's selection, as the TUI: an uncommitted draft switches the session first.
   // Compaction commits a staged revert, so it waits for the revert of that session to settle first.
   const compact = (id: string) =>
@@ -531,6 +589,8 @@ export function SessionView(props: {
       agents: selection.agents().length > 1 ? picker("openModePicker") : undefined,
       variant: selection.variants().length > 0 ? picker("openVariantPicker") : undefined,
       compact: id ? () => compact(id) : undefined,
+      // A side question needs a conversation to read, so a draft without a session does not list it, as the TUI.
+      btw: id ? btw.ask : undefined,
       // Keep export a local action even in a draft, so submitting it cannot start a session.
       export: () => {
         if (!id || v2.connection.status() !== "connected") return
@@ -549,7 +609,7 @@ export function SessionView(props: {
       actions: slashActions(handlers(), language.t),
       commands: catalog.commands(),
       nested: reviewScopes(catalog.commands(), props.worktree === true),
-      skills: catalog.skills(),
+      skills: catalog.skills().filter((skill) => props.manager || skill.path !== "/builtin/swarm-worktrees.md"),
     }),
   )
 
@@ -574,7 +634,6 @@ export function SessionView(props: {
       },
       {
         session: async () => {
-          await selection.created(id)
           await gate
           return id
         },
@@ -618,7 +677,7 @@ export function SessionView(props: {
   return (
     <TranscriptSearchProvider>
       <AgentAvatarPalette ids={siblings()}>
-        <div class="chat-view" data-session-id={session()}>
+        <div class="chat-view" data-session-id={session()} style={{ "--chat-readable-width": chatMaxWidth() }}>
           {props.tabStrip}
           <Show when={session()} keyed>
             {(id) => (
@@ -639,6 +698,7 @@ export function SessionView(props: {
                     starting={starting()}
                     actions={actions()}
                     selection={selection}
+                    recovery={recovery()}
                     onSelectSession={(id) => props.actions.openSession?.(id)}
                     onShowHistory={props.onShowHistory}
                     onForkMessage={running() ? undefined : props.onForkMessage}
@@ -650,8 +710,30 @@ export function SessionView(props: {
                     onScrollToBottomReady={(fn) => (scrollToBottom = fn)}
                     onViewTurnChanges={props.onViewTurnChanges}
                     pending={pending}
+                    recap={
+                      <Show when={!props.readOnly && !visiblePermission() ? recap.state() : undefined}>
+                        {(item) => <RecapBanner recap={item()} onDismiss={recap.dismiss} />}
+                      </Show>
+                    }
                     reply={props.readOnly ? undefined : reply()}
-                    question={() => (props.readOnly ? undefined : forms()[0])}
+                    permission={
+                      <Show when={props.readOnly ? undefined : visiblePermission()} keyed>
+                        {(request) => (
+                          <PermissionDock request={request} onPreview={props.onPreviewEdit} beforeReply={beforeReply} />
+                        )}
+                      </Show>
+                    }
+                    btw={
+                      <Show when={!props.readOnly && !visiblePermission() ? btw.state() : undefined}>
+                        {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}
+                      </Show>
+                    }
+                    tail={() => !props.readOnly && (!!visiblePermission() || !!btw.state() || !!forms()[0])}
+                    question={
+                      <Show when={props.readOnly ? undefined : forms()[0]} keyed>
+                        {(form) => <QuestionDock form={form} beforeReply={beforeReply} />}
+                      </Show>
+                    }
                   />
                 </div>
               </ToolChildSessionProvider>
@@ -663,12 +745,6 @@ export function SessionView(props: {
                 {(item) => (
                   <ErrorBanner failure={item().failure} action={item().action} onDismiss={item().onDismiss} />
                 )}
-              </Show>
-              <Show when={visiblePermission()} keyed>
-                {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
-              </Show>
-              <Show when={!visiblePermission() ? recap.state() : undefined}>
-                {(item) => <RecapBanner recap={item()} onDismiss={recap.dismiss} />}
               </Show>
               <SessionDock
                 session={session()}

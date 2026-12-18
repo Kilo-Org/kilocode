@@ -1,4 +1,5 @@
 import { OpenAICompatibleEmbedder } from "./openai-compatible"
+import type { EmbedderFetch } from "./openai-compatible"
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces/embedder"
 import { MAX_ITEM_TOKENS } from "../constants"
 import { Log } from "../../util/log"
@@ -24,7 +25,7 @@ export class MistralEmbedder implements IEmbedder {
    * @param apiKey The Mistral API key for authentication
    * @param modelId The model ID to use (defaults to codestral-embed-2505)
    */
-  constructor(apiKey: string, modelId?: string) {
+  constructor(apiKey: string, modelId?: string, fetch?: EmbedderFetch) {
     if (!apiKey) {
       throw new Error("API key is required for Mistral embedder")
     }
@@ -38,6 +39,7 @@ export class MistralEmbedder implements IEmbedder {
       apiKey,
       this.modelId,
       MAX_ITEM_TOKENS, // This is the max token limit (8191), not the embedding dimension
+      { ...(fetch ? { fetch } : {}) },
     )
   }
 

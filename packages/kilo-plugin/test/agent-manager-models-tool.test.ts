@@ -13,6 +13,7 @@ const context = {
   agent: Agent.ID.make("build"),
   messageID: SessionMessage.ID.make("msg_test"),
   id: Tool.CallID.make("call_agent_manager_models"),
+  tool: { call: () => Effect.die("Unexpected nested tool call") },
   progress: () => Effect.void,
 }
 
@@ -42,7 +43,7 @@ const models = [
 
 const runtime: Runtime = {
   permission: { assert: () => Effect.void },
-  session: { model: () => Effect.succeed(undefined) },
+  session: { model: () => Effect.succeed(undefined), swarm: () => Effect.succeed(false) },
   agents: { list: () => Effect.succeed([]), get: () => Effect.succeed(undefined) },
   models: { list: () => Effect.succeed(models), default: () => Effect.succeed(undefined) },
   manager: {

@@ -55,7 +55,6 @@ export const SETTINGS_TABS: SettingsTab[] = [
   { id: "browser", titleKey: "settings.webTools.title", keywords: ["browser", "web", "chrome", "playwright"] },
   { id: "checkpoints", titleKey: "settings.checkpoints.title", keywords: ["checkpoint", "undo", "cleanup"] },
   { id: "display", titleKey: "settings.display.title", keywords: ["display", "ui", "font", "theme"] },
-  { id: "autocomplete", titleKey: "settings.autocomplete.title", keywords: ["completion", "inline", "suggest"] },
   { id: "notifications", titleKey: "settings.notifications.title", keywords: ["notification", "sound", "alert"] },
   { id: "context", titleKey: "settings.context.title", keywords: ["memory", "compaction", "prune"] },
   { id: "commitMessage", titleKey: "settings.commitMessage.title", keywords: ["commit", "git", "message"] },
@@ -85,7 +84,6 @@ const GROUP_TABS: Record<string, string> = {
   agentBehaviour: "agentBehaviour",
   autoApprove: "autoApprove",
   autoCleanup: "checkpoints",
-  autocomplete: "autocomplete",
   browser: "browser",
   checkpoints: "checkpoints",
   commitMessage: "commitMessage",
@@ -105,7 +103,6 @@ const GROUP_TABS: Record<string, string> = {
 /** Rows whose group tab differs from the tab that actually renders them. */
 const KEY_TAB_OVERRIDES: Record<string, string> = {
   "settings.context.compactionModel.title": "models",
-  "settings.autocomplete.model.title": "models",
   "settings.experimental.browserAutomation.title": "browser",
   "settings.experimental.browserAutomation.systemChrome.title": "browser",
   "settings.experimental.browserLinks.title": "browser",
@@ -116,6 +113,7 @@ const AGENT_BEHAVIOUR_SUBTABS: Record<string, string> = {
   "settings.agentBehaviour.defaultAgent.title": "agents",
   "settings.agentBehaviour.sendWhileRunning.title": "agents",
   "settings.agentBehaviour.sharedAgentBoard.title": "agents",
+  "settings.agentBehaviour.delegation.title": "agents",
   "settings.agentBehaviour.claudeCompat.title": "rules",
   "settings.agentBehaviour.mcp.timeout.startup.title": "mcpServers",
   "settings.agentBehaviour.mcp.timeout.catalog.title": "mcpServers",
@@ -125,9 +123,6 @@ const AGENT_BEHAVIOUR_SUBTABS: Record<string, string> = {
 /** i18n `*.title` keys under a mapped group that are not rendered rows. */
 const EXCLUDED_KEYS = new Set([
   "settings.permissions.toast.updateFailed.title",
-  "settings.autoCleanup.defaultRetention.title",
-  "settings.autoCleanup.enable.title",
-  "settings.autoCleanup.lastRun.title",
   "settings.autoApprove.maxCost.title",
   "settings.webTools.webSearch.title",
   "settings.experimental.batch.title",
@@ -167,6 +162,11 @@ const EXTRA_ENTRIES: SettingsEntry[] = [
   { tab: "agentBehaviour", subtab: "skills", titleKey: "settings.agentBehaviour.skillUrls" },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.versionInfo" },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.community" },
+  {
+    tab: "aboutKiloCode",
+    titleKey: "settings.aboutKiloCode.sessionSync.title",
+    keywords: ["privacy", "sync", "ingest", "session_sync", "upload"],
+  },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.cliServer", keywords: ["status", "connection"] },
   {
     tab: "autoApprove",

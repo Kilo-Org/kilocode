@@ -12,6 +12,7 @@ import * as path from "path"
 import { canonicalizePath, projectIdFor, resolveCheckout, resolveProjectRoot, samePath } from "./paths"
 import { runner } from "./prepare"
 import type { GitOps } from "../GitOps"
+import { isRestrictedRoot } from "../home-workspace"
 import type { StoredProject } from "./registry"
 import { ProjectContext, type ProjectContextDeps } from "./context"
 import { avatar } from "./avatar"
@@ -26,6 +27,7 @@ export interface ProjectSnapshot {
   expanded: boolean
   initialized: boolean
   missing: boolean
+  restricted?: boolean
   /** Organization avatar URL derived from the GitHub origin remote. */
   avatar?: string
 }
@@ -116,7 +118,7 @@ export class ProjectContexts {
 
   /** A worktree start must have one owner, including projects not yet expanded in this panel. */
   async worktreeCaller(dir: string, git: GitOps): Promise<ProjectContext | undefined> {
-    if (!path.isAbsolute(dir)) return undefined
+    if (!path.isAbsolute(dir) || isRestrictedRoot(dir)) return undefined
     const run = runner(git)
     const checkout = await resolveCheckout(dir, run)
     if (!checkout) return undefined
@@ -248,6 +250,7 @@ export class ProjectContexts {
     const root = ctx?.root ?? stored!.root
     const pinned = ctx?.pinned ?? false
     const missing = ctx ? ctx.missing() : !(this.opts.deps.exists ?? fs.existsSync)(root)
+    const restricted = isRestrictedRoot(root)
     return {
       id,
       root,
@@ -257,7 +260,9 @@ export class ProjectContexts {
       expanded: !missing && this.isExpanded(id),
       initialized: ctx?.loaded ?? false,
       missing,
-      avatar: missing ? undefined : avatar(root, () => this.opts.changed?.(), this.opts.deps.log),
+      restricted,
+      avatar:
+        missing || restricted ? undefined : avatar(root, () => this.opts.changed?.(), this.opts.deps.log),
     }
   }
 

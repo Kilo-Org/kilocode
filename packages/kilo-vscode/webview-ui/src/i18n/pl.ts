@@ -666,7 +666,13 @@ export const dict = {
   "profile.expired": "Twoje logowanie do Kilo wygasło lub zostało unieważnione. Zaloguj się ponownie, aby kontynuować.",
   "profile.unavailable": "Nie udało się wczytać Twojego profilu Kilo. Kilo może być teraz niedostępne.",
   "profile.stale": "Nie udało się odświeżyć Twojego profilu. Wyświetlane są ostatnio wczytane dane.",
+  "profile.rateLimited": "Zbyt wiele prób logowania. Czas do następnej próby: {{seconds}} sekund.",
   "profile.action.login": "Zaloguj się przez Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Odśwież saldo",
   "profile.usage.title": "Plany i wykorzystanie",
@@ -725,9 +731,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Udostępnij wyszukiwanie w sieci modelom wszystkich dostawców.",
   "settings.checkpoints.title": "Punkty kontrolne",
   "settings.display.title": "Wyświetlanie",
-  "settings.autocomplete.title": "Autouzupełnianie",
-  "settings.autocomplete.model.title": "Model autouzupełniania",
-  "settings.autocomplete.model.description": "Wybierz model używany do uzupełniania kodu w linii (inline)",
   "settings.notifications.title": "Powiadomienia",
   "settings.context.title": "Kontekst",
 
@@ -896,13 +899,6 @@ export const dict = {
 
   "common.add": "Dodaj",
 
-  "settings.autocomplete.autoTrigger.title": "Włącz automatyczne uzupełnianie inline",
-  "settings.autocomplete.autoTrigger.description": "Automatycznie pokazuj sugestie uzupełniania podczas pisania",
-  "settings.autocomplete.smartKeybinding.title": "Włącz inteligentny skrót zadania inline",
-  "settings.autocomplete.smartKeybinding.description": "Użyj inteligentnego skrótu do wyzwalania zadań inline",
-  "settings.autocomplete.chatAutocomplete.title": "Włącz autouzupełnianie czatu",
-  "settings.autocomplete.chatAutocomplete.description": "Pokaż sugestie autouzupełniania w polu czatu",
-  "settings.autocomplete.modelsHint": "Aby wybrać model używany do autouzupełniania, zobacz Ustawienia modeli.",
   "settings.notifications.sounds": "Dźwięki",
   "settings.notifications.enable.title": "Włącz powiadomienia dźwiękowe",
   "settings.notifications.enable.description":
@@ -935,6 +931,11 @@ export const dict = {
   "settings.experimental.batch.description": "Włącz przetwarzanie wsadowe wywołań narzędzi",
   "settings.experimental.imageGeneration.title": "Generowanie obrazów",
   "settings.experimental.imageGeneration.description": "Włącz generowanie obrazów przez AI",
+  "settings.agentBehaviour.delegation.title": "Delegowanie zadań podagentom",
+  "settings.agentBehaviour.delegation.description": "Kiedy Kilo używa podagentów w tle. Automatycznie jest domyślne i nie przyznaje uprawnień ani nie ustala limitu liczby agentów.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Tylko na żądanie",
+  "settings.agentBehaviour.delegation.auto": "Automatycznie",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Preferuj pracę równoległą",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Współdziel tablicę między główną sesją a jej podagentami wykonującymi zadania, w tym zagnieżdżonymi podagentami. Używaj jej do równoległych prób rozwiązania problemu lub wzajemnie uzupełniających się prac, a nie do każdego zadania.",
@@ -960,6 +961,9 @@ export const dict = {
   "settings.models.speechToTextModel.title": "Model mowy na tekst",
   "settings.models.speechToTextModel.description":
     "Wybierz model transkrypcji Kilo Gateway dla wprowadzania głosowego.",
+  "settings.experimental.swarmWorktrees.title": "Drzewa robocze Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Pozwól Kilo delegować zadania agentom w osobnych drzewach roboczych Git i monitorować ich pull requesty.",
   "settings.experimental.nativeNotebookTools.title": "Natywne narzędzia notatników",
   "settings.experimental.nativeNotebookTools.description":
     "Włącz eksperymentalne narzędzia do odczytu, edycji i uruchamiania notatników VS Code",
@@ -1254,6 +1258,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Przechowuj sesje (dni)",
   "settings.autoCleanup.defaultRetention.description":
     "Jak długo przechowywana jest historia sesji, zanim automatyczne czyszczenie ją usunie.",
+  "settings.autoCleanup.defaultRetention.invalid": "Wpisz liczbę całkowitą dni od 1 do {{max}}.",
   "settings.autoCleanup.lastRun.title": "Ostatnie czyszczenie",
   "settings.autoCleanup.lastRun.never": "Nigdy nie uruchomiono",
   "settings.autoCleanup.result":
@@ -1329,8 +1334,7 @@ export const dict = {
 
   "settings.display.preview.title": "Podgląd",
   "settings.display.presets.title": "Presety wyświetlania",
-  "settings.display.presets.description":
-    "Zmienia poniższe opcje wyświetlania, a nie uprawnienia. Zapisz, aby zastosować.",
+  "settings.display.presets.description": "Zmienia poniższe opcje wyświetlania, a nie uprawnienia.",
   "settings.display.preview.model": "Model przykładowy",
   "settings.display.preview.prompt": "Usuń nadmiarowe spacje z powitania i sprawdź testy.",
   "settings.display.preview.reasoning":
@@ -1351,6 +1355,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Rozwinięte",
   "settings.display.reasoningDisplay.preview": "Podgląd",
   "settings.display.reasoningDisplay.headline": "Nagłówek",
+  "settings.display.chatMaxWidth.title": "Maksymalna szerokość sesji",
+  "settings.display.chatMaxWidth.description": "Szerokość w znakach (ch). Wpisz 0, aby użyć pełnej szerokości, lub wyczyść pole, aby przywrócić wartość domyślną.",
   "settings.display.shiftTabCycle.title": "Przełączaj wysiłek rozumowania za pomocą Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Naciśnij Shift+Tab w polu wprowadzania promptu, aby przełączyć się na następny poziom wysiłku rozumowania. Wyłącz tę opcję, aby zachować Shift+Tab do nawigacji fokusem za pomocą klawiatury.",
@@ -1381,6 +1387,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Pokaż przepustowość tokenów",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatyczne podsumowania sesji",
+  "settings.display.sessionRecap.description": "Wyświetlaj podsumowanie, gdy wracasz do sesji po przerwie.",
   "settings.display.autoApprovalReason.title": "Pokaż powód automatycznego zatwierdzenia",
   "settings.display.autoApprovalReason.description":
     "Pokazuje, dlaczego wywołanie narzędzia zostało automatycznie zatwierdzone, na przykład pasująca reguła uprawnień lub wartość domyślna agenta.",

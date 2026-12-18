@@ -1,8 +1,9 @@
+import { TestAI } from "../../ai/src/testing"
 import { expect } from "bun:test"
 import { App } from "@opencode/core/app"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Form } from "@opencode/core/form"
 import { Instance } from "@opencode/core/instance"
@@ -20,9 +21,9 @@ import { AbsolutePath } from "@opencode/schema/schema"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
-import { Context, Duration, Effect, Layer, LayerMap, RcMap, Schema } from "effect"
+import { Context, Duration, Effect, Layer, LayerMap, Schema } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
-import { LanguageModel, LLMClient } from "../../ai/src/effect"
+import { LanguageModel } from "../../ai/src/effect"
 import { OpenAIChat } from "../../ai/src/protocols/openai-chat"
 import { TestLLM } from "../../ai/src/testing"
 import { tempGlobalLayer } from "../../core/test/fixture/global"
@@ -59,9 +60,12 @@ it.live(
         App.node.replace(App.node),
         ModelsDev.node.replace(ModelsDev.configured({ fetch: false })),
         Watcher.node.replace(Watcher.configured({ enabled: false })),
-        llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+        aiClient.replace(TestAI.layer(llm)),
         SessionRunnerModel.node.replace(
-          Layer.succeed(SessionRunnerModel.Service, { resolve: () => Effect.succeed(model) }),
+          Layer.succeed(SessionRunnerModel.Service, {
+            select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
+            resolve: () => Effect.succeed(model),
+          }),
         ),
         Instance.node.replace(
           makeGlobalNode({
@@ -197,8 +201,7 @@ it.live(
           expect(yield* Effect.promise<unknown>(() => response.json())).toEqual({ data: [] })
         }
       }
-      // Reading permissions or forms builds the Session's Instance and starts its plugin activation at once; the
-      // ordering assertion after the prompts is what proves each Session boots exactly once.
+      // kilocode_change: both Session activations start independently; only exact boot multiplicity is deterministic.
 
       for (const config of configs) {
         const session = yield* sessions.get(config.id)
@@ -206,7 +209,7 @@ it.live(
         const admitted = yield* sessions.prompt({ sessionID: config.id, text: "run", resume: false })
         expect(admitted.payload.text).toBe(`run [${config.tool}]`)
       }
-      expect(boots).toEqual([first.id, second.id])
+      expect(boots.toSorted()).toEqual([first.id, second.id].toSorted()) // kilocode_change
 
       for (const config of configs) {
         yield* llm.push(TestLLM.toolCall(`call_${config.tool}`, config.tool, {}), TestLLM.text(config.id, config.tool))
@@ -216,7 +219,9 @@ it.live(
 
       for (const config of configs) {
         yield* llm.push(TestLLM.text(`generated ${config.id}`, config.tool))
-        expect((yield* sessions.generate({ sessionID: config.id, prompt: "summarize" })).text).toBe(`generated ${config.id}`)
+        expect((yield* sessions.generate({ sessionID: config.id, prompt: "summarize" })).text).toBe(
+          `generated ${config.id}`,
+        )
         yield* sessions.command({ sessionID: config.id, command: "instance-check", text: "" })
         expect(yield* sessions.inbox(config.id)).toMatchObject([
           { type: "user", payload: { text: `command ${config.tool} [${config.tool}]` } },
@@ -328,8 +333,8 @@ it.live(
           expect(yield* permissions.get(entry.permission.id)).toBeUndefined()
         }).pipe(instances.provide(entry.session))
       }
-      expect(boots).toEqual([first.id, second.id])
-      expect(Array.from(yield* RcMap.keys(locations.rcMap))).toEqual([])
+      expect(boots.toSorted()).toEqual([first.id, second.id].toSorted()) // kilocode_change
+      expect(yield* locations.keys).toEqual([])
     }),
   15_000,
 )

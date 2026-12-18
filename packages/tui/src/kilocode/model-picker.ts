@@ -20,7 +20,7 @@ type Ref = { providerID: string; modelID: string }
 
 export type ModelPickerInput = {
   models: readonly ModelInfo[]
-  providers: ReadonlyMap<string, { name: string }>
+  providers: ReadonlyMap<string, { name: string; integrationID?: string }>
   /** Kilo Gateway catalog entries by Gateway model ID. Empty while the catalog loads or when it fails. */
   gateway: ReadonlyMap<string, KiloGatewayRpc.ModelEntry>
   favorites: readonly Ref[]
@@ -31,6 +31,7 @@ export type ModelPickerInput = {
   showExtra: boolean
   /** Set when the dialog shows one provider. */
   providerID?: string
+  integrationID?: string
   query: string
   onSelect: (providerID: string, modelID: string) => void
 }
@@ -87,6 +88,7 @@ export function buildModelPickerOptions(input: ModelPickerInput) {
   const list = input.models
     .filter((model) => model.status !== "deprecated")
     .filter((model) => !input.providerID || model.providerID === input.providerID)
+    .filter((model) => !input.integrationID || model.providerID === input.integrationID || input.providers.get(model.providerID)?.integrationID === input.integrationID)
     // Favorites have their own section. Recents stay in their provider section (see the header).
     .filter((model) => !(input.showExtra && favorite(model)))
     .map((model) => {

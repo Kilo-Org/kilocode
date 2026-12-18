@@ -14,6 +14,7 @@ import { showToast } from "@kilocode/kilo-ui/toast"
 import type { IntegrationInfo } from "@opencode/client"
 import { Component, For, Show, createMemo, createSignal } from "solid-js"
 import { useLanguage } from "../../context/language"
+import { readableMessage } from "../../v2/error"
 import type { SettingsData } from "../../v2/settings"
 import { useSettingsConfig } from "../../v2/settings-config"
 import CustomProviderDialog from "./CustomProviderDialog"
@@ -173,7 +174,7 @@ const ProvidersTab: Component<{ settings: SettingsData; onLogin: () => void }> =
       (err: unknown) => {
         showToast({
           title: language.t("common.requestFailed"),
-          description: err instanceof Error ? err.message : String(err),
+          description: readableMessage(err, language.t),
         })
       },
     )
@@ -197,7 +198,7 @@ const ProvidersTab: Component<{ settings: SettingsData; onLogin: () => void }> =
       } catch (err) {
         showToast({
           title: language.t("common.requestFailed"),
-          description: err instanceof Error ? err.message : String(err),
+          description: readableMessage(err, language.t),
         })
       }
     })()

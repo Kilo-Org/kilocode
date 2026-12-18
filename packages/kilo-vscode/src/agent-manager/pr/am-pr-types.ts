@@ -41,6 +41,16 @@ export interface GhThread {
   comments?: { nodes?: GhComment[] }
   latest?: { nodes?: GhComment[] }
 }
+export interface GhThreadData {
+  baseRefOid?: string
+  headRefOid?: string
+  viewerDidAuthor?: boolean
+  reviewThreads?: {
+    totalCount: number
+    pageInfo: { hasNextPage: boolean; endCursor?: string | null }
+    nodes: GhThread[]
+  }
+}
 export interface GhReviewRequest {
   requestedReviewer?: GhAuthor
   login?: string
@@ -114,7 +124,9 @@ export interface GhTimelineItem {
 export interface PRResult {
   id?: string
   number: number
+  baseRefName?: string
   baseRefOid?: string
+  headRefName?: string
   headRefOid?: string
   /** Commit that merged the PR into its base, for merged PRs only. */
   mergeCommit?: string
@@ -131,4 +143,6 @@ export interface PRResult {
   files: number
   checks?: PRStatus["checks"]
   reviewers?: PRStatus["reviewers"]
+  unresolvedThreads?: number
+  reviewActivity?: PRStatus["reviewActivity"]
 }

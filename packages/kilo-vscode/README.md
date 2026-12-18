@@ -18,6 +18,24 @@ The preview requires VS Code 1.95 or later.
 
 The preview uses the separate extension id `kilocode.kilo-code-v2` and keeps its server data in a separate `kilo2` directory. You can install it next to Kilo Code v1 and switch between both.
 
+## Choosing when Kilo delegates
+
+Open **Kilo Settings → Agent Behaviour → Agents → Subagent delegation**. The extension and CLI use the same `subagent_delegation` preference:
+
+| Setting | Config value | When Kilo uses background agents |
+| --- | --- | --- |
+| Only when asked | `only_when_asked` | Works solo unless you explicitly request agents for the task. |
+| Auto (default) | `auto` | Delegates substantial independent work when it would save meaningful time or when an independent check would materially improve the answer. |
+| Prefer parallel | `prefer_parallel` | Starts independent investigations, edits, or checks early. Quick lookups and tightly coupled work stay local. |
+
+For the CLI, set the value in `~/.config/kilo2/kilo2.json` for your user, or in the project's `kilo2.json` to override the user default there:
+
+```json
+{ "subagent_delegation": "only_when_asked" }
+```
+
+For a single request, say “work solo” or “use agents for this task.” This preference guides the model; it does not set a worker limit, grant tool permissions, or prevent one agent from making parallel tool calls.
+
 ## Updates
 
 When extension auto-update is enabled, VS Code updates gallery-installed extensions automatically. After an update, reload the window or restart the extension host when VS Code asks. Install the pre-release version with `--pre-release` or **Install Pre-Release Version**, and VS Code keeps updating it on the pre-release channel. To install or update it from a terminal:

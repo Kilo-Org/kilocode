@@ -212,6 +212,18 @@
   }
 }
 
+.session-sync-policy-notice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--vscode-panel-border);
+  color: var(--vscode-foreground);
+  font-size: var(--font-size-small);
+  line-height: 1.5;
+}
+
 .settings-branch-trigger {
   max-width: 160px;
 }
@@ -228,14 +240,19 @@
   max-width: none;
 }
 
-.settings-font-size-control {
+.settings-range-control {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 160px;
 
-  input {
+  input[type="range"] {
     flex: 1;
+    min-width: 0;
+  }
+
+  [data-component="input"] {
+    flex: 0 0 48px;
     min-width: 0;
   }
 

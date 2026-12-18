@@ -28,14 +28,33 @@ console.log(`Commit: ${sha}`)
 console.log(`Mode: ${mode}\n`)
 
 const cli = path.resolve(root, "..", "kilo-cli")
-if (!existsSync(binary(target))) {
+// build.ts replaces dist, so an independent CLI build cannot inherit a snapshot's stamp.
+const stamp = Bun.file(path.resolve(binary(target), "../../.snapshot-commit"))
+const checkout = async () => {
+  // The host doesn't bundle the extension or its webview. Packaging scripts and workspace dependencies still count.
+  const changes =
+    await $`git status --porcelain --untracked-files=normal -- :/ ':(top,exclude)packages/kilo-vscode/src' ':(top,exclude)packages/kilo-vscode/webview-ui'`
+      .cwd(root)
+      .text()
+  if (changes.length) return undefined
+  return (await $`git rev-parse HEAD`.cwd(root).text()).trim()
+}
+const commit = await checkout()
+if (commit && existsSync(binary(target)) && (await stamp.exists()) && (await stamp.text()) === commit) {
+  console.log("Reusing the Kilo host CLI for this commit")
+} else {
   console.log("Building the Kilo host CLI")
-  const build = Bun.spawn([process.execPath, path.join(cli, "script", "build.ts"), "--single", "--skip-web-ui"], {
-    cwd: cli,
-    stdout: "inherit",
-    stderr: "inherit",
-  })
+  // This is a host-only build; use the workspace install rather than changing the manifest and lockfile.
+  const build = Bun.spawn(
+    [process.execPath, path.join(cli, "script", "build.ts"), "--single", "--skip-web-ui", "--skip-install"],
+    {
+      cwd: cli,
+      stdout: "inherit",
+      stderr: "inherit",
+    },
+  )
   if ((await build.exited) !== 0) throw new Error("CLI build failed")
+  if (commit && (await checkout()) === commit) await Bun.write(stamp, commit)
 }
 
 await prepare(target)

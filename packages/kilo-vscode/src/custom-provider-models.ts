@@ -2,13 +2,13 @@
 // server environment, or the stored credential of an existing provider), applies the custom headers and lists the
 // models. A stored key is read from the server credential API here and never posted to the webview.
 import { readFile, stat } from "node:fs/promises"
-import { homedir } from "node:os"
 import path from "node:path"
 import { OpenCode, type CredentialEntry } from "@opencode/client"
 import { local } from "./local"
 import type { FetchCustomProviderModels, ToWebview } from "./protocol"
 import { environment, type Manager } from "./server"
 import { fetchOpenAIModels, FetchModelsError, sameBaseURL } from "./shared/fetch-models"
+import { cleanHome } from "./util/env-paths"
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 
@@ -89,7 +89,7 @@ export async function resolveHeaders(
  * are small, so a huge or non-regular file reads as empty instead of stalling the host.
  */
 export async function readReference(reference: string, configPath: string) {
-  const expanded = reference.startsWith("~/") ? path.join(homedir(), reference.slice(2)) : reference
+  const expanded = reference.startsWith("~/") ? path.join(cleanHome(), reference.slice(2)) : reference
   const resolved = path.isAbsolute(expanded) ? expanded : path.resolve(path.dirname(configPath), expanded)
   const info = await stat(resolved).catch(() => undefined)
   if (!info?.isFile() || info.size > MAX_REFERENCE_BYTES) return ""

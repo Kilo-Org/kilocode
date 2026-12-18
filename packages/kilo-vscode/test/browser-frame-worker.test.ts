@@ -13,6 +13,7 @@ test("the bundled Node capture worker preserves frame and stream lifecycle bound
         join(import.meta.dir, "fixtures/browser-frame-lifecycle.ts"),
       ],
       outdir: dir,
+      external: ["playwright-core"],
       naming: "[name].[ext]",
       target: "node",
       format: "cjs",
@@ -21,7 +22,7 @@ test("the bundled Node capture worker preserves frame and stream lifecycle bound
     const output = await exec("node", ["--test-reporter=tap", join(dir, "browser-frame-lifecycle.js")], {
       timeout: 20_000,
     })
-    expect(output.stdout).toMatch(/^# pass 11$/m)
+    expect(output.stdout).toMatch(/^# pass 13$/m)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

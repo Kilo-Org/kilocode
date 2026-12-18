@@ -659,7 +659,13 @@ export const dict = {
   "profile.expired": "Kilo oturumunuzun süresi doldu veya iptal edildi. Devam etmek için yeniden giriş yapın.",
   "profile.unavailable": "Kilo profiliniz yüklenemedi. Kilo şu anda erişilemez durumda olabilir.",
   "profile.stale": "Profiliniz yenilenemedi. En son yüklenen bilgiler gösteriliyor.",
+  "profile.rateLimited": "Çok fazla giriş denemesi yapıldı. Yeniden denemek için {{seconds}} saniye bekleyin.",
   "profile.action.login": "Kilo Code ile giriş yap",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Bakiye",
   "profile.balance.refresh": "Bakiyeyi yenile",
   "profile.usage.title": "Planlar ve kullanım",
@@ -719,9 +725,6 @@ export const dict = {
     "Web aramasını tüm sağlayıcıların modelleri için kullanılabilir hale getirin.",
   "settings.checkpoints.title": "Kontrol Noktaları",
   "settings.display.title": "Görünüm",
-  "settings.autocomplete.title": "Otomatik Tamamlama",
-  "settings.autocomplete.model.title": "Otomatik tamamlama modeli",
-  "settings.autocomplete.model.description": "Satır içi (inline) kod tamamlamaları için kullanılacak modeli seçin",
   "settings.notifications.title": "Bildirimler",
   "settings.context.title": "Bağlam",
   "settings.indexing.title": "İndeksleme",
@@ -926,15 +929,6 @@ export const dict = {
 
   "common.add": "Ekle",
 
-  "settings.autocomplete.autoTrigger.title": "Otomatik satır içi tamamlamaları etkinleştir",
-  "settings.autocomplete.autoTrigger.description": "Yazarken satır içi tamamlama önerilerini otomatik göster",
-  "settings.autocomplete.smartKeybinding.title": "Akıllı satır içi görev tuş atamasını etkinleştir",
-  "settings.autocomplete.smartKeybinding.description": "Satır içi görevleri tetiklemek için akıllı tuş ataması kullan",
-  "settings.autocomplete.chatAutocomplete.title": "Sohbet metin alanı otomatik tamamlamasını etkinleştir",
-  "settings.autocomplete.chatAutocomplete.description": "Sohbet metin alanında otomatik tamamlama önerileri göster",
-  "settings.autocomplete.modelsHint":
-    "Otomatik tamamlama için kullanılacak modeli seçmek için Modeller ayarlarına bakın.",
-
   "settings.notifications.sounds": "Sesler",
   "settings.notifications.enable.title": "Sesli bildirimleri etkinleştir",
   "settings.notifications.enable.description":
@@ -968,6 +962,11 @@ export const dict = {
   "settings.experimental.batch.description": "Birden fazla araç çağrısının toplu işlenmesini etkinleştir",
   "settings.experimental.imageGeneration.title": "Görüntü oluşturma",
   "settings.experimental.imageGeneration.description": "AI görüntü oluşturmayı etkinleştir",
+  "settings.agentBehaviour.delegation.title": "Alt aracılara görev devri",
+  "settings.agentBehaviour.delegation.description": "Kilo'nun arka plan alt aracılarını ne zaman kullanacağı. Otomatik varsayılandır ve izin vermez veya aracı sayısı sınırı koymaz.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Yalnızca istendiğinde",
+  "settings.agentBehaviour.delegation.auto": "Otomatik",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Paralel çalışmayı tercih et",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Bir ana oturum ile görevlerini yürüten alt ajanları arasında, iç içe geçmiş alt ajanlar da dahil olmak üzere bir pano paylaşın. Her görev için değil, paralel çözüm denemeleri veya birbirini tamamlayan çalışmalar için kullanın.",
@@ -992,6 +991,9 @@ export const dict = {
     "Sesli giriş uzak pencerelerde kullanılamaz. Mikrofonu kullanmak için Kilo'yu yerel bir pencerede açın.",
   "settings.models.speechToTextModel.title": "Sesten metne modeli",
   "settings.models.speechToTextModel.description": "Sesli giriş için Kilo Gateway transkripsiyon modelini seçin.",
+  "settings.experimental.swarmWorktrees.title": "Swarm çalışma ağaçları",
+  "settings.experimental.swarmWorktrees.description":
+    "Kilo'nun ayrı Git çalışma ağaçlarındaki aracılara görev devretmesine ve bu aracıların pull request'lerini izlemesine izin verin.",
   "settings.experimental.nativeNotebookTools.title": "Yerel Not Defteri Araçları",
   "settings.experimental.nativeNotebookTools.description":
     "VS Code not defterlerini okumak, düzenlemek ve çalıştırmak için deneysel araçları etkinleştir",
@@ -1205,6 +1207,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Oturumları saklama süresi (gün)",
   "settings.autoCleanup.defaultRetention.description":
     "Otomatik temizlik, oturum geçmişini silmeden önce ne kadar süreyle saklanır.",
+  "settings.autoCleanup.defaultRetention.invalid": "1 ile {{max}} arasında tam sayı olarak gün sayısı girin.",
   "settings.autoCleanup.lastRun.title": "Son temizlik",
   "settings.autoCleanup.lastRun.never": "Hiç çalıştırılmadı",
   "settings.autoCleanup.result":
@@ -1280,8 +1283,7 @@ export const dict = {
 
   "settings.display.preview.title": "Önizleme",
   "settings.display.presets.title": "Görüntüleme ön ayarları",
-  "settings.display.presets.description":
-    "Aşağıdaki görüntüleme seçeneklerini değiştirir, izinleri değil. Uygulamak için kaydedin.",
+  "settings.display.presets.description": "Aşağıdaki görüntüleme seçeneklerini değiştirir, izinleri değil.",
   "settings.display.preview.model": "Örnek model",
   "settings.display.preview.prompt": "Selamlamadaki fazla boşlukları kaldırın ve testleri kontrol edin.",
   "settings.display.preview.reasoning":
@@ -1303,6 +1305,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Genişletilmiş",
   "settings.display.reasoningDisplay.preview": "Önizleme",
   "settings.display.reasoningDisplay.headline": "Başlık",
+  "settings.display.chatMaxWidth.title": "Maksimum oturum genişliği",
+  "settings.display.chatMaxWidth.description": "Karakter cinsinden genişlik (ch). Tam genişlik için 0 girin veya varsayılana dönmek için alanı temizleyin.",
   "settings.display.shiftTabCycle.title": "Shift+Tab ile akıl yürütme eforunu değiştir",
   "settings.display.shiftTabCycle.description":
     "Bir sonraki akıl yürütme eforu seviyesine geçmek için komut girişinde Shift+Tab tuşlarına basın. Shift+Tab tuşunu klavye odağında gezinmek için korumak üzere devre dışı bırakın.",
@@ -1333,6 +1337,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Token İşleme Hızını Göster",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Otomatik oturum özetleri",
+  "settings.display.sessionRecap.description": "Bir aradan sonra oturuma döndüğünüzde özet gösterir.",
   "settings.display.autoApprovalReason.title": "Otomatik Onay Nedenini Göster",
   "settings.display.autoApprovalReason.description":
     "Bir araç çağrısının neden otomatik olarak onaylandığını gösterir; örneğin eşleşen bir izin kuralı veya aracı varsayılanı.",

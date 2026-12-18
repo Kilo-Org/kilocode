@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js"
+import { panelLaunchId } from "./launch-focus"
 import type { CreateWorktreeRequest } from "../src/types/messages/agent-manager"
 
 /** A quick create in flight. Its request ID ties setup messages to this create rather than to a concurrent one. */
@@ -18,7 +19,7 @@ export function createQuickCreate(deps: {
 }) {
   const [quick, setQuick] = createSignal<QuickCreate>()
   const start = (projectId: string, baseBranch?: string) => {
-    const requestId = crypto.randomUUID()
+    const requestId = panelLaunchId()
     setQuick({
       requestId,
       project: projectId,
@@ -34,6 +35,7 @@ export function createQuickCreate(deps: {
       requestId,
       ...(baseBranch ? { baseBranch } : {}),
     })
+    return requestId
   }
   return { quick, start }
 }

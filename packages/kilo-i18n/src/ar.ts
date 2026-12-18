@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "وكيل Swarm",
+  "agentManager.worker.add": "إضافة وكيل Swarm…",
+  "agentManager.worker.new": "وكيل Swarm جديد…",
+  "agentManager.worker.start": "تشغيل وكيل Swarm",
+  "agentManager.worker.joins": "الجلسة الأم:",
+  "agentManager.worker.choose": "اختر الجلسة الأم",
+  "agentManager.worker.unavailable": "الجلسة غير متاحة",
+  "agentManager.worker.hint": "يشارك اللوحة والمفكرة دون مقاطعة الجلسة الأم.",
+  "session.model.connecting": "جارٍ الاتصال بالنموذج…",
+  "session.model.switch": "تبديل النموذج…",
+  "session.provider.unavailable": "المزوّد غير متاح مؤقتًا",
+  "session.retry.countdown": "إعادة المحاولة بعد {{seconds}} ث",
+  "session.model.connectionFailed": "تعذّر على Kilo الاتصال بالنموذج {{model}}.",
+  "session.model.unavailable": "تعذّر على Kilo الاتصال بالنموذج {{model}}. أعد المحاولة أو اختر نموذجًا آخر.",
+
+  "settings.aboutKiloCode.sessionSync.title": "مزامنة الجلسات مع Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "احتفظ بنسخة احتياطية من محادثاتك واعرضها على هاتفك أو تابع العمل مع Cloud Agent. عند تفعيل التحكم Remote، يمكنك أيضًا التفاعل مع جلسة جارية على حاسوبك من الهاتف أو المتصفح.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "تفضيلك",
+  "settings.aboutKiloCode.sessionSync.off":
+    "لن تتم مزامنة الجلسات الجديدة والتحديثات من هذا الجهاز مع Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "غير متوفر",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "المزامنة متوقفة في {{organization}}. لا تسمح مؤسستك بمزامنة الجلسات المحلية مع Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "لا تسمح مؤسستك بمزامنة الجلسات المحلية مع Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "للحصول على المزيد من إحصائيات الاستخدام، استخدم ",
   "provider.connect.kiloGateway.byok.link": "BYOK عبر Kilo's Gateway",
@@ -221,4 +248,11 @@ export const dict = {
   "session.recap.label": "ملخص",
   "session.recap.generating": "جارٍ تلخيص آخر ما توقفت عنده…",
   "session.recap.dismiss": "رفض",
+
+  // Side question (/btw)
+  "session.btw.description": "اطرح سؤالًا جانبيًا دون إضافته إلى المحادثة",
+  "session.btw.generating": "جارٍ التفكير…",
+  "session.btw.empty": "لم تُرجَع أي إجابة.",
+  "session.btw.copy": "نسخ الإجابة",
+  "session.btw.dismiss": "رفض",
 }

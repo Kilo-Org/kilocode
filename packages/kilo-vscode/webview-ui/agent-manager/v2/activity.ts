@@ -30,10 +30,6 @@ export function running(state: Activity) {
   return state === "busy" || state === "retry"
 }
 
-export function isActivity(value: unknown): value is Activity {
-  return value === "idle" || STATES.some((state) => state === value)
-}
-
 export function label(state: Activity) {
   return LABELS[state]
 }

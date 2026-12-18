@@ -9,6 +9,8 @@ import { useLanguage } from "../src/context/language"
 import type { BranchInfo } from "../src/types/messages/agent-manager"
 
 interface Props {
+  title?: string
+  autoLabel?: string
   selected?: string
   detected?: string
   branches: () => BranchInfo[]
@@ -64,7 +66,7 @@ export const ProjectBranchDialog: Component<Props> = (props) => {
   }
 
   return (
-    <Dialog title={language.t("agentManager.worktree.defaultBaseBranch")} fit>
+    <Dialog title={props.title ?? language.t("agentManager.worktree.defaultBaseBranch")} fit>
       <div class="am-default-base-branch">
         <BranchSelect
           branches={filtered()}
@@ -72,7 +74,7 @@ export const ProjectBranchDialog: Component<Props> = (props) => {
           search={search()}
           onSearch={(value) => {
             setSearch(value)
-            setHighlighted(-1)
+            setHighlighted(value ? 0 : -1)
           }}
           onSelect={(branch) => select(branch.name)}
           onSearchKeyDown={keydown}
@@ -84,9 +86,9 @@ export const ProjectBranchDialog: Component<Props> = (props) => {
           loadingLabel={language.t("agentManager.import.loadingBranches")}
           defaultLabel={language.t("agentManager.dialog.branchBadge.default")}
           remoteLabel={language.t("agentManager.dialog.branchBadge.remote")}
-          defaultName={props.selected ?? props.detected}
+          defaultName={props.detected}
           autoOption={{
-            label: language.t("agentManager.worktree.defaultBaseBranchAuto"),
+            label: props.autoLabel ?? language.t("agentManager.worktree.defaultBaseBranchAuto"),
             hint: props.detected,
             active: !props.selected,
             highlighted: highlighted() === -1,

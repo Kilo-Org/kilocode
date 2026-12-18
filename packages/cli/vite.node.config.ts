@@ -17,10 +17,9 @@ function rawTextPlugin(modelsSnapshot?: string): Plugin {
     // .md only ever worked without it because .md is not a known asset type.
     enforce: "pre",
     async load(id) {
+      if (modelsSnapshot && /models-dev[/\\]bundled\.[jt]s$/.test(id)) return modelsSnapshot
       if (!id.endsWith(".md") && !id.endsWith(".txt")) return
-      const text =
-        modelsSnapshot && /models-dev[/\\]snapshot\.txt$/.test(id) ? modelsSnapshot : await readFile(id, "utf8")
-      return `export default ${JSON.stringify(text)}`
+      return `export default ${JSON.stringify(await readFile(id, "utf8"))}`
     },
   }
 }
@@ -96,13 +95,6 @@ const nativeBinding = globalThis.__OPENCODE_FFF_FFI ?? {
 const loadError = undefined
 ${code.slice(start)}`
       }
-      if (!normalized.endsWith("/fff-node/dist/src/binary.js")) return
-      const transformed = code.replace(
-        "export function findBinary() {",
-        "export function findBinary() { if (process.env.FFF_BINARY_PATH) return process.env.FFF_BINARY_PATH;",
-      )
-      if (transformed === code) this.error("Failed to rewrite FFF binary loader")
-      return transformed
     },
   }
 }
@@ -237,7 +229,7 @@ process.env.OTUI_ASSET_ROOT = __ocAssetRoot
 process.env.OPENCODE_NODE_PTY_PATH = __ocPath.join(__ocAssetRoot, ${JSON.stringify(input.target.nodePtyEntryAsset)})
 process.env.OPENCODE_PARCEL_WATCHER_PATH = __ocPath.join(__ocAssetRoot, ${JSON.stringify(input.target.parcelWatcherAsset)})
 process.env.OPENCODE_PHOTON_WASM_PATH = __ocPath.join(__ocAssetRoot, ${JSON.stringify(photonWasmAsset)})
-process.env.FFF_BINARY_PATH = __ocPath.join(__ocAssetRoot, ${JSON.stringify(input.target.fffAsset)})
+process.env.FFF_C_LIB = __ocPath.join(__ocAssetRoot, ${JSON.stringify(input.target.fffAsset)}) // kilocode_change(fff-upgrade) seam: use the native loader override
 process.env.OPENCODE_FFF_FFI_PATH = __ocPath.join(__ocAssetRoot, ${JSON.stringify(input.target.fffFfiAsset)})
 if (__ocPersistentPty && !process.env.OPENCODE_PTY_BIN) process.env.OPENCODE_PTY_BIN = __ocPath.join(__ocAssetRoot, __ocPersistentPty)
 try {

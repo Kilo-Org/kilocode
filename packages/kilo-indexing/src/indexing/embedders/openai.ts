@@ -1,5 +1,6 @@
 import { OpenAI } from "openai"
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces"
+import type { EmbedderFetch } from "./openai-compatible"
 import {
   MAX_BATCH_TOKENS,
   MAX_ITEM_TOKENS,
@@ -26,10 +27,12 @@ export class OpenAiEmbedder implements IEmbedder {
    * Creates a new OpenAI embedder
    * @param apiKey The OpenAI API key for authentication
    * @param modelId Optional model identifier (defaults to "text-embedding-3-small")
+   * @param fetch Optional transport; the SDK calls it for every attempt, so a guarded transport checks the live
+   * policy before each outbound request including an SDK retry.
    */
-  constructor(apiKey: string, modelId?: string) {
+  constructor(apiKey: string, modelId?: string, fetch?: EmbedderFetch) {
     try {
-      this.embeddingsClient = new OpenAI({ apiKey })
+      this.embeddingsClient = new OpenAI({ apiKey, ...(fetch ? { fetch } : {}) })
     } catch (error) {
       throw error instanceof Error ? error : new Error(String(error))
     }

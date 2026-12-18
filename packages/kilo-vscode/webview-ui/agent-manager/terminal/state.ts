@@ -16,6 +16,7 @@ import { createSignal } from "solid-js"
 import type { Accessor } from "solid-js"
 import { LOCAL } from "../navigate"
 import { strongest, type Activity } from "../v2/activity"
+import { connectTerminalActivity, createTerminalActivity, type ActivityFeed } from "./activity"
 import { measureInitialDimensions } from "./measure"
 import type {
   ExtensionMessage,
@@ -36,6 +37,7 @@ export type ScriptTerminalStatus = Pick<ScriptTerminalView, "state" | "exitCode"
 
 /** One row in `terminalsByContext`. */
 export interface TerminalTabState {
+  restored?: boolean
   id: string
   title: string
   font: TerminalFont
@@ -70,6 +72,7 @@ interface SideRequest {
 export interface TerminalStateControls {
   activity(terminalId: string): Activity
   setActivity(terminalId: string, state: Activity): void
+  syncActivity(states: Record<string, Activity>): void
   activityFor(context: string): Activity
   /** Add a terminal record to one context. */
   add(worktreeId: string | null, term: TerminalTabState): void
@@ -98,6 +101,7 @@ export interface TerminalStateControls {
   sides: Accessor<TerminalTabStateWithContext[]>
   /** Every side terminal of the given context, in creation order. */
   sidesForContext(contextKey: string): TerminalTabStateWithContext[]
+  orderSide(contextKey: string, order: string[]): void
   /** Id of the active side terminal for a context. */
   sideActiveFor(contextKey: string): string | undefined
   /** Mark a side terminal as the visible one for its context. */
@@ -180,7 +184,7 @@ export interface TerminalStateControls {
  *  where a memo never recomputes after a signal write. Re-filtering a
  *  handful of terminals per read is far cheaper than a terminal frame.
  */
-export function createTerminalState(selection: Accessor<string | null>): TerminalStateControls {
+export function createTerminalState(selection: Accessor<string | null>, feed?: ActivityFeed): TerminalStateControls {
   const [terminalsByContext, setTerminalsByContext] = createSignal<Record<string, TerminalTabStateWithContext[]>>({})
   const [activeId, setActiveId] = createSignal<string | undefined>()
   const [focusedId, setFocusedId] = createSignal<string | undefined>()
@@ -190,18 +194,7 @@ export function createTerminalState(selection: Accessor<string | null>): Termina
   // <For> reference inequality (see the module comment above).
   const [titles, setTitles] = createSignal<Record<string, string>>({})
   const [scripts, setScripts] = createSignal<Record<string, ScriptTerminalStatus>>({})
-  const [activities, setActivities] = createSignal<Record<string, Activity>>({})
-  const activity = (id: string): Activity => activities()[id] ?? "idle"
-  const setActivity = (id: string, state: Activity) => {
-    if (!contextFor(id) || isScript(id)) return
-    setActivities((prev) => {
-      if ((prev[id] ?? "idle") === state) return prev
-      const next = { ...prev }
-      if (state === "idle") delete next[id]
-      else next[id] = state
-      return next
-    })
-  }
+  const { activity, setActivity, syncActivity } = createTerminalActivity((id) => !!contextFor(id) && !isScript(id))
   const activityFor = (context: string) =>
     strongest((terminalsByContext()[context] ?? []).map((term) => activity(term.id)))
   // Active side terminal per context.
@@ -538,6 +531,11 @@ export function createTerminalState(selection: Accessor<string | null>): Termina
     const next = [...order]
     next.splice(fi, 1)
     next.splice(ti, 0, from)
+    orderSide(key, next)
+    return true
+  }
+
+  const orderSide = (key: string, next: string[]) => {
     setTerminalsByContext((prev) => {
       const list = prev[key]
       if (!list || list.length === 0) return prev
@@ -549,13 +547,11 @@ export function createTerminalState(selection: Accessor<string | null>): Termina
         const t = byId.get(id)
         if (t) moved.push(t)
       }
-      // Fresh terminals that appeared mid-drag keep their tail position.
       for (const t of sides) if (!moved.includes(t)) moved.push(t)
       const ordered = [...tabs, ...moved]
       if (ordered.length === list.length && ordered.every((t, i) => t.id === list[i]!.id)) return prev
       return { ...prev, [key]: ordered }
     })
-    return true
   }
 
   const pendingSide = (key: string) => (pending()[key]?.length ?? 0) > 0
@@ -580,9 +576,10 @@ export function createTerminalState(selection: Accessor<string | null>): Termina
     return request
   }
 
-  return {
+  const controls: TerminalStateControls = {
     activity,
     setActivity,
+    syncActivity,
     activityFor,
     add,
     attach,
@@ -614,10 +611,13 @@ export function createTerminalState(selection: Accessor<string | null>): Termina
     reorder,
     reorderDrag,
     reorderSideDrag,
+    orderSide,
     pendingSide,
     beginSide,
     completeSide,
   }
+  if (feed) connectTerminalActivity(controls, feed)
+  return controls
 }
 
 export interface TerminalHandlerDeps {
@@ -905,7 +905,7 @@ export interface TerminalMessageHandlerDeps {
   /** Remember the current session before a central terminal is selected. */
   rememberSession?: () => void
   setSelection: (sel: string | typeof LOCAL) => void
-  showError: (message: string) => void
+  showError: (message?: string) => void
   postMessage: (message: unknown) => void
   /**
    * Called with the context key ("local" or worktree id) and the new
@@ -938,21 +938,15 @@ function handleCreated(deps: TerminalMessageHandlerDeps, msg: CreatedMessage) {
     placement: msg.placement,
   }
   if (msg.placement === "side") {
-    // Side terminals are answered to a specific pending request. A
-    // missing or context-mismatched request means the webview was
-    // reloaded (or the context is gone) — close the PTY again instead
-    // of leaking it.
     const request = deps.state.completeSide(msg.createId)
-    if (!request || request.contextKey !== key || msg.terminalId !== msg.createId) {
+    if ((request && request.contextKey !== key) || msg.terminalId !== msg.createId) {
       deps.state.remove(msg.createId)
       deps.postMessage({ type: "agentManager.terminal.close", terminalId: msg.terminalId })
       return
     }
-    // The user may have closed the optimistic terminal while the PTY was
-    // starting. The request was completed above, but its record is gone.
-    if (!deps.state.attach(msg.terminalId, term)) {
-      deps.postMessage({ type: "agentManager.terminal.close", terminalId: msg.terminalId })
-    }
+    // The previous webview may have requested the create and detached while it was pending.
+    if (!deps.state.attach(msg.terminalId, term)) deps.state.add(key, term)
+    if (!deps.state.sideActiveFor(key)) deps.state.setSideActive(key, term.id)
     return
   }
   deps.state.add(key === LOCAL ? null : key, term)

@@ -10,8 +10,8 @@ import { createSolidPlugin } from "../script/solid-cache"
 const root = path.resolve(import.meta.dir, "..")
 const webview = path.join(root, "webview-ui")
 
-describe("composer focus across worktree switches", () => {
-  test("a remounted composer takes focus only for a switched Agent Manager context", async () => {
+describe("composer lifecycle", () => {
+  test("submits a cold Explain Code after handshake and restores focus on worktree switches", async () => {
     const solid = path.dirname(Bun.resolveSync("solid-js/package.json", webview))
     const aliases: Record<string, string> = {
       "solid-js": path.join(solid, "dist/solid.js"),

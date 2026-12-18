@@ -1,4 +1,32 @@
 export const dict = {
+  "agentManager.worker.mode": "Агент Swarm",
+  "agentManager.worker.add": "Добавить агента Swarm…",
+  "agentManager.worker.new": "Новый агент Swarm…",
+  "agentManager.worker.start": "Запустить агента Swarm",
+  "agentManager.worker.joins": "Родительская сессия:",
+  "agentManager.worker.choose": "Выберите родительскую сессию",
+  "agentManager.worker.unavailable": "Сессия недоступна",
+  "agentManager.worker.hint": "Использует общую доску и блокнот, не прерывая родительскую сессию.",
+  "session.model.connecting": "Подключение к модели…",
+  "session.model.switch": "Сменить модель…",
+  "session.provider.unavailable": "Провайдер временно недоступен",
+  "session.retry.countdown": "Повторная попытка через {{seconds}} с",
+  "session.model.connectionFailed": "Kilo не удалось подключиться к модели {{model}}.",
+  "session.model.unavailable":
+    "Kilo не удалось подключиться к модели {{model}}. Повторите попытку или выберите другую модель.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Синхронизировать сеансы с Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Сохраняйте резервные копии разговоров, просматривайте их на телефоне или продолжайте работу с Cloud Agent. Включите управление Remote, чтобы работать в активном сеансе на компьютере с телефона или из браузера.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Ваш выбор",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Новые сеансы и изменения на этом устройстве не будут синхронизироваться с Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Недоступно",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Для организации «{{organization}}» синхронизация отключена. Ваша организация не разрешает синхронизировать локальные сеансы с Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Ваша организация не разрешает синхронизировать локальные сеансы с Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Для получения дополнительной статистики использования используйте ",
   "provider.connect.kiloGateway.byok.link": "BYOK через Kilo's Gateway",
@@ -232,4 +260,11 @@ export const dict = {
   "session.recap.label": "Сводка",
   "session.recap.generating": "Подводим итог, на чём вы остановились…",
   "session.recap.dismiss": "Закрыть",
+
+  // Side question (/btw)
+  "session.btw.description": "Задать побочный вопрос, не добавляя его в беседу",
+  "session.btw.generating": "Думаю…",
+  "session.btw.empty": "Ответ не получен.",
+  "session.btw.copy": "Копировать ответ",
+  "session.btw.dismiss": "Закрыть",
 }

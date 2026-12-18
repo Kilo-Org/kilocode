@@ -48,14 +48,17 @@ test("the question dock renders in the transcript only", () => {
 
   expect(composer).toBeDefined()
   expect(composer).not.toContain("QuestionDock")
-  expect(sessionView).toContain("question={() => (props.readOnly ? undefined : forms()[0])}")
-  expect(messages).toContain("<QuestionDock form={form} />")
+  expect(sessionView).toContain("<Show when={props.readOnly ? undefined : forms()[0]} keyed>")
+  expect(sessionView).toContain("<QuestionDock form={form}")
+  expect(messages).toContain("{props.question}")
 })
 
 // The empty transcript layout centers its children in a row, so the dock would
 // land beside the welcome screen without the readable lane.
 test("a pending question keeps the transcript lane while the transcript is empty", () => {
-  expect(messages).toContain('!props.question?.() ? "message-list-content-empty" : "message-list-content"')
+  expect(sessionView).toMatch(/tail=\{[^\n]*!!forms\(\)\[0\]/)
+  expect(messages).toContain("!props.tail?.()")
+  expect(messages).toContain('"message-list-content-empty"')
 })
 
 // Keeping the transcript lane on an empty transcript costs the welcome screen

@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream } from "effect"
+import { Effect, Schema } from "effect"
 import {
   AIError,
   InvalidProviderOutputError,
@@ -125,22 +125,17 @@ export const make = (
       auth: route.auth,
       encodeBody: Schema.encodeSync(Schema.fromJsonString(Body)),
     })
-    const response = yield* RequestExecutor.withTls(executor.execute, request.http?.tls)(
-      ProviderShared.jsonPost({
-        url: parts.url,
-        body: parts.bodyText,
-        headers: parts.headers,
-        encoding: request.http?.encoding,
-      }),
-      RequestExecutor.withFetch(request.fetch, options?.http),
-    )
-    const text = yield* RequestExecutor.responseStream(response).pipe(
-      Stream.decodeText(),
-      Stream.runFold(
-        () => "",
-        (text, chunk) => text + chunk,
-      ),
-    )
+    const post = yield* ProviderShared.jsonPostEffect({
+      url: parts.url,
+      body: parts.bodyText,
+      headers: parts.headers,
+      encoding: request.http?.encoding,
+    })
+    const response = yield* RequestExecutor.withTimeout(
+      RequestExecutor.withTls(executor.execute, request.http?.tls),
+      request.http?.timeout,
+    )(post, RequestExecutor.withFetch(request.http?.fetch, options?.http))
+    const text = yield* RequestExecutor.responseText(response)
     const invalid = (message: string, cause?: unknown) =>
       new AIError({
         reason: new InvalidProviderOutputError({

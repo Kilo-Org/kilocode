@@ -42,6 +42,7 @@ import { sanitizeErrorMessage } from "../shared/validation-helpers"
 import type { IgnoreMatcher } from "../shared/load-ignore"
 import { isBinary } from "../shared/is-binary"
 import loadParcelWatcherBinding from "./watcher-binding"
+import { windowsSubscribe } from "./windows-watch"
 
 const log = Log.create({ service: "file-watcher" })
 
@@ -63,7 +64,6 @@ export type FileWatchSubscribe = (
 ) => Promise<FileWatchSubscription>
 
 function watcherBackend(): ParcelWatcher.BackendType | undefined {
-  if (process.platform === "win32") return "windows"
   if (process.platform === "darwin") return "fs-events"
   if (process.platform === "linux") return "inotify"
   return undefined
@@ -82,13 +82,6 @@ function loadParcelWatcher(): typeof import("@parcel/watcher") | undefined {
     parcelModule = null
   }
   return parcelModule ?? undefined
-}
-
-// Kilo's always-ignored infrastructure dirs as globs the native watcher prunes.
-// Per-repo .gitignore/.kilocodeignore dirs are unioned in initialize() from the
-// ignore matcher; correctness for indexed files stays in shouldIndex().
-function watcherIgnoreGlobs(): string[] {
-  return FileIgnore.globs()
 }
 
 function withSubscribeTimeout(
@@ -155,7 +148,9 @@ const parcelSubscribe: FileWatchSubscribe = (directory, onEvents, ignore, onErro
   return withSubscribeTimeout(pending, directory)
 }
 
-/** Watches the workspace via @parcel/watcher and feeds changes into the incremental indexer. */
+const subscribe: FileWatchSubscribe = process.platform === "win32" ? windowsSubscribe : parcelSubscribe
+
+/** Watches the workspace and feeds changes into the incremental indexer. */
 export class FileWatcher implements IFileWatcher {
   private ignoreInstance?: IgnoreMatcher
   private subscription?: FileWatchSubscription
@@ -236,7 +231,7 @@ export class FileWatcher implements IFileWatcher {
     private readonly telemetryMeta?: IndexingTelemetryMeta,
     extensions: readonly string[] = scannerExtensions,
     private readonly parser: ICodeParser = codeParser,
-    private readonly subscribeFn: FileWatchSubscribe = parcelSubscribe,
+    private readonly subscribeFn: FileWatchSubscribe = subscribe,
   ) {
     if (ignoreInstance) {
       this.ignoreInstance = ignoreInstance
@@ -297,7 +292,7 @@ export class FileWatcher implements IFileWatcher {
     // Prune Kilo's infra dirs plus (best-effort) the per-repo gitignored dirs
     // from the native watch, so a large repo doesn't exhaust inotify descriptors
     // (ENOSPC) watching trees we never index.
-    const ignore = [...new Set([...watcherIgnoreGlobs(), ...(this.ignoreInstance?.watchIgnoreGlobs?.() ?? [])])]
+    const ignore = [...new Set([...FileIgnore.globs(), ...(this.ignoreInstance?.watchIgnoreGlobs?.() ?? [])])]
     this.realWorkspacePath = realWorkspace(this.workspacePath)
 
     const ready = this.subscribeFn(this.workspacePath, this.onWatchEvents, ignore, this.onWatchError).then(
@@ -462,17 +457,21 @@ export class FileWatcher implements IFileWatcher {
     const known = [...new Set([...Object.keys(this.cacheManager.getAllHashes()), ...events.keys()])]
     for (const event of [...events.values()]) {
       if (!this.collecting) return
-      if (event.type === "delete") {
+      const info =
+        event.type === "delete"
+          ? undefined
+          : await stat(event.path).catch((err: NodeJS.ErrnoException) => {
+              if (err.code === "ENOENT" || err.code === "ENOTDIR") return
+              throw err
+            })
+      if (!info) {
         const children = known.filter((file) => file.startsWith(event.path + path.sep))
         for (const file of children) events.set(file, { path: file, type: "delete" })
         if (children.length || !this.shouldIndex(event.path)) events.delete(event.path)
+        else events.set(event.path, { path: event.path, type: "delete" })
         continue
       }
-      const info = await stat(event.path).catch((err: NodeJS.ErrnoException) => {
-        if (err.code === "ENOENT" || err.code === "ENOTDIR") return
-        throw err
-      })
-      if (!info?.isDirectory()) {
+      if (!info.isDirectory()) {
         if (!this.shouldIndex(event.path)) events.delete(event.path)
         continue
       }

@@ -68,6 +68,7 @@ const scope = {
   directory: "/preview",
   open: () => undefined,
   api: {
+    rpc: () => ({ settings: async () => ({ enabled: true, source: "default" }) }),
     location: {
       get: async (input: { location: { directory: string } }) => ({
         directory: input.location.directory,
@@ -86,7 +87,7 @@ const scope = {
       },
     },
   },
-  data: { location: { config: { list: () => [], sync: async () => undefined } } },
+  data: { location: { config: { list: () => [], sync: async () => undefined } }, on: () => () => {} },
 } as never
 
 const root = document.createElement("div")

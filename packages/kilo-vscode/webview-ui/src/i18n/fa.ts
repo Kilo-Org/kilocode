@@ -623,7 +623,13 @@ export const dict = {
   "profile.expired": "ورود شما به Kilo منقضی یا لغو شده است. برای ادامه دوباره وارد شوید.",
   "profile.unavailable": "بارگیری نمایه Kilo شما ممکن نشد. ممکن است Kilo در حال حاضر در دسترس نباشد.",
   "profile.stale": "به‌روزرسانی نمایه شما ممکن نشد. آخرین اطلاعات بارگیری‌شده نمایش داده می‌شود.",
+  "profile.rateLimited": "تعداد تلاش‌های ورود بیش از حد است. {{seconds}} ثانیه دیگر دوباره تلاش کنید.",
   "profile.action.login": "ورود با Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "موجودی",
   "profile.balance.refresh": "بازخوانی موجودی",
   "profile.usage.title": "طرح‌ها و میزان استفاده",
@@ -682,7 +688,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "جستجوی وب را برای مدل‌های همه ارائه‌دهندگان در دسترس قرار دهید.",
   "settings.checkpoints.title": "نقاط بازیابی",
   "settings.display.title": "نمایش",
-  "settings.autocomplete.title": "تکمیل خودکار",
   "settings.notifications.title": "اعلان‌ها",
   "settings.context.title": "زمینه",
   "settings.indexing.title": "ایندکس‌گذاری",
@@ -918,16 +923,6 @@ export const dict = {
 
   "common.add": "افزودن",
 
-  "settings.autocomplete.model.title": "مدل تکمیل خودکار",
-  "settings.autocomplete.model.description": "مدل مورد استفاده برای تکمیل‌های درون‌خطی کد را انتخاب کنید",
-  "settings.autocomplete.autoTrigger.title": "فعال‌سازی تکمیل‌های خودکار درون‌خطی",
-  "settings.autocomplete.autoTrigger.description": "پیشنهادهای تکمیل درون‌خطی را هنگام تایپ به‌صورت خودکار نمایش بده",
-  "settings.autocomplete.smartKeybinding.title": "فعال‌سازی میانبر هوشمند وظایف درون‌خطی",
-  "settings.autocomplete.smartKeybinding.description": "از یک میانبر هوشمند برای فعال‌سازی وظایف درون‌خطی استفاده کن",
-  "settings.autocomplete.chatAutocomplete.title": "فعال‌سازی تکمیل خودکار متن چت",
-  "settings.autocomplete.chatAutocomplete.description": "نمایش پیشنهادات تکمیل خودکار در کادر متنی چت",
-  "settings.autocomplete.modelsHint": "برای انتخاب مدل مورد استفاده در تکمیل خودکار، به تنظیمات مدل‌ها مراجعه کنید.",
-
   "settings.notifications.sounds": "صداها",
   "settings.notifications.enable.title": "فعال‌سازی اعلان‌های صوتی",
   "settings.notifications.enable.description": "پخش صدا هنگام تکمیل جلسات، بروز خطا یا نیاز به ورودی شما",
@@ -960,6 +955,11 @@ export const dict = {
   "settings.experimental.batch.description": "فعال‌سازی دسته‌بندی چندین فراخوانی ابزار",
   "settings.experimental.imageGeneration.title": "تولید تصویر",
   "settings.experimental.imageGeneration.description": "فعال‌سازی تولید تصویر با هوش مصنوعی",
+  "settings.agentBehaviour.delegation.title": "واگذاری کار به عامل‌های فرعی",
+  "settings.agentBehaviour.delegation.description": "زمان استفاده Kilo از عامل‌های فرعی پس‌زمینه. حالت خودکار پیش‌فرض است و مجوزی نمی‌دهد و محدودیتی برای تعداد عامل‌ها تعیین نمی‌کند.",
+  "settings.agentBehaviour.delegation.only_when_asked": "فقط در صورت درخواست",
+  "settings.agentBehaviour.delegation.auto": "خودکار",
+  "settings.agentBehaviour.delegation.prefer_parallel": "ترجیح اجرای موازی",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "یک برد را بین یک جلسهٔ اصلی و عامل‌های فرعی مسئول وظایف آن، از جمله عامل‌های فرعی تودرتو، به اشتراک بگذارید. از آن برای تلاش‌های موازی جهت یافتن راه‌حل یا کارهای مکمل استفاده کنید، نه برای هر وظیفه.",
@@ -984,6 +984,9 @@ export const dict = {
     "ورودی صوتی در پنجره‌های راه دور در دسترس نیست. برای استفاده از میکروفون، Kilo را در یک پنجره محلی باز کنید.",
   "settings.models.speechToTextModel.title": "مدل تبدیل گفتار به متن",
   "settings.models.speechToTextModel.description": "مدل رونویسی Kilo Gateway را برای ورودی صوتی انتخاب کنید.",
+  "settings.experimental.swarmWorktrees.title": "worktreeهای Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "به Kilo اجازه دهید کارها را به عامل‌ها در worktreeهای جداگانهٔ Git واگذار کند و درخواست‌های ادغام آن‌ها را پیگیری کند.",
   "settings.experimental.nativeNotebookTools.title": "ابزارهای بومی Notebook",
   "settings.experimental.nativeNotebookTools.description":
     "ابزارهای آزمایشی برای خواندن، ویرایش و اجرای VS Code notebooks را فعال کنید",
@@ -1231,6 +1234,7 @@ export const dict = {
     "تاریخچه جلسه‌های قدیمی را پس از تعداد روز مشخصی به‌صورت خودکار حذف می‌کند، در همهٔ پروژه‌ها و همهٔ سرویس‌گیرنده‌های Kilo روی این رایانه، نه فقط همین پنجره. جلسه‌های در حال اجرا و جلسه‌های دارای انشعاب اخیر هرگز حذف نمی‌شوند. حذف دائمی است.",
   "settings.autoCleanup.defaultRetention.title": "نگهداری جلسه‌ها (روز)",
   "settings.autoCleanup.defaultRetention.description": "مدت نگهداری تاریخچه جلسه‌ها قبل از حذف توسط پاکسازی خودکار.",
+  "settings.autoCleanup.defaultRetention.invalid": "یک عدد صحیح از ۱ تا {{max}} روز وارد کنید.",
   "settings.autoCleanup.lastRun.title": "آخرین پاکسازی",
   "settings.autoCleanup.lastRun.never": "هرگز اجرا نشده",
   "settings.autoCleanup.result":
@@ -1306,7 +1310,7 @@ export const dict = {
 
   "settings.display.preview.title": "پیش‌نمایش",
   "settings.display.presets.title": "از پیش تعیین‌های نمایش",
-  "settings.display.presets.description": "گزینه‌های نمایش زیر را تغییر می‌دهد، نه مجوزها. برای اعمال ذخیره کنید.",
+  "settings.display.presets.description": "گزینه‌های نمایش زیر را تغییر می‌دهد، نه مجوزها.",
   "settings.display.preview.model": "مدل نمونه",
   "settings.display.preview.prompt": "فاصله‌های اضافی را از درود حذف کنید و تست‌ها را بررسی کنید.",
   "settings.display.preview.reasoning":
@@ -1327,6 +1331,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "باز",
   "settings.display.reasoningDisplay.preview": "پیش‌نمایش",
   "settings.display.reasoningDisplay.headline": "عنوان",
+  "settings.display.chatMaxWidth.title": "حداکثر عرض نشست",
+  "settings.display.chatMaxWidth.description": "عرض بر حسب نویسه (ch). برای عرض کامل ۰ را وارد کنید یا برای بازنشانی، فیلد را خالی کنید.",
   "settings.display.shiftTabCycle.title": "چرخش سطح استدلال با Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "در ورودی پرامپت، Shift+Tab را فشار دهید تا به سطح تلاش استدلال بعدی بروید. برای حفظ عملکرد Shift+Tab جهت ناوبری فوکوس صفحه‌کلید، این گزینه را غیرفعال کنید.",
@@ -1355,6 +1361,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "نمایش توان عملیاتی توکن",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "خلاصه‌های خودکار جلسه",
+  "settings.display.sessionRecap.description": "وقتی بعد از مدتی به جلسه برمی‌گردید، خلاصه‌ای از آن نمایش داده می‌شود.",
   "settings.display.autoApprovalReason.title": "نمایش دلیل تأیید خودکار",
   "settings.display.autoApprovalReason.description":
     "نشان می‌دهد چرا یک فراخوانی ابزار به‌طور خودکار تأیید شده است، مانند یک قانون مجوز مطابق یا پیش‌فرض عامل.",

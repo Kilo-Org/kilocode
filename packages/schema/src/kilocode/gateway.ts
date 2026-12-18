@@ -9,8 +9,57 @@ import { optional } from "../schema.js"
 // `@opencode/schema/kilocode/gateway`, never from Core or the plugin.
 // Standard Schemas, so the promise client of the TUI accepts the contract too.
 const portable = Schema.toStandardSchemaV1
-const Failure = { unauthorized: portable(Schema.Undefined), failed: portable(Schema.Undefined) }
+// `not_available_in_this_mode` is the typed refusal of a method that the managed (UTS) account mode does not serve.
+// The shared map keeps every method's error union additive for existing clients.
+const Failure = {
+  unauthorized: portable(Schema.Undefined),
+  failed: portable(Schema.Undefined),
+  not_available_in_this_mode: portable(Schema.Undefined),
+}
 const OrganizationID = Schema.NullOr(Schema.String)
+// The `failed` data of an organization switch: `committed` when the selection was published but finishing the switch
+// failed, or the refusal's `reason` so a client can act on it (Retry, the device flow, sign in again).
+const OrganizationFailureReason = Schema.Literals([
+  "account_mismatch",
+  "browser_unavailable",
+  "denied",
+  "expired",
+  "rate_limited",
+  "account_busy",
+  "revocation_pending",
+  "unavailable",
+])
+export type OrganizationFailureReason = typeof OrganizationFailureReason.Type
+const OrganizationFailure = {
+  ...Failure,
+  failed: portable(
+    Schema.Union([
+      Schema.Undefined,
+      Schema.Struct({ committed: Schema.Literal(true), accountVersion: optional(Schema.String) }),
+      Schema.Struct({ reason: OrganizationFailureReason }),
+    ]),
+  ),
+}
+// `auto` resolves on the server host: the device flow without a local browser (SSH, VS Code Remote), else the browser
+// with a device fallback.
+const OrganizationFlow = Schema.Literals(["auto", "browser", "device"])
+const OrganizationSelection = Schema.Struct({
+  organizationID: OrganizationID,
+  accountVersion: optional(Schema.String),
+})
+/** A switch waiting for the user's approval in their own browser: the device code and where to enter it. */
+export const OrganizationChallenge = Schema.Struct({
+  status: Schema.Literal("pending"),
+  attemptID: Schema.String,
+  kind: Schema.Literal("device"),
+  url: Schema.String,
+  completeUrl: optional(Schema.String),
+  code: Schema.String,
+  expiresAt: optional(Schema.Number),
+})
+export type OrganizationChallenge = typeof OrganizationChallenge.Type
+export const OrganizationStart = Schema.Union([Schema.Struct({ status: Schema.Literal("completed") }), OrganizationChallenge])
+export type OrganizationStart = typeof OrganizationStart.Type
 
 export const Profile = Schema.Struct({
   email: Schema.String,
@@ -21,9 +70,55 @@ export const Profile = Schema.Struct({
   hasPersonalAccount: Schema.Boolean,
   /** The team that requests use now. `null` is the personal account. */
   organizationID: OrganizationID,
+  /** The team's name even when it is not in `organizations`, e.g. a selection the issuer no longer offers. */
+  organizationName: optional(Schema.String),
+  /** The issuer context the snapshot was read from; a rejected credential needs a new sign-in. */
+  contextStatus: optional(
+    Schema.Literals(["available", "unavailable", "conflict", "locked_elsewhere", "credential_rejected"]),
+  ),
+  /** Equality token for the managed grant used for this response; omitted if unavailable. */
+  accountVersion: optional(Schema.String),
 })
 
 export type Profile = typeof Profile.Type
+
+/** The selected organization's local session sync setting. Null means no verified organization policy. */
+export const SessionSyncPolicy = Schema.NullOr(
+  Schema.Struct({
+    organizationID: Schema.String,
+    organizationName: optional(Schema.String),
+    denied: Schema.Boolean,
+  }),
+)
+
+export type SessionSyncPolicy = typeof SessionSyncPolicy.Type
+
+// The account mode served by the CLI's opt-in token issuer (`KILO_CLI_TOKEN_ISSUER=uts`): the sign-in lives in the
+// Linux Secret Service grant store, so it is not a Gateway credential. Additive: a client that ignores `uts` still
+// reads `authenticated`, and the top-level fields keep their old shape (no organization, a placeholder `server`).
+// A rate limit's retry hint is a bounded positive integer of seconds; the adapter also clamps a controller value.
+const RetryAfterSeconds = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 600 }))
+
+export const ManagedAuthStatus = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("signed_out"), version: optional(Schema.Null) }),
+  Schema.Struct({ state: Schema.Literal("pending") }),
+  Schema.Struct({
+    state: Schema.Literal("signed_in"),
+    displayName: Schema.String,
+    version: optional(Schema.String),
+    /** A verified managed publish still owes the exact legacy Kilo row removal; retry without enrolling. */
+    cleanupPending: optional(Schema.Boolean),
+    /** This generation was published by a legacy Reconnect, so the client keeps the signed-in account. */
+    reconnected: optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("failed"),
+    reason: Schema.String,
+    retryAfterSeconds: optional(RetryAfterSeconds),
+  }),
+])
+
+export type ManagedAuthStatus = typeof ManagedAuthStatus.Type
 
 export const AuthStatus = Schema.Struct({
   authenticated: Schema.Boolean,
@@ -32,6 +127,10 @@ export const AuthStatus = Schema.Struct({
   identity: Schema.optional(Schema.String),
   /** Credential method when the active token comes from a stored credential (`oauth`, `key`, or `external`). */
   method: optional(Schema.Literals(["oauth", "key", "external"])),
+  /** The managed sign-in of the opt-in token issuer; absent in the legacy Gateway account mode. */
+  uts: optional(ManagedAuthStatus),
+  // kilocode_change(managed-account) - presence-only: an existing Kilo legacy credential row, never its value
+  legacyAccount: optional(Schema.Boolean),
 })
 
 export type AuthStatus = typeof AuthStatus.Type
@@ -39,6 +138,9 @@ export type AuthStatus = typeof AuthStatus.Type
 export const Balance = Schema.Struct({
   balance: Schema.NullOr(Schema.Number),
   isDepleted: Schema.optional(Schema.Boolean),
+  scope: Schema.optional(Schema.Literals(["personal", "organization"])),
+  /** Equality token for the managed grant used for this response; omitted if unavailable. */
+  accountVersion: optional(Schema.String),
 })
 
 export type Balance = typeof Balance.Type
@@ -198,30 +300,6 @@ export const EmbeddingCatalog = Schema.Struct({
 
 export type EmbeddingCatalog = typeof EmbeddingCatalog.Type
 
-export const FimTarget = Schema.Struct({
-  provider: Schema.Literals(["kilo", "mistral"]),
-  model: Schema.String,
-  url: Schema.optional(Schema.String),
-})
-
-// One FIM completion. The server sends the provider request with `stream: true` and returns the collected text, so
-// the client never holds the Kilo token or a provider key.
-export const FimRequest = Schema.Struct({
-  prefix: Schema.String,
-  suffix: Schema.String,
-  provider: Schema.optional(Schema.String),
-  model: Schema.optional(Schema.String),
-  maxTokens: Schema.optional(Schema.Finite),
-  temperature: Schema.optional(Schema.Finite),
-})
-
-export const FimResult = Schema.Struct({
-  text: Schema.String,
-  cost: Schema.Finite,
-  inputTokens: Schema.Finite,
-  outputTokens: Schema.Finite,
-})
-
 export const ModelEntry = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -254,8 +332,9 @@ export type ModelEntry = typeof ModelEntry.Type
 // Why the Kilo model catalog of the current scope failed to load. `unauthorized` and `http` carry the HTTP status when
 // the Kilo API answered. `unauthenticated`: a team is selected but no Kilo credential is available.
 // `organization_missing`: the account is no longer a member of the selected team. `scope_conflict`: the token is
-// scoped to another team than the selected one. `personal_unavailable`: the account has no personal account and no
-// team is selected.
+// scoped to another team than the selected one. `personal_unavailable`: the account is signed in, but has no usable
+// personal account (none, disabled, or locked to an organization) and no team is selected; it needs an organization
+// selection, not a new sign-in, so it never reads as `unauthorized`.
 export const CatalogFailure = Schema.Struct({
   kind: Schema.Literals([
     "unauthorized",
@@ -290,7 +369,7 @@ export function catalogFailureMessage(failure: CatalogFailure) {
     case "scope_conflict":
       return "Selected team conflicts with the Kilo token - use /teams"
     case "personal_unavailable":
-      return "No personal account - select a team with /teams"
+      return "Select an organization to continue - use /teams"
   }
 }
 
@@ -321,12 +400,6 @@ const RouterFailure = {
   ...Failure,
   router: portable(Schema.Struct({ code: Schema.String, retryAt: Schema.optional(Schema.String) })),
 }
-// `request` carries the HTTP status of a failed provider request (or 499 canceled, 504 timed out), so clients can
-// back off by status. Missing credentials and a conflicting team scope fail with `unauthorized`.
-const AutocompleteFailure = {
-  ...Failure,
-  request: portable(Schema.Struct({ status: Schema.Int })),
-}
 const RouterTarget = Schema.Struct({
   /** Router model ID or slug, as `kilo auto router` accepts it. */
   router: Schema.String,
@@ -346,8 +419,7 @@ export const RouterEvalConfig = Schema.Struct({
 export type RouterEvalConfig = typeof RouterEvalConfig.Type
 
 // The TUI, VS Code, and JetBrains clients use this contract for account/profile, balance, Kilo Pass,
-// BYOK, coding plans, team modes, notifications, the catalog failure reason, media and embedding models, and FIM
-// routing.
+// BYOK, coding plans, team modes, notifications, the catalog failure reason, media and embedding models.
 export const Definition = Rpc.define({
   id: "kilocode.gateway",
   methods: {
@@ -356,9 +428,29 @@ export const Definition = Rpc.define({
       output: portable(AuthStatus),
       errors: Failure,
     },
+    // The managed account mode owns the grant in the OS credential store, so the generic credential removal of the
+    // host cannot sign it out. Clients in that mode call this method instead (path
+    // `POST /api/rpc/kilocode.gateway/auth.logout`). Legacy gateway handlers leave it out of their registration.
+    "auth.logout": {
+      input: portable(Schema.Struct({})),
+      output: portable(Schema.Struct({})),
+      errors: Failure,
+    },
+    // D312: a Reconnect can publish its grant and still owe the legacy row removal. Retries only that removal and
+    // returns the fresh account status; it never enrolls and is idempotent.
+    "auth.retryLegacyCleanup": {
+      input: portable(Schema.Struct({})),
+      output: portable(AuthStatus),
+      errors: Failure,
+    },
     profile: {
       input: portable(Schema.Struct({})),
       output: portable(Profile),
+      errors: Failure,
+    },
+    sessionSyncPolicy: {
+      input: portable(Schema.Struct({})),
+      output: portable(SessionSyncPolicy),
       errors: Failure,
     },
     balance: {
@@ -387,7 +479,32 @@ export const Definition = Rpc.define({
       errors: Failure,
     },
     "organization.set": {
-      input: portable(Schema.Struct({ organizationID: OrganizationID })),
+      // `accountVersion` is the generation the picker showed: a concurrent switch rejects the stale choice.
+      // `failed` carries `committed` when the selection was published but finishing the switch failed.
+      input: portable(OrganizationSelection),
+      output: portable(Schema.Struct({})),
+      errors: OrganizationFailure,
+    },
+    // The challenge-aware switch: `start` completes a switch that needs no approval, or returns its device challenge
+    // at once; `complete` waits for that attempt (aborting the call cancels it); `cancel` abandons it.
+    "organization.start": {
+      input: portable(
+        Schema.Struct({
+          organizationID: OrganizationID,
+          accountVersion: optional(Schema.String),
+          flow: optional(OrganizationFlow),
+        }),
+      ),
+      output: portable(OrganizationStart),
+      errors: OrganizationFailure,
+    },
+    "organization.complete": {
+      input: portable(Schema.Struct({ attemptID: Schema.String })),
+      output: portable(Schema.Struct({})),
+      errors: OrganizationFailure,
+    },
+    "organization.cancel": {
+      input: portable(Schema.Struct({ attemptID: optional(Schema.String) })),
       output: portable(Schema.Struct({})),
       errors: Failure,
     },
@@ -431,16 +548,6 @@ export const Definition = Rpc.define({
       input: portable(Schema.Struct({})),
       output: portable(EmbeddingCatalog),
       errors: Failure,
-    },
-    "autocomplete.fimTarget": {
-      input: portable(Schema.Struct({ provider: Schema.optional(Schema.String), model: Schema.optional(Schema.String) })),
-      output: portable(FimTarget),
-      errors: Failure,
-    },
-    "autocomplete.fim": {
-      input: portable(FimRequest),
-      output: portable(FimResult),
-      errors: AutocompleteFailure,
     },
     "session.metadata": {
       input: portable(Schema.Struct({ sessionID: Schema.String })),

@@ -1,13 +1,4 @@
-import {
-  createEffect,
-  createMemo,
-  createRenderEffect,
-  createSignal,
-  on,
-  onCleanup,
-  untrack,
-  type Accessor,
-} from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js"
 import { createAnnotationLifecycle } from "./annotation-lifecycle"
 import type { DiffLineAnnotation, AnnotationSide, SelectedLineRange } from "@pierre/diffs"
 import type { UiI18nParams } from "@kilocode/kilo-ui/context"
@@ -17,19 +8,15 @@ import type { PRComment } from "../agent-manager/pr/pr-types"
 import { useLanguage } from "../src/context/language"
 import { useBridge } from "../agent-manager/v2/vscode"
 import type { WorktreeFileDiff } from "../src/types/messages/agent-manager"
-import { hasReviewRange, sanitizeReviewComments, type ReviewComment } from "./review-comments"
+import { reviewSelectionText, type ReviewComment } from "./review-comments"
+import { locateAnnotations } from "./review-locations"
 import {
-  buildFileAnnotations,
   buildReviewAnnotation,
-  clearReviewComposer,
-  createReviewComposer,
-  reviewComposerDraft,
   reviewComposerEdit,
   sendReviewComments,
   labels,
   type AnnotationMeta,
   type CommentFormMount,
-  type ReviewComposer,
 } from "./review-annotations"
 import { keepsNativeFocus, reviewFocus } from "./review-setup"
 import { createRemoteCommentController, createRemoteFocus, type DiffAnnotationMeta } from "./remote-comment-renderer"
@@ -43,94 +30,36 @@ import { isDiffExpandable, shouldVirtualizeDiff } from "./diff-open-policy"
 import { isMarkdownFile } from "./MarkdownDiffView"
 import { createReactionController } from "../agent-manager/pr/pr-comment-state"
 import type { PRTarget } from "../../src/shared/pr-comment-actions"
+import type { SourceReview } from "./review-storage"
 
 type Props = {
   diffs: Accessor<WorktreeFileDiff[]>
   rows: Accessor<WorktreeFileDiff[]>
-  comments: Accessor<ReviewComment[]>
-  setComments: (comments: ReviewComment[]) => void
-  composer: () => ReviewComposer
-  key: Accessor<string | undefined>
+  source: SourceReview
   preserveScroll: (run: () => void) => void
   focus: () => void
   label: (key: string, params?: UiI18nParams) => string
   activeTerminalId: Accessor<string | undefined>
-  active?: Accessor<boolean>
   canComment?: Accessor<boolean>
   onSendClick?: () => void
   onSendAll?: () => void
-  commentForm?: Accessor<CommentFormMount | undefined>
-  commentsGithub?: CommentsGithub
+  commentForm: CommentFormMount
+  commentsGithub: CommentsGithub
+  active: Accessor<boolean>
 }
 
 export function createReviewController(props: Props) {
   const lifecycle = createAnnotationLifecycle()
   onCleanup(lifecycle.clear)
   const [preferredDestination, setPreferredDestination] = createSignal<"local" | "github">("local")
-  const active = props.active ?? (() => true)
   const canComment = props.canComment ?? (() => true)
-  const [draft, setDraft] = createSignal(reviewComposerDraft(props.composer()))
-  const [editing, setEditing] = createSignal(reviewComposerEdit(props.composer()))
+  const composer = props.source.composer
+  const editing = () => reviewComposerEdit(composer)
   let nextId = 0
-  let draftMeta: AnnotationMeta | null = props.composer().draft
-  let editMeta: AnnotationMeta | null = props.composer().edit
-
-  createRenderEffect(
-    on(active, (value) => {
-      if (!value) return
-      const current = reviewComposerDraft(props.composer())
-      const edit = reviewComposerEdit(props.composer())
-      setDraft(current)
-      setEditing(edit)
-      draftMeta = props.composer().draft
-      editMeta = props.composer().edit
-    }),
-  )
-
-  createEffect(
-    on(
-      props.key,
-      () => {
-        if (!active()) return
-        lifecycle.clear()
-        setDraft(null)
-        draftMeta = null
-        setEditing(null)
-        editMeta = null
-        clearReviewComposer(props.composer())
-      },
-      { defer: true },
-    ),
-  )
-
-  createEffect(
-    on(
-      () => [props.diffs(), props.comments()] as const,
-      ([diffs, current]) => {
-        if (!active()) return
-        const valid = sanitizeReviewComments(current, diffs)
-        if (valid.length !== current.length) props.setComments(valid)
-
-        const edit = editing()
-        if (edit && !valid.some((comment) => comment.id === edit)) {
-          setEditing(null)
-          editMeta = null
-          props.composer().edit = null
-        }
-
-        const currentDraft = draft()
-        if (!currentDraft) return
-        const diff = diffs.find((item) => item.file === currentDraft.file)
-        if (!diff || !hasReviewRange(diff, currentDraft.side, currentDraft.line, currentDraft.endLine)) {
-          cancelDraft()
-        }
-      },
-    ),
-  )
 
   const commentsByFile = createMemo(() => {
     const map = new Map<string, ReviewComment[]>()
-    for (const comment of props.comments()) {
+    for (const comment of props.source.comments()) {
       const list = map.get(comment.file) ?? []
       list.push(comment)
       map.set(comment.file, list)
@@ -139,22 +68,13 @@ export function createReviewController(props: Props) {
   })
 
   const pinned = createMemo(() => {
-    const files = new Set<string>()
-    const current = draft()
-    if (current) files.add(current.file)
-    const edit = editing()
-    if (edit) {
-      const comment = props.comments().find((item) => item.id === edit)
-      if (comment) files.add(comment.file)
-    }
-    return props.rows().flatMap((diff, index) => (files.has(diff.file) ? [index] : []))
+    const files = [composer.draft?.file, composer.edit?.file]
+    return props.rows().flatMap((diff, index) => (files.includes(diff.file) ? [index] : []))
   })
 
   const cancelDraft = () => {
     props.preserveScroll(() => {
-      setDraft(null)
-      draftMeta = null
-      props.composer().draft = null
+      composer.draft = null
     })
     props.focus()
   }
@@ -162,120 +82,132 @@ export function createReviewController(props: Props) {
   const addComment = (file: string, side: AnnotationSide, line: number, text: string, selectedText: string) => {
     props.preserveScroll(() => {
       const id = `c-${++nextId}-${Date.now()}`
-      props.setComments([...props.comments(), { id, file, side, line, comment: text, selectedText }])
-      setDraft(null)
-      draftMeta = null
-      props.composer().draft = null
+      props.source.setComments([...props.source.comments(), { id, file, side, line, comment: text, selectedText }])
+      composer.draft = null
     })
     props.focus()
   }
 
   const sendComment = (file: string, side: AnnotationSide, line: number, text: string, selectedText: string) => {
     const comment = { id: `c-${++nextId}-${Date.now()}`, file, side, line, comment: text, selectedText }
-    if (!sendReviewComments([comment], props.activeTerminalId())) return
+    if (!sendReviewComments([comment], props.activeTerminalId())) return false
     props.preserveScroll(() => {
-      setDraft(null)
-      draftMeta = null
-      props.composer().draft = null
+      composer.draft = null
     })
     props.onSendClick?.()
     props.focus()
+    return true
   }
 
   const updateComment = (id: string, text: string) => {
     props.preserveScroll(() => {
-      props.setComments(
-        props.comments().map((comment) => (comment.id === id ? { ...comment, comment: text } : comment)),
-      )
-      setEditing(null)
-      editMeta = null
-      props.composer().edit = null
+      const current = props.source.comments()
+      const original = composer.edit?.comment
+      // Older records may contain only an edit, with no saved comment. Recover
+      // that text as a new local comment only when the user explicitly saves.
+      if (original?.id === id && !current.some((comment) => comment.id === id))
+        props.source.setComments([...current, { ...original, id: crypto.randomUUID(), comment: text }])
+      else
+        props.source.setComments(
+          current.map((comment) => (comment.id === id ? { ...comment, comment: text } : comment)),
+        )
+      composer.edit = null
     })
     props.focus()
   }
 
   const deleteComment = (id: string) => {
     props.preserveScroll(() => {
-      props.setComments(props.comments().filter((comment) => comment.id !== id))
-      if (editing() === id) {
-        setEditing(null)
-        editMeta = null
-        props.composer().edit = null
-      }
+      props.source.setComments(props.source.comments().filter((comment) => comment.id !== id))
+      if (editing() === id) composer.edit = null
     })
     props.focus()
   }
 
   const setEditState = (id: string | null) => {
-    if (editing() !== id) {
-      editMeta = null
-      props.composer().edit = null
-    }
-    props.preserveScroll(() => setEditing(id))
+    if (id && (editing() || props.source.sending())) return
+    const comment = props.source.comments().find((item) => item.id === id)
+    props.preserveScroll(() => {
+      composer.edit = comment
+        ? { type: "comment", file: comment.file, line: comment.line, side: comment.side, editing: true, comment }
+        : null
+    })
     if (id === null) props.focus()
   }
 
-  const completeRemoteDraft = (meta: AnnotationMeta) => {
-    if (draftMeta !== meta) return
-    cancelDraft()
-  }
+  // Saved annotation buttons are native DOM; rebuild them when their disabled state changes.
+  const saved = createMemo(
+    on([props.source.comments, editing, props.source.sending], ([comments]) =>
+      comments.map(
+        (comment): AnnotationMeta => ({
+          type: "comment",
+          comment,
+          file: comment.file,
+          side: comment.side,
+          line: comment.line,
+        }),
+      ),
+    ),
+  )
+  const annotations = createMemo(() => {
+    if (!props.active()) return locateAnnotations([], [])
+    const list = saved().filter((meta) => meta.comment!.id !== editing())
+    if (composer.edit) list.push(composer.edit)
+    if (composer.draft) list.push(composer.draft)
+    return locateAnnotations(list, props.diffs())
+  })
 
-  const annotationsForFile = (file: string): DiffLineAnnotation<AnnotationMeta>[] => {
-    const result = buildFileAnnotations(file, commentsByFile().get(file) ?? [], editing(), draft(), draftMeta, editMeta)
-    draftMeta = result.draftMeta
-    editMeta = result.editMeta
-    if (untrack(() => active())) {
-      props.composer().draft = draft() ? draftMeta : null
-      props.composer().edit = editing() ? editMeta : null
-    }
-    return result.annotations
-  }
+  const annotationsForFile = (file: string) => annotations().inline.get(file) ?? []
 
-  const buildAnnotation = (annotation: DiffLineAnnotation<AnnotationMeta>): HTMLElement | undefined =>
-    buildReviewAnnotation(annotation, {
+  const buildAnnotation = (annotation: DiffLineAnnotation<AnnotationMeta>): HTMLElement | undefined => {
+    return buildReviewAnnotation(annotation, {
+      changed: composer.changed,
       track: lifecycle.track,
       diffs: props.diffs(),
       editing: editing(),
+      sending: props.source.sending(),
       setEditing: setEditState,
       addComment,
       sendComment,
       updateComment,
       deleteComment,
       cancelDraft,
-      completeRemoteDraft,
+      completeRemoteDraft: (meta) => {
+        if (composer.draft === meta) composer.draft = null
+      },
       onDestination: setPreferredDestination,
-      mount: props.commentForm?.(),
+      mount: props.commentForm,
       labels: labels(props.label),
       activeTerminalId: props.activeTerminalId,
     })
+  }
 
   const handleGutterClick = (file: string, range: SelectedLineRange) => {
-    if (!canComment() || draft()) return
+    if (!canComment() || composer.draft) return
     const side: AnnotationSide = range.side === "deletions" ? "deletions" : "additions"
     const destination = preferredDestination()
     props.preserveScroll(() => {
-      const next = { file, side, line: range.start, endLine: range.end }
-      draftMeta = { type: "draft", comment: null, ...next, destination }
-      props.composer().draft = draftMeta
-      setDraft(next)
+      const line = Math.min(range.start, range.end)
+      const endLine = Math.max(range.start, range.end)
+      const diff = props.diffs().find((item) => item.file === file)
+      const selectedText = diff && reviewSelectionText(diff, side, line, endLine)
+      composer.draft = { type: "draft", comment: null, file, side, line, endLine, destination, selectedText }
     })
   }
 
   const sendAllToChat = () => {
-    const comments = props.comments()
-    if (comments.length === 0) return
+    const comments = props.source.comments()
+    if (comments.length === 0 || editing() || props.source.sending()) return
     if (!sendReviewComments(comments, props.activeTerminalId())) return
-    props.preserveScroll(() => props.setComments([]))
+    props.preserveScroll(() => props.source.setComments([]))
     props.onSendAll?.()
   }
 
-  const [sendAllPending, setSendAllPending] = createSignal(false)
   const [sendAllError, setSendAllError] = createSignal<string>()
 
   const githubComments = () => {
     const github = props.commentsGithub
-    if (!github) return []
-    return props.comments().filter((comment) => {
+    return props.source.comments().filter((comment) => {
       const context = github.resolve(comment)
       return !!context && !context.closed
     })
@@ -286,18 +218,22 @@ export function createReviewController(props: Props) {
 
   const sendAllToGithub = async () => {
     const github = props.commentsGithub
-    if (!github || sendAllPending()) return
+    if (props.source.sending() || editing()) return
     const pending = githubComments()
     if (pending.length === 0) return
+    const release = props.source.hold()
+    props.source.setSending(true)
     props.onSendClick?.()
-    setSendAllPending(true)
     setSendAllError(undefined)
     const { posted, failure } = await postAllGithub(pending, github)
     if (posted.length > 0) {
-      const ids = new Set(posted.map((comment) => comment.id))
-      props.preserveScroll(() => props.setComments(props.comments().filter((comment) => !ids.has(comment.id))))
+      const sent = new Map(posted.map((comment) => [comment.id, comment.comment]))
+      props.preserveScroll(() =>
+        props.source.setComments(props.source.comments().filter((comment) => sent.get(comment.id) !== comment.comment)),
+      )
     }
-    setSendAllPending(false)
+    props.source.setSending(false)
+    release()
     if (failure !== undefined || posted.length < pending.length) {
       setSendAllError(
         props.label("agentManager.review.sendAllToGithubFailed", {
@@ -314,6 +250,7 @@ export function createReviewController(props: Props) {
 
   return {
     pinned,
+    outside: () => annotations().outside,
     commentsByFile,
     annotationsForFile,
     buildAnnotation,
@@ -329,7 +266,7 @@ export function createReviewController(props: Props) {
     sendAllClick,
     sendAllGithubCount,
     sendAllGithubAvailable,
-    sendAllPending,
+    sendAllPending: props.source.sending,
     sendAllError,
   }
 }
@@ -337,15 +274,15 @@ export function createReviewController(props: Props) {
 export interface ReviewViewProps {
   diffs: WorktreeFileDiff[]
   loadingFiles?: Set<string>
-  comments: ReviewComment[]
-  onCommentsChange: (comments: ReviewComment[]) => void
-  composer?: ReviewComposer
+  source: SourceReview
   sessionKey?: string
   active?: boolean
   activeTerminalId?: string
   onSendClick?: () => void
   onSendAll?: () => void
   remoteComments?: PRComment[]
+  /** Stable checkout identity when the PR project ID is a temporary host token. */
+  replyScope?: string
   projectId?: string
   worktreeId?: string
   remoteTarget?: (comment: PRComment) => PRTarget | undefined
@@ -357,34 +294,24 @@ export interface ReviewViewProps {
   /** Opens a Markdown file in the Documents panel instead of the editor. */
   onOpenDocument?: (file: string) => void
   canComment?: boolean
-  commentForm?: CommentFormMount
-  commentsGithub?: CommentsGithub
-}
-
-interface ReviewViewOverrides {
-  commentForm?: CommentFormMount
-  commentsGithub?: CommentsGithub
-  /** The rendered revision, when the caller retains a pending review's source. */
-  diffs?: () => WorktreeFileDiff[]
-  /** The composer that owns the retained revision, when the caller owns one. */
-  composer?: () => ReviewComposer
+  canPublish?: boolean
 }
 
 export function createReviewView(
   props: ReviewViewProps,
   root: Accessor<HTMLDivElement | undefined>,
-  overrides?: ReviewViewOverrides,
+  source: Accessor<WorktreeFileDiff[]>,
+  forms: { mount: CommentFormMount; github: CommentsGithub },
 ) {
   const { t } = useLanguage()
   const vscode = useBridge()
-  const local = createReviewComposer()
-  const source = overrides?.diffs ?? (() => props.diffs)
   const state = createReviewOpenState(source, () => props.sessionKey)
   const { open, setOpen } = state
   const sorted = createMemo(() => treeOrder(source()))
   const rows = createDiffRows(sorted, () => props.sessionKey)
   const remote = createRemoteCommentController({
     key: () => props.sessionKey,
+    replyScope: () => props.replyScope,
     comments: () => props.remoteComments,
     target: (comment) => props.remoteTarget?.(comment),
     applySuggestions: () => props.applySuggestions !== false,
@@ -428,24 +355,21 @@ export function createReviewView(
     handles.set(file, handle)
     if (focused() === file) reveal(file)
   }
-  const comments = () => props.comments
+  const comments = props.source.comments
   const review = createReviewController({
     diffs: source,
     rows,
-    comments,
-    setComments: (next) => props.onCommentsChange(next),
-    composer: overrides?.composer ?? (() => props.composer ?? local),
-    key: () => props.sessionKey,
+    source: props.source,
     preserveScroll: createReviewScrollPreserver(rows, virtualizer),
     focus: focusViewport,
     label: t,
     activeTerminalId: () => props.activeTerminalId,
-    active: () => props.active !== false,
     canComment: () => props.canComment !== false,
+    active: () => props.active !== false,
     onSendClick: props.onSendClick,
     onSendAll: props.onSendAll,
-    commentForm: () => overrides?.commentForm ?? props.commentForm,
-    commentsGithub: overrides?.commentsGithub ?? props.commentsGithub,
+    commentForm: forms.mount,
+    commentsGithub: forms.github,
   })
   const pinned = createMemo(() => {
     const keep = new Set(review.pinned())
@@ -488,8 +412,9 @@ export function createReviewView(
     ),
   )
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return
-    if (keepsNativeFocus(event.target) || props.canComment === false || !comments().length) return
+    if (event.defaultPrevented || event.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
+      return
+    if (event.composedPath().some(keepsNativeFocus) || props.canComment === false || !comments().length) return
     event.preventDefault()
     event.stopPropagation()
     review.sendAllToChat()

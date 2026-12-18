@@ -981,7 +981,7 @@ export const prune = Effect.fn("SessionSync.Assets.prune")(function* (
                       }),
                   catch: () => fail("asset_error", "Cannot retire an obsolete session asset snapshot"),
                 })
-              }),
+              }), { behavior: "immediate" },
             )
             .pipe(
               Effect.mapError((error) =>

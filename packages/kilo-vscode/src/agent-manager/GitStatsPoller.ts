@@ -1,10 +1,11 @@
 import * as fs from "fs"
 import * as path from "path"
-import { remoteRef, type Worktree } from "./WorktreeStateManager"
+import type { Worktree } from "./WorktreeStateManager"
+import { comparisonBase } from "./worktree-base"
 import type { GitOps } from "./GitOps"
 import type { Semaphore } from "./semaphore"
 import { Quarantine } from "./quarantine"
-import { findTrackedBranch } from "./project/paths"
+import { pathKeyAsync, trackedPathIndex } from "./project/paths"
 import {
   GitStatsSnapshot,
   refOID,
@@ -12,6 +13,7 @@ import {
   type DiffStats,
   type RefSnapshot,
   type GitStatsSource,
+  type StatusSnapshot,
 } from "./git-stats-snapshot"
 
 export interface WorktreeStats {
@@ -288,26 +290,19 @@ export class GitStatsPoller {
   }
 
   private async fetchOptimized(worktrees: Worktree[], refs: RefSnapshot | undefined, refresh: boolean) {
+    const clean = new Map<string, Promise<Comparison>>()
     const rows = await Promise.all(
       worktrees.map(async (wt) => {
-        const base = remoteRef(wt)
+        const base = comparisonBase(wt)
         const baseOID = refOID(refs, base)
         try {
           const status = await this.snapshots.status(wt.path)
-          const cached = this.cache.get(wt.id)
-          const same =
-            !refresh &&
-            !!baseOID &&
-            cached?.base === base &&
-            cached.baseOID === baseOID &&
-            cached.fingerprint === status.fingerprint
-          const diff = same ? cached.diff : await this.snapshots.diff(wt.path, base, status.untracked)
-          const ahead =
-            !refresh && baseOID && cached?.head === status.head && cached.baseOID === baseOID
-              ? cached.ahead
-              : await this.git.aheadBehind(wt.path, base)
+          const cached = refresh ? undefined : this.cache.get(wt.id)
+          const compare = () => this.compare(wt.path, base, baseOID, status, cached)
+          const share = !refresh && !cached && !status.dirty && status.branch !== "HEAD" && baseOID === status.head
+          const result = await (share ? this.cleanComparison(clean, base, compare) : compare())
           this.quarantine.clear(wt.id)
-          return { wt, base, baseOID, status, diff, ahead }
+          return { wt, base, baseOID, status, ...result }
         } catch (err) {
           this.options.log(`Failed to fetch worktree stats for ${wt.branch} (${wt.path}):`, err)
           if (this.quarantine.fail(wt.id)) {
@@ -336,6 +331,38 @@ export class GitStatsPoller {
         return stats
       })
       .filter((item): item is WorktreeStats => !!item)
+  }
+
+  // Newly created branches often all point at the same commit. Each still gets its own fresh status.
+  // Reuse only a confirmed empty comparison in this sweep: a failure or a concurrent edit stays local.
+  private async cleanComparison(
+    clean: Map<string, Promise<Comparison>>,
+    base: string,
+    compare: () => Promise<Comparison>,
+  ) {
+    const first = clean.get(base)
+    if (!first) {
+      const result = compare()
+      clean.set(base, result)
+      return result
+    }
+    const result = await first.catch(() => undefined)
+    if (result && !result.diff.files && !result.ahead.ahead && !result.ahead.behind) return result
+    return compare()
+  }
+
+  private async compare(
+    dir: string,
+    base: string,
+    oid: string | undefined,
+    status: StatusSnapshot,
+    cached?: CachedStats,
+  ) {
+    const prior = oid && cached?.base === base && cached.baseOID === oid ? cached : undefined
+    const diff =
+      prior?.fingerprint === status.fingerprint ? prior.diff : await this.snapshots.diff(dir, base, status.untracked)
+    const ahead = prior?.head === status.head ? prior.ahead : await this.git.aheadBehind(dir, base)
+    return { diff, ahead }
   }
 
   private select(worktrees: Worktree[]): Worktree[] {
@@ -377,27 +404,30 @@ export class GitStatsPoller {
       if (items.every((item) => !item.missing)) return { worktrees: items, degraded: false }
     }
 
-    const tracked = await this.git.listWorktreePaths(root).catch((err) => {
+    const listed = await this.git.listWorktreePaths(root).catch((err) => {
       this.options.log("Failed to list worktree paths:", err)
       return undefined
     })
-    if (!tracked) {
+    if (!listed) {
       return { worktrees: [], degraded: true }
     }
 
+    const tracked = await trackedPathIndex(listed)
     const worktreeStatuses = await Promise.all(worktrees.map((wt) => this.presence(wt, root, tracked)))
 
     return { worktrees: worktreeStatuses, degraded: false }
   }
 
-  private async presence(wt: Worktree, root: string, paths: Map<string, string>): Promise<WorktreePresence> {
+  private async presence(wt: Worktree, root: string, tracked: Map<string, string>): Promise<WorktreePresence> {
     const abs = path.isAbsolute(wt.path) ? wt.path : path.join(root, wt.path)
     const exists = await fs.promises.access(abs).then(
       () => true,
       () => false,
     )
-    const branch = exists ? findTrackedBranch(paths, abs) : undefined
     if (!exists) return { worktreeId: wt.id, missing: true, reason: "absent" }
+    // The tracked map is indexed once per probe: a lookup per worktree, not a canonicalization of
+    // every tracked path per worktree.
+    const branch = tracked.get(await pathKeyAsync(abs))
     if (branch === undefined) return { worktreeId: wt.id, missing: true, reason: "unregistered" }
     return { worktreeId: wt.id, missing: false, branch }
   }
@@ -437,7 +467,7 @@ export class GitStatsPoller {
   private async local(
     root: string,
     branch: string,
-    status: Awaited<ReturnType<GitStatsSource["status"]>>,
+    status: StatusSnapshot,
     refs: RefSnapshot | undefined,
     refresh: boolean,
   ): Promise<LocalStats> {
@@ -445,22 +475,14 @@ export class GitStatsPoller {
     const tracking = trackingRef ? shortRef(trackingRef) : await this.git.resolveTrackingBranch(root, branch)
     const base = tracking ?? (await this.git.resolveDefaultBranch(root, branch))
     if (!base) {
+      // Status already includes staged, unstaged and untracked paths relative to HEAD.
+      if (!status.dirty) return { branch, files: 0, additions: 0, deletions: 0, ahead: 0, behind: 0 }
       const stats = await this.git.workingTreeStats(root)
       return { branch, ...stats, ahead: 0, behind: 0 }
     }
     const baseOID = refOID(refs, base)
     const cached = this.localCache
-    const same =
-      !refresh &&
-      !!baseOID &&
-      cached?.base === base &&
-      cached.baseOID === baseOID &&
-      cached.fingerprint === status.fingerprint
-    const diff = same ? cached.diff : await this.snapshots.diff(root, base, status.untracked)
-    const ahead =
-      !refresh && baseOID && cached?.head === status.head && cached.baseOID === baseOID
-        ? cached.ahead
-        : await this.git.aheadBehind(root, base)
+    const { diff, ahead } = await this.compare(root, base, baseOID, status, refresh ? undefined : cached)
     this.localCache = {
       base,
       baseOID,
@@ -484,13 +506,16 @@ export class GitStatsPoller {
   }
 }
 
-interface CachedStats {
+interface Comparison {
+  diff: DiffStats
+  ahead: { ahead: number; behind: number }
+}
+
+interface CachedStats extends Comparison {
   base: string
   baseOID?: string
   head: string
   fingerprint: string
-  diff: DiffStats
   dirty: boolean
   clean: number
-  ahead: { ahead: number; behind: number }
 }

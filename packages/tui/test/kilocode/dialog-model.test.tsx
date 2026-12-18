@@ -4,6 +4,7 @@ import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { DialogModel } from "../../src/component/dialog-model"
 import { renderLocal } from "../fixture/local"
 import { directory, json } from "../fixture/tui-client"
+import { keylessGateway } from "./keyless-gateway"
 
 // The real upstream picker with the Kilo seam: Gateway sections, order and labels, and the model info panel.
 
@@ -29,6 +30,9 @@ const models = [
   model("kilo", "anthropic/claude-sonnet-4.5", "Anthropic: Claude Sonnet 4.5", { family: "claude" }),
   model("opencode", "claude-sonnet-4", "Zen Sonnet"),
   model("kilo", "openai/gpt-5", "OpenAI: GPT-5"),
+  model("kilo", "openai/gpt-5-fast", "Fast service tier", {
+    experimental: { speed: { base: "openai/gpt-5", id: "fast", faster: true } },
+  }),
   model("kilo", "x-ai/grok-code-fast", "xAI: Grok Code Fast", {
     family: "grok",
     cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
@@ -50,9 +54,10 @@ const entries: KiloGatewayRpc.ModelEntry[] = [
   { id: "openai/gpt-5", name: "OpenAI: GPT-5", isFree: false },
 ]
 
-async function open(connected: boolean, recent?: { providerID: string; modelID: string }) {
+async function open(connected: boolean, recent?: { providerID: string; modelID: string }, newDesigns = false) {
   const rpc: unknown[] = []
   const setup = await renderLocal({
+    config: { experimental: { "new-designs": newDesigns } },
     models,
     fetch: (url, request) => {
       const location = { directory }
@@ -88,6 +93,7 @@ test("connected picker shows Gateway sections, labels and the info panel", async
   await using _ = setup
   const frame = await setup.waitForFrame((frame) => frame.includes("Recommended") && frame.includes("May train"))
   expect(rpc).toEqual(["POST"])
+  expect(frame).not.toContain("Fast service tier")
   const lines = frame.split("\n")
   const row = (text: string) => lines.findIndex((line) => line.split("│")[0]!.includes(text))
   // Recommended, then Kilo Gateway (free first), then the other providers.
@@ -136,6 +142,7 @@ test("searching keeps the section headers and finds other providers", async () =
 })
 
 test("signed out picker lists Recommended Kilo models first without section headers", async () => {
+  using _host = keylessGateway()
   const { setup } = await open(false)
   await using _ = setup
   const frame = await setup.waitForFrame((frame) => frame.includes("Free · May train"))
@@ -145,6 +152,15 @@ test("signed out picker lists Recommended Kilo models first without section head
   expect(row("Claude Sonnet 4.5")).toBeLessThan(row("Grok Code Fast"))
   expect(row("Grok Code Fast")).toBeLessThan(row("OpenAI: GPT-5"))
   expect(row("OpenAI: GPT-5")).toBeLessThan(row("Zen Sonnet"))
+})
+
+test("the keyless Gateway opens the free-model picker under new designs", async () => {
+  using _host = keylessGateway()
+  const { setup } = await open(false, undefined, true)
+  await using _ = setup
+  const frame = await setup.waitForFrame((frame) => frame.includes("Free models") && frame.includes("Grok Code Fast"))
+  expect(frame).toContain("Connect a provider")
+  expect(frame).not.toContain("Zen Sonnet")
 })
 
 test("a recent model listed twice highlights and targets one row", async () => {

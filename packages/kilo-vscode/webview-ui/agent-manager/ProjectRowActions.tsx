@@ -27,6 +27,7 @@ export const ProjectRowActions: Component<Props> = (props) => (
       t={props.t}
       onCreate={props.onCreate}
       onNew={props.onNew}
+      onNewWorker={props.onNewWorker}
       onSection={props.onSection}
     />
     <IconButton

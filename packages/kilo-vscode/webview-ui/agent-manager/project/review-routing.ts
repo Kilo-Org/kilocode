@@ -9,6 +9,23 @@ import type {
   ExtensionMessage,
 } from "../../src/types/messages/agent-manager"
 import { isCurrent } from "./message-ownership"
+import type { AppendReviewCommentsDetail } from "../../diff-viewer/review-annotations"
+import type { AppendHandler, ReviewAppendHandler } from "../../src/v2/append-ready"
+import { formatReviewCommentsMarkdown } from "../../../src/shared/review-comments"
+
+/** Only acknowledge a batch once the current chat composer has actually taken it. */
+export function appendReviewToPrompt(
+  detail: AppendReviewCommentsDetail | undefined,
+  appendReview?: ReviewAppendHandler,
+  appendText?: AppendHandler,
+) {
+  if (!detail || detail.handled || detail.targetTerminalId || !detail.comments.length) return false
+  if (appendReview) appendReview(detail.comments, detail.autoSend)
+  else if (appendText) appendText(formatReviewCommentsMarkdown(detail.comments), detail.autoSend)
+  else return false
+  detail.handled = true
+  return true
+}
 
 type Handlers = {
   diff: (msg: AgentManagerWorktreeDiffMessage) => void
@@ -45,7 +62,8 @@ export function routeReview(
     case "agentManager.applyWorktreeDiffResult":
       return dispatch(msg, handlers.apply)
     case "agentManager.revertWorktreeFileResult":
-      return dispatch(msg, handlers.revert)
+      handlers.revert(msg)
+      return "handled"
     default:
       return "unhandled"
   }

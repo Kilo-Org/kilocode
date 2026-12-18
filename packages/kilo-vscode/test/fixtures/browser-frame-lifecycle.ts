@@ -4,6 +4,7 @@ import { test, type TestContext } from "node:test"
 import { Worker } from "node:worker_threads"
 import type { CDPSession, Page } from "playwright-core"
 import WebSocket, { WebSocketServer } from "ws"
+import { BrowserBroker, type BrowserContextFactory } from "../../src/services/browser-automation/browser-broker"
 import type { BrowserCaptureExtension } from "../../src/services/browser-automation/browser-capture-ext"
 import { BrowserFrameClient } from "../../src/services/browser-automation/browser-frame-client"
 import { BrowserStream } from "../../src/services/browser-automation/browser-stream"
@@ -84,7 +85,7 @@ async function fixture(t: TestContext, start: "ready" | "refuse" | "stall" | "lo
     assert.deepEqual(params, { format: "jpeg", quality: 90, maxWidth: 640, maxHeight: 400, everyNthFrame: 1 })
     return socket as WebSocket
   }
-  return { port: address.port, events, bind, scope, stream, frames, session, calls, url: () => streamUrl }
+  return { port: address.port, events, bind, scope, stream, frames, page, session, calls, url: () => streamUrl }
 }
 
 function frame(id: number, width = 640, height = 400, monotonicTimestamp?: number) {
@@ -116,9 +117,15 @@ test("ACKs invalid frames, transfers exact JPEGs, and retains only the newest fr
   assert.equal(readyMsg.type, "ready")
   const start = once(f.events, "start")
   const started = once(worker, "message")
-  worker.postMessage({ type: "start", view, navigation: 1, committed: 1, epoch: 1 })
+  worker.postMessage({ type: "start", view, navigation: 1, committed: 0, epoch: 0 })
   const [socket] = await start
-  assert.deepEqual(await started, [{ type: "started", epoch: 1 }])
+  assert.deepEqual(await started, [{ type: "started", epoch: 0 }])
+  const pending = once(f.events, "ack:0")
+  send(socket, frame(0))
+  await pending
+  const committed = once(worker, "message")
+  worker.postMessage({ type: "start", view, navigation: 1, committed: 1, epoch: 1 })
+  assert.deepEqual(await committed, [{ type: "started", epoch: 1 }])
   send(socket, frame(1, 638))
   send(socket, { ...frame(2), data: "data:image/png;base64,cG5n" })
   const wrongSize = frame(3)
@@ -139,7 +146,7 @@ test("ACKs invalid frames, transfers exact JPEGs, and retains only the newest fr
   worker.postMessage("credit")
   const [last] = await latest
   assert.equal(Buffer.from(last.data).at(-1), 6)
-  assert.equal(messages.length, 4)
+  assert.equal(messages.length, 5)
   const exit = once(worker, "exit")
   socket.close()
   assert.deepEqual(await exit, [0])
@@ -153,10 +160,9 @@ test("never promotes old pixels into a new navigation or revision, and detaches 
   await received
   send(first, frame(2))
   f.scope.navigation++
-  const loading = await f.bind(() => f.stream.configure({ ...view, revision: 2 }))
-  const ack = once(f.events, "ack:3")
-  send(loading, frame(3))
-  await ack
+  await f.stream.configure({ ...view, revision: 2 })
+  assert.equal(f.url(), undefined)
+  assert.equal(f.calls.filter((method) => method === "Target.getTargetInfo").length, 1)
   const committed = await f.bind(() => {
     f.scope.committed++
     f.stream.synchronize()
@@ -185,6 +191,60 @@ test("never promotes old pixels into a new navigation or revision, and detaches 
   await ended
   assert(!f.calls.includes("Page.startScreencast"))
 })
+
+for (const first of ["stream", "network"]) {
+  test(`${first}-first navigation delivers frames before goto completes with one capture`, async (t) => {
+    const f = await fixture(t)
+    const url = "http://localhost:3000/"
+    const navigating = Promise.withResolvers<void>()
+    const loaded = Promise.withResolvers<void>()
+    const page = Object.assign(f.page, {
+      url: () => url,
+      title: async () => "Local app",
+      goto: async () => {
+        navigating.resolve()
+        await loaded.promise
+      },
+    })
+    const browser = {
+      debugging: f.port,
+      newContext: async () => ({ newPage: async () => page, close: async () => {} }),
+      close: async () => {},
+    }
+    let commit: ((loaderId: string) => void) | undefined
+    const broker = new BrowserBroker({
+      log: () => {},
+      launch: async () => browser as unknown as BrowserContextFactory,
+      network: async (_, options) => {
+        commit = options.committed
+        return { active: true, authorize: () => {}, close: async () => {} }
+      },
+    })
+    const route = { sessionId: "session", directory: "/fixture" }
+    const opening = broker.open(route, url, false)
+    try {
+      await navigating.promise
+      const state = broker.get(route.sessionId)!
+      await broker.viewport(route.sessionId, undefined, state.browserId, state.navigation, view)
+      const navigated = () => f.session.emit("Page.frameNavigated", { frame: { id: "main", loaderId: "doc" } })
+      if (first === "stream") navigated()
+      assert(!f.calls.includes("Target.getTargetInfo"))
+      const socket = await f.bind(() => commit?.("doc"))
+      if (first === "network") navigated()
+      const received = Promise.withResolvers<BrowserFrame>()
+      broker.frames(received.resolve)
+      send(socket, frame(1))
+      const current = await Promise.race([received.promise, once(socket, "close").then(() => undefined)])
+      assert.equal(current?.navigation, state.navigation)
+      assert.equal(f.calls.filter((call) => call === "Target.getTargetInfo").length, 1)
+      assert.equal(broker.get(route.sessionId)?.status, "loading")
+    } finally {
+      loaded.resolve()
+      await opening
+      await broker.disposeAsync()
+    }
+  })
+}
 
 for (const when of ["refuse", "after ready"] as const) {
   test(`falls back to the host CDP session on worker failure: ${when}`, async (t) => {

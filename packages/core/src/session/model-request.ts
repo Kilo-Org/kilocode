@@ -4,7 +4,7 @@ import {
   ai,
   AssistantMessage,
   type ContentPart,
-  GENERATION_KEYS,
+  GenerationOptions,
   type GenerationOptionsFields,
   LanguageModel,
   type LLM,
@@ -16,6 +16,7 @@ import {
   ToolMessage,
   type ToolResultPart,
   UserMessage,
+  TextPart,
 } from "@opencode/ai/effect"
 import type { StreamOptions } from "@opencode/ai/route"
 import type {
@@ -38,6 +39,8 @@ import { ModelResolver } from "../model-resolver.js" // kilocode_change(gateway)
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
+import * as ManagedGatewaySend from "../kilocode/managed-gateway-send.js" // kilocode_change
+import * as ManagedGatewayTransport from "../kilocode/managed-gateway-transport.js" // kilocode_change
 import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
 import { SessionAffinity } from "./affinity.js"
@@ -129,9 +132,7 @@ export const baseTranscript = (input: {
     messages: input.messages.flatMap((message) =>
       toLLMMessages([message], input.model.ref, providerMetadataKey).map(
         (item): SessionRequestMessage =>
-          message.metadata === undefined || item.id !== message.id
-            ? item
-            : { ...item, metadata: message.metadata },
+          message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
       ),
     ),
   }
@@ -179,7 +180,7 @@ const replaceMedia = (
 ) => {
   const media = (part: MediaPart) => {
     const text = replace({ mime: part.media.mediaType, name: part.filename, bytes: () => mediaBytes(part.media) })
-    return text === undefined ? part : Message.text(text)
+    return text === undefined ? part : TextPart.make(text)
   }
   const toolResult = (part: ToolResultPart) => {
     if (part.result.type !== "content") return part
@@ -272,6 +273,10 @@ export const layer = Layer.effect(
     const transport = yield* SessionModelTransport.Service
     const app = yield* App.Service
     const resolver = yield* Effect.serviceOption(ModelResolver.Service) // kilocode_change(gateway) seam - route hook target
+    // kilocode_change start - the Kilo host provides this capability through its App layer; every other host defaults
+    // to false and keeps its configured `kilo` transport.
+    const managedRouting = yield* ManagedGatewayTransport.Routing
+    // kilocode_change end
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
@@ -321,24 +326,28 @@ export const layer = Layer.effect(
         }),
       )
       const entries = Object.entries(shaped.options)
-      const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
-      const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
+      const generation = Object.fromEntries(
+        entries.filter(([k]) => Object.hasOwn(GenerationOptions.fields, k)),
+      ) as GenerationOptionsFields
+      const providerOptions = Object.fromEntries(entries.filter(([k]) => !Object.hasOwn(GenerationOptions.fields, k)))
       const affinity = SessionAffinity.get(session)
       const base = ai.request({
         model: model.model,
-        headers: {
-          "x-opencode-session-id": session.id,
-          ...(session.parentID ? { "x-opencode-parent-session-id": session.parentID } : {}),
-          "x-session-affinity": affinity,
-          "X-Session-Id": affinity,
-          ...(session.parentID ? { "x-parent-session-id": session.parentID } : {}),
-          "User-Agent": App.useragent(app),
-          "x-opencode-project": session.projectID,
-          "x-opencode-session": affinity,
-          "x-opencode-client": app.name,
+        http: {
+          headers: {
+            "x-opencode-session-id": session.id,
+            ...(session.parentID ? { "x-opencode-parent-session-id": session.parentID } : {}),
+            "x-session-affinity": affinity,
+            "X-Session-Id": affinity,
+            ...(session.parentID ? { "x-parent-session-id": session.parentID } : {}),
+            "User-Agent": App.useragent(app),
+            "x-opencode-project": session.projectID,
+            "x-opencode-session": affinity,
+            "x-opencode-client": app.name,
+          },
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.
-        promptCacheKey: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
+        affinity: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: shaped.system,
         // Strip the stored metadata hooks could read, so it never reaches the provider.
@@ -352,11 +361,7 @@ export const layer = Layer.effect(
             model.model.provider,
           ),
         ),
-        tools: Array.from(hooked, ([name, t]) => ({
-          ...t,
-          name,
-          freeform: t.freeform && model.capabilities.freeform?.includes(t.freeform.type) ? t.freeform : undefined,
-        })),
+        tools: Array.from(hooked, ([name, t]) => ({ ...t, name })),
         toolChoice: input.toolChoice,
         ...generation,
         providerOptions: Object.keys(providerOptions).length === 0 ? undefined : providerOptions,
@@ -366,7 +371,7 @@ export const layer = Layer.effect(
       const modelHook = yield* hooks.trigger("session", "model.request", {
         ...scope,
         baseURL,
-        headers: { ...base.headers },
+        headers: { ...base.http?.headers },
       })
       const route =
         modelHook.baseURL !== undefined && modelHook.baseURL !== baseURL
@@ -375,8 +380,21 @@ export const layer = Layer.effect(
       const request = {
         ...base,
         model: route === base.model.route ? base.model : LanguageModel.update(base.model, { route }),
-        headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers,
+        http: { ...base.http, headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers },
       }
+      // kilocode_change start
+      // The managed send boundary is shared with stateless generation: it pins the destination, authorizes the exact
+      // account version and evicts the exact refused bearer. The Kilo host's App layer enables it; any other host keeps
+      // its configured transport for the same provider, and a managed Kilo request with no sender is refused inside it.
+      const managedGateway = model.ref.providerID === "kilo" && managedRouting
+      const gatewayInput = {
+        location: session.location,
+        ref: model.ref,
+        // Config may override the provider model id after the picker selection; validate what will receive the prompt.
+        outboundModelID: model.model.id,
+        accountVersion: ManagedGatewayTransport.accountVersion(model.settings), agent: input.agent,
+      }
+      // kilocode_change end
       const hasHttpHooks =
         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
         (yield* hooks.has("session", "http.response", model.ref.providerID))
@@ -384,7 +402,12 @@ export const layer = Layer.effect(
         ? (req, handler) =>
             Effect.gen(function* () {
               const request = yield* HttpClientRequest.toWeb(req)
-              const before = yield* hooks.trigger("session", "http.request", { ...scope, request })
+              const before = yield* hooks.trigger("session", "http.request", { ...scope, request, response: undefined })
+              const reply = (sent: HttpClientRequest.HttpClientRequest, response: Response) =>
+                hooks
+                  .trigger("session", "http.response", { ...scope, request: before.request, response })
+                  .pipe(Effect.map((after) => HttpClientResponse.fromWeb(sent, after.response)))
+              if (before.response) return yield* reply(HttpClientRequest.fromWeb(before.request), before.response)
               // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
               // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
               const sent =
@@ -397,22 +420,20 @@ export const layer = Layer.effect(
                         before.request.headers.get("content-type") ?? undefined,
                       )
                     : HttpClientRequest.fromWeb(before.request)
-              const res = yield* handler(sent)
-              const after = yield* hooks.trigger("session", "http.response", {
-                ...scope,
-                request: before.request,
-                response: new Response(
-                  [204, 205, 304].includes(res.status) ? null : yield* Stream.toReadableStreamEffect(res.stream),
-                  { status: res.status, headers: res.headers },
-                ),
-              })
-              return HttpClientResponse.fromWeb(sent, after.response)
+              const res = yield* (managedGateway ? ManagedGatewaySend.send(gatewayInput, before.request) : handler(sent)) // kilocode_change(gateway)
+              const response = new Response(
+                [204, 205, 304].includes(res.status) ? null : yield* Stream.toReadableStreamEffect(res.stream),
+                { status: res.status, headers: res.headers },
+              )
+              return yield* reply(sent, response)
             })
-        : undefined
+        : managedGateway // kilocode_change
+          ? ManagedGatewaySend.middleware(gatewayInput) // kilocode_change
+          : undefined // kilocode_change
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
       // which transport actually carries the request, so both hook families are always offered.
       const webSocket =
-        input.webSocket === "session" && model.transport === "websocket"
+        !managedGateway && input.webSocket === "session" && model.transport === "websocket" // kilocode_change
           ? transport.bind(
               session.id,
               {

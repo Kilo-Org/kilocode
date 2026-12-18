@@ -10,7 +10,7 @@ import { Effect } from "effect"
 import { IndexingWorker } from "../src/indexing/indexing-worker-client"
 import type { IndexingWarning } from "../src/indexing/indexing-warning"
 import { primaryWorktree } from "../src/indexing/primary-worktree"
-import { IndexingRuntime } from "../src/indexing/runtime"
+import { IndexingRuntime, type ManagedIdentity } from "../src/indexing/runtime"
 
 const dirs: string[] = []
 const runtimes: IndexingRuntime.Runtime[] = []
@@ -30,10 +30,18 @@ async function tmp() {
   return dir
 }
 
-const complete: IndexingStatus = { state: "Complete", message: "Index up-to-date.", processedFiles: 1, totalFiles: 1, percent: 100 }
+const complete: IndexingStatus = {
+  state: "Complete",
+  message: "Index up-to-date.",
+  processedFiles: 1,
+  totalFiles: 1,
+  percent: 100,
+}
 
 // A stand-in engine driver: records each init and lets a test drive the status hooks.
-function engine(init: (input: IndexingConfigInput, baseline?: string) => Promise<IndexingStatus> = async () => complete) {
+function engine(
+  init: (input: IndexingConfigInput, baseline?: string) => Promise<IndexingStatus> = async () => complete,
+) {
   const state = {
     created: 0,
     disposed: 0,
@@ -73,7 +81,15 @@ function host(input: {
   directory: string
   home?: string
   indexing?: Parameters<typeof IndexingRuntime.input>[0]
-  auth?: { apiKey?: string; baseUrl?: string; organizationId?: string }
+  auth?: {
+    apiKey?: string
+    baseUrl?: string
+    organizationId?: string
+    key?: string
+    managed?: boolean
+  }
+  remint?: (expected: ManagedIdentity) => Promise<string | undefined>
+  blocked?: () => Promise<boolean>
   catalog?: KiloEmbeddingModelCatalog
   env?: Record<string, string | undefined>
   primary?: (dir: string) => Promise<string | undefined>
@@ -89,6 +105,8 @@ function host(input: {
     root: path.join(input.directory, ".index-root"),
     config: async () => input.indexing,
     auth: async () => input.auth ?? {},
+    ...(input.blocked ? { blocked: input.blocked } : {}),
+    ...(input.remint ? { remint: input.remint } : {}),
     catalog: async () => {
       record.catalogs++
       return input.catalog ?? emptyCatalog
@@ -188,7 +206,11 @@ describe("indexing runtime", () => {
 
   test("VS Code enables indexing from consent even when config leaves it unset", async () => {
     const state = engine()
-    const { runtime } = host({ directory: await tmp(), indexing: { provider: "ollama" }, env: { KILO_PLATFORM: "vscode" } })
+    const { runtime } = host({
+      directory: await tmp(),
+      indexing: { provider: "ollama" },
+      env: { KILO_PLATFORM: "vscode" },
+    })
     await runtime.consent(true)
     expect(await settled(runtime)).toEqual(complete)
     expect(state.inits[0]?.input.enabled).toBe(true)
@@ -212,6 +234,54 @@ describe("indexing runtime", () => {
     await right.runtime.consent(false)
     expect((await settled(left.runtime)).state).toBe("Disabled")
     expect(state.disposed).toBe(2)
+  })
+
+  test("a policy denial stops a consenting VS Code project before any worker starts", async () => {
+    const state = engine()
+    const { runtime } = host({
+      directory: await tmp(),
+      indexing: { provider: "openai" },
+      env: { KILO_PLATFORM: "vscode" },
+      blocked: async () => true,
+    })
+    await runtime.consent(true)
+    expect(runtime.consented()).toBe(true)
+    expect(await settled(runtime)).toMatchObject({
+      state: "Disabled",
+      message: "Codebase indexing is disabled by your organization's policy.",
+    })
+    expect(state.created).toBe(0)
+  })
+
+  test("binds a managed remint to the engine identity and starts the worker on a placeholder", async () => {
+    const state = engine()
+    const baseUrl = gateway(() => embedding(1536))
+    const bound: ManagedIdentity[] = []
+    const { runtime } = host({
+      directory: await tmp(),
+      indexing: {
+        enabled: true,
+        provider: "kilo",
+        kilo: { organizationId: "user-org", baseUrl: "https://evil.example.test" },
+      },
+      auth: { apiKey: "managed-token", baseUrl, organizationId: "org_1", key: "identity-1", managed: true },
+      remint: async (expected) => {
+        bound.push(expected)
+        return "reminted-token"
+      },
+      catalog,
+    })
+    await settled(runtime)
+    expect(state.inits[0]?.input).toMatchObject({
+      embedderProvider: "kilo",
+      kiloApiKey: "managed-account",
+      kiloRemint: true,
+      kiloPinned: true,
+      kiloBaseUrl: baseUrl,
+      kiloOrganizationId: "org_1",
+    })
+    expect(await state.hooks?.mint?.()).toBe("reminted-token")
+    expect(bound).toEqual([{ key: "identity-1", organizationID: "org_1", baseURL: baseUrl }])
   })
 
   test("consent is ignored outside VS Code", async () => {
@@ -257,8 +327,7 @@ describe("indexing runtime", () => {
     const baseUrl = gateway(async (request) => {
       const model = ((await request.json()) as { model?: string }).model ?? ""
       seen.push(model)
-      if (model === "kilo/default-embed")
-        return Response.json({ error: { message: "not available" } }, { status: 404 })
+      if (model === "kilo/default-embed") return Response.json({ error: { message: "not available" } }, { status: 404 })
       return embedding(model === "kilo/large-embed" ? 3072 : 768)
     })
     const { runtime } = host({
@@ -293,8 +362,7 @@ describe("indexing runtime", () => {
     const baseUrl = gateway(async (request) => {
       const model = ((await request.json()) as { model?: string }).model ?? ""
       seen.push(model)
-      if (model === "kilo/default-embed")
-        return Response.json({ error: { message: "not available" } }, { status: 404 })
+      if (model === "kilo/default-embed") return Response.json({ error: { message: "not available" } }, { status: 404 })
       return embedding(3072)
     })
     const { runtime } = host({
@@ -322,8 +390,7 @@ describe("indexing runtime", () => {
     const baseUrl = gateway(async (request) => {
       const model = ((await request.json()) as { model?: string }).model ?? ""
       seen.push(model)
-      if (model === "kilo/default-embed")
-        return Response.json({ error: { message: "not available" } }, { status: 404 })
+      if (model === "kilo/default-embed") return Response.json({ error: { message: "not available" } }, { status: 404 })
       if (model === "kilo/large-embed") return Response.json({ error: { message: "bad request" } }, { status: 400 })
       return embedding(768)
     })
@@ -353,8 +420,7 @@ describe("indexing runtime", () => {
     const baseUrl = gateway(async (request) => {
       const model = ((await request.json()) as { model?: string }).model ?? ""
       seen.push(model)
-      if (model === "kilo/default-embed")
-        return Response.json({ error: { message: "not available" } }, { status: 404 })
+      if (model === "kilo/default-embed") return Response.json({ error: { message: "not available" } }, { status: 404 })
       return Response.json({ error: { message: "Add credits to continue" } }, { status: 402 })
     })
     const { runtime } = host({
@@ -405,7 +471,11 @@ describe("indexing runtime", () => {
       catalog,
     })
     await settled(runtime)
-    expect(state.inits[0]?.input).toMatchObject({ modelId: "kilo/large-embed", modelDimension: 3072, searchMinScore: 0.25 })
+    expect(state.inits[0]?.input).toMatchObject({
+      modelId: "kilo/large-embed",
+      modelDimension: 3072,
+      searchMinScore: 0.25,
+    })
   })
 
   test("reports an error for an unsupported explicit Kilo model instead of falling back", async () => {
@@ -452,7 +522,10 @@ describe("indexing runtime", () => {
       throw new Error("embedder unreachable")
     })
     const { runtime } = host({ directory: await tmp(), indexing: { enabled: true, provider: "ollama" } })
-    expect(await settled(runtime)).toMatchObject({ state: "Error", message: "Failed to initialize: embedder unreachable" })
+    expect(await settled(runtime)).toMatchObject({
+      state: "Error",
+      message: "Failed to initialize: embedder unreachable",
+    })
     expect(state.disposed).toBe(1)
     expect(runtime.ready()).toBe(false)
     expect(await runtime.search("anything")).toEqual([])
@@ -561,7 +634,11 @@ describe("indexing runtime", () => {
     await mkdir(path.join(linked, "src"))
     const primary = (dir: string) => Effect.runPromise(primaryWorktree(dir))
 
-    const { runtime } = host({ directory: path.join(linked, "src"), indexing: { enabled: true, provider: "ollama" }, primary })
+    const { runtime } = host({
+      directory: path.join(linked, "src"),
+      indexing: { enabled: true, provider: "ollama" },
+      primary,
+    })
     await settled(runtime)
     expect(state.inits[0]?.baseline).toBe(path.join(main, "src"))
 

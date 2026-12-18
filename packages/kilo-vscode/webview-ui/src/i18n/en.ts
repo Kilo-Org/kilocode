@@ -625,7 +625,29 @@ export const dict = {
   "profile.expired": "Your Kilo login has expired or was revoked. Sign in again to continue.",
   "profile.unavailable": "Couldn't load your Kilo profile. Kilo may be unreachable right now.",
   "profile.stale": "Couldn't refresh your profile. Showing the last loaded details.",
+  "profile.rateLimited": "Too many sign-in attempts. Try again in {{seconds}} seconds.",
   "profile.action.login": "Login with Kilo Code",
+  "profile.reconnect.action": "Reconnect Kilo",
+  "profile.reconnect.initiating": "Starting Kilo reconnect…",
+  "profile.reconnect.confirmTitle": "Reconnect this Kilo account?",
+  "profile.reconnect.confirm": "Confirm reconnect",
+  "profile.reconnect.confirming": "Confirming…",
+  "profile.reconnect.checkStatus": "Check status",
+  "profile.reconnect.checkRetry": "Check if I can retry",
+  "profile.reconnect.confirmUnknown": "Couldn't verify the outcome yet. Check again or cancel this attempt.",
+  "profile.reconnect.failed": "Reconnect didn't finish. Try again with the same Kilo account.",
+  "profile.reconnect.cancelled": "Reconnect stopped in VS Code.",
+  "profile.reconnect.stopping": "Checking this reconnect attempt…",
+  "profile.reconnect.stopUnknown":
+    "Couldn't verify the outcome yet. Check status or try cancelling this attempt again.",
+  "profile.reconnect.cleanupPending": "Kilo hasn't confirmed that you can retry yet.",
+  "profile.reconnect.releasingExpired": "The reconnect attempt expired. It must be released before trying again.",
+  "profile.reconnect.releaseExpired": "Release expired attempt",
+  "profile.reconnect.back": "Back to Profile",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Balance",
   "profile.balance.refresh": "Refresh balance",
   "profile.usage.title": "Plans & usage",
@@ -684,7 +706,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Make web search available to models from all providers.",
   "settings.checkpoints.title": "Checkpoints",
   "settings.display.title": "Display",
-  "settings.autocomplete.title": "Autocomplete",
   "settings.notifications.title": "Notifications",
   "settings.context.title": "Context",
   "settings.indexing.title": "Indexing",
@@ -832,7 +853,6 @@ export const dict = {
   "prompt.placeholder.hint": "Type a message, @ to mention files... ({{key}} {{action}})",
   "prompt.placeholder.error": "Connection failed. Check the output panel or restart the extension.",
 
-
   "context.usage.sessionCost": "Session cost",
   "context.usage.olderSessions": "{{count}} older sessions",
   "context.stats.thisSession": "This session",
@@ -938,16 +958,6 @@ export const dict = {
 
   "common.add": "Add",
 
-  "settings.autocomplete.model.title": "Autocomplete model",
-  "settings.autocomplete.model.description": "Select the model used for inline code completions",
-  "settings.autocomplete.autoTrigger.title": "Enable automatic inline completions",
-  "settings.autocomplete.autoTrigger.description": "Automatically show inline completion suggestions as you type",
-  "settings.autocomplete.smartKeybinding.title": "Enable smart inline task keybinding",
-  "settings.autocomplete.smartKeybinding.description": "Use a smart keybinding for triggering inline tasks",
-  "settings.autocomplete.chatAutocomplete.title": "Enable chat textarea autocomplete",
-  "settings.autocomplete.chatAutocomplete.description": "Show autocomplete suggestions in the chat textarea",
-  "settings.autocomplete.modelsHint": "To choose which model is used for autocompletions, see the Models settings.",
-
   "settings.notifications.sounds": "Sounds",
   "settings.notifications.enable.title": "Enable Sound Notifications",
   "settings.notifications.enable.description":
@@ -981,6 +991,11 @@ export const dict = {
   "settings.experimental.batch.description": "Enable batching of multiple tool calls",
   "settings.experimental.imageGeneration.title": "Image Generation",
   "settings.experimental.imageGeneration.description": "Enable AI image generation",
+  "settings.agentBehaviour.delegation.title": "Subagent delegation",
+  "settings.agentBehaviour.delegation.description": "When Kilo uses background agents. Auto is the default, and it never grants permissions or sets a worker limit.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Only when asked",
+  "settings.agentBehaviour.delegation.auto": "Auto",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Prefer parallel",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Share a board between a main session and its task subagents, including nested subagents. Use it for parallel solution attempts or complementary work, not every task.",
@@ -1006,6 +1021,9 @@ export const dict = {
   "settings.models.speechToTextApiKey.description":
     "Bearer token sent to the custom transcription base URL. Stored in your Kilo config file.",
   "settings.models.speechToTextApiKey.placeholder": "sk-...",
+  "settings.experimental.swarmWorktrees.title": "Swarm worktrees",
+  "settings.experimental.swarmWorktrees.description":
+    "Let Kilo delegate tasks to agents in separate Git worktrees and monitor their pull requests.",
   "settings.experimental.nativeNotebookTools.title": "Native Notebook Tools",
   "settings.experimental.nativeNotebookTools.description":
     "Enable experimental tools for reading, editing, and executing VS Code notebooks",
@@ -1272,6 +1290,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Keep sessions for (days)",
   "settings.autoCleanup.defaultRetention.description":
     "How long session history is kept before automatic cleanup deletes it.",
+  "settings.autoCleanup.defaultRetention.invalid": "Enter a whole number of days from 1 to {{max}}.",
   "settings.autoCleanup.lastRun.title": "Last cleanup",
   "settings.autoCleanup.lastRun.never": "Never run",
   "settings.autoCleanup.result":
@@ -1345,7 +1364,7 @@ export const dict = {
 
   "settings.display.preview.title": "Preview",
   "settings.display.presets.title": "Display presets",
-  "settings.display.presets.description": "Changes the display options below, not permissions. Save to apply.",
+  "settings.display.presets.description": "Changes the display options below, not permissions.",
   "settings.display.preview.model": "Sample model",
   "settings.display.preview.prompt": "Trim extra spaces from the greeting and check the tests.",
   "settings.display.preview.reasoning":
@@ -1366,6 +1385,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Expanded",
   "settings.display.reasoningDisplay.preview": "Preview",
   "settings.display.reasoningDisplay.headline": "Headline",
+  "settings.display.chatMaxWidth.title": "Maximum Session Width",
+  "settings.display.chatMaxWidth.description": "Width in character units (ch). Enter 0 for full width or clear to reset.",
   "settings.display.shiftTabCycle.title": "Cycle Reasoning Effort with Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Press Shift+Tab in a prompt input to switch to the next reasoning effort level. Disable to keep Shift+Tab for keyboard focus navigation.",
@@ -1392,6 +1413,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Show Token Throughput",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatic session recaps",
+  "settings.display.sessionRecap.description": "Show a recap when you return to a session after being away.",
   "settings.display.autoApprovalReason.title": "Show Auto-Approval Reason",
   "settings.display.autoApprovalReason.description":
     "Show why a tool call was auto-approved, such as a matching permission rule or an agent default.",
@@ -1426,6 +1449,9 @@ export const dict = {
 
   "profile.personalAccount": "Personal Account",
   "profile.switchingAccount": "Switching account…",
+  "profile.account.unselected": "Select an account",
+  "profile.organization.failed": "Couldn't switch your Kilo account.",
+  "profile.organization.waiting": "Waiting for browser approval…",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 
@@ -1495,7 +1521,8 @@ export const dict = {
   "task.backgroundAgents.openAll": "Open all background agents",
   "task.backgroundAgents.cancel": "Stop",
   "task.backgroundAgents.continueInBackground": "Continue in background",
-  "task.backgroundAgents.promoteFailed": "This agent could not continue in the background. It may have finished already.",
+  "task.backgroundAgents.promoteFailed":
+    "This agent could not continue in the background. It may have finished already.",
   "task.backgroundAgents.waiting": "A background agent needs your input",
   "task.backgroundAgents.needsInput": "Needs input",
   "task.backgroundAgents.clearFinished": "Clear finished",

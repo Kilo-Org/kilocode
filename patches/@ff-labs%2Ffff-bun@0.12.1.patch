@@ -1,0 +1,90 @@
+diff --git a/src/download.ts b/src/download.ts
+index a3b70c22f8cafb36a8a92ddde13f675ef7a2629b..3a6114a51f1fe9faf2f71d3acee52df29045a140 100644
+--- a/src/download.ts
++++ b/src/download.ts
+@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
+ import { createRequire } from "node:module";
+ import { dirname, join } from "node:path";
+ import { fileURLToPath } from "node:url";
+-import { getLibFilename, getNpmPackageName } from "./platform";
++import { getLibFilename, getNpmPackageName } from "./platform.js";
+ 
+ /**
+  * Get the current file's directory
+diff --git a/src/ffi.ts b/src/ffi.ts
+index b976ece1b0b27c4f870511419932423ecbdb2a9c..39a161dabdbb9e36bbc88148e8fa47e256883733 100644
+--- a/src/ffi.ts
++++ b/src/ffi.ts
+@@ -17,8 +17,8 @@ import {
+   ptr,
+   read,
+ } from "bun:ffi";
+-import { findBinary } from "./download";
+-import { embeddedLibPath } from "./embedded";
++import { findBinary } from "./download.js";
++import { embeddedLibPath } from "./embedded.js";
+ import type {
+   DefinitionMode,
+   DirItem,
+@@ -36,8 +36,8 @@ import type {
+   SearchResult,
+   WatchEvent,
+   WatchEventKind,
+-} from "./fff-api";
+-import { createGrepCursor, definitionModeToInt, err } from "./fff-api";
++} from "./fff-api.js";
++import { createGrepCursor, definitionModeToInt, err } from "./fff-api.js";
+ 
+ /** Grep mode constants matching the C API (u8). */
+ const GREP_MODE_PLAIN = 0;
+diff --git a/src/finder.ts b/src/finder.ts
+index 98ffa65f988290fdbba44ac0e3fd0528a14b0b43..876f02a2b689cebd954b9594443c2ece7ad8048a 100644
+--- a/src/finder.ts
++++ b/src/finder.ts
+@@ -42,7 +42,7 @@ import {
+   isAvailable,
+   type NativeHandle,
+   readWatchEventBatch,
+-} from "./ffi";
++} from "./ffi.js";
+ 
+ import type {
+   DirSearchOptions,
+@@ -63,9 +63,9 @@ import type {
+   WatchBatchCallback,
+   WatchOptions,
+   WatchUnsubscribe,
+-} from "./fff-api";
++} from "./fff-api.js";
+ 
+-import { checkLayerId, err } from "./fff-api";
++import { checkLayerId, err } from "./fff-api.js";
+ 
+ /**
+  * FileFinder - Fast file finder with fuzzy search
+diff --git a/src/index.ts b/src/index.ts
+index 380b78ad768275cf043aeb1dd4312592df0fc4ea..65cfbb0df9b158770861207c6c126a999732bab9 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,4 +1,4 @@
+-export { binaryExists, findBinary } from "./download";
++export { binaryExists, findBinary } from "./download.js";
+ export type {
+   DbHealth,
+   DirItem,
+@@ -31,12 +31,12 @@ export type {
+   WatchEventKind,
+   WatchOptions,
+   WatchUnsubscribe,
+-} from "./fff-api";
++} from "./fff-api.js";
+ 
+-export { FileFinder } from "./finder";
++export { FileFinder } from "./finder.js";
+ export {
+   getLibExtension,
+   getLibFilename,
+   getNpmPackageName,
+   getTriple,
+-} from "./platform";
++} from "./platform.js";

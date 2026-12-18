@@ -231,3 +231,69 @@ test("releases enabled workers after provider initialization errors", async () =
   expect(drivers.has(engine)).toBe(false)
   expect(drivers.size).toBe(3)
 })
+
+test("an already-running worker stops a third-party embedder when the live policy turns it off", async () => {
+  await using tmp = await tmpdir()
+  const requests: string[] = []
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      requests.push(new URL(req.url).pathname)
+      const body = (await req.json()) as { input: string | string[] }
+      const input = Array.isArray(body.input) ? body.input : [body.input]
+      return Response.json({
+        object: "list",
+        model: "fixture-model",
+        data: input.map((_, index) => ({ object: "embedding", index, embedding: [0.1, 0.2, 0.3] })),
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      })
+    },
+  })
+  let allowed = true
+  const failures: unknown[] = []
+  const engine = IndexingWorker.create(tmp.path, tmp.path, {
+    status() {},
+    telemetry() {},
+    warning() {},
+    log() {},
+    failure(err) {
+      failures.push(err)
+    },
+    verify: async () => allowed,
+  })
+  const input = {
+    enabled: true,
+    embedderProvider: "openai-compatible" as const,
+    vectorStoreProvider: "lancedb" as const,
+    modelId: "fixture-model",
+    modelDimension: 3,
+    openAiCompatibleBaseUrl: `http://127.0.0.1:${server.port}/v1`,
+    policyCheck: true,
+  }
+
+  try {
+    const status = await engine.init(input)
+    expect(status.state).not.toBe("Disabled")
+    const sent = requests.length
+    expect(sent).toBeGreaterThan(0)
+
+    // The shared store moved to an organization that forbids client BYOK, without an in-process event. The next
+    // dispatch must fail before the worker sends any source text.
+    allowed = false
+    const refused = await engine
+      .init(input)
+      .then(
+        () => undefined,
+        (err) => err,
+      )
+    expect(refused).toBeInstanceOf(Error)
+    expect(refused.message).toContain("organization's policy")
+    expect(requests.length).toBe(sent)
+  } finally {
+    await engine.dispose()
+    server.stop(true)
+  }
+
+  expect(failures).toEqual([])
+})

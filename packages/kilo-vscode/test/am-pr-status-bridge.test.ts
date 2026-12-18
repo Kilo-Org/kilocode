@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises"
-import { describe, expect, it, beforeEach, afterEach, afterAll, spyOn } from "bun:test"
+import { describe, expect, it, beforeEach, afterEach, afterAll, setSystemTime, spyOn } from "bun:test"
 import * as actions from "../src/agent-manager/pr/PRActions"
 import * as gh from "../src/agent-manager/gh"
 import * as shellEnv from "../src/agent-manager/shell-env"
@@ -27,6 +27,7 @@ afterAll(() => {
 
 import { PRStatusBridge } from "../src/agent-manager/pr-status-bridge"
 import { PRStatusPoller } from "../src/agent-manager/PRStatusPoller"
+import { QUARANTINE_BASE, QUARANTINE_THRESHOLD } from "../src/agent-manager/command-budget"
 import type { AgentManagerOutMessage, PRStatus } from "../src/agent-manager/types"
 
 const pr: PRStatus = {
@@ -66,7 +67,7 @@ function harness(opts: { hasPersisted?: boolean; projectId?: string } = {}) {
   const opened: string[] = []
   const reads: (string | undefined)[] = []
   const done = Promise.withResolvers<void>()
-  const worktrees: { id: string; path: string; branch: string; prUrl?: string }[] = [
+  const worktrees: { id: string; path: string; branch: string; prUrl?: string; ownerSessionId?: string }[] = [
     { id: "wt1", path: "/repo/wt1", branch: "feature" },
   ]
   const bridge = PRStatusBridge.create({
@@ -462,6 +463,7 @@ describe("PRStatusPoller unresolved threads", () => {
   it.each([false, true])("paginates and refreshes counts with optional comments (active: %s)", async (active) => {
     const { bridge, sent, worktrees } = harness()
     worktrees.at(0)!.path = process.cwd()
+    worktrees.at(0)!.ownerSessionId = "ses_worker"
     const internal = bridge.poller as unknown as {
       fetchOne: (id: string) => Promise<void>
       gh: (args: string[]) => Promise<{ stdout: string; stderr: string }>
@@ -485,7 +487,10 @@ describe("PRStatusPoller unresolved threads", () => {
       const after = args.includes("cursor=next")
       const batch = nodes.slice(after ? 100 : 0, after ? undefined : 100)
       const data = page(
-        active ? batch : batch.map((node) => ({ isResolved: node.isResolved })),
+        batch.map((node) => ({
+          ...(active && node), isResolved: node.isResolved,
+          latest: { nodes: node.comments.nodes.slice(-1).map(({ id }) => ({ id, author: { login: "kilo-code-bot" } })) },
+        })),
         102,
         after ? undefined : "next",
       )
@@ -519,6 +524,7 @@ describe("PRStatusPoller unresolved threads", () => {
     const status = bridge.snapshot().get("wt1")
     expect(status).toMatchObject(refs)
     expect(status?.unresolvedThreads).toBe(2)
+    expect(status?.reviewActivity).toEqual([{ id: "reply", bot: true }])
     expect(calls).toHaveLength(2)
     expect(calls.at(1)).toContain("cursor=next")
     for (const args of calls) {
@@ -527,6 +533,7 @@ describe("PRStatusPoller unresolved threads", () => {
       expect(query).toContain("headRefOid")
       expect(query.includes("comments(first: 10)")).toBe(active)
       expect(query.includes("latest: comments(last: 10)")).toBe(active)
+      expect(query.includes("latest: comments(last: 1)")).toBe(!active)
       expect(query.includes("body")).toBe(active)
       expect(query.includes("timelineItems(last: 100")).toBe(active && !args.includes("cursor=next"))
       expect(query.includes("PULL_REQUEST_COMMIT")).toBe(active && !args.includes("cursor=next"))
@@ -1163,6 +1170,19 @@ describe("PRStatusBridge onStatus", () => {
     expect(sent).toEqual([expect.objectContaining({ type: "agentManager.prStatus", worktreeId: "wt1", pr: null })])
   })
 
+  it("excludes stale merges from supervision, replay and late responses after a branch switch", () => {
+    const { bridge, sent, onStatus, worktrees } = harness()
+    const merged = { ...pr, state: "merged", headRefName: "feature" }
+    onStatus("wt1", merged, undefined, "feature")
+    expect(bridge.snapshot().has("wt1")).toBe(true)
+    worktrees[0]!.branch = "other"
+    sent.length = 0
+    onStatus("wt1", merged, undefined, "feature")
+    expect(bridge.snapshot().has("wt1")).toBe(false)
+    bridge.replay()
+    expect(sent).toEqual([])
+  })
+
   it("reports the PR again after a branch switch back", () => {
     const { bridge, onStatus, worktrees } = harness()
     onStatus("wt1", pr)
@@ -1523,6 +1543,7 @@ const batchNode = {
   deletions: 0,
   changedFiles: 1,
   headRefName: "feature",
+  baseRefName: "integration",
   baseRefOid: refs.baseRefOid,
   headRefOid: refs.headRefOid,
   isCrossRepository: false,
@@ -1619,6 +1640,325 @@ describe("PRStatusPoller batched full sync", () => {
 
   afterAll(() => git.mockRestore())
 
+  it("tracks the latest unresolved feedback across 30 worker PRs without per-PR requests", async () => {
+    const { bridge, sent, worktrees } = harness()
+    const poller = bridge.poller
+    worktrees.length = 0
+    for (let number = 1; number <= 30; number++) {
+      worktrees.push({ id: `w${number}`, path: process.cwd(), branch: `w${number}`, ownerSessionId: `ses_${number}` })
+    }
+    const route = ghRouter([], undefined)
+    const node = (number: number) => ({
+      ...batchNode,
+      number,
+      id: `PR_${number}`,
+      url: `https://github.com/example/repo/pull/${number}`,
+      headRefName: `w${number}`,
+    })
+    let reply = "original"
+    const threads = (number: number) => {
+      const author = { login: "reviewer", __typename: number % 2 ? "Bot" : "User" }
+      const id = number === 30 ? reply : `comment_${number}`
+      return page([{ isResolved: false, latest: { nodes: [{ id, author }] } }])
+    }
+    execute.mockImplementation(async (args) => {
+      const query = graphQuery(args)
+      if (query.includes("pullRequests(headRefName")) {
+        const repository: Record<string, unknown> = {}
+        for (const [, alias, id] of query.matchAll(/(b\d+): pullRequests\(headRefName: "w(\d+)"/g)) {
+          const activity = query.includes("latest: comments(last: 1)")
+            ? threads(Number(id)).data.repository.pullRequest
+            : {}
+          repository[alias] = { nodes: [{ ...node(Number(id)), ...activity }] }
+        }
+        return { stdout: JSON.stringify({ data: { repository } }), stderr: "" }
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        const pr = { ...node(Number(args[2].slice(1))), reviews: [], reviewRequests: [], statusCheckRollup: [] }
+        return { stdout: JSON.stringify(pr), stderr: "" }
+      }
+      if (query.includes("reviewThreads")) {
+        const number = Number(args.find((arg) => arg.startsWith("number="))?.slice(7))
+        return { stdout: JSON.stringify(threads(number)), stderr: "" }
+      }
+      return route(args)
+    })
+
+    await poller["fetchAll"]()
+    const cold = execute.mock.calls.length
+    const snapshot = bridge.snapshot()
+    expect(snapshot.size).toBe(30)
+    expect(snapshot.get("w1")).toMatchObject({
+      number: 1,
+      unresolvedThreads: 1,
+      reviewActivity: [{ id: "comment_1", bot: true }],
+    })
+    expect(snapshot.get("w30")?.reviewActivity).toEqual([{ id: "original", bot: false }])
+    sent.length = 0
+    poller["lastFullSync"] = 0
+    await poller["fetchAll"]()
+    const warm = execute.mock.calls.length - cold
+    expect(sent).toHaveLength(0)
+
+    reply = "reply"
+    poller["active"] = true
+    await Promise.all(worktrees.map((wt) => poller.refreshChild(wt.id)))
+    const completions = execute.mock.calls.length - cold - warm
+    expect(sent).toMatchObject([{ worktreeId: "w30", pr: { reviewActivity: [{ id: "reply", bot: false }] } }])
+    expect({ cold, warm, completions }).toEqual({ cold: 6, warm: 3, completions: 3 })
+
+    // Real workers usually finish seconds apart. Each one should fetch the latest reply
+    // alongside the PR without waiting for the others or starting a second gh process.
+    sent.length = 0
+    reply = "follow-up"
+    const before = execute.mock.calls.length
+    for (const wt of worktrees) await poller.refreshChild(wt.id)
+    expect(sent).toMatchObject([{ worktreeId: "w30", pr: { reviewActivity: [{ id: "follow-up", bot: false }] } }])
+    expect(execute.mock.calls.length - before).toBe(30)
+    poller.stop()
+  })
+
+  it("reads details for the active PR and paginates only incomplete background results", async () => {
+    const { bridge, worktrees } = harness()
+    Object.assign(worktrees[0], { path: process.cwd(), ownerSessionId: "ses_active" })
+    worktrees.push({ id: "long", path: process.cwd(), branch: "long", ownerSessionId: "ses_long" })
+    worktrees.push({ id: "other", path: process.cwd(), branch: "other" })
+    worktrees.push({ id: "missing", path: process.cwd(), branch: "missing", ownerSessionId: "ses_missing" })
+    const route = ghRouter([], undefined)
+    const reads: string[][] = []
+    const node = (number: number, data: ReturnType<typeof page>) => ({
+      nodes: [{ ...batchNode, number, ...data.data.repository.pullRequest }],
+    })
+    execute.mockImplementation(async (args) => {
+      const query = graphQuery(args)
+      if (query.includes("pullRequests(headRefName")) {
+        const repository = {
+          b0: node(1, page([])),
+          b1: node(2, page([{ isResolved: true }], 2, "more")),
+          b2: node(3, page([{ isResolved: false }])),
+          b3: node(4, page([{ isResolved: false }])),
+        }
+        return { stdout: JSON.stringify({ data: { repository } }), stderr: "" }
+      }
+      if (query.includes("reviewThreads")) reads.push(args)
+      if (!args.includes("number=2")) return route(args)
+      const last = { isResolved: false, latest: { nodes: [{ id: "reply", author: { login: "sam" } }] } }
+      const data = args.includes("cursor=next") ? page([last], 2) : page([{ isResolved: true }], 2, "next")
+      return { stdout: JSON.stringify(data), stderr: "" }
+    })
+    bridge.poller.setActiveWorktreeId("wt1")
+    await bridge.poller["fetchAll"]()
+    expect(reads).toHaveLength(4)
+    expect(graphQuery(reads.find((args) => args.includes("number=1"))!)).toContain("timelineItems")
+    expect(reads.filter((args) => args.includes("number=2"))).toHaveLength(2)
+    expect(graphQuery(reads.find((args) => args.includes("number=4"))!)).toContain("latest: comments(last: 1)")
+    const snapshot = bridge.snapshot()
+    expect(snapshot.get("wt1")?.comments).toEqual({ total: 0, unresolved: 0, comments: [] })
+    expect(snapshot.get("long")).toMatchObject({ unresolvedThreads: 1, reviewActivity: [{ id: "reply", bot: false }] })
+    expect(snapshot.get("other")?.unresolvedThreads).toBe(1)
+    expect(snapshot.get("other")?.reviewActivity).toBeUndefined()
+    expect(snapshot.get("missing")?.unresolvedThreads).toBe(0)
+  })
+
+  it("keeps cold single completions direct and schedules sibling checks after a partial batch failure", async () => {
+    const { bridge, worktrees } = harness()
+    Object.assign(worktrees[0], { path: process.cwd(), ownerSessionId: "ses_api" })
+    worktrees.push({ id: "wt2", path: process.cwd(), branch: "ui", ownerSessionId: "ses_ui" })
+    const calls: string[][] = []
+    const contexts = { totalCount: 1, nodes: [{ context: "build", state: "FAILURE" }] }
+    execute.mockImplementation(
+      ghRouter(calls, {
+        ...batchNode,
+        ...page([]).data.repository.pullRequest,
+        commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+      }),
+    )
+    const poller = bridge.poller
+    poller["active"] = true
+    await poller.refreshChild("wt1")
+    expect(calls[0]?.slice(0, 3)).toEqual(["pr", "view", "feature"])
+    calls.length = 0
+    poller["lastFullSync"] = Date.now()
+    await Promise.all(worktrees.map((wt) => poller.refreshChild(wt.id)))
+    expect(calls).toHaveLength(1)
+    expect(bridge.snapshot().get("wt1")?.checks.status).toBe("failure")
+    expect(poller["lastFullSync"]).toBe(0)
+    poller.setVisible(false)
+    await Promise.all(worktrees.map((wt) => poller.refreshChild(wt.id)))
+    expect(calls).toHaveLength(1)
+    poller.stop()
+  })
+
+  it("retries refresh without unsupported fields and remembers the reduced batch", async () => {
+    const { bridge, worktrees } = harness()
+    worktrees[0]!.path = process.cwd()
+    const queries: string[] = []
+    const route = ghRouter([], {
+      ...batchNode,
+      mergeable: undefined,
+      mergeStateStatus: undefined,
+      autoMergeRequest: undefined,
+      reviewThreads: { totalCount: 1, nodes: [{ isResolved: false }] },
+    })
+    execute.mockImplementation(async (args) => {
+      const query = graphQuery(args)
+      if (query) queries.push(query)
+      if (query.includes("mergeStateStatus")) throw new Error('GraphQL: Unknown field "mergeStateStatus"')
+      return route(args)
+    })
+    const refresh = () => bridge.poller.refreshPRs(["wt1"])
+    expect((await refresh()).get("wt1")).toMatchObject({ number: 7, unresolvedThreads: 1 })
+    expect((await refresh()).get("wt1")?.number).toBe(7)
+    expect(queries.map((query) => query.includes("mergeStateStatus"))).toEqual([true, false, false])
+    for (const field of ["reviewRequests", "reviews(", "statusCheckRollup", "reviewThreads"]) {
+      expect(queries[1]).toContain(field)
+    }
+  })
+
+  it("distinguishes an unverified merged head from a branch with no PR", async () => {
+    const { bridge, sent, worktrees } = harness()
+    Object.assign(worktrees[0], { path: process.cwd(), ownerSessionId: "ses_api" })
+    worktrees.push({ id: "wt2", branch: "empty", path: process.cwd(), ownerSessionId: "ses_ui" })
+    execute.mockImplementation(ghRouter([], { ...batchNode, state: "MERGED" }))
+    git.mockImplementation(async (_, args) => {
+      if (args[0] === "merge-base") throw new Error("git timed out")
+      return { stdout: "", stderr: "" }
+    })
+    const fresh = await bridge.poller.refreshPRs(["wt1", "wt2"])
+    expect(fresh.has("wt1")).toBe(false)
+    expect(fresh.get("wt2")).toBeNull()
+    expect(sent).toEqual([])
+  })
+
+  it("retries a parked worktree after its window expires even while hidden", async () => {
+    const { bridge, worktrees } = harness()
+    worktrees[0]!.path = process.cwd()
+    const poller = bridge.poller
+    poller.setVisible(false)
+    for (let i = 0; i < QUARANTINE_THRESHOLD; i++) poller["quarantine"].fail("wt1")
+    execute.mockImplementation(ghRouter([], batchNode))
+    expect((await poller.refreshPRs(["wt1"])).size).toBe(0)
+    expect(execute).not.toHaveBeenCalled()
+    try {
+      setSystemTime(new Date(Date.now() + QUARANTINE_BASE))
+      expect((await poller.refreshPRs(["wt1"])).get("wt1")?.number).toBe(7)
+      expect(poller.paused()).toEqual([])
+    } finally {
+      setSystemTime()
+    }
+  })
+
+  it("verifies two workers in one batch and sends the same results to the project sidebar", async () => {
+    const { bridge, sent, worktrees } = harness({ projectId: "secondary" })
+    Object.assign(worktrees[0], { path: process.cwd(), ownerSessionId: "ses_api" })
+    worktrees.push({ id: "wt2", path: process.cwd(), branch: "ui", ownerSessionId: "ses_ui" })
+    worktrees.push({ id: "wt3", path: process.cwd(), branch: "unrelated" })
+    const calls: string[][] = []
+    const route = ghRouter([], batchNode)
+    execute.mockImplementation(async (args: string[]) => {
+      if (args[0] === "repo" || args[1]?.startsWith("repos/")) return route(args)
+      calls.push(args)
+      const merged = { ...batchNode, state: "MERGED", reviewThreads: { totalCount: 0, nodes: [] } }
+      const contexts = { totalCount: 1, nodes: [{ context: "build", state: "PENDING" }] }
+      const pending = {
+        ...batchNode,
+        id: "PR_8",
+        number: 8,
+        url: "https://github.com/example/repo/pull/8",
+        headRefName: "ui",
+        reviewDecision: "APPROVED",
+        reviewThreads: { totalCount: 2, nodes: [{ isResolved: true }, { isResolved: false }] },
+        commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+      }
+      const repository = { b0: { nodes: [merged] }, b1: { nodes: [pending] } }
+      return { stdout: JSON.stringify({ data: { repository } }), stderr: "" }
+    })
+    const fresh = await bridge.poller.refreshPRs(["wt1", "wt2", "wt2"])
+    expect(calls).toHaveLength(1)
+    const query = graphQuery(calls[0]!)
+    expect(query).toContain('b0: pullRequests(headRefName: "feature"')
+    expect(query).toContain('b1: pullRequests(headRefName: "ui"')
+    expect(query).toContain("reviewThreads")
+    expect(query).not.toMatch(/unrelated|associatedPullRequests|timelineItems/)
+    const merged = { number: 7, url: "https://github.com/example/repo/pull/7", state: "merged", unresolvedThreads: 0 }
+    const pending = {
+      number: 8,
+      url: "https://github.com/example/repo/pull/8",
+      state: "open",
+      review: "approved",
+      checks: { status: "pending" },
+      unresolvedThreads: 1,
+    }
+    expect(fresh.get("wt1")).toMatchObject(merged)
+    expect(fresh.get("wt2")).toMatchObject(pending)
+    expect(fresh).toEqual(bridge.snapshot())
+    expect(sent).toMatchObject([
+      { type: "agentManager.prStatus", projectId: "secondary", worktreeId: "wt1", pr: merged },
+      { type: "agentManager.prStatus", projectId: "secondary", worktreeId: "wt2", pr: pending },
+    ])
+  })
+
+  it("keeps the previous badge but never returns it as fresh after a failed batch or branch switch", async () => {
+    const { bridge, worktrees, onStatus, sent } = harness()
+    const wt = worktrees[0]!
+    wt.path = process.cwd()
+    onStatus(wt.id, pr)
+    const route = ghRouter([], { ...batchNode, state: "MERGED" })
+    execute.mockImplementation(async (args: string[]) => {
+      if (graphQuery(args)) throw new Error("rate limited")
+      return route(args)
+    })
+    expect((await bridge.poller.refreshPRs([wt.id])).size).toBe(0)
+    expect(bridge.snapshot().get(wt.id)).toEqual(pr)
+    execute.mockImplementation(async (args: string[]) => {
+      wt.branch = "replacement"
+      return route(args)
+    })
+    expect((await bridge.poller.refreshPRs([wt.id])).size).toBe(0)
+    expect(bridge.snapshot().has(wt.id)).toBe(false)
+    expect(sent).toHaveLength(1)
+  })
+
+  it("does not give a stacked worker its base PR in a full sync or an individual refresh", async () => {
+    const { bridge, worktrees } = harness()
+    Object.assign(worktrees[0], { path: process.cwd(), ownerSessionId: "ses_api" })
+    worktrees.push({ id: "wt2", path: process.cwd(), branch: "consumer", ownerSessionId: "ses_cli" })
+    const route = ghRouter([], batchNode)
+    execute.mockImplementation(async (args: string[]) => {
+      const query = graphQuery(args)
+      if (query.includes("associatedPullRequests")) {
+        const c1 = { associatedPullRequests: { nodes: [batchNode] } }
+        return { stdout: JSON.stringify({ data: { repository: { b0: { nodes: [batchNode] }, c1 } } }), stderr: "" }
+      }
+      if (args[1] === "view" && args[2] === "consumer") throw new Error("no pull requests found for branch")
+      return route(args)
+    })
+    const poller = bridge.poller as unknown as { fetchAll(): Promise<void>; fetchOne(id: string): Promise<void> }
+    await poller.fetchAll()
+    expect(bridge.snapshot().get("wt1")?.number).toBe(7)
+    expect(bridge.snapshot().has("wt2")).toBe(false)
+    await poller.fetchOne("wt2")
+    expect(bridge.snapshot().has("wt2")).toBe(false)
+  })
+
+  it("brings sibling checks into the next batch after an isolated worker failure", async () => {
+    const { bridge, worktrees } = harness()
+    Object.assign(worktrees[0], { path: process.cwd(), ownerSessionId: "ses_worker" })
+    const calls: string[][] = []
+    const route = ghRouter(calls, batchNode)
+    execute.mockImplementation(async (args: string[]) => {
+      if (args[0] !== "pr" || args[1] !== "view") return route(args)
+      const statusCheckRollup = [{ context: "shared-runner", state: "FAILURE" }]
+      return { stdout: JSON.stringify({ ...legacy, statusCheckRollup }), stderr: "" }
+    })
+    const poller = bridge.poller as unknown as { fetchAll(): Promise<void>; fetchOne(id: string): Promise<void> }
+    await poller.fetchAll()
+    await poller.fetchOne("wt1")
+    await poller.fetchAll()
+    await poller.fetchAll()
+    expect(calls.filter((args) => graphQuery(args).includes("pullRequests(headRefName"))).toHaveLength(2)
+  })
+
   it("resolves every worktree in one GraphQL request and skips pr view", async () => {
     const { bridge, sent, worktrees } = harness()
     worktrees.at(0)!.path = process.cwd()
@@ -1634,7 +1974,7 @@ describe("PRStatusPoller batched full sync", () => {
       expect.objectContaining({
         type: "agentManager.prStatus",
         worktreeId: "wt1",
-        pr: expect.objectContaining({ number: 7 }),
+        pr: expect.objectContaining({ number: 7, baseRefName: "integration" }),
       }),
     ])
   })

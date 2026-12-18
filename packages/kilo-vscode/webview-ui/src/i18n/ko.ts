@@ -662,7 +662,13 @@ export const dict = {
   "profile.expired": "Kilo 로그인이 만료되었거나 취소되었습니다. 계속하려면 다시 로그인하세요.",
   "profile.unavailable": "Kilo 프로필을 불러올 수 없습니다. 지금은 Kilo에 연결할 수 없을 수 있습니다.",
   "profile.stale": "프로필을 새로 고칠 수 없습니다. 마지막으로 불러온 정보를 표시합니다.",
+  "profile.rateLimited": "로그인 시도가 너무 많습니다. {{seconds}}초 후에 다시 시도해 주세요.",
   "profile.action.login": "Kilo Code로 로그인",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "잔액",
   "profile.balance.refresh": "잔액 새로고침",
   "profile.usage.title": "요금제 및 사용량",
@@ -721,9 +727,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "모든 제공업체의 모델에서 웹 검색을 사용할 수 있도록 합니다.",
   "settings.checkpoints.title": "체크포인트",
   "settings.display.title": "디스플레이",
-  "settings.autocomplete.title": "자동 완성",
-  "settings.autocomplete.model.title": "자동 완성 모델",
-  "settings.autocomplete.model.description": "인라인 코드 완성에 사용되는 모델 선택",
   "settings.notifications.title": "알림",
   "settings.context.title": "컨텍스트",
 
@@ -927,13 +930,6 @@ export const dict = {
 
   "common.add": "추가",
 
-  "settings.autocomplete.autoTrigger.title": "자동 인라인 완성 활성화",
-  "settings.autocomplete.autoTrigger.description": "입력 시 인라인 완성 제안을 자동으로 표시",
-  "settings.autocomplete.smartKeybinding.title": "스마트 인라인 작업 키바인딩 활성화",
-  "settings.autocomplete.smartKeybinding.description": "인라인 작업을 트리거하는 스마트 키바인딩 사용",
-  "settings.autocomplete.chatAutocomplete.title": "채팅 텍스트 영역 자동완성 활성화",
-  "settings.autocomplete.chatAutocomplete.description": "채팅 텍스트 영역에서 자동완성 제안 표시",
-  "settings.autocomplete.modelsHint": "자동 완성에 사용되는 모델을 선택하려면 모델 설정을 참조하세요.",
   "settings.notifications.sounds": "소리",
   "settings.notifications.enable.title": "소리 알림 활성화",
   "settings.notifications.enable.description":
@@ -966,6 +962,11 @@ export const dict = {
   "settings.experimental.batch.description": "여러 도구 호출의 배치 처리 활성화",
   "settings.experimental.imageGeneration.title": "이미지 생성",
   "settings.experimental.imageGeneration.description": "AI 이미지 생성 활성화",
+  "settings.agentBehaviour.delegation.title": "하위 에이전트에 위임",
+  "settings.agentBehaviour.delegation.description": "Kilo가 백그라운드 하위 에이전트를 사용하는 시점입니다. 자동이 기본값이며 권한을 부여하거나 에이전트 수 제한을 설정하지 않습니다.",
+  "settings.agentBehaviour.delegation.only_when_asked": "요청 시에만",
+  "settings.agentBehaviour.delegation.auto": "자동",
+  "settings.agentBehaviour.delegation.prefer_parallel": "병렬 작업 선호",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "메인 세션과 해당 세션의 작업을 맡은 하위 에이전트(중첩된 하위 에이전트 포함)가 보드를 공유합니다. 모든 작업에 사용하지 말고, 해결책을 병렬로 시도하거나 서로 보완하는 작업을 수행할 때 사용하세요.",
@@ -990,6 +991,9 @@ export const dict = {
     "음성 입력은 원격 창에서 사용할 수 없습니다. 마이크를 사용하려면 로컬 창에서 Kilo를 여세요.",
   "settings.models.speechToTextModel.title": "음성 텍스트 변환 모델",
   "settings.models.speechToTextModel.description": "음성 입력에 사용할 Kilo Gateway 변환 모델을 선택하세요.",
+  "settings.experimental.swarmWorktrees.title": "Swarm 작업 트리",
+  "settings.experimental.swarmWorktrees.description":
+    "Kilo가 별도의 Git 작업 트리에서 작업하는 에이전트에게 작업을 위임하고 각 에이전트의 풀 리퀘스트를 추적하도록 허용합니다.",
   "settings.experimental.nativeNotebookTools.title": "네이티브 노트북 도구",
   "settings.experimental.nativeNotebookTools.description":
     "VS Code 노트북을 읽고, 편집하고, 실행하는 실험적 도구를 활성화합니다",
@@ -1228,6 +1232,7 @@ export const dict = {
     "정해진 일 수가 지나면 오래된 세션 기록을 자동으로 삭제합니다. 이 컴퓨터의 모든 프로젝트와 모든 Kilo 클라이언트가 대상이며 이 창만이 아닙니다. 실행 중인 세션과 최근 분기가 있는 세션은 절대 삭제되지 않습니다. 삭제는 영구적입니다.",
   "settings.autoCleanup.defaultRetention.title": "세션 보관 기간(일)",
   "settings.autoCleanup.defaultRetention.description": "자동 정리가 세션 기록을 삭제하기 전까지 보관하는 기간입니다.",
+  "settings.autoCleanup.defaultRetention.invalid": "1에서 {{max}} 사이의 정수 일수를 입력하세요.",
   "settings.autoCleanup.lastRun.title": "마지막 정리",
   "settings.autoCleanup.lastRun.never": "실행된 적 없음",
   "settings.autoCleanup.result":
@@ -1301,7 +1306,7 @@ export const dict = {
 
   "settings.display.preview.title": "미리보기",
   "settings.display.presets.title": "표시 프리셋",
-  "settings.display.presets.description": "아래 표시 옵션을 변경하며 권한은 변경하지 않습니다. 적용하려면 저장하세요.",
+  "settings.display.presets.description": "아래 표시 옵션을 변경하며 권한은 변경하지 않습니다.",
   "settings.display.preview.model": "샘플 모델",
   "settings.display.preview.prompt": "인사말에서 여분의 공백을 제거하고 테스트를 확인하세요.",
   "settings.display.preview.reasoning":
@@ -1322,6 +1327,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "펼침",
   "settings.display.reasoningDisplay.preview": "미리보기",
   "settings.display.reasoningDisplay.headline": "헤드라인",
+  "settings.display.chatMaxWidth.title": "세션 최대 너비",
+  "settings.display.chatMaxWidth.description": "문자 단위(ch)로 너비를 지정합니다. 0을 입력하면 전체 너비를 사용하고, 비워 두면 기본값으로 돌아갑니다.",
   "settings.display.shiftTabCycle.title": "Shift+Tab으로 추론 강도 전환",
   "settings.display.shiftTabCycle.description":
     "프롬프트 입력란에서 Shift+Tab을 눌러 다음 추론 강도 수준으로 전환합니다. Shift+Tab을 키보드 포커스 탐색에 사용하려면 비활성화하세요.",
@@ -1349,6 +1356,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "토큰 처리량 표시",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "자동 세션 요약",
+  "settings.display.sessionRecap.description": "잠시 자리를 비웠다가 세션으로 돌아오면 요약을 표시합니다.",
   "settings.display.autoApprovalReason.title": "자동 승인 이유 표시",
   "settings.display.autoApprovalReason.description":
     "일치하는 권한 규칙이나 에이전트 기본값 등 도구 호출이 자동 승인된 이유를 표시합니다.",

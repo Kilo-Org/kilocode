@@ -1,5 +1,5 @@
 import * as fs from "node:fs"
-import * as os from "node:os"
+import { cleanEnvPath, cleanHome } from "../util/env-paths"
 import * as path from "node:path"
 
 const MAX_TEXT_BYTES = 2_000_000
@@ -39,14 +39,14 @@ export function usePlanDir(dir: string): void {
   serverPlans = dir
 }
 
-/** The server's global plan directory, the one place outside the worktree whose files the preview shows. */
+/** The server's global plan directory. */
 export function plansDir(): string {
   return serverPlans ?? dataPlans(process.env)
 }
 
 /** The plan directory in the Kilo data directory, derived as the server does: `<XDG data>/kilo2/plans`. */
-export function dataPlans(env: NodeJS.ProcessEnv, home = os.homedir()): string {
-  return path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "kilo2", "plans")
+export function dataPlans(env: NodeJS.ProcessEnv, home = cleanHome(env)): string {
+  return path.join(cleanEnvPath(env.XDG_DATA_HOME) ?? path.join(home, ".local", "share"), "kilo2", "plans")
 }
 
 /** Whether `resolved` lives in the plan directory (realpath-folded for tmpfs/symlink cases). */
@@ -70,7 +70,7 @@ function mime(file: string): string | undefined {
 export function resolveDocumentPath(
   root: string,
   file: string,
-  options?: { quiet?: boolean },
+  options?: { quiet?: boolean; scratchpad?: string },
 ): { file: string; resolved: string; size: number } | { error: string } {
   if (!file) return { error: "Invalid document path." }
   // Resolving a UNC path opens an outbound SMB connection on Windows, so reject it before any filesystem call.
@@ -94,7 +94,10 @@ export function resolveDocumentPath(
     }, undefined)
     if (!resolved) return { error: "Document could not be read." }
     const inside = isInsideWorktree(base, resolved)
-    if (!inside && !isPlan(resolved)) return { error: "Document is outside the worktree." }
+    const scratchpad = options?.scratchpad
+    const shared =
+      scratchpad && isInsideWorktree(scratchpad, path.resolve(target)) && isInsideWorktree(fs.realpathSync(scratchpad), resolved)
+    if (!inside && !shared && !isPlan(resolved)) return { error: "Document is outside the worktree." }
 
     const stat = fs.statSync(resolved)
     if (!stat.isFile()) return { error: "Document is not a file." }
@@ -108,12 +111,12 @@ export function resolveDocumentPath(
 }
 
 /** Whether `file` is a document this session may open, without logging a miss. */
-export function documentExists(root: string, file: string): boolean {
-  return !("error" in resolveDocumentPath(root, file, { quiet: true }))
+export function documentExists(root: string, file: string, scratchpad?: string): boolean {
+  return !("error" in resolveDocumentPath(root, file, { quiet: true, scratchpad }))
 }
 
-export function readDocument(root: string, file: string): DocumentResult {
-  const target = resolveDocumentPath(root, file)
+export function readDocument(root: string, file: string, scratchpad?: string): DocumentResult {
+  const target = resolveDocumentPath(root, file, { scratchpad })
   if ("error" in target) return target
 
   try {

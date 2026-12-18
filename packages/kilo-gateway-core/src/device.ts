@@ -12,9 +12,11 @@ export const TOKEN_LIFETIME_MS = 365 * 24 * 60 * 60 * 1000
 
 const Code = Schema.Struct({
   code: Schema.String,
+  user_code: Schema.optional(Schema.NullOr(Schema.String)),
   verificationUrl: Schema.String,
   expiresIn: Schema.Number,
 })
+
 
 const Poll = Schema.Struct({
   status: Schema.Literals(["pending", "approved", "denied", "expired"]),
@@ -24,7 +26,28 @@ const Poll = Schema.Struct({
 
 export type Code = typeof Code.Type
 
+const USER_CODE = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/
+
+/** Returns the validated human-readable code (`user_code` or `?code=` from `verificationUrl`), never the poll secret `code`. */
+export function userCode(value: Pick<Code, "user_code" | "verificationUrl">): string | undefined {
+  const explicit = value.user_code?.trim()
+  if (explicit) return USER_CODE.test(explicit) ? explicit : undefined
+  const parsed = URL.parse(value.verificationUrl)
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return undefined
+  const params = parsed.searchParams.getAll("code")
+  if (params.length !== 1) return undefined
+  const fromUrl = params[0]?.trim()
+  return fromUrl && USER_CODE.test(fromUrl) ? fromUrl : undefined
+}
+
+
+export function instructions(value: Pick<Code, "user_code" | "verificationUrl">): string {
+  const displayCode = userCode(value)
+  return displayCode ? `Confirm code matches: ${displayCode}` : "Open the link in your browser to authorize."
+}
+
 export interface Login {
+
   readonly token: string
   readonly email: string
   readonly organizationID: string | null

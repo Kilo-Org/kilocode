@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm aracısı",
+  "agentManager.worker.add": "Swarm aracısı ekle…",
+  "agentManager.worker.new": "Yeni Swarm aracısı…",
+  "agentManager.worker.start": "Swarm aracısını başlat",
+  "agentManager.worker.joins": "Üst oturum:",
+  "agentManager.worker.choose": "Bir üst oturum seçin",
+  "agentManager.worker.unavailable": "Oturum kullanılamıyor",
+  "agentManager.worker.hint": "Üst oturumu kesintiye uğratmadan panoyu ve not defterini paylaşır.",
+  "session.model.connecting": "Modele bağlanılıyor…",
+  "session.model.switch": "Model değiştir…",
+  "session.provider.unavailable": "Sağlayıcı geçici olarak kullanılamıyor",
+  "session.retry.countdown": "{{seconds}} sn sonra yeniden denenecek",
+  "session.model.connectionFailed": "Kilo, {{model}} modeline bağlanamadı.",
+  "session.model.unavailable": "Kilo, {{model}} modeline bağlanamadı. Yeniden deneyin veya başka bir model seçin.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Oturumları Kilo Cloud ile eşitle",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Konuşmalarınızı yedekleyin, telefonunuzda görüntüleyin veya Cloud Agent ile devam edin. Remote kontrolü açıkken telefonunuzdan ya da tarayıcınızdan etkin bir masaüstü oturumunda da çalışabilirsiniz.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Tercihiniz",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Bu cihazdaki yeni oturumlar ve değişiklikler Kilo Cloud ile eşitlenmez.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Kullanılamıyor",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "{{organization}} için eşitleme kapalı. Kuruluşunuz yerel oturumların Kilo Cloud ile eşitlenmesine izin vermiyor.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Kuruluşunuz yerel oturumların Kilo Cloud ile eşitlenmesine izin vermiyor.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Daha fazla kullanım istatistiği için ",
   "provider.connect.kiloGateway.byok.link": "Kilo's Gateway üzerinden BYOK",
@@ -230,4 +257,11 @@ export const dict = {
   "session.recap.label": "Özet",
   "session.recap.generating": "Kaldığınız yer özetleniyor…",
   "session.recap.dismiss": "Kapat",
+
+  // Side question (/btw)
+  "session.btw.description": "Sohbete eklemeden ara bir soru sorun",
+  "session.btw.generating": "Düşünüyor…",
+  "session.btw.empty": "Yanıt döndürülmedi.",
+  "session.btw.copy": "Yanıtı kopyala",
+  "session.btw.dismiss": "Kapat",
 }

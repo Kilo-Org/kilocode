@@ -5,6 +5,7 @@ import { braceExpand, minimatch } from "minimatch"
 import type { Mention, ToWebview } from "../protocol"
 import { mergeFileSearchResults } from "./file-search-results"
 import { mergeFileSearchItems, type FileSearchItem } from "./file-search-items"
+import { isRestrictedRoot } from "../agent-manager/home-workspace"
 
 /**
  * Bounds on the merged multi-root result, applied after ranking so the best
@@ -150,6 +151,7 @@ async function gatherExternal(
   open: (dir: string) => Promise<Set<string>>,
   allowed?: (dir: string, files: string[]) => Promise<string[]>,
 ): Promise<Gathered> {
+  if (isRestrictedRoot(root.path)) return empty()
   // A glob needs something literal to match on, so metacharacters are dropped
   // rather than escaped; the ranking below still judges the real query.
   const needle = query.replace(GLOB_SYNTAX, "").trim()

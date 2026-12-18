@@ -1,33 +1,39 @@
 /**
- * Typed message contracts for the Agent Manager extension ↔ webview boundary.
- *
- * These types must stay in sync with webview-ui/src/types/messages.ts.
- * The webview side re-uses the types directly; this file provides the
- * extension-side equivalents so onMessage() and postToWebview() are
- * type-checked rather than relying on Record<string, unknown> casts.
+ * Typed message contracts for the Agent Manager extension ↔ webview boundary, kept in sync with
+ * webview-ui/src/types/messages.ts so onMessage() and postToWebview() are type-checked.
  */
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
+import type { AgentManagerDocumentMessage, ScratchpadMessage, ScratchpadRequest } from "../shared/agent-documents"
+import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
+import type { DeleteWorktreeRequest } from "../shared/worktree-ownership"
+import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../shared/worktree-launch"
+import type {
+  AgentManagerMultiVersionProgressMessage,
+  AgentManagerWorktreeSetupMessage,
+} from "../shared/worktree-setup"
 import type { BrowserElement } from "../services/browser-automation"
 import type {
   BrowserCursor,
   BrowserFrame,
   BrowserInteraction,
-  BrowserStateFields,
+  BrowserStateMessage,
   BrowserViewIdentity,
   BrowserViewport,
 } from "../shared/browser-stream"
 import type { DiffImage } from "../diff/types"
-import type { Worktree, ManagedSession, Section } from "./WorktreeStateManager"
+import type { FreedChild, ManagedSession, Section, Worktree } from "./WorktreeStateManager"
 import type { WorktreeStats, LocalStats } from "./GitStatsPoller"
 import type { ApplyConflict } from "./GitOps"
 import type { BranchListItem, WorktreeSetupErrorCode } from "./git-import"
 import type { OrphanDirectory, WorktreeHealth } from "./worktree-reconcile"
 import type { RunStatus } from "./run/manager"
-import type { InitialFile } from "./multi-version"
+import type { CreateMultiVersionRequest, InitialFile } from "./multi-version"
 import type { TerminalFont } from "./terminal-font"
+import type { TerminalPlacement, TerminalRequest, TerminalSnapshot } from "./terminal-layout"
 import type { ProjectSnapshot } from "./project/contexts"
 import type { ProjectSessionView } from "./project/session-view"
+import type { AgentManagerKeybindingsMessage } from "../../webview-ui/agent-manager/chords"
 import type {
   ActivateSelectionIn,
   SelectionActivatedMessage,
@@ -64,7 +70,7 @@ export type { TerminalFont }
 export type { ProjectSnapshot }
 
 /** Where a terminal lives: main tab strip or right-side inspector panel. */
-export type TerminalPlacement = "tab" | "side"
+export type { TerminalPlacement }
 
 // ---------------------------------------------------------------------------
 // Shared payload types
@@ -165,24 +171,12 @@ interface LocalStatsMessage {
   stats: LocalStats
 }
 
-interface WorktreeSetupMessage {
-  type: "agentManager.worktreeSetup"
-  /** Owning project, when available. */
-  projectId?: string
-  /** Quick-create request this message belongs to, when it reports one. */
-  requestId?: string
-  status: "creating" | "starting" | "ready" | "error"
-  message: string
-  sessionId?: string
-  branch?: string
-  worktreeId?: string
-  errorCode?: WorktreeSetupErrorCode
-}
-
 interface StateMessage {
   type: "agentManager.state"
+  terminals?: TerminalSnapshot
   worktrees: Worktree[]
   sessions: ManagedSession[]
+  freed?: Array<FreedChild & { id: string }>
   sections?: Section[]
   staleWorktreeIds?: string[]
   /** Why each unhealthy worktree is unhealthy; healthy worktrees are omitted. */
@@ -196,6 +190,7 @@ interface StateMessage {
   sidebarCollapsed?: boolean
   reviewDiffStyle?: "unified" | "split"
   reviewMarkdownRender?: boolean
+  worktreeLaunch?: WorktreeLaunch
   isGitRepo?: boolean
   defaultBaseBranch?: string
   runStatuses?: RunStatus[]
@@ -266,7 +261,7 @@ interface TerminalErrorMessage {
   terminalId?: string
   /** Set when the error answers a specific create request. */
   createId?: string
-  message: string
+  message?: string
 }
 
 /** A create request whose PTY was closed before it could become a tab, for example because its project was removed. */
@@ -340,16 +335,6 @@ interface SessionClosedMessage {
   sessionId: string
 }
 
-interface MultiVersionProgressMessage {
-  type: "agentManager.multiVersionProgress"
-  /** Owning project, when available. */
-  projectId?: string
-  status: "creating" | "done"
-  total: number
-  completed: number
-  groupId?: string
-}
-
 interface SetSessionModelMessage {
   type: "agentManager.setSessionModel"
   /** Owning project, when available. */
@@ -391,11 +376,6 @@ interface ImportResultMessage {
   success: boolean
   message: string
   errorCode?: WorktreeSetupErrorCode
-}
-
-interface KeybindingsMessage {
-  type: "agentManager.keybindings"
-  bindings: Record<string, string>
 }
 
 interface CaffeinationMessage {
@@ -460,20 +440,6 @@ interface ValidateFilesResultMessage {
   existing: string[]
 }
 
-/** One document read for the Documents panel: the canonical path plus the preview, or the read error. */
-interface DocumentMessage {
-  type: "agentManager.document"
-  sessionId: string
-  contextKey?: string
-  file: string
-  requestedFile?: string
-  content?: string
-  kind?: "text" | "image"
-  mime?: string
-  data?: string
-  error?: string
-}
-
 interface RevertWorktreeFileResultMessage {
   type: "agentManager.revertWorktreeFileResult"
   projectId?: string
@@ -529,10 +495,6 @@ interface CommentReactionResultMessage {
   add: boolean
   success: boolean
   error?: string
-}
-
-interface BrowserStateMessage extends BrowserStateFields {
-  type: "agentManager.browserState"
 }
 
 interface BrowserInspectionMessage {
@@ -599,7 +561,8 @@ export type AgentManagerOutMessage =
   | WorktreeActivityMessage
   | WorktreeStatsMessage
   | LocalStatsMessage
-  | WorktreeSetupMessage
+  | AgentManagerWorktreeSetupMessage
+  | WorktreeLaunchMessage
   | StateMessage
   | ProjectsMessage
   | SelectionActivatedMessage
@@ -609,12 +572,12 @@ export type AgentManagerOutMessage =
   | SessionAddedMessage
   | SessionForkedMessage
   | SessionClosedMessage
-  | MultiVersionProgressMessage
+  | AgentManagerMultiVersionProgressMessage
   | SetSessionModelMessage
   | SendInitialMessage
   | BranchesMessage
   | ImportResultMessage
-  | KeybindingsMessage
+  | AgentManagerKeybindingsMessage
   | CaffeinationMessage
   | RepoInfoMessage
   | ApplyWorktreeDiffResultMessage
@@ -622,7 +585,8 @@ export type AgentManagerOutMessage =
   | WorktreeDiffNoticeMessage
   | WorktreeDiffMessage
   | WorktreeDiffFileMessage
-  | DocumentMessage
+  | AgentManagerDocumentMessage
+  | ScratchpadMessage
   | ValidateFilesResultMessage
   | RevertWorktreeFileResultMessage
   | DiffBranchesMessage
@@ -640,6 +604,7 @@ export type AgentManagerOutMessage =
   | TerminalFontChangedMessage
   | ScriptTerminalsMessage
   | TerminalSocketOpenedMessage
+  | { type: "agentManager.terminal.activity"; states: Record<string, KiloTerminalActivityRpc.State> }
   | TerminalSocketMessage
   | TerminalSocketClosedMessage
 
@@ -647,14 +612,10 @@ export type AgentManagerOutMessage =
 // Webview → Extension messages (onMessage)
 // ---------------------------------------------------------------------------
 
-interface CreateWorktreeIn {
+interface CreateWorktreeIn extends WorktreeLaunchOptions {
   type: "agentManager.createWorktree"
-  baseBranch?: string
-  branchName?: string
   /** Target project. Must match the active project when present; mismatches are dropped. */
   projectId?: string
-  /** Quick-create marker echoed on setup messages so a blocker can replace the transient overlay. */
-  requestId?: string
 }
 
 /** Request the current project catalog. */
@@ -724,12 +685,6 @@ interface SetProjectOrderIn {
   order: string[]
 }
 
-interface DeleteWorktreeIn {
-  type: "agentManager.deleteWorktree"
-  projectId?: string
-  worktreeId: string
-}
-
 interface RemoveStaleWorktreeIn {
   type: "agentManager.removeStaleWorktree"
   projectId?: string
@@ -760,7 +715,7 @@ interface RevealPathIn {
 }
 
 interface PromoteSessionIn {
-  type: "agentManager.promoteSession"
+  type: "agentManager.promoteSession" | "agentManager.restartWorker"
   projectId?: string
   sessionId: string
 }
@@ -845,25 +800,6 @@ interface CopyToClipboardIn {
 
 interface RequestRepoInfoIn {
   type: "agentManager.requestRepoInfo"
-}
-
-interface CreateMultiVersionIn {
-  type: "agentManager.createMultiVersion"
-  projectId?: string
-  text?: string
-  /** Server command to execute as the first prompt instead of `text`. */
-  command?: string
-  arguments?: string
-  name?: string
-  versions?: number
-  providerID?: string
-  modelID?: string
-  agent?: string
-  variant?: string
-  files?: InitialFile[]
-  baseBranch?: string
-  branchName?: string
-  modelAllocations?: Array<{ providerID: string; modelID: string; count: number; variant?: string }>
 }
 
 interface RenameWorktreeIn {
@@ -1311,25 +1247,6 @@ interface TerminalRestartIn {
   rows?: number
 }
 
-interface TerminalSocketOpenIn {
-  type: "agentManager.terminal.socket.open"
-  socketId: string
-  terminalId: string
-}
-
-interface TerminalSocketSendIn {
-  type: "agentManager.terminal.socket.send"
-  socketId: string
-  data: string | Uint8Array
-}
-
-interface TerminalSocketCloseIn {
-  type: "agentManager.terminal.socket.close"
-  socketId: string
-  code?: number
-  reason?: string
-}
-
 /** All messages the Agent Manager expects from the webview (onMessage input). */
 interface BrowserRequestIn {
   type:
@@ -1384,7 +1301,7 @@ export type AgentManagerInMessage =
   | SetProjectExpandedIn
   | SetProjectOrderIn
   | BaseUpdateRequest
-  | DeleteWorktreeIn
+  | DeleteWorktreeRequest
   | RemoveStaleWorktreeIn
   | RestoreWorktreeIn
   | CleanOrphanDirectoriesIn
@@ -1405,7 +1322,7 @@ export type AgentManagerInMessage =
   | OpenWorktreeIn
   | CopyToClipboardIn
   | RequestRepoInfoIn
-  | CreateMultiVersionIn
+  | CreateMultiVersionRequest
   | RenameWorktreeIn
   | OpenSettingsPanelIn
   | RequestStateIn
@@ -1417,6 +1334,7 @@ export type AgentManagerInMessage =
   | SetSidebarCollapsedIn
   | SetReviewDiffStyleIn
   | SetReviewMarkdownRenderIn
+  | SetWorktreeLaunchMessage
   | SetDefaultBaseBranchIn
   | ImportFromBranchIn
   | ImportFromPRIn
@@ -1441,6 +1359,7 @@ export type AgentManagerInMessage =
   | OpenFileIn
   | CopyFilePathIn
   | RequestDocumentIn
+  | ScratchpadRequest
   | ValidateFilesIn
   | GenericOpenFileIn
   | PreviewImageIn
@@ -1465,6 +1384,4 @@ export type AgentManagerInMessage =
   | TerminalStopIn
   | TerminalResizeIn
   | TerminalRestartIn
-  | TerminalSocketOpenIn
-  | TerminalSocketSendIn
-  | TerminalSocketCloseIn
+  | TerminalRequest

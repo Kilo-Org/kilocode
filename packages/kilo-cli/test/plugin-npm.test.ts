@@ -21,6 +21,8 @@ const native = () => {
     resolve: (name) => Effect.sync(() => (calls.push(`resolve:${name}`), pkg(name))),
     check: (name) => Effect.sync(() => (calls.push(`check:${name}`), false)),
     update: (name) => Effect.sync(() => (calls.push(`update:${name}`), pkg(name))),
+    follows: () => Effect.succeed(false),
+    reject: () => Effect.succeed(false),
     which: (name) => Effect.sync(() => (calls.push(`which:${name}`), undefined)),
   }
   return { npm, calls }

@@ -706,7 +706,13 @@ export const dict = {
   "profile.expired": "Срок действия входа в Kilo истёк или вход был отозван. Войдите снова, чтобы продолжить.",
   "profile.unavailable": "Не удалось загрузить ваш профиль Kilo. Возможно, Kilo сейчас недоступен.",
   "profile.stale": "Не удалось обновить ваш профиль. Показаны последние загруженные данные.",
+  "profile.rateLimited": "Слишком много попыток входа. До следующей попытки: {{seconds}} секунд.",
   "profile.action.login": "Войти через Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Обновить баланс",
   "profile.usage.title": "Тарифы и использование",
@@ -765,9 +771,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Сделайте веб-поиск доступным для моделей всех провайдеров.",
   "settings.checkpoints.title": "Контрольные точки",
   "settings.display.title": "Отображение",
-  "settings.autocomplete.title": "Автодополнение",
-  "settings.autocomplete.model.title": "Модель автодополнения",
-  "settings.autocomplete.model.description": "Выберите модель для встроенного (inline) автодополнения кода",
   "settings.notifications.title": "Уведомления",
   "settings.context.title": "Контекст",
 
@@ -935,13 +938,6 @@ export const dict = {
 
   "common.add": "Добавить",
 
-  "settings.autocomplete.autoTrigger.title": "Включить автоматическое встроенное дополнение",
-  "settings.autocomplete.autoTrigger.description": "Автоматически показывать предложения дополнения при вводе",
-  "settings.autocomplete.smartKeybinding.title": "Включить умную клавишу встроенной задачи",
-  "settings.autocomplete.smartKeybinding.description": "Использовать умную клавишу для запуска встроенных задач",
-  "settings.autocomplete.chatAutocomplete.title": "Включить автодополнение чата",
-  "settings.autocomplete.chatAutocomplete.description": "Показывать предложения автодополнения в поле чата",
-  "settings.autocomplete.modelsHint": "Чтобы выбрать модель для автодополнения, см. настройки Моделей.",
   "settings.notifications.sounds": "Звуки",
   "settings.notifications.enable.title": "Включить звуковые уведомления",
   "settings.notifications.enable.description":
@@ -974,6 +970,11 @@ export const dict = {
   "settings.experimental.batch.description": "Включить пакетную обработку вызовов инструментов",
   "settings.experimental.imageGeneration.title": "Генерация изображений",
   "settings.experimental.imageGeneration.description": "Включить генерацию изображений с помощью ИИ",
+  "settings.agentBehaviour.delegation.title": "Делегирование субагентам",
+  "settings.agentBehaviour.delegation.description": "Когда Kilo использует фоновых субагентов. Автоматически является значением по умолчанию и не предоставляет разрешения и не задает ограничение числа агентов.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Только по запросу",
+  "settings.agentBehaviour.delegation.auto": "Автоматически",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Предпочитать параллельную работу",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Предоставьте общую доску основному сеансу и его подагентам, выполняющим задачи, включая вложенных подагентов. Используйте её для параллельных попыток найти решение или взаимодополняющей работы, а не для каждой задачи.",
@@ -998,6 +999,9 @@ export const dict = {
     "Голосовой ввод недоступен в удалённых окнах. Откройте Kilo в локальном окне, чтобы использовать микрофон.",
   "settings.models.speechToTextModel.title": "Модель речи в текст",
   "settings.models.speechToTextModel.description": "Выберите модель транскрипции Kilo Gateway для голосового ввода.",
+  "settings.experimental.swarmWorktrees.title": "Рабочие деревья Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Разрешить Kilo поручать задачи агентам в отдельных рабочих деревьях Git и отслеживать их пул-реквесты.",
   "settings.experimental.nativeNotebookTools.title": "Нативные инструменты блокнотов",
   "settings.experimental.nativeNotebookTools.description":
     "Включить экспериментальные инструменты для чтения, редактирования и выполнения блокнотов VS Code",
@@ -1248,6 +1252,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Хранить сессии (дней)",
   "settings.autoCleanup.defaultRetention.description":
     "Как долго хранится история сессий до удаления автоматической очисткой.",
+  "settings.autoCleanup.defaultRetention.invalid": "Введите целое число дней от 1 до {{max}}.",
   "settings.autoCleanup.lastRun.title": "Последняя очистка",
   "settings.autoCleanup.lastRun.never": "Никогда не запускалась",
   "settings.autoCleanup.result":
@@ -1321,8 +1326,7 @@ export const dict = {
 
   "settings.display.preview.title": "Предпросмотр",
   "settings.display.presets.title": "Пресеты отображения",
-  "settings.display.presets.description":
-    "Изменяет параметры отображения ниже, а не разрешения. Сохраните, чтобы применить.",
+  "settings.display.presets.description": "Изменяет параметры отображения ниже, а не разрешения.",
   "settings.display.preview.model": "Пример модели",
   "settings.display.preview.prompt": "Удалите лишние пробелы из приветствия и проверьте тесты.",
   "settings.display.preview.reasoning":
@@ -1343,6 +1347,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Развёрнуты",
   "settings.display.reasoningDisplay.preview": "Предпросмотр",
   "settings.display.reasoningDisplay.headline": "Заголовок",
+  "settings.display.chatMaxWidth.title": "Максимальная ширина сеанса",
+  "settings.display.chatMaxWidth.description": "Ширина в символах (ch). Введите 0 для полной ширины или очистите поле, чтобы вернуть значение по умолчанию.",
   "settings.display.shiftTabCycle.title": "Переключать усилие рассуждения с помощью Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Нажмите Shift+Tab в поле ввода запроса, чтобы перейти к следующему уровню усилий рассуждения. Отключите эту настройку, чтобы сохранить Shift+Tab для навигации по фокусу с помощью клавиатуры.",
@@ -1373,6 +1379,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Показывать пропускную способность токенов",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Автоматические сводки по сессиям",
+  "settings.display.sessionRecap.description": "Показывать сводку при возвращении к сессии после перерыва.",
   "settings.display.autoApprovalReason.title": "Показывать причину автоодобрения",
   "settings.display.autoApprovalReason.description":
     "Показывает, почему вызов инструмента был одобрен автоматически, например по совпавшему правилу разрешений или значению агента по умолчанию.",

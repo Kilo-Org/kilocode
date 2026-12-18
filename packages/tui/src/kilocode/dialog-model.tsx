@@ -16,7 +16,7 @@ import { buildModelPickerOptions, gatewayModel, KILO_PROVIDER_ID } from "./model
 type Ref = { providerID: string; modelID: string }
 
 export function createKiloModelPicker(input: {
-  providerID?: string
+  integrationID?: string
   query: Accessor<string>
   connected: Accessor<boolean>
   showExtra: Accessor<boolean>
@@ -55,14 +55,14 @@ export function createKiloModelPicker(input: {
 
   const options = createMemo(() =>
     buildModelPickerOptions({
-      models: models(),
+      models: models().filter((model) => !local.model.isSpeed({ providerID: model.providerID, modelID: model.id })),
       providers: providers(),
       gateway: metadata(),
       favorites: local.model.favorite(),
       recents: local.model.recent(),
       connected: input.connected(),
       showExtra: input.showExtra(),
-      providerID: input.providerID,
+      integrationID: input.integrationID,
       query: input.query(),
       onSelect: input.onSelect,
     }),

@@ -17,6 +17,7 @@ export function createTabDrag(opts: {
   order: Accessor<Record<string, string[]>>
   setOrder: Setter<Record<string, string[]>>
   pinned: Accessor<Record<string, string[]>>
+  worker: Accessor<string | undefined>
   setPinned: Setter<Record<string, string[]>>
   setLocal: (ids: string[]) => void
   terms: Pick<TerminalStateControls, "current" | "reorder" | "title">
@@ -41,13 +42,15 @@ export function createTabDrag(opts: {
       opts.order()[key],
     ).map((item) => item.id)
   })
-  /** What the tab bar renders: pinned tabs first, everything else in `ordered`. */
+  /** Show the assigned worker ahead of user pins, even if it was previously pinned elsewhere. */
   const ids = createMemo(() => {
     const key = opts.selection()
     if (key === null) return ordered()
+    const worker = opts.worker()
+    const pins = opts.pinned()[key] ?? []
     return applyPinnedTabs(
       ordered().map((id) => ({ id })),
-      opts.pinned()[key],
+      worker ? [worker, ...pins.filter((id) => id !== worker)] : pins,
     ).map((item) => item.id)
   })
   const overlay = createMemo(() => {
@@ -84,6 +87,7 @@ export function createTabDrag(opts: {
       const from = event.draggable?.id
       const to = event.droppable?.id
       if (typeof from !== "string" || typeof to !== "string") return
+      if (from === opts.worker() || to === opts.worker()) return
       const key = opts.selection()
       if (key === null) return
       // Pinned tabs form their own group at the front. A pinned tab reorders

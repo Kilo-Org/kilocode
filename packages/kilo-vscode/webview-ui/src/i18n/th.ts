@@ -699,7 +699,13 @@ export const dict = {
   "profile.expired": "การเข้าสู่ระบบ Kilo ของคุณหมดอายุหรือถูกเพิกถอน โปรดเข้าสู่ระบบอีกครั้งเพื่อดำเนินการต่อ",
   "profile.unavailable": "ไม่สามารถโหลดโปรไฟล์ Kilo ของคุณได้ ขณะนี้อาจไม่สามารถเชื่อมต่อ Kilo ได้",
   "profile.stale": "ไม่สามารถรีเฟรชโปรไฟล์ของคุณได้ กำลังแสดงข้อมูลที่โหลดล่าสุด",
+  "profile.rateLimited": "พยายามเข้าสู่ระบบหลายครั้งเกินไป ลองอีกครั้งใน {{seconds}} วินาที",
   "profile.action.login": "เข้าสู่ระบบด้วย Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "ยอดคงเหลือ",
   "profile.balance.refresh": "รีเฟรชยอดคงเหลือ",
   "profile.usage.title": "แผนและการใช้งาน",
@@ -758,9 +764,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "ทำให้โมเดลจากผู้ให้บริการทั้งหมดใช้การค้นหาเว็บได้",
   "settings.checkpoints.title": "จุดตรวจสอบ",
   "settings.display.title": "การแสดงผล",
-  "settings.autocomplete.title": "เติมข้อความอัตโนมัติ",
-  "settings.autocomplete.model.title": "โมเดล Autocomplete",
-  "settings.autocomplete.model.description": "เลือกโมเดลที่ใช้สำหรับการเติมโค้ดแบบอินไลน์ (inline completions)",
   "settings.notifications.title": "การแจ้งเตือน",
   "settings.context.title": "บริบท",
 
@@ -923,13 +926,6 @@ export const dict = {
 
   "common.add": "เพิ่ม",
 
-  "settings.autocomplete.autoTrigger.title": "เปิดใช้งานการเติมอัตโนมัติแบบอินไลน์",
-  "settings.autocomplete.autoTrigger.description": "แสดงข้อเสนอแนะการเติมอัตโนมัติระหว่างพิมพ์",
-  "settings.autocomplete.smartKeybinding.title": "เปิดใช้งานปุ่มลัดงานอินไลน์อัจฉริยะ",
-  "settings.autocomplete.smartKeybinding.description": "ใช้ปุ่มลัดอัจฉริยะสำหรับงานอินไลน์",
-  "settings.autocomplete.chatAutocomplete.title": "เปิดใช้งานเติมอัตโนมัติแชท",
-  "settings.autocomplete.chatAutocomplete.description": "แสดงข้อเสนอแนะเติมอัตโนมัติในช่องแชท",
-  "settings.autocomplete.modelsHint": "เลือกโมเดลที่ใช้สำหรับการเติมอัตโนมัติได้ที่การตั้งค่าโมเดล",
   "settings.notifications.sounds": "เสียง",
   "settings.notifications.enable.title": "เปิดใช้การแจ้งเตือนด้วยเสียง",
   "settings.notifications.enable.description":
@@ -962,6 +958,11 @@ export const dict = {
   "settings.experimental.batch.description": "เปิดใช้งานการประมวลผลแบทช์ของการเรียกเครื่องมือ",
   "settings.experimental.imageGeneration.title": "การสร้างภาพ",
   "settings.experimental.imageGeneration.description": "เปิดใช้งานการสร้างภาพด้วย AI",
+  "settings.agentBehaviour.delegation.title": "การมอบหมายงานให้เอเจนต์ย่อย",
+  "settings.agentBehaviour.delegation.description": "เวลาที่ Kilo ใช้เอเจนต์ย่อยเบื้องหลัง อัตโนมัติเป็นค่าเริ่มต้น และไม่ให้สิทธิ์หรือกำหนดจำนวนเอเจนต์",
+  "settings.agentBehaviour.delegation.only_when_asked": "เมื่อร้องขอเท่านั้น",
+  "settings.agentBehaviour.delegation.auto": "อัตโนมัติ",
+  "settings.agentBehaviour.delegation.prefer_parallel": "เน้นการทำงานแบบขนาน",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "แชร์กระดานระหว่างเซสชันหลักกับเอเจนต์ย่อยที่รับมอบหมายงานจากเซสชันนั้น รวมถึงเอเจนต์ย่อยที่ซ้อนกัน ใช้สำหรับการลองแก้ปัญหาแบบขนานหรืองานที่เสริมกัน ไม่ใช่สำหรับทุกงาน",
@@ -986,6 +987,9 @@ export const dict = {
     "การป้อนด้วยเสียงไม่พร้อมใช้งานในหน้าต่างระยะไกล เปิด Kilo ในหน้าต่างภายในเครื่องเพื่อใช้ไมโครโฟน",
   "settings.models.speechToTextModel.title": "โมเดลแปลงเสียงเป็นข้อความ",
   "settings.models.speechToTextModel.description": "เลือกโมเดลการถอดเสียง Kilo Gateway สำหรับการป้อนข้อมูลด้วยเสียง",
+  "settings.experimental.swarmWorktrees.title": "Worktree ของ Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "อนุญาตให้ Kilo มอบหมายงานให้เอเจนต์ใน Git worktree แยกกันและติดตาม pull request ของแต่ละเอเจนต์",
   "settings.experimental.nativeNotebookTools.title": "เครื่องมือโน้ตบุ๊กดั้งเดิม",
   "settings.experimental.nativeNotebookTools.description":
     "เปิดใช้งานเครื่องมือทดลองสำหรับการอ่าน แก้ไข และเรียกใช้โน้ตบุ๊ก VS Code",
@@ -1226,6 +1230,7 @@ export const dict = {
     "ล้างประวัติเซสชันเก่าโดยอัตโนมัติหลังจากผ่านไปตามจำนวนวันที่กำหนด ครอบคลุมทุกโปรเจกต์และไคลเอนต์ Kilo ทุกตัวบนเครื่องนี้ ไม่ใช่แค่หน้าต่างนี้ เซสชันที่กำลังทำงานและเซสชันที่มี fork ล่าสุดจะไม่ถูกลบเด็ดขาด การลบเป็นการถาวร",
   "settings.autoCleanup.defaultRetention.title": "เก็บเซสชันไว้ (วัน)",
   "settings.autoCleanup.defaultRetention.description": "ระยะเวลาที่เก็บประวัติเซสชันก่อนการล้างอัตโนมัติจะลบ",
+  "settings.autoCleanup.defaultRetention.invalid": "ป้อนจำนวนวันเป็นจำนวนเต็มตั้งแต่ 1 ถึง {{max}}",
   "settings.autoCleanup.lastRun.title": "การล้างล่าสุด",
   "settings.autoCleanup.lastRun.never": "ยังไม่เคยรัน",
   "settings.autoCleanup.result":
@@ -1299,7 +1304,7 @@ export const dict = {
 
   "settings.display.preview.title": "ตัวอย่าง",
   "settings.display.presets.title": "พรีเซ็ตการแสดงผล",
-  "settings.display.presets.description": "เปลี่ยนตัวเลือกการแสดงผลด้านล่าง ไม่ใช่สิทธิ์ บันทึกเพื่อนำไปใช้",
+  "settings.display.presets.description": "เปลี่ยนตัวเลือกการแสดงผลด้านล่าง ไม่ใช่สิทธิ์",
   "settings.display.preview.model": "โมเดลตัวอย่าง",
   "settings.display.preview.prompt": "ลบช่องว่างส่วนเกินออกจากคำทักทายและตรวจสอบการทดสอบ",
   "settings.display.preview.reasoning":
@@ -1320,6 +1325,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "ขยาย",
   "settings.display.reasoningDisplay.preview": "ตัวอย่าง",
   "settings.display.reasoningDisplay.headline": "หัวข้อ",
+  "settings.display.chatMaxWidth.title": "ความกว้างสูงสุดของเซสชัน",
+  "settings.display.chatMaxWidth.description": "ความกว้างเป็นหน่วยอักขระ (ch) ป้อน 0 เพื่อใช้ความกว้างเต็มพื้นที่ หรือล้างช่องเพื่อคืนค่าเริ่มต้น",
   "settings.display.shiftTabCycle.title": "สลับระดับความพยายามในการให้เหตุผลด้วย Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "กด Shift+Tab ในช่องป้อนพรอมต์เพื่อสลับไปยังระดับความพยายามในการให้เหตุผลถัดไป ปิดใช้งานเพื่อคง Shift+Tab ไว้สำหรับการนำทางโฟกัสด้วยแป้นพิมพ์",
@@ -1347,6 +1354,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "แสดงอัตราการประมวลผลโทเคน",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "สรุปเซสชันอัตโนมัติ",
+  "settings.display.sessionRecap.description": "แสดงสรุปเมื่อคุณกลับมาที่เซสชันหลังจากพักไปสักระยะ",
   "settings.display.autoApprovalReason.title": "แสดงเหตุผลการอนุมัติอัตโนมัติ",
   "settings.display.autoApprovalReason.description":
     "แสดงสาเหตุที่การเรียกเครื่องมือได้รับการอนุมัติอัตโนมัติ เช่น กฎสิทธิ์ที่ตรงกันหรือค่าเริ่มต้นของเอเจนต์",

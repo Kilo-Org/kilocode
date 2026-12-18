@@ -24,6 +24,7 @@ import { useViewActive } from "../../v2/view-active"
 import type { BackgroundJobs } from "../../v2/background-jobs"
 import type { GoalSource } from "../../v2/goal"
 import { AgentStack, useAgentStack } from "./AgentStack"
+import { dockWorkers } from "./linked-agents"
 import { SwarmBoardButton, useSwarmBoard } from "./SwarmBoard"
 import { stackFit, stackPlace, stackWidth } from "./background-agents"
 import { TodoChip, useTodoDock } from "./todo/TodoChip"
@@ -51,14 +52,18 @@ type SessionDockProps = ComponentProps<typeof WorkingIndicator> & {
 
 export const SessionDock: Component<SessionDockProps> = (props) => {
   const session = () => props.session
+  // Linked workers stay available for navigation and PR progress even when their sessions go idle.
+  const workers = dockWorkers(session)
+  const open = (id: string, title?: string) => props.onOpenSession?.(id, title)
   const stack = useAgentStack({
     session,
-    agents: props.jobs.agents,
-    open: (id, title) => props.onOpenSession?.(id, title),
+    agents: () => [...props.jobs.agents(), ...workers],
+    open,
+    // Without a job, cancel stops the session itself, which is how a linked agent stops.
     stop: props.jobs.cancel,
     dismiss: props.jobs.dismiss,
   })
-  const board = useSwarmBoard({ session, open: (id, title) => props.onOpenSession?.(id, title) })
+  const board = useSwarmBoard({ session, open, hasWorkers: () => workers.length > 0 })
   const todo = useTodoDock(useTodoSource(session))
   const working = () => showsWorking(props.status, props.submitting, props.blocked, props.goal.active())
   const actions = () => !working() && !props.blocked && (props.hasActions ?? false)
@@ -92,7 +97,7 @@ export const SessionDock: Component<SessionDockProps> = (props) => {
     const count = stack.items().length
     const measure = () => {
       if (!viewActive()) return
-      setMax(stackFit((el.clientWidth - 200) / 2, count))
+      setMax(stackFit((el.clientWidth - 200) / 2 - stack.progressWidth(), count))
     }
     const observer = new ResizeObserver(measure)
     observer.observe(el)
@@ -234,7 +239,7 @@ export const SessionDock: Component<SessionDockProps> = (props) => {
       item.style.position = prev
       tail?.style.removeProperty("position")
       // The button, plus the spacing and gap that follow it.
-      const extra = tail ? tail.offsetWidth + 4 + gap : 0
+      const extra = (tail ? tail.offsetWidth + 4 + gap : 0) + stack.progressWidth()
       // Show only as many avatars as the roomiest line can take. Plan with the target width, not the measured one,
       // which changes while it animates.
       const count = stack.items().length

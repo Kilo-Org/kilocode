@@ -8,10 +8,9 @@
 //   them. The runs alternate in one process, so a runner that slows down affects both medians. Single boots still
 //   vary by about 15 ms (a GC pause, a slow activation), so the medians need many runs: with 5, one disturbed sample
 //   moved the difference by 30 ms and failed unchanged code;
-// - the module load cost of the Kilo host: fresh processes import the upstream server routes, with and without the
-//   host, which imports every Kilo server plugin (`KiloPlugins`) and their dependencies, and the ratchet compares
-//   the medians. A ported feature that loads heavy modules or runs slow top-level code shows up here, also when its
-//   activation is fast.
+// - the module load cost of the Kilo host: each fresh process imports the upstream server routes, then times the
+//   host import, including every Kilo server plugin (`KiloPlugins`) and its dependencies. Subtracting separate
+//   process medians let variation in the much slower upstream import look like extra host work.
 // The first runs of each kind warm up the process and store the Gateway catalog; they are not measured. A single
 // warm-up boot left the next one about 10% slower than the rest. The measured runs are later starts with the same
 // database, as a user's second start is.
@@ -27,12 +26,17 @@ import budget from "../startup-budget.json"
 // The server reads the global paths when its modules load, so isolate them before the dynamic imports.
 const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-startup-")))
 process.env.OPENCODE_TEST_HOME = root
+process.env.HOME = root
+process.env.USERPROFILE = root
+process.env.LOCALAPPDATA = root
+process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
 process.env.XDG_DATA_HOME = path.join(root, "data")
 process.env.XDG_CONFIG_HOME = path.join(root, "config")
 process.env.XDG_STATE_HOME = path.join(root, "state")
 process.env.XDG_CACHE_HOME = path.join(root, "cache")
 process.env.OPENCODE_DISABLE_AUTOUPDATE = "1"
 const { createRoutes } = await import("@opencode/server/routes")
+const { pluginsLoaded } = await import("../../server/test/fixture/routes")
 const { KiloHost } = await import("../src/host")
 
 using backend = fixture()
@@ -64,23 +68,23 @@ const boot = (overrides: LayerNode.Replacements) =>
         .pipe(HttpEffect.toWebHandlerWith(context))
       const url = new URL("/api/model", "http://kilo.local")
       url.searchParams.set("location[directory]", directory)
-      // The first request boots the Location. The model list answers after all its plugins are active.
+      // The first request boots the Location, but model.list can answer before its plugins are active.
       const start = performance.now()
       const response = yield* Effect.promise(() =>
         handler(new Request(url, { headers: { authorization: `Basic ${btoa("opencode:secret")}` } })),
       )
-      const total = performance.now() - start
       if (response.status !== 200) return yield* Effect.die(new Error(`/api/model answered ${response.status}`))
-      return { total, plugins: new Map(KiloHost.activations) }
+      yield* pluginsLoaded(context, directory)
+      return { total: performance.now() - start, plugins: new Map(KiloHost.activations) }
     }),
   ).pipe(Effect.provideService(References.MinimumLogLevel, "Error"), Effect.runPromise)
 
-// Module load cost, measured before the boots. One warm-up of each kind fills the transpiler cache.
-const load = async (host: boolean) => {
+// Measure before the boots. One warm-up fills the transpiler cache for both imports.
+const load = async () => {
   const script = [
-    "const start = performance.now()",
     'await import("@opencode/server/routes")',
-    host ? `await import(${JSON.stringify(path.join(import.meta.dir, "../src/host.ts"))})` : "",
+    "const start = performance.now()",
+    `await import(${JSON.stringify(path.join(import.meta.dir, "../src/host.ts"))})`,
     "console.log(performance.now() - start)",
   ].join("\n")
   const child = Bun.spawn([process.execPath, "-e", script], {
@@ -92,16 +96,14 @@ const load = async (host: boolean) => {
   const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
   if (code !== 0) throw new Error(`module load run exited with ${code}`)
   // An import-time log or empty output must fail the ratchet, not turn into a passing NaN.
-  const value = Number(output.trim())
+  const value = Number(output.trim() || NaN)
   if (!Number.isFinite(value)) throw new Error(`module load run printed ${JSON.stringify(output)} instead of a number`)
   return value
 }
-await load(false)
-await load(true)
-const loads: { upstream: number; host: number }[] = []
-for (const _ of Array.from({ length: budget.loadRuns }))
-  loads.push({ upstream: await load(false), host: await load(true) })
-const modules = median(loads.map((sample) => sample.host)) - median(loads.map((sample) => sample.upstream))
+await load()
+const loads: number[] = []
+for (const _ of Array.from({ length: budget.loadRuns })) loads.push(await load())
+const modules = median(loads)
 
 for (const _ of Array.from({ length: budget.warmups })) {
   await boot([])
@@ -155,8 +157,7 @@ console.log(`  upstream: ${samples.map((sample) => Math.round(sample.upstream)).
 console.log(`  host:     ${samples.map((sample) => Math.round(sample.host)).join(", ")}`)
 for (const id of ids)
   console.log(`  ${id}: ${samples.map((sample) => Math.round(sample.plugins.get(id) ?? 0)).join(", ")}`)
-console.log(`  module load, upstream: ${loads.map((sample) => Math.round(sample.upstream)).join(", ")}`)
-console.log(`  module load, host:     ${loads.map((sample) => Math.round(sample.host)).join(", ")}`)
+console.log(`  host import after upstream: ${loads.map(Math.round).join(", ")}`)
 if (failures.length > 0) {
   console.error(`\nStartup ratchet failed:\n${failures.map((failure) => `- ${failure}`).join("\n")}`)
   console.error(

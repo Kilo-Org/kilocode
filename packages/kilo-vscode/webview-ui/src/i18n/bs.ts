@@ -709,7 +709,13 @@ export const dict = {
   "profile.expired": "Vaša Kilo prijava je istekla ili je opozvana. Prijavite se ponovo da nastavite.",
   "profile.unavailable": "Nije moguće učitati vaš Kilo profil. Kilo trenutno možda nije dostupan.",
   "profile.stale": "Nije moguće osvježiti vaš profil. Prikazuju se posljednji učitani podaci.",
+  "profile.rateLimited": "Previše pokušaja prijave. Vrijeme do ponovnog pokušaja: {{seconds}} sekundi.",
   "profile.action.login": "Prijavite se putem Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Stanje",
   "profile.balance.refresh": "Osvježi stanje",
   "profile.usage.title": "Planovi i korištenje",
@@ -768,9 +774,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Omogućite web pretragu modelima svih pružalaca.",
   "settings.checkpoints.title": "Kontrolne tačke",
   "settings.display.title": "Prikaz",
-  "settings.autocomplete.title": "Automatsko dovršavanje",
-  "settings.autocomplete.model.title": "Model za automatsko dovršavanje",
-  "settings.autocomplete.model.description": "Odaberite model koji se koristi za inline dovršavanje koda",
   "settings.notifications.title": "Obavještenja",
   "settings.context.title": "Kontekst",
 
@@ -936,14 +939,6 @@ export const dict = {
 
   "common.add": "Dodaj",
 
-  "settings.autocomplete.autoTrigger.title": "Omogući automatsko inline dovršavanje",
-  "settings.autocomplete.autoTrigger.description": "Automatski prikaži prijedloge inline dovršavanja tokom tipkanja",
-  "settings.autocomplete.smartKeybinding.title": "Omogući pametnu prečicu inline zadatka",
-  "settings.autocomplete.smartKeybinding.description": "Koristi pametnu prečicu za pokretanje inline zadataka",
-  "settings.autocomplete.chatAutocomplete.title": "Omogući automatsko dovršavanje chata",
-  "settings.autocomplete.chatAutocomplete.description": "Prikaži prijedloge automatskog dovršavanja u polju chata",
-  "settings.autocomplete.modelsHint":
-    "Da odaberete koji se model koristi za automatsko dovršavanje, pogledajte postavke Modela.",
   "settings.notifications.sounds": "Zvukovi",
   "settings.notifications.enable.title": "Omogući zvučne obavijesti",
   "settings.notifications.enable.description":
@@ -976,6 +971,11 @@ export const dict = {
   "settings.experimental.batch.description": "Omogući batch obradu poziva alata",
   "settings.experimental.imageGeneration.title": "Generisanje slika",
   "settings.experimental.imageGeneration.description": "Omogući AI generisanje slika",
+  "settings.agentBehaviour.delegation.title": "Delegiranje podagentima",
+  "settings.agentBehaviour.delegation.description": "Kada Kilo koristi pozadinske podagente. Automatski je zadano i ne dodjeljuje dozvole niti postavlja ograničenje broja agenata.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Samo na zahtjev",
+  "settings.agentBehaviour.delegation.auto": "Automatski",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Daj prednost paralelnom radu",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Dijelite ploču između glavne sesije i njenih podagenata za zadatke, uključujući ugniježđene podagente. Koristite je za paralelne pokušaje rješavanja problema ili rad na zadacima koji se međusobno nadopunjuju, a ne za svaki zadatak.",
@@ -1000,6 +1000,9 @@ export const dict = {
     "Glasovni unos nije dostupan u udaljenim prozorima. Otvorite Kilo u lokalnom prozoru da biste koristili mikrofon.",
   "settings.models.speechToTextModel.title": "Model govora u tekst",
   "settings.models.speechToTextModel.description": "Odaberite Kilo Gateway model za transkripciju za glasovni unos.",
+  "settings.experimental.swarmWorktrees.title": "Worktree-i za Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Dozvolite da Kilo dodjeljuje zadatke agentima u odvojenim Git worktree-ima i prati njihove pull requestove.",
   "settings.experimental.nativeNotebookTools.title": "Izvorni alati za bilježnice",
   "settings.experimental.nativeNotebookTools.description":
     "Omogući eksperimentalne alate za čitanje, uređivanje i izvršavanje VS Code bilježnica",
@@ -1251,6 +1254,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Zadrži sesije (dana)",
   "settings.autoCleanup.defaultRetention.description":
     "Koliko dugo se historija sesija čuva prije automatskog brisanja.",
+  "settings.autoCleanup.defaultRetention.invalid": "Unesite cijeli broj dana od 1 do {{max}}.",
   "settings.autoCleanup.lastRun.title": "Posljednje čišćenje",
   "settings.autoCleanup.lastRun.never": "Nikad pokrenuto",
   "settings.autoCleanup.result":
@@ -1326,7 +1330,7 @@ export const dict = {
 
   "settings.display.preview.title": "Pregled",
   "settings.display.presets.title": "Preseti prikaza",
-  "settings.display.presets.description": "Mijenja opcije prikaza ispod, ne dozvole. Sačuvajte da primijenite.",
+  "settings.display.presets.description": "Mijenja opcije prikaza ispod, ne dozvole.",
   "settings.display.preview.model": "Primjer modela",
   "settings.display.preview.prompt": "Uklonite dodatne razmake iz pozdrava i provjerite testove.",
   "settings.display.preview.reasoning":
@@ -1347,6 +1351,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Prošireni",
   "settings.display.reasoningDisplay.preview": "Pregled",
   "settings.display.reasoningDisplay.headline": "Naslov",
+  "settings.display.chatMaxWidth.title": "Maksimalna širina sesije",
+  "settings.display.chatMaxWidth.description": "Širina u znakovima (ch). Unesite 0 za punu širinu ili ispraznite polje za vraćanje zadane vrijednosti.",
   "settings.display.shiftTabCycle.title": "Promijeni napor razmišljanja pomoću Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Pritisnite Shift+Tab u polju za unos upita da pređete na sljedeći nivo napora razmišljanja. Onemogućite ovu opciju kako biste zadržali Shift+Tab za navigaciju fokusom putem tastature.",
@@ -1377,6 +1383,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Prikaži protok tokena",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatski sažeci sesija",
+  "settings.display.sessionRecap.description": "Prikaži sažetak kada se nakon pauze vratite u sesiju.",
   "settings.display.autoApprovalReason.title": "Prikaži razlog automatskog odobravanja",
   "settings.display.autoApprovalReason.description":
     "Prikazuje zašto je poziv alata automatski odobren, kao što je odgovarajuće pravilo dozvole ili zadana vrijednost agenta.",

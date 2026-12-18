@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { basename, dirname, resolve } from "node:path"
 import { assertMutablePath, MESSAGE } from "../src/agent-manager/protection"
-
-const workspace = "/workspace"
 
 describe("Agent Manager state protection", () => {
   test("matches a differently cased state path on a case-insensitive filesystem", () => {
@@ -22,23 +19,17 @@ describe("Agent Manager state protection", () => {
     expect(() => assertMutablePath("/workspace/src/agent-manager.json")).not.toThrow()
   })
 })
-describe("mutation tool targets", () => {
-  test("resolves write and edit paths against the location", async () => {
-    const { mutationTargets } = await import("../src/agent-manager/guard")
-    expect(mutationTargets("write", { path: ".kilo2/agent-manager.json" }, workspace)).toEqual([
-      resolve(workspace, ".kilo2/agent-manager.json"),
-    ])
-    const homeTarget = mutationTargets("write", { path: "~/.kilo2/agent-manager.json" }, workspace)[0]!
-    expect(basename(homeTarget)).toBe("agent-manager.json")
-    expect(basename(dirname(homeTarget))).toBe(".kilo2")
-    expect(homeTarget.startsWith(resolve(workspace))).toBe(false)
-    expect(mutationTargets("edit", { path: "/workspace/.kilo/agent-manager.json" }, workspace)).toEqual([
-      resolve(workspace, "/workspace/.kilo/agent-manager.json"),
-    ])
+describe("file tool targets", () => {
+  test("preserves write and edit paths for the session's file resolver", async () => {
+    const { toolTargets } = await import("../src/agent-manager/guard")
+    for (const path of [".kilo2/agent-manager.json", "~/.kilo2/agent-manager.json", "local:/workspace/.kilo/agent-manager.json"]) {
+      expect(toolTargets("write", { path }, false)).toEqual({ read: false, paths: [path] })
+      expect(toolTargets("edit", { path }, true)).toEqual({ read: false, paths: [path] })
+    }
   })
 
   test("reads add, delete, update, and move paths from a patch", async () => {
-    const { mutationTargets } = await import("../src/agent-manager/guard")
+    const { toolTargets } = await import("../src/agent-manager/guard")
     const patch = [
       "*** Begin Patch",
       "*** Add File: .kilo2/agent-manager.json",
@@ -51,18 +42,19 @@ describe("mutation tool targets", () => {
       "*** Delete File: docs/old.md",
       "*** End Patch",
     ].join("\n")
-    expect(mutationTargets("patch", { patchText: patch }, workspace)).toEqual([
-      resolve(workspace, ".kilo2/agent-manager.json"),
-      resolve(workspace, "src/a.ts"),
-      resolve(workspace, ".kilo/agent-manager.json"),
-      resolve(workspace, "docs/old.md"),
+    expect(toolTargets("patch", { patchText: patch }, false)?.paths).toEqual([
+      ".kilo2/agent-manager.json",
+      "src/a.ts",
+      ".kilo/agent-manager.json",
+      "docs/old.md",
     ])
   })
 
   test("ignores tools and inputs that cannot carry a path", async () => {
-    const { mutationTargets } = await import("../src/agent-manager/guard")
-    expect(mutationTargets("read", { path: ".kilo2/agent-manager.json" }, "/workspace")).toEqual([])
-    expect(mutationTargets("patch", { patchText: "not a patch" }, "/workspace")).toEqual([])
-    expect(mutationTargets("write", { path: 42 }, "/workspace")).toEqual([])
+    const { toolTargets } = await import("../src/agent-manager/guard")
+    expect(toolTargets("read", { path: ".kilo2/agent-manager.json" }, false)).toBeUndefined()
+    expect(toolTargets("read", { path: "skill://example/SKILL.md" }, true)).toBeUndefined()
+    expect(toolTargets("patch", { patchText: "not a patch" }, true)).toBeUndefined()
+    expect(toolTargets("write", { path: 42 }, true)).toBeUndefined()
   })
 })

@@ -1,7 +1,6 @@
 // Builds the extension host (Node, CommonJS) and the webviews (browser, Solid ES modules with shared and lazy
 // chunks, kilo-ui styles, fonts and Shiki workers) into dist/. Dev builds reuse unchanged targets and diff-write
 // webview chunks so manual test cycles only rebuild what actually changed.
-import type { BunPlugin } from "bun"
 import { build, type Plugin } from "esbuild"
 import { existsSync } from "node:fs"
 import { copyFile, cp, mkdir, rm } from "node:fs/promises"
@@ -13,6 +12,7 @@ import {
   isTargetFresh,
   listDirFiles,
   markStateDirReady,
+  pruneRetired,
   readTargetState,
   snapshotDirectories,
   stampFiles,
@@ -90,7 +90,10 @@ export async function buildExtension(options: BuildOptions = {}) {
     task: (previous: TargetState | undefined) => Promise<{ state: TargetState; inputs?: string[] }>,
   ) => {
     const previous = incremental ? readTargetState(stateDir, name) : undefined
-    if (incremental && isTargetFresh(previous, dist)) return
+    if (previous && isTargetFresh(previous, dist)) {
+      if (previous.retired && (await pruneRetired(dist, previous.retired))) updated.push([name, previous])
+      return
+    }
     rebuilt.push(name)
     const result = await task(previous)
     updated.push([name, result.state])
@@ -99,7 +102,6 @@ export async function buildExtension(options: BuildOptions = {}) {
 
   await Promise.all([
     runTarget("host", () => buildHost(production)),
-    runTarget("tokenizers", () => buildTokenizers(production)),
     runTarget("playwright", () => copyPlaywright()),
     runTarget("webviews", (previous) => buildWebviews(production, previous)),
     runTarget("shikiWorker", () => buildShikiWorker(production)),
@@ -133,17 +135,6 @@ async function bundleFfmpeg() {
 async function buildHost(production: boolean) {
   // `playwright-core` stays external: the host bundle requires it at runtime from `dist/node_modules`, because it
   // carries the Chromium launcher and its protocol generated code, which compile slowly and would be minified away.
-  // Autocomplete tokenizers stay in a sibling lazy chunk (`./autocomplete-tokenizers.js`) loaded on first completion
-  // so extension activation never parses 6+ MB of BPE vocabulary tables.
-  const externalTokenizers: BunPlugin = {
-    name: "external-autocomplete-tokenizers",
-    setup(build) {
-      build.onResolve({ filter: /^\.\/tokenizers(\.js)?$/ }, (args) => {
-        if (!args.importer.replaceAll("\\", "/").endsWith("core/llm/countTokens.ts")) return undefined
-        return { path: "./autocomplete-tokenizers.js", external: true }
-      })
-    },
-  }
   const result = await Bun.build({
     entrypoints: [
       path.join(root, "src/extension.ts"),
@@ -157,7 +148,6 @@ async function buildHost(production: boolean) {
     format: "cjs",
     minify: production,
     external: ["vscode", "playwright-core"],
-    plugins: [externalTokenizers],
     sourcemap: production ? "none" : "linked",
     metafile: true,
   })
@@ -193,34 +183,6 @@ async function buildHost(production: boolean) {
       version: 1 as const,
       inputs: stampFiles(inputs),
       directories: snapshotDirectories(macroLocaleDirs),
-      outputs: stampOutputs(dist, outputs),
-    },
-    inputs,
-  }
-}
-
-async function buildTokenizers(production: boolean) {
-  const entry = path.join(root, "src/services/autocomplete/continuedev/core/llm/tokenizers.ts")
-  const result = await Bun.build({
-    entrypoints: [entry],
-    outdir: dist,
-    naming: "autocomplete-tokenizers.js",
-    target: "node",
-    format: "cjs",
-    minify: production,
-    sourcemap: production ? "none" : "linked",
-    metafile: true,
-  })
-  if (!result.success) {
-    result.logs.forEach((log) => console.error(log))
-    throw new Error("autocomplete tokenizers build failed")
-  }
-  const inputs = [...resolveMetaInputs(result.metafile?.inputs, process.cwd()), ...buildScripts]
-  const outputs = result.outputs.map((item) => path.relative(dist, item.path).split(path.sep).join("/"))
-  return {
-    state: {
-      version: 1 as const,
-      inputs: stampFiles(inputs),
       outputs: stampOutputs(dist, outputs),
     },
     inputs,
@@ -306,14 +268,14 @@ async function buildWebviews(production: boolean, previous: TargetState | undefi
       ),
     ),
   ]
-  const outputs = production
-    ? stampOutputs(dist, outputRelPaths)
-    : await syncOutputFiles(dist, previous?.outputs, [...outputMap.values()])
+  const files = production
+    ? { outputs: stampOutputs(dist, outputRelPaths) }
+    : await syncOutputFiles(dist, previous, [...outputMap.values()])
   return {
     state: {
       version: 1 as const,
       inputs: stampFiles(inputs),
-      outputs,
+      ...files,
     },
     inputs,
   }

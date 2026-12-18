@@ -1,4 +1,32 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm agent",
+  "agentManager.worker.add": "Dodaj Swarm agenta…",
+  "agentManager.worker.new": "Novi Swarm agent…",
+  "agentManager.worker.start": "Pokreni Swarm agenta",
+  "agentManager.worker.joins": "Nadređena sesija:",
+  "agentManager.worker.choose": "Odaberite nadređenu sesiju",
+  "agentManager.worker.unavailable": "Sesija nije dostupna",
+  "agentManager.worker.hint": "Dijeli tablu i bilježnicu bez prekidanja nadređene sesije.",
+  "session.model.connecting": "Povezivanje s modelom…",
+  "session.model.switch": "Promijeni model…",
+  "session.provider.unavailable": "Pružalac usluge je privremeno nedostupan",
+  "session.retry.countdown": "Novi pokušaj za {{seconds}} s",
+  "session.model.connectionFailed": "Kilo se ne može povezati s modelom {{model}}.",
+  "session.model.unavailable":
+    "Kilo se ne može povezati s modelom {{model}}. Pokušajte ponovo ili odaberite drugi model.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Sinhroniziraj sesije s uslugom Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Sačuvajte sigurnosnu kopiju razgovora, pregledajte ih na telefonu ili nastavite uz Cloud Agent. Ako uključite Remote kontrolu, možete koristiti telefon ili preglednik i za rad u aktivnoj sesiji na računaru.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Vaš izbor",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Nove sesije i izmjene na ovom uređaju neće se sinhronizirati s uslugom Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Nedostupno",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Sinhronizacija je isključena za organizaciju {{organization}}. Vaša organizacija ne dozvoljava sinhronizaciju lokalnih sesija s uslugom Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Vaša organizacija ne dozvoljava sinhronizaciju lokalnih sesija s uslugom Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Za više statistika korištenja, koristite ",
   "provider.connect.kiloGateway.byok.link": "BYOK putem Kilo's Gateway",
@@ -233,4 +261,11 @@ export const dict = {
   "session.recap.label": "Sažetak",
   "session.recap.generating": "Sažimanje mjesta gdje ste stali…",
   "session.recap.dismiss": "Odbaci",
+
+  // Side question (/btw)
+  "session.btw.description": "Postavite usputno pitanje bez dodavanja u razgovor",
+  "session.btw.generating": "Razmišljam…",
+  "session.btw.empty": "Nije vraćen nijedan odgovor.",
+  "session.btw.copy": "Kopiraj odgovor",
+  "session.btw.dismiss": "Odbaci",
 }

@@ -13,6 +13,7 @@ const ACTIONS = [
   { name: "variant", key: "prompt.thinking.tooltip", hints: ["variants", "reasoning", "thinking"] },
   { name: "compact", key: "command.session.compact", hints: ["smol", "condense"] },
   { name: "export", key: "command.session.export", hints: ["markdown", "transcript"] },
+  { name: "btw", key: "session.btw.description", hints: ["aside", "side"], args: true },
   { name: "update-from-base", key: "agentManager.updateBase.title", hints: [] },
   { name: "caffeinate", key: "agentManager.caffeination.toggle", hints: ["caffenate", "keep-awake", "awake", "sleep"] },
   { name: "help", hints: [] },
@@ -29,7 +30,8 @@ export function worktreeAction(worktree: boolean | undefined, run: (() => void) 
   return worktree === true ? run : undefined
 }
 
-export type SlashHandlers = Partial<Record<SlashActionName, () => void>>
+/** A handler receives the text typed after the action name; only an action marked `args` is offered any. */
+export type SlashHandlers = Partial<Record<SlashActionName, (args: string) => void>>
 
 /** The menu entries of the actions this surface handles, in menu order. */
 export function slashActions(handlers: SlashHandlers, t: (key: string) => string): SlashEntry[] {
@@ -37,7 +39,8 @@ export function slashActions(handlers: SlashHandlers, t: (key: string) => string
     const run = handlers[action.name]
     if (!run) return []
     const description = "key" in action ? t(action.key) : undefined
-    return [{ kind: "action", name: action.name, description, hints: [...action.hints], run }]
+    const args = "args" in action ? { args: true } : {}
+    return [{ kind: "action", name: action.name, description, hints: [...action.hints], run, ...args }]
   })
 }
 

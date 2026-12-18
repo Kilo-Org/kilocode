@@ -704,6 +704,9 @@
 .prompt-selectors :is(.mode-switcher-trigger-label, .model-selector-trigger-label, .thinking-selector-trigger-label) {
   display: inline-block;
   min-width: 0;
+}
+
+.prompt-selectors :is(.mode-switcher-trigger-label, .thinking-selector-trigger-label) {
   animation: prompt-selector-value-in 200ms var(--prompt-selectors-ease);
 }
 

@@ -1,4 +1,5 @@
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces/embedder"
+import type { EmbedderFetch } from "./openai-compatible"
 import {
   MAX_BATCH_TOKENS,
   MAX_ITEM_TOKENS,
@@ -48,19 +49,22 @@ export class VoyageEmbedder implements IEmbedder {
   private static readonly DEFAULT_MODEL = "voyage-code-3"
   private readonly apiKey: string
   private readonly modelId: string
+  private readonly fetchImpl: EmbedderFetch
 
   /**
    * Creates a new Voyage AI embedder
    * @param apiKey The Voyage AI API key for authentication
    * @param modelId The model ID to use (defaults to voyage-code-3)
+   * @param fetch Optional transport; a guarded one checks the live policy before every outbound attempt.
    */
-  constructor(apiKey: string, modelId?: string) {
+  constructor(apiKey: string, modelId?: string, fetch?: EmbedderFetch) {
     if (!apiKey) {
       throw new Error("API key is required for Voyage embedder")
     }
 
     this.apiKey = apiKey
     this.modelId = modelId || VoyageEmbedder.DEFAULT_MODEL
+    this.fetchImpl = fetch ?? ((input, init) => globalThis.fetch(input, init))
   }
 
   /**
@@ -96,7 +100,7 @@ export class VoyageEmbedder implements IEmbedder {
   ): Promise<{ embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }> {
     for (let attempts = 0; attempts < MAX_RETRIES; attempts++) {
       try {
-        const response = await fetch(VoyageEmbedder.VOYAGE_BASE_URL, {
+        const response = await this.fetchImpl(VoyageEmbedder.VOYAGE_BASE_URL, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -163,7 +167,7 @@ export class VoyageEmbedder implements IEmbedder {
       try {
         const ctl = new AbortController()
         const timer = setTimeout(() => ctl.abort(), REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS)
-        const response = await fetch(VoyageEmbedder.VOYAGE_BASE_URL, {
+        const response = await this.fetchImpl(VoyageEmbedder.VOYAGE_BASE_URL, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

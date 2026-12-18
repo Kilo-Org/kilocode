@@ -45,19 +45,13 @@ const child = Bun.spawn([...entry, ...args], {
     ...(process.env.OPENCODE_CONFIG_CONTENT
       ? {}
       : { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "kilo/kilo-auto/free" }) }),
-    // Source children need the JSX transform outside the package cwd. A built binary already includes it.
+    // Every source entry (including standalone servers) imports ./preload itself. Adding it to BUN_OPTIONS
+    // also changes how Bun dispatches project commands: `bun test` can run a recursive package script.
     // Keep Bun's content-addressed TS transpiler cache per-worktree so isolated profiles (`XDG_CACHE_HOME`) do not
     // force every fresh profile to re-transpile the entire monorepo from scratch.
     ...(executable
       ? {}
       : {
-          BUN_OPTIONS: [
-            process.env.BUN_OPTIONS,
-            "--preload",
-            path.join(host, "src/branding/preload.ts").replace(/[\s\\"']/g, (char) => `\\${char}`),
-          ]
-            .filter(Boolean)
-            .join(" "),
           BUN_RUNTIME_TRANSPILER_CACHE_PATH:
             process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ?? path.join(host, "node_modules", ".cache", "bun-transpiler"),
         }),

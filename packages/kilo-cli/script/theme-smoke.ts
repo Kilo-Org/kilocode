@@ -116,11 +116,11 @@ export async function runThemeSmoke(executable?: string) {
         console.log(`PASS: ${binary ? "compiled" : "source"} default Kilo ${mode} home screen`)
         await send("/themes", "theme command", (output) => Bun.stripANSI(output).includes("Switch theme"))
         await settle()
-        await send("\r", "theme picker", (output) => Bun.stripANSI(output).includes("Themes"))
+        await send("\r", "theme picker", (output) => Bun.stripANSI(output).includes("Search themes"))
         await send("kilo", "current Kilo theme in search results", hasCurrentKiloRow)
         // Ctrl+U clears the picker search without closing it or confirming a theme.
         await send("\x15opencode", "OpenCode preview", (output) =>
-          output.includes(mode === "dark" ? ";250;178;131" : ";59;125;216"),
+          output.includes(mode === "dark" ? "\x1b[38;2;118;153;254m" : "\x1b[38;2;108;143;254m"),
         )
         // Escape cancels the preview and is safe to repeat when a slow runner drops or delays it.
         await send("\x1b", "Kilo restored on cancel", (output) => hasKiloPrompt(output, mode), true)
@@ -148,7 +148,8 @@ export function hasCurrentKiloRow(output: string) {
 }
 
 export function hasKiloPrompt(output: string, mode: "light" | "dark") {
-  const background = mode === "dark" ? "41;37;36" : "245;245;244"
+  // The prompt paints theme.decrease(theme.background.raised.base), not the raw raised token.
+  const background = mode === "dark" ? "36;32;31" : "222;222;221"
   return output.includes(`\x1b[48;2;${background}mAsk anything`)
 }
 

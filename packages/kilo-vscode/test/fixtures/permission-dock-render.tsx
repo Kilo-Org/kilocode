@@ -1,3 +1,4 @@
+import type { PermissionRequest } from "@opencode/client"
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
 
@@ -40,6 +41,7 @@ const { PermissionDock } = await import("../../webview-ui/src/v2/permission")
 const { BrowserPermission } = await import("../../../kilo-plugin/src/browser/permission")
 
 const replies: unknown[] = []
+const binding = Promise.withResolvers<void>()
 const scope = {
   report: () => undefined,
   directory: "/preview",
@@ -50,16 +52,19 @@ const scope = {
 
 /** The dock for one request exactly as the browser plugin asks it. */
 function dock(item: Parameters<typeof BrowserPermission.request>[0]) {
+  return renderDock({ id: "per_1", sessionID: "ses_1", ...BrowserPermission.request(item, false) })
+}
+
+function renderDock(request: PermissionRequest) {
   const host = document.createElement("div")
   document.body.append(host)
-  const request = { id: "per_1", sessionID: "ses_1", ...BrowserPermission.request(item, false) }
   const dispose = render(
     () => (
       <DialogProvider>
         <VSCodeProvider>
           <LanguageProvider>
             <V2Scope value={scope}>
-              <PermissionDock request={request} />
+              <PermissionDock request={request} beforeReply={() => binding.promise} />
             </V2Scope>
           </LanguageProvider>
         </VSCodeProvider>
@@ -88,6 +93,9 @@ await wait(20)
 assert.deepEqual(grant.buttons(), ["Allow once", "Allow always", "Deny"], "a class grant offers Allow always")
 assert.ok(!grant.host.textContent?.includes("Reason:"), "a request without a reason shows none")
 grant.host.querySelectorAll("button")[1]?.click()
+await Promise.resolve()
+assert.equal(replies.length, 0, "approval must wait for the answering view to be bound")
+binding.resolve()
 await wait(20)
 assert.deepEqual(
   replies,
@@ -130,5 +138,29 @@ assert.deepEqual(
   "Enter rejects with the trimmed reason",
 )
 rejection.dispose()
+
+const shell = renderDock({
+  id: "per_shell",
+  sessionID: "ses_1",
+  action: "shell",
+  resources: ["printf one", "printf two"],
+  save: ["printf *"],
+  metadata: { command: "printf one\nprintf two", shell: "sh" },
+})
+await wait(20)
+const commandBox = shell.host.querySelector('[data-slot="permission-command"]')
+assert.ok(commandBox, "a shell ask shows its command in the command box")
+assert.ok(commandBox.textContent?.includes("printf one"), "the command box renders the start of the command")
+assert.ok(commandBox.textContent?.includes("printf two"), "the command box renders the end of the command")
+assert.ok(
+  !shell.host.querySelector('[data-slot="permission-patterns"]'),
+  "a shell ask does not repeat its parsed resources under the command",
+)
+assert.deepEqual(
+  shell.buttons().filter(Boolean),
+  ["Allow once", "Allow always", "Deny"],
+  "a shell ask offers Allow always when it saves a rule",
+)
+shell.dispose()
 
 await window.happyDOM.close()

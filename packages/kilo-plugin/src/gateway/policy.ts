@@ -3,41 +3,117 @@ import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Effect, Option, Stream } from "effect"
+import { ManagedAccount, managedCatalogSnapshot, type ManagedCatalogSnapshot } from "./managed"
+import * as GatewayPrivacy from "./privacy"
 
-// Config can add model aliases after Gateway discovery. Apply policy to the final inventory too.
+interface ManagedRules {
+  readonly chat: ReadonlySet<string>
+  readonly image: ReadonlySet<string>
+  readonly recommended?: string
+}
+
+interface LegacyRules {
+  readonly hidden: ReadonlySet<string>
+  readonly recommended?: string
+}
+
+// Config can add model aliases after Gateway discovery. Apply the hide policy to the final inventory too: an alias
+// resolves to its catalog model before the send boundary, so the outbound id is what the policy must check.
 export const KiloGatewayPolicyPlugin = define({
   id: "kilocode.gateway.policy",
   effect: Effect.fn(function* (ctx) {
     const config = yield* Effect.serviceOption(Config.Service)
     if (Option.isNone(config)) return yield* Effect.die(new Error("Kilo Gateway requires location config"))
     const gateway = ctx.rpc(KiloGatewayRpc.Definition)
-    let training = new Set<string>()
-    let recommended: string | undefined
-    const reload = Effect.gen(function* () {
+    // Whether the Kilo host injected the managed account. It is the host capability, not config-provided provider
+    // settings, so a configured `kilo` provider cannot opt itself into (or out of) the managed send fence.
+    const managed = Option.isSome(yield* Effect.serviceOption(ManagedAccount))
+    let hide = false
+    // A legacy transport lists every row through its in-memory RPC, which never reloads the provider. The managed
+    // inventory arrives as a snapshot from its owner; see below.
+    let legacy: LegacyRules | undefined
+    let cache:
+      | { readonly snapshot: ManagedCatalogSnapshot; readonly hide: boolean; readonly rules: ManagedRules }
+      | undefined
+
+    // Read at transform time from the snapshot the send boundary itself validates, so no catalog request happens
+    // here: keeping retry and backoff in the owner is what stops a persistent failure from reloading in a loop.
+    const managedRules = () => {
+      if (GatewayPrivacy.dataCollection(hide) !== "deny") return undefined
+      const snapshot = managedCatalogSnapshot(ctx.location)
+      if (!snapshot) return undefined
+      if (cache && cache.snapshot === snapshot && cache.hide === hide) return cache.rules
+      // The owner filters the inventory with its published decision. Until it observes a newer one, hide whichever
+      // decision hides more, so an alias can never outlive the rows it names.
+      const hideTraining = hide || snapshot.hideTraining
+      const images = snapshot.imageGeneration ? snapshot.images : []
+      const visible = (model: { readonly mayTrainOnYourPrompts?: boolean }) =>
+        GatewayPrivacy.visible(model, hideTraining)
+      const rules: ManagedRules = {
+        chat: new Set(snapshot.models.filter(visible).map((model) => model.id)),
+        image: new Set(images.filter(visible).map((model) => model.id)),
+        recommended: snapshot.models
+          .filter((model) => model.recommendedIndex !== undefined)
+          .sort(
+            (left, right) =>
+              (left.recommendedIndex ?? Number.MAX_SAFE_INTEGER) -
+              (right.recommendedIndex ?? Number.MAX_SAFE_INTEGER),
+          )[0]?.id,
+      }
+      cache = { snapshot, hide, rules }
+      return rules
+    }
+
+    const load = Effect.gen(function* () {
       const policy = yield* KiloConfigPolicy.get(config.value)
-      const models = policy.hide_prompt_training_models
-        ? yield* gateway.models({}).pipe(Effect.orElseSucceed(() => []))
-        : []
-      training = new Set(models.filter((model) => model.mayTrainOnYourPrompts === true).map((model) => model.id))
-      recommended = models.find((model) => model.recommended)?.id
-      yield* ctx.model.reload()
+      hide = policy.hide_prompt_training_models
+      if (managed) return
+      if (GatewayPrivacy.dataCollection(hide) !== "deny") {
+        legacy = undefined
+        return
+      }
+      const read = yield* gateway.models({}).pipe(Effect.option)
+      if (Option.isNone(read)) {
+        legacy = undefined
+        return
+      }
+      const models = read.value
+      const visible = (model: { readonly mayTrainOnYourPrompts?: boolean }) =>
+        GatewayPrivacy.visible(model, hide)
+      legacy = {
+        hidden: new Set(models.filter((model) => !visible(model)).map((model) => model.id)),
+        recommended: models.find((model) => model.recommended)?.id,
+      }
     })
-    yield* ctx.event.subscribe().pipe(
-      Stream.filter((event) => event.type === "config.updated" || event.type === "provider.updated"),
-      Stream.runForEach(() => reload),
+    // Provider changes already replay model transforms against the new managed snapshot. Only the legacy
+    // transport needs to fetch fresh rules on provider.updated. Registration itself applies the initial rules.
+    yield* ctx.event.subscribe({ types: managed ? ["config.updated"] : ["config.updated", "provider.updated"] }).pipe(
+      Stream.runForEach(() => load.pipe(Effect.andThen(ctx.model.reload()))),
       Effect.forkScoped({ startImmediately: true }),
     )
-    yield* reload
+    yield* load
     yield* ctx.model.transform((editor) => {
+      const current = managed ? managedRules() : legacy
+      if (!current) return
+      const type = (model: { type?: string }) => model.type ?? "chat"
+      const refused = (model: { id: string; modelID?: string; type?: string }) => {
+        const outbound = model.modelID ?? model.id
+        if ("hidden" in current) return current.hidden.has(outbound)
+        return !(type(model) === "image" ? current.image : current.chat).has(outbound)
+      }
+      // Resolve the selection before removals: an alias can only be rejected by the catalog model it names.
       const selected = editor.default.get()
       const selectedModel = selected && editor.get(selected.providerID, selected.modelID)
-      const rejected = selected?.providerID === "kilo" && training.has(selectedModel?.modelID ?? selected.modelID)
       for (const model of editor.list("kilo")) {
-        if (training.has(model.modelID ?? model.id)) editor.remove("kilo", model.id)
+        if (refused(model)) editor.remove("kilo", model.id)
       }
+      if (selected?.providerID !== "kilo") return
+      const rejected = refused(selectedModel ?? { id: selected.modelID })
       if (!rejected) return
-      const allowed = editor.list("kilo").filter((model) => model.enabled !== false && model.status === "active")
-      const replacement = allowed.find((model) => model.id === recommended) ?? allowed[0]
+      const allowed = editor
+        .list("kilo")
+        .filter((model) => type(model) === "chat" && model.enabled !== false && model.status === "active")
+      const replacement = allowed.find((model) => model.id === current.recommended) ?? allowed[0]
       if (replacement) editor.default.set("kilo", replacement.id)
     })
   }),

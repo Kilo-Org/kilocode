@@ -14,7 +14,6 @@ import { useSpeechStatus, SpeechToTextStatusProvider } from "../speech-to-text/s
 import { speechToTextModelOptions } from "../speech-to-text/model-selector"
 import { selectedSpeechToTextModel } from "../speech-to-text/availability"
 import { DEFAULT_SPEECH_TO_TEXT_MODEL } from "../../../../src/speech-to-text/models"
-import AutocompleteModelRow from "./AutocompleteModelRow"
 import ModelPicker from "./ModelPicker"
 import { selection, write, preserveVariant, readPathValue, type ModelSelection } from "./models-selection"
 import SettingsRow from "./SettingsRow"
@@ -157,7 +156,6 @@ const ModelsTabContent: Component<SettingsTabProps> = () => {
             showVariants={false}
           />
         </SettingsRow>
-        <AutocompleteModelRow />
         <SettingsRow
           title={language.t("settings.models.speechToTextBaseUrl.title")}
           description={language.t("settings.models.speechToTextBaseUrl.description")}

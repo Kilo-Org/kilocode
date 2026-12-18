@@ -9,6 +9,7 @@ export type DialogConfirmProps = {
   title: string
   message: string
   onConfirm?: () => void
+  closeOnConfirm?: boolean // kilocode_change - async confirmation retains dialog ownership
   onCancel?: () => void
   label?: {
     confirm?: string
@@ -27,7 +28,12 @@ export function DialogConfirm(props: DialogConfirmProps) {
   })
 
   const choose = (key: "confirm" | "cancel") => {
-    if (key === "confirm") props.onConfirm?.()
+    // kilocode_change start
+    if (key === "confirm") {
+      props.onConfirm?.()
+      if (props.closeOnConfirm === false) return
+    }
+    // kilocode_change end
     if (key === "cancel") props.onCancel?.()
     dialog.clear()
   }

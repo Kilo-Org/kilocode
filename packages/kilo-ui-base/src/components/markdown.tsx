@@ -1,6 +1,7 @@
 import { useMarked } from "../context/marked"
 import { deferredHighlight, fnv1a } from "../context/marked" // kilocode_change
 import { useI18n } from "../context/i18n"
+import { usePreviewHost } from "../context/preview"
 import DOMPurify from "dompurify"
 import morphdom from "morphdom"
 import { checksum } from "@opencode/util/encode"
@@ -41,8 +42,7 @@ import { patchCodeTokens } from "../kilocode/markdown-code-tokens"
 type Entry = {
   raw: string
   hash: string
-  html: string
-}
+} & ({ html: string } | { paragraph: string })
 
 type RenderedBlock =
   | (Entry & { key: string; mode: Exclude<Block["mode"], "code"> })
@@ -95,9 +95,13 @@ const iconPaths = {
   check: '<path d="M5 11.9657L8.37838 14.7529L15 5.83398" stroke="currentColor" stroke-linecap="square"/>',
 }
 
-function sanitize(html: string) {
-  if (!DOMPurify.isSupported) return ""
-  return DOMPurify.sanitize(html, config)
+function renderProse(html: string, live: boolean) {
+  if (!DOMPurify.isSupported) return { html: "" }
+  // Marked still decides what's prose on every reveal. An unformatted paragraph can go straight
+  // to a text node without parsing a second document. Entities and markup need the full HTML path.
+  const plain = live && /^<p>([^<&\r\0]*)<\/p>\n$/.exec(html)
+  if (plain) return { paragraph: plain[1]! }
+  return { html: DOMPurify.sanitize(html, config) }
 }
 
 function escape(text: string) {
@@ -361,6 +365,7 @@ export function Markdown(
   const [local, others] = splitProps(props, ["text", "cacheKey", "streaming", "class", "classList"])
   const marked = useMarked()
   const i18n = useI18n()
+  const preview = usePreviewHost()
   const [root, setRoot] = createSignal<HTMLDivElement>()
   const owner = createUniqueId()
   const activeCodeKeys = new Set<string>()
@@ -480,9 +485,9 @@ export function Markdown(
           }
 
           const hash = checksum(block.raw)
-          const safe = sanitize(await Promise.resolve(marked.parse(block.src)))
-          if (key && hash) touch(key, { raw: block.raw, hash, html: safe })
-          const rendered = { key: blockKey, mode: block.mode, raw: block.raw, hash: hash ?? "", html: safe }
+          const content = renderProse(await marked.parse(block.src), block.mode === "live")
+          if (key && hash) touch(key, { raw: block.raw, hash, ...content })
+          const rendered = { key: blockKey, mode: block.mode, raw: block.raw, hash: hash ?? "", ...content }
           if (block.mode === "full" && hash) renderedBlocks.set(blockKey, rendered)
           return rendered
           // kilocode_change end
@@ -501,6 +506,12 @@ export function Markdown(
 
   // kilocode_change start: Mermaid diagram rendering
   const mermaidState = { gen: 0, signal: { aborted: false } }
+  const openMermaid = (svg: string) =>
+    preview?.openPreview({
+      kind: "mermaid",
+      title: i18n.t("ui.mermaid.zoom"),
+      svg,
+    }) ?? false
   // kilocode_change end
 
   createEffect(() => {
@@ -535,8 +546,10 @@ export function Markdown(
     // matter for new code blocks, a settled stream or new labels.
     const streaming = local.streaming ?? false
     const touched = content.filter((block, index) => {
-      if (painted[index] === block && container.children[index]) return false
+      const previous = painted[index]
+      if (previous === block && container.children[index]) return false
       painted[index] = block
+      if (appendProse(container.children[index], previous, block)) return true
       updateBlock(container, index, block, labels, streaming)
       return true
     })
@@ -624,7 +637,7 @@ export function Markdown(
     const gen = mermaidState.gen
     const signal = { aborted: false }
     mermaidState.signal = signal
-    void renderMermaid(container, signal, labels).catch((err) => {
+    void renderMermaid(container, signal, labels, openMermaid).catch((err) => {
       if (gen !== mermaidState.gen || signal.aborted) return
       console.warn("Mermaid render failed", err)
     })
@@ -694,6 +707,17 @@ function disposeCode(key: string) {
   disposeStreamingCode(key)
 }
 
+// Keep the text node and any selection inside it as the streaming paragraph grows.
+function appendProse(current: Element | undefined, previous: RenderedBlock | undefined, block: RenderedBlock) {
+  if (!previous || !("paragraph" in previous) || !("paragraph" in block)) return false
+  if (!(current instanceof HTMLDivElement) || current.dataset.markdownKey !== block.key) return false
+  const text = current.firstChild?.firstChild
+  if (!(text instanceof Text) || text.data !== previous.paragraph || !block.paragraph.startsWith(text.data)) return false
+  text.appendData(block.paragraph.slice(text.length))
+  current.dataset.markdownHash = block.hash
+  return true
+}
+
 function updateBlock(
   container: HTMLDivElement,
   index: number,
@@ -718,8 +742,14 @@ function updateBlock(
   next.dataset.markdownKey = block.key
   next.dataset.markdownHash = block.hash
   next.style.display = "contents"
-  next.innerHTML = block.html
-  decorate(next, labels)
+  if ("paragraph" in block) {
+    const p = document.createElement("p")
+    p.textContent = block.paragraph
+    next.append(p, "\n")
+  } else {
+    next.innerHTML = block.html
+    decorate(next, labels)
+  }
 
   if (!(current instanceof HTMLDivElement)) {
     container.appendChild(next)

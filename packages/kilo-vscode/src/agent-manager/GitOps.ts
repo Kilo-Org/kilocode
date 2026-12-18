@@ -224,9 +224,28 @@ export class GitOps {
     })
   }
 
+  /** Work in a checkout that exists nowhere else: changed or untracked files, and commits on no remote branch. */
+  async unsaved(cwd: string, mergedHead?: string): Promise<{ files: number; commits: number }> {
+    const [status, commits] = await Promise.all([
+      this.raw(["status", "--porcelain"], cwd),
+      this.raw(["rev-list", "--count", "HEAD", "--not", "--remotes"], cwd),
+    ])
+    // Discount a squash-merged head only if it is still checked out after counting unpushed commits.
+    const count = Number(commits.trim())
+    const merged = count > 0 && mergedHead && (await this.raw(["rev-parse", "HEAD"], cwd)) === mergedHead
+    return {
+      files: status.split("\n").filter((line) => line.trim()).length,
+      commits: merged ? 0 : count,
+    }
+  }
+
   /** Return the name of the currently checked-out branch, or `"HEAD"` if detached. */
   async currentBranch(cwd: string): Promise<string> {
     return this.raw(["rev-parse", "--abbrev-ref", "HEAD"], cwd).catch(() => "")
+  }
+
+  async head(cwd: string): Promise<string> {
+    return this.raw(["rev-parse", "HEAD"], cwd).catch(() => "")
   }
 
   async root(cwd: string): Promise<string | undefined> {
@@ -331,14 +350,14 @@ export class GitOps {
         "--sort=-committerdate",
         "--format=%(refname)\t%(committerdate:iso-strict)",
         "refs/heads/",
-        "refs/remotes/origin/",
+        "refs/remotes/",
       ],
       cwd,
     ).catch((err) => {
       this.log("listBranches: for-each-ref failed", err instanceof Error ? err.message : String(err))
       return ""
     })
-    const { locals, remotes, dates } = parseForEachRefOutput(raw)
+    const { locals, remotes, dates } = parseForEachRefOutput(raw, true)
     return { branches: buildBranchList(locals, remotes, dates, def), defaultBranch: def }
   }
 

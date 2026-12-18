@@ -16,9 +16,21 @@ const hostedRunners: Record<string, { label: string; reason: string }> = {
     label: "ubuntu-24.04",
     reason: "npm OIDC trusted publishing requires GitHub-hosted runners",
   },
+  "kilo-v2-publish.yml:publish-vscode": {
+    label: "ubuntu-24.04",
+    reason: "VS Code Marketplace OIDC trusted publishing requires GitHub-hosted runners",
+  },
+  "kilo-v2-publish.yml:oidc-check": {
+    label: "ubuntu-24.04",
+    reason: "VS Code Marketplace OIDC trusted publishing requires GitHub-hosted runners",
+  },
   "kilo-v2-publish.yml:smoke:darwin-x64": {
     label: "macos-15-intel",
     reason: "No native Intel macOS runner on Blacksmith",
+  },
+  "native-key-custody.yml:proof:arm64": {
+    label: "windows-11-arm",
+    reason: "No native Windows ARM64 runner on Blacksmith",
   },
 }
 

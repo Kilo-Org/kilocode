@@ -1,4 +1,4 @@
-import { homedir } from "node:os"
+import { randomUUID } from "node:crypto"
 import {
   ColorThemeKind,
   commands,
@@ -14,6 +14,7 @@ import {
   type ExtensionContext,
 } from "vscode"
 import { createAgentManagerConnection } from "./agent-manager/connection"
+import { isRestrictedRoot } from "./agent-manager/home-workspace"
 import { canonicalizePath, samePath } from "./agent-manager/project/paths"
 import { DocumentViewerProvider } from "./DocumentViewerProvider"
 import { AgentManagerProvider } from "./agent-manager/AgentManagerProvider"
@@ -28,11 +29,11 @@ import { DiffSourceCatalog } from "./diff/sources/catalog"
 import { commitMessageCommand, commitMessageLanguage, connect, type GitExports } from "./commit-message"
 import { createCostAlerts } from "./cost-alert"
 import { local } from "./local"
-import { command, indexingEnvironment, manager, serverPlans, settingsEnvironment } from "./server"
+import { command, indexingEnvironment, manager, resolveServerCwd, serverPlans, settingsEnvironment } from "./server"
+import { cleanHome } from "./util/env-paths"
 import { usePlanDir } from "./documents/document-reader"
 import { readKiloSettings } from "./settings-host"
 import { resolveDataDir, resolveKiloProfile, resolveStateDir } from "./settings-paths"
-import { registerAutocompleteProvider } from "./services/autocomplete"
 import { BrowserBroker } from "./services/browser-automation"
 import { browserSettingsService } from "./browser-settings"
 import { cancelChromiumInstall } from "./browser-settings/install-chromium"
@@ -44,8 +45,8 @@ import {
   integratedBrowserUseSystemChrome,
   migrateIntegratedBrowserUseSystemChrome,
 } from "./services/browser-automation/chrome-setting"
-import { createConnection } from "./services/autocomplete/connection"
 import { createSpeechAuthWatcher } from "./speech-to-text/host"
+import { callSpeechRpc } from "./speech-to-text/rpc"
 import {
   createChatTarget,
   KiloCodeActionProvider,
@@ -65,6 +66,12 @@ import { DiffVirtualProvider } from "./DiffVirtualProvider"
 import { gitChanges } from "./git-changes"
 import { disposeGitChangesTarget } from "./kilo-provider/git-changes-target"
 import { tabShortcutTarget } from "./tab-shortcuts"
+import {
+  disposeWorkspaceOrganization,
+  savedWorkspaceOrganization,
+  watchWorkspaceOrganization,
+  workspaceOrganizationEnv,
+} from "./workspace-organization"
 
 let shutdownExtension: (() => Promise<void>) | undefined
 
@@ -73,9 +80,19 @@ const V1_IMPORT = "kilo-code.v2.importV1"
 
 /** @knipExternal VS Code calls this through the extension's manifest main. */
 export function activate(context: ExtensionContext) {
+  const windowID = randomUUID()
   const output = window.createOutputChannel("Kilo Code (v2)")
   const storage = context.globalStorageUri.fsPath
-  const directory = workspace.workspaceFolders?.[0]?.uri.fsPath ?? homedir()
+  const workspaceFolder = workspace.workspaceFolders?.[0]?.uri.fsPath
+  const directory = workspaceFolder ?? cleanHome()
+  const serverCwd = resolveServerCwd(workspace.workspaceFolders, storage)
+  if (workspaceFolder && isRestrictedRoot(workspaceFolder)) {
+    void window.showWarningMessage(
+      l10n.t(
+        "Automatic indexing is disabled in home and filesystem root directories. Open a project folder to enable indexing. File tools remain available.",
+      ),
+    )
+  }
   const alerts = createCostAlerts({
     notify: async (alert) => {
       // This package ships no l10n bundles, so these strings remain English in every VS Code locale.
@@ -177,12 +194,15 @@ export function activate(context: ExtensionContext) {
     return {
       ...settingsEnvironment({
         claudeCodeCompat: values.claudeCodeCompat === true,
+        swarmWorktrees: values["experimental.swarmWorktrees"] === true,
         extraCaCerts: typeof values.extraCaCerts === "string" ? values.extraCaCerts : "",
         editor: `${env.appName} ${version}`,
       }),
       ...browser,
       ...notebook,
       ...indexingEnvironment(workspace.workspaceFolders?.length),
+      // This window's organization: workspace choice plus an opaque window ID so server restarts keep this window's scope.
+      ...workspaceOrganizationEnv(savedWorkspaceOrganization(context.workspaceState)?.id, windowID, Boolean(env.remoteName)),
     }
   }
   const shutdown = createShutdown({ log: (text) => output.appendLine(text) })
@@ -192,16 +212,14 @@ export function activate(context: ExtensionContext) {
   let indexing: IndexingHost | undefined
   const server = manager({
     command: serverCommand,
-    cwd: directory,
+    cwd: serverCwd,
     env: process.env,
     settings: serverSettings,
     log: (text) => output.append(text),
-    // The autocomplete connection is declared below; the server starts asynchronously while activation finishes.
     onStart: (started) => {
       shutdown.started(started)
       connection.started(started)
       alerts.start(started)
-      autocomplete.started()
       // Boot the workspace Location's plugins immediately in trusted workspaces so catalogs and Kilo RPCs warm up before webviews ask.
       if (workspace.isTrusted) {
         void local(new URL(`/api/plugin?location%5Bdirectory%5D=${encodeURIComponent(directory)}`, started.url), {
@@ -217,7 +235,13 @@ export function activate(context: ExtensionContext) {
       shutdown.stopped()
       connection.stopped()
       alerts.stop()
-      autocomplete.stopped()
+    },
+    onUnresponsive: () => {
+      const text = "The Kilo local server stopped responding. Restarting it now."
+      output.appendLine(text)
+      void window.showWarningMessage(text, "Show Output").then((choice) => {
+        if (choice) output.show()
+      })
     },
     onError: (error) => {
       output.appendLine(error.message)
@@ -278,10 +302,16 @@ export function activate(context: ExtensionContext) {
   const connection = createAgentManagerConnection({ server })
   const speechAuth = createSpeechAuthWatcher(connection)
   context.subscriptions.push({ dispose: speechAuth.dispose })
-  const autocomplete = createConnection({ server, directory })
-  context.subscriptions.push({ dispose: autocomplete.dispose })
+  // The organization badge follows the server's reported account, not the saved choice alone.
+  const organizationBadge = watchWorkspaceOrganization({
+    state: context.workspaceState,
+    connection,
+    status: async () =>
+      callSpeechRpc({ server: await server.get(), directory, method: "authStatus", body: {} }),
+    log: (message) => output.appendLine(message),
+  })
+  context.subscriptions.push({ dispose: organizationBadge.dispose }, { dispose: disposeWorkspaceOrganization })
   context.subscriptions.push({ dispose: disposeGitChangesTarget })
-  registerAutocompleteProvider(context, autocomplete)
   // The Changes editor tab diffs the workspace, the staged and unstaged tree, a session, or one turn. Its catalog
   // reads server session diffs through the same connection as the Agent Manager.
   const diffCatalog = new DiffSourceCatalog(connection)
@@ -303,7 +333,10 @@ export function activate(context: ExtensionContext) {
     trackCostSession: alerts.track,
     diff: diffs,
     changes,
-    gitStats: (onStats) => gitChanges({ directory, onStats }),
+    gitStats: (onStats) =>
+      workspaceFolder && !isRestrictedRoot(directory)
+        ? gitChanges({ directory, onStats })
+        : { read: () => Promise.resolve(undefined), setVisible: () => {}, dispose: () => {} },
     worktree: {
       continue: (sessionId, progress) => agentManagerRef?.continueFromSidebar(sessionId, progress) ?? Promise.resolve(),
       create: (baseBranch, branchName, requestId) =>
@@ -333,6 +366,7 @@ export function activate(context: ExtensionContext) {
     onSpeechAuthChange: speechAuth.subscribe,
   })
   const agentManager = new AgentManagerProvider(agentHost, connection, agentPanel, undefined, broker)
+  agentManager.setSwarmWorktrees(readKiloSettings()["experimental.swarmWorktrees"] === true)
   agentManagerRef = agentManager
   agentManager.onBrowserDebug = (...args) =>
     output.appendLine(`Browser AM: ${args.map((item) => String(item)).join(" ")}`)
@@ -348,7 +382,7 @@ export function activate(context: ExtensionContext) {
         token.onCancellationRequested(() => abort.abort())
         const run = await importV1({
           command: found,
-          cwd: directory,
+          cwd: serverCwd,
           env: process.env,
           days,
           log: (text) => output.append(text),
@@ -490,6 +524,8 @@ export function activate(context: ExtensionContext) {
   const agentCommands = [
     ["previousSession", "sessionPrevious"],
     ["nextSession", "sessionNext"],
+    ["expandWorkers", "expandWorkers"],
+    ["collapseWorkers", "collapseWorkers"],
     ["previousTerminal", "terminalPrevious"],
     ["nextTerminal", "terminalNext"],
     ["search", "search"],
@@ -586,11 +622,13 @@ export function activate(context: ExtensionContext) {
       if (days) await importFromV1(days)
     }),
     commands.registerCommand("kilo-code.v2.openBrowser", () => browserTab?.openFor(sidebarSession())),
-    // Claude Code compatibility and the extra CA certificates are server start environment, so a change needs a new
-    // server. The next request starts one with the current settings.
+    // Settings passed through the server environment take effect on the next start.
     workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("kilo-code.v2.maxCost")) alerts.setLimit(readKiloSettings().maxCost)
+      const swarm = event.affectsConfiguration("kilo-code.v2.experimental.swarmWorktrees")
+      if (swarm) agentManager.setSwarmWorktrees(readKiloSettings()["experimental.swarmWorktrees"] === true)
       if (
+        swarm ||
         event.affectsConfiguration("kilo-code.v2.claudeCodeCompat") ||
         event.affectsConfiguration("kilo-code.v2.extraCaCerts") ||
         event.affectsConfiguration("kilo-code.v2.integratedBrowser") ||

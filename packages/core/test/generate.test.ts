@@ -1,11 +1,11 @@
 import { describe, expect } from "bun:test"
 import {
+  AI,
   AIError,
   AuthenticationError,
   HttpContext,
   InvalidRequestError,
   LanguageModel,
-  LLMClient,
   ProviderInternalError,
   QuotaExceededError,
   RateLimitError,
@@ -17,6 +17,12 @@ import { TestLLM } from "@opencode/ai/testing"
 import { AISDK } from "@opencode/core/aisdk"
 import { Credential } from "@opencode/core/credential"
 import { Generate } from "@opencode/core/generate"
+// kilocode_change start
+import { Location } from "@opencode/core/location"
+import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
+import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
+import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+// kilocode_change end
 import { Integration } from "@opencode/core/integration"
 import { IntegrationConnection } from "@opencode/core/integration/connection"
 import { ModelResolver } from "@opencode/core/model-resolver"
@@ -30,6 +36,7 @@ import { Effect, Exit, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { testEffect } from "./lib/effect"
+import { tempLocationLayer } from "./fixture/location" // kilocode_change
 
 const selected = Info.make({
   ...Info.default(Provider.ID.make("test-provider"), ID.make("gemini")),
@@ -52,7 +59,6 @@ const integrations = Layer.mock(Integration.Service, {
     key: () => Effect.die("unused"),
     external: () => Effect.die("unused"),
     activate: () => Effect.die("unused"),
-    update: () => Effect.die("unused"),
     remove: () => Effect.die("unused"),
     status: () => Effect.die("unused"),
   },
@@ -82,7 +88,7 @@ const aisdk = Layer.mock(AISDK.Service, {
 const client = TestLLM.testLayer({ fallback: TestLLM.text("OK", "generate") })
 
 const resolver = ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(providers, models, integrations, npm, aisdk)))
-const generateDeps = Layer.mergeAll(models, RequestExecutor.fetchLayer)
+const generateDeps = Layer.mergeAll(models, RequestExecutor.fetchLayer, tempLocationLayer) // kilocode_change
 const it = testEffect(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, client, generateDeps))))
 const resolverIt = testEffect(resolver)
 const retryIt = testEffect(
@@ -257,7 +263,7 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
       ),
     )
     const executor = RequestExecutor.layer.pipe(Layer.provide(http))
-    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const native = AI.layer.pipe(Layer.provide(executor))
     yield* Effect.gen(function* () {
       const generate = yield* Generate.Service
       for (let index = 0; index < 2; index++) {
@@ -268,12 +274,132 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
           }),
         ).toBe("OK")
       }
-    }).pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, native, models, executor)))))
+    }).pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, native, models, executor, tempLocationLayer))))) // kilocode_change
     expect(sessions).toHaveLength(2)
     expect(sessions[0]).toStartWith("ses_")
     expect(sessions[1]).not.toBe(sessions[0])
   }),
 )
+
+// kilocode_change start
+testEffect(tempLocationLayer).live("stateless Kilo text sends the managed bearer and does not replay an authentication refusal", () =>
+  Effect.gen(function* () {
+    const location = yield* Location.Service
+    const ref = Ref.make({ providerID: Provider.ID.make("kilo"), id: ID.make("fixture/model") })
+    const seen: (string | null)[] = []
+    let deny = false
+    let evictions = 0
+    using endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      seen.push(request.headers.get("authorization"))
+      if (deny && seen.length === 2) return Response.json({ error: { message: "fixture refusal" } }, {
+        status: 401, headers: { "x-should-retry": "true" },
+      })
+      const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: ref.id,
+        choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] }
+      return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
+    } })
+    const url = endpoint.url.origin + "/api/v1"
+    const model = OpenAIChat.route.with({ endpoint: { baseURL: url } }).model({ id: ref.id, provider: "kilo" })
+    const resolved = SessionRunnerModel.resolved(model, {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
+      limit: { context: 10_000, output: 4096 }, settings: { kiloManagedAccountVersion: "one" },
+    })
+    yield* Effect.acquireRelease(
+      Effect.sync(() => ManagedGatewayTransport.register(location, (_input, request) => Effect.gen(function* () {
+        const body = new Uint8Array(yield* Effect.promise(() => request.arrayBuffer()))
+        const headers = new Headers(request.headers)
+        headers.set("authorization", "Bearer managed-fixture")
+        return { request, headers, body, refused: () => Effect.sync(() => { evictions++ }) }
+      }))),
+      (release) => Effect.sync(release),
+    )
+    const executor = RequestExecutor.fetchLayer
+    const native = AI.layer.pipe(Layer.provide(executor))
+    const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
+    expect(yield* generate.text({ model: ref, prompt: "Return OK" })).toBe("OK")
+    expect(seen).toEqual(["Bearer managed-fixture"])
+    deny = true
+    expect(Exit.isFailure(yield* generate.text({ model: ref, prompt: "Refuse once" }).pipe(Effect.exit))).toBe(true)
+    expect(seen).toEqual(["Bearer managed-fixture", "Bearer managed-fixture"])
+    expect(evictions).toBe(1)
+  }),
+)
+
+testEffect(tempLocationLayer).live("a host without the managed capability keeps the configured Kilo transport", () =>
+  Effect.gen(function* () {
+    const ref = Ref.make({ providerID: Provider.ID.make("kilo"), id: ID.make("fixture/model") })
+    const seen: string[] = []
+    using endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      seen.push(request.url)
+      const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: ref.id,
+        choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] }
+      return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
+    } })
+    const model = OpenAIChat.route.with({ endpoint: { baseURL: endpoint.url.origin + "/api/v1" } }).model({ id: ref.id, provider: "kilo" })
+    const resolved = SessionRunnerModel.resolved(model, {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
+      limit: { context: 10_000, output: 4096 }, settings: { kiloManagedAccountVersion: "one" },
+    })
+    const executor = RequestExecutor.fetchLayer
+    const native = AI.layer.pipe(Layer.provide(executor))
+    const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor)))))
+    expect(yield* generate.text({ model: ref, prompt: "Return OK" })).toBe("OK")
+    expect(seen).toHaveLength(1)
+  }),
+)
+
+testEffect(tempLocationLayer).live("a managed host without a sender fails closed instead of using the configured transport", () =>
+  Effect.gen(function* () {
+    const ref = Ref.make({ providerID: Provider.ID.make("kilo"), id: ID.make("fixture/model") })
+    let configured = 0
+    using endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
+      configured++
+      return new Response("unexpected")
+    } })
+    const model = OpenAIChat.route.with({ endpoint: { baseURL: endpoint.url.origin + "/api/v1" } }).model({ id: ref.id, provider: "kilo" })
+    const resolved = SessionRunnerModel.resolved(model, {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
+      limit: { context: 10_000, output: 4096 }, settings: { kiloManagedAccountVersion: "one" },
+    })
+    const executor = RequestExecutor.fetchLayer
+    const native = AI.layer.pipe(Layer.provide(executor))
+    const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
+    expect(Exit.isFailure(yield* generate.text({ model: ref, prompt: "Refuse" }).pipe(Effect.exit))).toBe(true)
+    expect(configured).toBe(0)
+  }),
+)
+
+testEffect(tempLocationLayer).live("a non-Kilo stateless text call fails closed under the organization policy before dispatch", () =>
+  Effect.gen(function* () {
+    const location = yield* Location.Service
+    const ref = Ref.make({ providerID: Provider.ID.make("test-provider"), id: ID.make("gemini") })
+    let configured = 0
+    using endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
+      configured++
+      return new Response("unexpected")
+    } })
+    const model = OpenAIChat.route.with({ endpoint: { baseURL: endpoint.url.origin + "/v1" } }).model({ id: ref.id, provider: ref.providerID })
+    const resolved = SessionRunnerModel.resolved(model, {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
+      limit: { context: 10_000, output: 4096 }, settings: {},
+    })
+    yield* Effect.acquireRelease(
+      Effect.sync(() => ManagedGatewaySend.registerGuard(location, () => Effect.fail(new Error("Your organization's policy could not be verified, so this action is blocked.")))),
+      (release) => Effect.sync(release),
+    )
+    const executor = RequestExecutor.fetchLayer
+    const native = AI.layer.pipe(Layer.provide(executor))
+    const chosen = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(chosen, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
+    const failure = yield* generate.text({ model: ref, prompt: "Return OK" }).pipe(Effect.flip)
+    expect(failure.message).toContain("could not be verified")
+    expect(configured).toBe(0)
+  }),
+)
+// kilocode_change end
 
 describe("image and decision generation", () => {
   const catalog = [
@@ -323,7 +449,7 @@ describe("image and decision generation", () => {
         Provider.Info.make({
           ...Provider.Info.empty(providerID),
           activation: "enabled",
-          settings: 
+          settings:
             // A local host like LM Studio is enabled with no key.
             providerID === "lmstudio"
               ? { baseURL: "http://127.0.0.1:1234/v1", provider: "lmstudio", apiKey: "" }
@@ -369,7 +495,6 @@ describe("image and decision generation", () => {
       key: () => Effect.die("unused"),
       external: () => Effect.die("unused"),
       activate: () => Effect.die("unused"),
-      update: () => Effect.die("unused"),
       remove: () => Effect.die("unused"),
       status: () => Effect.die("unused"),
     },
@@ -442,7 +567,9 @@ describe("image and decision generation", () => {
     Layer.provide(Layer.mergeAll(mediaProviders, mediaModels, mediaIntegrations, npm, aisdk)),
   )
   const mediaIt = testEffect(
-    Generate.layer.pipe(Layer.provide(Layer.mergeAll(mediaResolver, client, mediaModels, executor))),
+    Generate.layer.pipe(
+      Layer.provide(Layer.mergeAll(mediaResolver, AI.layer.pipe(Layer.provide(executor)), mediaModels, executor, tempLocationLayer)), // kilocode_change
+    ), // kilocode_change
   )
   const ref = (providerID: string, id: string, variant?: string) =>
     Ref.make({

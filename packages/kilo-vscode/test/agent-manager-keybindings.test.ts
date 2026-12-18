@@ -34,6 +34,8 @@ describe("Agent Manager keybindings", () => {
       search: "⌘⇧F",
       previousSession: "⌘⌥↑",
       nextSession: "⌘⌥↓",
+      expandWorkers: "⌘⌥⇧→",
+      collapseWorkers: "⌘⌥⇧←",
       previousTab: "⌘⌥←",
       nextTab: "⌘⌥→",
       previousTerminal: "⌘⇧[",

@@ -1,3 +1,4 @@
+import { McpTarget } from "@opencode/core/mcp/target"
 import { expect, test } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Credential } from "@opencode/core/credential"
@@ -7,7 +8,7 @@ import { KiloMcpRefresh } from "@opencode/core/kilocode/mcp/refresh"
 import { McpClient } from "@opencode/core/mcp/client"
 import type { McpHost } from "@opencode/core/mcp/host"
 import { McpOAuth } from "@opencode/core/mcp/oauth"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Effect, Exit, Result } from "effect"
 import { hostEnvironmentLayer } from "../../fixture/environment"
 import { echoMcpHandler } from "../../fixture/mcp-echo"
 
@@ -92,16 +93,17 @@ const connect = (url: string, host?: McpHost.Host) => {
         if (row) rows.set(id, new Credential.Info({ ...row, ...updates }))
       }),
     remove: (id) => Effect.sync(() => void rows.delete(id)),
+    removeIntegration: () => Effect.die("unused Credential.removeIntegration"),
   })
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const authProvider = yield* McpOAuth.connectProvider({
           server: "axiom",
-          config,
+          target: Result.getOrThrow(McpTarget.remote("axiom", config)),
           credential: rows.get(Credential.ID.make("cred_test")),
         })
-        yield* McpClient.connect({ server: "axiom", config, directory: import.meta.dir, authProvider, host })
+        yield* McpClient.connect({ server: "axiom", target: Result.getOrThrow(McpTarget.remote("axiom", config)), directory: import.meta.dir, authProvider, host })
       }),
     ).pipe(Effect.provideService(Credential.Service, credentials), Effect.provide(hostEnvironmentLayer), Effect.exit),
   ).then((exit) => ({ exit, rows }))

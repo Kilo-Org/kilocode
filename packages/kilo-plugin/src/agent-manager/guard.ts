@@ -1,43 +1,60 @@
-import type { Context } from "@opencode/plugin/effect/plugin"
+import { Environment } from "@opencode/core/environment/index"
+import type { FileAccess } from "@opencode/core/file-access"
+import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/schema/tool"
 import { Patch } from "@opencode/util/patch"
 import { Effect, Result } from "effect"
-import { resolvePath } from "@opencode/core/file-access"
 import { assertMutablePath, MESSAGE } from "./protection"
 
-const MUTATION_TOOLS = new Set(["patch", "edit", "write"])
-
 /**
- * Rejects a mutation of the Agent Manager state file before the tool runs. The guard lives on a tool hook so the
- * upstream tools stay unchanged.
+ * Resolve once for both guards, using the same session cwd and machine rules as the file tools.
+ * Only local paths can refer to this host's scratchpads.
  */
-export const guard = (ctx: Context) =>
-  ctx.tool.hook("execute.before", (event) => {
-    if (!MUTATION_TOOLS.has(event.tool)) return Effect.void
-    return Effect.try({
-      try: () => {
-        for (const target of mutationTargets(event.tool, event.input, ctx.location.directory))
-          assertMutablePath(target)
-      },
+export const guard = Effect.fn("AgentManager.guard")(function* (
+  access: FileAccess.Interface,
+  tool: string,
+  input: unknown,
+  swarm: boolean,
+) {
+  const request = toolTargets(tool, input, swarm)
+  if (!request) return
+  const targets = yield* Effect.forEach(request.paths, (file) => access.locate(file)).pipe(
+    Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
+  )
+  if (!request.read)
+    yield* Effect.try({
+      try: () => targets.forEach((target) => assertMutablePath(target.absolute)),
       catch: () => new Tool.Error({ message: MESSAGE }),
     })
-  })
+  return {
+    read: request.read,
+    paths: targets.flatMap((target) => target.environment.id === Environment.localID ? [target.absolute] : []),
+  }
+})
 
-export function mutationTargets(tool: string, input: unknown, directory: string) {
-  if (!MUTATION_TOOLS.has(tool)) return []
-  if (tool === "patch") return patchTargets(input, directory)
-  if (!isRecord(input) || typeof input.path !== "string") return []
-  return [resolvePath(directory, input.path)]
+// Shell commands and the programs they run are subject to their own permissions.
+export function toolTargets(tool: string, input: unknown, swarm: boolean) {
+  if (!isRecord(input)) return
+  const path = typeof input.path === "string" ? input.path : undefined
+  if (tool === "patch") {
+    const paths = patchTargets(input.patchText)
+    return paths.length ? { read: false, paths } : undefined
+  }
+  if (tool === "edit" || tool === "write") return path === undefined ? undefined : { read: false, paths: [path] }
+  if (!swarm) return
+  if (tool === "read" && path !== undefined && !Skill.isUri(path)) return { read: true, paths: [path] }
+  if (tool !== "glob" && tool !== "grep") return
+  const root = tool === "glob" && (path === "undefined" || path === "null") ? undefined : path
+  return { read: true, paths: [root ?? "."] }
 }
 
-function patchTargets(input: unknown, directory: string) {
-  if (!isRecord(input) || typeof input.patchText !== "string") return []
-  const parsed = Patch.parse(input.patchText)
+function patchTargets(text: unknown) {
+  if (typeof text !== "string") return []
+  const parsed = Patch.parse(text)
   if (Result.isFailure(parsed)) return []
-  return parsed.success.flatMap((hunk) => {
-    const written = hunk.type === "update" && hunk.movePath ? [hunk.path, hunk.movePath] : [hunk.path]
-    return written.map((target) => resolvePath(directory, target))
-  })
+  return parsed.success.flatMap((hunk) =>
+    hunk.type === "update" && hunk.movePath ? [hunk.path, hunk.movePath] : [hunk.path],
+  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

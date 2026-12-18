@@ -250,7 +250,8 @@
 }
 
 .model-selector-preview--visible {
-  /* height is set inline via previewHeight signal */
+  /* Split the available space with the list until the user drags the divider. */
+  flex: 1;
   border-top-width: 0;
 }
 

@@ -2,6 +2,10 @@ import { Icon as Upstream, type IconProps as Props } from "@opencode-ai/ui/icon"
 import { Show, splitProps } from "solid-js"
 
 const icons: Record<string, { path: string; viewBox: string }> = {
+  "clear-all": {
+    viewBox: "0 0 16 16",
+    path: `<path d="M1.5 3.5H14.5M1.5 7.5H7.5M1.5 11.5H6.5M9.5 8.5L14.5 13.5M14.5 8.5L9.5 13.5" stroke="currentColor" stroke-linecap="round"/>`,
+  },
   "circle-x-outline": {
     viewBox: "0 0 20 20",
     path: `<path d="M7.5 7.5L12.5 12.5M12.5 7.5L7.5 12.5M18.3333 10C18.3333 14.6024 14.6024 18.3333 10 18.3333C5.39763 18.3333 1.66667 14.6024 1.66667 10C1.66667 5.39763 5.39763 1.66667 10 1.66667C14.6024 1.66667 18.3333 5.39763 18.3333 10Z" stroke="currentColor" stroke-linecap="square"/>`,

@@ -1,22 +1,23 @@
 import { expect, test } from "bun:test"
-import { KiloPlugins, KiloPostPlugins } from "../src/index"
+import { KiloPostPlugins, KiloPlugins } from "../src/index"
 
 test("Gateway modes override built-in agents before config, and post-config steps keep policy, the ceiling, options and the free-tier filter", () => {
   expect(KiloPlugins.map((plugin) => plugin.id)).toEqual([
     "kilocode.handshake",
+    "kilocode.project-rules",
     "kilocode.auto-approve",
     "kilo.agent",
     "kilocode.plan",
     "kilocode.goal",
     "kilocode.request-identity",
-    "kilocode.gateway",
+    "kilocode.gateway.managed",
     "kilocode.provider-usage",
     "kilocode.openai",
     "kilocode.marketplace",
     "kilocode.flow",
-    "kilocode.session-sync",
     "kilocode.remote",
     "kilocode.skill",
+    "kilocode.home-memory",
     "kilocode.skill-config",
     "kilocode.agent",
     "kilocode.read",
@@ -31,11 +32,13 @@ test("Gateway modes override built-in agents before config, and post-config step
     "kilocode.settings",
     "kilocode.branch-name",
     "kilocode.agent-manager",
+    "kilocode.terminal-activity",
     "kilocode.background-jobs",
     "kilocode.session-drain",
+    "kilocode.retention",
+    "kilocode.session-sync",
     "kilocode.recall",
     "kilocode.indexing",
-    "kilocode.pages",
     "kilocode.review",
     "kilocode.question",
     "kilocode.wakeup",
@@ -43,14 +46,16 @@ test("Gateway modes override built-in agents before config, and post-config step
     "kilocode.recap",
   ])
   expect(KiloPostPlugins.map((plugin) => plugin.id)).toEqual([
-    "kilocode.gateway.policy",
     "kilo.agent.ceiling",
+    "kilocode.gateway.policy",
+    "kilocode.gateway.organization-policy",
     "kilocode.gateway.options",
     "kilocode.gateway.opencode-free-tier",
     "kilocode.request-identity.referer",
     "kilocode.sandbox",
     "kilocode.subagent-delegation",
     "kilocode.soul",
+    "kilocode.project-ignore",
   ])
   expect([...KiloPlugins, ...KiloPostPlugins].every((plugin) => typeof plugin.effect === "function")).toBe(true)
 })

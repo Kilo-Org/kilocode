@@ -7,8 +7,8 @@
  */
 
 import * as fs from "fs"
-import * as os from "os"
 import * as path from "path"
+import { cleanEnvPath, cleanHome } from "../../util/env-paths"
 
 const DAY = 24 * 60 * 60 * 1000
 /** How long to wait before retrying an avatar that failed to download. */
@@ -50,7 +50,7 @@ export function origin(root: string): string | undefined {
 }
 
 function dir() {
-  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache")
+  const base = cleanEnvPath(process.env.XDG_CACHE_HOME) ?? path.join(cleanHome(), ".cache")
   return path.join(base, "kilo", "project-avatars")
 }
 

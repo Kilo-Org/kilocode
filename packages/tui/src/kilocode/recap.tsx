@@ -1,9 +1,10 @@
-// Session recap card in `session.composer.top`: triggers `kilocode.recap.check` when returning after focus blur,
-// session tab switches, or idle time, and stays in sync via `rpc.kilocode.recap.updated`.
+// Session recap card in `session.composer.top`: reports `kilocode.recap.seen` while a session is on screen and calls
+// `kilocode.recap.check` when returning to it, and stays in sync via `rpc.kilocode.recap.updated`. The server decides
+// whether the session was out of sight long enough for a recap.
 import { dict } from "@kilocode/kilo-i18n/en"
 import type { Plugin } from "@opencode/plugin/tui"
 import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
-import { createEffect, createRoot, createSignal, on, onCleanup, Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { usePromptRef } from "../context/prompt"
 import { useTheme } from "../context/theme"
 import { SplitBorder } from "../ui/border"
@@ -13,23 +14,32 @@ type Location = { location: { directory: string } } | undefined
 
 const DUMMY_SESSION = "dummy"
 // Terminals without focus reporting cannot tell an idle prompt from a focused one, so only a long typing gap counts
-// as away. Shorter gaps are ordinary typing and must not send a check per keystroke.
+// as a possible return. Shorter gaps are ordinary typing and must not send a check per keystroke.
 const KEYPRESS_AWAY_MS = 30_000
+// How often an on-screen session refreshes its last-seen time; well below the away threshold.
+export const SEEN_INTERVAL_MS = 60_000
 
 function visible(state: State | null | undefined): State | undefined {
   if (!state || state.status === "dismissed") return undefined
   return state
 }
 
-/** Per-session recap store with token guards so stale reads cannot overwrite newer SSE updates or dismissals. */
+/**
+ * Per-session recap store with token guards so stale reads cannot overwrite newer SSE updates or dismissals.
+ * An automatic recap belongs to one return: it is only taken from a check (or updates to one already shown), and
+ * leaving the session forgets it, so reopening a session does not bring back an old recap.
+ */
 export function createRecapStore(input: {
   stored: (sessionID: string) => string | undefined
   get: (sessionID: string, location: Location) => Promise<State | null>
-  check: (sessionID: string, awayMs: number | undefined, location: Location) => Promise<State | null>
+  check: (sessionID: string, location: Location) => Promise<State | null>
   dismiss: (sessionID: string, location: Location) => Promise<unknown>
 }) {
   const [items, setItems] = createSignal<ReadonlyMap<string, State>>(new Map())
   const versions = new Map<string, number>()
+  // One ticket per running check, so a check that settles after `forget` cannot clear a newer check's marker.
+  const checking = new Map<string, Set<number>>()
+  let tickets = 0
 
   const location = (sessionID: string): Location => {
     const directory = input.stored(sessionID)
@@ -38,8 +48,10 @@ export function createRecapStore(input: {
 
   const version = (sessionID: string) => versions.get(sessionID) ?? 0
 
-  const apply = (sessionID: string, state: State | null | undefined) => {
+  // `adopt` lets an automatic recap appear where none is shown; otherwise it can only update one already shown.
+  const apply = (sessionID: string, state: State | null | undefined, adopt: boolean) => {
     const next = visible(state)
+    if (next?.source === "auto" && !adopt && !items().has(sessionID)) return
     setItems((current) => {
       const existing = current.get(sessionID)
       if (!next && !existing) return current
@@ -52,32 +64,49 @@ export function createRecapStore(input: {
 
   const set = (sessionID: string, state: State | null | undefined) => {
     versions.set(sessionID, version(sessionID) + 1)
-    apply(sessionID, state)
+    apply(sessionID, state, checking.has(sessionID))
   }
 
   const load = (sessionID: string) => {
     const start = version(sessionID)
     return input.get(sessionID, location(sessionID)).then(
       (state) => {
-        if (version(sessionID) === start) apply(sessionID, state)
+        if (version(sessionID) === start) apply(sessionID, state, false)
       },
       () => undefined,
     )
   }
 
-  const check = (sessionID: string, awayMs?: number) => {
+  const check = (sessionID: string) => {
     const start = version(sessionID)
-    return input.check(sessionID, awayMs, location(sessionID)).then(
-      (state) => {
-        if (state && version(sessionID) === start) apply(sessionID, state)
-      },
-      () => undefined,
-    )
+    const running: Set<number> = checking.get(sessionID) ?? new Set()
+    const ticket = ++tickets
+    running.add(ticket)
+    checking.set(sessionID, running)
+    return input
+      .check(sessionID, location(sessionID))
+      .then(
+        (state) => {
+          if (state && version(sessionID) === start) apply(sessionID, state, true)
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        running.delete(ticket)
+        if (running.size === 0 && checking.get(sessionID) === running) checking.delete(sessionID)
+      })
   }
 
   const dismiss = (sessionID: string) => {
     set(sessionID, null)
     return input.dismiss(sessionID, location(sessionID)).catch(() => undefined)
+  }
+
+  // Invalidate the session's checks too, so a generation that finishes after the user left cannot appear.
+  const forget = (sessionID: string) => {
+    if (items().get(sessionID)?.source === "manual") return
+    checking.delete(sessionID)
+    set(sessionID, null)
   }
 
   return {
@@ -86,52 +115,69 @@ export function createRecapStore(input: {
     load,
     check,
     dismiss,
+    forget,
   }
 }
 
-/** Tracks terminal blur/focus, per-session tab away durations, and idle fallback when DECSET 1004 is unavailable. */
-export function createAwayTracker(input: {
+/**
+ * Reports when the user returns to a session, leaves it, and is still looking at it. Terminal focus reporting
+ * (DECSET 1004) decides whether the session is on screen; without it, keypresses stand in for presence.
+ */
+export function createPresenceTracker(input: {
   now?: () => number
-  onReturn: (sessionID: string, awayMs: number | undefined) => void
+  onReturn: (sessionID: string) => void
+  onLeave: (sessionID: string) => void
+  onSeen: (sessionID: string) => void
 }) {
   const now = input.now ?? Date.now
-  const hiddenAt = new Map<string, number>()
   let focusSupported = false
-  let blurredAt: number | undefined
+  let focused = true
   let lastActivityAt = now()
+  let lastSeenAt = now()
   let activeSession: string | undefined
 
   return {
     setSession(next: string | undefined) {
       if (activeSession === next) return
-      const previous = activeSession
-      if (previous) hiddenAt.set(previous, now())
+      if (activeSession) input.onLeave(activeSession)
       activeSession = next
-      if (!next) return
-      const hidden = hiddenAt.get(next)
-      hiddenAt.delete(next)
-      const awayMs = hidden !== undefined ? Math.max(0, now() - hidden) : undefined
-      input.onReturn(next, awayMs)
+      lastActivityAt = now()
+      lastSeenAt = lastActivityAt
+      if (next) input.onReturn(next)
     },
     onBlur() {
       focusSupported = true
-      if (blurredAt === undefined) blurredAt = now()
+      if (!focused) return
+      focused = false
+      if (activeSession) input.onSeen(activeSession)
     },
     onFocus() {
       focusSupported = true
-      const started = blurredAt
-      blurredAt = undefined
+      if (focused) return
+      focused = true
       lastActivityAt = now()
-      if (started === undefined || !activeSession) return
-      input.onReturn(activeSession, Math.max(0, lastActivityAt - started))
+      lastSeenAt = lastActivityAt
+      if (activeSession) input.onReturn(activeSession)
     },
     onKeypress() {
       const current = now()
-      const elapsed = Math.max(0, current - lastActivityAt)
+      const elapsed = current - lastActivityAt
       lastActivityAt = current
-      if (!focusSupported && activeSession && elapsed >= KEYPRESS_AWAY_MS) {
-        input.onReturn(activeSession, elapsed)
+      if (focusSupported || !activeSession) return
+      if (elapsed >= KEYPRESS_AWAY_MS) {
+        lastSeenAt = current
+        input.onReturn(activeSession)
+        return
       }
+      if (current - lastSeenAt < SEEN_INTERVAL_MS) return
+      lastSeenAt = current
+      input.onSeen(activeSession)
+    },
+    /** Called every SEEN_INTERVAL_MS; refreshes last-seen while a focus-reporting terminal shows the session. */
+    tick() {
+      if (!focusSupported || !focused || !activeSession) return
+      lastSeenAt = now()
+      input.onSeen(activeSession)
     },
   }
 }
@@ -141,13 +187,15 @@ export function recap(context: Plugin.Context) {
   const store = createRecapStore({
     stored: (sessionID) => context.data.session.get(sessionID)?.location.directory,
     get: (sessionID, location) => rpc.get({ sessionID }, location),
-    check: (sessionID, awayMs, location) =>
-      rpc.check(awayMs === undefined ? { sessionID } : { sessionID, awayMs }, location),
+    check: (sessionID, location) => rpc.check({ sessionID }, location),
     dismiss: (sessionID, location) => rpc.dismiss({ sessionID }, location),
   })
+  const seen = (sessionID: string) => {
+    const directory = context.data.session.get(sessionID)?.location.directory
+    void rpc.seen({ sessionID }, directory ? { location: { directory } } : undefined).catch(() => undefined)
+  }
 
-  let readDraft: (() => string) | undefined
-  const hasDraft = () => (readDraft?.().trim().length ?? 0) > 0
+  let composerEmpty: (() => boolean) | undefined
 
   const activeSession = () => {
     const route = context.ui.router.current()
@@ -155,16 +203,26 @@ export function recap(context: Plugin.Context) {
     return route.sessionID
   }
 
-  const tracker = createAwayTracker({
-    onReturn: (sessionID, awayMs) => {
-      if (hasDraft()) return
-      void store.check(sessionID, awayMs)
+  const tracker = createPresenceTracker({
+    onReturn: (sessionID) => {
+      // A check also marks the session seen, so a skipped check must still report it.
+      if (!composerEmpty?.()) {
+        seen(sessionID)
+        return
+      }
+      void store.check(sessionID)
     },
+    onLeave: (sessionID) => {
+      seen(sessionID)
+      store.forget(sessionID)
+    },
+    onSeen: seen,
   })
 
   const onBlur = () => tracker.onBlur()
   const onFocus = () => tracker.onFocus()
   const onKeypress = () => tracker.onKeypress()
+  const heartbeat = setInterval(() => tracker.tick(), SEEN_INTERVAL_MS)
 
   context.renderer.on("blur", onBlur)
   context.renderer.on("focus", onFocus)
@@ -173,33 +231,45 @@ export function recap(context: Plugin.Context) {
   const offEvent = rpc.events.on("updated", (event) => {
     store.set(event.data.sessionID, event.data.recap)
   })
-  const offConnected = context.data.on("server.connected", () => {
+  const reload = () => {
     const id = activeSession()
     if (id) void store.load(id)
-  })
-
-  const disposeRoot = createRoot((dispose) => {
-    createEffect(
-      on(activeSession, (id) => {
-        if (id) void store.load(id)
-        tracker.setSession(id)
-      }),
-    )
-    return dispose
-  })
+  }
+  const offConnected = context.data.on("server.connected", reload)
+  // The initial read can precede RPC registration on a cold Location.
+  const offPlugins = context.data.on("plugin.updated", reload)
+  // `get` follows the effective setting, so a config edit must show or hide the saved recap without a remount.
+  const offConfig = context.data.on("config.updated", reload)
 
   context.ui.slot({
     append: "session.composer.top",
     render(props) {
       const promptRef = usePromptRef()
-      createEffect(() => {
-        readDraft = () => promptRef.current?.current.text ?? ""
-        onCleanup(() => {
-          readDraft = undefined
+      const empty = () => promptRef.observe()?.current.text.trim() === ""
+      const [mounted, setMounted] = createSignal(false)
+      onMount(() => {
+        const id = props.sessionID
+        if (id === DUMMY_SESSION) return
+        composerEmpty = empty
+        // The sibling Prompt restores its stashed text in onMount, after this slot mounts.
+        queueMicrotask(() => {
+          if (composerEmpty !== empty || id !== activeSession()) return
+          setMounted(true)
+          void store.load(id)
+          tracker.setSession(id)
         })
       })
+      onCleanup(() => {
+        if (composerEmpty !== empty) return
+        composerEmpty = undefined
+        tracker.setSession(undefined)
+      })
+      const card = () => {
+        const state = store.get(props.sessionID)
+        return state?.source === "auto" && !(mounted() && empty()) ? undefined : state
+      }
       return (
-        <Show when={store.get(props.sessionID)}>
+        <Show when={card()}>
           {(state) => <RecapCard state={state()} onDismiss={() => void store.dismiss(props.sessionID)} />}
         </Show>
       )
@@ -233,9 +303,11 @@ export function recap(context: Plugin.Context) {
   })
 
   return () => {
-    disposeRoot()
+    clearInterval(heartbeat)
     offEvent()
     offConnected()
+    offPlugins()
+    offConfig()
     context.renderer.off("blur", onBlur)
     context.renderer.off("focus", onFocus)
     context.renderer.keyInput.off("keypress", onKeypress)

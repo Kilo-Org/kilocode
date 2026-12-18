@@ -708,7 +708,13 @@ export const dict = {
   "profile.expired": "Dit Kilo-login er udløbet eller tilbagekaldt. Log ind igen for at fortsætte.",
   "profile.unavailable": "Din Kilo-profil kunne ikke indlæses. Kilo er muligvis ikke tilgængelig lige nu.",
   "profile.stale": "Din profil kunne ikke opdateres. Viser de senest indlæste oplysninger.",
+  "profile.rateLimited": "For mange loginforsøg. Prøv igen om {{seconds}} sekunder.",
   "profile.action.login": "Log ind med Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Opdatér saldo",
   "profile.usage.title": "Abonnementer og forbrug",
@@ -767,9 +773,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Gør websøgning tilgængelig for modeller fra alle udbydere.",
   "settings.checkpoints.title": "Kontrolpunkter",
   "settings.display.title": "Visning",
-  "settings.autocomplete.title": "Autofuldførelse",
-  "settings.autocomplete.model.title": "Autocomplete-model",
-  "settings.autocomplete.model.description": "Vælg den model, der bruges til inline kodefuldførelse",
   "settings.notifications.title": "Notifikationer",
   "settings.context.title": "Kontekst",
 
@@ -937,14 +940,6 @@ export const dict = {
 
   "common.add": "Tilføj",
 
-  "settings.autocomplete.autoTrigger.title": "Aktiver automatisk inline-fuldførelse",
-  "settings.autocomplete.autoTrigger.description": "Vis automatisk inline-fuldførelsesforslag under indtastning",
-  "settings.autocomplete.smartKeybinding.title": "Aktiver smart inline-opgave-tastaturgenvej",
-  "settings.autocomplete.smartKeybinding.description": "Brug en smart tastaturgenvej til at udløse inline-opgaver",
-  "settings.autocomplete.chatAutocomplete.title": "Aktiver chat-autofuldførelse",
-  "settings.autocomplete.chatAutocomplete.description": "Vis autofuldførelsesforslag i chatfeltet",
-  "settings.autocomplete.modelsHint":
-    "For at vælge hvilken model der bruges til autofuldførelse, se Modelindstillinger.",
   "settings.notifications.sounds": "Lyde",
   "settings.notifications.enable.title": "Aktivér lydnotifikationer",
   "settings.notifications.enable.description":
@@ -977,6 +972,11 @@ export const dict = {
   "settings.experimental.batch.description": "Aktiver batchbehandling af flere værktøjskald",
   "settings.experimental.imageGeneration.title": "Billedgenerering",
   "settings.experimental.imageGeneration.description": "Aktiver AI-billedgenerering",
+  "settings.agentBehaviour.delegation.title": "Delegering til underagenter",
+  "settings.agentBehaviour.delegation.description": "Hvornår Kilo bruger baggrundsunderagenter. Automatisk er standard og giver ikke tilladelser eller sætter en grænse for antal agenter.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Kun efter anmodning",
+  "settings.agentBehaviour.delegation.auto": "Automatisk",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Foretræk parallelt arbejde",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Del et board mellem en hovedsession og dens underagenter til opgaveløsning, herunder indlejrede underagenter. Brug det til parallelle løsningsforsøg eller arbejdsopgaver, der supplerer hinanden, ikke til alle opgaver.",
@@ -1001,6 +1001,9 @@ export const dict = {
     "Stemmeinput er ikke tilgængelig i fjernvinduer. Åbn Kilo i et lokalt vindue for at bruge mikrofonen.",
   "settings.models.speechToTextModel.title": "Model til tale til tekst",
   "settings.models.speechToTextModel.description": "Vælg Kilo Gateway-transskriptionsmodellen til stemmeinput.",
+  "settings.experimental.swarmWorktrees.title": "Worktrees til Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Lad Kilo uddelegere opgaver til agenter i separate Git-worktrees og følge deres pull requests.",
   "settings.experimental.nativeNotebookTools.title": "Indbyggede notebook-værktøjer",
   "settings.experimental.nativeNotebookTools.description":
     "Aktivér eksperimentelle værktøjer til at læse, redigere og køre VS Code-notebooks",
@@ -1247,6 +1250,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Behold sessioner i (dage)",
   "settings.autoCleanup.defaultRetention.description":
     "Hvor længe sessionshistorik bevares, før automatisk oprydning sletter den.",
+  "settings.autoCleanup.defaultRetention.invalid": "Angiv et helt antal dage fra 1 til {{max}}.",
   "settings.autoCleanup.lastRun.title": "Sidste oprydning",
   "settings.autoCleanup.lastRun.never": "Aldrig kørt",
   "settings.autoCleanup.result":
@@ -1322,8 +1326,7 @@ export const dict = {
 
   "settings.display.preview.title": "Forhåndsvisning",
   "settings.display.presets.title": "Visningsforudindstillinger",
-  "settings.display.presets.description":
-    "Ændrer visningsindstillingerne nedenfor, ikke tilladelser. Gem for at anvende.",
+  "settings.display.presets.description": "Ændrer visningsindstillingerne nedenfor, ikke tilladelser.",
   "settings.display.preview.model": "Eksempelmodel",
   "settings.display.preview.prompt": "Fjern overflødige mellemrum fra hilsenen, og kontroller testene.",
   "settings.display.preview.reasoning":
@@ -1344,6 +1347,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Foldet ud",
   "settings.display.reasoningDisplay.preview": "Forhåndsvisning",
   "settings.display.reasoningDisplay.headline": "Overskrift",
+  "settings.display.chatMaxWidth.title": "Maksimal sessionsbredde",
+  "settings.display.chatMaxWidth.description": "Bredde i tegn (ch). Skriv 0 for fuld bredde, eller ryd feltet for at nulstille.",
   "settings.display.shiftTabCycle.title": "Skift ræsonnementsindsats med Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Tryk på Shift+Tab i et promptindtastningsfelt for at skifte til næste niveau af ræsonnementsindsats. Deaktivér for at beholde Shift+Tab til tastaturnavigation af fokus.",
@@ -1372,6 +1377,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Vis genereringshastighed",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatiske sessionsopsummeringer",
+  "settings.display.sessionRecap.description": "Vis en opsummering, når du vender tilbage til en session efter en pause.",
   "settings.display.autoApprovalReason.title": "Vis grund til automatisk godkendelse",
   "settings.display.autoApprovalReason.description":
     "Viser, hvorfor et værktøjskald blev automatisk godkendt, f.eks. en matchende tilladelsesregel eller en agentstandard.",

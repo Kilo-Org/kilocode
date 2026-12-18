@@ -59,6 +59,9 @@ Object.assign(globalThis, {
 })
 
 const replies: Promise<void>[] = []
+const { createAutoApproveFailures } = await import("../../src/auto-approve-state")
+const failures = createAutoApproveFailures()
+let approvalRequests = 0
 // What the host would read from the config when it answers a sandbox default request.
 let hostDefault = true
 // The host answers over the extension relay, so every reply lands after the frame that asked for it.
@@ -72,8 +75,10 @@ const reply = (message: unknown) =>
 Object.assign(globalThis, {
   acquireVsCodeApi: () => ({
     postMessage: (message: { type: string }) => {
-      if (message.type === "requestAutoApproveState")
-        replies.push(reply({ type: "autoApproveStateLoaded", value: true }))
+      if (message.type === "requestAutoApproveState") {
+        approvalRequests++
+        replies.push(reply(failures.snapshot(true)))
+      }
       if (message.type === "speechToTextConfig") replies.push(reply({ type: "speechToTextConfigLoaded", status }))
       if (message.type === "requestSandboxDefault")
         replies.push(reply({ type: "sandboxDefaultLoaded", explicit: hostDefault }))
@@ -84,11 +89,10 @@ Object.assign(globalThis, {
 })
 
 const { render } = await import("solid-js/web")
-const { VSCodeProvider } = await import("../../webview-ui/src/context/vscode")
+const { VSCodeProvider, useVSCode } = await import("../../webview-ui/src/context/vscode")
 const { LanguageProvider } = await import("../../webview-ui/src/context/language")
 const { SpeechToTextStatusProvider } = await import("../../webview-ui/src/components/speech-to-text/status")
 const { V2Scope } = await import("../../webview-ui/src/v2/client")
-const { createAutoApprove } = await import("../../webview-ui/src/v2/auto-approve")
 const { createSandbox } = await import("../../webview-ui/src/v2/sandbox")
 const { PromptInput } = await import("../../webview-ui/src/v2/prompt")
 const { post } = await import("../../webview-ui/src/utils/webview-message")
@@ -125,14 +129,15 @@ const workspace = (directory: string) =>
     },
   }) as never
 
-function Composer(props: { session: string }) {
-  const autoApprove = createAutoApprove()
+function Composer(props: { session: string; running?: boolean; questioning?: boolean }) {
+  const autoApprove = useVSCode().autoApprove
   const confinement = createSandbox({ session: () => props.session })
   return (
     <PromptInput
       session={props.session}
       draftKey={props.session}
-      running={false}
+      running={props.running === true}
+      questioning={props.questioning}
       disabled={false}
       onSend={async () => true}
       onStop={() => undefined}
@@ -307,5 +312,70 @@ assert.equal(
   "the first prompt uses the default read after the remount",
 )
 secondDraft.dispose()
+
+const question = isolate({ child: () => <Composer session="ses_question" running questioning /> })
+const input = question.root.querySelector<HTMLTextAreaElement>("textarea.prompt-input")!
+input.value = "Also handle division by zero."
+input.dispatchEvent(new Event("input", { bubbles: true }))
+assert.ok(question.root.querySelector('button[aria-label="Send"][data-icon="send"]:not(:disabled)'), "a question reply offers Send")
+question.dispose()
+
+// History unmounts the session view while the webview provider keeps receiving host messages.
+const { createSignal, Show } = await import("solid-js")
+const { createPermissionPresentation } = await import("../../webview-ui/src/v2/permission-presentation")
+const [chat, setChat] = createSignal(true)
+const [pending, setPending] = createSignal(["per_a"])
+function Dock() {
+  const approval = useVSCode().autoApprove
+  const visible = createPermissionPresentation({
+    session: () => "ses_a",
+    requests: () => pending().map((id) => ({ id, sessionID: "ses_a", action: "shell", resources: ["pwd"] })),
+    autoApprove: approval.enabled,
+    failed: approval.failed,
+  })
+  return <span>{visible()?.id}</span>
+}
+const history = isolate({
+  child: () => (
+    <Show when={chat()}>
+      <Dock />
+    </Show>
+  ),
+})
+assert.equal(history.root.textContent, "")
+const requests = approvalRequests
+failures.record("per_a")
+post(failures.snapshot(true), window)
+assert.equal(history.root.textContent, "per_a")
+setChat(false)
+assert.equal(history.root.textContent, "")
+failures.record("per_b")
+post(failures.snapshot(false), window)
+setChat(true)
+assert.equal(approvalRequests, requests)
+setPending(["per_c"])
+assert.equal(history.root.textContent, "per_c")
+post(failures.snapshot(true), window)
+assert.equal(history.root.textContent, "per_c", "enabling preserves the active dock")
+setPending(["per_d"])
+assert.equal(history.root.textContent, "")
+setPending(["per_a"])
+assert.equal(history.root.textContent, "per_a")
+setPending(["per_b"])
+assert.equal(history.root.textContent, "per_b")
+history.dispose()
+
+// A replacement webview receives failures from both before and during startup.
+failures.record("per_closed")
+failures.record("per_starting")
+setPending(["per_closed", "per_starting"])
+const reopened = isolate({ child: () => <Dock /> })
+assert.equal(reopened.root.textContent, "")
+assert.equal(approvalRequests, requests + 1)
+await Promise.all(replies)
+assert.equal(reopened.root.textContent, "per_closed")
+setPending(["per_starting"])
+assert.equal(reopened.root.textContent, "per_starting")
+reopened.dispose()
 
 await window.happyDOM.close()

@@ -1,12 +1,13 @@
 export * as RecapGenerate from "./generate"
 
+import type { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import type { Model } from "@opencode/schema/model"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { Cause, Duration, Effect, Option } from "effect"
 
-export const DEFAULT_AWAY_MS = 3 * 60_000
+export const DEFAULT_AWAY_MS = 30 * 60_000
 export const DEFAULT_MIN_TURNS = 3
-export const MAX_CHARS = 400
+export const MAX_CHARS = 160
 export const MAX_TRANSCRIPT_CHARS = 14_000
 const MAX_ANCHOR_CHARS = 3_500
 const MAX_COMPACTION_CHARS = 3_000
@@ -16,24 +17,19 @@ const MAX_ASSISTANT_TEXT_CHARS = 1_500
 const MAX_TOOL_CHARS = 220
 const MAX_TOOLS_PER_MESSAGE = 6
 const TIMEOUT = Duration.seconds(20)
+const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" })
 
 export const PROMPT = [
   "Write a brief orientation recap for a user returning to this session after stepping away (do not continue the conversation or ask the user questions).",
-  "Write 1-2 short plain sentences (strictly under 400 characters, no markdown, no bullets, no headings).",
+  `Write one complete, plain sentence of about 10–14 words, at most ${MAX_CHARS} characters. End with sentence punctuation, never an ellipsis.`,
+  "No markdown, bullets, headings, or introductory phrases.",
   "Start by stating the high-level task — what the user is building, fixing, or investigating, not low-level implementation details.",
   "Then state the concrete next step or where things paused. Skip status reports, file lists, and commit recaps.",
 ].join(" ")
 
-export interface Settings {
-  readonly enabled: boolean
+export interface Settings extends KiloRecapRpc.Settings {
   readonly awayMs: number
   readonly minTurns: number
-}
-
-export interface ConfigInput {
-  readonly enabled?: boolean
-  readonly away_minutes?: number
-  readonly min_turns?: number
 }
 
 export interface Runtime {
@@ -41,22 +37,21 @@ export interface Runtime {
   readonly text: (input: {
     readonly prompt: string
     readonly system: string
-    readonly temperature: number
     readonly model?: Model.Ref
   }) => Effect.Effect<string, unknown>
 }
 
 export function resolveSettings(
-  config: ConfigInput,
+  config: KiloRecapRpc.ConfigObject & { source?: KiloRecapRpc.Settings["source"] },
   env: Readonly<Record<string, string | undefined>> = {},
 ): Settings {
   const raw = env.KILO_SESSION_RECAP?.trim().toLowerCase()
-  const enabled =
+  const override =
     raw === "0" || raw === "false"
       ? false
       : raw === "1" || raw === "true"
         ? true
-        : (config.enabled ?? true)
+        : undefined
   const awayMs =
     typeof config.away_minutes === "number" && Number.isFinite(config.away_minutes) && config.away_minutes > 0
       ? Math.round(config.away_minutes * 60_000)
@@ -65,7 +60,12 @@ export function resolveSettings(
     typeof config.min_turns === "number" && Number.isFinite(config.min_turns) && config.min_turns >= 1
       ? Math.floor(config.min_turns)
       : DEFAULT_MIN_TURNS
-  return { enabled, awayMs, minTurns }
+  return {
+    enabled: override ?? config.enabled ?? true,
+    source: override === undefined ? (config.source ?? "default") : "environment",
+    awayMs,
+    minTurns,
+  }
 }
 
 function isCompletedCompaction(
@@ -216,7 +216,7 @@ function clipBalanced(text: string, max: number) {
   return `${text.slice(0, head)} … ${text.slice(-tail)}`
 }
 
-/** Normalize model output into plain inline prose capped at MAX_CHARS on a word boundary. */
+/** Keep the opening sentence only when it fits in full. */
 export function clean(raw: string) {
   const stripped = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
@@ -224,12 +224,9 @@ export function clean(raw: string) {
     .trim()
     .replace(/^(?:recap|summary)\s*:\s*/i, "")
     .trim()
-  if (!stripped) return null
-  if (stripped.length <= MAX_CHARS) return stripped
-  const slice = stripped.slice(0, MAX_CHARS - 1)
-  const boundary = slice.lastIndexOf(" ")
-  const cut = boundary > MAX_CHARS * 0.6 ? slice.slice(0, boundary) : slice
-  return `${cut.replace(/[.,;:\s]+$/, "")}…`
+  const sentence = sentences.segment(stripped).containing(0)?.segment.trim()
+  if (!sentence || sentence.length > MAX_CHARS || /…|\.{3}/u.test(sentence)) return null
+  return /\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u.test(sentence) ? sentence : null
 }
 
 export const generate = Effect.fn("RecapGenerate.generate")(function* (
@@ -247,7 +244,6 @@ export const generate = Effect.fn("RecapGenerate.generate")(function* (
     .text({
       system: PROMPT,
       prompt: `Recent session conversation (oldest to newest):\n\n${transcript}`,
-      temperature: 0.2,
       ...(model ? { model } : {}),
     })
     .pipe(

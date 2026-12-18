@@ -30,7 +30,7 @@ import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
-import { KiloPlugin } from "@opencode/core/plugin/provider/kilo"
+import { KiloPlugin } from "@opencode/core/plugin/provider/attribution"
 import { Provider } from "@opencode/core/provider"
 import { Reference } from "@opencode/core/reference"
 import { Rpc } from "@opencode/core/rpc"
@@ -135,6 +135,8 @@ const npmLayer = Layer.succeed(
     resolve: (name) => Effect.succeed({ directory: "", name }),
     check: () => Effect.succeed(false),
     update: (name) => Effect.succeed({ directory: "", name }),
+    follows: () => Effect.succeed(false),
+    reject: () => Effect.succeed(false),
     which: () => Effect.undefined,
   }),
 )
@@ -146,6 +148,7 @@ const generateLayer = Layer.succeed(
     image: () => Effect.die("unused"),
     decisions: () => Effect.die("unused"),
     video: {
+      cancel: () => Effect.die("unused"),
       start: () => Effect.die("unused"),
       status: () => Effect.die("unused"),
       result: () => Effect.die("unused"),

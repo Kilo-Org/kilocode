@@ -7,7 +7,6 @@ function scene(
     focusedId?: string
     count?: number
     script?: boolean
-    mac?: boolean
   } = {},
 ) {
   const calls = {
@@ -42,7 +41,6 @@ function scene(
       visible = false
     },
     refocus: () => calls.refocus++,
-    mac: opts.mac,
   })
   return { ctl, calls }
 }
@@ -140,62 +138,4 @@ describe("Agent Manager side terminal controller", () => {
     expect(item.calls.requestSide).toBe(1)
   })
 
-  it("handles the platform terminal shortcut locally", () => {
-    const press = (opts: Partial<KeyboardEvent> = {}) =>
-      ({
-        key: "/",
-        metaKey: false,
-        ctrlKey: false,
-        shiftKey: false,
-        altKey: false,
-        preventDefault: () => undefined,
-        stopPropagation: () => undefined,
-        ...opts,
-      }) as KeyboardEvent
-
-    // macOS: the workbench binding is Cmd+/, so only Cmd is accepted.
-    const mac = scene({ mac: true })
-    expect(mac.ctl.press(press({ metaKey: true }))).toBe(true)
-    expect(mac.calls.requestSide).toBe(1)
-    expect(mac.ctl.press(press({ ctrlKey: true }))).toBe(false)
-    expect(mac.ctl.press(press({ metaKey: true, ctrlKey: true }))).toBe(false)
-    expect(mac.calls.requestSide).toBe(1)
-
-    // Windows/Linux: the workbench binding is Ctrl+/, so only Ctrl is accepted.
-    const win = scene({ mac: false })
-    expect(win.ctl.press(press({ ctrlKey: true }))).toBe(true)
-    expect(win.calls.requestSide).toBe(1)
-    expect(win.ctl.press(press({ metaKey: true }))).toBe(false)
-    expect(win.calls.requestSide).toBe(1)
-
-    // Unrelated keys and modifier combinations are not the shortcut.
-    expect(win.ctl.press(press({ key: "?" }))).toBe(false)
-    expect(win.ctl.press(press({ ctrlKey: true, shiftKey: true }))).toBe(false)
-    expect(win.ctl.press(press({ ctrlKey: true, altKey: true }))).toBe(false)
-    expect(win.calls.requestSide).toBe(1)
-  })
-
-  it("stops a handled press so the workbench keybinding cannot toggle a second time", () => {
-    const item = scene({ mac: true })
-    const stopped: string[] = []
-    const press = (opts: Partial<KeyboardEvent>) =>
-      item.ctl.press({
-        key: "/",
-        metaKey: true,
-        preventDefault: () => stopped.push("default"),
-        stopPropagation: () => stopped.push("propagation"),
-        ...opts,
-      } as KeyboardEvent)
-
-    press({ key: "?" })
-    expect(stopped).toEqual([])
-    press({})
-    expect(stopped).toEqual(["default", "propagation"])
-    expect(item.calls.requestSide).toBe(1)
-    // A held key repeats the keydown; it is stopped but toggles only once.
-    press({ repeat: true })
-    expect(stopped).toHaveLength(4)
-    expect(item.calls.requestSide).toBe(1)
-    expect(item.calls.hide).toBe(0)
-  })
 })

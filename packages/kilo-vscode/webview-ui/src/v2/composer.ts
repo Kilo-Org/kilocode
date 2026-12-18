@@ -1,5 +1,5 @@
 import type { JsonValue } from "@opencode/client"
-import { onCleanup } from "solid-js"
+import { createEffect, on, onCleanup } from "solid-js"
 import type { PromptAttachment } from "../../../src/protocol"
 import type { ComposerDraft } from "./revert"
 
@@ -49,11 +49,12 @@ export function createComposerQueue() {
   return { ready, push }
 }
 
-/** Hands the composer to its owner and clears it when the composer disposes. */
+/** A mounted composer can still be waiting for its connection and handshake. Keep host requests queued until then. */
 export function registerComposer(
   report: ((composer: ComposerHandle | undefined) => void) | undefined,
+  disabled: () => boolean,
   composer: ComposerHandle,
 ) {
-  report?.(composer)
+  createEffect(on(disabled, (blocked) => report?.(blocked ? undefined : composer)))
   onCleanup(() => report?.(undefined))
 }

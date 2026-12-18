@@ -129,6 +129,13 @@ describe("localBranchName", () => {
 // ---------------------------------------------------------------------------
 
 describe("parseForEachRefOutput", () => {
+  it("keeps distinct, resolvable local and remote refs for diff pickers", () => {
+    const raw = ["refs/heads/topic", "refs/remotes/origin/topic", "refs/remotes/upstream/topic", "refs/remotes/upstream/HEAD"].join("\n")
+    const { locals, remotes } = parseForEachRefOutput(raw, true)
+    expect([...locals]).toEqual(["topic"])
+    expect([...remotes]).toEqual(["origin/topic", "upstream/topic"])
+  })
+
   it("parses local and remote branches with dates", () => {
     const raw = [
       "refs/heads/main\t2025-01-15T10:00:00+00:00",

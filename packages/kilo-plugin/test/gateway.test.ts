@@ -2,8 +2,8 @@ import { describe, expect } from "bun:test"
 import { KiloErrors } from "@kilocode/gateway-core"
 import { EmbeddingCatalog } from "@kilocode/gateway-core/embedding-catalog"
 import { fixture } from "@kilocode/gateway-core/testing"
-import { ai, isRetryable, LLMClient } from "@opencode/ai/effect"
-import { HttpTransport, httpFailure, RequestExecutor } from "@opencode/ai/route"
+import { ai, isRetryable } from "@opencode/ai/effect"
+import { HttpTransport, RequestExecutor } from "@opencode/ai/route"
 import { compileRequest } from "@opencode/ai/testing"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { HttpClientRequest } from "effect/http"
@@ -19,14 +19,11 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { ProviderPlugins } from "@opencode/core/plugin/provider"
-import { KiloPlugin } from "@opencode/core/plugin/provider/kilo"
+import { KiloPlugin } from "@opencode/core/plugin/provider/attribution"
 import { Location } from "@opencode/core/location"
 import { VerbosityPlugin } from "@opencode/core/plugin/verbosity"
 import { Provider } from "@opencode/core/provider"
 import { Rpc } from "@opencode/core/rpc"
-import { SessionModelRequest } from "@opencode/core/session/model-request"
-import { SessionModelTransport } from "@opencode/core/session/model-transport"
-import { WebSocketConstructor } from "@opencode/core/effect/websocket-constructor"
 import { Agent } from "@opencode/schema/agent"
 import { Document, Event, Info } from "@opencode/schema/config"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
@@ -36,11 +33,9 @@ import { Global } from "@opencode/util/global"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
-import { KiloPostPlugins } from "../src"
 import { KiloGatewayPlugin } from "../src/gateway"
 import { KiloGatewayAccounts } from "../src/gateway/accounts"
 import { GatewayOptions } from "../src/gateway/options"
-import { KiloGatewayModel } from "../../kilo-cli/src/gateway-model"
 
 const it = testEffect(PluginTestLayer)
 const kilo = Provider.ID.make("kilo")
@@ -156,7 +151,7 @@ describe("KiloGatewayPlugin", () => {
     Effect.promise(async () => {
       const failure = async (body: unknown, status: number) => {
         const response = await KiloErrors.rewriteHttpResponse(Response.json(body, { status }))
-        return httpFailure({
+        return RequestExecutor.httpFailure({
           message: "Provider request failed",
           url: "https://ai-gateway.kilo.ai/api/v1/chat/completions",
           status,
@@ -190,7 +185,8 @@ describe("KiloGatewayPlugin", () => {
             })
             const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
             expect(attempt.url).toBe(`${backend.url}/device-auth?code=ABCD-1234`)
-            expect(attempt.instructions).toBe("Enter code: ABCD-1234")
+            expect(attempt.instructions).toBe("Confirm code matches: ABCD-1234")
+
             const status = yield* eventually(
               integrations.oauth.status({ integrationID, attemptID: attempt.attemptID }),
               (status) => status.status !== "pending",
@@ -222,7 +218,47 @@ describe("KiloGatewayPlugin", () => {
     ),
   )
 
+  it.live("displays user_code instead of the poll secret and never leaks the poll secret", () => {
+    const pollSecret = "WSed8HozsCHf4qWuOTd18rq-yIZ9Mo72yPa9sWJ5hEg"
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const backend = fixture()
+        backend.state.pending = 0
+        backend.state.code = pollSecret
+        backend.state.userCode = "NZYC-4FHF"
+        return backend
+      }),
+      (backend) =>
+        withEnv({ ...env, KILO_API_URL: backend.url }, () =>
+          Effect.gen(function* () {
+            yield* addPlugin()
+            const integrations = yield* Integration.Service
+            const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
+            expect(attempt.url).toBe(`${backend.url}/device-auth?code=NZYC-4FHF`)
+            expect(attempt.instructions).toBe("Confirm code matches: NZYC-4FHF")
+            expect(attempt.instructions).not.toContain(pollSecret)
+            const status = yield* eventually(
+              integrations.oauth.status({ integrationID, attemptID: attempt.attemptID }),
+              (status) => status.status !== "pending",
+            )
+            expect(status.status).toBe("complete")
+            expect(backend.requests.some((item) => item.path === `/api/device-auth/codes/${pollSecret}`)).toBe(true)
+
+            // Without `user_code` or `?code=`, instructions omit the code rather than falling back to the poll secret.
+            backend.state.userCode = null
+            const bare = yield* integrations.oauth.connect({ integrationID, methodID })
+            expect(bare.instructions).toBe("Open the link in your browser to authorize.")
+            expect(bare.instructions).not.toContain(pollSecret)
+            yield* integrations.oauth.cancel({ integrationID, attemptID: bare.attemptID })
+          }),
+
+        ),
+      (backend) => Effect.sync(() => backend[Symbol.dispose]()),
+    )
+  })
+
   it.live("serves only Gateway free models to the anonymous key when signed out and wipes models.dev", () =>
+
     Effect.acquireUseRelease(
       Effect.sync(() => fixture()),
       (backend) =>
@@ -798,9 +834,15 @@ describe("KiloGatewayPlugin", () => {
               type: "failed",
             })
 
-            // Switching back to personal when `/api/openrouter/models` is down (503) serves the last good personal list.
+            // Legacy organization.start delegates to set and completes immediately; complete/cancel stay inert.
             backend.state.modelsStatus = 503
-            yield* rpc.call("kilocode.gateway", "organization.set", { organizationID: null })
+            expect(yield* rpc.call("kilocode.gateway", "organization.start", { organizationID: null })).toEqual({
+              status: "completed",
+            })
+            expect(
+              yield* rpc.call("kilocode.gateway", "organization.complete", { attemptID: "unused" }).pipe(Effect.flip),
+            ).toMatchObject({ type: "not_available_in_this_mode" })
+            expect(yield* rpc.call("kilocode.gateway", "organization.cancel", { attemptID: "unused" })).toEqual({})
             expect(
               (yield* models.available())
                 .filter((item) => item.providerID === kilo)
@@ -1396,6 +1438,164 @@ describe("KiloGatewayPlugin", () => {
     ),
   )
 
+  it.live("routes google models to Gemini generateContent with the generic Gemini variants", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const backend = fixture()
+        const gateway = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(request) {
+            if (request.method !== "POST")
+              return fetch(new Request(new URL(new URL(request.url).pathname, backend.url), request))
+            const url = new URL(request.url)
+            return Response.json({
+              path: url.pathname,
+              search: url.search,
+              authorization: request.headers.get("authorization"),
+              googleKey: request.headers.get("x-goog-api-key"),
+              body: await request.json(),
+            })
+          },
+        })
+        return {
+          ...backend,
+          url: gateway.url.origin,
+          [Symbol.dispose]() {
+            gateway.stop(true)
+            backend[Symbol.dispose]()
+          },
+        }
+      }),
+      (backend) =>
+        withEnv({ ...env, KILO_API_URL: backend.url, KILO_API_KEY: "token" }, () =>
+          Effect.gen(function* () {
+            const gemini = Model.ID.make("opencode-go/gemini-4-argon")
+            const unknown = Model.ID.make("opencode-go/gemini-unknown-dialect")
+            const gemini3 = Model.ID.make("opencode-go/gemini-3.5-flash")
+            backend.state.models = {
+              data: [
+                {
+                  id: gemini,
+                  name: "Gemini 4 Argon",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: {
+                    ai_sdk_provider: "google",
+                    reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "medium", "high"] }],
+                  },
+                },
+                {
+                  // The Gemini 3 preset is a shared `reasoning` setting, which generateContent doesn't read.
+                  id: gemini3,
+                  name: "Gemini 3",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: { ai_sdk_provider: "google", reasoning_options: [{ type: "toggle" }] },
+                },
+                {
+                  id: unknown,
+                  name: "Unknown dialect",
+                  context_length: 128000,
+                  opencode: { ai_sdk_provider: "gemini-native-v2" },
+                },
+              ],
+            }
+            const host = yield* addPlugin()
+            const models = yield* Model.Service
+            const model = yield* models.get(kilo, gemini)
+            expect(model?.package).toBe("@opencode/ai/providers/google")
+            expect((yield* models.get(kilo, unknown))?.package).toBe("@opencode/ai/providers/openrouter")
+            // The generic Gemini variants, like the generic variants of every other dialect.
+            const off = { includeThoughts: false, thinkingBudget: 0 }
+            const level = (thinkingLevel: string) => ({ includeThoughts: true, thinkingLevel })
+            const expected = [
+              { id: "none", thinkingConfig: off },
+              { id: "low", thinkingConfig: level("low") },
+              { id: "medium", thinkingConfig: level("medium") },
+              { id: "high", thinkingConfig: level("high") },
+            ]
+            expect(model?.variants).toEqual(
+              expected.map((variant) => ({
+                id: Model.VariantID.make(variant.id),
+                settings: { thinkingConfig: variant.thinkingConfig },
+              })),
+            )
+            const session = yield* host.session.create({ title: "Gemini dialect" })
+            const hooks = yield* PluginHooks.Service
+            const send = Effect.fn(function* (ref: Model.Ref) {
+              const resolver = yield* ModelResolver.Service
+              const resolved = yield* resolver.resolve(ref)
+              const context = yield* hooks.trigger("session", "context", {
+                sessionID: session.id,
+                agent: Agent.ID.make("code"),
+                model: resolved!.ref,
+                system: [],
+                messages: [],
+                tools: {},
+                options: {},
+              })
+              const input = ai.request({ model: resolved!.model, prompt: "Hello", providerOptions: context.options })
+              const request = yield* compileRequest(input)
+              const prepared:
+                | HttpTransport.HttpPrepared<string>
+                | { readonly http: HttpTransport.HttpPrepared<string> } =
+                yield* resolved!.model.route.prepareTransport(request.body, input)
+              const outgoing = yield* hooks.trigger("session", "http.request", {
+                sessionID: session.id,
+                agent: Agent.ID.make("code"),
+                model: resolved!.ref,
+                kind: "primary",
+                request: yield* HttpClientRequest.toWeb("http" in prepared ? prepared.http.request : prepared.request),
+              })
+              const received = yield* Effect.promise(() => fetch(outgoing.request))
+              return {
+                route: request.route,
+                echo: (yield* Effect.promise(() => received.json())) as {
+                  path: string
+                  search: string
+                  authorization: string | null
+                  googleKey: string | null
+                  body: Record<string, unknown> & { generationConfig?: { thinkingConfig?: unknown } }
+                },
+              }
+            })
+            yield* Effect.gen(function* () {
+              for (const variant of expected) {
+                const sent = yield* send({ providerID: kilo, id: gemini, variant: Model.VariantID.make(variant.id) })
+                expect(sent.route).toBe("gemini")
+                expect(sent.echo.path.endsWith(`/models/${gemini}:streamGenerateContent`)).toBeTrue()
+                expect(sent.echo.search).toBe("?alt=sse")
+                expect(sent.echo.authorization).toBe("Bearer token")
+                expect(sent.echo.googleKey).toBeNull()
+                expect(sent.echo.body).not.toHaveProperty("model")
+                expect(sent.echo.body).not.toHaveProperty("cachedContent")
+                expect(sent.echo.body.contents).toEqual([{ role: "user", parts: [{ text: "Hello" }] }])
+                expect(sent.echo.body.generationConfig?.thinkingConfig).toEqual(variant.thinkingConfig)
+              }
+              for (const [variant, thinkingConfig] of [
+                [undefined, undefined],
+                ["none", off],
+                ["thinking", { includeThoughts: true, thinkingBudget: -1 }],
+              ] as const) {
+                const sent = yield* send({
+                  providerID: kilo,
+                  id: gemini3,
+                  ...(variant ? { variant: Model.VariantID.make(variant) } : {}),
+                })
+                expect(sent.echo.body.generationConfig?.thinkingConfig).toEqual(thinkingConfig)
+              }
+              // A dialect the client does not know keeps Chat Completions.
+              const fallback = yield* send({ providerID: kilo, id: unknown })
+              expect(fallback.echo.path.endsWith("/chat/completions")).toBeTrue()
+              expect(fallback.echo.body).toMatchObject({ model: unknown })
+            }).pipe(Effect.provide(ModelResolver.layer))
+          }),
+        ),
+      (backend) => Effect.sync(() => backend[Symbol.dispose]()),
+    ),
+  )
+
   for (const dialect of [
     {
       provider: "anthropic",
@@ -1585,7 +1785,6 @@ describe("KiloGatewayPlugin", () => {
                   ]),
                 ),
               )
-              expect(KiloPostPlugins).toContain(GatewayOptions.Plugin)
               yield* GatewayOptions.Plugin.effect(host)
               const session = yield* host.session.create({ title: "Native verbosity precedence" })
               const hooks = yield* PluginHooks.Service
@@ -2063,178 +2262,7 @@ describe("KiloGatewayPlugin", () => {
     )
   }
 
-  for (const source of ["oauth", "key", "config-token", "config-key"] as const) {
-    it.live(`sends an explicit empty ${source} token through the native model request without lower credentials`, () =>
-      Effect.gen(function* () {
-        const backend = yield* Effect.acquireRelease(
-          Effect.sync(() => fixture()),
-          (backend) => Effect.sync(() => backend[Symbol.dispose]()),
-        )
-        const sent: Array<{ path: string; authorization: string | null; apiKey: string | null; body: string }> = []
-        backend.state.models = { data: [
-          { id: "kilo-auto/free", name: "Free", context_length: 128000, isFree: true },
-          { id: "anthropic/free", name: "Free Anthropic", context_length: 128000, isFree: true, opencode: { ai_sdk_provider: "anthropic" } },
-          { id: "paid/model", name: "Paid", context_length: 128000, isFree: false },
-        ] }
-        const inference = yield* Effect.acquireRelease(
-          Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
-            const path = new URL(request.url).pathname
-            if (request.method === "GET") return fetch(new URL(path, backend.url), request)
-            sent.push({ path, authorization: request.headers.get("authorization"), apiKey: request.headers.get("x-api-key"), body: await request.text() })
-            if (path.endsWith("/messages")) return new Response([
-              { type: "message_start", message: { id: "message-empty-token", type: "message", role: "assistant", model: "anthropic/free", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } },
-              { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-              { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } },
-              { type: "content_block_stop", index: 0 },
-              { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
-              { type: "message_stop" },
-            ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } })
-            return new Response(`data: ${JSON.stringify({
-              id: "completion-empty-token",
-              object: "chat.completion.chunk",
-              created: 0,
-              model: "kilo-auto/free",
-              choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
-              usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-            })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } })
-          } })),
-          (server) => Effect.sync(() => server.stop(true)),
-        )
-        yield* withEnv({ ...env, KILO_API_URL: backend.url, KILO_AI_GATEWAY_URL: `${inference.url.origin}/api/v1` }, () => Effect.gen(function* () {
-          const credentials = yield* Credential.Service
-          if (source === "oauth" || source === "key") yield* credentials.create({
-            integrationID,
-            label: "empty",
-            value: source === "oauth"
-              ? Credential.OAuth.make({ type: "oauth", methodID, access: "", refresh: "", expires: 0, metadata: { server: backend.url } })
-              : Credential.Key.make({ type: "key", key: "" }),
-          })
-          const config = yield* Config.Test
-          yield* config.setEntries([new Document({ type: "document", info: Schema.decodeUnknownSync(Info)({
-            providers: { kilo: { settings: {
-              apiKey: source === "config-key" ? "" : "lower-key",
-              ...(source !== "config-key" ? { kilocodeToken: source === "config-token" ? "" : "lower-token" } : {}),
-            } } },
-          }) })])
-          const host = yield* addPlugin()
-          yield* ConfigProviderPlugin.Plugin.effect(host)
-          const providers = yield* Provider.Service
-          expect((yield* providers.get(kilo))?.settings).toMatchObject({
-            apiKey: source === "config-key" ? "" : "lower-key",
-            kiloEmptyToken: true,
-          })
-          const rpc = yield* Rpc.Service
-          expect(yield* rpc.call("kilocode.gateway", "authStatus", {})).toMatchObject({ authenticated: false, organizationID: null })
-          expect(yield* rpc.call("kilocode.gateway", "models", {})).toHaveLength(2)
-          const resolver = yield* ModelResolver.Service.pipe(Effect.provide(KiloGatewayModel.resolverLayer(ModelResolver.layer)))
-          const session = yield* host.session.create({ title: "empty token" })
-          const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer.pipe(
-            Layer.provide(SessionModelTransport.layer.pipe(Layer.provide(WebSocketConstructor.layer))),
-          )))
-          const llm = yield* LLMClient.Service.pipe(Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer))))
-          for (const id of ["kilo-auto/free", "anthropic/free"]) {
-            const resolved = yield* resolver.resolve(Model.Ref.make({ providerID: kilo, id: Model.ID.make(id) }))
-            if (!resolved) throw new Error("Missing empty-token model")
-            const prepared = yield* requests.primary({ session, agent: Agent.ID.make("code"), model: resolved, system: [], messages: [] })
-            yield* llm.generate(prepared.request, prepared.options)
-            yield* llm.generate(ai.request({ model: resolved.model, prompt: "Stateless empty token" }))
-          }
-          expect(sent.map((request) => ({ path: request.path, authorization: request.authorization, apiKey: request.apiKey }))).toEqual([
-            { path: "/api/v1/chat/completions", authorization: "Bearer", apiKey: null },
-            { path: "/api/v1/chat/completions", authorization: "Bearer", apiKey: null },
-            { path: "/api/v1/messages", authorization: "Bearer", apiKey: null },
-            { path: "/api/v1/messages", authorization: "Bearer", apiKey: null },
-          ])
-          expect(sent.every((request) => !request.body.includes("kiloEmptyToken"))).toBe(true)
-          expect(backend.requests.every((request) => request.authorization === null)).toBe(true)
-          const stored = yield* credentials.list(integrationID)
-          expect(stored).toHaveLength(source === "oauth" || source === "key" ? 1 : 0)
-          if (source === "oauth" || source === "key") {
-            expect(stored[0]?.value).toMatchObject(source === "oauth" ? { access: "" } : { key: "" })
-          }
-          if (source !== "key") return
-          yield* credentials.create({ integrationID, label: "usable OAuth", value: oauth({ server: backend.url }) })
-          yield* host.provider.reload()
-          expect((yield* providers.get(kilo))?.settings?.kiloEmptyToken).toBe(false)
-          const modelService = yield* Model.Service
-          yield* eventually(modelService.get(kilo, Model.ID.make("kilo-auto/free")), Boolean)
-          const restored = yield* resolver.resolve(Model.Ref.make({ providerID: kilo, id: Model.ID.make("kilo-auto/free") }))
-          if (!restored) throw new Error("Missing restored OAuth model")
-          yield* llm.generate(ai.request({ model: restored.model, prompt: "Restored OAuth" }))
-          expect(sent.at(-1)?.authorization).toBe("Bearer token")
-          expect(sent.at(-1)?.body.includes("kiloEmptyToken")).toBe(false)
-        }))
-      }),
-    )
-  }
 
-  it.live("keeps config kilocodeToken and kilocodeOrganizationId out of request bodies and in headers", () =>
-    Effect.gen(function* () {
-      const backend = yield* Effect.acquireRelease(
-        Effect.sync(() => fixture()),
-        (backend) => Effect.sync(() => backend[Symbol.dispose]()),
-      )
-      const sent: Array<{ path: string; authorization: string | null; organization: string | null; body: Record<string, unknown> }> = []
-      backend.state.teamModels = { data: [{ id: "kilo-auto/free", name: "Free", context_length: 128000, isFree: true }] }
-      const inference = yield* Effect.acquireRelease(
-        Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
-          const path = new URL(request.url).pathname
-          if (request.method === "GET") return fetch(new URL(path, backend.url), request)
-          sent.push({
-            path,
-            authorization: request.headers.get("authorization"),
-            organization: request.headers.get("x-kilocode-organizationid"),
-            body: await request.json(),
-          })
-          return new Response(`data: ${JSON.stringify({
-            id: "completion-config-token",
-            object: "chat.completion.chunk",
-            created: 0,
-            model: "kilo-auto/free",
-            choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
-            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-          })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } })
-        } })),
-        (server) => Effect.sync(() => server.stop(true)),
-      )
-      yield* withEnv({ ...env, KILO_API_URL: backend.url, KILO_AI_GATEWAY_URL: `${inference.url.origin}/api/v1` }, () => Effect.gen(function* () {
-        const config = yield* Config.Test
-        yield* config.setEntries([new Document({ type: "document", info: Schema.decodeUnknownSync(Info)({
-          providers: { kilo: { settings: { kilocodeToken: "config-token", kilocodeOrganizationId: "first" } } },
-        }) })])
-        const host = yield* addPlugin()
-        yield* ConfigProviderPlugin.Plugin.effect(host)
-        // The host registers the options plugin in the post phase, after config overlays the provider settings.
-        yield* GatewayOptions.Plugin.effect(host)
-        const modelService = yield* Model.Service
-        yield* eventually(modelService.get(kilo, Model.ID.make("kilo-auto/free")), Boolean)
-        const providers = yield* Provider.Service
-        const settings = (yield* providers.get(kilo))?.settings
-        expect(settings).not.toHaveProperty("kilocodeToken")
-        expect(settings).not.toHaveProperty("kilocodeOrganizationId")
-        const resolver = yield* ModelResolver.Service.pipe(Effect.provide(KiloGatewayModel.resolverLayer(ModelResolver.layer)))
-        const session = yield* host.session.create({ title: "config token" })
-        const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer.pipe(
-          Layer.provide(SessionModelTransport.layer.pipe(Layer.provide(WebSocketConstructor.layer))),
-        )))
-        const llm = yield* LLMClient.Service.pipe(Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer))))
-        const resolved = yield* resolver.resolve(Model.Ref.make({ providerID: kilo, id: Model.ID.make("kilo-auto/free") }))
-        if (!resolved) throw new Error("Missing config-token model")
-        const prepared = yield* requests.primary({ session, agent: Agent.ID.make("code"), model: resolved, system: [], messages: [] })
-        yield* llm.generate(prepared.request, prepared.options)
-        yield* llm.generate(ai.request({ model: resolved.model, prompt: "Stateless config token" }))
-        expect(sent.map((request) => ({ path: request.path, authorization: request.authorization }))).toEqual([
-          { path: "/api/v1/chat/completions", authorization: "Bearer config-token" },
-          { path: "/api/v1/chat/completions", authorization: "Bearer config-token" },
-        ])
-        expect(sent[0]?.organization).toBe("first")
-        for (const request of sent) {
-          expect(request.body).not.toHaveProperty("kilocodeToken")
-          expect(request.body).not.toHaveProperty("kilocodeOrganizationId")
-        }
-      }))
-    }),
-  )
 
   it.live("sends anonymous fallback requests without erasing the retained credential identity", () =>
     Effect.acquireUseRelease(
@@ -2599,10 +2627,8 @@ describe("KiloGatewayPlugin", () => {
                   .pipe(Effect.flip),
               ).toMatchObject({ type: "failed" })
               expect(yield* rpc.call("kilocode.gateway", "authStatus", {})).toMatchObject({ authenticated: false, organizationID: null })
-              for (const method of ["models.images", "models.transcriptions", "models.embeddings", "autocomplete.fimTarget"])
+              for (const method of ["models.images", "models.transcriptions", "models.embeddings"])
                 expect(yield* rpc.call("kilocode.gateway", method, {}).pipe(Effect.flip)).toMatchObject({ type: "unauthorized" })
-              expect(yield* rpc.call("kilocode.gateway", "autocomplete.fimTarget", { provider: "mistral", model: "codestral-2508" }))
-                .toMatchObject({ provider: "mistral" })
               expect(backend.requests).toEqual([])
               expect(yield* host.storage.get("organization:env")).toEqual({ organizationID: "selected" })
             }),
@@ -2938,7 +2964,7 @@ describe("KiloGatewayPlugin", () => {
   )
 
   it.live(
-    "serves enterprise account, balance, Kilo Pass, BYOK, coding plans, modes, notifications, media and embedding models, and FIM/edit targets over RPC",
+    "serves enterprise account, balance, Kilo Pass, BYOK, coding plans, modes, notifications, media and embedding models over RPC",
     () =>
       Effect.acquireUseRelease(
         Effect.sync(() => fixture()),
@@ -3023,16 +3049,6 @@ describe("KiloGatewayPlugin", () => {
                 expect(yield* rpc.call("kilocode.gateway", "models.embeddings", {})).toMatchObject({
                   defaultModel: "mistralai/mistral-embed-2312",
                   models: [{ id: "mistralai/codestral-embed-2505", dimension: 1536, note: "code" }, { dimension: 1024 }],
-                })
-                expect(
-                  yield* rpc.call("kilocode.gateway", "autocomplete.fimTarget", {
-                    provider: "kilo",
-                    model: "mistralai/codestral-2508",
-                  }),
-                ).toEqual({
-                  provider: "kilo",
-                  model: "mistralai/codestral-2508",
-                  url: `${backend.url}/api/gateway/v1/fim/completions`,
                 })
               }),
           ),

@@ -1,3 +1,4 @@
+import { McpTarget } from "@opencode/core/mcp/target"
 import { describe, expect, test } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Credential } from "@opencode/core/credential"
@@ -5,7 +6,7 @@ import { Integration } from "@opencode/core/integration"
 import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
 import { McpOAuthIssuer } from "@opencode/core/kilocode/mcp/oauth-issuer"
 import { McpOAuth } from "@opencode/core/mcp/oauth"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 
 const integrationID = Integration.ID.make("mcp_issuer")
 const methodID = Integration.MethodID.make("oauth")
@@ -38,6 +39,7 @@ const memoryCredentials = (initial: Credential.Info[] = []) => {
         if (row) rows.set(id, new Credential.Info({ ...row, ...updates }))
       }),
     remove: (id) => Effect.sync(() => void rows.delete(id)),
+    removeIntegration: () => Effect.die("unused Credential.removeIntegration"),
   })
   return { rows, service }
 }
@@ -102,11 +104,11 @@ const login = async (input: {
       Effect.gen(function* () {
         const authorization = yield* McpOAuth.authorize({
           name: "test",
-          config: new ConfigMCP.Remote({
+          target: Result.getOrThrow(McpTarget.remote("test", new ConfigMCP.Remote({
             type: "remote",
             url: input.url,
             ...(input.oauth ? { oauth: input.oauth } : {}),
-          }),
+          }))),
           integrationID,
           methodID,
           clientMetadata: input.clientMetadata ?? identity,
@@ -140,7 +142,7 @@ const connect = (
   Effect.runPromise(
     McpOAuth.connectProvider({
       server: "test",
-      config: new ConfigMCP.Remote({ type: "remote", url, ...(oauth ? { oauth } : {}) }),
+      target: Result.getOrThrow(McpTarget.remote("test", new ConfigMCP.Remote({ type: "remote", url, ...(oauth ? { oauth } : {}) }))),
       credential: Array.from(store.rows.values()).at(-1),
       clientMetadata,
     }).pipe(Effect.provideService(Credential.Service, store.service)),

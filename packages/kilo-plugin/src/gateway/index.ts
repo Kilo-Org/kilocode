@@ -1,18 +1,14 @@
 // kilo_port(gateway:e8673ed1650b) v1 kilo.ts imported the Gateway SDK and base URL; v2 imports the Gateway logic.
 import {
   KiloAccount,
-  KiloAutocomplete,
   KiloDefaults,
   KiloDevice,
   KiloErrors,
   KiloHeaders,
-  KiloMachine,
   KiloModels,
   KiloModes,
   KiloNotifications,
   KiloProfile,
-  KiloProject,
-  KiloRequests,
   KiloServer,
   KiloStream,
   KiloTranscription,
@@ -25,6 +21,7 @@ import type { ConnectionInfo } from "@opencode/client"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
+import { ACCOUNT_VERSION_SETTING } from "@opencode/core/kilocode/managed-gateway-transport"
 import { Variant } from "@opencode/core/variant"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
@@ -45,9 +42,13 @@ import { GatewayAccountSelection } from "./account-selection.js"
 import { GatewayAuthRecovery } from "./auth-recovery.js"
 import { GatewayCatalog } from "./catalog.js"
 import { GatewayCoalesce } from "./coalesce.js"
+import { GatewayIdentity } from "./identity.js"
 import { GatewayOptions } from "./options.js"
+import { legacyOrganizationSteps, profileFailure, selectionFailure } from "./legacy-failure"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
+import { GatewayRefusal } from "./refusal.js"
+import * as GatewayPrivacy from "./privacy"
 import { KiloSessionSync } from "../session-sync"
 
 // v2 adapter for the Kilo Gateway (issue #14991, PRs 1-3: login, teams, catalog authority, requests, and errors).
@@ -125,8 +126,6 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     const snapshots = GatewayCatalog.createSnapshots(ctx.storage)
     const sessionMetadata = new Map<string, KiloGatewayRpc.SessionMetadata>()
     let retryFiber: Fiber.Fiber<void, never> | undefined
-    let cachedProjectID: string | null | undefined
-    let cachedMachineID: string | null | undefined
     let organizationModes: readonly KiloModes.OrganizationMode[] = []
     // The `catalog` event publishes only a changed reason, so a retry that fails the same way stays quiet. Clients
     // read the current reason with `catalog.status`. The emitter exists once the RPC is registered, and the first
@@ -158,20 +157,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       Effect.andThen(Effect.sync(() => KiloGatewayAccounts.changed(ctx.location.directory))),
     )
 
-    const getProjectID = Effect.gen(function* () {
-      if (cachedProjectID !== undefined) return cachedProjectID ?? undefined
-      const resolved = yield* KiloProject.resolve(ctx.location.directory)
-      cachedProjectID = resolved ?? null
-      return resolved
-    })
-
-    const getMachineID = Effect.gen(function* () {
-      if (process.env.KILO_MACHINE_ID?.trim()) return process.env.KILO_MACHINE_ID.trim()
-      if (cachedMachineID !== undefined) return cachedMachineID ?? undefined
-      const resolved = yield* KiloMachine.get(global.data)
-      cachedMachineID = resolved ?? null
-      return resolved
-    })
+    const identity = GatewayIdentity.make(ctx.location.directory, global.data)
 
     const cancelRetry = Effect.gen(function* () {
       if (!retryFiber) return
@@ -504,7 +490,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       )
     })
 
-    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server, global.data)))
+    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server)))
 
     // The first start (no stored catalog) and team scope, which fails closed, wait for the catalog, but only for
     // FIRST_CATALOG_WAIT: the server answers 503 when the plugins of a Location take longer than 5 seconds to
@@ -569,7 +555,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       }
     }
     yield* stored ? Effect.forkIn(reload, scope) : awaitFirstCatalog(++epoch)
-    // Other Kilo plugins of this Location read the account; it is published above, before the first catalog can land.
+    // Other Kilo plugins read the account published above; the static reader adapts to read/mint/peek.
     const unregister = KiloGatewayAccounts.register(ctx.location.directory, activeAccount)
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
@@ -598,10 +584,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       const current = editor.get(id)
       const { apiKey: _, ...restSettings } = current?.provider.settings ?? {}
       const baseSettings = { ...restSettings, baseURL, kiloEmptyToken: account?.token === "" }
-      const mergedHeaders = {
-        ...current?.provider.headers,
-        ...headers,
-      }
+      const mergedHeaders = { ...current?.provider.headers, ...headers }
       if (!account?.organizationID) {
         delete mergedHeaders[KiloHeaders.HEADER_ORGANIZATION]
       }
@@ -663,7 +646,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         },
         models: [
           ...catalog.models
-            .filter((item) => !policy.hide_prompt_training_models || item.mayTrainOnYourPrompts !== true)
+            .filter((item) => GatewayPrivacy.visible(item, policy.hide_prompt_training_models))
             .map((item) => toModelInfo(item, baseURL, mergedHeaders, Boolean(catalog.account))),
           // Kilo image models are registered only when image generation is enabled: the upstream image tool turns
           // itself on whenever an image model exists, so registering them by default would add the tool definition to
@@ -674,7 +657,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               (item) =>
                 imageGeneration &&
                 !catalog.models.some((chat) => chat.id === item.id) &&
-                (!policy.hide_prompt_training_models || item.mayTrainOnYourPrompts !== true),
+                GatewayPrivacy.visible(item, policy.hide_prompt_training_models),
             )
             .map((item) => toImageModelInfo(item, baseURL, mergedHeaders)),
         ],
@@ -696,8 +679,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         return
       }
       if (
-        !policy.hide_prompt_training_models ||
-        !catalog.models.some((model) => model.id === catalog.defaultModelID && model.mayTrainOnYourPrompts === true)
+        GatewayPrivacy.dataCollection(policy.hide_prompt_training_models) !== "deny" ||
+        !catalog.models.some((model) => model.id === catalog.defaultModelID && !GatewayPrivacy.visible(model, policy.hide_prompt_training_models))
       )
         return
       const allowed = chat().find((model) => model.enabled !== false && model.status === "active")
@@ -749,8 +732,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
           const [session, projectID, machineID] = yield* Effect.all(
             [
               ctx.session.get({ sessionID: event.sessionID }).pipe(Effect.option),
-              getProjectID,
-              getMachineID,
+              identity.projectID,
+              identity.machineID,
             ],
             { concurrency: 3 },
           )
@@ -806,13 +789,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       (event) =>
         Effect.gen(function* () {
           const current = yield* KiloConfigPolicy.get(config)
-          const dataCollection =
-            current.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny"
-              ? ("deny" as const)
-              : process.env.KILO_DATA_COLLECTION === "allow"
-                ? ("allow" as const)
-                : undefined
-          event.request = yield* Effect.promise(() => KiloRequests.rewriteRequest(event.request, { dataCollection }))
+          event.request = yield* GatewayPrivacy.rewrite(event.request, current.hide_prompt_training_models)
         }),
       { providerID: id },
     )
@@ -863,66 +840,15 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       Effect.map((result) => result.data.filter((model) => (model.type ?? "chat") === "chat")),
       Effect.orElseSucceed(() => []),
     )
-    const clientRoutes = new Map<string, { provider: string; model: string }>()
-    // The response stamp runs only for providers that served a client pick, so other providers keep the plain
-    // request path (a session HTTP hook makes the request builder copy every request body).
-    const stamped = new Set<string>()
-    const stampProvider = (providerID: string) =>
-      stamped.has(providerID)
-        ? Effect.void
-        : Effect.sync(() => stamped.add(providerID)).pipe(
-            Effect.andThen(
-              ctx.session.hook(
-                "http.response",
-                (event) => Effect.sync(() => GatewayRouters.stamp(event, clientRoutes)),
-                { providerID },
-              ),
-            ),
-            // The activation scope, so a reload disposes these hooks with the rest of the plugin.
-            Effect.provideService(Scope.Scope, scope),
-            Effect.asVoid,
-          )
-    // No provider filter: every request clears the session's previous client route, so a later direct request to
-    // the same provider is never stamped. `route` itself only routes `kilo` custom routers.
-    yield* ctx.session.hook("route", (event) =>
-      GatewayRouters.route(event, {
-        account: routerAccount(),
-        routes: clientRoutes,
-        models: catalogModels,
-        machineID: getMachineID,
-        onClient: stampProvider,
-      }),
-    )
+    yield* GatewayRouters.hook(ctx.session, {
+      account: routerAccount,
+      models: catalogModels,
+      machineID: identity.machineID,
+    })
 
-    // The key for an autocomplete request stays in this process: the Kilo token of the active scope, or the stored
-    // key of a direct provider with its environment variable as fallback.
-    const autocompleteCredential = (provider: KiloAutocomplete.AutocompleteProviderID) =>
-      Effect.gen(function* () {
-        if (provider === "kilo") {
-          if (!scopeCompatible()) return { ok: false as const, message: "Organization conflicts with the Kilo token scope" }
-          const account = activeAccount()
-          if (!account) return { ok: false as const, message: "Not authenticated with Kilo Gateway" }
-          return {
-            ok: true as const,
-            key: account.token,
-            headers: {
-              ...KiloHeaders.provider({ version: ctx.app.version, organizationID: account.organizationID }),
-              [KiloHeaders.HEADER_FEATURE]: "autocomplete",
-            },
-          }
-        }
-        const connection = yield* ctx.integration.connection.active(provider)
-        const credential = connection
-          ? yield* ctx.integration.connection.resolve(connection).pipe(Effect.orElseSucceed(() => undefined))
-          : undefined
-        const key =
-          (credential?.type === "key" ? credential.key : undefined) ??
-          KiloAutocomplete.DIRECT_PROVIDER_ENV[provider].map((name) => process.env[name]).find(Boolean)
-        if (!key) return { ok: false as const, message: `Missing ${provider} provider API key` }
-        return { ok: true as const, key, headers: {} }
-      })
     const registration = yield* ctx.rpc
       .register(KiloGatewayRpc.Definition, {
+        ...GatewayRefusal.legacyAccountHandlers,
         ...GatewayRouters.handlers({
           account: routerAccount,
           models: catalogModels,
@@ -953,9 +879,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
             if (!account?.token || !KiloAccount.compatible(account))
               return yield* Effect.fail(context.error("unauthorized", "Not signed in to Kilo Gateway"))
             const profile = yield* KiloProfile.get(account.server, account.token).pipe(
-              Effect.mapError((error) =>
-                context.error(error.reason.kind === "unauthorized" ? "unauthorized" : "failed", error.message),
-              ),
+              Effect.mapError((error) => profileFailure(context, error)),
             )
             return {
               email: profile.email,
@@ -1015,18 +939,15 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               account.organizationID,
             ).pipe(Effect.mapError((error) => context.error("failed", error.message)))
           }),
-        "organization.set": (input, context) =>
+        ...legacyOrganizationSteps((input, context) =>
           Effect.gen(function* () {
             const resolved = yield* resolveCurrentAccount()
             if (!resolved.selectionKey || !resolved.account?.token)
               return yield* Effect.fail(context.error("unauthorized", "Not signed in to Kilo Gateway"))
-            if (!KiloAccount.compatible({ ...resolved.account, organizationID: input.organizationID })) {
+            if (!KiloAccount.compatible({ ...resolved.account, organizationID: input.organizationID }))
               return yield* Effect.fail(context.error("failed", "Organization conflicts with the Kilo token scope"))
-            }
             const profile = yield* KiloProfile.get(resolved.account.server, resolved.account.token).pipe(
-              Effect.mapError((error) =>
-                context.error(error.reason.kind === "unauthorized" ? "unauthorized" : "failed", error.message),
-              ),
+              Effect.mapError((error) => selectionFailure(context, error)),
             )
             if (input.organizationID === null && profile.hasPersonalAccount === false)
               return yield* Effect.fail(context.error("failed", "This Kilo account has no personal account"))
@@ -1041,9 +962,12 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               { global: true },
             )
             if (catalog.failed)
-              return yield* Effect.fail(context.error("failed", "Organization selected, but its model catalog is unavailable"))
+              return yield* Effect.fail(
+                context.error("failed", "Organization selected, but its model catalog is unavailable", { committed: true }),
+              )
             return {}
           }),
+        ),
         modes: (_input, context) =>
           Effect.gen(function* () {
             const account = activeAccount()
@@ -1128,36 +1052,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               ),
             )
           }),
-        "autocomplete.fimTarget": (input, context) =>
-          Effect.suspend(() => {
-            const target = KiloAutocomplete.resolveFimTarget(input.provider, input.model, catalog.account?.baseURL ?? gateway)
-            if (target.provider === "kilo" && !scopeCompatible()) return Effect.fail(context.error("unauthorized", "Organization conflicts with the Kilo token scope"))
-            return Effect.succeed(target)
-          }),
         "catalog.status": () => Effect.sync(() => GatewayCatalog.status(catalog)),
-        "autocomplete.fim": (input, context) =>
-          Effect.gen(function* () {
-            const target = KiloAutocomplete.resolveFimTarget(input.provider, input.model, catalog.account?.baseURL ?? gateway)
-            const credential = yield* autocompleteCredential(target.provider)
-            if (!credential.ok) return yield* Effect.fail(context.error("unauthorized", credential.message))
-            return yield* Effect.tryPromise({
-              try: (signal) =>
-                KiloAutocomplete.requestFim({
-                  target,
-                  key: credential.key,
-                  headers: credential.headers,
-                  signal,
-                  prefix: input.prefix,
-                  suffix: input.suffix,
-                  maxTokens: input.maxTokens,
-                  temperature: input.temperature,
-                }),
-              catch: (error) =>
-                error instanceof KiloAutocomplete.AutocompleteRequestError
-                  ? context.error("request", error.message, { status: error.status })
-                  : context.error("failed", error instanceof Error ? error.message : String(error)),
-            })
-          }),
         "session.metadata": (input) =>
           Effect.sync(() => sessionMetadata.get(input.sessionID) ?? {}),
       })
@@ -1195,27 +1090,21 @@ function isLoopback(server: string): boolean {
   return LOOPBACK.has(new URL(server).hostname.toLowerCase())
 }
 
-// kilo_port(gateway:742c02b40457) v1 kilo.ts created one Kilo SDK for all models; v2 picks the dialect per model.
-function packageFor(aiSDKProvider?: KiloModels.AISDKProvider): string {
-  if (aiSDKProvider === "anthropic") return "@opencode/ai/providers/anthropic"
-  if (aiSDKProvider === "openai") return "@opencode/ai/providers/openai"
-  if (aiSDKProvider === "openai-compatible") return "@opencode/ai/providers/openai-compatible"
-  // kilo_port(gateway:0278ba0eb6aa) v1 sent Gateway provider options under the `openrouter` key.
-  return "@opencode/ai/providers/openrouter"
-}
-
-function toModelInfo(
+export function toModelInfo(
   source: KiloModels.Model,
   baseURL: string,
   headers: Record<string, string>,
   credentials: boolean,
+  accountVersion?: string,
 ): Model.Info {
   const modelID = Model.ID.make(source.id)
   // kilo_port(gateway:f983d8f993c8) v1 copied OpenRouter-shaped options to every SDK; v2 uses one dialect per model.
-  const pkg = packageFor(source.aiSDKProvider)
+  const pkg = GatewayOptions.packageFor(source.aiSDKProvider)
   const settings = {
     baseURL,
     ...(source.id === KiloDefaults.SMALL_MODEL ? { kiloCredentials: credentials } : {}),
+    // Managed models carry the exact account version they were published for into the send boundary.
+    ...(accountVersion === undefined ? {} : { [ACCOUNT_VERSION_SETTING]: accountVersion }),
     ...(pkg === "@opencode/ai/providers/openai-compatible" ? { provider: id } : {}),
     ...(source.aiSDKProvider === "openai" ? { store: false } : {}),
     // kilo_port(gateway:e19fc2acea57) Native OpenRouter includes usage; Gateway Gemini 3 defaults to high reasoning.
@@ -1281,7 +1170,7 @@ function toModelInfo(
   }
 }
 
-function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Record<string, string>): Model.Info {
+export function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Record<string, string>, accountVersion?: string): Model.Info {
   const modelID = Model.ID.make(source.id)
   return {
     id: modelID,
@@ -1293,7 +1182,7 @@ function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Re
     // The Kilo host builds these models itself (the Gateway serves images on chat completions), so the package marks
     // them for the host resolver instead of naming an AI package.
     package: "@kilocode/gateway-images",
-    settings: { baseURL },
+    settings: { baseURL, ...(accountVersion === undefined ? {} : { [ACCOUNT_VERSION_SETTING]: accountVersion }) },
     headers: { ...headers },
     capabilities: {
       tools: false,
@@ -1310,7 +1199,7 @@ function toImageModelInfo(source: KiloModels.Model, baseURL: string, headers: Re
   }
 }
 
-function device(server: () => string, data: string) {
+function device(server: () => string) {
   return {
     integrationID: id,
     method: { id: methodID, type: "oauth", label: "Kilo Gateway (Device Authorization)" },
@@ -1321,13 +1210,13 @@ function device(server: () => string, data: string) {
         return {
           mode: "auto" as const,
           url: code.verificationUrl,
-          instructions: `Enter code: ${code.code}`,
+          instructions: KiloDevice.instructions(code),
           expiresAt: (yield* Clock.currentTimeMillis) + code.expiresIn * 1000,
           callback: Effect.gen(function* () {
-            // A new login starts on the team of the Kilo v1 login on this machine when its profile allows it: the team
-            // selected on the backend can be an older one.
-            const preferred = yield* KiloAccount.v1Organization(data)
-            const login = yield* KiloDevice.login(base, code, { preferred })
+            // A new login keeps the team selected on the backend. It never inherits an organization from the v1
+            // login's `auth.json` on this machine: under managed UTS (or an explicit Personal selection) that
+            // file's team is another client's state, not this login's choice.
+            const login = yield* KiloDevice.login(base, code, {})
             // v1 reuses the token as the refresh token and has no refresh endpoint.
             return Credential.OAuth.make({
               type: "oauth",
@@ -1345,7 +1234,7 @@ function device(server: () => string, data: string) {
 }
 
 /** `experimental.image_generate` is on only when a document sets it to `true` or a `{ model }` object. */
-function imageGenerationEnabled(entries: readonly Entry[]): boolean {
+export function imageGenerationEnabled(entries: readonly Entry[]): boolean {
   const document = entries.findLast(
     (entry): entry is Extract<Entry, { type: "document" }> =>
       entry.type === "document" && entry.info.experimental?.image_generate !== undefined,

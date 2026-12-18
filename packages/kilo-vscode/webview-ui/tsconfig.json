@@ -23,7 +23,14 @@
     "diff-virtual/index.tsx",
     "src/assets.d.ts",
     "../test/browser/edit-handoff.tsx",
+    "../test/browser/mermaid-preview.tsx",
+    "../test/browser/pr-comment-drafts.tsx",
+    "../test/browser/pr-rail.tsx",
+    "../test/browser/session-tab.tsx",
     "../test/browser/sidebar-search.tsx",
-    "../test/browser/swarm-avatar-colors.tsx"
+    "../test/fixtures/agent-manager-preview-render.tsx",
+    "../test/fixtures/signed-out-render.tsx",
+    "../test/browser/swarm-avatar-colors.tsx",
+    "../test/browser/swarm-board-panel.tsx"
   ]
 }

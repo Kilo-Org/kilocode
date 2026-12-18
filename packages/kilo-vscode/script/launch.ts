@@ -10,6 +10,7 @@ import path from "node:path"
 import { buildExtension } from "./build"
 import { reuse } from "./cli-login"
 import { launchProfile } from "./launch-profile"
+import { sanitizePathEnv } from "../src/util/env-paths"
 
 const root = path.resolve(import.meta.dir, "..")
 const args = Bun.argv.slice(2)
@@ -62,7 +63,7 @@ console.log(`workspace: ${workspace}\nstate: ${state}\nprofile: ${profile}`)
 // Strip Electron/VS Code variables so the new instance does not attach to the process that started it, for example a
 // VS Code task or the extension host terminal.
 const env = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !key.startsWith("ELECTRON_") && !key.startsWith("VSCODE_")),
+  Object.entries(sanitizePathEnv(process.env)).filter(([key]) => !key.startsWith("ELECTRON_") && !key.startsWith("VSCODE_")),
 )
 const child = Bun.spawn(
   [

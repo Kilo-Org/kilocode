@@ -356,8 +356,12 @@ describe("WorktreeManager pool stale slot", () => {
 describe("WorktreeManager pool reconcile", () => {
   it("trusts the slot HEAD over stale metadata when adopting", async () => {
     const root = await createTempRepo()
-    createManager(root).warmPool()
+    const warm = createManager(root)
+    warm.warmPool()
     const slot = await waitForPooledSlot(root)
+    // The metadata is written before the warm-up's status refresh finishes, so the slot
+    // must not be adopted while the first manager still has Git work in it.
+    await warm.poolIdle()
     const head = (await simpleGit(slot).revparse(["HEAD"])).trim()
 
     // Simulate a crash between a retarget checkout and its metadata write.

@@ -3,6 +3,7 @@ export * as SessionRunnerModel from "./model.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LanguageModel } from "@opencode/ai/effect"
 import { Model } from "@opencode/schema/model"
+import { Model as Catalog } from "../../model.js" // kilocode_change
 import { Provider } from "@opencode/schema/provider"
 import { Context, Effect, Layer, Schema } from "effect"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
@@ -36,6 +37,13 @@ export type Error = ModelNotSelectedError | ModelUnavailableError | ModelResolve
 export type Resolved = ModelResolver.Resolved
 
 export interface Interface {
+  readonly select: (
+    session: SessionSchema.Info,
+    available: () => Effect.Effect<ReadonlyArray<Model.Info>>,
+  ) => Effect.Effect<
+    { readonly info: Model.Info; readonly variant: Model.VariantID | undefined },
+    ModelNotSelectedError | ModelUnavailableError
+  >
   /** Availability is sampled lazily for each explicitly selected model resolution. */
   readonly resolve: (
     session: SessionSchema.Info,
@@ -56,6 +64,7 @@ export const resolved = (
     readonly limit: Model.Info["limit"]
     readonly compaction?: Provider.Compaction
     readonly transport?: Provider.Transport
+    readonly settings?: Readonly<Record<string, unknown>> // kilocode_change
   },
 ): Resolved => ({
   model,
@@ -69,12 +78,14 @@ export const resolved = (
   limit: options.limit,
   compaction: options.compaction,
   transport: options.transport,
+  settings: options.settings, // kilocode_change
 })
 
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const resolver = yield* ModelResolver.Service
+    const catalog = yield* Catalog.Service // kilocode_change
     const agents = yield* Agent.Service
     const hooks = yield* PluginHooks.Service
     // Location plugins populate and filter the catalog asynchronously during layer startup.
@@ -85,6 +96,11 @@ const layer = Layer.effect(
       const find = (ref: Model.Ref) =>
         available().pipe(
           Effect.map((models) => models.find((model) => model.providerID === ref.providerID && model.id === ref.id)),
+          // kilocode_change start
+          Effect.flatMap((model) => model || ref.providerID !== "kilo"
+            ? Effect.succeed(model)
+            : catalog.get(ref.providerID, ref.id).pipe(Effect.map((fresh) => fresh?.enabled ? fresh : undefined))),
+          // kilocode_change end
         )
       if (session.model) {
         const info = yield* find(session.model)
@@ -99,6 +115,7 @@ const layer = Layer.effect(
       return yield* new ModelNotSelectedError({ sessionID: session.id })
     })
     return Service.of({
+      select,
       resolve: Effect.fn("SessionRunnerModel.resolve")(function* (session, available, request) {
         const selected = yield* select(session, available)
         const ref = Model.Ref.make({
@@ -126,5 +143,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [ModelResolver.node, Agent.node, PluginHooks.node],
+  deps: [ModelResolver.node, Catalog.node, Agent.node, PluginHooks.node], // kilocode_change
 })

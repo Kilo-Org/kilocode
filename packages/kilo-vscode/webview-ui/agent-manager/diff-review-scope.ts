@@ -28,7 +28,7 @@ export interface DiffReviewScopeOptions {
   /** Whether the full-screen review tab is active. */
   reviewActive: Accessor<boolean>
   /** Forget retained revisions when the user selects another base. */
-  composers?: { resetSource: (ctx: string) => void }
+  resetSource?: (ctx: string) => void
   vscode: VsCode
   project: Accessor<string | undefined>
 }
@@ -38,7 +38,11 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
   // A turn selected from a transcript row replaces the scoped source until the
   // user picks another scope or changes context.
   const [turn, setTurn] = createSignal<string>()
-  const activeScope = createMemo((): DiffScope => (turn() ? "turn" : scope.scope()))
+  const activeScope = createMemo((): DiffScope => {
+    if (opts.session() && turn()) return "turn"
+    const active = scope.scope()
+    return active === "session" && !opts.session() ? "branch" : active
+  })
   // The composite id (ctx#scope, ctx#session:<sid> or ctx#turn:<sid>:<mid>) the
   // extension keys diff data by. Rebuilds when the active session changes while
   // the Session scope is active, so a session tab switch refetches that diff.
@@ -67,13 +71,7 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
   })
 
   // A turn belongs to one session of one context. Leave it when either changes.
-  createEffect(
-    on(
-      [opts.ctx, opts.session] as const,
-      () => setTurn(undefined),
-      { defer: true },
-    ),
-  )
+  createEffect(on([opts.key, opts.session] as const, () => setTurn(undefined), { defer: true }))
 
   // Fall back to Branch when the active session disappears (tab closed,
   // session deleted) while the Session scope is selected.
@@ -92,11 +90,11 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
     const value = next.slice(ctx.length + 1)
     if (value.startsWith("turn:")) return
     setTurn(undefined)
-    if (value.startsWith("session")) {
+    if (value.startsWith("session") && opts.session()) {
       scope.setScope("session")
       return
     }
-    scope.setScope(isDiffScope(value) && value !== "turn" ? value : "branch")
+    scope.setScope(isDiffScope(value) && value !== "turn" && value !== "session" ? value : "branch")
   }
 
   /** Show the files changed by one turn of the active session. */
@@ -109,7 +107,7 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
     const ctx = opts.ctx()
     if (!ctx) return
     const next = branch ?? autoBase()
-    if (next !== currentBase() || isAuto() !== (branch === undefined)) opts.composers?.resetSource(ctx)
+    if (next !== currentBase() || isAuto() !== (branch === undefined)) opts.resetSource?.(ctx)
     // Optimistic update; the extension echoes authoritative state back.
     setCurrentBase(branch ?? autoBase())
     setIsAuto(branch === undefined)
@@ -148,14 +146,13 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
     isAuto: boolean
     currentBranch?: string
   }) => {
-    if (ev.sessionId === id()) {
-      setBranches(ev.branches)
-      setDefaultBranch(ev.defaultBranch)
-      setAutoBase(ev.autoBase)
-      setCurrentBase(ev.currentBase)
-      setIsAuto(ev.isAuto)
-      setCurrentBranch(ev.currentBranch)
-    }
+    if (ev.sessionId !== id()) return
+    setBranches(ev.branches)
+    setDefaultBranch(ev.defaultBranch)
+    setAutoBase(ev.autoBase)
+    setCurrentBase(ev.currentBase)
+    setIsAuto(ev.isAuto)
+    setCurrentBranch(ev.currentBranch)
     setLoading(false)
   }
 

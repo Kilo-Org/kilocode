@@ -3,6 +3,7 @@
 // filing can lag behind a move. It still names the root of a worktree id and `local`, and is the fallback for a filed
 // session whose directory the server cannot report.
 import { isAbsolutePath } from "../path-utils"
+import { editorPath } from "./coordination/scratchpad"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import { resolveWorktreeFile, resolveWorktreeRoot } from "./worktree-file-path"
 
@@ -128,6 +129,6 @@ export async function resolveSessionRoot(input: SessionFileLookup): Promise<stri
 
 /** Resolve one file reference of a session, keeping the directory-boundary check of the resolved root. */
 export async function resolveSessionFile(input: SessionFileLookup & { file: string }): Promise<string | undefined> {
-  if (isAbsolutePath(input.file)) return input.file
+  if (isAbsolutePath(input.file)) return editorPath(input.state, input.id, input.file)
   return resolveWorktreeFile(input.state, input.id, input.file, input.root, await serverDirectory(input))
 }

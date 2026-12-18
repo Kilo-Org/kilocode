@@ -1,4 +1,5 @@
 import type { EmbedderInfo, EmbeddingResponse, IEmbedder } from "../interfaces"
+import type { EmbedderFetch } from "./openai-compatible"
 import { getModelQueryPrefix } from "../model-registry"
 import { MAX_ITEM_TOKENS, OLLAMA_EMBEDDER_REQUEST_TIMEOUT_MS } from "../constants"
 import { withValidationErrorHandling, sanitizeErrorMessage } from "../shared/validation-helpers"
@@ -25,8 +26,9 @@ export class CodeIndexOllamaEmbedder implements IEmbedder {
   private readonly baseUrl: string
   private readonly defaultModelId: string
   private readonly dimensions?: number
+  private readonly fetchImpl: EmbedderFetch
 
-  constructor(baseUrl: string, modelId?: string, dimension?: number) {
+  constructor(baseUrl: string, modelId?: string, dimension?: number, fetch?: EmbedderFetch) {
     let normalizedUrl = baseUrl || "http://localhost:11434"
 
     // Normalize the baseUrl by removing all trailing slashes
@@ -35,6 +37,7 @@ export class CodeIndexOllamaEmbedder implements IEmbedder {
     this.baseUrl = normalizedUrl
     this.defaultModelId = modelId || "nomic-embed-text:latest"
     this.dimensions = dimension
+    this.fetchImpl = fetch ?? ((input, init) => globalThis.fetch(input, init))
   }
 
   /**
@@ -72,7 +75,7 @@ export class CodeIndexOllamaEmbedder implements IEmbedder {
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), OLLAMA_EMBEDDER_REQUEST_TIMEOUT_MS)
 
-      const response = await fetch(url, {
+      const response = await this.fetchImpl(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -143,7 +146,7 @@ export class CodeIndexOllamaEmbedder implements IEmbedder {
         const controller = new AbortController()
         const timeoutId = setTimeout(() => controller.abort(), OLLAMA_EMBEDDER_REQUEST_TIMEOUT_MS)
 
-        const modelsResponse = await fetch(modelsUrl, {
+        const modelsResponse = await this.fetchImpl(modelsUrl, {
           method: "GET",
           headers: {
             "Content-Type": "application/json",
@@ -193,7 +196,7 @@ export class CodeIndexOllamaEmbedder implements IEmbedder {
         const testController = new AbortController()
         const testTimeoutId = setTimeout(() => testController.abort(), OLLAMA_EMBEDDER_REQUEST_TIMEOUT_MS)
 
-        const testResponse = await fetch(testUrl, {
+        const testResponse = await this.fetchImpl(testUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

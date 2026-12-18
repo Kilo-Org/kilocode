@@ -1,4 +1,5 @@
-import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+import { AI } from "@opencode/ai/effect"
+import { RequestExecutor } from "@opencode/ai/route"
 import { Effect, Layer, Option } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
 import { Socket } from "effect/socket"
@@ -14,7 +15,17 @@ const withoutBunTimeout = Layer.effect(
     const client = yield* HttpClient.HttpClient
     return HttpClient.transformResponse(
       client,
-      Effect.provideService(FetchHttpClient.RequestInit, { timeout: false } as BunFetchRequestInit),
+      // kilocode_change start
+      (effect) =>
+        Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (init) =>
+          effect.pipe(
+            Effect.provideService(FetchHttpClient.RequestInit, {
+              ...Option.getOrUndefined(init),
+              timeout: false,
+            } as BunFetchRequestInit),
+          ),
+        ),
+      // kilocode_change end
     )
   }),
 )
@@ -60,7 +71,7 @@ export const requestExecutor = makeGlobalNode({
   deps: [httpClient],
 })
 
-export const llmClient = makeGlobalNode({ service: LLMClient.Service, layer: LLMClient.layer, deps: [requestExecutor] })
+export const aiClient = makeGlobalNode({ service: AI.Service, layer: AI.layer, deps: [requestExecutor] })
 
 export const webSocketConstructor = makeGlobalNode({
   service: Socket.WebSocketConstructor,

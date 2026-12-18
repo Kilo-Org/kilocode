@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "Agent Swarm",
+  "agentManager.worker.add": "Ajouter un agent Swarm…",
+  "agentManager.worker.new": "Nouvel agent Swarm…",
+  "agentManager.worker.start": "Démarrer l’agent Swarm",
+  "agentManager.worker.joins": "Session parente :",
+  "agentManager.worker.choose": "Sélectionner une session parente",
+  "agentManager.worker.unavailable": "Session indisponible",
+  "agentManager.worker.hint": "Partage le tableau et le bloc-notes sans interrompre la session parente.",
+  "session.model.connecting": "Connexion au modèle…",
+  "session.model.switch": "Changer de modèle…",
+  "session.provider.unavailable": "Fournisseur temporairement indisponible",
+  "session.retry.countdown": "Nouvelle tentative dans {{seconds}} s",
+  "session.model.connectionFailed": "Kilo n’a pas pu se connecter à {{model}}.",
+  "session.model.unavailable": "Kilo n’a pas pu se connecter à {{model}}. Réessayez ou choisissez un autre modèle.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Synchroniser les sessions avec Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Sauvegardez vos conversations, consultez-les sur votre téléphone ou poursuivez-les avec Cloud Agent. Si le contrôle Remote est activé, vous pouvez aussi intervenir dans une session en cours sur votre ordinateur depuis votre téléphone ou votre navigateur.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Votre préférence",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Les nouvelles sessions et les modifications sur cet appareil ne seront pas synchronisées avec Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Indisponible",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "La synchronisation est désactivée pour {{organization}}. Votre organisation ne permet pas de synchroniser les sessions locales avec Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Votre organisation ne permet pas de synchroniser les sessions locales avec Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Pour plus de statistiques d'utilisation, utilisez ",
   "provider.connect.kiloGateway.byok.link": "BYOK via Kilo's Gateway",
@@ -234,4 +261,11 @@ export const dict = {
   "session.recap.label": "Récapitulatif",
   "session.recap.generating": "Résumé de là où vous en étiez…",
   "session.recap.dismiss": "Ignorer",
+
+  // Side question (/btw)
+  "session.btw.description": "Poser une question annexe sans l'ajouter à la conversation",
+  "session.btw.generating": "Réflexion…",
+  "session.btw.empty": "Aucune réponse n'a été renvoyée.",
+  "session.btw.copy": "Copier la réponse",
+  "session.btw.dismiss": "Ignorer",
 }

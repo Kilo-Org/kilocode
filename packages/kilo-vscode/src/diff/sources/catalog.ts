@@ -169,6 +169,7 @@ export class DiffSourceCatalog implements vscode.Disposable {
   async listWorkspaceBranches(
     override: string | undefined,
     dir?: string,
+    recordedBase?: string,
   ): Promise<WorkspaceBranchesResult | undefined> {
     const root = dir ?? getWorkspaceRoot()
     if (!root) return undefined
@@ -176,7 +177,7 @@ export class DiffSourceCatalog implements vscode.Disposable {
     const git = this.ensureBranchGit()
     const [{ branches, defaultBranch }, autoTarget, head] = await Promise.all([
       git.listBranches(root),
-      resolveLocalDiffTarget(git, this.branchLog, root),
+      recordedBase ? { baseBranch: recordedBase } : resolveLocalDiffTarget(git, this.branchLog, root),
       git.currentBranch(root),
     ])
     const autoBase = autoTarget?.baseBranch

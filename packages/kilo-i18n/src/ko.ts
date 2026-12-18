@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm 에이전트",
+  "agentManager.worker.add": "Swarm 에이전트 추가…",
+  "agentManager.worker.new": "새 Swarm 에이전트…",
+  "agentManager.worker.start": "Swarm 에이전트 시작",
+  "agentManager.worker.joins": "상위 세션:",
+  "agentManager.worker.choose": "상위 세션 선택",
+  "agentManager.worker.unavailable": "세션을 사용할 수 없습니다",
+  "agentManager.worker.hint": "상위 세션을 중단하지 않고 보드와 메모장을 공유합니다.",
+  "session.model.connecting": "모델에 연결하는 중…",
+  "session.model.switch": "모델 전환…",
+  "session.provider.unavailable": "일시적으로 공급자를 사용할 수 없습니다",
+  "session.retry.countdown": "{{seconds}}초 후 다시 시도",
+  "session.model.connectionFailed": "Kilo에서 {{model}}에 연결할 수 없습니다.",
+  "session.model.unavailable": "Kilo에서 {{model}}에 연결할 수 없습니다. 다시 시도하거나 다른 모델을 선택하세요.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Kilo Cloud와 세션 동기화",
+  "settings.aboutKiloCode.sessionSync.description":
+    "대화를 백업하고 휴대폰에서 확인하거나 Cloud Agent로 이어서 작업하세요. Remote 제어를 켜면 휴대폰이나 브라우저에서 실행 중인 데스크톱 세션을 조작할 수도 있습니다.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "개인 설정",
+  "settings.aboutKiloCode.sessionSync.off":
+    "이 기기의 새 세션과 변경 사항은 Kilo Cloud에 동기화되지 않습니다.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "사용할 수 없음",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "{{organization}} 조직의 동기화가 꺼져 있습니다. 소속 조직에서는 로컬 세션을 Kilo Cloud와 동기화하는 것을 허용하지 않습니다.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "소속 조직에서는 로컬 세션을 Kilo Cloud와 동기화하는 것을 허용하지 않습니다.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "더 많은 사용 통계를 보려면 ",
   "provider.connect.kiloGateway.byok.link": "Kilo's Gateway를 통해 BYOK",
@@ -221,4 +248,11 @@ export const dict = {
   "session.recap.label": "요약",
   "session.recap.generating": "중단한 지점을 요약하는 중…",
   "session.recap.dismiss": "닫기",
+
+  // Side question (/btw)
+  "session.btw.description": "대화에 추가하지 않고 짧은 질문하기",
+  "session.btw.generating": "생각하는 중…",
+  "session.btw.empty": "반환된 답변이 없습니다.",
+  "session.btw.copy": "답변 복사",
+  "session.btw.dismiss": "닫기",
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { createAutoApproveState } from "../src/auto-approve-state"
+import { createAutoApproveFailures, createAutoApproveState } from "../src/auto-approve-state"
 
 function harness(stored = false) {
   const state = { stored, updates: [] as boolean[] }
@@ -18,6 +18,21 @@ function harness(stored = false) {
   })
   return { controller, state, calls }
 }
+
+it("includes the latest 100 distinct failures in the current toggle snapshot", () => {
+  const failures = createAutoApproveFailures()
+  for (let index = 0; index < 100; index++) failures.record(`per_${index}`)
+  const previous = failures.snapshot(false)
+  failures.record("per_0")
+  failures.record("per_100")
+  const current = failures.snapshot(true)
+  expect(previous.requestIDs).not.toContain("per_100")
+  expect(current.value).toBe(true)
+  expect(current.requestIDs).toHaveLength(100)
+  expect(current.requestIDs).toContain("per_0")
+  expect(current.requestIDs).not.toContain("per_1")
+  expect(current.requestIDs).toContain("per_100")
+})
 
 describe("auto-approve state", () => {
   it("toggles the stored value and reports it once", async () => {

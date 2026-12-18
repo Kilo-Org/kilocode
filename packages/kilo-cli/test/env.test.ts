@@ -2,10 +2,15 @@ import { expect, test } from "bun:test"
 import { names, storage, translate } from "../src/env"
 
 test.each([undefined, "0", "1"])("startup defaults preserve an explicit host setting (%s)", (setting) => {
-  const env = { OPENCODE_TUI_USE_PINNED_MODE: setting, OPENCODE_TUI_OVERLAP_STARTUP: setting }
+  const env = {
+    OPENCODE_TUI_USE_PINNED_MODE: setting,
+    OPENCODE_TUI_OVERLAP_STARTUP: setting,
+    OPENCODE_TUI_PRESERVE_ACTIONS: setting,
+  }
   translate(env)
   expect(env.OPENCODE_TUI_USE_PINNED_MODE).toBe(setting ?? "1")
   expect(env.OPENCODE_TUI_OVERLAP_STARTUP).toBe(setting ?? "1")
+  expect(env.OPENCODE_TUI_PRESERVE_ACTIONS).toBe(setting ?? "1")
 })
 
 test("KILO_ variables reach their OPENCODE_ name, and the Kilo name wins", () => {
@@ -17,6 +22,7 @@ test("KILO_ variables reach their OPENCODE_ name, and the Kilo name wins", () =>
   }
   translate(env)
   expect(env.OPENCODE_CLIENT).toBe("kilo")
+  expect(env.OPENCODE_TUI_KEYLESS_PROVIDER).toBe("kilo")
   expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1")
   expect(env.OPENCODE_MODELS_URL).toBe("https://models.example.test")
 })

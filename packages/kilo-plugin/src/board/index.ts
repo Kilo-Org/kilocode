@@ -5,10 +5,12 @@ import { Job } from "@opencode/core/job"
 import { Session } from "@opencode/core/session"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionContext } from "@opencode/plugin/effect/session"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
 import type { ListCursor } from "@opencode/schema/session"
 import { SessionID } from "@opencode/schema/session-id"
 import { DateTime, Effect, Option, Ref, Schema, Stream } from "effect"
+import { swarmWorktreesEnabled } from "../agent-manager/enabled"
 import { BoardContext } from "./context"
 import { BoardEnabled } from "./enabled"
 import { BoardNotice } from "./notice"
@@ -41,9 +43,11 @@ export const Plugin = define({
     const retrying = new Set<string>()
     const emit = yield* Ref.make<(event: KiloBoardRpc.Changed) => Effect.Effect<void>>(() => Effect.void)
 
+    const worktrees = swarmWorktreesEnabled()
     const member = (info: Effect.Success<ReturnType<typeof sessions.get>>): BoardStore.Member => ({
       id: info.id,
       ...(info.parentID ? { parentID: info.parentID } : {}),
+      epic: worktrees ? Option.getOrUndefined(decodeSessionID(info.metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY])) : undefined,
       projectID: info.projectID,
       directory: info.location.directory,
       ...(info.title === undefined ? {} : { title: info.title }),
@@ -52,6 +56,7 @@ export const Plugin = define({
     })
 
     const store: BoardStore.Runtime = {
+      worktrees,
       storage: ctx.storage,
       session: (id) =>
         Option.match(decodeSessionID(id), {
@@ -102,10 +107,10 @@ export const Plugin = define({
         }),
     }
 
-    const changed = (sessionID: SessionID) =>
-      BoardStore.head(store, sessionID).pipe(
+    const changed = (sessionID: SessionID, scope: BoardStore.Scope) =>
+      BoardStore.head(store, sessionID, scope).pipe(
         Effect.flatMap((head) =>
-          Effect.flatMap(Ref.get(emit), (publish) => publish({ sessionID: head.root, revision: head.revision })),
+          head ? Effect.flatMap(Ref.get(emit), (publish) => publish({ sessionID: head.root, revision: head.revision })) : Effect.void,
         ),
         Effect.ignore,
       )
@@ -113,6 +118,12 @@ export const Plugin = define({
     const registration = yield* ctx.rpc
       .register(KiloBoardRpc.Definition, {
         status: () => enabled.pipe(Effect.map((value) => ({ enabled: value }))),
+        removeEpic: (input) =>
+          Effect.gen(function* () {
+            const owner = yield* store.session(input.sessionID)
+            if (owner?.projectID === ctx.location.project.id) yield* BoardStore.removeEpic(ctx.storage, input.sessionID)
+            return {}
+          }),
         get: (input, context) =>
           BoardStore.observe(store, {
             sessionID: input.sessionID,
@@ -165,7 +176,7 @@ export const Plugin = define({
         ctx.storage.scan({ prefix, ...(after ? { after } : {}), limit: 1000 }).pipe(
           Effect.flatMap((result) => {
             const items = result.entries.flatMap((entry): [string, BoardNotice.Marker][] =>
-              typeof entry.value === "number" || entry.value === "unavailable"
+              BoardNotice.isMarker(entry.value)
                 ? [[entry.key.slice(prefix.length), entry.value]]
                 : [],
             )
@@ -178,11 +189,13 @@ export const Plugin = define({
     const annotate = (event: { sessionID: string; messages: SessionContext["messages"] }) =>
       flagged(event.sessionID).pipe(Effect.map((markers) => BoardNotice.apply(event.messages, markers)))
 
+    const notifier = BoardContext.notifier(store)
     yield* ctx.session.hook("context", (event) =>
       Effect.gen(function* () {
         yield* annotate(event)
+        let epic = false
         if (state.visible && ("board_read" in event.tools || "board_post" in event.tools)) {
-          const audience = yield* BoardStore.availability(store, { sessionID: event.sessionID, to: "ALL" }).pipe(
+          const audience = yield* BoardStore.access(store, event.sessionID).pipe(
             Effect.tap(() => Effect.sync(() => probeFailed.delete(event.sessionID))),
             Effect.tapError((error) =>
               Effect.sync(() => {
@@ -205,27 +218,34 @@ export const Plugin = define({
           if (Option.isNone(audience)) {
             // A failed probe keeps the tools: a transient lookup error must not silently disable coordination.
             yield* Effect.logWarning("shared agent board audience unavailable", { "session.id": event.sessionID })
-          } else if (!audience.value.total) {
+          } else if (audience.value === "solo") {
             delete event.tools.board_post
             delete event.tools.board_read
             // Code Mode's shared catalog still lists the tools. State the session-specific constraint.
             event.system.push({ type: "text", text: BoardContext.solo })
-          } else if (BoardStore.cannotPost(audience.value)) {
+          } else if (audience.value === "readOnly") {
             delete event.tools.board_post
-          }
+          } else epic = audience.value === "epic"
         }
         if (!state.visible || !("board_read" in event.tools)) {
           exposed.delete(event.sessionID)
           return
         }
         exposed.add(event.sessionID)
-        event.system.push({ type: "text", text: "board_post" in event.tools ? BoardContext.instructions : BoardContext.readOnly })
+        const instructions = epic ? BoardContext.epic : BoardContext.instructions
+        event.system.push({ type: "text", text: "board_post" in event.tools ? instructions : BoardContext.readOnly })
+        // A new or resumed worker can have a decision waiting before it runs its first tool.
+        if (event.messages.at(-1)?.role === "tool") return
+        const marker = yield* notifier.start(event.sessionID)
+        if (marker === undefined || marker === "unavailable") return
+        const text = marker === "both" ? BoardContext.both : marker === "swarm" ? BoardContext.pending : BoardContext.local
+        event.system.push({ type: "text", text })
       }),
     )
+    yield* ctx.session.hook("experimental.idle", (event) => Effect.sync(() => notifier.settle(event.sessionID)))
     yield* ctx.session.hook("compaction", annotate)
     yield* ctx.session.hook("generate", annotate)
 
-    const notifier = BoardContext.notifier(store)
     yield* ctx.tool.hook("execute.after", (event) =>
       Effect.gen(function* () {
         if (event.status !== "completed" || !state.visible || !exposed.has(event.sessionID)) return
@@ -245,12 +265,18 @@ export const Plugin = define({
             return
           }
           if (event.type === "session.deleted") {
-            exposed.delete(event.data.sessionID)
-            retrying.delete(event.data.sessionID)
-            probeFailed.delete(event.data.sessionID)
-            notifier.forget(event.data.sessionID)
-            const markers = yield* flagged(event.data.sessionID)
-            yield* Effect.forEach(markers.keys(), (id) => ctx.storage.remove(`notice/${event.data.sessionID}/${id}`), {
+            const sessionID = event.data.sessionID
+            exposed.delete(sessionID)
+            retrying.delete(sessionID)
+            probeFailed.delete(sessionID)
+            notifier.forget(sessionID)
+            yield* BoardStore.remove(ctx.storage, sessionID).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("failed to remove a deleted session's board", { sessionID, cause }),
+              ),
+            )
+            const markers = yield* flagged(sessionID)
+            yield* Effect.forEach(markers.keys(), (id) => ctx.storage.remove(`notice/${sessionID}/${id}`), {
               discard: true,
             })
             return
@@ -259,7 +285,9 @@ export const Plugin = define({
           if (next === state.visible) return
           state.visible = next
           yield* ctx.tool.reload()
-        }),
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("failed to process a board event", { type: event.type, cause })),
+        ),
       ),
       Effect.ignore,
       Effect.forkScoped({ startImmediately: true }),

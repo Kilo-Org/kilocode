@@ -1,6 +1,4 @@
-// The v1 model selectors keep their loading and value-change motion in the v2 webview: the prompt label rises in when
-// the model changes, the picker eases its own width and height, and reduced motion turns all of it off. Each assertion
-// names the v1 timing and easing, so a refactor cannot quietly retune or drop them.
+// The model label stays visible on selection; the other prompt selectors and the picker retain their motion.
 import { describe, expect, it } from "bun:test"
 import fs from "node:fs"
 import path from "node:path"
@@ -15,16 +13,16 @@ const picker = compact(read("styles/model-selector.css"))
 const selector = read("components/shared/ModelSelector.tsx")
 
 describe("model selector animations", () => {
-  it("rises the prompt label in over 200ms with the shared prompt easing", () => {
+  it("animates agent and reasoning changes without fading out the model", () => {
     expect(prompt).toContain("--prompt-selectors-ease: cubic-bezier(0.2, 0.9, 0.3, 1);")
     expect(prompt).toContain(
-      ".prompt-selectors :is(.mode-switcher-trigger-label, .model-selector-trigger-label, .thinking-selector-trigger-label) { display: inline-block; min-width: 0; animation: prompt-selector-value-in 200ms var(--prompt-selectors-ease); }",
+      ".prompt-selectors :is(.mode-switcher-trigger-label, .thinking-selector-trigger-label) { animation: prompt-selector-value-in 200ms var(--prompt-selectors-ease); }",
     )
     expect(prompt).toContain("@keyframes prompt-selector-value-in { from { opacity: 0; transform: translateY(3px); } }")
   })
 
-  it("remounts the trigger label on a change so the rise replays", () => {
-    expect(selector).toContain("<Show when={triggerLabel()} keyed>")
+  it("updates the model name in place", () => {
+    expect(selector).not.toContain("<Show when={triggerLabel()} keyed>")
     expect(selector).toContain('class="model-selector-trigger-label"')
   })
 

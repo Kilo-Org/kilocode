@@ -7,17 +7,19 @@
  * `parsePRResult` parser is reused unchanged.
  */
 
+import type { GhThreadData } from "./am-pr-types"
+
 export const CHUNK = 10
 
 export interface BatchItem {
   branch: string
   head?: string
+  threads?: "count" | "activity"
 }
 
-export interface BatchNode {
+export interface BatchNode extends GhThreadData {
   number?: number
   state?: string
-  headRefOid?: string
   isCrossRepository?: boolean
   [key: string]: unknown
 }
@@ -26,17 +28,35 @@ export interface BatchNode {
 export type BatchResult = { nodes: BatchNode[]; home?: string } | { error: string }
 
 const FIELDS =
-  "id number title body url state isDraft reviewDecision additions deletions changedFiles headRefName baseRefOid headRefOid mergeCommit { oid } isCrossRepository createdAt author { login }"
+  "id number title body url state isDraft reviewDecision additions deletions changedFiles headRefName baseRefName baseRefOid headRefOid mergeCommit { oid } isCrossRepository createdAt author { login }"
 
-// Mirrors the limits and shape `gh pr view --json` uses (cli/cli api/query_builder.go)
-// so full-sync results and active-tick results hash identically.
-const RICH = `${FIELDS} mergeable mergeStateStatus autoMergeRequest { mergeMethod } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login avatarUrl } ... on Team { name } } } } reviews(first: 100) { nodes { author { login avatarUrl } state } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } }`
+const MERGE = "mergeable mergeStateStatus autoMergeRequest { mergeMethod }"
+const WORKFLOW = "checkSuite { workflowRun { workflow { name } } }"
+const REVIEWS =
+  "reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login avatarUrl } ... on Team { name } } } } reviews(first: 100) { nodes { author { login avatarUrl } state } }"
+const THREADS = "reviewThreads(first: 100) { totalCount nodes { isResolved } }"
+export const LATEST = "latest: comments(last: 1) { nodes { id author { __typename login } } }"
+
+function threadFields(owned: boolean) {
+  // GitHub charges for the requested depth on all five candidates per branch, even for an empty
+  // result. Five threads keep a ten-worker query at five points; longer PRs use the paginated reader.
+  return `reviewThreads(first: ${owned ? 5 : 100}) { totalCount pageInfo { hasNextPage } nodes { isResolved ${owned ? LATEST : ""} } }`
+}
+
+// Match gh's limits. A reduced refresh still needs checks and reviewers in the batch
+// because it never follows up with individual PR requests.
+function prFields(rich: boolean, summary: boolean) {
+  if (!rich && !summary) return FIELDS
+  const checks = `commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt ${rich ? WORKFLOW : ""} } ... on StatusContext { context state targetUrl createdAt } } } } } } }`
+  return `${FIELDS} ${rich ? MERGE : ""} ${REVIEWS} ${checks} ${summary ? THREADS : ""}`
+}
 
 /** Build one GraphQL document for a chunk of worktrees. */
-export function query(items: BatchItem[], rich: boolean): string {
-  const fields = rich ? RICH : FIELDS
+export function query(items: BatchItem[], rich: boolean, summary = false): string {
+  const common = prFields(rich, summary)
   const aliases: string[] = []
   items.forEach((item, index) => {
+    const fields = rich && !summary && item.threads ? `${common} ${threadFields(item.threads === "activity")}` : common
     if (item.branch && item.branch !== "HEAD") {
       // Same states and ordering as gh's finder (pkg/cmd/pr/shared/finder.go) so a
       // merged PR keeps showing as merged instead of disappearing.
@@ -76,6 +96,7 @@ export function reshape(node: BatchNode): Record<string, unknown> {
     deletions: node.deletions,
     changedFiles: node.changedFiles,
     headRefName: node.headRefName,
+    baseRefName: node.baseRefName,
     baseRefOid: node.baseRefOid,
     headRefOid: node.headRefOid,
     mergeCommit: node.mergeCommit,
@@ -177,6 +198,7 @@ function selection(value: unknown): unknown[] | undefined {
 function flatten(node: BatchNode): unknown[] | undefined {
   const commits = selection(node.commits)
   const first = commits?.at(0) as { commit?: { statusCheckRollup?: { contexts?: unknown } } } | undefined
+  if (first?.commit?.statusCheckRollup === null) return []
   const contexts = selection(first?.commit?.statusCheckRollup?.contexts)
   if (!contexts) return undefined
   return contexts.map((item) => {

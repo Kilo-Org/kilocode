@@ -10,6 +10,7 @@ import KILO_CONFIG from "./kilo-config.txt"
 const RELEASE_NAMES = `# Config names in this process
 
 KILO_USE_RELEASE_CONFIG=1 is set, which overrides the names in the guide below: the config files are \`kilo.json\` and \`kilo.jsonc\` instead of \`kilo2.json\` and \`kilo2.jsonc\`, in the global directory too, and the project directory is \`.kilo\` instead of \`.kilo2\` (plans are in \`.kilo/plans\`). \`.kilo2\` is not read, except for the Agent Manager state in \`.kilo2/agent-manager.json\`. The global, data and state directories keep the \`kilo2\` name, and the \`kilo2\` command is unchanged. Where the guide says to use only the \`kilo2\` names or never to search \`.kilo/\`, apply it to \`.kilo2\` instead.
+The active project's \`.kilo/rules/*.md\` and \`.kilo/rules-{code,architect,ask,debug,orchestrator}/*.md\` contribute shared instructions for all agents. \`.kilo/workflows/*.md\` supplies slash commands, and \`.kilo/mcp.json\` supplies MCP server defaults below native config. These readers skip projects with project config disabled; they do not import legacy profiles or modes.
 
 `
 

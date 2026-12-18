@@ -25,21 +25,20 @@ const scene = createRoot((dispose) => {
       currentKey: key,
       requestFocus: () => undefined,
       focusedId: focused,
-      sidesForContext: (key: string) => (key === "p:local" ? [{ id: "terminal:side" }] : []),
     },
     covered: () => false,
     session,
     prompt: () => undefined,
-    remember: (owner) => remembered.push(owner),
+    remember: (context, owner) => remembered.push([context, owner]),
   })
   return { dispose, surface, active, setActive, setKey, setSession, setFocused, remembered }
 })
 const { surface, active, setActive, setKey, setSession, setFocused, remembered } = scene
 {
-  // A focused side terminal is remembered by id, a focused main terminal as the main surface.
   setFocused("terminal:side")
   setFocused("terminal:local")
-  assert.deepEqual(remembered, [{ terminal: "terminal:side" }, "prompt"])
+  setFocused("terminal:wt") // A late focus notification must not update this worktree.
+  assert.deepEqual(remembered, [["p:local", { terminal: "terminal:side" }], ["p:local", { terminal: "terminal:local" }]])
 
   assert.equal(surface.terminal(), "terminal:local")
 

@@ -3,11 +3,11 @@
 import type { ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync } from "node:fs"
-import { homedir } from "node:os"
 import path from "node:path"
 import { local } from "./local"
 import { launch } from "./process"
 import { dataPlans } from "./documents/document-reader"
+import { cleanHome, sanitizePathEnv } from "./util/env-paths"
 
 export type Command = { cmd: string; args: string[]; env: Record<string, string> }
 export type Server = { url: string; authorization: string; process: ChildProcess }
@@ -17,6 +17,8 @@ const TIMEOUT = 60_000
 const OUTPUT_LIMIT = 4096
 const RETRY = 10_000
 const IDENTITY = 5_000
+/** A started server is probed this often; `failures` unanswered probes in a row mean it is blocked. */
+const HEALTH = { interval: 15_000, timeout: 5_000, failures: 3 }
 /** Attempts per printed URL: a transient failure must not discard the line the server just printed. */
 const VERIFY_ATTEMPTS = 2
 const VERIFY_RETRY = 500
@@ -52,7 +54,18 @@ const PASSWORDS = ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "KILO_SERVER
  * setting, so drop it here and set it again in `extra`. The Claude Code `*_SKILLS` names and `NODE_EXTRA_CA_CERTS` are
  * not owned, so an inherited value passes through as in v1.
  */
-const MANAGED = ["KILO_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE"]
+const MANAGED = [
+  "KILO_SWARM_WORKTREES",
+  "KILO_DISABLE_CLAUDE_CODE",
+  "OPENCODE_DISABLE_CLAUDE_CODE",
+  // This window's organization is the extension's to set from the workspace choice (`workspaceOrganizationEnv`);
+  // an inherited value must not leak another window's or the shell's selection into this server.
+  "KILO_ORGANIZATION_SCOPE",
+  "KILO_ORGANIZATION_ID",
+  "KILO_ORGANIZATION_WINDOW",
+  // Remote-host detection is this window's own (`vscode.env.remoteName`); never inherit another host's value.
+  "KILO_VSCODE_REMOTE",
+]
 
 /**
  * The Integrated Browser and notebook endpoints are this host's private brokers. An inherited value would point
@@ -93,7 +106,7 @@ export function serverPlans(cmd: Command | undefined, env: NodeJS.ProcessEnv): s
 export function environment(base: NodeJS.ProcessEnv, extra: Record<string, string>): NodeJS.ProcessEnv {
   return {
     ...Object.fromEntries(
-      Object.entries(base).filter(
+      Object.entries(sanitizePathEnv(base)).filter(
         ([key]) =>
           !V1_ONLY.includes(key) &&
           !PASSWORDS.includes(key) &&
@@ -109,6 +122,9 @@ export function environment(base: NodeJS.ProcessEnv, extra: Record<string, strin
     KILO_PLATFORM: "vscode",
     // This extension answers the Agent Manager RPC, so it advertises the agent_manager tool.
     KILO_AGENT_MANAGER_HOST: "1",
+    // The managed account wire (attempt IDs, typed managed status) is understood by this host. Older CLIs
+    // ignore the name; a managed CLI uses it to keep the host's capability explicit.
+    KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
     ...extra,
   }
 }
@@ -120,6 +136,7 @@ export function environment(base: NodeJS.ProcessEnv, extra: Record<string, strin
  */
 export function settingsEnvironment(values: {
   claudeCodeCompat: boolean
+  swarmWorktrees?: boolean
   extraCaCerts: string
   editor: string
 }): Record<string, string> {
@@ -128,6 +145,7 @@ export function settingsEnvironment(values: {
     // v1 `services/cli-backend/server-manager.ts` reported the editor as `${vscode.env.appName} ${vscode.version}`,
     // which the Gateway stores as `X-KILOCODE-EDITORNAME`.
     KILOCODE_EDITOR_NAME: values.editor,
+    ...(values.swarmWorktrees ? { KILO_SWARM_WORKTREES: "1" } : {}),
     ...(values.claudeCodeCompat ? {} : { KILO_DISABLE_CLAUDE_CODE: "true" }),
     ...(extraCaCerts.length > 0 ? { NODE_EXTRA_CA_CERTS: extraCaCerts } : {}),
   }
@@ -202,6 +220,19 @@ async function verify(url: string, authorization: string) {
   return undefined
 }
 
+/** Working directory for the spawned server: first workspace folder, else the writable extension storage directory. */
+export function resolveServerCwd(
+  folders: readonly { uri: { fsPath: string } }[] | undefined,
+  storage: string,
+): string {
+  return folders?.[0]?.uri.fsPath ?? storage
+}
+
+/** Ensure the server working directory exists without calling mkdir on an already-existing root or folder. */
+export function ensureServerCwd(dir: string): void {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+}
+
 export function start(input: {
   command: Command
   cwd: string
@@ -212,7 +243,7 @@ export function start(input: {
 }): Promise<Server> {
   const password = randomBytes(32).toString("hex")
   const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
-  mkdirSync(input.cwd, { recursive: true })
+  ensureServerCwd(input.cwd)
   const child = launch(input.command.cmd, input.command.args, {
     cwd: input.cwd,
     // `serve --stdio` removes OPENCODE_PASSWORD from its own environment before it starts tools.
@@ -340,7 +371,10 @@ export function manager(input: {
   onError?: (error: Error) => void
   onStart?: (server: Server) => void
   onStop?: () => void
+  /** Called before a server that stopped answering its health probes is replaced. */
+  onUnresponsive?: () => void
   retry?: number
+  health?: { interval: number; timeout: number; failures: number }
 }) {
   const state: { current?: Promise<Server>; status: ServerStatus; failed: boolean } = {
     status: "idle",
@@ -381,6 +415,7 @@ export function manager(input: {
         if (state.current !== promise) return
         setStatus("ready")
         input.onStart?.(server)
+        watch(server, promise)
       },
       (error: Error) => {
         if (!state.failed) input.onError?.(error)
@@ -397,7 +432,36 @@ export function manager(input: {
     )
     return promise
   }
-  return {
+  // A server whose event loop is blocked keeps its process and port but answers nothing, so every webview request
+  // would hang until its own timeout. Probe the server and replace it after a few unanswered probes in a row.
+  const watch = (server: Server, promise: Promise<Server>) => {
+    const health = input.health ?? HEALTH
+    const schedule = (missed: number) => {
+      const timer = setTimeout(async () => {
+        if (state.current !== promise) return
+        const alive = await answers(server, health.timeout)
+        if (state.current !== promise) return
+        const next = alive ? 0 : missed + 1
+        if (next < health.failures) return schedule(next)
+        try {
+          input.onUnresponsive?.()
+        } catch (error) {
+          // The notification is advisory; the replacement must happen regardless.
+          try {
+            input.log?.(`Kilo server unresponsive callback failed: ${error instanceof Error ? error.message : String(error)}\n`)
+          } catch (logError) {
+            console.error("[Kilo] Failed to log unresponsive server callback error:", logError)
+          }
+        } finally {
+          void api.stop()
+          void api.get().catch(() => undefined)
+        }
+      }, health.interval)
+      timer.unref()
+    }
+    schedule(0)
+  }
+  const api = {
     get() {
       state.current ??= boot()
       return state.current
@@ -426,9 +490,20 @@ export function manager(input: {
       )
     },
   }
+  return api
 }
 
 export type Manager = ReturnType<typeof manager>
+
+/** Whether the server answers `/api/info` at all within `timeout`; any status counts as alive. */
+async function answers(server: Server, timeout: number) {
+  const response = await local(new URL("/api/info", server.url), {
+    headers: { authorization: server.authorization },
+    signal: AbortSignal.timeout(timeout),
+  }).catch(() => undefined)
+  await response?.body?.cancel().catch(() => undefined)
+  return response !== undefined
+}
 
 function url(line: string) {
   const value = json(line)
@@ -453,7 +528,7 @@ function signal(child: ChildProcess, name: NodeJS.Signals) {
 
 function bun(env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
   const file = path.join(
-    env.BUN_INSTALL ?? path.join(homedir(), ".bun"),
+    env.BUN_INSTALL ?? path.join(cleanHome(env), ".bun"),
     "bin",
     platform === "win32" ? "bun.exe" : "bun",
   )

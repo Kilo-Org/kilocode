@@ -30,9 +30,6 @@ export interface SideTerminalDeps {
   hide: () => void
   /** Move focus back to the chat composer. */
   refocus: () => void
-  /** Platform override for tests; the workbench keybinding is Cmd on
-   *  macOS and Ctrl elsewhere, and the local fallback must match it. */
-  mac?: boolean
 }
 
 export function createSideTerminal(deps: SideTerminalDeps) {
@@ -82,26 +79,5 @@ export function createSideTerminal(deps: SideTerminalDeps) {
     return deps.handlers.closeSide(id)
   }
 
-  /**
-   * Cmd/Ctrl+/ pressed while the webview holds DOM focus, from a window
-   * capture listener. The key is handled here and stopped, so VS Code does
-   * not also run the workbench keybinding: its showTerminal command would
-   * toggle the terminal a second time. Other invocations (command palette)
-   * still arrive as a showTerminal action. A held key toggles once. The
-   * modifier matches the declared keybinding: Cmd on macOS, Ctrl elsewhere.
-   * Accepting both would hijack the other platform's combo (and any user
-   * keybinding on it).
-   */
-  const mac = deps.mac ?? (typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent))
-
-  const press = (e: KeyboardEvent): boolean => {
-    const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
-    if (e.key !== "/" || e.shiftKey || e.altKey || !mod) return false
-    e.preventDefault()
-    e.stopPropagation()
-    if (!e.repeat) toggle("keyboard_shortcut")
-    return true
-  }
-
-  return { syncContext, toggle, close, press }
+  return { syncContext, toggle, close }
 }

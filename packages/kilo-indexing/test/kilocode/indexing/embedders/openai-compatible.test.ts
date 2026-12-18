@@ -10,6 +10,7 @@ import { mockEmbeddingsCreate, setOpenAIConstructorHook, openAIMockFactory } fro
 mock.module("openai", openAIMockFactory)
 
 import { OpenAICompatibleEmbedder } from "../../../../src/indexing/embedders/openai-compatible"
+import { guardedFetch } from "../../../../src/indexing/shared/policy-guard"
 
 // Mock global fetch
 const mockFetch = mock() as any
@@ -742,6 +743,28 @@ describe("OpenAICompatibleEmbedder", () => {
 
           expect(mockFetch).toHaveBeenCalledTimes(3)
           expectEmbeddingValues(result.embeddings[0], [0.1, 0.2, 0.3])
+        })
+
+        test("checks the live policy before a retry and never sends the forbidden attempt", async () => {
+          const original = globalThis.setTimeout
+          // The rate-limit backoff is real time here; collapse it so the retry attempt is immediate.
+          globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) =>
+            original(args[0] as never, 0)) as unknown as typeof setTimeout
+          let checks = 0
+          const embedder = new OpenAICompatibleEmbedder(azureUrl, testApiKey, testModelId, undefined, {
+            fetch: guardedFetch(async () => {
+              checks++
+              if (checks > 1) throw new Error("Codebase indexing is disabled by your organization's policy.")
+            }),
+          })
+          mockFetch.mockResolvedValueOnce(createMockResponse({}, 429, false) as any)
+          try {
+            await expect(embedder.createEmbeddings(["test"])).rejects.toThrow("organization's policy")
+            // The 429 retry rechecked the policy before the second HTTP request and never sent it.
+            expect(mockFetch).toHaveBeenCalledTimes(1)
+          } finally {
+            globalThis.setTimeout = original
+          }
         })
 
         test("should handle multiple embeddings and network errors", async () => {

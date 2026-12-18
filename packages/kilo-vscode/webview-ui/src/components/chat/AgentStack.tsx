@@ -35,7 +35,9 @@ import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { Popover } from "@kilocode/kilo-ui/popover"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import { useLanguage } from "../../context/language"
+import { clearedAgents } from "../../v2/cleared-agents"
 import { mergePromptAgents, type BackgroundAgent, type PromptAgent } from "./background-agents"
+import type { StackAgent } from "./linked-agents"
 
 const DELAY = 400
 // A removed avatar collapses over this span, then leaves the DOM.
@@ -48,7 +50,7 @@ const busy = (agent: BackgroundAgent) => agent.status === "running" || agent.wai
 export type AgentStackInput = {
   session: Accessor<string | undefined>
   /** The background agents of the session that the user did not clear. */
-  agents: Accessor<BackgroundAgent[]>
+  agents: Accessor<StackAgent[]>
   open?: (sessionID: string, title?: string) => void
   stop: (sessionID: string) => void
   dismiss: (ids: string[]) => void
@@ -63,16 +65,23 @@ export function useAgentStack(input: AgentStackInput) {
 
   // The list is reconciled in place, so read the fields projected into the stack: an in-place update then reruns what
   // depends on the list, while each agent keeps its store identity for keyed rows.
-  const agents = createMemo(() =>
-    input.agents().map((agent) => {
+  const agents = createMemo(() => {
+    const session = input.session()
+    return input.agents().filter((agent) => {
       void agent.status
       void agent.waiting
       void agent.description
       void agent.agent
-      return agent
-    }),
-  )
+      const key = agent.linked?.clearKey
+      return !key || !session || !clearedAgents(session).includes(key)
+    })
+  })
   const live = createMemo(() => agents().filter(busy))
+  const progress = createMemo(() => {
+    const workers = agents().filter((agent) => agent.linked?.merged !== undefined)
+    if (!workers.length) return
+    return { merged: workers.filter((agent) => agent.linked?.merged).length, total: workers.length }
+  })
   // The panel holds the stack open, so it does not vanish under the pointer.
   const [hold, setHold] = createSignal(false)
 
@@ -146,6 +155,12 @@ export function useAgentStack(input: AgentStackInput) {
   return {
     items,
     agents,
+    progress,
+    // Merge icon, two gaps and tabular digits, alongside the avatar widths in stackWidth.
+    progressWidth: () => {
+      const value = progress()
+      return value ? 20 + 7 * `${value.merged}/${value.total}`.length : 0
+    },
     leaving,
     shown: () => shown() || hold(),
     active,
@@ -212,6 +227,10 @@ export const AgentStack: Component<{ state: AgentStackState; label?: boolean; ma
       .toSorted((a, b) => (b.finishedAt ?? b.startedAt) - (a.finishedAt ?? a.startedAt)),
   )
   const running = createMemo(() => active().filter((agent) => agent.status === "running"))
+  const clearable = createMemo(() =>
+    finished().flatMap((agent) => (agent.linked ? agent.linked.clearKey ?? [] : agent.id)),
+  )
+  const merged = () => language.t("agentManager.coordination.merged", { count: props.state.progress()?.merged ?? 0 })
 
   const summary = createMemo(() => {
     const value = active().length
@@ -261,11 +280,11 @@ export const AgentStack: Component<{ state: AgentStackState; label?: boolean; ma
         "data-idle": props.state.closing() ? "true" : undefined,
         "data-rule": props.rule ? "" : undefined,
         "data-attention": props.state.waiting() ? "" : undefined,
-        "aria-label": `${summary()}. ${language.t("prompt.agents.show")}`,
+        "aria-label": `${summary()}${props.state.progress() ? ` · ${merged()}` : ""}. ${language.t("prompt.agents.show")}`,
       }) as Record<string, string | undefined> as ComponentProps<"button">,
   )
 
-  const row = (agent: BackgroundAgent) => (
+  const row = (agent: StackAgent) => (
     <div data-slot="agent-panel-row" data-status={agent.waiting ? "waiting" : agent.status}>
       <button
         type="button"
@@ -275,11 +294,12 @@ export const AgentStack: Component<{ state: AgentStackState; label?: boolean; ma
         onClick={() => show(agent)}
       >
         <AgentAvatar id={agent.id} status={agent.status === "running" ? "running" : undefined} />
-        <span data-slot="agent-panel-label" dir="auto">
+        <span data-slot="agent-panel-label" dir="auto" title={name(agent)}>
           {name(agent)}
         </span>
         <span data-slot="agent-panel-status">{status(agent)}</span>
       </button>
+      {agent.linked?.badge(() => setOpen(false))}
       <Show when={agent.status === "running"}>
         <Tooltip value={language.t("task.backgroundAgents.cancel")} placement="top">
           <IconButton
@@ -294,8 +314,7 @@ export const AgentStack: Component<{ state: AgentStackState; label?: boolean; ma
     </div>
   )
 
-  // Popover reads its trigger again when the trigger props change. Built once here, the avatars keep their nodes, so
-  // their pulse does not restart.
+  // Keep the avatar nodes when Popover reads its trigger again after a prop change.
   const body = (
     <span data-slot="agent-stack-body">
       <span data-slot="agent-stack-avatars">
@@ -320,6 +339,14 @@ export const AgentStack: Component<{ state: AgentStackState; label?: boolean; ma
       <Show when={count()}>
         <span data-slot="agent-stack-extra">{count()}</span>
       </Show>
+      <Show when={props.state.progress()}>
+        {(value) => (
+          <span data-slot="agent-stack-progress" title={merged()}>
+            <Icon name="branch" size="small" />
+            {value().merged}/{value().total}
+          </span>
+        )}
+      </Show>
       <Show when={props.label}>
         <span data-slot="agent-stack-label">{summary()}</span>
       </Show>
@@ -340,8 +367,14 @@ export const AgentStack: Component<{ state: AgentStackState; label?: boolean; ma
     >
       <div data-slot="agent-panel">
         <div data-slot="agent-panel-header">
-          <span data-slot="agent-panel-title">{summary()}</span>
-          <Show when={props.state.open}>
+          <span data-slot="agent-panel-title">
+            {summary()}
+            <Show when={props.state.progress()}> · {merged()}</Show>
+          </span>
+          <Show when={clearable().length > 0}>
+            <ClearFinished onClick={() => props.state.dismiss(clearable())} />
+          </Show>
+          <Show when={props.state.open && !props.state.agents().some((agent) => agent.linked?.worktree)}>
             <Tooltip value={language.t("task.backgroundAgents.openAll")} placement="top">
               <IconButton
                 icon="square-arrow-top-right"
@@ -373,16 +406,25 @@ export const AgentStack: Component<{ state: AgentStackState; label?: boolean; ma
           <div data-slot="agent-panel-list" data-finished="">
             <For each={finished()}>{row}</For>
           </div>
-          <Button
-            variant="ghost"
-            size="small"
-            data-slot="agent-panel-clear"
-            onClick={() => props.state.dismiss(finished().map((agent) => agent.id))}
-          >
-            {language.t("task.backgroundAgents.clearFinished")}
-          </Button>
         </Show>
       </div>
     </Popover>
+  )
+}
+
+export const ClearFinished: Component<{ onClick: () => void }> = (props) => {
+  const language = useLanguage()
+  const label = () => language.t("task.backgroundAgents.clearFinished")
+  return (
+    <Tooltip class="agent-panel-clear" value={label()} placement="top">
+      <IconButton
+        icon="clear-all"
+        variant="ghost"
+        size="small"
+        data-slot="agent-panel-clear"
+        aria-label={label()}
+        onClick={props.onClick}
+      />
+    </Tooltip>
   )
 }

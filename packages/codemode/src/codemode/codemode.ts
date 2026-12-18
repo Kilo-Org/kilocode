@@ -1,22 +1,39 @@
 import { Effect, Schema } from "effect"
-import { type Extension, isAsync, isConstructible } from "./extension.js"
-import { scanTools } from "./scan.js"
-import { hooked, type Services, type ToolDescription, ToolRuntime } from "./tool-runtime.js"
+import { diagnostic } from "./diagnostic.js"
+import type { Extension } from "./extension.js"
+import { scanProgram, scanTools } from "./scan.js"
+import { type Services, type ToolDescription, ToolRuntime } from "./tool-runtime.js"
 import type { Tools } from "./tools.js"
 import {
+  formatLocation,
   fromBytes,
   globalNames,
   Host,
-  Language,
+  // Code Mode exports its own Runtime type.
+  Runtime as Language,
   type Snapshot,
   SnapshotError,
   type SnapshotHeader,
-  SuspendError,
   toBytes,
-} from "../language/index.js"
+} from "psychoscript/effect"
 
-export { fromBytes, scanTools, SnapshotError, SuspendError, toBytes }
+export const SuspendError: typeof Language.SuspendError = Language.SuspendError
+export type SuspendError = Language.SuspendError
+export { formatLocation, fromBytes, scanProgram, scanTools, SnapshotError, toBytes }
 export type { Snapshot, SnapshotHeader }
+
+/** A program parsed and compiled by `compile`, which `execute` and `program` run as they would its source. */
+export type Script = Language.Script
+
+const compiler = Language.make()
+
+/** Compiles a program without running it, or gives the `Diagnostic` a run of it would fail with first. */
+export const compile = (
+  code: string,
+): { readonly ok: true; readonly value: Script } | { readonly ok: false; readonly error: Diagnostic } => {
+  const compiled = compiler.compile(code)
+  return compiled.ok ? compiled : { ok: false, error: diagnostic(compiled.error) }
+}
 
 /** A tool call admitted during an execution. */
 export type {
@@ -80,7 +97,7 @@ export type Options<Provided extends Record<string, unknown> = {}, Extensions ex
   tools?: Provided & Tools<Services<Provided>>
   /** Hooks around every tool and extension call the program makes; see `Hooks`. */
   hooks?: ToolRuntime.Hooks<Environment<Provided, Extensions>>
-  /** Host functions and objects exposed as globals, also importable by Node module name; see `Extension.make`. */
+  /** Host functions and values exposed as globals, also importable by Node module name; see `Extension.make`. */
   extensions?: Extensions
   /** Resource limits enforced on each execution. Time counts active time only, across every resume of a run. */
   limits?: ExecutionLimits
@@ -174,13 +191,13 @@ export type Outcome = Result | Suspended
 export type Runtime<R = never> = {
   readonly catalog: ReadonlyArray<ToolDescription>
   readonly execute: (
-    code: string,
+    code: string | Script,
     bindings?: Readonly<Record<string, DataValue>>,
     options?: RunOptions,
   ) => Effect.Effect<Result, never, R>
   /** A program ready to run once; nothing runs until `program.run()`. */
   readonly program: (
-    code: string,
+    code: string | Script,
     bindings?: Readonly<Record<string, DataValue>>,
     options?: ProgramOptions,
   ) => Program<R>
@@ -208,10 +225,17 @@ export type Program<R = never, E = never> = {
 }
 
 const resolveExecutionLimits = (limits?: ExecutionLimits): ResolvedExecutionLimits => ({
-  timeoutMs: Language.Runtime.validateLimit("timeoutMs", limits?.timeoutMs, 1),
-  maxToolCalls: Language.Runtime.validateLimit("maxToolCalls", limits?.maxToolCalls, 0),
-  maxOutputBytes: Language.Runtime.validateLimit("maxOutputBytes", limits?.maxOutputBytes, 0),
+  timeoutMs: validateLimit("timeoutMs", limits?.timeoutMs, 1),
+  maxToolCalls: validateLimit("maxToolCalls", limits?.maxToolCalls, 0),
+  maxOutputBytes: validateLimit("maxOutputBytes", limits?.maxOutputBytes, 0),
 })
+
+const validateLimit = (name: string, value: number | undefined, minimum: number) => {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value < minimum)) {
+    throw new RangeError(`${name} must be a safe integer greater than or equal to ${minimum}.`)
+  }
+  return value
+}
 
 /** Executes one Effect-native CodeMode program without constructing a reusable runtime. */
 export const execute = <
@@ -240,7 +264,7 @@ export function make<
     }
   }
   // One language runtime for each set of the runtime's extensions a run picks, made when first picked.
-  const runtimes = new Map<string, Language.Runtime.Runtime<R>>()
+  const runtimes = new Map<string, Language.Runtime<R>>()
   const runtimeFor = (selected: ReadonlyArray<Extension> = extensions) => {
     for (const extension of selected) {
       if (!extensions.includes(extension)) {
@@ -253,7 +277,7 @@ export function make<
     const known = runtimes.get(key)
     if (known !== undefined) return known
     // The tools' and extensions' environment, which the language runtime can't infer through them.
-    const made = Language.Runtime.make({
+    const made = Language.make({
       globals: (run) => ({
         ...ToolRuntime.globals(prepared, hooks, run, limits.maxToolCalls),
         ...Object.fromEntries(
@@ -270,11 +294,11 @@ export function make<
       limits: { timeoutMs: limits.timeoutMs, maxOutputBytes: limits.maxOutputBytes },
       // Arguments cross as JSON would carry them: functions are left out and promises are awaited.
       translate: { functions: "drop", promises: "await" },
-    }) as unknown as Language.Runtime.Runtime<R>
+    }) as unknown as Language.Runtime<R>
     runtimes.set(key, made)
     return made
   }
-  const program = (code: string, bindings?: Readonly<Record<string, DataValue>>, programOptions?: ProgramOptions) =>
+  const program: Runtime<R>["program"] = (code, bindings, programOptions) =>
     reported(runtimeFor(programOptions?.extensions).program(code, { bindings, runId: programOptions?.runId }))
   return {
     get catalog() {
@@ -298,7 +322,9 @@ export function make<
 
 /**
  * An extension's global as host functions: each function, at any depth of a global object, fires the extension hooks
- * around its calls and saves the values it returns with the extension's `snapshot` hooks. Other values pass as they are.
+ * around its calls. A host function keeps its own options, so a `Host.fn`'s snapshot hooks, constructibility and
+ * function-passing, a `Host.durableFn`'s start, wait and cancel, and a `Host.namespace`'s paths still apply. Other
+ * values pass as they are.
  */
 const extensionValue = <R>(
   extension: Extension,
@@ -306,7 +332,26 @@ const extensionValue = <R>(
   value: unknown,
   hooks: ToolRuntime.Hooks<R>,
 ): unknown => {
-  if (typeof value === "function") return extensionFunction(extension, label, value, hooks)
+  if (value instanceof Host.Fn) {
+    const observing = observeHooks(extension, label, hooks)
+    const made = lowered(value) as Host.Fn<unknown>
+    return observing === undefined ? made : Host.observe(made, observing)
+  }
+  if (value instanceof Host.DurableFn) {
+    const observing = observeHooks(extension, label, hooks)
+    const made = lowered(value) as Host.DurableFn<unknown>
+    return observing === undefined ? made : Host.observe(made, observing)
+  }
+  if (value instanceof Host.Namespace) {
+    const observing = observeHooks(extension, label, hooks)
+    const made = lowered(value) as Host.Namespace<unknown>
+    return observing === undefined ? made : Host.observe(made, observing)
+  }
+  if (typeof value === "function") {
+    const plain = extensionPlain(value)
+    const observing = observeHooks(extension, label, hooks)
+    return observing === undefined ? plain : Host.observe(plain, observing)
+  }
   if (typeof value !== "object" || value === null) return value
   const prototype = Object.getPrototypeOf(value)
   if (prototype !== Object.prototype && prototype !== null) return value
@@ -315,64 +360,110 @@ const extensionValue = <R>(
   )
 }
 
-/**
- * One extension function as a host function, synchronous unless it is marked `async`. The `extension.before` hook runs
- * before the function, so a denied call never reaches it, and fails the way the function would: an async one rejects,
- * a sync one throws. `extension.after` sees how the call ended, once what it returned has settled.
- */
-const extensionFunction = <R>(
+/** The extension hooks in the shape `Host.observe` takes, each call mapped to its extension invocation. */
+const observeHooks = <R>(
   extension: Extension,
-  name: string,
-  value: Function,
+  label: string,
   hooks: ToolRuntime.Hooks<R>,
-): Host.Fn<unknown> => {
+): Host.ObserveHooks<R> | undefined => {
   const before = hooks["extension.before"]
   const after = hooks["extension.after"]
-  const type = isAsync(value) ? "async" : "sync"
-  const snapshot = extension.snapshot
-  const named = (run: (args: ReadonlyArray<unknown>) => unknown) => {
-    // The program sees the extension function's own name and length.
-    Object.defineProperty(run, "name", { value: value.name })
-    Object.defineProperty(run, "length", { value: value.length })
-    return Host.fn(run, { type, snapshot, constructible: isConstructible(value), takesFunctions: true })
+  if (before === undefined && after === undefined) return undefined
+  // The same invocation reaches both hooks of a call, so a hook can find what its before recorded.
+  const invocations = new WeakMap<Host.ObservedCall, ToolRuntime.ExtensionInvocation>()
+  const invocation = (call: Host.ObservedCall): ToolRuntime.ExtensionInvocation => {
+    const found = invocations.get(call)
+    if (found !== undefined) return found
+    const made: ToolRuntime.ExtensionInvocation = {
+      extension: extension.name,
+      name: [label, ...call.path].join("."),
+      args: call.args,
+    }
+    invocations.set(call, made)
+    return made
   }
-  if (before === undefined && after === undefined) return named((args) => value(...args))
-  return named((args) =>
-    Effect.gen(function* () {
-      const call: ToolRuntime.ExtensionInvocation = { extension: extension.name, name, args }
-      if (before !== undefined) yield* before(call)
-      let result: unknown
-      try {
-        result = value(...args)
-      } catch (reason) {
-        if (after !== undefined) yield* after(call, { status: "failure", error: reason })
-        return yield* Effect.fail(reason)
-      }
-      const settled = Effect.isEffect(result)
-        ? (result as Effect.Effect<unknown, unknown, R>)
-        : result instanceof Promise
-          ? Effect.tryPromise({ try: () => result as Promise<unknown>, catch: (reason) => reason })
-          : undefined
-      if (settled === undefined) {
-        if (after !== undefined) yield* after(call, { status: "success", value: result })
-        return result
-      }
-      const observed = hooked(call, undefined, after, settled)
-      // A returned Promise is still pending once the call has run: the program holds a promise for it.
-      return type === "sync" && result instanceof Promise ? observed : yield* observed
-    }),
-  )
+  return {
+    ...(before === undefined ? {} : { before: (call: Host.ObservedCall) => before(invocation(call)) }),
+    ...(after === undefined
+      ? {}
+      : { after: (call: Host.ObservedCall, result: Host.CallResult) => after(invocation(call), result) }),
+  }
 }
 
-// A language program whose outcomes report the run's tool calls in place of its metadata.
-const reported = <R, E>(program: Language.Runtime.Program<R, E>): Program<R, E> => ({
-  run: () => Effect.map(program.run(), outcome),
+const AsyncFunction = (async () => {}).constructor
+
+/**
+ * Code Mode's lowering of a value `Host.observe` is about to observe: plain functions become host functions of Code
+ * Mode's own kind, at any depth of properties or nested objects, so `Host.observe` finds host functions and keeps
+ * their options. Psychoscript lowers a plain member as a `sync` function that takes functions instead.
+ */
+const lowered = (value: unknown): unknown => {
+  if (value instanceof Host.Fn) {
+    const properties = value.properties === undefined ? undefined : loweredMembers(value.properties)
+    if (properties === value.properties) return value
+    return new Host.Fn(
+      value.run,
+      value.type,
+      value.idempotent,
+      value.snapshot,
+      value.constructible,
+      value.takesFunctions,
+      value.source ?? value.run,
+      properties,
+    )
+  }
+  if (value instanceof Host.DurableFn) {
+    const properties = value.properties === undefined ? undefined : loweredMembers(value.properties)
+    if (properties === value.properties) return value
+    return new Host.DurableFn(value.start, value.wait, value.cancel, properties)
+  }
+  if (value instanceof Host.Namespace)
+    return Host.namespace({
+      keys: (path) => value.keys(path),
+      resolve: (path) => lowered(value.resolve(path)) as Host.Fn<unknown> | Host.DurableFn<unknown> | Host.Failure,
+    })
+  if (typeof value === "function") return extensionPlain(value)
+  if (typeof value !== "object" || value === null) return value
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) return value
+  return loweredMembers(value as Readonly<Record<string, unknown>>)
+}
+
+/** Code Mode's lowering of a members object, unchanged when it holds no plain functions. */
+const loweredMembers = (members: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => {
+  let changed = false
+  const entries = Object.entries(members).map(([key, item]) => {
+    const next = lowered(item)
+    if (next !== item) changed = true
+    return [key, next] as const
+  })
+  return changed ? Object.fromEntries(entries) : members
+}
+
+/** A plain extension function as Code Mode's host function: asynchronous only when the function is `async`. */
+const extensionPlain = (value: Function): Host.Fn<unknown> => {
+  const entries = Object.entries(value as unknown as Readonly<Record<string, unknown>>)
+  const properties = entries.length === 0 ? undefined : loweredMembers(Object.fromEntries(entries))
+  return Host.fn((args: ReadonlyArray<unknown>) => value(...args), {
+    type: value instanceof AsyncFunction ? "async" : "sync",
+    source: value,
+    ...(properties === undefined ? {} : { properties }),
+  })
+}
+
+// A language program whose outcomes report the run's tool calls in place of its metadata, in a scope so extension
+// finalizers always run when the program finishes, throws, times out, suspends, or is interrupted.
+const reported = <R, E>(program: Language.Program<R, E>): Program<R, E> => ({
+  run: () => Effect.map(program.run(), outcome).pipe(Effect.scoped),
   suspend: (options) => Effect.map(program.suspend(options), outcome),
 })
 
 // A run's outcome as Code Mode reports it: the tool calls in place of the run's metadata.
-const outcome = (ended: Language.Runtime.Outcome): Outcome => {
+const outcome = (ended: Language.Outcome): Outcome => {
   if (ended.ok === "suspended") return ended
   const { metadata, ...result } = ended
-  return { ...result, toolCalls: ToolRuntime.toolCalls(metadata) } as Result
+  const toolCalls = ToolRuntime.toolCalls(metadata)
+  if (!result.ok) return { ...result, error: diagnostic(result.error), toolCalls }
+  const { warnings, ...value } = result
+  return { ...value, ...(warnings && { warnings: warnings.map(diagnostic) }), toolCalls }
 }

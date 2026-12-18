@@ -9,6 +9,8 @@
  */
 
 import type { PRMergeMethod } from "./types"
+import type { WorktreeLaunch } from "../shared/worktree-launch"
+import type { SavedTerminals } from "./terminal-layout"
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -64,6 +66,7 @@ export interface PanelContext {
 }
 
 export interface Host {
+  terminals?: { read(): SavedTerminals | undefined; write(value: SavedTerminals): Promise<void> }
   /**
    * Create (or restore) a webview panel wired with a session provider.
    * The host handles HTML generation, icon paths, CSP, and KiloProvider setup.
@@ -110,6 +113,8 @@ export interface Host {
 
   /** Read and persist the user's last PR merge method per repository. */
   getPRMergeMethod?(repo: string): PRMergeMethod | undefined
+  getWorktreeLaunch?(): WorktreeLaunch
+  saveWorktreeLaunch?(launch: WorktreeLaunch): Promise<void>
   savePRMergeMethod?(repo: string, method: PRMergeMethod): Promise<void>
 
   unregisterProjectRoutes(projectId: string): void

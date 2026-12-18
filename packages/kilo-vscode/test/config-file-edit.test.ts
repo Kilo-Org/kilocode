@@ -6,6 +6,16 @@ import path from "node:path"
 import { aliasOf, applyConfigEdits, isKiloConfigFile, serialize } from "../src/config-file-edit"
 
 describe("applyConfigEdits", () => {
+  test("toggles automatic recaps without replacing thresholds or boolean shorthand", () => {
+    const edits = [{ path: ["session_recap", "enabled"], value: false }]
+    const text = `{ "session_recap": { /* thresholds */ "away_minutes": 5, "min_turns": 2 } }`
+    const saved = applyConfigEdits(text, edits)
+    expect(saved).toContain("/* thresholds */")
+    expect(parse(saved).session_recap).toEqual({ enabled: false, away_minutes: 5, min_turns: 2 })
+    expect(parse(applyConfigEdits(`{ "session_recap": true }`, edits)).session_recap).toBe(false)
+    expect(parse(applyConfigEdits("", edits)).session_recap).toEqual({ enabled: false })
+  })
+
   test("keeps comments and existing content", () => {
     const text = `{
   // keep me

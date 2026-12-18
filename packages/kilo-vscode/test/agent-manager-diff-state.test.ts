@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test"
+import { createRoot } from "solid-js"
+import { Storage } from "happy-dom"
 import {
   createReviewedDiffRetention,
   diffSizeKey,
@@ -19,6 +21,7 @@ import {
 } from "../webview-ui/diff-viewer/diff-open-policy"
 import type { WorktreeFileDiff } from "../webview-ui/src/types/messages/agent-manager"
 import { createReviewComposers } from "../webview-ui/agent-manager/review-composers"
+import { createRevertFile } from "../webview-ui/agent-manager/revert-file"
 
 function diff(overrides: Partial<WorktreeFileDiff>): WorktreeFileDiff {
   return {
@@ -34,6 +37,10 @@ function diff(overrides: Partial<WorktreeFileDiff>): WorktreeFileDiff {
     stamp: "1:1",
     ...overrides,
   }
+}
+
+function mount(manager: ReturnType<typeof createReviewComposers>, key: string) {
+  return createRoot((close) => ({ source: manager.mount(key), close }))
 }
 
 it("keeps the commented revision through live edits and removal while other files update", () => {
@@ -87,19 +94,113 @@ describe("createReviewedDiffRetention", () => {
     expect(retention.retain("k", [], files)).toEqual([])
   })
 
+  it("keeps the reviewed revision when a revert fails, and releases it after a successful revert", () => {
+    let active = "p"
+    const manager = createReviewComposers(() => active, "workspace")
+    const notices: string[] = []
+    const scope = "local#branch"
+    const { source } = mount(manager, `p\0${scope}`)
+    const original = diff({ summarized: false, after: "selected" })
+    const changed = { ...original, after: "modified" }
+    source.composer.retain([original], files)
+    const revert = createRevertFile(
+      () => scope,
+      () => "local",
+      () => "branch",
+      { postMessage() {} },
+      (toast) => notices.push(toast.variant),
+      (key) => key,
+      () => active,
+      manager.release,
+    )
+    const event = {
+      type: "agentManager.revertWorktreeFileResult",
+      projectId: "p",
+      sessionId: scope,
+      file: original.file,
+      message: "",
+    } as const
+    revert.revert(original.file)
+    revert.onResult({ ...event, status: "error" })
+    expect(source.composer.retain([changed], files)).toEqual([original])
+    revert.revert(original.file)
+    expect(revert.revertingFor(scope).has(original.file)).toBe(true)
+    active = "other"
+    revert.onResult({ ...event, status: "success" })
+    active = "p"
+    expect(revert.revertingFor(scope).has(original.file)).toBe(false)
+    expect(notices).toEqual(["error"])
+    expect(source.composer.retain([changed], files)).toEqual([changed])
+  })
+
   it("resets only the composers of the context that changed its base", () => {
-    const composers = createReviewComposers(() => "p")
+    const composers = createReviewComposers(() => "p", "workspace")
     const reviewed = diff({ summarized: false })
     const latest = { ...reviewed, after: "changed line" }
-    const local = composers.get("p\0local#branch")
-    const other = composers.get("p\0other#branch")
+    const local = mount(composers, "p\0local#branch").source.composer
+    const other = mount(composers, "p\0other#branch").source.composer
+    const background = mount(composers, "q\0local#branch").source.composer
+    background.retain([reviewed], files)
     local.retain([reviewed], files)
     other.retain([reviewed], files)
 
+    composers.resetSource("local", "q")
+    expect(background.retain([latest], files)).toEqual([latest])
+    expect(local.retain([latest], files)).toEqual([reviewed])
     composers.resetSource("local")
 
     expect(local.retain([latest], files)).toEqual([latest])
     expect(other.retain([latest], files)).toEqual([reviewed])
+  })
+
+  it("keeps pending reviews on cache eviction and restores comments and editors to their source after reopen", () => {
+    const storage = new Storage()
+    const open = (workspace = "workspace-a") => createReviewComposers(() => "p", workspace, storage)
+    const manager = open()
+    const key = "p\0local#session:s1"
+    const side = mount(manager, key)
+    const full = mount(manager, key)
+    side.close()
+    const value = full.source
+    expect(value).toBe(side.source)
+    const revision = diff({ summarized: false, after: "selected" })
+    const anchor = { file: revision.file, side: "additions", line: 1 } as const
+    const comment = { ...anchor, id: "c", comment: "earlier", selectedText: "selected" }
+    value.setComments([comment])
+    value.composer.edit = { ...anchor, type: "comment", comment, text: "editing" }
+    value.composer.draft = { ...anchor, type: "draft", comment: null, destination: "github" }
+    value.composer.draft.text = "unsent"
+    value.composer.changed()
+    value.diffs([revision])
+    full.close()
+    expect(value.diffs([])).toEqual([])
+    const remount = mount(manager, key)
+    expect(remount.source).not.toBe(value)
+    expect(remount.source.composer.draft?.text).toBe("unsent")
+    remount.close()
+
+    const reopened = open()
+    const panel = mount(reopened, key)
+    const restored = panel.source
+    expect(restored.comments()).toEqual([comment])
+    expect(restored.composer.edit?.text).toBe("editing")
+    expect(restored.composer.draft).toMatchObject({ text: "unsent", destination: "github" })
+    for (const other of ["p\0local#branch", "q\0local#session:s1", "p\0other#session:s1", "p\0local#session:s2"]) {
+      const { source, close } = mount(reopened, other)
+      expect(source.comments()).toEqual([])
+      expect(source.composer.draft).toBeNull()
+      close()
+    }
+    expect(mount(open("workspace-b"), key).source.comments()).toEqual([])
+
+    restored.composer.draft = null
+    restored.composer.edit = null
+    restored.setComments([])
+    panel.close()
+    expect(mount(reopened, key).source).not.toBe(restored)
+    const empty = mount(open(), key).source
+    expect(empty.comments()).toEqual([])
+    expect(empty.composer.draft).toBeNull()
   })
 })
 

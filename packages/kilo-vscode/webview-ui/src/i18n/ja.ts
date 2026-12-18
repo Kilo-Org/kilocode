@@ -703,7 +703,13 @@ export const dict = {
   "profile.expired": "Kilo のログインの有効期限が切れたか、取り消されました。続行するには再度サインインしてください。",
   "profile.unavailable": "Kilo プロフィールを読み込めませんでした。現在 Kilo に接続できない可能性があります。",
   "profile.stale": "プロフィールを更新できませんでした。最後に読み込んだ情報を表示しています。",
+  "profile.rateLimited": "ログインの試行回数が多すぎます。{{seconds}}秒後にもう一度お試しください。",
   "profile.action.login": "Kilo Codeでログイン",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "残高",
   "profile.balance.refresh": "残高を更新",
   "profile.usage.title": "プランと使用状況",
@@ -762,9 +768,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "すべてのプロバイダーのモデルでウェブ検索を利用できるようにします。",
   "settings.checkpoints.title": "チェックポイント",
   "settings.display.title": "表示",
-  "settings.autocomplete.title": "オートコンプリート",
-  "settings.autocomplete.model.title": "オートコンプリートモデル",
-  "settings.autocomplete.model.description": "インラインでのコード補完に使用するモデルを選択します",
   "settings.notifications.title": "通知",
   "settings.context.title": "コンテキスト",
 
@@ -933,13 +936,6 @@ export const dict = {
 
   "common.add": "追加",
 
-  "settings.autocomplete.autoTrigger.title": "自動インライン補完を有効にする",
-  "settings.autocomplete.autoTrigger.description": "入力時にインライン補完の提案を自動的に表示",
-  "settings.autocomplete.smartKeybinding.title": "スマートインラインタスクキーバインドを有効にする",
-  "settings.autocomplete.smartKeybinding.description": "インラインタスクをトリガーするスマートキーバインドを使用",
-  "settings.autocomplete.chatAutocomplete.title": "チャットの自動補完を有効にする",
-  "settings.autocomplete.chatAutocomplete.description": "チャットテキストエリアに自動補完の提案を表示",
-  "settings.autocomplete.modelsHint": "オートコンプリートに使用するモデルを選択するには、モデル設定をご覧ください。",
   "settings.notifications.sounds": "サウンド",
   "settings.notifications.enable.title": "サウンド通知を有効にする",
   "settings.notifications.enable.description":
@@ -972,6 +968,11 @@ export const dict = {
   "settings.experimental.batch.description": "複数のツール呼び出しのバッチ処理を有効にする",
   "settings.experimental.imageGeneration.title": "画像生成",
   "settings.experimental.imageGeneration.description": "AI画像生成を有効にする",
+  "settings.agentBehaviour.delegation.title": "サブエージェントへの委任",
+  "settings.agentBehaviour.delegation.description": "Kilo がバックグラウンドのサブエージェントをいつ使うか。自動が既定で、権限を付与したりエージェント数の上限を設定したりはしません。",
+  "settings.agentBehaviour.delegation.only_when_asked": "依頼された場合のみ",
+  "settings.agentBehaviour.delegation.auto": "自動",
+  "settings.agentBehaviour.delegation.prefer_parallel": "並列処理を優先",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "メインセッションと、そのタスクを担当するサブエージェント（ネストされたサブエージェントを含む）の間でボードを共有します。すべてのタスクで使うのではなく、並行して解決策を試す場合や、互いに補完し合う作業に使用してください。",
@@ -996,6 +997,9 @@ export const dict = {
     "音声入力はリモートウィンドウでは利用できません。マイクを使用するには、ローカルウィンドウで Kilo を開いてください。",
   "settings.models.speechToTextModel.title": "音声認識モデル",
   "settings.models.speechToTextModel.description": "音声入力に使用するKilo Gateway文字起こしモデルを選択します。",
+  "settings.experimental.swarmWorktrees.title": "Swarm のワークツリー",
+  "settings.experimental.swarmWorktrees.description":
+    "Kilo が個別の Git ワークツリーで作業するエージェントにタスクを委任し、各エージェントのプルリクエストを追跡できるようにします。",
   "settings.experimental.nativeNotebookTools.title": "ネイティブノートブックツール",
   "settings.experimental.nativeNotebookTools.description":
     "VS Codeノートブックの読み取り、編集、実行を行う実験的なツールを有効にします",
@@ -1242,6 +1246,7 @@ export const dict = {
     "決まった日数が経過すると古いセッション履歴を自動削除します。対象はこのマシン上のすべてのプロジェクトとすべての Kilo クライアントで、このウィンドウだけではありません。実行中のセッションや最近フォークを持つセッションは決して削除されません。削除は元に戻せません。",
   "settings.autoCleanup.defaultRetention.title": "セッションを保持する期間（日数）",
   "settings.autoCleanup.defaultRetention.description": "自動クリーンアップがセッション履歴を削除するまでの保持期間。",
+  "settings.autoCleanup.defaultRetention.invalid": "1～{{max}} の整数の日数を入力してください。",
   "settings.autoCleanup.lastRun.title": "前回のクリーンアップ",
   "settings.autoCleanup.lastRun.never": "未実行",
   "settings.autoCleanup.result":
@@ -1316,8 +1321,7 @@ export const dict = {
 
   "settings.display.preview.title": "プレビュー",
   "settings.display.presets.title": "表示プリセット",
-  "settings.display.presets.description":
-    "下の表示オプションを変更します。権限は変更しません。適用するには保存してください。",
+  "settings.display.presets.description": "下の表示オプションを変更します。権限は変更しません。",
   "settings.display.preview.model": "サンプルモデル",
   "settings.display.preview.prompt": "挨拶から余分な空白を削除し、テストを確認してください。",
   "settings.display.preview.reasoning":
@@ -1338,6 +1342,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "展開",
   "settings.display.reasoningDisplay.preview": "プレビュー",
   "settings.display.reasoningDisplay.headline": "見出し",
+  "settings.display.chatMaxWidth.title": "セッションの最大幅",
+  "settings.display.chatMaxWidth.description": "文字単位（ch）で幅を指定します。0 で全幅になり、空欄にすると既定値に戻ります。",
   "settings.display.shiftTabCycle.title": "Shift+Tab で推論の強度を切り替える",
   "settings.display.shiftTabCycle.description":
     "プロンプト入力欄で Shift+Tab を押すと、次の推論の強度レベルに切り替わります。Shift+Tab をキーボードフォーカスの移動に使用する場合は、無効にしてください。",
@@ -1367,6 +1373,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "トークンスループットを表示",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "セッションの自動要約",
+  "settings.display.sessionRecap.description": "しばらく離れていたセッションに戻ったときに、それまでの内容の要約を表示します。",
   "settings.display.autoApprovalReason.title": "自動承認の理由を表示",
   "settings.display.autoApprovalReason.description":
     "ツール呼び出しが自動承認された理由（一致する権限ルールやエージェントのデフォルトなど）を表示します。",

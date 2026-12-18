@@ -87,7 +87,7 @@ describe("serverPlans", () => {
 
 test("environment drops v1-only variables and sets the client", () => {
   const env = environment(
-    { KILO_PARENT_PID: "1", KILO_TELEMETRY_LEVEL: "all", PATH: "/bin" },
+    { KILO_PARENT_PID: "1", KILO_TELEMETRY_LEVEL: "all", PATH: "/bin", KILO_CLI_MANAGED_ACCOUNT_WIRE: "0" },
     { OPENCODE_PASSWORD: "x" },
   )
   expect(env.KILO_PARENT_PID).toBeUndefined()
@@ -98,6 +98,8 @@ test("environment drops v1-only variables and sets the client", () => {
     KILO_PLATFORM: "vscode",
     OPENCODE_PASSWORD: "x",
     NODE_USE_SYSTEM_CA: "1",
+    // The host advertises the managed account wire it understands; an inherited value cannot mask it.
+    KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
   })
 })
 
@@ -121,6 +123,14 @@ describe("indexingEnvironment", () => {
 
 describe("settingsEnvironment", () => {
   const editor = "Visual Studio Code 1.114.0"
+
+  test("Swarm worktrees require an explicit opt-in even if inherited from the shell", () => {
+    const settings = { claudeCodeCompat: false, extraCaCerts: "", editor }
+    const off = environment({ KILO_SWARM_WORKTREES: "1" }, settingsEnvironment(settings))
+    expect(off.KILO_AGENT_MANAGER_HOST).toBe("1")
+    expect(off.KILO_SWARM_WORKTREES).toBeUndefined()
+    expect(settingsEnvironment({ ...settings, swarmWorktrees: true }).KILO_SWARM_WORKTREES).toBe("1")
+  })
 
   test("reports the editor to the Gateway and disables Claude Code loading by default", () => {
     expect(settingsEnvironment({ claudeCodeCompat: false, extraCaCerts: "", editor })).toEqual({
@@ -195,7 +205,6 @@ test("manager reports every started and stopped server", async () => {
     const http = require("node:http")
     ${CREDENTIAL}
     const server = http.createServer((request, response) => {
-      if (request.url === "/exit") return response.end("bye", () => setImmediate(() => process.exit(0)))
       if (request.headers.authorization !== authorization) {
         response.writeHead(401, { "content-type": "application/json" })
         return response.end(JSON.stringify({ _tag: "UnauthorizedError" }))
@@ -232,8 +241,14 @@ test("manager reports every started and stopped server", async () => {
   const first = await server.get()
   expect(starts).toBe(1)
   expect(started).toBe(first.url)
-  expect((await fetch(`${first.url}/exit`)).status).toBe(200)
+  const response = await fetch(first.url, { headers: { authorization: first.authorization } })
+  expect(response.status).toBe(200)
+  expect(await response.text()).toBe("ok")
+  // Let the child exit on EOF, independently of manager.stop(), after the client has read the response.
+  first.process.stdin!.end()
   await firstStop.promise
+  expect(stops).toBe(1)
+  expect(first.process.exitCode).toBe(0)
   const second = await server.get()
   expect(starts).toBe(2)
   expect(second.url).not.toBe(first.url)
@@ -244,6 +259,72 @@ test("manager reports every started and stopped server", async () => {
   expect(stops).toBe(2)
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }, 10_000)
+
+test("manager replaces a server that stops answering its health probes", async () => {
+  // Answers `requests` requests (the two identity probes of `start`, then health probes), then never again, like a
+  // server whose event loop is blocked.
+  const script = (requests: number) => `
+    const http = require("node:http")
+    ${CREDENTIAL}
+    let answered = 0
+    const server = http.createServer((request, response) => {
+      if (answered >= ${requests}) return
+      answered++
+      if (request.headers.authorization !== authorization) {
+        response.writeHead(401, { "content-type": "application/json" })
+        return response.end(JSON.stringify({ _tag: "UnauthorizedError" }))
+      }
+      response.setHeader("content-type", "application/json")
+      response.end(JSON.stringify({ version: "test", pid: process.pid }))
+    })
+    server.listen(0, "127.0.0.1", () => {
+      console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port }))
+    })
+    process.stdin.resume()
+    process.stdin.on("end", () => process.exit(0))
+  `
+  // The first server blocks; its replacement keeps answering.
+  const scripts = [script(2)]
+  const urls: string[] = []
+  const replaced = Promise.withResolvers<void>()
+  const unresponsive: number[] = []
+  const logs: string[] = []
+  const server = manager({
+    command: () => ({ cmd: process.execPath, args: ["-e", scripts.shift() ?? script(Number.MAX_SAFE_INTEGER)], env: {} }),
+    // Not a directory this test removes: Windows cannot remove the working directory of a process still exiting.
+    cwd: tmpdir(),
+    env: process.env,
+    health: { interval: 20, timeout: 100, failures: 3 },
+    log: (text) => logs.push(text),
+    onUnresponsive: () => {
+      unresponsive.push(urls.length)
+      throw new Error("fixture notification failure")
+    },
+    onStart: (value) => {
+      urls.push(value.url)
+      if (urls.length === 2) replaced.resolve()
+    },
+  })
+  const first = await server.get()
+  const exited = Promise.withResolvers<void>()
+  first.process.once("exit", () => exited.resolve())
+  await replaced.promise
+  const second = await server.get()
+  const closed = Promise.withResolvers<void>()
+  second.process.once("exit", () => closed.resolve())
+  try {
+    // A throwing notification is logged and does not stop the replacement.
+    expect(unresponsive).toEqual([1])
+    expect(logs.some((line) => line.includes("fixture notification failure"))).toBe(true)
+    expect(second).not.toBe(first)
+    expect(second.url).not.toBe(first.url)
+    // The blocked server is stopped, not left running beside its replacement.
+    await exited.promise
+  } finally {
+    await server.stop()
+    await closed.promise
+  }
+}, 15_000)
 
 test("start gives the child only the operator token issuer selector", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "kilo-vscode-env-selector-"))

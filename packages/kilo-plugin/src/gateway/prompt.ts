@@ -6,7 +6,6 @@ import GPT from "../../../core/src/plugin/system-prompt/gpt.txt"
 import ASTRA from "../../../core/src/plugin/system-prompt/gpt-astra.txt"
 import ANTHROPIC from "../../../core/src/plugin/system-prompt/anthropic.txt"
 import TRINITY from "../../../core/src/plugin/system-prompt/trinity.txt"
-import KIMI from "../../../core/src/plugin/system-prompt/kimi.txt"
 import DEFAULT from "../../../core/src/session/runner/prompt/system.txt"
 
 // Keep the current harness templates and adapt only main's missing model-specific instructions.
@@ -64,6 +63,6 @@ export function render(model: Pick<KiloModels.Model, "id" | "family" | "prompt">
     gemini: `${DEFAULT}\n\n${GEMINI}`,
     ling: `${DEFAULT}\n\n${LING}`,
   }
-  const template = prompt ? templates[prompt] : family.includes("kimi") ? KIMI : undefined
+  const template = prompt ? templates[prompt] : undefined
   return template === undefined ? undefined : SessionSystemPrompt.render(template, tools)
 }

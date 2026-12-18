@@ -640,7 +640,13 @@ export const dict = {
   "profile.expired": "你的 Kilo 登入已過期或已被撤銷。請重新登入以繼續。",
   "profile.unavailable": "無法載入你的 Kilo 個人資料。Kilo 目前可能無法連線。",
   "profile.stale": "無法重新整理你的個人資料。正在顯示上次載入的資訊。",
+  "profile.rateLimited": "登入嘗試次數過多。請在 {{seconds}} 秒後重試。",
   "profile.action.login": "使用 Kilo Code 登入",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "餘額",
   "profile.balance.refresh": "重新整理餘額",
   "profile.usage.title": "方案與用量",
@@ -699,9 +705,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "讓所有供應商的模型都可使用網頁搜尋。",
   "settings.checkpoints.title": "檢查點",
   "settings.display.title": "顯示",
-  "settings.autocomplete.title": "自動完成",
-  "settings.autocomplete.model.title": "自動補全模型",
-  "settings.autocomplete.model.description": "選擇用於內聯程式碼補全的模型",
   "settings.notifications.title": "通知",
   "settings.context.title": "上下文",
 
@@ -857,13 +860,6 @@ export const dict = {
 
   "common.add": "新增",
 
-  "settings.autocomplete.autoTrigger.title": "啟用自動內嵌補全",
-  "settings.autocomplete.autoTrigger.description": "在您輸入時自動顯示內嵌補全建議",
-  "settings.autocomplete.smartKeybinding.title": "啟用智慧內嵌任務快捷鍵",
-  "settings.autocomplete.smartKeybinding.description": "使用智慧快捷鍵觸發內嵌任務",
-  "settings.autocomplete.chatAutocomplete.title": "啟用聊天文字方塊自動補全",
-  "settings.autocomplete.chatAutocomplete.description": "在聊天文字方塊中顯示自動補全建議",
-  "settings.autocomplete.modelsHint": "若要選擇用於自動補全的模型，請參閱模型設定。",
   "settings.notifications.sounds": "聲音",
   "settings.notifications.enable.title": "啟用聲音通知",
   "settings.notifications.enable.description": "在工作階段完成、遇到錯誤或需要你輸入時播放聲音",
@@ -894,6 +890,11 @@ export const dict = {
   "settings.experimental.batch.description": "啟用多個工具呼叫的批次處理",
   "settings.experimental.imageGeneration.title": "圖像生成",
   "settings.experimental.imageGeneration.description": "啟用 AI 圖像生成",
+  "settings.agentBehaviour.delegation.title": "委派給子代理程式",
+  "settings.agentBehaviour.delegation.description": "Kilo 何時使用背景子代理程式。自動為預設值，不會授予權限或限制代理程式數量。",
+  "settings.agentBehaviour.delegation.only_when_asked": "僅在明確要求時",
+  "settings.agentBehaviour.delegation.auto": "自動",
+  "settings.agentBehaviour.delegation.prefer_parallel": "優先平行處理",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "讓主要工作階段與負責其任務的子代理共用看板，包括巢狀子代理。用於並行嘗試解決方案或進行相互補充的工作，而不是用於每一項任務。",
@@ -916,6 +917,9 @@ export const dict = {
     "遠端視窗中無法使用語音輸入。請在本機視窗中開啟 Kilo 以使用麥克風。",
   "settings.models.speechToTextModel.title": "語音轉文字模型",
   "settings.models.speechToTextModel.description": "選擇用於語音輸入的 Kilo Gateway 轉錄模型。",
+  "settings.experimental.swarmWorktrees.title": "Swarm 工作樹",
+  "settings.experimental.swarmWorktrees.description":
+    "允許 Kilo 將任務委派給在各自 Git 工作樹中工作的代理程式，並追蹤其提取要求。",
   "settings.experimental.nativeNotebookTools.title": "原生筆記本工具",
   "settings.experimental.nativeNotebookTools.description": "啟用用於讀取、編輯和執行 VS Code 筆記本的實驗性工具",
   "settings.experimental.globIncludeIgnored.title": "搜尋被忽略的路徑",
@@ -1141,6 +1145,7 @@ export const dict = {
     "在固定天數後自動刪除舊會話歷史，涵蓋這台機器上的所有專案和所有 Kilo 用戶端，而不只是這個視窗。正在執行的會話和有近期分支的會話永遠不會被刪除。刪除是不可逆的。",
   "settings.autoCleanup.defaultRetention.title": "會話保留天數（天）",
   "settings.autoCleanup.defaultRetention.description": "自動清理刪除會話歷史之前保留的時長。",
+  "settings.autoCleanup.defaultRetention.invalid": "請輸入 1 到 {{max}} 之間的整數天數。",
   "settings.autoCleanup.lastRun.title": "上次清理",
   "settings.autoCleanup.lastRun.never": "從未執行",
   "settings.autoCleanup.result":
@@ -1209,7 +1214,7 @@ export const dict = {
 
   "settings.display.preview.title": "預覽",
   "settings.display.presets.title": "顯示預設集",
-  "settings.display.presets.description": "變更下方的顯示選項，而非權限。儲存後套用。",
+  "settings.display.presets.description": "變更下方的顯示選項，而非權限。",
   "settings.display.preview.model": "範例模型",
   "settings.display.preview.prompt": "移除問候語中的多餘空格，並檢查測試。",
   "settings.display.preview.reasoning":
@@ -1230,6 +1235,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "展開",
   "settings.display.reasoningDisplay.preview": "預覽",
   "settings.display.reasoningDisplay.headline": "標題",
+  "settings.display.chatMaxWidth.title": "工作階段最大寬度",
+  "settings.display.chatMaxWidth.description": "以字元為單位（ch）設定寬度。輸入 0 使用全部可用寬度，清空欄位則還原預設值。",
   "settings.display.shiftTabCycle.title": "使用 Shift+Tab 切換推理強度",
   "settings.display.shiftTabCycle.description":
     "在提示輸入框中按 Shift+Tab 可切換至下一個推理強度等級。停用此選項可保留 Shift+Tab 用於鍵盤焦點導覽。",
@@ -1257,6 +1264,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "顯示權杖吞吐量",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "自動工作階段回顧",
+  "settings.display.sessionRecap.description": "離開一段時間後返回工作階段時，顯示工作階段回顧。",
   "settings.display.autoApprovalReason.title": "顯示自動核准原因",
   "settings.display.autoApprovalReason.description": "顯示工具呼叫被自動核准的原因，例如符合的權限規則或代理預設值。",
 

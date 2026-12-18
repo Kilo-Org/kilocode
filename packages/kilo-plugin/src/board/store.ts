@@ -7,7 +7,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Effect, Option, Schema, Semaphore } from "effect"
 import { randomUUID } from "node:crypto"
 
-// The board of one main session and its subagents lives in the plugin's key/value storage, keyed by the root session:
+// Native boards use the root session ID. Managed boards use <coordinator>/swarm (see walk for pre-split history).
 //   board/<root>/meta             counters (next_seq, cleared_seq, message_count, message_bytes)
 //   board/<root>/m/<seq>          one message, seq zero-padded so a prefix scan returns them in order
 //   board/<root>/id/<message id>  seq of a message, for cursors and replies
@@ -58,6 +58,8 @@ export type Participant = {
 export type Member = {
   id: string
   parentID?: string
+  /** Managed workers carry the Swarm root's ID, not a native subagent parentID. */
+  epic?: string
   projectID: string
   directory: string
   title?: string
@@ -66,6 +68,7 @@ export type Member = {
 }
 
 export interface Runtime {
+  readonly worktrees?: boolean
   readonly storage: Pick<StorageDomain, "get" | "set" | "scan">
   readonly session: (sessionID: string) => Effect.Effect<Member | undefined>
   /** Direct children of a session, every page. */
@@ -109,9 +112,15 @@ const decodeMeta = Schema.decodeUnknownOption(Meta)
 const decodeRow = Schema.decodeUnknownOption(Row)
 const decodeSeq = Schema.decodeUnknownOption(Schema.Int)
 
-type Line = { root: string; current: Member }
+export type Scope = "local" | "swarm"
+// The coordinator owns two boards. Keep its session identity separate from the storage prefix.
+type Line = { root: string; owner: string; current: Member } & (
+  | { scope: "local" }
+  | { scope: "swarm"; local: string }
+)
 
 export type ReadResult = {
+  scope: Scope
   observedAt: number
   agent: string
   participants: Participant[]
@@ -133,11 +142,13 @@ export type Availability = {
 
 const locks = new Map<string, { semaphore: Semaphore.Semaphore; refs: number }>()
 
-/** The board root of a session and its current revision. */
-export const head = Effect.fn("BoardStore.head")(function* (runtime: Runtime, sessionID: string) {
+/** Only publish changes for the default board shown by the RPC, never a bridge's other board. */
+export const head = Effect.fn("BoardStore.head")(function* (runtime: Runtime, sessionID: string, scope: Scope) {
   const line = yield* walk(runtime, sessionID)
+  if (scope !== line.scope) return
+  if (runtime.worktrees && scope === "local" && line.current.parentID && (yield* walk(runtime, line.owner)).scope === "swarm") return
   const board = yield* meta(runtime, line.root)
-  return { root: SessionID.make(line.root), revision: board ? board.next_seq - 1 : 0 }
+  return { root: SessionID.make(line.owner), revision: board ? board.next_seq - 1 : 0 }
 })
 
 /** The newest page of a board, read-only: an unknown board reads as empty and is not created. */
@@ -148,7 +159,7 @@ export const observe = Effect.fn("BoardStore.observe")(function* (
   const limit = yield* checkLimit(input.limit)
   const line = yield* walk(runtime, input.sessionID)
   yield* routed(line, input.directory)
-  return yield* view(runtime, line.root, input.before, limit)
+  return yield* view(runtime, line, input.before, limit)
 })
 
 /** Clears the visible messages. Only the root session may reset its board, at the revision it last saw. */
@@ -158,7 +169,7 @@ export const reset = Effect.fn("BoardStore.reset")(function* (
 ) {
   if (!Number.isSafeInteger(input.revision) || input.revision < 0) return yield* fail("Board revision is invalid")
   const line = yield* walk(runtime, input.sessionID)
-  if (line.root !== input.sessionID) return yield* fail("Only the owning session can reset this board")
+  if (line.owner !== input.sessionID) return yield* fail("Only the owning session can reset this board")
   yield* routed(line, input.directory)
   return yield* locked(
     line.root,
@@ -173,17 +184,17 @@ export const reset = Effect.fn("BoardStore.reset")(function* (
           message_count: 0,
           message_bytes: 0,
         })
-      return yield* view(runtime, line.root, undefined, DEFAULT_LIMIT)
+      return yield* view(runtime, line, undefined, DEFAULT_LIMIT)
     }),
   )
 })
 
 export const read = Effect.fn("BoardStore.read")(function* (
   runtime: Runtime,
-  input: { sessionID: string; since?: string; limit?: number },
+  input: { sessionID: string; scope?: Scope; since?: string; limit?: number },
 ) {
   const limit = yield* checkLimit(input.limit)
-  const line = yield* walk(runtime, input.sessionID)
+  const line = yield* walk(runtime, input.sessionID, input.scope)
   const board = yield* meta(runtime, line.root)
   const since = yield* lookup(runtime, line.root, input.since)
   const stale = input.since !== undefined && since === undefined
@@ -195,16 +206,17 @@ export const read = Effect.fn("BoardStore.read")(function* (
     })
   const start = Math.max(since ?? 0, board?.cleared_seq ?? 0)
   const rows = yield* range(runtime, line.root, start, board?.next_seq ?? 1, limit + 1)
-  const members = yield* family(runtime, line.root)
-  const labels = titles(line.root, members)
+  const members = yield* family(runtime, line)
+  const labels = titles(line.owner, members)
   const snapshot = yield* runtime.execution(members.map((member) => member.id))
-  const roster = participants(line.root, input.sessionID, members, snapshot)
+  const roster = participants(line.owner, input.sessionID, members, snapshot)
   return yield* pack({
+    scope: line.scope,
     observedAt: snapshot.observedAt,
-    agent: line.current.id === line.root ? "main" : line.current.id,
+    agent: line.current.id === line.owner ? "main" : line.current.id,
     participants: roster.rows,
     participantsTruncated: roster.truncated,
-    messages: rows.map((row) => enrich(message(row, line.root), labels)),
+    messages: rows.map((row) => enrich(message(row, line.owner), labels)),
     limit,
     since: stale ? undefined : input.since,
     recovered: stale,
@@ -215,6 +227,7 @@ export const post = Effect.fn("BoardStore.post")(function* (
   runtime: Runtime,
   input: {
     sessionID: string
+    scope?: Scope
     messageID: string
     callID?: string
     to: string
@@ -225,15 +238,15 @@ export const post = Effect.fn("BoardStore.post")(function* (
 ) {
   const invalid = validatePost(input)
   if (invalid) return yield* fail(invalid)
-  const line = yield* walk(runtime, input.sessionID)
-  const target = yield* recipient(runtime, input.to, line.root)
+  const line = yield* walk(runtime, input.sessionID, input.scope)
+  const target = yield* recipient(runtime, input.to, line)
   if (target.id !== ALL && target.id === input.sessionID)
     return yield* fail(
       `Board messages cannot be sent to yourself${input.to === "main" ? ": `main` resolves to the board root, which is your own session" : ": that session is your own"}. Notes addressed to yourself belong in your final response (or goal report) instead of a board post`,
     )
-  const labels = titles(line.root, target.member ? [line.current, target.member] : [line.current])
+  const labels = titles(line.owner, target.member ? [line.current, target.member] : [line.current])
   const call = input.callID ?? ""
-  const audience = yield* availability(runtime, { sessionID: input.sessionID, to: target.id })
+  const peers = yield* audience(runtime, line, target.id)
   return yield* locked(
     line.root,
     Effect.gen(function* () {
@@ -248,10 +261,12 @@ export const post = Effect.fn("BoardStore.post")(function* (
           existing.reply_to !== input.reply_to
         )
           return yield* fail("The trusted board tool call was retried with different arguments")
-        return { message: enrich(message(existing, line.root), labels), availability: audience }
+        return { message: enrich(message(existing, line.owner), labels), availability: peers, scope: line.scope }
       }
 
-      const reason = cannotPost(audience)
+      // Check after deduplication: children may have joined since the original call.
+      yield* checkBroadcast(runtime, line, input)
+      const reason = cannotPost(peers, line.scope)
       if (reason) return yield* fail(reason)
 
       if (input.reply_to && (yield* lookup(runtime, line.root, input.reply_to)) === undefined)
@@ -260,8 +275,8 @@ export const post = Effect.fn("BoardStore.post")(function* (
       const value: Message = {
         id: `board_${randomUUID()}`,
         timestamp: Date.now(),
-        from: input.sessionID === line.root ? "main" : input.sessionID,
-        to: target.id === ALL ? ALL : target.id === line.root ? "main" : target.id,
+        from: input.sessionID === line.owner ? "main" : input.sessionID,
+        to: target.id === ALL ? ALL : target.id === line.owner ? "main" : target.id,
         type: input.type,
         body: input.body,
         ...(input.reply_to ? { reply_to: input.reply_to } : {}),
@@ -296,43 +311,87 @@ export const post = Effect.fn("BoardStore.post")(function* (
         message_count: board.message_count + 1,
         message_bytes: board.message_bytes + bytes,
       })
-      return { message: enrich(value, labels), availability: audience }
+      return { message: enrich(value, labels), availability: peers, scope: line.scope }
     }),
   )
 })
 
-/**
- * The newest message for this session (direct or `ALL`, from another sender) after `after`, and the board's latest
- * seq. A board_read cursor in `read` counts as consumed.
- */
+function checkBroadcast(runtime: Runtime, line: Line, input: { to: string; scope?: Scope }) {
+  if (line.scope !== "swarm" || input.to !== ALL || input.scope) return Effect.void
+  return runtime.children(line.current.id).pipe(
+    Effect.flatMap((children) =>
+      children.some((child) => child.projectID === line.current.projectID && child.directory === line.current.directory)
+        ? fail('Two audiences. Nothing posted. Set scope: "local" for native subagents or "swarm" for managed worktrees.')
+        : Effect.void,
+    ),
+  )
+}
+
+/** Resolve both cursors without scanning participants or jobs. A read ID consumes rows only on its own board. */
 export const activity = Effect.fn("BoardStore.activity")(function* (
   runtime: Runtime,
-  input: { sessionID: string; after: number; read?: string },
+  sessionID: string,
+  after: Record<Scope, number>,
+  read?: string,
 ) {
-  if (!Number.isSafeInteger(input.after) || input.after < 0)
-    return yield* fail("Board activity sequence must be a non-negative integer")
-  const line = yield* walk(runtime, input.sessionID)
-  const board = yield* meta(runtime, line.root)
-  if (!board) return { cursor: input.after, message: 0 }
-  const consumed = (yield* lookup(runtime, line.root, input.read)) ?? 0
-  const start = Math.max(input.after, board.cleared_seq, consumed)
-  const rows = yield* range(runtime, line.root, start, board.next_seq, MAX_MESSAGES)
+  const line = yield* walk(runtime, sessionID)
+  const local = yield* unread(runtime, line.scope === "local" ? line.root : line.local, sessionID, after.local, read)
+  if (line.scope === "local") return { local }
+  const swarm = yield* unread(runtime, line.root, sessionID, after.swarm, read)
+  return { local, swarm }
+})
+
+const unread = Effect.fn("BoardStore.unread")(function* (
+  runtime: Runtime,
+  root: string,
+  sessionID: string,
+  after: number,
+  read?: string,
+) {
+  const board = yield* meta(runtime, root)
+  if (!board) return { cursor: after, message: 0 }
+  const consumed = (yield* lookup(runtime, root, read)) ?? 0
+  const start = Math.max(after, board.cleared_seq, consumed)
+  const rows = yield* range(runtime, root, start, board.next_seq, MAX_MESSAGES)
   const latest = rows
-    .filter((row) => row.sender !== input.sessionID && (row.recipient === input.sessionID || row.recipient === ALL))
+    .filter((row) => row.sender !== sessionID && (row.recipient === sessionID || row.recipient === ALL))
     .reduce((max, row) => Math.max(max, row.seq), 0)
-  return { cursor: Math.max(input.after, board.next_seq - 1), message: latest }
+  return { cursor: Math.max(after, board.next_seq - 1), message: latest }
+})
+
+/** Managed workers have no subagent job. Avoid loading every worktree and job on every model step. */
+export const access = Effect.fn("BoardStore.access")(function* (runtime: Runtime, sessionID: string) {
+  const line = yield* walk(runtime, sessionID)
+  if (line.scope === "swarm") {
+    if (line.owner === sessionID) return "epic"
+    const key = `board/${line.root}/worker/${sessionID}`
+    if (!(yield* runtime.storage.get(key))) yield* runtime.storage.set(key, sessionID)
+    return "epic"
+  }
+  const peers = yield* audience(runtime, line, ALL)
+  if (!peers.total) return "solo"
+  return cannotPost(peers) ? "readOnly" : "full"
 })
 
 /** How many participants other than the sender could be reached by a post to `to` at this moment. */
 export const availability = Effect.fn("BoardStore.availability")(function* (
   runtime: Runtime,
-  input: { sessionID: string; to: string; snapshot?: Snapshot },
+  input: { sessionID: string; scope?: Scope; to: string; snapshot?: Snapshot },
 ) {
-  const line = yield* walk(runtime, input.sessionID)
-  const members = yield* family(runtime, line.root)
-  const snapshot = input.snapshot ?? (yield* runtime.execution(members.map((member) => member.id)))
-  const target = input.to === "main" ? line.root : input.to
-  const counted = members.filter((member) => member.id !== input.sessionID && (target === ALL || member.id === target))
+  const line = yield* walk(runtime, input.sessionID, input.scope)
+  return yield* audience(runtime, line, input.to, input.snapshot)
+})
+
+const audience = Effect.fn("BoardStore.audience")(function* (
+  runtime: Runtime,
+  line: Line,
+  to: string,
+  known?: Snapshot,
+) {
+  const members = yield* family(runtime, line)
+  const snapshot = known ?? (yield* runtime.execution(members.map((member) => member.id)))
+  const target = to === "main" ? line.owner : to
+  const counted = members.filter((member) => member.id !== line.current.id && (target === ALL || member.id === target))
   const states = counted.map((member) => snapshot.sessions.get(member.id)?.state ?? "unknown")
   const active = states.filter(available).length
   const inactive = states.filter((state) => state !== "unknown" && !available(state)).length
@@ -347,7 +406,9 @@ export const availability = Effect.fn("BoardStore.availability")(function* (
 })
 
 /** Unknown is not finished: a peer without a job record may still be resumed and read the board. */
-export function cannotPost(audience: Availability) {
+export function cannotPost(audience: Availability, scope?: Scope) {
+  if (!audience.total && scope === "local")
+    return "No other participants on this local board. Start authorized subagents before posting. Include known constraints in their assignments."
   if (!audience.total) return "No other participants on this board. Use your response for status updates."
   if (!audience.active && !audience.unknown) return "All addressed participants have finished. Use your response instead of posting."
 }
@@ -450,25 +511,27 @@ function range(runtime: Runtime, root: string, after: number, before: number, li
   return page(key.message(root, after), limit)
 }
 
-function view(runtime: Runtime, root: string, before: string | undefined, limit: number) {
+function view(runtime: Runtime, line: Line, before: string | undefined, limit: number) {
   return Effect.gen(function* () {
+    const root = line.root
     const board = yield* meta(runtime, root)
     const upper = yield* lookup(runtime, root, before)
     if (before !== undefined && upper === undefined) return yield* fail(`Board cursor is not valid for session ${root}`)
     const end = Math.min(upper ?? Infinity, board?.next_seq ?? 1)
     const cleared = board?.cleared_seq ?? 0
     const rows = yield* range(runtime, root, Math.max(cleared, end - limit - 2), end, limit + 1)
-    const labels = titles(root, yield* family(runtime, root))
+    const labels = titles(line.owner, yield* family(runtime, line))
     const page = yield* pack({
+      scope: line.scope,
       observedAt: Date.now(),
-      agent: root,
+      agent: line.owner,
       participants: [],
       participantsTruncated: false,
-      messages: rows.toReversed().map((item) => enrich(message(item, root), labels)),
+      messages: rows.toReversed().map((item) => enrich(message(item, line.owner), labels)),
       limit,
     })
     return {
-      ownerSessionID: SessionID.make(root),
+      ownerSessionID: SessionID.make(line.owner),
       revision: board ? board.next_seq - 1 : 0,
       messages: page.messages.toReversed(),
       hasMore: page.hasMore,
@@ -477,19 +540,42 @@ function view(runtime: Runtime, root: string, before: string | undefined, limit:
   })
 }
 
-function walk(runtime: Runtime, sessionID: string) {
+function indexed(storage: Runtime["storage"], root: string) {
+  return storage.scan({ prefix: `board/${root}/worker/`, limit: 1 }).pipe(Effect.map((page) => page.entries.length > 0))
+}
+
+function walk(runtime: Runtime, sessionID: string, scope?: Scope): Effect.Effect<Line, Failure> {
   return Effect.gen(function* () {
     const current = yield* runtime.session(sessionID)
     if (!current) return yield* fail(`Session not found: ${sessionID}`, "not_found")
-    return yield* ascend(runtime, current, current, new Set())
+    const top = yield* ascend(runtime, current, current, new Set())
+    // Pre-split Swarms already own the unqualified prefix. New Swarms get a separate prefix
+    // so attaching the first worktree never promotes an existing native conversation.
+    const legacy = yield* indexed(runtime.storage, top.id)
+    const separate = legacy || (yield* meta(runtime, `${top.id}/local`))
+    const local: Line = { root: separate ? `${top.id}/local` : top.id, owner: top.id, current, scope: "local" }
+    if (!runtime.worktrees || current.parentID || scope === "local") return yield* localOnly(local, scope)
+    if (top.epic && top.epic !== top.id) {
+      const owner = yield* runtime.session(top.epic)
+      if (!owner || !belongs(owner, top)) return yield* localOnly(local, scope)
+      const root = (yield* indexed(runtime.storage, owner.id)) ? owner.id : `${owner.id}/swarm`
+      return { root, owner: owner.id, current, scope: "swarm" as const, local: local.root }
+    }
+    const root = legacy ? top.id : `${top.id}/swarm`
+    if (!legacy && !(yield* indexed(runtime.storage, root))) return yield* localOnly(local, scope)
+    return { root, owner: top.id, current, scope: "swarm" as const, local: local.root }
   })
 }
 
-function ascend(runtime: Runtime, start: Member, node: Member, seen: Set<string>): Effect.Effect<Line, Failure> {
+function localOnly(line: Line, scope?: Scope) {
+  return scope === "swarm" ? fail("This session is not a participant in the worktree Swarm") : Effect.succeed(line)
+}
+
+function ascend(runtime: Runtime, start: Member, node: Member, seen: Set<string>): Effect.Effect<Member, Failure> {
   if (seen.has(node.id)) return fail(`Session lineage is cyclic: ${start.id}`)
   seen.add(node.id)
   const parentID = node.parentID
-  if (!parentID) return Effect.succeed({ root: node.id, current: start })
+  if (!parentID) return Effect.succeed(node)
   return runtime.session(parentID).pipe(
     Effect.flatMap((parent) => {
       if (!parent) return fail(`Session lineage parent is missing: ${parentID}`)
@@ -506,11 +592,62 @@ function routed(line: Line, directory: string) {
   return Effect.void
 }
 
-/** The root and every descendant in the root's project and directory. */
-function family(runtime: Runtime, root: string) {
+function belongs(owner: Member, worker: Member) {
+  return (
+    (!owner.epic || owner.epic === owner.id) &&
+    !owner.parentID &&
+    !worker.parentID &&
+    worker.epic === owner.id &&
+    worker.projectID === owner.projectID &&
+    worker.directory !== owner.directory &&
+    worker.id !== owner.id
+  )
+}
+
+function workers(runtime: Runtime, owner: Member, root: string, after?: string): Effect.Effect<Member[]> {
   return Effect.gen(function* () {
-    const top = yield* runtime.session(root)
+    const page = yield* runtime.storage.scan({ prefix: `board/${root}/worker/`, after, limit: 1000 })
+    const members = yield* Effect.forEach(page.entries, ({ value }) =>
+      typeof value === "string" ? runtime.session(value) : Effect.succeed(undefined),
+    )
+    const valid = members.filter((member): member is Member => !!member && belongs(owner, member))
+    return page.next ? [...valid, ...(yield* workers(runtime, owner, root, page.next))] : valid
+  })
+}
+
+/** Explicit scratchpad cleanup can run for a live session. It must leave ordinary boards alone. */
+export const removeEpic = Effect.fn("BoardStore.removeEpic")(function* (storage: StorageDomain, root: string) {
+  if (yield* indexed(storage, `${root}/swarm`)) yield* remove(storage, `${root}/swarm`)
+  if (yield* indexed(storage, root)) yield* clear(storage, root, `board/${root}/local/`)
+})
+
+/** Delete only the session's own keys. A worker's shared history belongs to its root. */
+export const remove = Effect.fn("BoardStore.remove")(function* (storage: StorageDomain, root: string) {
+  yield* clear(storage, root)
+})
+
+const clear = Effect.fn("BoardStore.clear")(function* (storage: StorageDomain, root: string, keep?: string) {
+  const prefix = `board/${root}/`
+  yield* locked(
+    root,
+    Effect.gen(function* () {
+      let after: string | undefined
+      while (true) {
+        const page = yield* storage.scan({ prefix, after, limit: 1000 })
+        yield* Effect.forEach(page.entries, (entry) => keep && entry.key.startsWith(keep) ? Effect.void : storage.remove(entry.key), { discard: true })
+        if (!page.next) return
+        after = page.next
+      }
+    }),
+  )
+})
+
+/** Native descendants stay in their parent's directory. Only an epic can span worktrees. */
+function family(runtime: Runtime, line: Line) {
+  return Effect.gen(function* () {
+    const top = yield* runtime.session(line.owner)
     if (!top) return []
+    if (line.scope === "swarm") return [top, ...(yield* workers(runtime, top, line.root))]
     const seen = new Set([top.id])
     const descend = (parent: Member): Effect.Effect<Member[]> =>
       runtime.children(parent.id).pipe(
@@ -530,12 +667,12 @@ function family(runtime: Runtime, root: string) {
   })
 }
 
-function recipient(runtime: Runtime, value: string, root: string) {
+function recipient(runtime: Runtime, value: string, board: Line) {
   if (value === ALL) return Effect.succeed({ id: ALL, member: undefined })
-  const id = value === "main" ? root : value
-  return walk(runtime, id).pipe(
+  const id = value === "main" ? board.owner : value
+  return walk(runtime, id, board.scope).pipe(
     Effect.flatMap((line) =>
-      line.root === root
+      line.root === board.root
         ? Effect.succeed({ id, member: line.current })
         : fail(`Board recipient is not a participant in this board: ${value}`),
     ),
@@ -606,6 +743,7 @@ function participants(root: string, self: string, members: readonly Member[], sn
 }
 
 function pack(input: {
+  scope: Scope
   observedAt: number
   agent: string
   participants: Participant[]
@@ -619,6 +757,7 @@ function pack(input: {
   const base = (messages: Message[], more: boolean, truncated: boolean): ReadResult => {
     const cursor = messages.at(-1)?.id ?? input.since
     return {
+      scope: input.scope,
       observedAt: input.observedAt,
       agent: input.agent,
       participants: chosen,

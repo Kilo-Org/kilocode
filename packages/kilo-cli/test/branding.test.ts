@@ -33,7 +33,6 @@ test("brands the built-in tool namespace to kilo", async () => {
   for (const file of [
     "core/src/tool/plugin/opencode.ts",
     "core/src/tool/plugin/artifact.ts",
-    "core/src/tool/plugin/automation.ts",
     "core/src/tool/plugin/mcp-resource.ts",
   ]) {
     const filename = path.join(repo, "packages", file)
@@ -47,7 +46,7 @@ test("brands the namespace of the tools an automation action may not call", asyn
   const filename = path.join(repo, "packages/core/src/automation/code.ts")
   const branded = KiloBranding.transform(filename, await Bun.file(filename).text())
   expect(branded).not.toContain('"opencode.')
-  expect(branded).toContain('"kilo.automation_create"')
+  expect(branded).toContain('"kilo.session.move"')
 })
 
 test("does not rewrite the upstream theme registry", async () => {
@@ -74,7 +73,7 @@ test("brands the lowercase prompt names to Kilo and the tool namespace, not the 
   // Without their structural transform or override, the command rule turns these lowercase `opencode`
   // tokens into `kilo2`, which the no-OpenCode check above and the audit both accept.
   for (const [file, expected] of [
-    ["core/src/plugin/command/automation.txt", "the `kilo` namespace"],
+    ["core/src/plugin/command/automation.txt", "tools.automation.create"],
     ["core/src/plugin/system-prompt/trinity.txt", "You are Kilo, an interactive"],
   ] as const) {
     const filename = path.join(repo, "packages", file)
@@ -135,7 +134,7 @@ test("leaves the identities that provider plugins send untouched", async () => {
     '"X-Source": "opencode"',
     '"X-Cerebras-3rd-Party-Integration": "opencode"',
     'referrer: "opencode"',
-    '?? "OpenCode"',
+    '"X-BILLING-INVOKE-ORIGIN": "OpenCode"',
     'const agentName = "OpenCode"',
     'new Server({ name: "opencode"',
     'server.name === "opencode"',
@@ -367,12 +366,14 @@ function checkPages(output: string, hosted: boolean) {
     update: string
     updateSession: string
     prompt: string
+    agents: string
     claude: string
     catchUp: string
   }
   // Proves the .txt loader branch runs in the source and compiled paths, not only KiloBranding.transform.
   expect(pages.prompt).toContain(`running in ${hosted ? "Kilo" : "OpenCode"}, a coding agent harness`)
   expect(pages.prompt).not.toContain(`running in ${hosted ? "OpenCode" : "Kilo"}`)
+  expect(pages.agents).toContain(`tools.${hosted ? "kilo" : "opencode"}.models`)
   // Core modules reached through the `@opencode/core/...` workspace specifier, as the server imports them.
   const product = hosted ? "Kilo" : "OpenCode"
   expect(pages.claude).toBe(

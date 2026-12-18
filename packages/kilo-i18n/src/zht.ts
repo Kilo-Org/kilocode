@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm 代理程式",
+  "agentManager.worker.add": "新增 Swarm 代理程式…",
+  "agentManager.worker.new": "建立 Swarm 代理程式…",
+  "agentManager.worker.start": "啟動 Swarm 代理程式",
+  "agentManager.worker.joins": "父工作階段：",
+  "agentManager.worker.choose": "選取父工作階段",
+  "agentManager.worker.unavailable": "工作階段無法使用",
+  "agentManager.worker.hint": "共用看板與記事本，不會中斷父工作階段。",
+  "session.model.connecting": "正在連線至模型…",
+  "session.model.switch": "切換模型…",
+  "session.provider.unavailable": "供應商暫時無法使用",
+  "session.retry.countdown": "將在 {{seconds}} 秒後重試",
+  "session.model.connectionFailed": "Kilo 無法連線至 {{model}}。",
+  "session.model.unavailable": "Kilo 無法連線至 {{model}}。請重試或選擇其他模型。",
+
+  "settings.aboutKiloCode.sessionSync.title": "與 Kilo Cloud 同步工作階段",
+  "settings.aboutKiloCode.sessionSync.description":
+    "備份對話，在手機上查看，或使用 Cloud Agent 繼續工作。啟用 Remote 控制後，也可以透過手機或瀏覽器操作正在執行的桌面工作階段。",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "你的偏好設定",
+  "settings.aboutKiloCode.sessionSync.off":
+    "此裝置上的新工作階段和更新不會同步至 Kilo Cloud。",
+  "settings.aboutKiloCode.sessionSync.unavailable": "無法使用",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "「{{organization}}」的同步功能已關閉。你的組織不允許將本機工作階段同步至 Kilo Cloud。",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "你的組織不允許將本機工作階段同步至 Kilo Cloud。",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "如需更多使用統計資訊，請",
   "provider.connect.kiloGateway.byok.link": "透過 Kilo's Gateway 進行 BYOK",
@@ -210,4 +237,11 @@ export const dict = {
   "session.recap.label": "回顧",
   "session.recap.generating": "正在總結上次進度…",
   "session.recap.dismiss": "忽略",
+
+  // Side question (/btw)
+  "session.btw.description": "提出附帶問題，不將其加入對話",
+  "session.btw.generating": "思考中…",
+  "session.btw.empty": "未傳回任何回答。",
+  "session.btw.copy": "複製回答",
+  "session.btw.dismiss": "忽略",
 }

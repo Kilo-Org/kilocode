@@ -28,6 +28,7 @@ import { useClipboard } from "../context/clipboard"
 import { useDialog } from "../context/dialog"
 import { useFileComponent } from "../context/file"
 import { useI18n, type UiI18n } from "../context/i18n"
+import { usePreviewHost } from "../context/preview"
 import { Accordion } from "./accordion"
 import { AgentAvatar, taskStatus } from "./agent-avatar"
 import { BasicTool, initialOpen, rememberOpen, useToolApprovalLine } from "./basic-tool"
@@ -41,8 +42,8 @@ import { FileIcon } from "./file-icon"
 import { Icon, type IconProps } from "./icon"
 import { IconButton } from "./icon-button"
 import { ImagePreview } from "./image-preview"
-import { Markdown } from "./markdown"
-import { buildHighlightedTextSegments, type HighlightSegment } from "./message-highlight"
+import { Markdown, openMarkdownWebLink } from "./markdown"
+import { HighlightedText, type UserFile } from "./highlighted-text"
 import { ReasoningContent } from "./reasoning-content"
 import type { ReasoningDisplay } from "./reasoning-open"
 import { ShellOutput } from "./shell-output"
@@ -54,6 +55,7 @@ import { readToolOpen, toolOpenKey } from "./tool-open-state"
 import { inputChanges, streamedTool, streamInterval, type ChangeCount } from "./tool-stream"
 import { busy, createSmoothText, createThrottledValue } from "./tool-utils"
 import { ToolImages } from "./tool-images"
+import { TodoCheckbox, hiddenTodos, isTodoView } from "./todo-part"
 import { Tooltip } from "./tooltip"
 
 export { ToolApprovalProvider, resolveToolApproval, ToolApprovalVisibilityProvider } from "./tool-approval"
@@ -390,10 +392,7 @@ function TextContent(props: {
       openValidated(file.path, file.line, file.column)
       return
     }
-    if (!props.open || !/^https?:\/\//i.test(href)) return
-    claim(event)
-    // Shift-click asks for the system browser even when the host routes links into the Integrated Browser.
-    props.open(href, event.shiftKey)
+    if (props.open) openMarkdownWebLink(event, props.open)
   }
   return (
     <Show when={text()}>
@@ -1369,13 +1368,16 @@ ToolRegistry.register({
       return before || after ? { file: path(), before, after, additions: 0, deletions: 0 } : undefined
     }
     const canOpenDiff = () =>
-      !!props.actions?.openDiff && !!path() && (!!diff()?.patch || !!string(props.input.oldString) || !!string(props.input.newString))
+      !!props.actions?.openDiff &&
+      !!path() &&
+      (!!diff()?.patch || !!string(props.input.oldString) || !!string(props.input.newString))
     const openDiff = (event: MouseEvent) => {
       event.stopPropagation()
       const open = props.actions?.openDiff
       if (!canOpenDiff() || !open) return
       const file = diff()
-      if (file?.patch) return open({ file: path(), patch: file.patch, additions: file.additions, deletions: file.deletions })
+      if (file?.patch)
+        return open({ file: path(), patch: file.patch, additions: file.additions, deletions: file.deletions })
       const fallback = inputDiff()
       if (fallback) openFallbackDiff(fallback, path(), open)
     }
@@ -1736,60 +1738,13 @@ ToolRegistry.register({
   },
 })
 
-function TodoCheckbox(props: { checked: boolean; children: JSX.Element }) {
-  const id = createUniqueId()
-  const state = () => (props.checked ? "" : undefined)
-  return (
-    <div role="group" data-component="checkbox" data-readonly="" data-checked={state()}>
-      <input
-        type="checkbox"
-        id={`${id}-input`}
-        data-slot="checkbox-checkbox-input"
-        data-readonly=""
-        data-checked={state()}
-        checked={props.checked}
-        readOnly
-        aria-readonly="true"
-        aria-labelledby={`${id}-label`}
-        onChange={(event) => {
-          event.currentTarget.checked = props.checked
-        }}
-      />
-      <div data-slot="checkbox-checkbox-control" data-readonly="" data-checked={state()}>
-        <Show when={props.checked}>
-          <div data-slot="checkbox-checkbox-indicator" data-readonly="" data-checked="">
-            <svg viewBox="0 0 12 12" fill="none" width="10" height="10" xmlns="http://www.w3.org/2000/svg">
-              <path
-                d="M3 7.17905L5.02703 8.85135L9 3.5"
-                pathLength="1"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="square"
-              />
-            </svg>
-          </div>
-        </Show>
-      </div>
-      <div data-slot="checkbox-checkbox-content">
-        <label
-          id={`${id}-label`}
-          for={`${id}-input`}
-          data-slot="checkbox-checkbox-label"
-          data-readonly=""
-          data-checked={state()}
-        >
-          {props.children}
-        </label>
-      </div>
-    </div>
-  )
-}
-
 ToolRegistry.register({
   name: "todowrite",
   render(props) {
     const i18n = useI18n()
+    const view = () => (isTodoView(props.metadata.view) ? props.metadata.view : undefined)
     const todos = () => records(props.metadata.todos ?? props.input.todos)
+    const shown = () => view()?.todos ?? todos()
     return (
       <BasicTool
         {...props}
@@ -1806,20 +1761,31 @@ ToolRegistry.register({
           />
         }
       >
-        <Show when={todos().length}>
+        <Show when={shown().length}>
           <div data-component="todos">
-            <For each={todos()}>
+            <Show when={view()?.mode === "compact" && (view()?.hiddenBefore ?? 0) > 0}>
+              <div data-slot="message-part-todo-hidden">{hiddenTodos(i18n, "earlier", view()?.hiddenBefore ?? 0)}</div>
+            </Show>
+            <For each={shown()}>
               {(todo) => (
-                <TodoCheckbox checked={todo.status === "completed"}>
+                <TodoCheckbox
+                  checked={todo.status === "completed"}
+                  done={todo.done === true}
+                  started={todo.started === true}
+                >
                   <span
                     data-slot="message-part-todo-content"
                     data-completed={todo.status === "completed" ? "completed" : undefined}
+                    data-changed={todo.changed === true ? "changed" : undefined}
                   >
                     {string(todo.content)}
                   </span>
                 </TodoCheckbox>
               )}
             </For>
+            <Show when={view()?.mode === "compact" && (view()?.hiddenAfter ?? 0) > 0}>
+              <div data-slot="message-part-todo-hidden">{hiddenTodos(i18n, "later", view()?.hiddenAfter ?? 0)}</div>
+            </Show>
           </div>
         </Show>
       </BasicTool>
@@ -1920,63 +1886,6 @@ export type UserMessagePending = {
   actions: readonly UserMessagePendingAction[]
 }
 
-type UserFile = NonNullable<SessionMessageUser["files"]>[number]
-
-/**
- * The text of a user message with its `@` mentions highlighted. A workspace file mention opens the file and a past
- * chat mention opens that session; terminal, git changes and worktree mentions are highlighted only. A path mention
- * without a span (an older message) is found by its shape and opens as a file.
- */
-function HighlightedText(props: {
-  text: string
-  files: UserFile[]
-  agents: ReadonlyArray<{ mention?: { text: string; start: number; end: number } }>
-  onOpenFile?: (path: string) => void
-  onOpenSession?: (sessionID: string) => void
-}) {
-  const segments = createMemo(() => buildHighlightedTextSegments(props.text, props.files, props.agents))
-  const action = (segment: HighlightSegment) => {
-    if (segment.type !== "file") return undefined
-    const path = segment.text.replace(/^@/, "")
-    const file = props.files.find((item) => item.mention?.text === segment.text)
-    const uri = file?.source.type === "uri" ? file.source.uri : undefined
-    const session = props.onOpenSession
-    if (uri?.startsWith("session:") && session) return () => session(uri.slice("session:".length))
-    const open = props.onOpenFile
-    if ((!file || uri?.startsWith("file:")) && open && path) return () => open(path)
-    return undefined
-  }
-  return (
-    <For each={segments()}>
-      {(segment) => {
-        const run = action(segment)
-        return (
-          <span
-            data-highlight={segment.type}
-            data-clickable={run ? "" : undefined}
-            role={run ? "link" : undefined}
-            tabIndex={run ? 0 : undefined}
-            onKeyDown={(event) => {
-              if (!run || (event.key !== "Enter" && event.key !== " ")) return
-              event.preventDefault()
-              event.stopPropagation()
-              run()
-            }}
-            onClick={(event) => {
-              if (!run) return
-              event.preventDefault()
-              event.stopPropagation()
-              run()
-            }}
-          >
-            {segment.text}
-          </span>
-        )
-      }}
-    </For>
-  )
-}
-
 export function UserMessageDisplay(props: {
   message: SessionMessageUser
   copyLabel?: string
@@ -2003,6 +1912,7 @@ export function UserMessageDisplay(props: {
   const i18n = useI18n()
   const clipboard = useClipboard()
   const dialog = useDialog()
+  const preview = usePreviewHost()
   const [copied, setCopied] = createSignal(false)
   // A text file an `@` mention attached shows as the highlighted mention in the text, not as a separate chip.
   const inline = (file: UserFile) =>
@@ -2044,6 +1954,15 @@ export function UserMessageDisplay(props: {
                   const uri = attachmentUri(file)
                   if (!file.mime.startsWith("image/") || !uri) return
                   if (props.onOpenImage?.(uri, file.name)) return
+                  if (
+                    preview?.openPreview({
+                      kind: "image",
+                      title: file.name ?? i18n.t("ui.imagePreview.alt"),
+                      src: uri,
+                      alt: file.name ?? undefined,
+                    })
+                  )
+                    return
                   return dialog.show(() => <ImagePreview src={uri} alt={file.name} />)
                 }}
               >

@@ -4,6 +4,10 @@ const QUESTION_OPTION = '[data-component="question-dock"] button[data-slot="ques
 export const hasPopup = (root: ParentNode = document): boolean =>
   root.querySelector(".popup-selector[data-expanded]") !== null
 
+/** True when a modal dialog is open, so background prompt focus recovery never steals focus from it. */
+export const hasDialog = (root: ParentNode = document): boolean =>
+  root.querySelector('[data-slot="dialog-content"][data-expanded]') !== null
+
 /**
  * Whether a focusPrompt request may move focus into the composer. A restore
  * keeps focus in an open popup, question or another text control, and never

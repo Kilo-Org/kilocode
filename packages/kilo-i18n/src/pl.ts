@@ -1,4 +1,32 @@
 export const dict = {
+  "agentManager.worker.mode": "Agent Swarm",
+  "agentManager.worker.add": "Dodaj agenta Swarm…",
+  "agentManager.worker.new": "Nowy agent Swarm…",
+  "agentManager.worker.start": "Uruchom agenta Swarm",
+  "agentManager.worker.joins": "Sesja nadrzędna:",
+  "agentManager.worker.choose": "Wybierz sesję nadrzędną",
+  "agentManager.worker.unavailable": "Sesja niedostępna",
+  "agentManager.worker.hint": "Udostępnia tablicę i notatnik bez przerywania sesji nadrzędnej.",
+  "session.model.connecting": "Łączenie z modelem…",
+  "session.model.switch": "Zmień model…",
+  "session.provider.unavailable": "Dostawca jest tymczasowo niedostępny",
+  "session.retry.countdown": "Ponowna próba za {{seconds}} s",
+  "session.model.connectionFailed": "Kilo nie może połączyć się z modelem {{model}}.",
+  "session.model.unavailable":
+    "Kilo nie może połączyć się z modelem {{model}}. Spróbuj ponownie lub wybierz inny model.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Synchronizuj sesje z Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Twórz kopie zapasowe rozmów, przeglądaj je na telefonie lub kontynuuj pracę z Cloud Agent. Po włączeniu sterowania Remote możesz też pracować w aktywnej sesji na komputerze za pomocą telefonu lub przeglądarki.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Twój wybór",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Nowe sesje i zmiany na tym urządzeniu nie będą synchronizowane z Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Niedostępne",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Synchronizacja jest wyłączona w organizacji {{organization}}. Twoja organizacja nie zezwala na synchronizację lokalnych sesji z Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Twoja organizacja nie zezwala na synchronizację lokalnych sesji z Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Aby uzyskać więcej statystyk użycia, użyj ",
   "provider.connect.kiloGateway.byok.link": "BYOK przez Kilo's Gateway",
@@ -232,4 +260,11 @@ export const dict = {
   "session.recap.label": "Podsumowanie",
   "session.recap.generating": "Podsumowywanie, na czym skończyłeś…",
   "session.recap.dismiss": "Odrzuć",
+
+  // Side question (/btw)
+  "session.btw.description": "Zadaj pytanie poboczne bez dodawania go do rozmowy",
+  "session.btw.generating": "Myślę…",
+  "session.btw.empty": "Nie zwrócono odpowiedzi.",
+  "session.btw.copy": "Kopiuj odpowiedź",
+  "session.btw.dismiss": "Odrzuć",
 }

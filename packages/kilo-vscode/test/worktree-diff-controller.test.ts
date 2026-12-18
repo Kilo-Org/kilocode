@@ -6,6 +6,7 @@ import type { PanelContext } from "../src/diff/context"
 import type { DiffFile } from "../src/diff/types"
 import type { GitOps } from "../src/agent-manager/GitOps"
 import type { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
+import type { watchWorktreeDiff } from "../src/agent-manager/worktree-diff-watch"
 
 // Records every PanelContext handed to catalog.build so tests can assert which
 // base branch the active source was (re)built with. The controller, scope
@@ -15,8 +16,11 @@ type Opts = {
   fetch?: (n: number) => Promise<void>
   ready?: () => Promise<void> | undefined
   git?: GitOps
-  trees?: Record<string, { id: string; path: string; parentBranch: string; remote: string }>
+  trees?: Record<string, { id: string; path: string; parentBranch: string; remote: string; diffBase?: string }>
   diffs?: (id: string, ctx: PanelContext) => DiffFile[]
+  revert?: () => Promise<{ ok: boolean; message: string }>
+  watch?: typeof watchWorktreeDiff
+  project?: () => string
 }
 
 function make(opts: Opts = {}) {
@@ -32,6 +36,7 @@ function make(opts: Opts = {}) {
       builds.push({ id, ctx })
       return {
         descriptor: { id, type: "workspace", group: "Git", capabilities: { revert: true, comments: true } },
+        revert: opts.revert,
         async fetch() {
           await opts.fetch?.(++fetches)
           return { diffs: opts.diffs?.(id, ctx) ?? [] }
@@ -43,18 +48,26 @@ function make(opts: Opts = {}) {
   const state = {
     getSession: (id: string) => (id === "s1" ? { id: "s1", worktreeId: "w1", createdAt: "" } : undefined),
     getWorktree: (id: string) => trees[id],
+    setDiffBase: (id: string, branch?: string) => {
+      const tree = trees[id]
+      if (tree) tree.diffBase = branch
+    },
   } as unknown as WorktreeStateManager
 
-  const controller = new WorktreeDiffController({
-    getState: () => state,
-    getRoot: () => "/repo",
-    getStateReady: opts.ready ?? (() => undefined),
-    catalog,
-    git: opts.git ?? ({} as GitOps),
-    localDiffFile: async () => null,
-    post: (message) => posted.push(message),
-    log: () => {},
-  })
+  const controller = new WorktreeDiffController(
+    {
+      getState: () => state,
+      getRoot: () => "/repo",
+      getStateReady: opts.ready ?? (() => undefined),
+      catalog,
+      git: opts.git ?? ({} as GitOps),
+      localDiffFile: async () => null,
+      post: (message) => posted.push(message),
+      log: () => {},
+      projectId: opts.project,
+    },
+    opts.watch ?? (async () => {}),
+  )
   return { controller, builds, posted }
 }
 
@@ -75,6 +88,77 @@ function byType(items: unknown[], type: string) {
 }
 
 describe("WorktreeDiffController.setVisible", () => {
+  it("reports a completed revert to the review that started it after switching projects", async () => {
+    let project = "p"
+    const result = Promise.withResolvers<{ ok: boolean; message: string }>()
+    const { controller, posted } = make({ project: () => project, revert: () => result.promise })
+    try {
+      await controller.request("w1#branch")
+      const reverting = controller.revert("w1#branch", "review.ts")
+      project = "q"
+      await controller.request("w1#branch")
+      result.resolve({ ok: true, message: "Reverted" })
+      await reverting
+      expect(byType(posted, "agentManager.revertWorktreeFileResult").at(-1)).toMatchObject({
+        projectId: "p",
+        sessionId: "w1#branch",
+        file: "review.ts",
+        status: "success",
+      })
+    } finally {
+      controller.stop()
+    }
+  })
+
+  it("invalidates only the current project/worktree and reloads a hidden cache on reveal", async () => {
+    let project = "a"
+    let fetches = 0
+    const watchers: { dir: string; signal: AbortSignal; invalidate: () => void }[] = []
+    const { controller, posted } = make({
+      project: () => project,
+      watch: async (_git, dir, signal, invalidate) => {
+        watchers.push({ dir, signal, invalidate })
+      },
+      fetch: async () => {
+        fetches++
+      },
+      diffs: () => [{ file: `file-${fetches}`, before: "", after: "", additions: 1, deletions: 0 }],
+    })
+    try {
+      controller.start("w1#branch")
+      await waitFor(() => fetches === 1)
+      expect(watchers[0]?.dir).toBe("/wt")
+      watchers[0]?.invalidate()
+      await waitFor(() => fetches === 2)
+
+      await controller.setVisible(false)
+      watchers[0]?.invalidate()
+      await tick()
+      expect(fetches).toBe(2)
+      await controller.setVisible(true)
+      expect(fetches).toBe(3)
+
+      project = "b"
+      watchers[0]?.invalidate()
+      await tick()
+      expect(fetches).toBe(3)
+      controller.start("w2#unstaged")
+      await waitFor(() => fetches === 4)
+      expect(watchers[0]?.signal.aborted).toBe(true)
+      expect(watchers[1]?.dir).toBe("/wt-2")
+      watchers[0]?.invalidate()
+      await tick()
+      expect(fetches).toBe(4)
+      expect(byType(posted, "agentManager.worktreeDiff").at(-1)).toMatchObject({
+        projectId: "b",
+        sessionId: "w2#unstaged",
+      })
+    } finally {
+      controller.stop()
+    }
+    expect(watchers[1]?.signal.aborted).toBe(true)
+  })
+
   it("defers hidden watches and resumes the latest base when shown", async () => {
     let fetches = 0
     const { controller, builds } = make({

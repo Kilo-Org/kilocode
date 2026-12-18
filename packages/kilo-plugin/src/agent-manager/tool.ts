@@ -6,16 +6,21 @@ import { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
 import MODELS_DESCRIPTION from "./agent-manager-models.txt"
 import DESCRIPTION from "./agent-manager.txt"
-import { Input } from "./input"
+import { explicitStart } from "./enabled"
+import { IndependentInput, Input } from "./input"
 import { entries, matchesQuery, selectModel, view, type Source } from "./models"
-import { TaskParams } from "./params"
+import { TaskParams, type Params } from "./params"
 import type { AgentManagerInterface, HostError } from "./service"
 
 type TaskInput = Schema.Schema.Type<typeof TaskParams>
+type WorktreeParams = Extract<Params, { action: "refresh" | "move" | "release" | "reopen" | "restart" }>
 
 export interface Runtime {
   readonly permission: { readonly assert: (input: AssertInput) => Effect.Effect<void, unknown> }
-  readonly session: { readonly model: (sessionID: string) => Effect.Effect<Model.Ref | undefined> }
+  readonly session: {
+    readonly model: (sessionID: string) => Effect.Effect<Model.Ref | undefined>
+    readonly swarm: (sessionID: Tool.Context["sessionID"]) => Effect.Effect<boolean>
+  }
   readonly agents: {
     readonly list: () => Effect.Effect<ReadonlyArray<Agent.Info>>
     readonly get: (id: Agent.ID) => Effect.Effect<Agent.Info | undefined>
@@ -53,11 +58,12 @@ const ModelsParams = Schema.Struct({
 const ModelsOutput = Schema.String
 const AgentOutput = Schema.String
 
-export function makeTools(runtime: Runtime) {
+export function makeTools(runtime: Runtime, swarm = false) {
+  // Code Mode caches the catalog across sessions. Automatic routing belongs in the session's delegation instructions.
   const agentManager: Tool.Info<typeof Input, typeof AgentOutput> = {
     name: "agent_manager",
-    description: DESCRIPTION,
-    input: Input,
+    description: `${explicitStart}\n\n${DESCRIPTION}`,
+    input: swarm ? Input : IndependentInput,
     output: AgentOutput,
     execute: (params, context) =>
       Effect.gen(function* () {
@@ -77,11 +83,15 @@ export function makeTools(runtime: Runtime) {
               (result.overview.local?.sessions.length ?? 0) +
               result.overview.ungrouped.length +
               result.overview.sections.reduce((sum, section) => sum + section.worktrees.length, 0)
+            const managed = yield* runtime.session.swarm(context.sessionID)
             return {
               output: JSON.stringify(
                 {
-                  instructions:
-                    "This overview is the source of truth. Use sections[].id as sectionID and sessions[].id/session.id as sessionID for action=move. Do not edit agent-manager.json.",
+                  instructions: [
+                    "This overview is the source of truth. Use sections[].id as sectionID and sessions[].id/session.id as sessionID for action=move.",
+                    ...(managed ? ["freed lists your released workers. Use their id with action=restart for an authorized follow-up, action=reopen or action=stop."] : []),
+                    "Do not edit agent-manager.json.",
+                  ].join(" "),
                   ...result.overview,
                 },
                 null,
@@ -158,25 +168,7 @@ export function makeTools(runtime: Runtime) {
             }
           }
 
-          yield* ask(runtime, context, "move", {
-            action: "move",
-            sessionID: params.sessionID,
-            sectionID: params.sectionID,
-          })
-          const result = yield* run(
-            runtime.manager.request({
-              operation: "move",
-              sessionID: context.sessionID,
-              targetSessionID: params.sessionID,
-              sectionID: params.sectionID,
-            }),
-          )
-          if (result.operation !== "move")
-            return yield* Effect.die(new Error("Agent Manager returned the wrong result type"))
-          return {
-            output: `Moved Agent Manager session ${result.sessionID} to ${result.sectionID ?? "Ungrouped"}.`,
-            metadata: { action: "move", sessionID: result.sessionID, sectionID: result.sectionID },
-          }
+          return yield* worktree(runtime, context, params)
         }
 
         const invoking =
@@ -248,6 +240,7 @@ export function makeTools(runtime: Runtime) {
         yield* runtime.start({
           requestID,
           sessionID: context.sessionID,
+          swarm: yield* runtime.session.swarm(context.sessionID),
           mode: params.mode,
           ...(params.worktreeID != null ? { worktreeID: params.worktreeID } : {}),
           ...(params.versions != null ? { versions: params.versions } : {}),
@@ -303,7 +296,7 @@ export function makeTools(runtime: Runtime) {
       }),
   }
 
-  return { agentManager, models }
+  return { agentManager, models, swarm }
 }
 
 function select(
@@ -331,6 +324,83 @@ function select(
       ? source.variant
       : undefined)
   return { task: { ...base, ...selected, ...(variant ? { variant } : {}) } }
+}
+
+function worktree(runtime: Runtime, context: Tool.Context, params: WorktreeParams) {
+  return Effect.gen(function* () {
+    if (params.action === "refresh") {
+      yield* ask(runtime, context, "refresh", { action: "refresh" })
+      const swarm = yield* runtime.session.swarm(context.sessionID)
+      const result = yield* run(runtime.manager.request({ operation: "refresh", sessionID: context.sessionID, swarm }))
+      if (result.operation !== "refresh")
+        return yield* Effect.die(new Error("Agent Manager returned the wrong result type"))
+      return { output: JSON.stringify(result.branches), metadata: { action: "refresh" } }
+    }
+
+    if (params.action !== "move" && !(yield* runtime.session.swarm(context.sessionID)))
+      return yield* new Tool.Error({ message: "Swarm worktrees are available only in Agent Manager." })
+    if (params.action === "release") {
+      yield* ask(runtime, context, "release", { action: "release", sessionID: params.sessionID, force: !!params.force })
+      const result = yield* run(
+        runtime.manager.request({
+          operation: "release",
+          sessionID: context.sessionID,
+          targetSessionID: params.sessionID,
+          ...(params.force ? { force: true } : {}),
+        }),
+      )
+      if (result.operation !== "release")
+        return yield* Effect.die(new Error("Agent Manager returned the wrong result type"))
+      return {
+        output: `Freed the worktree of session ${result.sessionID}. Its conversation stays listed under you; use action "reopen" to give it a new worktree before you prompt it again.`,
+        metadata: { action: "release", sessionID: result.sessionID, force: !!params.force },
+      }
+    }
+
+    if (params.action === "reopen" || params.action === "restart") {
+      yield* ask(runtime, context, params.action, { action: params.action, sessionID: params.sessionID })
+      const result = yield* run(
+        runtime.manager.request({
+          operation: params.action,
+          sessionID: context.sessionID,
+          targetSessionID: params.sessionID,
+        }),
+      )
+      if (result.operation !== params.action)
+        return yield* Effect.die(new Error("Agent Manager returned the wrong result type"))
+      const next = result.operation === "restart" && result.queued
+        ? "The move applies when the current step finishes. Continue only after the directory changes."
+        : "Prompt it to continue."
+      return {
+        output: `Session ${result.sessionID} has a new worktree ${result.worktreeID} on branch ${result.branch}, from the latest base branch, with its conversation. ${next}`,
+        metadata: {
+          action: params.action,
+          sessionID: result.sessionID,
+          worktreeID: result.worktreeID,
+          branch: result.branch,
+        },
+      }
+    }
+
+    yield* ask(runtime, context, "move", {
+      action: "move",
+      sessionID: params.sessionID,
+      sectionID: params.sectionID,
+    })
+    const result = yield* run(
+      runtime.manager.request({
+        operation: "move",
+        sessionID: context.sessionID,
+        targetSessionID: params.sessionID,
+        sectionID: params.sectionID,
+      }),
+    )
+    if (result.operation !== "move") return yield* Effect.die(new Error("Agent Manager returned the wrong result type"))
+    return {
+      output: `Moved Agent Manager session ${result.sessionID} to ${result.sectionID ?? "Ungrouped"}.`,
+      metadata: { action: "move", sessionID: result.sessionID, sectionID: result.sectionID },
+    }
+  })
 }
 
 function ask(runtime: Runtime, context: Tool.Context, pattern: string, metadata: Record<string, unknown>) {

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import {
-  KiloAutocomplete,
   KiloModels,
   KiloModes,
   KiloNotifications,
@@ -10,7 +9,7 @@ import {
 } from "../src/index.js"
 import { fixture } from "../src/testing.js"
 
-describe("Enterprise account, tRPC, modes, notifications, media, and FIM", () => {
+describe("Enterprise account, tRPC, modes, notifications, and media", () => {
   test("fetches balance, Kilo Pass, BYOK entries, and Coding Plans via tRPC", async () => {
     using backend = fixture()
     expect(await Effect.runPromise(KiloProfile.balance(backend.url, "token", "selected"))).toEqual({
@@ -160,19 +159,5 @@ describe("Enterprise account, tRPC, modes, notifications, media, and FIM", () =>
     backend.state.modesStatus = 200
     backend.state.modes = original
     expect(await Effect.runPromise(KiloModes.get(backend.url, "first-token", "selected"))).toHaveLength(1)
-  })
-
-  test("resolves FIM targets", async () => {
-    expect(KiloAutocomplete.resolveFimTarget("kilo", "mistralai/codestral-2508", "https://api.kilo.ai")).toEqual({
-      provider: "kilo",
-      model: "mistralai/codestral-2508",
-      url: "https://api.kilo.ai/api/gateway/fim/completions",
-    })
-    expect(KiloAutocomplete.resolveFimTarget("mistral", "codestral-2508", "https://api.kilo.ai")).toEqual({
-      provider: "mistral",
-      model: "codestral-2508",
-    })
-    expect(KiloAutocomplete.resolveFimTarget("kilo", "mistralai/codestral-2508", "https://ai-gateway.kilo.ai/api/v1"))
-      .toMatchObject({ url: "https://ai-gateway.kilo.ai/api/v1/fim/completions" })
   })
 })

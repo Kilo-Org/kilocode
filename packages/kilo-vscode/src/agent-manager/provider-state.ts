@@ -5,7 +5,7 @@ import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
 import type { ProjectContexts } from "./project/contexts"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
-import type { PanelContext } from "./host"
+import type { Host, PanelContext } from "./host"
 import type { AgentManagerConnection } from "./connection"
 import type { GitStatsPoller, WorktreePresenceResult } from "./GitStatsPoller"
 import type { PRStatusBridge } from "./pr-status-bridge"
@@ -27,8 +27,10 @@ import { getReviewMarkdownRender } from "./provider-messages"
 import { readTerminalFont } from "./terminal-font"
 import { isRestrictedRoot } from "./home-workspace"
 import { fileMovedSession } from "./session-move"
+import { recoverProject } from "./coordination/recovery"
 
 export interface ProviderStateHost {
+  readonly host?: Pick<Host, "getWorktreeLaunch">
   readonly contexts: ProjectContexts
   readonly panel: PanelContext | undefined
   readonly connection: AgentManagerConnection
@@ -42,6 +44,8 @@ export interface ProviderStateHost {
   readonly scripts: { manager: ScriptTerminalManager }
   readonly healthScheduler: HealthScheduler<ProjectContext>
   readonly busySessions: Set<string>
+  readonly updates?: object
+  readonly removedSessions: ReadonlySet<string>
   readonly staleIds: Set<string>
   cachedWorktreeStats: Extract<AgentManagerOutMessage, { type: "agentManager.worktreeStats" }> | undefined
   cachedLocalStats: Extract<AgentManagerOutMessage, { type: "agentManager.localStats" }> | undefined
@@ -65,7 +69,7 @@ export async function requestState(p: ProviderStateHost): Promise<void> {
   // A freshly mounted webview owns no terminal sockets, so sockets left by a previous instance are unreachable and
   // must not keep forwarding frames.
   p.relay.reset()
-  await p.terminalRouter.dispose()
+  p.terminalRouter.retryDismissed()
   await p.scripts.manager.snapshot()
   void p.activity.sync(true)
   // If persisted state is already in memory while git discovery/reconciliation is still running, push it at once
@@ -215,6 +219,7 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     projectId: target.id,
     worktrees,
     sessions: state.getSessions(),
+    freed: state.getFreed(),
     sections: state.getSections(),
     staleWorktreeIds: active ? staleForState(p.staleIds, worktrees) : [],
     ...healthPayload(target.report, worktrees),
@@ -225,7 +230,9 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     sidebarCollapsed: state.getSidebarCollapsed(),
     reviewDiffStyle: state.getReviewDiffStyle(),
     reviewMarkdownRender: getReviewMarkdownRender(),
+    worktreeLaunch: p.host?.getWorktreeLaunch?.(),
     terminalFont: readTerminalFont(),
+    terminals: p.terminalRouter.snapshot(target.id),
     isGitRepo: true,
     restricted: isRestrictedRoot(target.root),
     browserAutomation: p.browserAutomation(),
@@ -234,6 +241,7 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     ...(active ? runStateFor(p, target) : {}),
   })
   if (opts?.early) return
+  recoverProject(p, target, () => pushState(p, target))
   void p.activity.sync()
   const catalog = sessionCatalog(p)
   registerSessionCatalogHost(p.busySessions, catalog)
@@ -248,7 +256,10 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     // contend with startup listing and model/agent catalog requests.
     repairFilingsOnce(p, target, catalog)
   })
-  if (!active) return
+  if (!active) {
+    if (p.panel && !target.missing()) p.projectPollers.background(p.contexts, target)
+    return
+  }
   syncPollerSkips(p)
   p.statsPoller.setEnabled(worktrees.length > 0 || p.panel !== undefined)
   p.prBridge.poller.setEnabled(p.panel !== undefined)
@@ -257,14 +268,18 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
 export function pushEmptyState(p: ProviderStateHost): void {
   void p.activity.sync()
   p.staleIds.clear()
+  const projectId = p.contexts.active()?.id
   p.postToWebview({
     type: "agentManager.state",
+    projectId,
     worktrees: [],
     sessions: [],
     staleWorktreeIds: [],
     reviewDiffStyle: "unified",
     reviewMarkdownRender: getReviewMarkdownRender(),
+    worktreeLaunch: p.host?.getWorktreeLaunch?.(),
     terminalFont: readTerminalFont(),
+    terminals: p.terminalRouter.snapshot(projectId),
     isGitRepo: false,
     restricted: isRestrictedRoot(p.contexts.active()?.root),
     browserAutomation: p.browserAutomation(),
@@ -286,7 +301,12 @@ export function activateProject(p: ProviderStateHost, ctx: ProjectContext): void
 }
 
 export function onWorkspaceChanged(p: ProviderStateHost): void {
+  const previous = p.contexts.active()?.id
   if (p.contexts.syncPinned()) {
+    if (p.contexts.active()?.id !== previous) {
+      p.statsPoller.stop()
+      p.prBridge.reset()
+    }
     p.visibleSession = null
     p.stateReady = p.initializeState()
     void p.sendRepoInfo()

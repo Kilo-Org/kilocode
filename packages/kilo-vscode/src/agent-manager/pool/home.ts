@@ -12,11 +12,11 @@
  */
 
 import * as fs from "fs"
-import * as os from "os"
 import * as path from "path"
 import { createHash } from "crypto"
 import { sanitizeBranchName } from "../branch-name"
 import { pathKey } from "../project/paths"
+import { cleanEnvPath, cleanHome } from "../../util/env-paths"
 import { markNoIndex } from "../../util/spotlight"
 
 /**
@@ -29,7 +29,7 @@ import { markNoIndex } from "../../util/spotlight"
  * sweep collects them or the user removes them.
  */
 export function poolHome(): string {
-  const data = process.env.XDG_DATA_HOME?.trim() || path.join(os.homedir(), ".local", "share")
+  const data = cleanEnvPath(process.env.XDG_DATA_HOME) ?? path.join(cleanHome(), ".local", "share")
   return path.join(data, "kilo2", "worktree-pool")
 }
 

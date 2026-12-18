@@ -1,10 +1,47 @@
-import { formatKeybinding } from "../keybinding-format"
+import { formatKeybinding, type Binding } from "../keybinding-format"
+import type { AgentManagerKeybindingsMessage, HostChords } from "../../webview-ui/agent-manager/chords"
 
 /** Agent Manager command prefix for keybinding extraction. */
 const AM_PREFIX = "kilo-code.v2.agentManager."
 
 /** Context key that reports focus inside the side terminal instead of the tab area. */
 const SIDE_TERMINAL_FOCUSED = "kilo-code.v2.agentManager.sideTerminalFocused"
+
+/** Forward raw bindings, not the last display label for each command. A command can have several keys. */
+export function buildHostChords(bindings: Binding[], mac: boolean): HostChords {
+  const keys = (side: boolean) => {
+    const context: Record<string, boolean> = {
+      "activeWebviewPanelId == 'kilo-code.v2.agentManagerPanel'": true,
+      "kilo-code.v2.sidebarFocused": false,
+      [SIDE_TERMINAL_FOCUSED]: side,
+      terminalFocus: false, // VS Code's integrated terminal, not the embedded one.
+      isMac: mac,
+      isLinux: !mac && process.platform === "linux",
+      isWindows: !mac && process.platform === "win32",
+    }
+    return [...new Set(bindings.flatMap((binding) => {
+      if (!binding.command.startsWith(AM_PREFIX)) return []
+      const key = (mac ? (binding.mac ?? binding.key) : binding.key)?.trim().toLowerCase()
+      if (!key || /\s/.test(key) || !matchesPanelContext(binding.when, context)) return []
+      return [key]
+    }))]
+  }
+  return { main: keys(false), side: keys(true) }
+}
+
+// Only project contexts we can determine here. Unknown workbench contexts must not swallow a shell key.
+function matchesPanelContext(when: string | undefined, context: Record<string, boolean>): boolean {
+  if (!when) return true
+  // The contributed Run binding checks the native terminal. That group is true in a webview.
+  return when.replace(/\s*&&\s*\(isMac \|\| !terminalFocus\)/, "").split("||").some((group) =>
+    group.split("&&").every((part) => {
+      const term = part.trim().replace(/\s*==\s*/, " == ")
+      const negate = term.startsWith("!")
+      const name = negate ? term.slice(1).trim() : term
+      return Object.hasOwn(context, name) && context[name] !== negate
+    }),
+  )
+}
 
 /** Global commands whose keybindings are forwarded to the webview. */
 const GLOBAL_KEYBINDINGS: Record<string, string> = {
@@ -86,4 +123,8 @@ export function buildKeybindingMap(
   }
 
   return bindings
+}
+
+export function keybindingsMessage(raw: Binding[], mac: boolean): AgentManagerKeybindingsMessage {
+  return { type: "agentManager.keybindings", bindings: buildKeybindingMap(raw, mac), chords: buildHostChords(raw, mac) }
 }

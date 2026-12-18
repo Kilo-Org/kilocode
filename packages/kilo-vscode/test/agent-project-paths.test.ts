@@ -7,8 +7,10 @@ import {
   canonicalizePath,
   checkoutRoot,
   findTrackedBranch,
+  pathKey,
   resolveProjectRoot,
   samePath,
+  trackedPathIndex,
 } from "../src/agent-manager/project/paths"
 
 describe("project-paths", () => {
@@ -77,6 +79,19 @@ describe("project-paths", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
+  })
+
+  it("indexes tracked paths with the host's case rules and keeps the first match", async () => {
+    // Resolving a path on Windows already folds drive-letter paths before the index is built.
+    const tracked = new Map<string, string>([
+      ["/repo/Feature", "first"],
+      ["/repo/feature", "second"],
+    ])
+    const index = await trackedPathIndex(tracked)
+    const folded = process.platform === "win32" || process.platform === "darwin"
+    expect(index.size).toBe(folded ? 1 : 2)
+    expect(index.get(pathKey("/repo/Feature"))).toBe("first")
+    expect(index.get(pathKey("/repo/feature"))).toBe(folded ? "first" : "second")
   })
 
   it("resolveProjectRoot maps a linked worktree to the primary checkout", async () => {

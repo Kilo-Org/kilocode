@@ -1,4 +1,5 @@
 import { OpenAICompatibleEmbedder } from "./openai-compatible"
+import type { EmbedderFetch } from "./openai-compatible"
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces/embedder"
 import { MAX_ITEM_TOKENS } from "../constants"
 import { Log } from "../../util/log"
@@ -32,7 +33,7 @@ export class VercelAiGatewayEmbedder implements IEmbedder {
    * @param apiKey The Vercel AI Gateway API key for authentication
    * @param modelId The model ID to use (defaults to mistral/codestral-embed)
    */
-  constructor(apiKey: string, modelId?: string) {
+  constructor(apiKey: string, modelId?: string, fetch?: EmbedderFetch) {
     if (!apiKey) {
       throw new Error("API key is required for Vercel AI Gateway embedder")
     }
@@ -46,6 +47,7 @@ export class VercelAiGatewayEmbedder implements IEmbedder {
       apiKey,
       this.modelId,
       MAX_ITEM_TOKENS,
+      { ...(fetch ? { fetch } : {}) },
     )
   }
 

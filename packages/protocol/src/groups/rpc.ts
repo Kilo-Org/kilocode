@@ -1,7 +1,7 @@
 import { optional } from "@opencode/schema/schema"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { RpcError, RpcInternalError } from "../errors.js"
+import { ForbiddenError, RpcError, RpcInternalError } from "../errors.js" // kilocode_change(managed-account)
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 export const RpcInput = Schema.Struct({ input: optional(Schema.Unknown) }).annotate({ identifier: "Rpc.Input" })
@@ -16,7 +16,7 @@ export const RpcGroup = HttpApiGroup.make("server.rpc")
       query: LocationQuery,
       payload: RpcInput,
       success: RpcOutput,
-      error: [RpcError, RpcInternalError],
+      error: [RpcError, RpcInternalError, ForbiddenError], // kilocode_change(managed-account) - the local-peer refusal is declared
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(

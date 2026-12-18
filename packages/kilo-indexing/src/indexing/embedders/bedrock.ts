@@ -9,6 +9,7 @@ import {
 } from "../constants"
 import { getDefaultModelId } from "../model-registry"
 import { withValidationErrorHandling, formatEmbeddingError } from "../shared/validation-helpers"
+import type { PolicyGuard } from "../shared/policy-guard"
 import { embedBatches } from "../shared/embedder-helpers"
 import { Log } from "../../util/log"
 
@@ -26,11 +27,14 @@ export class BedrockEmbedder implements IEmbedder {
    * @param region AWS region for Bedrock service (required)
    * @param profile AWS profile name for credentials (optional - uses default credential chain if not provided)
    * @param modelId Optional model ID override
+   * @param guard Optional live policy check; it runs at the request boundary for every attempt, so a retry never
+   * sends source text under a policy that stopped permitting the embedder.
    */
   constructor(
     private readonly region: string,
     private readonly profile?: string,
     modelId?: string,
+    guard?: PolicyGuard,
   ) {
     if (!region) {
       throw new Error("Region is required for AWS Bedrock embedder")
@@ -48,6 +52,14 @@ export class BedrockEmbedder implements IEmbedder {
         }
 
     this.bedrockClient = new BedrockRuntimeClient(cfg)
+    if (guard)
+      this.bedrockClient.middlewareStack.add(
+        (next) => async (args) => {
+          await guard()
+          return next(args)
+        },
+        { step: "finalizeRequest", name: "kiloPolicyCheck", priority: "high" },
+      )
 
     this.defaultModelId = modelId || getDefaultModelId("bedrock")
   }

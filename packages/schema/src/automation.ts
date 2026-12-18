@@ -111,6 +111,11 @@ export const CodeAction = Schema.Struct({
 }).annotate({ identifier: "Automation.Action.Code" })
 export interface CodeAction extends Schema.Schema.Type<typeof CodeAction> {}
 
+const shellFields = { type: Schema.tag("shell"), command: Schema.NonEmptyString }
+
+export const ShellAction = Schema.Struct(shellFields).annotate({ identifier: "Automation.Action.Shell" })
+export interface ShellAction extends Schema.Schema.Type<typeof ShellAction> {}
+
 // kilocode_change start - flows seam: hook-owned actions never fall back to native prompt admission
 export const HookAction = Schema.Struct({ type: Schema.tag("hook"), prompt: Schema.String }).annotate({
   identifier: "Automation.Action.Hook",
@@ -118,7 +123,7 @@ export const HookAction = Schema.Struct({ type: Schema.tag("hook"), prompt: Sche
 })
 export interface HookAction extends Schema.Schema.Type<typeof HookAction> {}
 
-export const Action = Schema.Union([PromptAction, CodeAction, HookAction]).pipe(
+export const Action = Schema.Union([PromptAction, CodeAction, ShellAction, HookAction]).pipe(
   Schema.toTaggedUnion("type"),
   Schema.annotate({ identifier: "Automation.Action" }),
 )
@@ -171,8 +176,9 @@ export const CodeActionInput = Schema.Struct({
   type: Schema.tag("code"),
   code: Schema.String.check(Schema.isMinLength(1)).annotate({
     description: [
-      "Code Mode JavaScript run on each trigger with no model (no fetch; 30s, 20 tool calls, 32 KB output cap).",
+      "Code Mode JavaScript run on each trigger with no model (32 KB output cap).",
       'Call tools statically as tools.<ns>.<tool>(...) or tools["ns-name"].tool(...); each is authorized once at creation to run unattended.',
+      "A shell command still running at its timeout is stopped and the call throws; it never moves to the background.",
       "Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs.",
       "Event triggers also receive input.event = { id, timestamp, data }; data follows the event type's payloadSchema.",
       "Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs.",
@@ -184,8 +190,16 @@ export const CodeActionInput = Schema.Struct({
 }).annotate({ identifier: "Automation.CodeActionInput" })
 export interface CodeActionInput extends Schema.Schema.Type<typeof CodeActionInput> {}
 
+export const ShellActionInput = Schema.Struct({
+  ...shellFields,
+  command: shellFields.command.annotate({
+    description: "The fixed shell command to run on each trigger without a model.",
+  }),
+}).annotate({ identifier: "Automation.ShellActionInput" })
+export interface ShellActionInput extends Schema.Schema.Type<typeof ShellActionInput> {}
+
 // kilocode_change start - flows seam: hook-owned rows are written by the service only
-export const ActionInput = Schema.Union([PromptActionInput, CodeActionInput]).pipe(
+export const ActionInput = Schema.Union([PromptActionInput, CodeActionInput, ShellActionInput]).pipe(
   Schema.toTaggedUnion("type"),
   Schema.annotate({ identifier: "Automation.ActionInput" }),
 )
@@ -197,11 +211,11 @@ export const Request = Schema.Struct({
   name: Schema.String.check(Schema.isMinLength(1)).annotate({ description: "A short label shown in lists." }),
   trigger: Trigger.annotate({
     description:
-      'When it runs: { type: "at", at: "in 20 minutes" | "2026-10-27T09:00" }, { type: "every", every: "1 hour" } or { type: "cron", cron: "0 9 * * 1-5" }, each with an optional tz. Or { type: "event", server, event, args? } for a connected MCP server advertising push delivery (requires mcp_events).',
+      'When it runs: { type: "at", at: "in 20 minutes" | "2026-10-27T09:00" }, { type: "every", every: "1 hour" } or { type: "cron", cron: "0 9 * * 1-5" }, each with an optional tz. Or { type: "event", server, event, args? } for a connected MCP server advertising push delivery.',
   }),
   action: ActionInput.annotate({
     description:
-      'What it does: { type: "prompt", prompt, to? } sends a prompt; { type: "code", code, args? } runs Code Mode with no model.',
+      'What it does: { type: "prompt", prompt, to? } sends a prompt; { type: "code", code, args? } runs Code Mode; { type: "shell", command } runs a fixed shell command.',
   }),
   expires: Schema.String.pipe(optional).annotate({
     description: 'When it stops for good: an instant, a wall-clock time in tz, or "in 8 hours".',

@@ -554,15 +554,18 @@ describe("browser proxy", { concurrency: false, timeout: 15_000 }, () => {
     expect(server.accepted()).toBe(1)
   })
 
-  test("rejects cross-site and opaque local HTTP requests before DNS or TCP", async () => {
-    const server = http((_request, response) => response.end("local"))
+  test("checks each request before reusing a local socket and validates DNS again on reconnect", async () => {
+    const server = http((request, response) => {
+      if (request.url === "/last") response.setHeader("connection", "close")
+      response.end("local")
+    })
     const port = await listen(server)
     const url = new URL(`http://localhost:${port}/`)
     let lookups = 0
     const value = await proxy(url, {
       lookup: async () => {
         lookups++
-        return [{ address: "127.0.0.1", family: 4 }]
+        return [{ address: lookups === 1 ? "127.0.0.1" : "8.8.8.8", family: 4 }]
       },
     })
     for (const headers of [
@@ -580,7 +583,10 @@ describe("browser proxy", { concurrency: false, timeout: 15_000 }, () => {
     expect((await forward(value, url.href, navigation, "unapproved POST")).status).toBe(403)
     expect(lookups).toBe(0)
     expect((await forward(value, url.href, navigation)).status).toBe(200)
-    expect((await forward(value, url.href, { origin: url.origin })).status).toBe(200)
+    expect((await forward(value, url.href, { origin: "null" })).status).toBe(403)
+    expect((await forward(value, `${url.origin}/last`, { origin: url.origin })).status).toBe(200)
+    expect(lookups).toBe(1)
+    expect((await forward(value, url.href, navigation)).status).toBe(403)
     expect(lookups).toBe(2)
   })
 

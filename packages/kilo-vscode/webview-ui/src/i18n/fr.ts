@@ -720,7 +720,13 @@ export const dict = {
   "profile.expired": "Votre connexion à Kilo a expiré ou a été révoquée. Reconnectez-vous pour continuer.",
   "profile.unavailable": "Impossible de charger votre profil Kilo. Kilo est peut-être injoignable pour le moment.",
   "profile.stale": "Impossible d'actualiser votre profil. Affichage des dernières informations chargées.",
+  "profile.rateLimited": "Trop de tentatives de connexion. Réessayez dans {{seconds}} secondes.",
   "profile.action.login": "Se connecter avec Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Solde",
   "profile.balance.refresh": "Actualiser le solde",
   "profile.usage.title": "Forfaits et utilisation",
@@ -780,9 +786,6 @@ export const dict = {
     "Rendez la recherche web disponible pour les modèles de tous les fournisseurs.",
   "settings.checkpoints.title": "Points de contrôle",
   "settings.display.title": "Affichage",
-  "settings.autocomplete.title": "Autocomplétion",
-  "settings.autocomplete.model.title": "Modèle d'autocomplétion",
-  "settings.autocomplete.model.description": "Sélectionnez le modèle utilisé pour les complétions de code en ligne",
   "settings.notifications.title": "Notifications",
   "settings.context.title": "Contexte",
 
@@ -955,16 +958,6 @@ export const dict = {
 
   "common.add": "Ajouter",
 
-  "settings.autocomplete.autoTrigger.title": "Activer la complétion automatique en ligne",
-  "settings.autocomplete.autoTrigger.description":
-    "Afficher automatiquement les suggestions de complétion lors de la saisie",
-  "settings.autocomplete.smartKeybinding.title": "Activer le raccourci intelligent de tâche en ligne",
-  "settings.autocomplete.smartKeybinding.description":
-    "Utiliser un raccourci intelligent pour déclencher les tâches en ligne",
-  "settings.autocomplete.chatAutocomplete.title": "Activer l'autocomplétion du chat",
-  "settings.autocomplete.chatAutocomplete.description": "Afficher les suggestions d'autocomplétion dans le chat",
-  "settings.autocomplete.modelsHint":
-    "Pour choisir le modèle utilisé pour l'autocomplétion, consultez les paramètres des Modèles.",
   "settings.notifications.sounds": "Sons",
   "settings.notifications.enable.title": "Activer les notifications sonores",
   "settings.notifications.enable.description":
@@ -997,6 +990,11 @@ export const dict = {
   "settings.experimental.batch.description": "Activer le traitement par lot d'appels d'outils",
   "settings.experimental.imageGeneration.title": "Génération d'images",
   "settings.experimental.imageGeneration.description": "Activer la génération d'images par IA",
+  "settings.agentBehaviour.delegation.title": "Délégation aux sous-agents",
+  "settings.agentBehaviour.delegation.description": "Quand Kilo utilise des sous-agents en arrière-plan. Automatique est la valeur par défaut et n'accorde aucune autorisation ni limite du nombre d'agents.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Uniquement sur demande",
+  "settings.agentBehaviour.delegation.auto": "Automatique",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Privilégier le travail en parallèle",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Partagez un tableau entre une session principale et ses sous-agents chargés de tâches, y compris les sous-agents imbriqués. Utilisez-le pour des tentatives de résolution en parallèle ou des travaux complémentaires, pas pour toutes les tâches.",
@@ -1022,6 +1020,9 @@ export const dict = {
   "settings.models.speechToTextModel.title": "Modèle de transcription vocale",
   "settings.models.speechToTextModel.description":
     "Choisissez le modèle de transcription Kilo Gateway pour la saisie vocale.",
+  "settings.experimental.swarmWorktrees.title": "Worktrees de Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Autoriser Kilo à déléguer des tâches à des agents dans des worktrees Git distincts et à suivre leurs pull requests.",
   "settings.experimental.nativeNotebookTools.title": "Outils de notebook natifs",
   "settings.experimental.nativeNotebookTools.description":
     "Activer les outils expérimentaux pour lire, modifier et exécuter les notebooks VS Code",
@@ -1279,6 +1280,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Conserver les sessions (jours)",
   "settings.autoCleanup.defaultRetention.description":
     "Durée de conservation de l'historique des sessions avant sa suppression par le nettoyage automatique.",
+  "settings.autoCleanup.defaultRetention.invalid": "Saisissez un nombre entier de jours compris entre 1 et {{max}}.",
   "settings.autoCleanup.lastRun.title": "Dernier nettoyage",
   "settings.autoCleanup.lastRun.never": "Jamais exécuté",
   "settings.autoCleanup.result":
@@ -1356,8 +1358,7 @@ export const dict = {
 
   "settings.display.preview.title": "Aperçu",
   "settings.display.presets.title": "Préréglages d'affichage",
-  "settings.display.presets.description":
-    "Modifie les options d'affichage ci-dessous, pas les autorisations. Enregistrez pour appliquer.",
+  "settings.display.presets.description": "Modifie les options d'affichage ci-dessous, pas les autorisations.",
   "settings.display.preview.model": "Modèle d'exemple",
   "settings.display.preview.prompt": "Supprimez les espaces superflus dans la salutation et vérifiez les tests.",
   "settings.display.preview.reasoning":
@@ -1380,6 +1381,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Développés",
   "settings.display.reasoningDisplay.preview": "Aperçu",
   "settings.display.reasoningDisplay.headline": "En-tête",
+  "settings.display.chatMaxWidth.title": "Largeur maximale de la session",
+  "settings.display.chatMaxWidth.description": "Largeur en caractères (ch). Saisissez 0 pour utiliser toute la largeur ou videz le champ pour rétablir la valeur par défaut.",
   "settings.display.shiftTabCycle.title": "Parcourir l'effort de raisonnement avec Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Appuyez sur Shift+Tab dans un champ de saisie de prompt pour passer au niveau d'effort de raisonnement suivant. Désactivez cette option pour conserver Shift+Tab pour la navigation du focus au clavier.",
@@ -1410,6 +1413,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Afficher le débit de tokens",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Récapitulatifs automatiques des sessions",
+  "settings.display.sessionRecap.description": "Affiche un récapitulatif lorsque vous reprenez une session après une pause.",
   "settings.display.autoApprovalReason.title": "Afficher la raison de l'approbation automatique",
   "settings.display.autoApprovalReason.description":
     "Indique pourquoi un appel d'outil a été approuvé automatiquement, par exemple une règle d'autorisation correspondante ou une valeur par défaut d'agent.",

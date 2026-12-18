@@ -1,9 +1,10 @@
+import { AgentAvatar } from "@kilocode/kilo-ui/agent-avatar"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
 import { Show, type Component, type JSX } from "solid-js"
 import { ActivityIcon } from "../shared/ActivityIcon"
-import { description, type Activity } from "../../../agent-manager/v2/activity"
+import { description, running, type Activity } from "../../../agent-manager/v2/activity"
 import { useLanguage } from "../../context/language"
 
 export const SessionTab: Component<{
@@ -11,6 +12,7 @@ export const SessionTab: Component<{
   active: boolean
   pinned?: boolean
   pinnedLabel?: string
+  workerId?: string
   state: Activity
   stateLabel: string
   closeTitle: string
@@ -29,7 +31,11 @@ export const SessionTab: Component<{
   onTogglePin?: () => void
 }> = (props) => {
   const { t } = useLanguage()
-  const hint = () => (props.onTogglePin ? t("session.tabs.pinHint") : "")
+  const avatar = () => (props.state === "idle" || running(props.state) ? props.workerId : undefined)
+  const hint = () => {
+    if (props.workerId) return `${t("settings.agentBehaviour.sharedAgentBoard.title")} · ${props.pinnedLabel}`
+    return props.onTogglePin ? t("session.tabs.pinHint") : ""
+  }
   const tooltip = () => {
     const base = props.state === "idle" ? props.title : `${props.title}: ${t(description(props.state))}`
     return hint() ? `${base} · ${hint()}` : base
@@ -51,6 +57,7 @@ export const SessionTab: Component<{
       <div
         class="am-tab-target"
         role={props.role}
+        aria-label={props.workerId ? tooltip() : undefined}
         aria-selected={props.selected}
         aria-keyshortcuts={props.keyShortcuts}
         tabIndex={props.tabIndex}
@@ -67,12 +74,18 @@ export const SessionTab: Component<{
           openDelay={0}
         >
           <span class="am-tab-title">
-            <Show when={props.state !== "idle"}>
-              <span class="am-tab-icon" data-activity={props.state} aria-label={props.stateLabel}>
-                <ActivityIcon state={props.state} />
+            <Show when={props.state !== "idle" || props.workerId}>
+              <span
+                class="am-tab-icon"
+                data-activity={props.state}
+                aria-label={props.state === "idle" ? hint() : props.stateLabel}
+              >
+                <Show when={avatar()} fallback={<ActivityIcon state={props.state} />}>
+                  {(id) => <AgentAvatar id={id()} status={running(props.state) ? "running" : undefined} />}
+                </Show>
               </span>
             </Show>
-            <Show when={props.pinned}>
+            <Show when={props.pinned && !props.workerId}>
               <span class="am-tab-pin" aria-label={props.pinnedLabel}>
                 <Icon name="pin-filled" size="small" />
               </span>

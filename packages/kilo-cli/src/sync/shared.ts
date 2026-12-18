@@ -41,7 +41,7 @@ export function call<A>(run: () => Promise<A>) {
     try: run,
     catch: (cause) => {
       if (typeof cause === "object" && cause !== null && "type" in cause) {
-        if (cause.type === "unauthorized") return new SyncError("Sign in to Kilo with `kilo auth login`.")
+        if (cause.type === "unauthorized") return new SyncError("Sign in to Kilo with `kilo account login`.")
         if (cause.type === "failed" && "data" in cause) {
           const data = cause.data
           if (typeof data === "object" && data !== null && "code" in data && typeof data.code === "string") {

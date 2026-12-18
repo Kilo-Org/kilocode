@@ -15,7 +15,9 @@
     "./browser/backend": "./src/browser/backend.ts",
     "./browser/extension": "./src/browser/extension.ts",
     "./browser/hub": "./src/browser/hub.ts",
-    "./browser/png": "./src/browser/png.ts"
+    "./browser/png": "./src/browser/png.ts",
+    "./indexing/root": "./src/indexing/root.ts",
+    "./terminal-activity": "./src/terminal-activity/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -24,6 +26,7 @@
     "generate:browser-contract": "bun script/generate-browser-tool-contract.ts"
   },
   "dependencies": {
+    "@xterm/headless": "6.0.0",
     "@effect/platform-node": "catalog:",
     "@kilocode/gateway-core": "workspace:*",
     "@kilocode/kilo-i18n": "workspace:*",

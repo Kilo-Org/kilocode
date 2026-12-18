@@ -12,6 +12,7 @@ import { Provider } from "@opencode/core/provider"
 import { Npm } from "@opencode/util/npm"
 import { Effect, Layer } from "effect"
 import { testEffect } from "../lib/effect"
+import { tempLocationLayer } from "../fixture/location"
 
 const selected = Info.make({
   ...Info.default(Provider.ID.make("test-provider"), ID.make("gemini")),
@@ -34,7 +35,6 @@ const integrations = Layer.mock(Integration.Service, {
     key: () => Effect.die("unused"),
     external: () => Effect.die("unused"),
     activate: () => Effect.die("unused"),
-    update: () => Effect.die("unused"),
     remove: () => Effect.die("unused"),
     status: () => Effect.die("unused"),
   },
@@ -65,7 +65,7 @@ const resolver = ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(providers
 const client = TestLLM.testLayer({ fallback: TestLLM.text("OK", "generate") })
 const it = testEffect(
   Generate.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(resolver, client, Layer.mergeAll(models, RequestExecutor.fetchLayer))),
+    Layer.provideMerge(Layer.mergeAll(resolver, client, models, RequestExecutor.fetchLayer, tempLocationLayer)),
   ),
 )
 

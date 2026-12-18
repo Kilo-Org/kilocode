@@ -3,10 +3,11 @@ import type { Context } from "@opencode/plugin/effect/plugin"
 import type { Permission } from "@opencode/schema/permission"
 import { Effect } from "effect"
 
-const SIDE_EFFECTS = new Set(["prompt", "stop", "move", "answer"])
+const SIDE_EFFECTS = new Set(["prompt", "stop", "move", "answer", "release", "reopen", "restart"])
 
 /**
- * Prompting, stopping, moving, or answering a pending question on an existing session has an external side effect.
+ * Prompting, stopping, moving, releasing, reopening, restarting, or answering a pending question on an existing session has an
+ * external side effect.
  * A broad allow (a wildcard config rule, a global allow, or a saved approval edited into a pattern) must not
  * silently grant it; only an allow rule that names the exact action and pattern does.
  */

@@ -114,6 +114,31 @@ describe("CodeIndexServiceFactory", () => {
     })
   })
 
+  test("hands the live policy check to the third-party transport, not only the dispatch", async () => {
+    let checks = 0
+    const factory = createFactory({
+      embedderProvider: "openai-compatible",
+      openAiKey: undefined,
+      openAiCompatibleBaseUrl: "https://example.test/v1/embeddings",
+      openAiCompatibleApiKey: "compat-test",
+      modelId: "custom-embed",
+      verifyByok: async () => {
+        checks++
+        if (checks > 1) throw new Error("Codebase indexing is disabled by your organization's policy.")
+      },
+    })
+    const original = globalThis.fetch
+    const transport = mock()
+    globalThis.fetch = transport as unknown as typeof fetch
+    try {
+      await expect(factory.createEmbedder().createEmbeddings(["hello"])).rejects.toThrow("organization's policy")
+      // The dispatch check passed; the request-boundary check refused before any HTTP request left.
+      expect(transport).not.toHaveBeenCalled()
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
   test("lets SDK-backed embedders own validation timeouts", async () => {
     const original = globalThis.setTimeout
     const timer = mock((...args: Parameters<typeof setTimeout>) => original(...args))

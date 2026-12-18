@@ -1,4 +1,31 @@
 export const dict = {
+  "agentManager.worker.mode": "Agente do Swarm",
+  "agentManager.worker.add": "Adicionar agente do Swarm…",
+  "agentManager.worker.new": "Novo agente do Swarm…",
+  "agentManager.worker.start": "Iniciar agente do Swarm",
+  "agentManager.worker.joins": "Sessão principal:",
+  "agentManager.worker.choose": "Selecione uma sessão principal",
+  "agentManager.worker.unavailable": "Sessão indisponível",
+  "agentManager.worker.hint": "Compartilha o quadro e o bloco de notas sem interromper a sessão principal.",
+  "session.model.connecting": "Conectando ao modelo…",
+  "session.model.switch": "Trocar modelo…",
+  "session.provider.unavailable": "Provedor temporariamente indisponível",
+  "session.retry.countdown": "Nova tentativa em {{seconds}} s",
+  "session.model.connectionFailed": "O Kilo não conseguiu se conectar a {{model}}.",
+  "session.model.unavailable": "O Kilo não conseguiu se conectar a {{model}}. Tente novamente ou escolha outro modelo.",
+
+  "settings.aboutKiloCode.sessionSync.title": "Sincronizar sessões com o Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Faça backup das suas conversas, veja-as no celular ou continue com o Cloud Agent. Com o controle Remote ativado, você também pode interagir com uma sessão em andamento no computador pelo celular ou navegador.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Sua preferência",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Novas sessões e alterações neste dispositivo não serão sincronizadas com o Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Indisponível",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "A sincronização está desativada para {{organization}}. Sua organização não permite sincronizar sessões locais com o Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Sua organização não permite sincronizar sessões locais com o Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Para mais estatísticas de uso, utilize ",
   "provider.connect.kiloGateway.byok.link": "BYOK via Kilo's Gateway",
@@ -231,4 +258,11 @@ export const dict = {
   "session.recap.label": "Resumo",
   "session.recap.generating": "Resumindo de onde você parou…",
   "session.recap.dismiss": "Descartar",
+
+  // Side question (/btw)
+  "session.btw.description": "Faça uma pergunta paralela sem adicioná-la à conversa",
+  "session.btw.generating": "Pensando…",
+  "session.btw.empty": "Nenhuma resposta foi retornada.",
+  "session.btw.copy": "Copiar resposta",
+  "session.btw.dismiss": "Descartar",
 }

@@ -9,6 +9,12 @@ function errorMessage(status: KiloIndexingRpc.Status) {
   return status.state === "Error" ? status.message : undefined
 }
 
+function rootNotice(status: KiloIndexingRpc.Status) {
+  return status.state === "Disabled" && status.message === KiloIndexingRpc.RESTRICTED_ROOT_MESSAGE
+    ? status.message
+    : undefined
+}
+
 export function watchIndexingWarnings(context: Plugin.Context) {
   const rpc = context.client.rpc(KiloIndexingRpc.Definition)
   const directory = (context.location ?? context.data.location.default()).directory
@@ -36,6 +42,23 @@ export function watchIndexingWarnings(context: Plugin.Context) {
       duration: 10000,
     })
   }
+  const showNotice = (message: string) => {
+    const key = `notice\u0000${message}`
+    if (seen.has(key)) return
+    seen.add(key)
+    context.ui.toast.show({
+      title: "Automatic Indexing Disabled",
+      message,
+      variant: "warning",
+      duration: 10000,
+    })
+  }
+  const handleStatus = (status: KiloIndexingRpc.Status) => {
+    const error = errorMessage(status)
+    if (error) showError(error)
+    const notice = rootNotice(status)
+    if (notice) showNotice(notice)
+  }
 
   const stopWarning = rpc.events.on("warning", (event) => {
     if (event.location.directory !== directory) return
@@ -43,15 +66,13 @@ export function watchIndexingWarnings(context: Plugin.Context) {
   })
   const stopStatus = rpc.events.on("status", (event) => {
     if (event.location.directory !== directory) return
-    const message = errorMessage(event.data.status)
-    if (message) showError(message)
+    handleStatus(event.data.status)
   })
 
   void Promise.all([rpc.warnings({}, options), rpc.status({}, options)])
     .then(([warnings, status]) => {
       for (const warning of warnings) show(warning)
-      const message = errorMessage(status)
-      if (message) showError(message)
+      handleStatus(status)
     })
     .catch(() => undefined)
 

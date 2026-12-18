@@ -158,7 +158,7 @@ describe("Agent Manager terminal input buffer", () => {
   it("does not flush input when replay exceeds its limit", () => {
     let flushed = 0
     const gate = createReplayGate({ write: () => undefined, flush: () => flushed++ })
-    gate.attach(false)
+    gate.attach()
     expect(gate.output("x".repeat(8 * 1024 * 1024 + 1))).toBe(false)
     expect(flushed).toBe(0)
   })
@@ -176,7 +176,7 @@ describe("Agent Manager terminal replay gate", () => {
       flush: () => events.push("flush"),
     })
 
-    gate.attach(false)
+    gate.attach()
     expect(gate.blocked()).toBe(true)
     gate.output("replay")
     gate.output(new Uint8Array([1, 2, 3]))
@@ -192,19 +192,23 @@ describe("Agent Manager terminal replay gate", () => {
     expect(events).toEqual(["replay", "bytes:1,2,3", "", "flush"])
   })
 
-  it("leaves reconnect input on the output-settle path", () => {
+  it("gates reconnect input until the new replay boundary has been parsed", () => {
     const events: string[] = []
     const gate = createReplayGate({
-      write: () => events.push("write"),
+      write: (data, done) => {
+        if (data) events.push("write")
+        done?.()
+      },
       flush: () => events.push("flush"),
     })
 
-    gate.attach(true)
-    expect(gate.blocked()).toBe(false)
+    gate.attach()
+    expect(gate.blocked()).toBe(true)
     expect(gate.draining()).toBe(false)
-    gate.output("live")
+    gate.output("replay")
+    expect(events).toEqual([])
     expect(gate.frame(new Uint8Array([0]))).toBe(true)
-    expect(events).toEqual(["write"])
+    expect(events).toEqual(["write", "flush"])
   })
 
   it("consumes only one initial replay boundary", () => {
@@ -216,7 +220,7 @@ describe("Agent Manager terminal replay gate", () => {
       flush: () => undefined,
     })
 
-    gate.attach(false)
+    gate.attach()
     expect(gate.frame(new Uint8Array())).toBe(false)
     expect(gate.frame(new Uint8Array([0]))).toBe(true)
     expect(gate.frame(new Uint8Array([0]))).toBe(true)
@@ -233,12 +237,12 @@ describe("Agent Manager terminal replay gate", () => {
       flush: () => flushed++,
     })
 
-    gate.attach(false)
+    gate.attach()
     gate.frame(new Uint8Array([0]))
-    gate.attach(true)
+    gate.attach()
     complete?.()
 
-    expect(gate.blocked()).toBe(false)
+    expect(gate.blocked()).toBe(true)
     expect(flushed).toBe(0)
   })
 
@@ -253,7 +257,7 @@ describe("Agent Manager terminal replay gate", () => {
       flush: () => events.push("flush"),
     })
 
-    gate.attach(false)
+    gate.attach()
     expect(gate.blocked()).toBe(true)
     gate.output("replay")
     gate.frame(new Uint8Array([0]))
@@ -277,7 +281,7 @@ describe("Agent Manager terminal replay gate", () => {
       flush: () => undefined,
     })
 
-    gate.attach(false)
+    gate.attach()
     gate.frame(new Uint8Array([0]))
     expect(gate.blocked()).toBe(true)
     expect(gate.draining()).toBe(true)

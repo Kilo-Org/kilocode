@@ -236,3 +236,18 @@ export function selectWorktreeAction<T extends SessionLike>(
     deps.setReviewActive(deps.isReviewTab(remembered, worktreeId))
   })
 }
+
+export function contextHasNoTabs(input: {
+  selection: string | null
+  terminals: number
+  locals: () => readonly string[]
+  worktreeSessions: () => readonly SessionLike[]
+  managed: () => readonly { id: string; worktreeId: string | null }[]
+  closed: () => ReadonlySet<string>
+}): boolean {
+  if (input.terminals) return false
+  if (input.selection === LOCAL) return input.locals().length === 0
+  if (!input.selection || input.worktreeSessions().length > 0) return false
+  const closed = input.closed()
+  return input.managed().every((session) => session.worktreeId !== input.selection || closed.has(session.id))
+}

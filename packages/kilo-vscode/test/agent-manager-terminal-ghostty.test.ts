@@ -123,7 +123,7 @@ describe("libghostty key handler", () => {
   const key = (
     overrides: Partial<TerminalKeyEvent> & { key: string; code?: string },
   ): TerminalKeyEvent => ({
-    type: "keydown",
+    defaultPrevented: false,
     code: overrides.code ?? "",
     metaKey: false,
     ctrlKey: false,
@@ -132,37 +132,28 @@ describe("libghostty key handler", () => {
     ...overrides,
   })
 
-  it("routes macOS shortcuts, copy/paste, selectAll, Cmd+Backspace, and Ctrl+V accurately", () => {
+  it("defers reserved keys to VS Code, handles clipboard, and leaves other keys to Ghostty", () => {
     const sent: string[] = []
     let copied = 0
     let selected = 0
-    let focusedPrompt = 0
     let selection = true
     const handle = createTerminalKeyHandler({
       mac: true,
       hasSelection: () => selection,
       onCopy: () => copied++,
       onSelectAll: () => selected++,
-      onFocusPrompt: () => focusedPrompt++,
       sendInput: (data) => sent.push(data),
     })
 
-    // Agent Manager focus chord
-    expect(handle(key({ key: "M", code: "KeyM", metaKey: true, shiftKey: true }))).toBe(true)
-    expect(focusedPrompt).toBe(1)
-
-    // Agent Manager shortcuts leave terminal (true = ghostty-web skips PTY encoding)
-    expect(handle(key({ key: "t", code: "KeyT", metaKey: true }))).toBe(true)
-    expect(handle(key({ key: "w", code: "KeyW", metaKey: true }))).toBe(true)
-    expect(handle(key({ key: "/", code: "Slash", metaKey: true }))).toBe(true)
-
-    // Cmd+Backspace kills line
-    expect(handle(key({ key: "Backspace", code: "Backspace", metaKey: true }))).toBe(true)
-    expect(sent).toEqual(["\x15"])
+    expect(handle(key({ key: "M", code: "KeyM", metaKey: true, shiftKey: true, defaultPrevented: true }))).toBe(true)
+    expect(handle(key({ key: "/", code: "Slash", metaKey: true }))).toBe(false)
+    expect(handle(key({ key: "Backspace", code: "Backspace", metaKey: true }))).toBe(false)
+    expect(handle(key({ key: "Enter", code: "Enter", shiftKey: true }))).toBe(false)
+    expect(sent).toEqual([])
 
     // Ctrl+V on macOS sends literal 0x16 to shell/vim
     expect(handle(key({ key: "v", code: "KeyV", ctrlKey: true }))).toBe(true)
-    expect(sent).toEqual(["\x15", "\x16"])
+    expect(sent).toEqual(["\x16"])
 
     // Cmd+V passes through to native paste event
     expect(handle(key({ key: "v", code: "KeyV", metaKey: true }))).toBe(false)
@@ -178,8 +169,7 @@ describe("libghostty key handler", () => {
     expect(handle(key({ key: "a", code: "KeyA", metaKey: true }))).toBe(true)
     expect(selected).toBe(1)
 
-    // Unhandled Cmd+<char> is consumed so stray chars never hit PTY
-    expect(handle(key({ key: "k", code: "KeyK", metaKey: true }))).toBe(true)
+    expect(handle(key({ key: "k", code: "KeyK", metaKey: true }))).toBe(false)
 
     // Normal Ctrl chords go straight to libghostty (false = ghostty-web handles)
     expect(handle(key({ key: "c", code: "KeyC", ctrlKey: true }))).toBe(false)
@@ -201,7 +191,8 @@ describe("libghostty key handler", () => {
     expect(handle(key({ key: "C", code: "KeyC", ctrlKey: true, shiftKey: true }))).toBe(true)
     expect(copied).toBe(1)
     expect(handle(key({ key: "c", code: "KeyC", ctrlKey: true }))).toBe(false)
-    expect(handle(key({ key: "t", code: "KeyT", ctrlKey: true }))).toBe(true)
+    expect(handle(key({ key: "t", code: "KeyT", ctrlKey: true }))).toBe(false)
+    expect(handle(key({ key: "v", code: "KeyV", ctrlKey: true }))).toBe(false)
   })
 })
 
@@ -254,7 +245,7 @@ describe("libghostty WASM engine and lifecycle helpers", () => {
         flush: () => sent.push("FLUSHED"),
       })
 
-      replay.attach(false)
+      replay.attach()
       expect(replay.blocked()).toBe(true)
       // Server sends 0x00 metadata frame when cursor=0 (empty replay before shell output).
       expect(replay.frame(new Uint8Array([0, 123, 125]))).toBe(true)

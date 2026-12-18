@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { SessionInfo } from "@opencode/client"
 import type { AgentManagerOutMessage } from "./types"
 import type { WorktreeManager, CreateWorktreeResult } from "./WorktreeManager"
@@ -98,9 +99,11 @@ export class WorktreeImporter {
     const duplicate = branch
       ? `Branch "${target.branch}" is already checked out in another worktree`
       : "This PR's branch is already checked out in another worktree"
+    const checkoutId = randomUUID()
+    let createdWorktreeId: string | undefined
     try {
-      const progress = { type: "agentManager.worktreeSetup", projectId, status: "creating" } as const
-      this.host.post({ ...progress, message: creating })
+      const progress = { type: "agentManager.worktreeSetup", projectId, status: "creating", checkoutId } as const
+      this.host.post({ ...progress, message: creating, branch: branch ? target.branch : undefined })
       const result = branch
         ? await manager.createWorktree({ existingBranch: target.branch })
         : await manager.createFromPR(target.url)
@@ -113,16 +116,17 @@ export class WorktreeImporter {
         remote: result.remote,
         branchOwned: false,
       })
-      this.host.push()
+      createdWorktreeId = worktree.id
       try {
         this.host.post({ ...progress, message: setup, branch: result.branch, worktreeId: worktree.id })
+        this.host.push()
         await this.host.setup(result.path, result.branch, worktree.id)
         const session = await this.host.session(result.path, result.branch, worktree.id)
         if (!session) throw new Error("Failed to create session")
         state.addSession(session.id, worktree.id)
         this.host.register(session.id, result.path)
-        this.host.ready(session.id, result, worktree.id)
         this.host.post({ type: "agentManager.importResult", projectId, success: true, message: success })
+        this.host.ready(session.id, result, worktree.id)
         this.host.log(`${log} as worktree ${worktree.id}`)
       } catch (error) {
         let releasePtyCleanup: (() => void) | undefined
@@ -137,6 +141,7 @@ export class WorktreeImporter {
         try {
           await manager.removeWorktree(result.path)
           state.removeWorktree(worktree.id)
+          createdWorktreeId = undefined
           this.host.push()
         } finally {
           releasePtyCleanup?.()
@@ -144,7 +149,7 @@ export class WorktreeImporter {
         throw error
       }
     } catch (error) {
-      this.importError(error, duplicate, projectId)
+      this.importError(error, duplicate, projectId, checkoutId, createdWorktreeId)
     } finally {
       this.importing = false
     }
@@ -161,7 +166,13 @@ export class WorktreeImporter {
     return true
   }
 
-  private importError(error: unknown, duplicate: string, projectId?: string): void {
+  private importError(
+    error: unknown,
+    duplicate: string,
+    projectId?: string,
+    checkoutId?: string,
+    worktreeId?: string,
+  ): void {
     const raw = error instanceof Error ? error.message : String(error)
     const message = raw.includes("already used by worktree") || raw.includes("already checked out") ? duplicate : raw
     const manager = this.host.manager()
@@ -170,7 +181,16 @@ export class WorktreeImporter {
       probeFailed: manager?.gitProbeFailed,
       err: error,
     })
-    this.host.post({ type: "agentManager.worktreeSetup", projectId, status: "error", message, errorCode: code })
+    this.host.post({
+      type: "agentManager.worktreeSetup",
+      projectId,
+      status: "error",
+      checkoutId,
+      worktreeId,
+      silentError: true,
+      message,
+      errorCode: code,
+    })
     this.host.post({ type: "agentManager.importResult", projectId, success: false, message, errorCode: code })
   }
 }

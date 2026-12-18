@@ -2,22 +2,19 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { Socket } from "node:net"
 import { URL } from "node:url"
-import type { Browser, BrowserContext, CDPSession, LaunchOptions, Page } from "playwright-core"
+import type { Browser, BrowserContext, CDPSession, Page } from "playwright-core"
 import { BrowserCaptureExtension } from "./browser-capture-ext"
 import { BrowserDevtools } from "./browser-devtools"
 import { capture as element, locate } from "./browser-element"
-import { brokerOptions } from "./browser-runtime"
+import { launchBrowser, type BrowserLaunchOptions } from "./browser-launch"
 import { BrowserStream } from "./browser-stream"
 import { BrowserNetwork } from "./browser-network"
 import { BrowserProxy, UNREACHABLE, type BrowserProxyHandle } from "./browser-proxy"
 import {
-  BrowserLaunchError,
   BrowserNavigationError,
   diagnostic,
-  MISSING,
   openBrowserPage,
   readBody,
-  reservePort,
   TIMEOUT,
   unreachable,
   writeJson,
@@ -88,16 +85,12 @@ interface BrowserDevtoolsInfo {
   url: string
 }
 
-export interface BrowserBrokerOptions {
-  log: (...args: unknown[]) => void
+export interface BrowserBrokerOptions extends BrowserLaunchOptions {
   /** Current IDE color scheme, applied to pages so `prefers-color-scheme` matches the editor. */
   theme?: () => "dark" | "light"
   enabled?: () => boolean
   trusted?: () => boolean
   writeClipboard?: (text: string) => void | PromiseLike<void>
-  launch?: (options: LaunchOptions) => Promise<BrowserContextFactory>
-  useSystemChrome?: () => boolean
-  fallback?: () => boolean
   network?: (
     page: Page,
     options: Parameters<typeof BrowserNetwork.attach>[1],
@@ -118,6 +111,7 @@ interface Entry {
   proxy: BrowserProxyHandle
   workerPort?: number
   committed: number
+  loaderId?: string
   network?: Pick<BrowserNetwork, "authorize" | "close" | "active">
   waiting: Set<string>
   local: boolean
@@ -133,11 +127,6 @@ interface Entry {
   identity?: CDPSession
   validated?: { browserId: string; navigation: number }
 }
-
-// Loaded on demand: the package carries the Chromium launcher and adds activation cost when the browser is off.
-const load = () => import("playwright-core")
-let playwright: Promise<Awaited<ReturnType<typeof load>>> | undefined
-const engine = () => (playwright ??= load())
 
 type RequestBody = {
   sessionID?: unknown
@@ -163,7 +152,7 @@ export class BrowserBroker {
   private readonly entries = new Map<string, Entry>()
   private readonly pending = new Map<string, Promise<unknown>>()
   private readonly claims = new Map<string, BrowserOwner>()
-  private readonly listeners = new Set<(state: BrowserState) => void>()
+  private readonly listeners = new Set<(state: BrowserState, reveal: boolean) => void>()
   private readonly viewers = new Set<(frame: BrowserFrame & Pick<BrowserRoute, "sessionId" | "projectId">) => void>()
   private readonly pointers = new Set<(cursor: BrowserCursor & Pick<BrowserRoute, "sessionId" | "projectId">) => void>()
   private readonly token = randomBytes(32).toString("hex")
@@ -178,6 +167,7 @@ export class BrowserBroker {
   private tools: BrowserDevtools | undefined
   private browser: BrowserContextFactory | undefined
   private browserStarting: Promise<BrowserContextFactory> | undefined
+  private idle?: ReturnType<typeof setTimeout>
   private starting: Promise<void> | undefined
   private closed = false
 
@@ -309,7 +299,7 @@ export class BrowserBroker {
     return owner.approve(route, url)
   }
 
-  subscribe(listener: (state: BrowserState) => void): () => void {
+  subscribe(listener: (state: BrowserState, reveal: boolean) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
@@ -352,6 +342,7 @@ export class BrowserBroker {
         browserId: entry.browserId,
         navigation: entry.state.navigation,
         committed: entry.workerPort ? entry.committed : undefined,
+        loaderId: entry.workerPort ? entry.loaderId : undefined,
       }),
       (frame) => {
         if (!this.view(route.sessionId, route.projectId, frame, true) || entry.viewport?.active !== true) return
@@ -488,6 +479,18 @@ export class BrowserBroker {
     return false
   }
 
+  /** Overlap process startup with address entry. Only a navigation creates a page or contacts a site. */
+  async prepare(route: BrowserRoute): Promise<void> {
+    try {
+      if (this.closed || this.opts.enabled?.() === false || this.opts.trusted?.() === false) return
+      if (!this.resolve(route)) return
+      await this.ensureBrowser()
+      this.scheduleIdleClose()
+    } catch (error) {
+      this.opts.log("Browser warmup failed", error)
+    }
+  }
+
   open(route: BrowserRoute, target: string, capture = true): Promise<BrowserState> {
     const resolved = this.resolve(route)
     if (!resolved)
@@ -594,9 +597,12 @@ export class BrowserBroker {
         },
         // A new document starts a new view identity, so input for the old document cannot reach it. Same-document
         // navigations keep the identity, so a client-side route change does not restart the view or drop input.
-        committed: () => {
+        committed: (loaderId) => {
+          entry.loaderId = loaderId
           if (entry.navigating) {
             entry.committed = entry.state.navigation
+            // The stream's frameNavigated event can arrive before this session sees the commit.
+            if (entry.workerPort) entry.stream?.synchronize()
             return
           }
           entry.state.navigation++
@@ -772,19 +778,11 @@ export class BrowserBroker {
   async disposeAsync(): Promise<void> {
     if (this.closed) return
     this.closed = true
-    await Promise.all([...this.proxies].map((proxy) => proxy.close()))
-    await Promise.all([...new Set([...this.entries.keys(), ...this.pending.keys()])].map((key) => this.stop(key)))
-    this.proxies.clear()
-    this.gateway = undefined
-    await this.browserStarting?.catch((error: unknown) => this.opts.log("Browser startup failed", error))
-    this.captureExt?.dispose()
-    this.captureExt = undefined
-    await this.browser?.close().catch((error: unknown) => this.opts.log("Browser close failed", error))
-    this.browser = undefined
-    this.debugging = undefined
+    clearTimeout(this.idle)
+    // Stop accepting connections before waiting on page or context teardown.
     this.tools?.dispose()
     this.tools = undefined
-    await new Promise<void>((resolve) => {
+    const closing = new Promise<void>((resolve) => {
       if (!this.server) return resolve()
       this.server.close(() => resolve())
       for (const socket of this.sockets) socket.destroy()
@@ -793,6 +791,13 @@ export class BrowserBroker {
     })
     this.server = undefined
     this.port = undefined
+    const failed = (error: unknown) => this.opts.log("Browser disposal failed", error)
+    await Promise.all([closing, this.release(), ...[...this.proxies].map((proxy) => proxy.close().catch(failed))])
+    const keys = new Set([...this.entries.keys(), ...this.pending.keys()])
+    await Promise.all([...keys].map((key) => this.stop(key).catch(failed)))
+    this.proxies.clear()
+    await this.browserStarting?.catch(failed)
+    await this.closeBrowser()
     this.listeners.clear()
     this.viewers.clear()
     this.pointers.clear()
@@ -802,34 +807,34 @@ export class BrowserBroker {
     void this.disposeAsync().catch((error: unknown) => this.opts.log("Browser broker dispose failed", error))
   }
 
+  private scheduleIdleClose(): void {
+    if (this.closed || !this.browser || this.browserStarting || this.pending.size) return
+    if ([...this.entries.values()].some((entry) => !entry.dead)) return
+    clearTimeout(this.idle)
+    this.idle = setTimeout(() => void this.closeBrowser(), 15_000).unref()
+  }
+
+  private async closeBrowser(): Promise<void> {
+    const browser = this.browser
+    this.browser = undefined
+    this.debugging = undefined
+    this.captureExt?.dispose()
+    this.captureExt = undefined
+    await Promise.all([
+      this.release(),
+      browser?.close().catch((error: unknown) => this.opts.log("Browser close failed", error)),
+    ])
+  }
+
   private ensureBrowser(): Promise<BrowserContextFactory> {
     if (this.closed) return Promise.reject(new Error("Browser broker is closed"))
-    if (this.browser) return Promise.resolve(this.browser)
+    clearTimeout(this.idle)
     if (this.browserStarting) return this.browserStarting
-    let system = this.opts.useSystemChrome?.() !== false
-    const starting = (async () => {
-      const port = this.opts.launch ? undefined : await reservePort()
-      const gateway = await BrowserProxy.start("deny")
-      this.proxies.add(gateway)
-      this.gateway = gateway
-      this.available()
-      const config = brokerOptions(system, port, gateway.proxy)
-      const launch = async (config: LaunchOptions): Promise<BrowserContextFactory> =>
-        this.opts.launch?.(config) ?? (await engine()).chromium.launch(config)
-      const browser = await launch(config).catch((error: unknown) => {
-        const detail = error instanceof Error ? error.message : String(error)
-        if (!system || !this.opts.fallback?.() || !MISSING.test(detail)) throw error
-        system = false
-        this.opts.log("Chrome is not installed in WSL. Trying Playwright Chromium.")
-        return launch({ ...config, channel: undefined })
-      })
-      return this.attachBrowser(browser, port)
-    })()
-      .catch(async (error: unknown) => {
-        await this.release()
-        const detail = error instanceof Error ? error.message : String(error)
-        const missing = MISSING.test(detail) ? (system ? "chrome" : "chromium") : undefined
-        throw new BrowserLaunchError(missing, error)
+    if (this.browser) return Promise.resolve(this.browser)
+    const starting = launchBrowser(this.opts, () => this.available())
+      .then(({ browser, port, gateway }) => {
+        this.gateway = gateway
+        return this.attachBrowser(browser, port)
       })
       .finally(() => {
         if (this.browserStarting === starting) this.browserStarting = undefined
@@ -842,18 +847,11 @@ export class BrowserBroker {
     browser: BrowserContextFactory,
     port: number | undefined,
   ): Promise<BrowserContextFactory> {
-    let disconnected = false
-    const onDisconnected = () => {
-      disconnected = true
-      this.lost(browser)
-    }
     this.browser = browser
-    this.debugging = ("debugging" in browser ? browser.debugging : undefined) ?? port
-    browser.on?.("disconnected", onDisconnected)
+    this.debugging = browser.debugging ?? port
+    browser.on?.("disconnected", () => this.lost(browser))
     if (this.closed) {
-      this.browser = undefined
-      this.debugging = undefined
-      await browser.close().catch((error: unknown) => this.opts.log("Browser close failed", error))
+      await this.closeBrowser()
       throw new Error("Browser broker is closed")
     }
     if (browser.isConnected?.() === false) {
@@ -862,7 +860,7 @@ export class BrowserBroker {
     }
     if (this.debugging && "newBrowserCDPSession" in browser) {
       const ext = await BrowserCaptureExtension.load(browser as unknown as Browser, this.opts.log)
-      if (disconnected || this.closed || this.browser !== browser || browser.isConnected?.() === false) {
+      if (this.closed || this.browser !== browser || browser.isConnected?.() === false) {
         ext?.dispose()
         this.lost(browser)
         throw new Error("Browser disconnected during startup")
@@ -877,7 +875,6 @@ export class BrowserBroker {
     this.gateway = undefined
     if (!gateway) return
     await gateway.close().catch((failure: unknown) => this.opts.log("Browser proxy close failed", failure))
-    this.proxies.delete(gateway)
   }
 
   // Chromium exited or crashed. Keep each entry so its panel shows the failure, and let the next open or
@@ -896,6 +893,7 @@ export class BrowserBroker {
   private kill(entry: Entry, message: string): void {
     if (entry.dead) return
     entry.dead = true
+    this.scheduleIdleClose()
     this.tools?.revoke(entry.browserId)
     void entry.stream?.close().catch((error: unknown) => this.opts.log("Browser stream close failed", error))
     void entry.network?.close().catch((error: unknown) => this.opts.log("Browser network close failed", error))
@@ -975,7 +973,7 @@ export class BrowserBroker {
     entry.state.frameError = undefined
     entry.state.errors = 0
     entry.state.logs = []
-    this.emit(entry.state)
+    this.emit(entry.state, true)
     try {
       const response = reload
         ? await entry.page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 })
@@ -1083,6 +1081,7 @@ export class BrowserBroker {
   }
 
   private async serial<T>(session: string, operation: () => Promise<T>): Promise<T> {
+    clearTimeout(this.idle)
     const previous = this.pending.get(session)?.catch(() => undefined) ?? Promise.resolve()
     const next = previous.then(operation)
     this.pending.set(session, next)
@@ -1092,6 +1091,7 @@ export class BrowserBroker {
       if (this.pending.get(session) === next) {
         this.pending.delete(session)
         this.claims.delete(session)
+        this.scheduleIdleClose()
       }
     }
   }
@@ -1134,14 +1134,14 @@ export class BrowserBroker {
     return { ...state, logs: state.logs ? [...state.logs] : undefined }
   }
 
-  private emit(state: BrowserState): void {
+  private emit(state: BrowserState, reveal = false): void {
     if (state.status !== "closed") {
       if (this.closed) return
       const entry = this.entries.get(this.key(state.sessionId, state.projectId))
       if (!entry || entry.browserId !== state.browserId) return
     }
     const next = this.copy(state)
-    for (const listener of this.listeners) listener(next)
+    for (const listener of this.listeners) listener(next, reveal)
   }
 
   private authorized(req: IncomingMessage): boolean {

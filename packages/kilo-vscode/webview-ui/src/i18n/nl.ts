@@ -661,7 +661,13 @@ export const dict = {
   "profile.expired": "Je Kilo-aanmelding is verlopen of ingetrokken. Meld je opnieuw aan om door te gaan.",
   "profile.unavailable": "Je Kilo-profiel kon niet worden geladen. Kilo is mogelijk tijdelijk onbereikbaar.",
   "profile.stale": "Je profiel kon niet worden vernieuwd. De laatst geladen gegevens worden getoond.",
+  "profile.rateLimited": "Te veel aanmeldpogingen. Probeer het over {{seconds}} seconden opnieuw.",
   "profile.action.login": "Inloggen met Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Saldo vernieuwen",
   "profile.usage.title": "Abonnementen en gebruik",
@@ -720,9 +726,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Maak zoeken op internet beschikbaar voor modellen van alle providers.",
   "settings.checkpoints.title": "Controlepunten",
   "settings.display.title": "Weergave",
-  "settings.autocomplete.title": "Automatisch Aanvullen",
-  "settings.autocomplete.model.title": "Autocomplete-model",
-  "settings.autocomplete.model.description": "Selecteer het model dat wordt gebruikt voor inline code-aanvullingen",
   "settings.notifications.title": "Meldingen",
   "settings.context.title": "Context",
   "settings.indexing.title": "Indexering",
@@ -929,18 +932,6 @@ export const dict = {
 
   "common.add": "Toevoegen",
 
-  "settings.autocomplete.autoTrigger.title": "Automatische inline aanvullingen inschakelen",
-  "settings.autocomplete.autoTrigger.description":
-    "Toon automatisch suggesties voor inline aanvullingen tijdens het typen",
-  "settings.autocomplete.smartKeybinding.title": "Slimme inline taak-sneltoets inschakelen",
-  "settings.autocomplete.smartKeybinding.description":
-    "Gebruik een slimme sneltoets voor het activeren van inline taken",
-  "settings.autocomplete.chatAutocomplete.title": "Chat tekstveld automatisch aanvullen inschakelen",
-  "settings.autocomplete.chatAutocomplete.description":
-    "Toon suggesties voor automatisch aanvullen in het chat tekstveld",
-  "settings.autocomplete.modelsHint":
-    "Om te kiezen welk model wordt gebruikt voor automatisch aanvullen, zie de Modellen-instellingen.",
-
   "settings.notifications.sounds": "Geluiden",
   "settings.notifications.enable.title": "Geluidsmeldingen inschakelen",
   "settings.notifications.enable.description":
@@ -974,6 +965,11 @@ export const dict = {
   "settings.experimental.batch.description": "Schakel batching van meerdere tool calls in",
   "settings.experimental.imageGeneration.title": "Afbeeldingsgeneratie",
   "settings.experimental.imageGeneration.description": "AI-afbeeldingsgeneratie inschakelen",
+  "settings.agentBehaviour.delegation.title": "Delegeren aan subagenten",
+  "settings.agentBehaviour.delegation.description": "Wanneer Kilo achtergrondsubagenten gebruikt. Automatisch is de standaard en verleent geen machtigingen en stelt geen limiet aan het aantal agenten.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Alleen op verzoek",
+  "settings.agentBehaviour.delegation.auto": "Automatisch",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Parallel werken heeft de voorkeur",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Deel een bord tussen een hoofdsessie en de subagenten die haar taken uitvoeren, inclusief geneste subagenten. Gebruik het voor parallelle oplossingspogingen of werkzaamheden die elkaar aanvullen, niet voor elke taak.",
@@ -998,6 +994,9 @@ export const dict = {
     "Spraakinvoer is niet beschikbaar in externe vensters. Open Kilo in een lokaal venster om de microfoon te gebruiken.",
   "settings.models.speechToTextModel.title": "Spraak-naar-tekst-model",
   "settings.models.speechToTextModel.description": "Kies het Kilo Gateway-transcriptiemodel voor spraakinvoer.",
+  "settings.experimental.swarmWorktrees.title": "Worktrees voor Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Laat Kilo taken delegeren aan agents in afzonderlijke Git-worktrees en hun pull requests volgen.",
   "settings.experimental.nativeNotebookTools.title": "Native notebooktools",
   "settings.experimental.nativeNotebookTools.description":
     "Experimentele tools inschakelen voor het lezen, bewerken en uitvoeren van VS Code-notebooks",
@@ -1215,6 +1214,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Sessies bewaren (dagen)",
   "settings.autoCleanup.defaultRetention.description":
     "Hoe lang sessiegeschiedenis wordt bewaard voordat automatische opschoning deze verwijdert.",
+  "settings.autoCleanup.defaultRetention.invalid": "Voer een geheel aantal dagen in van 1 tot {{max}}.",
   "settings.autoCleanup.lastRun.title": "Laatste opschoning",
   "settings.autoCleanup.lastRun.never": "Nooit uitgevoerd",
   "settings.autoCleanup.result":
@@ -1292,8 +1292,7 @@ export const dict = {
 
   "settings.display.preview.title": "Voorbeeld",
   "settings.display.presets.title": "Weergavepresets",
-  "settings.display.presets.description":
-    "Wijzigt de weergaveopties hieronder, niet de machtigingen. Sla op om toe te passen.",
+  "settings.display.presets.description": "Wijzigt de weergaveopties hieronder, niet de machtigingen.",
   "settings.display.preview.model": "Voorbeeldmodel",
   "settings.display.preview.prompt": "Verwijder overtollige spaties uit de begroeting en controleer de tests.",
   "settings.display.preview.reasoning":
@@ -1315,6 +1314,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Uitgeklapt",
   "settings.display.reasoningDisplay.preview": "Voorbeeld",
   "settings.display.reasoningDisplay.headline": "Kop",
+  "settings.display.chatMaxWidth.title": "Maximale sessiebreedte",
+  "settings.display.chatMaxWidth.description": "Breedte in tekens (ch). Vul 0 in voor de volledige breedte of maak het veld leeg om de standaardwaarde te herstellen.",
   "settings.display.shiftTabCycle.title": "Doorloop niveaus van redeneringsinspanning met Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Druk op Shift+Tab in een promptinvoerveld om naar het volgende niveau van redeneringsinspanning te gaan. Schakel dit uit om Shift+Tab te behouden voor focusnavigatie via het toetsenbord.",
@@ -1345,6 +1346,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Tokendoorvoer weergeven",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatische sessiesamenvattingen",
+  "settings.display.sessionRecap.description": "Toon een samenvatting wanneer je na een pauze terugkeert naar een sessie.",
   "settings.display.autoApprovalReason.title": "Reden voor automatische goedkeuring weergeven",
   "settings.display.autoApprovalReason.description":
     "Toont waarom een tool-aanroep automatisch is goedgekeurd, zoals een overeenkomende machtigingsregel of een agentstandaard.",

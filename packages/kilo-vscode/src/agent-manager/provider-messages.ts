@@ -1,7 +1,11 @@
 // Message handlers split out of AgentManagerProvider so each function stays small. The webview owns session data and
 // talks to the server directly; handlers here own worktree state, host actions, and panel lifecycle.
 import * as vscode from "vscode"
+import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
+import type { WorktreeDeletion } from "../shared/worktree-ownership"
 import type { AgentManagerConnection } from "./connection"
+import type { ScratchpadDocuments } from "./coordination/scratchpad"
+import type { Children } from "./coordination/release"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -27,6 +31,7 @@ import type { RunController } from "./run/controller"
 import type { RecoveryMessage } from "./worktree-recovery"
 import type { ProjectContexts } from "./project/contexts"
 import { fileSessionLocally } from "./route-session"
+import { setWorktreeLaunch } from "./worktree-launch"
 
 const OPEN_LOCALLY_FAILED = "Could not move the conversation to Local. It still runs in its worktree."
 const OPEN_LOCALLY_QUEUED = "The conversation will move to Local when its current step finishes."
@@ -53,13 +58,14 @@ export interface MessageHost {
   pushState: (ctx?: ProjectContext) => void
   waitForStateReady: (where: string) => Promise<void>
   openPanel: (preserveFocus?: boolean) => void
-  onCreateWorktree: (baseBranch?: string, branchName?: string, requestId?: string) => Promise<null>
-  onDeleteWorktree: (worktreeId: string) => Promise<null>
+  onCreateWorktree: (opts: WorktreeLaunchOptions) => Promise<void>
+  onDeleteWorktree: (target: WorktreeDeletion) => Promise<null>
   onRemoveStaleWorktree: (worktreeId: string, keepSessions: boolean) => Promise<null>
   recover: (message: RecoveryMessage) => Promise<null>
   projectFor: (m: AgentManagerInMessage) => ProjectContext | undefined
   requestState: () => Promise<void>
   onPromoteSession: (sessionId: string) => Promise<null>
+  restartWorker: Children["restart"]
   onAddSessionToWorktree: (worktreeId: string, sessionId?: string) => Promise<null>
   onForkSession: (sessionId: string, worktreeId?: string, messageId?: string) => Promise<null>
   onCloseSession: (sessionId: string) => Promise<null>
@@ -81,6 +87,7 @@ export interface MessageHost {
   openWorktreeFile: (id: string, filePath: string, line?: number, column?: number) => Promise<void>
   copyFilePath: (id: string, filePath: string) => Promise<void>
   readDocument: (sessionId: string, file: string, contextKey?: string) => Promise<void>
+  scratchpad: ScratchpadDocuments
   validateFiles: (id: string, sessionId: string, paths: string[]) => Promise<void>
   runKey: (worktreeId: string) => string
   view: (sessionIds: string[]) => void
@@ -93,6 +100,15 @@ export interface MessageHost {
 }
 
 export async function handleMessage(m: AgentManagerInMessage, host: MessageHost): Promise<void> {
+  // One panel snapshot spans projects. The terminal owner supplies each PTY's directory.
+  if (m.type === "agentManager.terminal.activity.request") {
+    if (Array.isArray(m.ids)) await host.terminals.activity(m.ids.filter((id) => typeof id === "string"))
+    return
+  }
+  if (m.type === "agentManager.setWorktreeLaunch") {
+    await setWorktreeLaunch(host, m.launch, m.seq)
+    return
+  }
   if (await handleProjectMessage(m, host.projects)) return
   const ctx = host.projectFor(m)
   if (!ctx) {
@@ -101,6 +117,8 @@ export async function handleMessage(m: AgentManagerInMessage, host: MessageHost)
   }
   await host.scope.run(ctx, async () => {
     if (await shouldWaitForState(m, ctx, host)) return
+    if (m.type === "agentManager.scratchpad.list" || m.type === "agentManager.scratchpad.reveal")
+      return host.scratchpad.handle(m, ctx.peekState())
     if (await handleWorktree(m, ctx, host)) return
     if (await handleSession(m, ctx, host)) return
     if (handleUi(m, host)) return
@@ -123,11 +141,11 @@ async function shouldWaitForState(m: AgentManagerInMessage, ctx: ProjectContext,
 
 async function handleWorktree(m: AgentManagerInMessage, ctx: ProjectContext, host: MessageHost): Promise<boolean> {
   if (m.type === "agentManager.createWorktree") {
-    await host.onCreateWorktree(m.baseBranch, m.branchName, m.requestId)
+    await host.onCreateWorktree(m)
     return true
   }
   if (m.type === "agentManager.deleteWorktree") {
-    await host.onDeleteWorktree(m.worktreeId)
+    await host.onDeleteWorktree(m)
     return true
   }
   if (m.type === "agentManager.removeStaleWorktree") {
@@ -144,6 +162,11 @@ async function handleWorktree(m: AgentManagerInMessage, ctx: ProjectContext, hos
   }
   if (m.type === "agentManager.promoteSession") {
     await host.onPromoteSession(m.sessionId)
+    return true
+  }
+  if (m.type === "agentManager.restartWorker") {
+    const result = await host.restartWorker({ sessionId: m.sessionId, projectId: ctx.id })
+    if (typeof result === "string") host.post({ type: "error", message: result })
     return true
   }
   if (m.type === "agentManager.addSessionToWorktree") {
@@ -203,7 +226,7 @@ async function handleSession(m: AgentManagerInMessage, ctx: ProjectContext, host
         if (!state.getSession(m.sessionId)) state.addSession(m.sessionId, null)
         return
       }
-      state.removeSession(m.sessionId)
+      if (state.getSession(m.sessionId)) state.removeSession(m.sessionId)
     })
     return true
   }
@@ -373,6 +396,7 @@ async function handleDiff(m: AgentManagerInMessage, host: MessageHost): Promise<
       .setBase(composeDiffId(m.sessionId, normalizeScope(m.scope)), m.branch)
       .catch((err: unknown) => host.log("Failed to set diff base:", err instanceof Error ? err.message : String(err)))
       .then(() => host.sendDiffBranches(m.sessionId, m.scope, projectId))
+    if (m.sessionId !== "local") host.pushState()
     return true
   }
   if (m.type === "agentManager.openFile") {

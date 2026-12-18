@@ -109,6 +109,7 @@
 
 .error-card-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding-left: 24px;
@@ -213,7 +214,7 @@
    Session Recap Banner
    ============================================ */
 
-/* Keep the outer banner at the inherited chat font-size so `--chat-readable-width` (98ch)
+/* Keep the outer banner at the inherited chat font-size so `--chat-readable-width` in ch
    resolves to the exact same pixel width as `.prompt-input-container`. */
 .session-recap-banner {
   margin-block: 6px 4px;
@@ -304,6 +305,41 @@
 .session-recap-dismiss:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 1px;
+}
+
+/* ============================================
+   /btw Side Question Banner (reuses the recap banner)
+   ============================================ */
+
+.session-btw-question {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-btw-banner[data-status="answered"] .session-btw-question {
+  margin-bottom: 4px;
+}
+
+.session-btw-placeholder {
+  display: block;
+  font-style: italic;
+}
+
+/* The banner ends the transcript, so a long answer scrolls with it instead of inside the banner. */
+.session-btw-answer {
+  color: var(--text-base, var(--vscode-foreground));
+  font-size: var(--kilo-font-size-12);
+}
+
+.session-btw-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.session-btw-actions [data-copied] {
+  color: var(--vscode-testing-iconPassed, var(--text-base, var(--vscode-foreground)));
 }
 
 /* ============================================
