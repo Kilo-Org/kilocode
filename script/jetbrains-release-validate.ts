@@ -203,7 +203,7 @@ export async function githubFetchJson(
         continue
       }
       throw new Error(`GitHub API request to ${url} failed after ${maxAttempts} attempts: ${lastError.message}`, {
-        cause: lastError,
+        cause: error,
       })
     }
 
