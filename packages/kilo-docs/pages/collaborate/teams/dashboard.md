@@ -34,7 +34,7 @@ The organization sidebar groups navigation into **Dashboard**, **Cloud**, and **
 - **Groups / Policies** (Enterprise only) - Organize members into groups and attach policies such as model access. See [Groups](/docs/collaborate/enterprise/groups).
 - **Subscriptions** (Owners, Admins, and Billing Managers) - Manage your plan and seat allocation. See [Subscriptions and seats](#subscriptions-and-seats).
 - **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, and DoltHub for organization workflows. See [Integrations](/docs/automate/integrations).
-- **Service Accounts** (Owners and Admins) - Create dedicated accounts for background inference, shared integrations, and CI/CD pipelines. See [Organization Service Accounts](/docs/gateway/oauth#organization-service-accounts).
+- **Service Accounts** (Owners and Admins) - Create dedicated accounts for background inference, shared integrations, and CI/CD pipelines. See [Service Accounts](/docs/collaborate/teams/service-accounts).
 - **Model Access** (Enterprise only; Owners and Admins can edit the **Models**, **Providers**, and **Advanced policies** tabs; Owners, Admins, and Billing Managers can edit **Auto routing**; Billing Managers have read-only access to the **Models**, **Providers**, and **Advanced policies** tabs, and Members have read-only access throughout) - Control which models and providers your team can use. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 - **Custom Modes** - Share organization-specific modes with your team. See [Custom Modes for Organizations](/docs/collaborate/teams/custom-modes-org).
 - **Audit Logs** (Enterprise only; Owners) - Review timestamped organization activity. See [Audit Logs](/docs/collaborate/enterprise/audit-logs).
