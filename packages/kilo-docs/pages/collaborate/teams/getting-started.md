@@ -39,8 +39,9 @@ Seats for Kilo in the Teams or Enterprise subscription bring transparent AI codi
 2. Click **Invite Member**
 3. Enter team member email
 4. Assign roles:
-   - **Owner** - Full administrative access
-   - **Admin** - Team management without billing
+   - **Owner** - Full administrative and billing access, including managing Owners
+   - **Admin** - Team and billing management access, matching Owner except for managing Owners
+   - **Billing Manager** - Billing management and Member-only invites without consuming a paid seat
    - **Member** - Standard usage access
 
 {% image src="/docs/img/teams/invite-member.png" alt="Invite your team members" width="600" /%}
