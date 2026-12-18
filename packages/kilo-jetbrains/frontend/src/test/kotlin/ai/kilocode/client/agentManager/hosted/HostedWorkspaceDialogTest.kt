@@ -440,7 +440,9 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         app._state.value = app.state.value.copy(profile = ProfileDto("next@example.com", currentOrgId = "org-2"))
         waitFor("The new identity profiles did not load") { calls.get() == 2 && edt { profile().isEnabled } }
         gate.complete(Unit)
-        waitFor("The stale organization authorization did not finish") { appRpc.orgSelections.size == 1 }
+        waitFor("The stale organization authorization did not finish") {
+            appRpc.orgSelections.size == 1 && edt { retry().isEnabled }
+        }
 
         edt {
             assertFalse(retry().isVisible)

@@ -908,7 +908,7 @@ class HostedStreamLifecycleTest {
             next(received) { it is ChatEventDto.Resnapshot && it.phase == "start" }
             mock.pushFeed(path, """{"type":"session.status","properties":{"sessionID":"ses_cloud","status":{"type":"busy"}}}""")
             assertEquals("busy", (next(received) { it is ChatEventDto.SessionStatusChanged } as ChatEventDto.SessionStatusChanged).status.type)
-            assertEquals("busy", app.hosted.statuses.value[session]?.type)
+            withTimeout(TIMEOUT) { app.hosted.statuses.first { it[session]?.type == "busy" } }
 
             mock.hostedAttach = """{"attachmentID":"wrk_att_next","session":{"providerID":"cloud","sessionID":"ses_cloud"},"expiresAt":1}"""
             app.hosted.rebindContext()
