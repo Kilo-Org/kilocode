@@ -836,6 +836,13 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.19] - 2026-12-18
+
+### Fixed
+
+- Enforce organization-managed MCP policy in experimental code mode, so scripted MCP calls are evaluated per call at the same permission boundary as direct calls instead of refusing all scripts.
+- Retry DPoP-authenticated account requests once when the server responds with a `DPoP-Nonce` challenge (RFC 9449).
+
 ## [7.2.1-rc.17] - 2026-12-17
 
 ### Added
