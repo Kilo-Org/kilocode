@@ -1,6 +1,7 @@
 package ai.kilocode.client.session
 
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
+import ai.kilocode.client.app.HostedReadiness
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
@@ -216,6 +217,140 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertEquals("Assign agent to task", toolbar.currentText())
         val header = find<SessionHeaderPanel>(ui)
         assertNull((header.layout as BorderLayout).getLayoutComponent(BorderLayout.SOUTH))
+    }
+
+    fun `test next prompt hides completed todos until a new todo list arrives`() {
+        showMessages()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(
+                listOf(
+                    TodoDto("Implement", "completed", "high"),
+                    TodoDto("Verify", "completed", "medium"),
+                ),
+            )
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+        assertTrue(toolbar.isVisible)
+
+        ui.submitPrompt("Run another task")
+        assertTrue("send never reached the backend", pumpUntil { rpc.prompts.size >= 2 })
+        assertTrue(toolbar.isVisible)
+        emit(ChatEventDto.MessageUpdated("ses_test", message("accepted_todo_prompt")))
+
+        assertFalse(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("New task", "pending", "medium")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+    }
+
+    fun `test queued prompt hides completed todos only when its assistant turn starts`() {
+        showMessages()
+        rpc.prompts.clear()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Busy("Working"))
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+
+        ui.submitPrompt("Queue the next task")
+        assertTrue("queued send never reached the backend", pumpUntil { rpc.prompts.isNotEmpty() })
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+
+        emit(ChatEventDto.MessageUpdated("ses_test", message("queued_todo_prompt")))
+        assertTrue(toolbar.isVisible)
+
+        emit(ChatEventDto.MessageUpdated(
+            "ses_test",
+            message("queued_todo_assistant").copy(role = "assistant", parentID = "queued_todo_prompt"),
+        ))
+
+        assertFalse(toolbar.isVisible)
+    }
+
+    fun `test hosted queued prompt waits for its authoritative message before hiding completed todos`() {
+        val hosted = "hosted:kilo-cloud:worktree_1:ses_one"
+        val manager = hostedManager()
+        Disposer.dispose(ui)
+        ui = newUi(hosted, manager = manager)
+        ui.setHostedPreparation(HostedReadiness.Ready, null)
+        settle()
+        layout()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Busy("Working"))
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+        val field = SessionUi::class.java.getDeclaredField("pendingSend").apply { isAccessible = true }
+        field.set(ui, emptySet<String>())
+        val queued = SessionUi::class.java.getDeclaredField("pendingQueued").apply { isAccessible = true }
+        queued.set(ui, true)
+
+        controller().prompt("Continue the task")
+        val id = controller().model.messages().single { controller().model.isOptimistic(it.info.id) }.info.id
+        assertTrue(controller().model.isOptimistic(id))
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(message(id).copy(sessionID = hosted))
+        }
+        pumpEdt()
+
+        assertFalse(controller().model.isOptimistic(id))
+        assertTrue(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(
+                message("current_turn_assistant").copy(
+                    sessionID = hosted,
+                    role = "assistant",
+                    parentID = "current_turn_user",
+                ),
+            )
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(
+                message("hosted_assistant").copy(sessionID = hosted, role = "assistant"),
+            )
+        }
+        pumpEdt()
+        assertFalse(toolbar.isVisible)
+    }
+
+    fun `test blank hosted session uses parentless assistant fallback`() {
+        ui = newUi(manager = hostedManager())
+        settle()
+        layout()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        val toolbar = checkNotNull(ui.todoToolbar())
+        val field = SessionUi::class.java.getDeclaredField("pendingSend").apply { isAccessible = true }
+        field.set(ui, emptySet<String>())
+        val queued = SessionUi::class.java.getDeclaredField("pendingQueued").apply { isAccessible = true }
+        queued.set(ui, true)
+
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(message("blank_hosted_user"))
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+            controller().model.upsertMessage(message("blank_hosted_assistant").copy(role = "assistant"))
+        }
+        pumpEdt()
+
+        assertFalse(toolbar.isVisible)
     }
 
     fun `test readonly session omits dock`() {
@@ -1516,6 +1651,13 @@ class SessionUiLayoutTest : SessionUiTestBase() {
     // newUi(...)` swap in this file: SessionController.dispose() cancels the shared `scope`, which
     // would kill every later coroutine (including the replacement UI's own branch/local refresh)
     // launched on that same scope for the rest of the test.
+    private fun hostedManager() = object : SessionManager {
+        override val hosted = true
+        override fun newSession() = Unit
+        override fun showHistory(back: (() -> Unit)?) = Unit
+        override fun openSession(ref: SessionRef) = Unit
+    }
+
     private fun dock(pr: WorktreePrDto? = null): BranchDock {
         val fake = FakeWorktreeRpcApi().apply {
             branchResult = BranchStatusDto(branch = "feature/topic", availability = GhAvailability.OK, pr = pr)

@@ -17,6 +17,7 @@ import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.ProviderDto
 import ai.kilocode.rpc.dto.ProvidersDto
 import ai.kilocode.rpc.dto.SessionRevertDto
+import ai.kilocode.rpc.dto.TodoDto
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
@@ -225,6 +226,23 @@ class SessionUiPromptRestoreTest : SessionUiTestBase() {
 
         assertTrue("A rejected send must not reach the backend as a persisted prompt", rpc.prompts.isEmpty())
         assertEquals("don't lose this message", find<PromptPanel>(ui).text())
+    }
+
+    fun `test failed send keeps completed todos visible`() {
+        showMessages()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Completed task", "completed", "medium")))
+        }
+        val toolbar = checkNotNull(ui.todoToolbar())
+        assertTrue(toolbar.isVisible)
+        rpc.promptThrows = RuntimeException("send failed")
+
+        find<PromptPanel>(ui).setText("retry this")
+        find<PromptPanel>(ui).send()
+
+        assertTrue(pumpUntil { controller().model.state is SessionState.Error })
+        assertEquals("retry this", find<PromptPanel>(ui).text())
+        assertTrue(toolbar.isVisible)
     }
 
     fun `test successful send does not leave a stale restorable draft`() {

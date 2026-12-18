@@ -211,6 +211,22 @@ internal class ActiveList(
     fun preferredFocus(): JComponent = view.list
 
     /**
+     * Preferred width of this whole list, including the widest rendered cell and optional vertical
+     * scrollbar chrome. Popup owners use this before the list enters a viewport.
+     */
+    @RequiresEdt
+    fun preferredWidth(bar: Boolean = false): Int {
+        val own = insets
+        val pane = scroll.insets
+        val port = scroll.viewportBorder?.getBorderInsets(scroll) ?: JBUI.emptyInsets()
+        val rows = view.preferredRowsWidth()
+        val search = search?.preferredSize?.width ?: 0
+        val strip = if (bar) scroll.verticalScrollBar.preferredSize.width else 0
+        return own.left + own.right + pane.left + pane.right + port.left + port.right +
+            maxOf(rows, search) + strip
+    }
+
+    /**
      * Preferred height of this whole list at [width], including every rendered cell and scroll-pane
      * chrome. Unlike ordinary Swing preferred-size measurement this is safe before the list enters a
      * viewport, when wrapped cells do not have their final width yet.
