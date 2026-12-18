@@ -357,6 +357,7 @@ const ErrorResponse = z.object({
     "invalid_scope",
     "invalid_target",
     "invalid_dpop_proof",
+    "use_dpop_nonce",
     "temporarily_unavailable",
     "rate_limited",
   ]),
@@ -422,9 +423,9 @@ function signer(key: string) {
   const header = encode({ typ: "dpop+jwt", alg: "ES256", jwk })
   return {
     jkt: digest(JSON.stringify(jwk)),
-    proof(url: string) {
-      const input =
-        header + "." + encode({ htu: url, htm: "POST", iat: Math.floor(Date.now() / 1000), jti: randomUUID() })
+    proof(url: string, nonce?: string) {
+      const claims = { htu: url, htm: "POST", iat: Math.floor(Date.now() / 1000), jti: randomUUID(), nonce }
+      const input = header + "." + encode(claims)
       return (
         input +
         "." +
@@ -632,20 +633,27 @@ export function client(
     }
     scoped.clear()
   }
+  // RFC 9449 §8: the issuer's latest DPoP-Nonce, carried in every proof until the issuer rotates it.
+  let dpopNonce: string | undefined
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
     body.set("client_id", CLIENT)
-    const response = await request(url, {
-      method: "POST",
-      body,
-      redirect: "error",
-      ...utsFetchOptions,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
-      headers: device ? { DPoP: device.proof(url) } : undefined,
-    } satisfies BunFetchRequestInit)
-    if (!response.ok) {
+    for (let attempt = 0; ; attempt++) {
+      const response = await request(url, {
+        method: "POST",
+        body,
+        redirect: "error",
+        ...utsFetchOptions,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
+        headers: device ? { DPoP: device.proof(url, dpopNonce) } : undefined,
+      } satisfies BunFetchRequestInit)
+      const nonce = device ? response.headers.get("DPoP-Nonce") : null
+      if (nonce) dpopNonce = nonce
+      if (response.ok) return response
       const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
       const code = parsed.success ? parsed.data.error : "request_failed"
+      // A nonce challenge is answered once with a fresh proof; a second challenge surfaces as the error.
+      if (nonce && attempt === 0 && response.status === 400 && code === "use_dpop_nonce") continue
       const retry = retryAfter(response.headers.get("Retry-After"))
       if (
         response.status === 429 &&
@@ -662,7 +670,6 @@ export function client(
       }
       throw new OAuthError(response.status, code, retry, parsed.success ? parsed.data.error_description : undefined)
     }
-    return response
   }
 
   async function tokens(
