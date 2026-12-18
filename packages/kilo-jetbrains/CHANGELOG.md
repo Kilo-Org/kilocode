@@ -836,34 +836,31 @@
 
 ## [Unreleased]
 
-## [7.2.1-rc.18] - 2026-12-18
+## [7.2.1-rc.18] - 2026-12-17
 
 ### Added
-- feat(cli): enforce managed shell rules with a dedicated zsh parser by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17257
-- feat(provider): add Tinker Serving provider for v1 and v2 by @rgbkrk in https://github.com/Kilo-Org/kilocode/pull/17267
-- feat(cli): enforce managed permissions on MCP and custom tools by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17258
-- feat(jetbrains): show background agents in the chat toolbar by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17283
+
+- Show background agents in the chat toolbar, including active and finished agents, with a popup listing their details and a Clear action for finished jobs.
+- Add bulk clearing for completed background agents.
+- Add the Tinker Serving provider for v1 and v2.
+- Enforce organization-managed shell rules with a dedicated zsh parser, and enforce managed permissions on MCP and custom tools.
 
 ### Fixed
-- fix(account): unblock locked-SSO sign-in, browser switch cancel, TUI/CLI device fallbacks, and account help by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17254
-- fix(session): preserve imported cloud history in prompt queue scope and importAndSend by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17265
-- fix(cli): accept optional token_type in UTS /introspect response (RFC 7662) by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17268
-- fix(cli): enforce zsh denials for ANSI-C quoted options by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17271
+
+- Unblock locked-SSO sign-in, browser switch cancel, TUI/CLI device fallbacks, and account help.
+- Preserve imported cloud history in the prompt queue scope and `importAndSend`.
+- Accept optional `token_type` in the UTS `/introspect` response (RFC 7662).
+- Enforce zsh denials for ANSI-C quoted options, dynamic flags, env splits, exec flags, wrappers, lookups, and quoted policy matches.
+- Validate widget tool identity and local permission rules, and enforce tool rules on aliases and MCP widget calls.
+- Combine resource approvals and verify project tool origins.
+- Keep active background agents visible while clearing finished jobs and in read-only transcripts.
+- Resize live background agent and to-do popups, keep their anchoring stable, and close them on navigation.
 
 ### Changed
-- release(jetbrains): v7.2.1-rc.17 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17264
-- docs(mcp): update VS Code MCP guide settings UI, timeouts, and SSE config by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17273
-- chore(docs): retire legacy docs-sync workflow in favor of kwf docs maintainer by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17278
-- docs(cli): use kilo account login in CLI quickstart by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17272
-- docs(gateway): document UTS OpenID Connect Core 1.0 provider and CIMD updates by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17279
-- docs: correct small_model fallback and Kilo Gateway disable guidance by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17281
-- chore(jetbrains): bump CLI pin to v7.9.3 by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17282
-- docs: document JetBrains product telemetry opt-out controls by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17284
-- docs: align session history, CLI chat controls, and session goals with current behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17285
-- docs(desktop): document OS truststore override of machine-wide ssl_verify in Conda docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17288
-- docs: fix default tool permissions and remove nonexistent todoread tool in How Tools Work by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17290
-- docs(desktop): align local model coding tools and context length docs with behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17289
 
+- Move to-do progress from the strip above the input into a chat toolbar popup.
+- Move background agents from a dedicated panel into the chat toolbar.
+- Keep background agent actions visible when the toolbar is narrow.
 
 ## [7.2.1-rc.17] - 2026-12-17
 
