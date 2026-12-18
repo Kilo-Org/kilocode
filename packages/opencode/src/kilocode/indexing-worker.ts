@@ -66,6 +66,7 @@ function dispatch(request: Extract<Request, { method: "init" }>, input: Embeddin
 async function init(request: Extract<Request, { method: "init" }>) {
   await dispose(request.key)
   if (request.input.lancedbPath) process.env.KILO_LANCEDB_PATH = request.input.lancedbPath
+  if (request.input.valkeyPath) process.env.KILO_VALKEY_GLIDE_PATH = request.input.valkeyPath
   const [engine, status] = await Promise.all([
     import("@kilocode/kilo-indexing/engine"),
     import("@kilocode/kilo-indexing/status"),
