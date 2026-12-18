@@ -239,20 +239,19 @@ internal class BackgroundAgentToolbar(
         }
         val head = PopupChrome.header(left, openBar.component)
 
-        sizeList(list)
+        sizeList(list, head)
         val component = JPanel(BorderLayout()).apply {
             background = popupBackground
             add(head, BorderLayout.NORTH)
             add(list, BorderLayout.CENTER)
         }
-        return PopupContent(component, list, status, actions, openBar)
+        return PopupContent(component, list, head, status, actions, openBar)
     }
 
     @RequiresEdt
-    private fun sizeList(list: ActiveList) {
+    private fun sizeList(list: ActiveList, head: JComponent) {
         val width = JBUI.scale(POPUP_WIDTH)
-        val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
-        list.preferredSize = Dimension(width, height)
+        PopupChrome.fit(list, width, head, area)
     }
 
     @RequiresEdt
@@ -265,7 +264,7 @@ internal class BackgroundAgentToolbar(
         live.openBar.updateActionsImmediately()
         live.status.text = headerStatus()
         live.status.isVisible = showStatus()
-        sizeList(live.list)
+        sizeList(live.list, live.head)
         val size = live.component.preferredSize
         if (size != before) {
             val location = if (area.isShowing && open.isVisible) open.locationOnScreen else null
@@ -454,6 +453,7 @@ internal class BackgroundAgentToolbar(
     private data class PopupContent(
         val component: JComponent,
         val list: ActiveList,
+        val head: JComponent,
         val status: PopupChrome.Label,
         val actions: ActionToolbar,
         val openBar: ActionToolbar,
@@ -676,7 +676,6 @@ internal class BackgroundAgentToolbar(
 
     private companion object {
         const val MAX_TRIGGER_AVATARS = 3
-        const val MAX_POPUP_HEIGHT = 300
         const val POPUP_WIDTH = 380
         const val MIN_TRIGGER_WIDTH = 20
         const val TERMINAL_ALPHA = 0.4f

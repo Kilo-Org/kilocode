@@ -1395,6 +1395,7 @@ class SessionUi(
             pendingMessage = item?.message
             item?.started?.invoke(text)
             if (clearDraft) prompt.clear()
+            todoToolbar?.dismissCompleted()
             controller.command(command.first, command.second, files, select, item?.message)
             scroll.followBottom(follow)
             return
@@ -1437,6 +1438,7 @@ class SessionUi(
             }
             pendingMessage = item?.message
             item?.started?.invoke(text)
+            todoToolbar?.dismissCompleted()
             controller.prompt(text, allFiles, editor?.context, select, injectedTitle, item?.message)
             scroll.followBottom(follow)
         }

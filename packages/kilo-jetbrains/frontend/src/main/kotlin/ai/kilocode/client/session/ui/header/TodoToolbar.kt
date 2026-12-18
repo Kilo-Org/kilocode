@@ -88,7 +88,8 @@ internal class TodoToolbar(
 
     @RequiresEdt
     fun update(todos: List<TodoDto>, agents: List<BackgroundAgent> = this.agents) {
-        if (todos == this.todos && agents == this.agents) return
+        val changed = todos != this.todos
+        if (!changed && agents == this.agents) return
         this.todos = todos
         this.agents = agents
         syncAssignments()
@@ -104,13 +105,23 @@ internal class TodoToolbar(
             KiloBundle.message("session.header.todos.progress", stats.done, stats.total)
         }
         area.tooltip(summary, summary)
-        val visible = stats.total > 0
+        val visible = stats.total > 0 && (changed || isVisible)
         if (!visible && popup != null) closePopup()
         if (isVisible != visible) {
             isVisible = visible
             onVisibilityChange?.invoke()
         }
         syncPopup(stats)
+        revalidate()
+        repaint()
+    }
+
+    @RequiresEdt
+    fun dismissCompleted() {
+        if (!isVisible || !stats().all) return
+        if (popup != null) closePopup()
+        isVisible = false
+        onVisibilityChange?.invoke()
         revalidate()
         repaint()
     }
@@ -211,20 +222,19 @@ internal class TodoToolbar(
             icon = ring.icon.takeIf { stats().all }
         }
         val head = PopupChrome.header(title, progress)
-        sizeList(list)
+        sizeList(list, head)
         val component = JPanel(BorderLayout()).apply {
             background = popupBackground
             add(head, BorderLayout.NORTH)
             add(list, BorderLayout.CENTER)
         }
-        return PopupContent(component, list, title, progress)
+        return PopupContent(component, list, head, title, progress)
     }
 
     @RequiresEdt
-    private fun sizeList(list: ActiveList) {
+    private fun sizeList(list: ActiveList, head: JComponent) {
         val width = JBUI.scale(POPUP_WIDTH)
-        val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
-        list.preferredSize = Dimension(width, height)
+        PopupChrome.fit(list, width, head, area)
     }
 
     @RequiresEdt
@@ -236,7 +246,7 @@ internal class TodoToolbar(
         live.list.update(rows)
         live.count.text = count.text
         live.count.icon = ring.icon.takeIf { stats.all }
-        sizeList(live.list)
+        sizeList(live.list, live.head)
         val size = live.component.preferredSize
         if (size != before) {
             val location = if (area.isShowing && open.isVisible) open.locationOnScreen else null
@@ -341,6 +351,7 @@ internal class TodoToolbar(
     private data class PopupContent(
         val component: JComponent,
         val list: ActiveList,
+        val head: JComponent,
         val title: PopupChrome.Label,
         val count: PopupChrome.Label,
     )
@@ -407,7 +418,6 @@ internal class TodoToolbar(
         const val PENDING = "pending"
         const val SEGMENT_LIMIT = 12
         const val POPUP_WIDTH = 300
-        const val MAX_POPUP_HEIGHT = 260
         const val MIN_WIDTH = 20
         val WORD = Regex("[\\p{L}\\p{N}]+")
         val STOP_WORDS = setOf(

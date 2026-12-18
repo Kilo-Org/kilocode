@@ -218,6 +218,31 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertNull((header.layout as BorderLayout).getLayoutComponent(BorderLayout.SOUTH))
     }
 
+    fun `test next prompt hides completed todos until a new todo list arrives`() {
+        showMessages()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(
+                listOf(
+                    TodoDto("Implement", "completed", "high"),
+                    TodoDto("Verify", "completed", "medium"),
+                ),
+            )
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+        assertTrue(toolbar.isVisible)
+
+        ui.submitPrompt("Run another task")
+        settle()
+
+        assertFalse(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("New task", "pending", "medium")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+    }
+
     fun `test readonly session omits dock`() {
         val owner = object : SessionManager {
             override fun newSession() {}
