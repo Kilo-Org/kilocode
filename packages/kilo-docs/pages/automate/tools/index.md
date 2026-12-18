@@ -21,7 +21,7 @@ Tools are organized into logical groups based on their functionality:
 | **Web Group** | Fetch and search web content | `webfetch`, `websearch` | Research, documentation lookup |
 | **Browser Preview** | Agent Manager's built-in browser preview | `browser_open` | Previewing local apps and public HTTPS pages |
 | **MCP Group** | External tool integration | MCP server tools (namespaced as `{server}_{tool}`) | Specialized functionality via MCP |
-| **Workflow Group** | Sub-agents and task management | `question`, `task`, `todowrite`, `plan_exit`, `open_plan`, `skill`, `agent_manager`, `board_post`, `board_read` | Context switching and task organization |
+| **Workflow Group** | Sub-agents and task management | `question`, `task`, `todowrite`, `plan_exit`, `open_plan` (VS Code), `skill`, `agent_manager`, `board_post`, `board_read` | Context switching and task organization |
 
 ### Always Available Tools
 
@@ -121,7 +121,7 @@ These tools help manage the conversation and task flow:
 - `task` - Spawns a sub-agent (child session)
 - `todowrite` - Creates and updates a session TODO list
 - `plan_exit` - Signals that planning is complete after the finalized plan file is saved
-- `open_plan` - Opens a saved plan in the client document viewer for review before `plan_exit`
+- `open_plan` - Opens a saved plan in the VS Code extension document viewer for review before `plan_exit`
 - `skill` - Invokes a reusable skill (Markdown instruction module)
 - `agent_manager` - Starts Agent Manager local or worktree sessions in VS Code
 - `board_post` / `board_read` - Exchange messages on the Kilo Swarm board
@@ -276,7 +276,7 @@ Agents provide the prompt, model, and default permission ruleset that shape whic
 
 - **code**: Default agent with full file system, editing, and command execution tools
 - **ask**: Read-only exploration and information gathering with read-only bash commands; file modifications are denied
-- **plan**: Read-only exploration and planning, restricted to writing plan files, with `plan_exit` and `open_plan` for finalizing and presenting the plan; other workspace modifications are denied
+- **plan**: Read-only exploration and planning, restricted to writing plan files, with `plan_exit` and `open_plan` (VS Code) for finalizing and presenting the plan; other workspace modifications are denied
 - **debug**: Full tool access focused on systematic diagnosis and troubleshooting
 - **Custom agents**: Configure the model, prompt, and permission ruleset for specialized workflows in `kilo.jsonc`. See [Custom Modes](/docs/customize/custom-modes) and [Using Agents](/docs/code-with-ai/agents/using-agents).
 

@@ -65,5 +65,5 @@ Customize and extend Kilo Code's capabilities:
 
 1. Open the [Agent Manager](/docs/automate/agent-manager) for local automation
 2. Configure [MCP servers](/docs/automate/mcp/using-in-kilo-code) for external integrations
-3. Enable [Code Reviews](/docs/automate/code-reviews) for your repositories
+3. Enable [Code Reviews](/docs/automate/code-reviews/overview) for your repositories
 4. Explore [integrations](/docs/automate/integrations) to connect your toolchain

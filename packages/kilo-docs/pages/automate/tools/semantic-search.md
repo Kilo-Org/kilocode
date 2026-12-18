@@ -111,8 +111,8 @@ The tool supports 10 embedding providers. Configure the provider and its credent
 
 - **Requires configuration**: Depends on an embedding provider and an enabled index
 - **Index dependency**: Only searches through indexed code blocks
-- **Result limits**: `searchMaxResults` is configurable from 10 to 200 results, with a default of 50
-- **Similarity threshold**: Only returns results above `searchMinScore` (default: 0.4, configurable from 0 to 1)
+- **Result limits**: `searchMaxResults` accepts a positive integer and defaults to 50
+- **Similarity threshold**: Only returns results above `searchMinScore` (configurable from 0 to 1; the default is the embedding model's threshold, falling back to 0.4)
 - **File size limits**: Limited to files under 1MB that were successfully indexed
 - **Language support**: Effectiveness depends on Tree-sitter language support
 - **Single root**: Searches only the one indexed workspace root; use `read`, `grep`, or `glob` with absolute paths for other workspace folders
@@ -136,8 +136,8 @@ When the `semantic_search` tool is invoked, it follows this process:
 3. **Vector search execution**:
    - Searches the configured vector store (LanceDB by default, or Qdrant) for similar code embeddings
    - Uses cosine similarity to find the most relevant code blocks
-   - Applies the minimum similarity threshold (`searchMinScore`, default 0.4) to filter results
-   - Limits results to `searchMaxResults` (default 50, configurable from 10 to 200)
+   - Applies the minimum similarity threshold (`searchMinScore`, default: the embedding model's threshold, falling back to 0.4) to filter results
+   - Limits results to `searchMaxResults` (positive integer, default 50)
 
 4. **Path filtering** (if specified):
    - Resolves the path relative to the indexed root and rejects paths outside it
@@ -268,7 +268,7 @@ Use the optional `path` parameter to focus searches on specific parts of your co
 - **0.8-1.0**: Highly relevant matches, likely exactly what you're looking for
 - **0.6-0.8**: Good matches with strong conceptual similarity
 - **0.4-0.6**: Potentially relevant but may require review
-- **Below searchMinScore**: Filtered out as too dissimilar (default threshold: 0.4)
+- **Below searchMinScore**: Filtered out as too dissimilar (default threshold is model-specific, falling back to 0.4)
 
 ### Result structure
 
