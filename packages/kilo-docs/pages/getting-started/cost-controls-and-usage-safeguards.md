@@ -77,7 +77,7 @@ Each rule can send by email to the scope's billing contacts and by push to a sig
 
 ### Free model rate limits
 
-Requests to free models (`kilo-auto/free` and other free-tier models) are rate-limited to **200 requests per hour**. If you exceed this, requests return HTTP 429 and you must wait before continuing.
+Requests to free models (`kilo-auto/free` and other free-tier models) are rate-limited to **100 requests per hour**. If you exceed this, requests return HTTP 429 and you must wait before continuing.
 
 ### Practical recommendations
 
