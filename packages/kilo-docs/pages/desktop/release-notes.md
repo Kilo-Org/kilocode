@@ -7,6 +7,31 @@ description: "New features, improvements, bug fixes, and security updates in eac
 
 Kilo Desktop updates itself automatically on macOS and Windows, and tells you when an update is available on Linux (see [Updates](/docs/desktop/installation#updates)). To check which version you're running or to install an update, open the **About** section of the [General settings](/docs/desktop/settings/general#about).
 
+## Kilo Desktop 1.0.3
+
+Released December 18, 2026
+
+**What's new**
+
+- The **Changes** tab can now show the commits on your branch: switch from **Uncommitted** to **Committed** to compare the branch with its base branch.
+- The agent picker now lists the workspace's own agents, and new chats start on the workspace's `default_agent`.
+- Kilo Desktop now loads your global instructions from `~/.config/kilo/AGENTS.md`.
+- When a chat is compacted, a **Conversation summarized** card shows why it ran, which messages were kept, and the summary.
+- Select **Refresh tools** in **Settings → Agent Behavior** to pick up an MCP server's new tools without restarting.
+- The model picker now shows details for models from every provider, with **Copy** for the model ID.
+
+**Improvements and bug fixes**
+
+- **Coding tools and instructions** is now on by default for local models, except models that don't support tool calling.
+- Chat-only local models now show a **Chat only** badge, and a note when a reply claims work that wasn't done.
+- Long chats with local models now compact before the context fills, instead of cutting off the reply.
+- **Review first** now asks before the agent reads `.env` files or prints environment variables.
+- Tool calls from Pages now show the page's title, with a link that opens it in your browser.
+- Closing the **Import** dialog while an environment import runs now moves the import to the background.
+- The context meter now shows **Unknown** instead of 0% when a model's context window isn't known.
+- Fixed workspaces and sessions failing to load when saved data contained an entry Kilo Desktop didn't recognize.
+- On Windows, the window controls no longer show a colored strip behind them.
+
 ## Kilo Desktop 1.0.2
 
 Released December 11, 2026
