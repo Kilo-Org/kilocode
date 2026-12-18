@@ -239,7 +239,7 @@ The following controls are available to organizations and, where noted, are excl
 
 ### Model access controls (Enterprise only)
 
-Enterprise organization owners can block specific models or entire providers for all team members using the **Providers & Models** page in the dashboard. The system uses a blocklist approach — everything is allowed by default, and admins explicitly block what should not be accessible.
+Enterprise organization owners and admins can block specific models or entire providers for all team members using the **Providers & Models** page in the dashboard. The system uses a blocklist approach — everything is allowed by default, and admins explicitly block what should not be accessible.
 
 Blocking a provider blocks all current and future models from that provider. Filters are available for:
 
@@ -247,7 +247,7 @@ Blocking a provider blocks all current and future models from that provider. Fil
 - Provider location / datacenter region
 - Specific model ID
 
-Only **Owners** can modify model access controls. Individual members cannot override organization-level restrictions.
+**Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs. **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. Individual members cannot override organization-level restrictions.
 
 **Where to configure:** Dashboard → Providers and Models (Enterprise only). See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 
@@ -278,7 +278,7 @@ Sign in with ChatGPT requests are included. Filter **Usage → Provider → `ope
 
 ### Administrative permissions
 
-Dashboard administrative actions (model restrictions, spending limits, billing management) are gated by role. Only **Owners** can modify model access controls and organization-level settings. **Owners and Admins** can view per-user usage data.
+Dashboard administrative actions (model restrictions, spending limits, billing management) are gated by role. **Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs; **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Owners and Admins** can view per-user usage data.
 
 ---
 
