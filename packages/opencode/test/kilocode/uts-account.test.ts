@@ -306,9 +306,15 @@ function proof(request: Request) {
       Buffer.from(signature, "base64url"),
     ),
   ).toBe(true)
-  const payload = z.object({ htu: z.string(), htm: z.literal("POST"), jti: z.string().uuid() }).parse(decode(claims))
+  const payload = z
+    .object({ htu: z.string(), htm: z.literal("POST"), jti: z.string().uuid(), nonce: z.string().optional() })
+    .parse(decode(claims))
   expect(payload.htu).toBe(request.url)
-  return { jti: payload.jti, jkt: createHash("sha256").update(JSON.stringify(jwk)).digest("base64url") }
+  return {
+    jti: payload.jti,
+    nonce: payload.nonce,
+    jkt: createHash("sha256").update(JSON.stringify(jwk)).digest("base64url"),
+  }
 }
 
 function device(expiresIn = 60, interval = 1) {
@@ -1274,6 +1280,51 @@ test("introspect accepts active response when optional token_type is omitted (RF
     return Response.json({ error: "Unauthorized" }, { status: 401 })
   }))
   await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+})
+
+test("caches the issuer DPoP-Nonce and sends it in later proofs (RFC 9449 section 8)", async () => {
+  const nonces: Array<string | undefined> = []
+  const oauth = client("development", transport((request) => {
+    expect(request.url).toBe(issuer + "/introspect")
+    nonces.push(proof(request).nonce)
+    return Response.json({ active: false }, { headers: { "DPoP-Nonce": `nonce-${nonces.length}` } })
+  }))
+  expect(await oauth.status(grant, signal)).toBe(false)
+  expect(await oauth.status(grant, signal)).toBe(false)
+  expect(await oauth.status(grant, signal)).toBe(false)
+  expect(nonces).toEqual([undefined, "nonce-1", "nonce-2"])
+})
+
+test("answers one use_dpop_nonce challenge with a fresh proof carrying the issued nonce", async () => {
+  const proofs: Array<{ jti: string; nonce?: string; refresh: string | null }> = []
+  const oauth = client("development", transport(async (request) => {
+    if (request.url !== issuer + "/token") return Response.json({ balance: 17, isDepleted: false })
+    const { jti, nonce } = proof(request)
+    proofs.push({ jti, nonce, refresh: new URLSearchParams(await request.text()).get("refresh_token") })
+    if (proofs.length === 1) {
+      return Response.json({ error: "use_dpop_nonce" }, { status: 400, headers: { "DPoP-Nonce": "fresh-nonce" } })
+    }
+    return tokens()
+  }))
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 17, isDepleted: false, scope: "personal" })
+  expect(proofs.map(({ nonce, refresh }) => ({ nonce, refresh }))).toEqual([
+    { nonce: undefined, refresh: grant.refresh },
+    { nonce: "fresh-nonce", refresh: grant.refresh },
+  ])
+  expect(proofs[0]?.jti).not.toBe(proofs[1]?.jti)
+})
+
+test("surfaces a repeated use_dpop_nonce challenge after one retry", async () => {
+  const nonces: Array<string | undefined> = []
+  const oauth = client("development", transport((request) => {
+    nonces.push(proof(request).nonce)
+    return Response.json(
+      { error: "use_dpop_nonce" },
+      { status: 400, headers: { "DPoP-Nonce": `nonce-${nonces.length}` } },
+    )
+  }))
+  await expect(oauth.status(grant, signal)).rejects.toMatchObject({ status: 400, code: "use_dpop_nonce" })
+  expect(nonces).toEqual([undefined, "nonce-1"])
 })
 
 test("one held mint serves concurrent same-destination callers without inheriting a caller's abort", async () => {
