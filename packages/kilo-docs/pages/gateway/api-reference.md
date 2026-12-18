@@ -746,11 +746,16 @@ This most commonly happens when a conversation history contains many large inlin
 
 ### Error response format
 
+The gateway does not use a single error envelope. Always branch on the HTTP status code, then inspect the body:
+
+- **Billing errors (402)** return a top-level `error_type` alongside an `error` object containing `title`, `message`, and optional fields such as `balance` or `buyCreditsUrl`.
+- **Rate-limit errors (429)** return a flat object with `error_type` and `message`, sometimes with additional fields such as `account_quota` or `code`. See [Usage & Billing](/docs/gateway/usage-and-billing) for the exact 402 and 429 payloads.
+- **Other gateway and provider errors** may wrap the message in an `error` object:
+
 ```json
 {
   "error": {
-    "message": "Human-readable error description",
-    "code": 400
+    "message": "Human-readable error description"
   }
 }
 ```
@@ -766,8 +771,7 @@ If your request exceeds the model's context window, you'll receive a descriptive
 ```json
 {
   "error": {
-    "message": "This request exceeds the model's context window of 200000 tokens. Your request contains approximately 250000 tokens.",
-    "code": 400
+    "message": "This request exceeds the model's context window of 200000 tokens. Your request contains approximately 250000 tokens."
   }
 }
 ```

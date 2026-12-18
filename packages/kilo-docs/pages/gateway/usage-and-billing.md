@@ -38,17 +38,17 @@ Model inference is deducted from your balance at the upstream provider's rate wi
 
 Your available balance includes unused credits that have not expired, after usage and other balance adjustments. Check your balance and any credit expiration dates in the [Kilo application](https://app.kilo.ai).
 
-When your balance reaches zero, requests to paid models will return HTTP 402 with a link to add credits:
+When your balance reaches zero, requests to paid models return HTTP 402 with a link to add credits:
 
 ```json
 {
   "error": {
+    "title": "Insufficient balance",
     "message": "Insufficient balance. Please add credits to continue.",
-    "code": 402,
-    "metadata": {
-      "buyCreditsUrl": "https://app.kilo.ai/profile"
-    }
-  }
+    "balance": 0,
+    "buyCreditsUrl": "https://app.kilo.ai/profile"
+  },
+  "error_type": "usage_limit_exceeded"
 }
 ```
 
@@ -105,20 +105,40 @@ Free model rate limits depend on how you authenticate:
 - **Signed-in callers**: Rate-limited per account. Organization bot keys count against the organization's bot bucket.
 - **Anonymous callers**: Rate-limited per IP address.
 
-When rate-limited, you receive HTTP 429:
+When rate-limited, the gateway returns HTTP 429:
+
+Signed-in callers receive:
 
 ```json
 {
-  "error": {
-    "message": "Rate limit exceeded for free models. Please try again later.",
-    "code": 429
-  }
+  "error_type": "rate_limit_exceeded",
+  "message": "Rate limit exceeded for free models. Please try again later.",
+  "account_quota": true
+}
+```
+
+Anonymous callers receive:
+
+```json
+{
+  "error_type": "rate_limit_exceeded",
+  "message": "Rate limit exceeded for free models. Please try again later.",
+  "code": "PROMOTION_MODEL_LIMIT_REACHED"
 }
 ```
 
 ### Paid model limits
 
-Paid model requests are subject to gateway-level per-account rate limiting, which returns HTTP 429. Requests may also be rate-limited by upstream providers, and organization per-user daily spending limits provide an additional layer of cost control.
+Paid model requests are subject to gateway-level per-account rate limiting, which returns HTTP 429:
+
+```json
+{
+  "error_type": "rate_limit_exceeded",
+  "message": "Rate limit exceeded. Please try again later."
+}
+```
+
+Requests may also be rate-limited by upstream providers, and organization per-user daily spending limits provide an additional layer of cost control.
 
 ## Usage data
 
