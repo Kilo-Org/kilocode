@@ -367,6 +367,8 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         val repos = AtomicInteger()
         val stale = CompletableDeferred<Unit>()
         val pending = AtomicReference<Job>()
+        val authorize = CompletableDeferred<Unit>()
+        appRpc.organizationGate = authorize
         val fresh = repo(7, "fresh")
         val failure = HostedWorkspaceProfileListDto(error = HostedFailureDto(
             "organization_sign_in_required",
@@ -389,9 +391,10 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         )
 
         waitFor("The organization authorization remedy was not shown") { visible(retry()) }
+        waitFor("Organization authorization did not start") { appRpc.organizationAttempts.get() == 1 }
         waitFor("The initial repository request did not start") { repos.get() == 1 && pending.get() != null }
         try {
-            edt { retry().doClick() }
+            authorize.complete(Unit)
             waitFor("Profiles did not reload after organization authorization") { profile().isEnabled }
             waitFor("Repositories did not reload after organization authorization") { repos.get() == 2 }
             waitFor("The refreshed repository catalog was not shown") { options() == listOf(fresh) }
@@ -435,7 +438,6 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         )
 
         waitFor("The organization authorization remedy was not shown") { visible(retry()) }
-        edt { retry().doClick() }
         waitFor("Organization authorization did not start") { appRpc.organizationAttempts.get() == 1 }
         app._state.value = app.state.value.copy(profile = ProfileDto("next@example.com", currentOrgId = "org-2"))
         waitFor("The new identity profiles did not load") { calls.get() == 2 && edt { profile().isEnabled } }
@@ -477,7 +479,6 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         )
 
         waitFor("The organization authorization remedy was not shown") { visible(retry()) }
-        edt { retry().doClick() }
         waitFor("The organization refusal detail was not shown") {
             edt { requireNotNull(dialog).validationForTest()?.message == "Organization authorization was refused" }
         }
@@ -507,7 +508,6 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         )
 
         waitFor("The organization authorization remedy was not shown") { visible(retry()) }
-        edt { retry().doClick() }
         waitFor("The organization refusal did not finish") { appRpc.orgSelections.size == 1 && edt { retry().isEnabled } }
 
         edt {

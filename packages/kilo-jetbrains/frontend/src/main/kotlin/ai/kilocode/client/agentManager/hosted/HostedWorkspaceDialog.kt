@@ -125,6 +125,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var profiles = HostedWorkspaceProfileListDto()
     private var loading = true
     private var loadedFor: Pair<String, String?>? = null
+    private var attempted: Pair<String, String?>? = null
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val ready: Boolean get() = super.ready && profilesReady() && !repositories.blocked && hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
@@ -203,7 +204,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                     loadedFor = requested
                     val items = if (loaded.error == null) listOf(None) + loaded.items else listOf(Failed)
                     profile.model = DefaultComboBoxModel(items.toTypedArray())
-                    retry.isVisible = loaded.error?.code == "organization_sign_in_required" && requested?.second != null
+                    val authorize = loaded.error?.code == "organization_sign_in_required" && requested?.second != null
+                    retry.isVisible = authorize
                     val original = draft?.additional?.scope
                     val own = draft?.scope
                     profile.selectedItem = when {
@@ -217,6 +219,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                     profile.isEnabled = loaded.error == null
                     syncUseDefault()
                     syncValidation()
+                    if (authorize && attempted != requested) {
+                        attempted = requested
+                        reauthorize()
+                    }
                 }
             }
         }
