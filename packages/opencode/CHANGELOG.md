@@ -1,5 +1,17 @@
 # @kilocode/cli
 
+## 7.10.0
+
+### Patch Changes
+
+- [#17299](https://github.com/Kilo-Org/kilocode/pull/17299) [`13711ad`](https://github.com/Kilo-Org/kilocode/commit/13711ad79196cf873f97b78b4b06bc4c8cc99c3b) - Apply organization MCP permissions to tool calls made by code-mode scripts.
+
+- [#17301](https://github.com/Kilo-Org/kilocode/pull/17301) [`704547e`](https://github.com/Kilo-Org/kilocode/commit/704547e63007b3d36ad4365f3fa0cf9ebd3d2d49) - Explain organization-managed tool refusals without exposing policy details.
+
+- [#17258](https://github.com/Kilo-Org/kilocode/pull/17258) [`f5d8c8c`](https://github.com/Kilo-Org/kilocode/commit/f5d8c8c969d5708bf85c4a69e5c6164d9b34e5a7) - Enforce organization permissions for MCP tool and resource calls, plugin tools, and project tools.
+
+- [#17271](https://github.com/Kilo-Org/kilocode/pull/17271) [`55faeb2`](https://github.com/Kilo-Org/kilocode/commit/55faeb249a395630e9730bbdf99f78361f40eaf8) - Enforce organization deny rules when zsh commands use ANSI-C quoted `env` options such as `$'-i'`.
+
 ## 7.9.3
 
 ### Minor Changes

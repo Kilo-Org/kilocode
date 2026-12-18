@@ -127,12 +127,40 @@ KILO_ACCOUNT_BACKEND=file kilo account login --device
 
 ## Kilo Gateway API Key
 
-If you're using the [Kilo AI Gateway](/docs/gateway/) outside of the Kilo Code extension (for example, with the Vercel AI SDK or OpenAI SDK), you'll need an API key:
+If you're using the [Kilo AI Gateway](/docs/gateway/) outside of the Kilo Code extension (for example, with the Vercel AI SDK or OpenAI SDK), you'll need an API key. Kilo supports two current key types, personal access tokens and organization bot keys, plus a legacy compatibility key.
 
-1. Go to [app.kilo.ai](https://app.kilo.ai)
-2. Go to **Your Profile** on your **personal account** (not in an organization)
-3. Scroll to the bottom of the page
-4. Copy your API key
+### Personal access tokens
+
+Personal access tokens (`kilo_pat_...`) are the recommended credential for personal and organization-scoped access. To create one:
+
+1. Go to [app.kilo.ai/profile](https://app.kilo.ai/profile) and open **Personal access tokens**.
+2. Click **New token**.
+3. Enter a name (1–100 characters) and choose an expiration from 1 to 365 days. The default is 90 days, with 30d, 90d, 180d, and 1y presets.
+4. Select a context: **Personal account** or an organization you belong to. Personal-context tokens reject the `X-KiloCode-OrganizationId` header. Organization-context tokens bill only that organization.
+5. Select scopes. `kilo-gateway:inference` is selected by default. When sandbox access is enabled for the selected context, you can also grant `cloud-agent-next:sandboxes.v1.read`, `cloud-agent-next:sandboxes.v1.use`, and `cloud-agent-next:sandboxes.v1.config`. You cannot edit scopes after creation.
+6. Create the token and copy it. It is shown only once.
+
+You can revoke a token individually from **Personal access tokens** without signing out. Each account can have up to 100 active personal access tokens.
+
+### Organization bot keys
+
+Organization bot keys (`kilo_bot_...`) are inference-only keys for shared organization workloads. Organization owners and admins can mint them:
+
+1. Go to `https://app.kilo.ai/organizations/<org-id>/service-accounts` (replace `<org-id>` with your organization ID), or open your organization in [app.kilo.ai](https://app.kilo.ai) and select **Service Accounts**.
+2. Open the Service Account card and find **API Keys (`kilo_bot_`)**.
+3. Click **Mint Bot Key**.
+4. Choose an expiration from 1 to 365 days. The default is 90 days.
+5. Copy the key. It is shown only once.
+
+Bot keys are scoped to `kilo-gateway:inference` and can be revoked individually. An organization can have up to 100 active bot keys. Keys bill to the organization under the Service Account's daily and monthly spend limits, which suspend the Service Account instantly when exceeded. Because keys belong to the Service Account, they keep working if the admin who created them leaves the organization. See [Organization Service Accounts](/docs/gateway/oauth#organization-service-accounts).
+
+### Legacy API key
+
+{% callout type="warning" title="Legacy API key" %}
+The **Legacy API key** in the **Support** card on [app.kilo.ai/profile](https://app.kilo.ai/profile) is a 30-day compatibility JWT retained for older Kilo clients. Prefer a personal access token for new integrations.
+
+**Reset API Token** revokes all personal access tokens, all unexpired legacy API keys, and signs out every session. It does not rotate a single key.
+{% /callout %}
 
 ## Using Another API Provider
 

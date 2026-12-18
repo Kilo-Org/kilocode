@@ -172,11 +172,16 @@ If an error occurs before any tokens are sent, the gateway returns a standard JS
 ```json
 {
   "error": {
-    "message": "Insufficient balance",
-    "code": 402
-  }
+    "title": "Insufficient balance",
+    "message": "Insufficient balance. Please add credits to continue.",
+    "balance": 0,
+    "buyCreditsUrl": "https://app.kilo.ai/profile"
+  },
+  "error_type": "usage_limit_exceeded"
 }
 ```
+
+See [Usage & Billing](/docs/gateway/usage-and-billing) for other error payloads such as rate-limit responses.
 
 ### Errors during streaming
 

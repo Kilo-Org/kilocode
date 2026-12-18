@@ -113,7 +113,9 @@ The PR can change release metadata such as `packages/kilo-jetbrains/gradle.prope
 
 ## Merge and Publish
 
-When the release PR is merged, the `publish-jetbrains` workflow dispatches a publish run of itself on `main` for that PR, titled `publish-jetbrains PR #<number>`. Publishing runs only from `main`, and so does `publish-jetbrains-bundled`. The publish run validates with the scripts on `main` that the PR targets `main`, that its merge commit and the tag commit are both on `main`, and the existing tag and release PR markers:
+Before merging, an active `@Kilo-Org/cloud-codeowners` member distinct from the PR author, commit authors, and (on bot-opened PRs) the merger must approve the final PR head commit (all PR commits must be cryptographically verified).
+
+When the release PR is merged, the `publish-jetbrains` workflow dispatches a publish run of itself on `main` for that PR, titled `publish-jetbrains PR #<number>`. Publishing runs only from `main`, and so does `publish-jetbrains-bundled`. The publish run validates with the scripts on `main` that the PR targets `main`, carries that independent `@Kilo-Org/cloud-codeowners` approval on its final head commit, that its merge commit and the tag commit are both on `main`, that `JetBrains-Commit` is the sole external parent commit of the PR's commits, and that the tag is not superseded:
 
 ```text
 jetbrains/v<version>
