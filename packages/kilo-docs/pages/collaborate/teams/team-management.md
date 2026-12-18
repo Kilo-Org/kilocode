@@ -34,18 +34,6 @@ Seat limits depend on the member's role:
 
 {% image src="/docs/img/team-management/invite-member.png" alt="invite-member" width="619" caption="invite-member" /%}
 
-## Joining automatically with a verified domain
-
-An organization Owner or Admin can verify an email domain so users with matching addresses join automatically:
-
-1. Open the **Verified Domains** card in your Organization dashboard.
-2. Add your company's email domain and follow the WorkOS verification steps to prove ownership.
-3. Return to **Verified Domains** and click **Check status**. If verification is still pending, check again until the domain shows **Verified**.
-
-After verification, matching users join as Members when they sign in through the browser, SSO, or the mobile app. They keep their personal account and other organization memberships. Removed members are not automatically re-added, and elevated roles still require an explicit role change.
-
-Auto-join does not require SSO. See [SSO setup](/docs/collaborate/enterprise/sso) to configure single sign-on separately.
-
 ## Removing Team Members
 
 When team members leave:
