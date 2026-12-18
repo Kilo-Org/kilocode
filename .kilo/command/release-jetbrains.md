@@ -176,13 +176,14 @@ The script updates `packages/kilo-jetbrains/CHANGELOG.md` on `jetbrains/release/
 docs(jetbrains): edit changelog for v<version>
 ```
 
-If `update-changelog.ts` reports that it could not read the release branch or changelog, verify the branch and path with:
+If `update-changelog.ts` reports that it could not read the release branch or changelog, verify the branch head and read the path from that exact commit with:
 
 ```bash
-gh api "repos/Kilo-Org/kilocode/contents/packages/kilo-jetbrains/CHANGELOG.md?ref=jetbrains/release/v<version>"
+gh api "repos/Kilo-Org/kilocode/git/ref/heads/jetbrains/release/v<version>" --jq .object.sha
+gh api "repos/Kilo-Org/kilocode/contents/packages/kilo-jetbrains/CHANGELOG.md?ref=<head-sha>"
 ```
 
-Then either fix and retry the helper, or perform the equivalent contents API update using `ref` in the query string.
+Fix the branch or path issue, then retry the helper. Do not fall back to the REST Contents API because its commit would be unsigned.
 
 After the changelog commit succeeds, show the release PR URL again and tell the user that the PR needs manual approval and merge before publishing can continue.
 
