@@ -86,27 +86,30 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 |---|---|
 | Anthropic | `anthropic` |
 | AWS Bedrock | `bedrock` |
-| Azure Foundry (experimental) | `azure` |
+| Azure Foundry | `azure` |
+| Cohere | `cohere` |
 | DeepSeek | `deepseek` |
 | Fireworks | `fireworks` |
 | Google AI Studio | `google` |
-| Inception | `inception` |
-| OpenAI | `openai` |
+| Google Vertex AI | `vertex` |
 | MiniMax | `minimax` |
-| Mistral | `mistral` |
-| Moonshot AI (Kimi) | `moonshotai` |
+| Mistral AI | `mistral` |
+| Moonshot AI | `moonshotai` |
 | Nebius Token Factory | `nebius` |
-| Novita | `novita` |
-| SpaceXAI | `xai` |
-| Xiaomi | `xiaomi` |
-| Z.AI | `zai` |
+| Novita AI | `novita` |
+| OpenAI API key | `openai` |
+| SpaceXSI | `xai` |
+| Xiaomi (pay as you go) | `xiaomi` |
+| Z.ai (pay as you go) | `zai` |
+| Alibaba Token Plan (Singapore) | `alibaba-token-plan` |
 | BytePlus Coding Plan | `byteplus-coding` |
 | Chutes BYOK | `chutes-byok` |
+| Eden AI | `edenai` |
 | Inceptron BYOK | `inceptron-byok` |
 | Kimi Code | `kimi-coding` |
-| Martian | `martian` |
+| Morph BYOK | `morph-byok` |
 | Neuralwatt | `neuralwatt` |
-| NVIDIA | `nvidia-byok` |
+| NVIDIA BYOK | `nvidia-byok` |
 | Ollama Cloud | `ollama-cloud` |
 | OpenCode Go | `opencode-go` |
 | OrcaRouter | `orcarouter` |
@@ -114,6 +117,8 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 | Xiaomi Token Plan (Europe) | `xiaomi-token-plan-ams` |
 | Xiaomi Token Plan (Singapore) | `xiaomi-token-plan-sgp` |
 | Z.ai Coding Plan | `zai-coding` |
+| OpenRouter | `openrouter` |
+| Vercel AI Gateway | `vercel-ai-gateway` |
 
 ### How BYOK works
 
