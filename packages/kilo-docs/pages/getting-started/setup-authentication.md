@@ -46,6 +46,85 @@ You can use your Claude account to sign in to Kilo. Signing in does not change w
 [Add credits to your account](https://app.kilo.ai/profile), or sign up for [Kilo Pass](https://kilo.ai/pricing/kilo-pass).
 {% /callout %}
 
+## Sign in from a remote or headless machine
+
+The CLI opens your browser by default. It automatically uses a device code instead when it cannot show a browser:
+
+- Standard input or output is not a TTY, such as in a script or CI job.
+- The session runs over SSH (`SSH_CONNECTION` or `SSH_TTY` is set).
+- Kilo runs on Linux without `DISPLAY` or `WAYLAND_DISPLAY`.
+- Launching the browser fails.
+
+To force the device-code flow even when a browser is available, pass `--device`:
+
+```bash
+kilo account login --device
+```
+
+Kilo prints a verification URL and a code. Open the URL in a browser on any device, sign in with the same Kilo account, and enter the code.
+
+In VS Code, the sign-in card shows a code and verification URL that you approve in your browser. Remote VS Code windows (SSH, containers, Codespaces) use device-code authorization and forward approval links to your local browser.
+
+If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo may prompt you to complete your organization's SSO during or right after sign-in. See [SSO](/docs/collaborate/enterprise/sso) for organization setup. If organization authorization is not completed, the CLI remains signed in to your personal account and prints the command to authorize the organization later.
+
+## Switch organizations
+
+If you belong to one or more Kilo organizations, you can choose which organization Kilo Gateway uses for requests, billing, and organization policy. Your selection also determines local organization policy and which models are available. Your account's rules always apply over a selection: a required organization cannot be left, and a disabled personal account cannot be selected.
+
+### VS Code
+
+1. Open your Kilo account **Profile** view.
+2. Use the organization selector. Organization accounts label it **Organization policy**; other accounts label it **Account**.
+3. Select an organization or **Personal Account** when your account allows it, then approve the change in your browser.
+
+The selector remembers the organization for the current workspace so that workspace's CLI restores it the next time it starts. Signing out clears the workspace choice. Remote VS Code windows show a device code to confirm the change in your browser. Organizations you switch away from are cached locally, so returning to an organization you already authorized does not open the browser again.
+
+### CLI
+
+Use `kilo account` to check your account and switch organizations:
+
+| Command | Purpose |
+|---|---|
+| `kilo account status` | Show the signed-in account and selected organization |
+| `kilo account select-organization <id>` | Select an organization by its UUID |
+| `kilo account select-organization <id> --device` | Select an organization using a device code |
+| `kilo account personal` | Switch to your personal account |
+| `kilo account profile` | Print your account profile as JSON |
+| `kilo account logout` | Sign out and revoke your Kilo account credentials |
+
+After sign-in, the CLI lists available organizations and prints the command to select one. `kilo account select-organization <id>` opens your browser to approve the organization, or falls back to a device code under the same conditions as sign-in. `kilo account select-organization personal` is equivalent to `kilo account personal`. If your account is restricted to a required organization, `kilo account status` reports it and shows the command to select it.
+
+### TUI
+
+In an interactive CLI session, run `/teams` to choose an organization or your personal account from your membership list. Your choice is saved for future sessions. See [Using the CLI in an Organization](/docs/code-with-ai/platforms/cli#using-the-cli-in-an-organization) for how non-interactive runs resolve the organization.
+
+## Credential storage
+
+Kilo stores account metadata and credentials under a per-platform account directory:
+
+| Platform | Directory |
+|---|---|
+| Linux | `$XDG_DATA_HOME/kilo-uts` (or `~/.local/share/kilo-uts`) |
+| macOS | `~/Library/Application Support/kilo-uts` |
+| Windows | `%LOCALAPPDATA%\kilo-uts` |
+
+By default, Kilo keeps a vault key in the operating system's credential store—macOS Keychain, Windows Credential Manager, or Linux Secret Service through `gdbus` and `secret-tool`—and stores account credentials encrypted in an owner-only vault in the account directory.
+
+When Kilo cannot use a native credential store during a new sign-in, for example on a Linux system without a Secret Service or in a container or SSH session without a usable keyring, it automatically falls back to owner-only credential files in the account directory. Kilo pins the storage backend to the account when the first sign-in is saved, so later sessions resolve the same backend even if a keyring is temporarily unavailable.
+
+On Linux, you can choose file custody for a new sign-in even when a keyring is available by setting `KILO_ACCOUNT_BACKEND=file`:
+
+```bash
+KILO_ACCOUNT_BACKEND=file kilo account login --device
+```
+
+`KILO_ACCOUNT_BACKEND=file` applies only on Linux and only when no storage backend has been saved yet. To move an existing Linux sign-in from keyring custody to file custody for SSH or headless use, sign out in a session where the keyring is available, then sign in with `KILO_ACCOUNT_BACKEND=file`:
+
+```bash
+kilo account logout
+KILO_ACCOUNT_BACKEND=file kilo account login --device
+```
+
 ## Kilo Gateway API Key
 
 If you're using the [Kilo AI Gateway](/docs/gateway/) outside of the Kilo Code extension (for example, with the Vercel AI SDK or OpenAI SDK), you'll need an API key:
