@@ -41,6 +41,12 @@ The underlying models behind each Auto Model tier are updated server-side as bet
 
 You get lean costs on routine work and stronger models when the work demands it — with no manual switching.
 
+{% callout type="warning" title="Data handling for Auto Free" %}
+Auto Free may route your requests to providers that log prompts and outputs and use them to improve their services. Do not submit personal or confidential data when using Auto Free. In particular, it may route to NVIDIA's free endpoints.
+
+For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit personal or confidential data. Your use is logged for security purposes and to improve NVIDIA products and services. The logged session data for improvement purposes is not linked to your identity or any persistent identifier. For more information about our data processing practices, see our [Privacy Policy](https://www.nvidia.com/en-us/about-nvidia/privacy-policy/). By interacting with this endpoint, you consent to our collection, recording, and use of such information and the [NVIDIA API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf).
+{% /callout %}
+
 ## Platform routing mode
 
 **Platform routing mode** controls how Kilo routes requests for the platform Auto Model tiers, `kilo-auto/efficient` and `kilo-auto/frontier`. Configure it on the **Auto routing** card:
@@ -77,12 +83,6 @@ Each router has these settings:
 New entries are benchmarked before they serve traffic, and routing only selects among entries with a usable benchmark result. If no entry can serve a request, the request falls back to the router's default model.
 
 For organization routers, owners, admins, and billing managers can edit the router; members see a read-only view. You can also manage client-model entries from the CLI with `kilo auto router list`, `kilo auto router add`, and `kilo auto router remove`, and run missing evaluations with `kilo auto eval`.
-
-{% callout type="warning" title="Data handling for Auto Free" %}
-Auto Free may route your requests to providers that log prompts and outputs and use them to improve their services. Do not submit personal or confidential data when using Auto Free. In particular, it may route to NVIDIA's free endpoints.
-
-For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit personal or confidential data. Your use is logged for security purposes and to improve NVIDIA products and services. The logged session data for improvement purposes is not linked to your identity or any persistent identifier. For more information about our data processing practices, see our [Privacy Policy](https://www.nvidia.com/en-us/about-nvidia/privacy-policy/). By interacting with this endpoint, you consent to our collection, recording, and use of such information and the [NVIDIA API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf).
-{% /callout %}
 
 ## Benefits
 
