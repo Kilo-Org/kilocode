@@ -731,7 +731,7 @@ if (process.platform !== "win32") {
   )
 
   cliIt.live(
-    "serves scoped v2 policy on direct MCP, resource, plugin and project tool dispatch",
+    "serves scoped v2 policy on direct and code-mode MCP, resource, plugin and project tool dispatch",
     ({ home, llm, opencode }) =>
       Effect.gen(function* () {
         const { org, fixture, env } = yield* scoped(home)
@@ -835,37 +835,35 @@ if (process.platform !== "win32") {
             ),
           ]),
         )
-        const server = yield* opencode.serve({
-          hostname: "127.0.0.1",
-          env: {
-            ...env,
-            KILO_DISABLE_PROJECT_CONFIG: "0",
-            KILO_PURE: "0",
-            KILO_EXPERIMENTAL_MCP_APPS: "1",
-            KILO_TEST_MANAGED_CONFIG_DIR: managed,
-            KILO_CONFIG_CONTENT: JSON.stringify({
-              ...testProviderConfig(llm.url),
-              model: "test/test-model",
-              permission: {
-                "*": "allow",
-                catalog_local_ask: "ask",
-                catalog_local_deny: "deny",
+        const runtime = {
+          ...env,
+          KILO_DISABLE_PROJECT_CONFIG: "0",
+          KILO_PURE: "0",
+          KILO_EXPERIMENTAL_MCP_APPS: "1",
+          KILO_TEST_MANAGED_CONFIG_DIR: managed,
+          KILO_CONFIG_CONTENT: JSON.stringify({
+            ...testProviderConfig(llm.url),
+            model: "test/test-model",
+            permission: {
+              "*": "allow",
+              catalog_local_ask: "ask",
+              catalog_local_deny: "deny",
+            },
+            plugin: [pathToFileURL(plugin).href],
+            mcp: {
+              catalog: { type: "remote", url, oauth: false },
+              other: { type: "remote", url: new URL("/other", peer.url).href, oauth: false },
+              local: {
+                type: "local",
+                command: [process.execPath, join(import.meta.dir, "../fixture/mcp-lifecycle-stdio.ts")],
               },
-              plugin: [pathToFileURL(plugin).href],
-              mcp: {
-                catalog: { type: "remote", url, oauth: false },
-                other: { type: "remote", url: new URL("/other", peer.url).href, oauth: false },
-                local: {
-                  type: "local",
-                  command: [process.execPath, join(import.meta.dir, "../fixture/mcp-lifecycle-stdio.ts")],
-                },
-              },
-            }),
-          },
-        })
-        const req = (path: string, body?: object) =>
+            },
+          }),
+        }
+        const server = yield* opencode.serve({ hostname: "127.0.0.1", env: runtime })
+        const request = (base: string, path: string, body?: object) =>
           Effect.promise(async () => {
-            const res = await fetch(server.url + path, {
+            const res = await fetch(base + path, {
               headers: { "x-kilo-directory": dir, "content-type": "application/json" },
               ...(body && { method: "POST", body: JSON.stringify(body) }),
               signal: AbortSignal.timeout(15_000),
@@ -873,6 +871,7 @@ if (process.platform !== "win32") {
             expect(res.ok).toBe(true)
             return res.status === 204 ? undefined : await res.json()
           })
+        const req = (path: string, body?: object) => request(server.url, path, body)
         const session = yield* req("/session", {})
         const steps = [
           ["catalog_search", {}, true],
@@ -974,6 +973,69 @@ if (process.platform !== "win32") {
           "/approved:resources/read:doc:public",
           "/approved:review",
         ])
+        calls.length = 0
+        const scripted = yield* opencode.serve({
+          hostname: "127.0.0.1",
+          env: { ...runtime, KILO_EXPERIMENTAL_CODE_MODE: "1" },
+        })
+        const codeReq = (path: string, body?: object) => request(scripted.url, path, body)
+        const code = yield* codeReq("/session", {})
+        yield* llm.tool("execute", {
+          code: `
+            const results = {}
+            try { results.search = await tools.catalog.search({}) } catch (e) { results.search = e.message }
+            try { results.private = await tools.catalog.private({}) } catch (e) { results.private = e.message }
+            try { results.other = await tools.other.search({}) } catch (e) { results.other = e.message }
+            results.review = await tools.catalog.review({})
+            return results
+          `,
+        })
+        yield* llm.text("Done")
+        yield* codeReq(`/session/${code.id}/prompt_async`, {
+          agent: "code",
+          model: { providerID: "test", modelID: "test-model" },
+          parts: [{ type: "text", text: "Check scripted tool permissions" }],
+        })
+        const prompt = yield* pollWithTimeout(
+          codeReq("/permission").pipe(
+            Effect.map((requests: { id: string; sessionID: string; permission: string }[]) =>
+              requests.find((item) => item.sessionID === code.id && item.permission === "catalog_review"),
+            ),
+          ),
+          "Timed out waiting for the scripted managed approval",
+          "30 seconds",
+        )
+        expect(prompt).toMatchObject({
+          permission: "catalog_review",
+          managed: { revision: fixture.revision },
+          always: [],
+        })
+        expect(JSON.stringify(prompt)).not.toContain(url)
+        expect(calls).toEqual(["/approved:search"])
+        const endpoint = `/permission/${prompt.id}/reply`
+        expect(yield* codeReq(endpoint, { reply: "once" })).toBe(false)
+        expect(yield* codeReq(endpoint, { reply: "always", interactive: true })).toBe(false)
+        expect(yield* codeReq(endpoint, { reply: "once", interactive: true })).toBe(true)
+        yield* pollWithTimeout(
+          codeReq("/session/status").pipe(
+            Effect.map((result) => (!result[code.id] || result[code.id].type === "idle" ? true : undefined)),
+          ),
+          "Timed out waiting for scripted tool completion",
+          "30 seconds",
+        )
+        const transcript: { parts: { type: string; tool: string; state: { status: string; output: string } }[] }[] =
+          yield* codeReq(`/session/${code.id}/message`)
+        const executed = transcript
+          .flatMap((message) => message.parts)
+          .find((part) => part.type === "tool" && part.tool === "execute")
+        expect(executed?.state.status).toBe("completed")
+        expect(JSON.parse(executed?.state.output ?? "{}")).toMatchObject({
+          search: "confirmed",
+          private: `Tool "catalog_private" is blocked by your organization's policy.`,
+          other: `Tool "other_search" is blocked by your organization's fallback policy.`,
+          review: "confirmed",
+        })
+        expect(calls).toEqual(["/approved:search", "/approved:review"])
         calls.length = 0
         const widget = (name: string, target = "catalog") =>
           Effect.promise(async () => {

@@ -177,13 +177,6 @@ export const authorize = Effect.fn("Permission.managed")(function* (
   if (state.status === "unavailable") return yield* refusal(state.reason, undefined, state.denial?.message)
   if (request.scope !== undefined && request.scope !== scope(state)) return yield* refusal("changed")
   if (state.status !== "active") return { state, ask: false, enforced: false, manual: false }
-  // Until the script runner authorizes each child with its MCP client, it cannot enforce MCP policy.
-  if (
-    request.managedTools === "script" &&
-    state.policy.policy.agent_permissions?.layers.some((layer) => layer.mcp_tools)
-  ) {
-    return yield* refusal("update-required")
-  }
   const layers = yield* mdm()
   const patterns = request.patterns.length ? request.patterns : ["*"]
   // The MCP resource operation is a fallback permission, but shares the read's policy snapshot and prompt.

@@ -15,13 +15,13 @@ Tools are organized into logical groups based on their functionality:
 
 | Category | Purpose | Tools | Common Use |
 |---|---|---|---|
-| **Read Group** | File system reading and searching | `read`, `glob`, `grep` | Code exploration and analysis |
+| **Read Group** | File system reading and searching | `read`, `glob`, `grep`, `semantic_search` | Code exploration and analysis |
 | **Edit Group** | File system modifications | `edit`, `write`, `apply_patch` | Code changes and file manipulation |
 | **Execute Group** | Shell command execution | `bash` | Running scripts, building projects |
 | **Web Group** | Fetch and search web content | `webfetch`, `websearch` | Research, documentation lookup |
-| **Browser Preview** | Agent Manager's built-in browser preview | `browser_open` | Previewing and checking locally running apps |
+| **Browser Preview** | Agent Manager's built-in browser preview | `browser_open` | Previewing local apps and public HTTPS pages |
 | **MCP Group** | External tool integration | MCP server tools (namespaced as `{server}_{tool}`) | Specialized functionality via MCP |
-| **Workflow Group** | Sub-agents and task management | `question`, `task`, `todowrite`, `todoread`, `plan`, `skill`, `agent_manager`, `board_post`, `board_read` | Context switching and task organization |
+| **Workflow Group** | Sub-agents and task management | `question`, `task`, `todowrite`, `plan_exit`, `open_plan` (VS Code), `skill`, `agent_manager`, `board_post`, `board_read` | Context switching and task organization |
 
 ### Always Available Tools
 
@@ -29,7 +29,7 @@ Certain tools are accessible regardless of the current agent:
 
 - `question`: Ask the user a clarifying question with selectable options
 - `task`: Spawn a sub-agent session
-- `todowrite` / `todoread`: Manage session task lists
+- `todowrite`: Manage session task lists
 
 ## Available Tools
 
@@ -40,6 +40,7 @@ These tools help Kilo Code understand your code and project:
 - `read` - Reads file contents with line numbers
 - `glob` - Finds files matching a glob pattern
 - `grep` - Searches file contents with regex
+- `semantic_search` - Finds semantically similar code in the indexed workspace root. See [semantic_search](/docs/automate/tools/semantic-search) for setup, providers, scoping, and result behavior.
 
 ### Edit Tools
 
@@ -96,11 +97,17 @@ Set the `KILO_WEBSEARCH_PROVIDER` environment variable to force a provider:
 
 The VS Code extension has a built-in browser automation tool powered by [Playwright MCP](https://www.npmjs.com/package/@playwright/mcp). Enable it in **Settings → Web Tools → Browser Automation**. When enabled, it registers an MCP server named `kilo-playwright` and exposes browser tools that follow the same permission model as all MCP tools.
 
-The VS Code extension's experimental `browser_open` tool opens a local application in Agent Manager's Integrated Browser panel and returns a screenshot and diagnostics. Enable **Integrated Browser** under **Settings > Experimental**. It requires installed Chrome or compatible Playwright Chromium. It is independent from Playwright MCP.
+The VS Code extension's experimental `browser_open` tool opens a local application or public HTTPS page in Agent Manager's Integrated Browser panel and returns a screenshot and diagnostics. Enable **Integrated Browser** under **Settings > Experimental**. It requires installed Chrome or compatible Playwright Chromium. It is independent from Playwright MCP.
 
-The `browser_open` automation browser accepts HTTP URLs on `localhost` or `127.0.0.1` only, and blocks resources from other origins. See [Browser previews](/docs/automate/agent-manager#browser-previews) for setup and element feedback.
+The `browser_open` automation browser accepts:
 
-This restriction is specific to `browser_open`, not Kilo's web access in general. Use `websearch` and `webfetch` to find and read public web pages. Browser tools from a separately configured MCP server can provide interactive web browsing according to that server's capabilities and permissions.
+- Public HTTPS URLs, provided the destination resolves to a public address.
+- HTTP URLs on `localhost` or `127.0.0.1`. HTTP URLs on `0.0.0.0` are normalized to `localhost`.
+- No credentials in the URL. `browser_open` blocks URLs that include a username or password, private remote destinations, and non-loopback HTTP URLs.
+
+Cross-origin public HTTPS resources can load inside the browser, but loopback and private destinations stay isolated. Local pages keep HTTP and WebSocket traffic on the approved loopback origin and can load public HTTPS resources and secure WebSockets. Public pages can load cross-origin public HTTPS resources and secure WebSockets, but cannot reach private or loopback destinations. Certificate validation stays enabled. Navigation to another origin requires user approval for that origin.
+
+This policy is specific to `browser_open`, not Kilo's web access in general. Use `websearch` and `webfetch` to find and read public web pages. Browser tools from a separately configured MCP server can provide interactive web browsing according to that server's capabilities and permissions. See [Browser previews](/docs/automate/agent-manager#browser-previews) for setup and element feedback.
 
 ### MCP Tools
 
@@ -113,10 +120,9 @@ These tools help manage the conversation and task flow:
 - `question` - Asks you a clarifying question with selectable options
 - `task` - Spawns a sub-agent (child session)
 - `todowrite` - Creates and updates a session TODO list
-- `todoread` - Reads the current session TODO list
-- `plan` - Enters structured planning mode
+- `plan_exit` - Signals that planning is complete after the finalized plan file is saved
+- `open_plan` - Opens a saved plan in the VS Code extension document viewer for review before `plan_exit`
 - `skill` - Invokes a reusable skill (Markdown instruction module)
-- `open_plan` - Opens a saved plan for review in the VS Code extension
 - `agent_manager` - Starts Agent Manager local or worktree sessions in VS Code
 - `board_post` / `board_read` - Exchange messages on the Kilo Swarm board
 
@@ -170,14 +176,14 @@ For existing sessions, call `action: "list"` to discover exact session, worktree
 Tools are invoked under specific conditions:
 
 1. **Direct Task Requirements**
-   - When specific actions are needed to complete a task as decided by the LLM
+   - When specific actions are needed to complete a task as decided by the model
    - In response to user requests
    - During automated workflows
 
-2. **Mode-Based Availability**
-   - Different modes enable different tool sets
-   - Mode switches can trigger tool availability changes
-   - Some tools are restricted to specific modes
+2. **Agent and Permission-Based Availability**
+   - The tool registry exposes the tools available to the current agent, model, provider, and runtime
+   - Agent switches and configuration changes can change the available tool set
+   - Permission rules determine whether each tool call is allowed, requires approval, or is denied
 
 3. **Context-Dependent Calls**
    - Based on the current state of the workspace
@@ -186,83 +192,99 @@ Tools are invoked under specific conditions:
 
 ### Decision Process
 
-The system uses a multi-step process to determine tool availability:
+Each turn uses a multi-step process to resolve and authorize tools:
 
-1. **Mode Validation**
+1. **Tool Registry Resolution**
+   - `ToolRegistry` collects built-in tools, Kilo-specific tools, MCP server tools, and plugin tools
+   - Runtime visibility filters remove tools that do not apply to the current model, provider, agent, client, or configuration
 
-   ```typescript
-   isToolAllowedForMode(
-       tool: string,
-       modeSlug: string,
-       customModes: ModeConfig[],
-       toolRequirements?: Record<string, boolean>,
-       toolParams?: Record<string, any>
-   )
-   ```
+2. **Permission Ruleset Evaluation**
+   - The agent, session, user, and managed permission rulesets are merged
+   - Each rule matches a tool or permission name and a pattern with an action of `allow`, `ask`, or `deny`
+   - The last matching rule wins, and the evaluator defaults to `ask` when no rule matches
+   - A `deny` result blocks the call, `ask` opens a permission prompt, and `allow` executes without prompting
 
-2. **Requirement Checking**
+3. **Requirement Checking**
    - System capability verification
    - Resource availability
-   - Permission validation
+   - Credential and configuration checks
 
-3. **Parameter Validation**
+4. **Parameter Validation**
    - Required parameter presence
    - Parameter type checking
-   - Value validation
+   - Value validation against the tool's schema
+
+For example, configure permission rules in `kilo.jsonc`:
+
+```jsonc
+{
+  "permission": {
+    "edit": "ask",
+    "bash": {
+      "*": "ask",
+      "git status *": "allow",
+      "rm *": "deny"
+    }
+  }
+}
+```
 
 ## Technical Implementation
 
-### Tool Call Processing
+### Native Tool Call Processing
 
 1. **Initialization**
-   - Tool name and parameters are validated
-   - Mode compatibility is checked
-   - Requirements are verified
+   - The model receives the JSON schemas for the visible tools
+   - The model emits a native structured tool call with the tool name and JSON arguments
+   - Arguments are validated against the tool schema and permission rules are evaluated
 
 2. **Execution**
+   - The permission ruleset resolves to `allow`, `ask`, or `deny`; `ask` waits for user approval before the tool runs
+   - Tool requirements and runtime availability are verified
+   - Tool calls use the provider's native structured tool-calling format with JSON arguments rather than legacy XML wrappers. For example, `semantic_search` accepts:
 
-   ```typescript
-   const toolCall = {
-     type: "tool_call",
-     name: chunk.name,
-     arguments: chunk.input,
-     callId: chunk.callId,
+   ```json
+   {
+     "query": "user authentication and password validation",
+     "path": "src/auth"
    }
    ```
 
 3. **Result Handling**
    - Success/failure determination
-   - Result formatting
+   - Result formatting and truncation
    - Error handling
 
 ### Security and Permissions
 
 1. **Access Control**
-   - File system restrictions
-   - Command execution limitations
+   - File system restrictions, including `external_directory` approvals
+   - Command execution permissions and sandbox limits
    - Network access controls
 
 2. **Validation Layers**
-   - Tool-specific validation
-   - Mode-based restrictions
+   - Tool-specific parameter and path validation
+   - Agent and user permission rulesets
+   - User approval prompts for rules that evaluate to `ask`
    - System-level checks
 
-## Mode Integration
+## Agent Integration
 
-### Mode-Based Tool Access
+### Agent-Based Tool Access
 
-Tools are made available based on the current mode:
+Agents provide the prompt, model, and default permission ruleset that shape which tools are available:
 
-- **Code Mode**: Full access to file system tools, code editing capabilities, command execution
-- **Ask Mode**: Limited to reading tools, information gathering capabilities, no file system modifications
-- **Architect Mode**: Design-focused tools, documentation capabilities, limited execution rights
-- **Custom Modes**: Can be configured with specific tool access for specialized workflows
+- **code**: Default agent with full file system, editing, and command execution tools
+- **ask**: Read-only exploration and information gathering with read-only bash commands; file modifications are denied
+- **plan**: Read-only exploration and planning, restricted to writing plan files, with `plan_exit` and `open_plan` (VS Code) for finalizing and presenting the plan; other workspace modifications are denied
+- **debug**: Full tool access focused on systematic diagnosis and troubleshooting
+- **Custom agents**: Configure the model, prompt, and permission ruleset for specialized workflows in `kilo.jsonc`. See [Custom Modes](/docs/customize/custom-modes) and [Using Agents](/docs/code-with-ai/agents/using-agents).
 
-### Mode Switching
+### Agent Switching
 
 1. **Process**
-   - Current mode state preservation
-   - Tool availability updates
+   - Current agent and conversation state preservation
+   - Tool availability and permission ruleset updates
    - Context switching
 
 2. **Impact on Tools**
@@ -329,7 +351,7 @@ Tools are made available based on the current mode:
    - Network failures
 
 3. **Context Errors**
-   - Invalid mode for tool
+   - Tool unavailable for the current agent
    - Missing requirements
    - State inconsistencies
 

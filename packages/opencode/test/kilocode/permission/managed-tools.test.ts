@@ -232,10 +232,10 @@ test("explains explicit and fallback tool denials without exposing endpoint or r
   expect(JSON.stringify([explicit, fallback])).not.toContain("catalog_*")
 })
 
-test("the script runner cannot bypass MCP restrictions while child authorization is unavailable", async () => {
+test("the script runner defers MCP policy to authorized child calls", async () => {
   const item = builtin({ id: "execute", execute: () => "script" })
   const request = { permission: item.id, patterns: ["*"], managedTools: Tools.registered(item) }
-  expect(await authorize(request)).toMatchObject({ reason: "update-required" })
+  expect(await authorize(request)).toMatchObject({ enforced: false })
   expect(await authorize(request, false, "managed-empty")).toMatchObject({ enforced: false })
 })
 
