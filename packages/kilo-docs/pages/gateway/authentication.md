@@ -131,7 +131,7 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 6. By default, BYOK fails closed: when every BYOK key fails, the request returns the last key's failure and does not fall back to Kilo's keys
 7. To allow fallback, enable **Fall back to Kilo credits** in your BYOK settings. When enabled, a request whose BYOK keys all fail falls back to Kilo's keys and is billed to your Kilo credits
 
-Models without a BYOK route and paid auto models (`kilo-auto/frontier`, `kilo-auto/efficient`) do not use BYOK keys and are billed to your Kilo credits. Free auto models (`kilo-auto/free`) do not use BYOK keys and require no credits.
+Models without a BYOK route and paid auto models (`kilo-auto/frontier`, `kilo-auto/efficient`) do not use BYOK keys and are billed to your Kilo credits. Free auto models (`kilo-auto/free`) do not use BYOK keys and require no credits. `kilo-auto/small` does not use BYOK keys and follows your account balance: it resolves to a paid small model when your account has a paid balance and to a `:free` model otherwise.
 
 BYOK keys can be configured at the personal level or at the organization level, including the **Fall back to Kilo credits** setting for each scope. Organization-level keys apply to all members of the organization and require owner or admin access to manage.
 
