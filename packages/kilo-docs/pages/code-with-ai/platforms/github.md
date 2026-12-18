@@ -87,6 +87,16 @@ Once installed, `@kilocode-bot` is available on any issue or PR in the repositor
 
 ---
 
+## GitHub IP allow lists
+
+If your GitHub organization uses an IP allow list, ask Kilo support to enable fixed GitHub egress for your Kilo organization.
+
+1. In your Kilo organization, open **Integrations** > **GitHub**.
+2. Find **GitHub egress IP addresses**. This section appears when Kilo enables fixed egress.
+3. Check that your GitHub organization's IP allow list includes both addresses. Kilo uses both for GitHub App requests.
+
+These addresses do not cover personal GitHub tokens or Git traffic from Cloud Agent sandboxes. If you use AWS compute, add each stack's **Egress IP** from Cloud Agent compute settings separately.
+
 ## Use Cases
 
 ### Code Review Assistance
