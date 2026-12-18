@@ -7,10 +7,13 @@ import { ServerManager, ServerStartupError } from "../../src/services/cli-backen
 
 const dirs: string[] = []
 const folders = Object.getOwnPropertyDescriptor(vscode.workspace, "workspaceFolders")
+// Other test files leave `workspace.getConfiguration` stubbed, so use a known one that returns the default.
+const config = Object.getOwnPropertyDescriptor(vscode.workspace, "getConfiguration")
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   if (folders) Object.defineProperty(vscode.workspace, "workspaceFolders", folders)
+  if (config) Object.defineProperty(vscode.workspace, "getConfiguration", config)
 })
 
 function manager(script: string) {
@@ -19,6 +22,14 @@ function manager(script: string) {
   Object.defineProperty(vscode.workspace, "workspaceFolders", {
     configurable: true,
     value: [{ uri: { fsPath: root } }],
+  })
+  Object.defineProperty(vscode.workspace, "getConfiguration", {
+    configurable: true,
+    value: () => ({
+      get: (_key: string, fallback?: unknown) => fallback,
+      inspect: () => ({}),
+      update: async () => undefined,
+    }),
   })
   mkdirSync(join(root, "bin"), { recursive: true })
   writeFileSync(join(root, "bin", "kilo"), ["#!/bin/sh", script, ""].join("\n"), { mode: 0o700 })
