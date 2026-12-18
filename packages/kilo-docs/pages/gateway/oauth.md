@@ -57,6 +57,8 @@ The authorization server metadata reports:
 | `client_id_metadata_document_supported` | `true` |
 | `authorization_response_iss_parameter_supported` | `true` |
 
+The OpenID Connect Discovery 1.0 metadata document at `/.well-known/openid-configuration` also reports `prompt_values_supported`: `["none", "login", "consent", "create"]`.
+
 `private_key_jwt` belongs to Kilo's own web client. Your app is a public client and uses `none`.
 
 {% callout type="warning" %}
@@ -70,7 +72,8 @@ The AI Gateway metadata names the resource and its authorization server:
   "resource": "https://ai-gateway.kilo.ai",
   "authorization_servers": ["https://uts.kiloapps.io"],
   "scopes_supported": ["kilo-gateway:inference", "kilo-gateway:profile.read"],
-  "bearer_methods_supported": ["header"]
+  "bearer_methods_supported": ["header"],
+  "resource_documentation": "https://kilo.ai/docs/gateway/oauth"
 }
 ```
 
@@ -82,7 +85,7 @@ Each supported endpoint also has its own metadata document at the same path with
 |---|---|
 | `kilo-gateway:inference` | Run AI Gateway inference for the consented account or organization. |
 | `kilo-gateway:profile.read` | Read the consented account or organization profile and balance. Optional and read-only. |
-| `openid` | OpenID Connect sign-in: mints an EdDSA-signed `id_token` (`sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `at_hash`, and `nonce` when sent) and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
+| `openid` | OpenID Connect sign-in: mints an EdDSA-signed `id_token` (`sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `acr`, `at_hash`, and `nonce` when sent) and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
 | `email` | Must be requested alongside `openid`: releases `email` and `email_verified` in the `id_token` and `/userinfo` response. |
 
 The `kilo-gateway:inference` scope covers these endpoints:
@@ -224,7 +227,7 @@ GET https://uts.kiloapps.io/authorize
 | `state` | Recommended | A fresh unpredictable value per attempt, at most 1024 characters. |
 | `org` | No | A Kilo organization UUID to preselect on the consent screen. |
 | `nonce` | No | OIDC Core 1.0 value (up to 512 non-control characters) echoed verbatim in the issued `id_token`. Valid only when `openid` is requested. |
-| `prompt` | No | OIDC Core 1.0 `none`, or any of `login` and `consent` once (valid when `openid` is requested; `prompt=consent` also forces consent review). |
+| `prompt` | No | OIDC Core 1.0 `none`, or any of `login` and `consent` once, or standalone `create` to start user registration (valid when `openid` is requested; `prompt=consent` also forces consent review). |
 | `max_age` | No | OIDC Core 1.0 non-negative integer seconds since last authentication (valid when `openid` is requested). |
 | `request_uri` | No | Single-use `urn:ietf:params:oauth:request_uri:...` returned by `POST /par` (RFC 9126). Send alongside `client_id`; pushed parameters replace other query parameters. |
 | `authorization_details` | No | Optional JSON array of structured request objects (RFC 9396), up to 4 items and 1024 characters. Supports `type: "kilo_mcp_tool"` (`server`, `actions`, `locations`, `repo`, `max_usd`). Requests with `authorization_details` always show explicit consent review and never silently reuse stored consent. Malformed or unsupported values answer `invalid_authorization_details`. |
