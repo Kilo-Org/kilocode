@@ -465,7 +465,7 @@ Retrieve the models available to a specific organization.
 GET /organizations/{id}/models
 ```
 
-Requires authentication and membership in the organization. The response has the same shape as `GET /models`. Organization model allow lists, provider restrictions, and BYOK configuration determine which models are returned.
+Requires authentication and membership in the organization. The response has the same shape as `GET /models`. The organization's model and provider restrictions and BYOK configuration determine which models are returned.
 
 ### Validate an organization model
 
@@ -737,19 +737,19 @@ This most commonly happens when a conversation history contains many large inlin
 | 400 | Bad request -- invalid parameters or model ID |
 | 401 | Unauthorized -- invalid or missing API key |
 | 402 | Insufficient balance -- add credits to continue |
-| 403 | Forbidden -- model not allowed by organization policy |
+| 404 | Model blocked by organization policy or no eligible provider |
 | 413 | Payload too large -- request body exceeds the 20MB limit |
 | 429 | Rate limited -- too many requests |
 | 500 | Internal server error |
 | 502 | Provider error -- upstream provider returned an error |
-| 503 | Service unavailable -- provider temporarily unavailable |
+| 503 | Service unavailable -- provider temporarily unavailable or automatic top-up in progress |
 
 ### Error response format
 
 The gateway does not use a single error envelope. Always branch on the HTTP status code, then inspect the body:
 
 - **Billing errors (402)** return a top-level `error_type` alongside an `error` object containing `title`, `message`, and optional fields such as `balance` or `buyCreditsUrl`.
-- **Rate-limit errors (429)** return a flat object with `error_type` and `message`, sometimes with additional fields such as `account_quota` or `code`. See [Usage & Billing](/docs/gateway/usage-and-billing) for the exact 402 and 429 payloads.
+- **Gateway rate-limit errors (429)** include `error_type` and `message`. For free model limits, check `account_quota` for signed-in requests or `error.code` for anonymous requests. See [Rate limiting](/docs/gateway/usage-and-billing#rate-limiting).
 - **Other gateway and provider errors** may wrap the message in an `error` object:
 
 ```json

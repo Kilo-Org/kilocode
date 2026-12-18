@@ -46,13 +46,13 @@ A shield button in the prompt controls lets you toggle auto-approve on and off a
 
 **When to use:** Turn it on when working on a well-understood, low-risk task that does not need step-by-step review. Turn it off as soon as you want to pause and review the agent's next actions.
 
-### Spending limits
+### Credit balance
 
-Individual accounts stop spending when their balance reaches zero — further requests to paid models return an error and prompt you to add credits. This acts as a hard ceiling on total spend.
+The gateway checks your balance before each request that uses Kilo credits. If your balance is zero or negative, you need to add credits before starting another paid request. Requests already in progress can still incur charges.
 
-Organization accounts can additionally configure **per-user daily spending limits**. When a member reaches their daily cap, subsequent requests are blocked until midnight UTC, when the limit resets.
+On seat-based plans, members draw from the [organization's shared balance](/docs/gateway/usage-and-billing#organization-accounts) without individual daily caps.
 
-**Where to configure:** Organization spending limits are managed in the organization dashboard at [app.kilo.ai](https://app.kilo.ai). For individual accounts, top up at [app.kilo.ai/profile](https://app.kilo.ai/profile) or with the **Top up** button in the VS Code extension's Profile view. See [Adding Credits](/docs/getting-started/adding-credits) for all credit purchase options.
+For individual accounts, top up at [app.kilo.ai/profile](https://app.kilo.ai/profile) or with the **Top up** button in the VS Code extension's Profile view. See [Adding Credits](/docs/getting-started/adding-credits) for all credit purchase options.
 
 ### Session cost alert
 
@@ -64,20 +64,20 @@ Set a per-session USD threshold to show a non-blocking alert when a session's cu
 
 ### Spend alerts
 
-A scope can notify its billing contacts when usage crosses a limit or runs far above its usual rate. Every account has a personal scope, and every organization has its own scope; each scope keeps its own alert settings.
+You can set up separate alerts for your personal account and each organization. Alerts notify you about spending without blocking requests.
 
 Two rule kinds are available, and you can switch each one on or off on its own:
 
-- **Spending limit** — fires when spend in a rolling 24-hour, 7-day, or 30-day window crosses the limit you set.
-- **Spend spike** — fires when one hour's spend runs a set multiple (1x to 50x) above the scope's usual rate, taken from the previous 14 days of hourly usage. The rule stays quiet until the scope has a day of history.
+- **Threshold crossing** — fires when spending in a rolling 24-hour, 7-day, or 30-day window crosses the amount you set.
+- **Hourly spike** — fires when one hour's spend exceeds a set multiple (1x to 50x) of the usual rate, based on the previous 14 days of hourly usage. The rule needs at least one day of history.
 
-Each rule can send by email to the scope's billing contacts and by push to a signed-in Kilo mobile app. Push needs the app installed and its **Spend alerts** notification category on; in the mobile app, spend alerts are their own category, so you can turn them off without silencing agent notifications.
+Each rule can email billing contacts and send push notifications to the Kilo mobile app. To receive push notifications, sign in to the app and enable **Spend alerts**. You can turn them off without silencing agent notifications.
 
 **Where to configure:** the spend view at [app.kilo.ai](https://app.kilo.ai), or the same view in the Kilo mobile app. For an organization, owners, admins, and billing managers can manage the alerts.
 
 ### Free model rate limits
 
-Requests to free models (`kilo-auto/free` and other free-tier models) are rate-limited to **100 requests per hour**. If you exceed this, requests return HTTP 429 and you must wait before continuing.
+[Free model rate limits](/docs/gateway/usage-and-billing#free-model-rate-limits) apply per account when you're signed in and per IP address for anonymous requests. If you reach the limit, the gateway returns HTTP 429. Wait before retrying or switch to a paid model.
 
 ### Practical recommendations
 
@@ -278,7 +278,7 @@ Sign in with ChatGPT requests are included. Filter **Usage → Provider → `ope
 
 ### Administrative permissions
 
-Dashboard administrative actions (model restrictions, spending limits, billing management) are gated by role. **Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs; **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Owners and Admins** can view per-user usage data.
+**Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs; **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Owners and Admins** can view per-user usage data.
 
 ---
 

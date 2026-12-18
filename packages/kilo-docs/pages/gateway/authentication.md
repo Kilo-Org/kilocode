@@ -64,7 +64,7 @@ When making requests on behalf of an organization, include the organization ID i
 X-KiloCode-OrganizationId: your_org_id
 ```
 
-Organization tokens are scoped with a 15-minute expiry and enforce the organization's policies, including model allow lists, provider restrictions, and per-user spending limits.
+The gateway applies the organization's [billing and access policies](/docs/gateway/usage-and-billing#organization-accounts) to these requests.
 
 ## OAuth 2.1 for third-party apps
 
@@ -72,7 +72,7 @@ If your app connects on behalf of a user instead of using your own API key, use 
 
 ## Anonymous access
 
-The gateway allows unauthenticated access for free models only. Anonymous requests are identified by IP address and are subject to rate limiting (100 requests per hour per IP).
+The gateway allows unauthenticated access for free models only. [Free model rate limits](/docs/gateway/usage-and-billing#free-model-rate-limits) apply per IP address for anonymous requests.
 
 Free models include models tagged with `:free` in their model ID, such as `minimax/minimax-m2.1:free` and `z-ai/glm-5:free`.
 

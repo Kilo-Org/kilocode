@@ -16,7 +16,7 @@ The gateway works seamlessly with the [Vercel AI SDK](https://ai-sdk.dev), the [
 - **Streaming support**: Full Server-Sent Events (SSE) streaming with time-to-first-token tracking
 - **BYOK (Bring Your Own Key)**: Use your own provider API keys with encrypted-at-rest storage
 - **Usage tracking**: Per-request cost and token tracking with microdollar precision
-- **Organization controls**: Model allow lists, provider restrictions, per-user daily spending limits, and balance management
+- **Organization controls**: Shared credits, [spend alerts](/docs/getting-started/cost-controls-and-usage-safeguards#spend-alerts), and [Enterprise model and provider restrictions](/docs/collaborate/enterprise/model-access-controls)
 - **Tool calling**: Robust function/tool calling with automatic repair for deduplication and orphan cleanup
 - **OAuth 2.1 for third-party apps**: Let apps connect on behalf of a user with consent-based, short-lived tokens. See [OAuth 2.1 for third-party apps](/docs/gateway/oauth)
 
