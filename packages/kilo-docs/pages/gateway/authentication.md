@@ -98,7 +98,7 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 | Nebius Token Factory | `nebius` |
 | Novita AI | `novita` |
 | OpenAI API key | `openai` |
-| SpaceXSI | `xai` |
+| SpaceXAI | `xai` |
 | Xiaomi (pay as you go) | `xiaomi` |
 | Z.ai (pay as you go) | `zai` |
 | Alibaba Token Plan (Singapore) | `alibaba-token-plan` |

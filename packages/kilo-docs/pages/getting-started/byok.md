@@ -40,7 +40,7 @@ Use your provider API key to route matching models through your account:
 - Nebius Token Factory
 - Novita AI
 - OpenAI API key
-- SpaceXSI
+- SpaceXAI
 - Xiaomi (pay as you go)
 - Z.ai (pay as you go)
 
@@ -51,7 +51,6 @@ These providers offer coding-focused subscriptions or dedicated endpoints. Bring
 - Alibaba Token Plan (Singapore)
 - BytePlus Coding Plan
 - Chutes BYOK
-- Eden AI
 - Inceptron BYOK
 - Kimi Code
 - Morph BYOK
@@ -69,6 +68,7 @@ These providers offer coding-focused subscriptions or dedicated endpoints. Bring
 
 Connect another gateway to route its models through the Kilo Gateway:
 
+- Eden AI
 - OpenRouter
 - Vercel AI Gateway
 
