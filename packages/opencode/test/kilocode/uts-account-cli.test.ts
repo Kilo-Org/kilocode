@@ -1164,6 +1164,16 @@ if (process.platform === "win32") {
         expect(yield* reload()).toMatchObject({ status: 200 })
         expect(seen).toEqual([null, tag])
 
+        tag = '"powershell-tools"'
+        body = {
+          ...fixture,
+          policy: {
+            agent_permissions: fixture.policy.agent_permissions,
+            client_configuration: { disable_auto_approve: true },
+          },
+        }
+        expect(yield* reload()).toMatchObject({ status: 200 })
+
         const session = yield* req("/session", {})
         const id = session.body.id
         if (typeof id !== "string") throw new Error("Missing PowerShell session ID")
