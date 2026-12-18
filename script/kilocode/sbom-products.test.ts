@@ -253,6 +253,8 @@ describe("vscode vsix", () => {
       expect(await validate(bom)).toEqual([])
       expect(bom.metadata.properties).toContainEqual({ name: "kilocode:embedded:cli", value: "linux-x64" })
       expect(names(bom)).toContain("@ffmpeg-installer/linux-x64")
+      const ffmpeg = bom.components.find((item: any) => item.name === "@ffmpeg-installer/linux-x64")
+      expect(ffmpeg.licenses).toEqual([{ license: { id: "GPL-3.0-or-later" } }])
       expect(names(bom)).toContain("bubblewrap")
     } finally {
       await fs.promises.rm(dir, { recursive: true, force: true })
