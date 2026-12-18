@@ -51,6 +51,7 @@ import { StickyAccordionHeader } from "./sticky-accordion-header"
 import { TextShimmer } from "./text-shimmer"
 import { ToolApprovalProvider, resolveToolApproval } from "./tool-approval"
 import { useToolChildSession } from "./tool-child-session"
+import { createAutoScroll } from "../hooks/create-auto-scroll"
 import { readToolOpen, toolOpenKey } from "./tool-open-state"
 import { inputChanges, streamedTool, streamInterval, type ChangeCount } from "./tool-stream"
 import { busy, createSmoothText, createThrottledValue } from "./tool-utils"
@@ -1055,9 +1056,10 @@ ToolRegistry.register({
       const id = childID()
       return id && child ? child.tools(id) : []
     }
-    const result = () => subagentResult(props.output, props.metadata.status === "completed")
+    const result = () => (childID() ? "" : subagentResult(props.output, props.metadata.status === "completed"))
     const label = () => description() || title()
     const count = () => tools().length
+    const autoScroll = createAutoScroll({ working: () => props.status === "running" })
     const detail = () =>
       [description() ? title() : undefined, count() > 0 ? `(${count()})` : undefined].filter(Boolean).join(" ")
     const trigger = () => (
@@ -1127,8 +1129,8 @@ ToolRegistry.register({
         defer={stored !== true}
         onOpenChange={change}
       >
-        <div data-component="tool-output" data-scrollable>
-          <div data-component="task-tools">
+        <div ref={autoScroll.scrollRef} onScroll={autoScroll.handleScroll} data-component="tool-output" data-scrollable>
+          <div ref={autoScroll.contentRef} data-component="task-tools">
             <Show when={props.status === "running" && !background() && tools().length === 0}>
               <div data-slot="task-tool-item" data-state="starting">
                 <span data-slot="task-tool-title">{i18n.t("session.messages.taskStarting")}</span>
