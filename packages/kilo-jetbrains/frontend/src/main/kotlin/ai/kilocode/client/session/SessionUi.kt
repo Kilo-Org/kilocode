@@ -1467,6 +1467,7 @@ class SessionUi(
             controller.model.message(message)?.info?.role == "user" && !controller.model.isOptimistic(message)
         }
         if (!confirmed) return
+        todoToolbar?.dismissCompleted()
         pendingSend = null
         pendingMessage = null
         prompt.clearLastSubmission()

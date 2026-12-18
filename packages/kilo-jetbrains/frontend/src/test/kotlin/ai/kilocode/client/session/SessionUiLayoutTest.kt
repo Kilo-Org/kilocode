@@ -243,6 +243,28 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(toolbar.isVisible)
     }
 
+    fun `test queued prompt hides todos completed before its message is persisted`() {
+        showMessages()
+        rpc.prompts.clear()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+
+        ui.submitPrompt("Queue the next task")
+        assertTrue("queued send never reached the backend", pumpUntil { rpc.prompts.isNotEmpty() })
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+
+        emit(ChatEventDto.MessageUpdated("ses_test", message("queued_todo_prompt")))
+
+        assertFalse(toolbar.isVisible)
+    }
+
     fun `test readonly session omits dock`() {
         val owner = object : SessionManager {
             override fun newSession() {}
