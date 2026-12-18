@@ -103,7 +103,7 @@ One thing that doesn't change: context window size matters for your workflow.
 Check [our provider docs](/docs/ai-providers) for specific context limits on each model.
 
 {% callout type="tip" %}
-**Be thoughtful about output limits for thinking models.** Every token you allocate to output takes away from space available to store conversation history. Use a higher output limit with agents like Plan or Debug where extended reasoning or higher output limits are useful, and keep Code at 16k output tokens or less for everyday implementation. Set a model's output limit with `limit.output` in `kilo.jsonc` (see [Token Limits](/docs/code-with-ai/agents/custom-models#token-limits-limit)), and select reasoning effort with model variants using `/variant` or `Shift+Tab`.
+**Be thoughtful about output limits for thinking models.** Every token you allocate to output takes away from space available to store conversation history. Use a higher output limit with agents like Plan or Debug where extended reasoning or higher output limits are useful, and keep Code at 16k output tokens or less for everyday implementation. Set a model's output limit with `limit.output` in `kilo.jsonc` (see [Token Limits](/docs/code-with-ai/agents/custom-models#token-limits-limit)), and select reasoning effort with model variants using `/variant`, or `Shift+Tab` in VS Code.
 {% /callout %}
 
 {% callout type="tip" %}
