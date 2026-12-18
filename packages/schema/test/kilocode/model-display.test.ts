@@ -10,7 +10,12 @@ describe("Model display metadata schema", () => {
 
   test("omits absent display metadata fields when encoding", () => {
     const empty = Model.Info.empty(Provider.ID.make("tinker"), Model.ID.make("base"))
-    const encoded = Schema.encodeSync(Model.Info)(empty)
+    const encoded = Schema.encodeSync(Model.Info)({
+      ...empty,
+      description: undefined,
+      subtitle: undefined,
+      facts: undefined,
+    })
 
     expect("description" in encoded).toBe(false)
     expect("subtitle" in encoded).toBe(false)
