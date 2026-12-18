@@ -271,7 +271,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
       port: 0,
       fetch(req) {
         const url = new URL(req.url)
-        const base = `http://127.0.0.1:${server.port}`
+        const base = url.origin
         if (url.pathname === "/repos/Kilo-Org/kilocode/pulls/99") {
           return Response.json({
             state: "closed",
