@@ -663,7 +663,7 @@ Create and manage Service Accounts in the Kilo web app at `https://app.kilo.ai/o
 - **Per-account spend caps:** Optional daily and monthly USD limits (UTC calendar windows) enforced even on seat-based Teams and Enterprise organizations.
 - **Instant suspension:** Suspending a Service Account cuts off AI Gateway inference immediately for all of its API keys, Workload OIDC tokens, and OAuth access tokens.
 
-Service Accounts support three credential flows:
+Service Accounts support four credential flows:
 
 ### 1. Third-party OAuth 2.1 for a Service Account
 
@@ -702,7 +702,7 @@ The response returns `access_token`, `token_type: "Bearer"`, `expires_in` (clamp
 
 ### 3. Identity Assertion JWT Authorization Grant (ID-JAG / XAA)
 
-Enterprise IdPs that support `draft-ietf-oauth-identity-assertion-authz-grant` can issue a DPoP-bound ID-JAG (`typ: "oauth-id-jag+jwt"`, carrying `cnf.jkt`, `aud: "https://uts.kiloapps.io"`, `client_id: "bot-sa-<uuid>"`, `resource: "https://ai-gateway.kilo.ai"`, `iat`, `exp`, `jti`) and exchange it at `POST https://uts.kiloapps.io/token` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion=$ID_JAG`, `client_id=bot-sa-<uuid>`, and a matching `DPoP` proof header. Trust is evaluated against the Service Account's active **OIDC Trust Policies**; the response returns a short-lived `kilo-gateway:inference` access token with no refresh token.
+Enterprise IdPs that support `draft-ietf-oauth-identity-assertion-authz-grant` can issue a DPoP-bound ID-JAG (`typ: "oauth-id-jag+jwt"`, carrying `cnf.jkt`, `aud: "https://uts.kiloapps.io"`, `client_id: "bot-sa-<uuid>"`, `resource: "https://ai-gateway.kilo.ai"`, `iat`, `exp`, `jti`) and exchange it at `POST https://uts.kiloapps.io/token` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion=$ID_JAG`, `client_id=bot-sa-<uuid>`, and a matching `DPoP` proof header (unlike interactive third-party `authorization_code`/`refresh_token`/`device_code` grants, the `jwt-bearer` grant requires a `DPoP` proof to verify the ID-JAG's `cnf.jkt` sender constraint). Trust is evaluated against the Service Account's active **OIDC Trust Policies**; the response returns a short-lived `kilo-gateway:inference` access token with no refresh token.
 
 ### 4. Service-Account API keys (`kilo_bot_...`)
 
@@ -716,7 +716,7 @@ For environments that cannot use OAuth or external OIDC, org owners and admins c
 
 UTS is an OpenID Connect Core 1.0 provider for third-party public clients using the authorization code flow with PKCE (`S256`).
 
-- **Discovery:** `GET https://uts.kiloapps.io/.well-known/openid-configuration` publishes the OpenID Provider metadata (`userinfo_endpoint`, `end_session_endpoint`, `backchannel_logout_supported: false`, `backchannel_logout_session_supported: false`, `subject_types_supported: ["public"]`, `id_token_signing_alg_values_supported: ["EdDSA"]`, `claims_supported`, and `request_parameter_supported` / `request_uri_parameter_supported` / `claims_parameter_supported: false`).
+- **Discovery:** `GET https://uts.kiloapps.io/.well-known/openid-configuration` publishes the OpenID Provider metadata (`userinfo_endpoint`, `end_session_endpoint`, `backchannel_logout_supported: false`, `backchannel_logout_session_supported: false`, `subject_types_supported: ["public"]`, `id_token_signing_alg_values_supported: ["EdDSA"]`, `claims_supported`, and `request_parameter_supported` / `request_uri_parameter_supported` / `claims_parameter_supported: false`, where `request_uri_parameter_supported: false` refers to remote HTTPS JAR request-object URIs rather than RFC 9126 PAR `urn:ietf:params:oauth:request_uri:...` values).
 - **Scopes:** Include `openid` (and optionally `email`) in `scope`. `email` without `openid` is rejected with `invalid_scope`. `profile` claims are not served by UTS.
 - **ID Token:** On `authorization_code` exchange (and `refresh_token` refresh when the OIDC scope is included), `/token` returns an EdDSA-signed `id_token` (`typ: JWT`) verifiable against `https://uts-feed.kiloapps.io/.well-known/jwks.json`. Claims include `iss`, `sub` (public Kilo account UUID), `aud` (your `client_id`), `exp` (10 minutes), `iat`, `auth_time`, `amr`, `at_hash` (left half / 256 bits of `SHA-512(access_token)` per OIDC Core §3.1.3.6 / RFC 8037 Ed25519), `nonce` (echoed from `/authorize` on code exchange), and `email` / `email_verified` when `email` was granted.
 - **UserInfo:** Call `GET` or `POST https://uts.kiloapps.io/userinfo` with `Authorization: Bearer <oidc_access_token>` (CORS-enabled with `Cache-Control: no-store`). The endpoint verifies live account, grant family, and signing-key revocation status on every request and returns `{ "sub": "..." }` (plus `"email"` and `"email_verified"` when `email` was granted). Passing an `id_token` or a gateway access token returns `401`.
