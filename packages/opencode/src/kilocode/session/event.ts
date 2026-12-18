@@ -20,6 +20,16 @@ export const KiloSessionEvent = {
       sessionID: SessionID,
       parentID: Schema.optional(SessionID),
       reason: CloseReason,
+      turnId: Schema.optional(MessageID),
+      requestedModel: Schema.optional(
+        Schema.Struct({
+          providerID: Schema.String,
+          modelID: Schema.String,
+          variant: Schema.optional(Schema.String),
+        }),
+      ),
+      isAuto: Schema.optional(Schema.Boolean),
+      continuationIds: Schema.optional(Schema.Array(MessageID)),
     }),
   ),
   // FIFO snapshot of queued (waiting, not-yet-running)

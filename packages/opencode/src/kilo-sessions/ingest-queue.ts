@@ -47,7 +47,13 @@ export namespace IngestQueue {
       }
     | {
         type: "session_close"
-        data: { reason: CloseReason }
+        data: {
+          reason: CloseReason
+          turnId?: string
+          requestedModel?: { providerID: string; modelID: string; variant?: string }
+          isAuto?: boolean
+          continuationIds?: readonly string[]
+        }
       }
     | {
         type: "session_status"
@@ -192,7 +198,7 @@ export namespace IngestQueue {
       if (item.type === "session") return "session"
       if (item.type === "session_diff") return "session_diff"
       if (item.type === "session_open") return "session_open"
-      if (item.type === "session_close") return "session_close"
+      if (item.type === "session_close") return item.data.turnId ? `session_close:${item.data.turnId}` : "session_close"
       if (item.type === "session_status") {
         return item.data.transitionId ? `session_status:${item.data.transitionId}` : "session_status"
       }

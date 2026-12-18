@@ -809,7 +809,18 @@ export namespace KiloSessions {
             return ingest.sync(sessionID, [{ type: "session_open", data: {} }])
           })
           watch(Session.Event.TurnClose, (evt) =>
-            ingest.sync(evt.properties.sessionID, [{ type: "session_close", data: { reason: evt.properties.reason } }]),
+            ingest.sync(evt.properties.sessionID, [
+              {
+                type: "session_close",
+                data: {
+                  reason: evt.properties.reason,
+                  turnId: evt.properties.turnId,
+                  requestedModel: evt.properties.requestedModel,
+                  isAuto: evt.properties.isAuto,
+                  continuationIds: evt.properties.continuationIds,
+                },
+              },
+            ]),
           )
 
           const { AppRuntime } = yield* Effect.promise(() => import("@/effect/app-runtime"))

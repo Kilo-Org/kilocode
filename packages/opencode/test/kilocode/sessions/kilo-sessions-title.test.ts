@@ -12,6 +12,7 @@ import { Config } from "../../../src/config/config"
 import { KiloSessions } from "../../../src/kilo-sessions/kilo-sessions"
 import { serveAccount } from "../../../src/kilocode/account/serve"
 import { AccountError } from "../../../src/kilocode/account/uts"
+import { MessageID } from "../../../src/session/schema"
 import { Session } from "../../../src/session/session"
 import { TestConfig } from "../../fixture/config"
 import { TestInstance } from "../../fixture/fixture"
@@ -104,6 +105,44 @@ it.instance("syncs shared worktree diff bytes with the scoped token and no clien
     )
     expect(request.body?.data).toContainEqual({ type: "session_diff", data: diff })
     expect(request.authorization).toBe("Bearer scoped-uts-fixture")
+  }).pipe(Effect.provide(layer))
+})
+
+it.instance("maps turn identity into session_close ingest payloads", () => {
+  const { requests } = install()
+  return Effect.gen(function* () {
+    const instance = yield* TestInstance
+    const kilo = yield* KiloSessions.Service
+    const session = yield* (yield* Session.Service).create({})
+    yield* kilo.init()
+    yield* Effect.promise(() => KiloSessions.bootstrap(session.id))
+
+    const identity = {
+      turnId: MessageID.make("msg_A"),
+      requestedModel: { providerID: "anthropic", modelID: "claude-sonnet-4.5", variant: "high" },
+      isAuto: false,
+      continuationIds: [MessageID.make("msg_B")],
+    }
+    const Close = z.object({ type: z.literal("session_close"), data: z.unknown() })
+    const cases = [{ reason: "completed", ...identity }, { reason: "completed" }] as const
+    for (const [index, data] of cases.entries()) {
+      GlobalBus.emit("event", {
+        directory: instance.directory,
+        payload: { type: Session.Event.TurnClose.type, properties: { sessionID: session.id, ...data } },
+      })
+      const payload = yield* pollWithTimeout(
+        Effect.sync(() =>
+          requests
+            .filter((request) => request.path === `/api/session/${session.id}/ingest`)
+            .flatMap((request) => request.body?.data ?? [])
+            .filter((item) => Close.safeParse(item).success)
+            .at(index),
+        ),
+        "session_close was not sent",
+        "5 seconds",
+      )
+      expect(payload).toStrictEqual({ type: "session_close", data })
+    }
   }).pipe(Effect.provide(layer))
 })
 
