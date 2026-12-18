@@ -65,7 +65,11 @@ Kilo prints a verification URL and a code. Open the URL in a browser on any devi
 
 In VS Code, the sign-in card shows a code and verification URL that you approve in your browser. Remote VS Code windows (SSH, containers, Codespaces) use device-code authorization and forward approval links to your local browser.
 
-If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo may prompt you to complete your organization's SSO during or right after sign-in. See [SSO](/docs/collaborate/enterprise/sso) for organization setup. If authorization of an optional default organization is not completed, the CLI remains signed in to your personal account and prints the command to authorize the organization later. If your account requires an organization, you must authorize it to finish signing in.
+If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo may prompt you to complete your organization's SSO during or right after sign-in. See [SSO](/docs/collaborate/enterprise/sso) for organization setup.
+
+- When you run `kilo account login`, you must authorize a required organization to finish signing in.
+- In VS Code and the TUI, sign-in completes in a fail-closed organization-required state until you select and authorize the organization in the VS Code **Profile** selector, the TUI sign-in prompt, or `/teams`.
+- If authorization of an optional default organization is not completed, the CLI remains signed in to your personal account and prints the command to authorize the organization later.
 
 ## Switch organizations
 
@@ -74,10 +78,12 @@ If you belong to one or more Kilo organizations, you can choose which organizati
 ### VS Code
 
 1. Open your Kilo account **Profile** view.
-2. Use the organization selector. Organization accounts label it **Organization policy**; other accounts label it **Account**.
+2. Use the organization selector. When organization policy applies to your account, the selector is labeled **Organization policy**; otherwise it is labeled **Account**. The current value shows the organization name or **Personal Account**. If a required selection is still missing, the selector shows **Select an organization**; if a saved selection is no longer listed, it shows **Unavailable account**.
 3. Select an organization or **Personal Account** when your account allows it. Selecting **Personal Account**, or switching to an organization whose policy grant is cached (or can be minted silently), completes without opening your browser. Only organizations that need fresh authorization require approval in the browser.
 
-The selector remembers the organization for the current workspace so that workspace's CLI restores it the next time it starts. Signing out clears the workspace choice. Remote VS Code windows show a device code to confirm the change in your browser. Organizations you switch away from are cached locally, so returning to an organization you already authorized does not open the browser again.
+When approval is required, an inline challenge card shows the status and provides **Open Browser** and **Cancel**. For a device-code challenge, the card also shows a copyable code and a countdown. Remote VS Code windows use device-code authorization and forward approval links to your local browser.
+
+The selector remembers the organization for the current workspace so that workspace's CLI restores it the next time it starts. Signing out clears the workspace choice. A new window or workspace without a saved choice starts from the account's last selected window organization. Organizations you switch away from are cached locally, so returning to an organization you already authorized does not open the browser again.
 
 ### CLI
 
