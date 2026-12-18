@@ -836,6 +836,26 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.19] - 2026-12-18
+
+### Added
+- feat(core): add display metadata fields to v2 model schema by @rgbkrk in https://github.com/Kilo-Org/kilocode/pull/17277
+- feat(account): support RFC 9449 DPoP-Nonce retry in UTS client by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17293
+
+### Fixed
+- fix(jetbrains): harden signed changelog updates by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17298
+- fix(cli): enforce MCP policy in code mode by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17299
+
+### Changed
+- test(cli): wait for running tool part before snapshotting goal transcript by @rgbkrk in https://github.com/Kilo-Org/kilocode/pull/17275
+- docs(kilo-docs): remove retired Auto-Triage page and add redirect by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17295
+- docs(tools): align tool overview and semantic_search docs with runtime behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17296
+- test(schema): tighten Model.Fact and display metadata contract tests by @rgbkrk in https://github.com/Kilo-Org/kilocode/pull/17294
+- docs(gateway): document PAR, RAR, RFC 9470, ID-JAG, and OIDC logout by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17291
+- docs: fix Cost Controls guide settings references, add Session Cost Alert, and resolve example contradictions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17297
+- docs(mcp): document Streamable HTTP transport and SSE deprecation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17300
+
+
 ## [7.2.1-rc.17] - 2026-12-17
 
 ### Added
