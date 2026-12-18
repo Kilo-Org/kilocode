@@ -35,6 +35,12 @@ export function applyEntry(draft: ModelV2Info, entry: TinkerEntry): void {
   draft.status = "active"
   draft.enabled = true
   draft.limit = { context: base.context, output: base.output }
+  delete draft.description
+  delete draft.subtitle
+  delete draft.facts
+  if (entry.description) draft.description = entry.description
+  if (entry.subtitle) draft.subtitle = entry.subtitle
+  if (entry.facts.length > 0) draft.facts = entry.facts.map((fact) => ({ label: fact.label, value: fact.value }))
 }
 
 function text(value: unknown): string | undefined {

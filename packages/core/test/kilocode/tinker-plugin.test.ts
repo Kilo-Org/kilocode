@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
 import { Effect } from "effect"
+import { Model } from "@opencode-ai/schema/model"
 import { Catalog } from "@opencode-ai/core/catalog"
 import { EventV2 } from "@opencode-ai/core/event"
 import { Integration } from "@opencode-ai/core/integration"
 import { DEFAULT_BASES } from "@opencode-ai/core/kilocode/tinker/catalog"
-import { makeTinkerPlugin } from "@opencode-ai/core/kilocode/tinker/plugin"
+import { applyEntry, makeTinkerPlugin } from "@opencode-ai/core/kilocode/tinker/plugin"
 import { PluginV2 } from "@opencode-ai/core/plugin"
 import { PluginHost } from "@opencode-ai/core/plugin/host"
 import { ProviderPlugins } from "@opencode-ai/core/plugin/provider"
@@ -43,12 +44,18 @@ beforeAll(() => {
               base_model: "thinkingmachines/Inkling-2-Small:peft:262144",
               time: "2026-12-12T04:00:00Z",
               expires_at: null,
+              size_bytes: 536_870_912,
+              public: false,
             },
           ],
           next_cursor: null,
         })
       }
-      if (url.pathname === "/api/v1/training_runs") return Response.json({ training_runs: [] })
+      if (url.pathname === "/api/v1/training_runs") {
+        return Response.json({
+          training_runs: [{ training_run_id: "run-1:train:0", lora_rank: 32 }],
+        })
+      }
       if (url.pathname === "/serve/v1/models") return Response.json({ object: "list", data: [] })
       return new Response("not found", { status: 404 })
     },
@@ -65,6 +72,7 @@ const plugin = () =>
     servingUrl: `${origin}/serve/v1`,
     restUrl: origin,
     serverlessUrl: `${origin}/serverless.json`,
+    now: Date.UTC(2026, 11, 17),
     cache: false,
     fetch: (input, init) => fetch(input, init),
   })
@@ -86,10 +94,6 @@ const addPlugin = Effect.fn(function* () {
   yield* plugin()
     .effect(host)
     .pipe(Effect.provideService(EventV2.Service, events), Effect.provideService(Integration.Service, integration))
-})
-
-const servingConfig = () => ({
-  api: { type: "aisdk", package: "@ai-sdk/openai-compatible", url: `${origin}/serve/v1` },
 })
 
 function withEnv<A, E, R>(value: string | undefined, effect: () => Effect.Effect<A, E, R>) {
@@ -156,6 +160,12 @@ describe("Tinker v2 plugin", () => {
         ])
         expect(glm?.capabilities.input).toEqual(["text"])
         expect(glm?.cost.at(0)?.cache.read).toBe(0.756)
+        expect(glm?.description).toBe("Tinker Serving base model")
+        expect(glm?.subtitle).toBe("Base serving model")
+        expect(glm?.facts).toEqual([
+          { label: "Cache read", value: "$0.76/1M" },
+          { label: "Vision", value: "Text only" },
+        ])
         expect(requests).toHaveLength(0)
       }),
     ),
@@ -186,6 +196,16 @@ describe("Tinker v2 plugin", () => {
           "max",
         ])
         expect(model?.limit).toEqual({ context: 262_144, output: 65_536 })
+        expect(model?.description).toBe("Inkling 2 Small · Expires: Never · 2026-12-12")
+        expect(model?.subtitle).toBe("Inkling 2 Small · Dec 12")
+        expect(model?.facts).toEqual([
+          { label: "Base model", value: "Inkling 2 Small" },
+          { label: "Adapter", value: "LoRA r=32" },
+          { label: "Size", value: "512 MB" },
+          { label: "Expires", value: "Never" },
+          { label: "Visibility", value: "Private" },
+          { label: "Created", value: "2026-12-12" },
+        ])
         expect(requests.find((item) => item.path === "/api/v1/checkpoints/search")?.key).toBe("tml-env-key")
         expect(requests.find((item) => item.path === "/serve/v1/models")?.auth).toBe("Bearer tml-env-key")
       }),
@@ -229,5 +249,57 @@ describe("Tinker v2 plugin", () => {
         expect(requests.some((item) => item.key === "tml-stored-key")).toBe(true)
       }),
     ),
+  )
+
+  it.effect("applyEntry copies facts and clears absent display metadata on reload", () =>
+    Effect.sync(() => {
+      expect(ModelV2.Fact).toBe(Model.Fact)
+      const base = DEFAULT_BASES.at(0)
+      if (!base) throw new Error("expected default Tinker base")
+      const draft = {
+        ...ModelV2.Info.empty(tinker, ModelV2.ID.make(base.id)),
+        variants: [],
+        cost: [],
+        capabilities: { tools: false, input: [], output: [] },
+        request: { headers: {}, body: {} },
+        time: { released: 0 },
+        description: "stale description",
+        subtitle: "stale subtitle",
+        facts: [{ label: "Stale", value: "yes" }],
+      }
+      const facts = [{ label: "Vision", value: "Supported" }]
+      applyEntry(draft, {
+        id: base.id,
+        name: base.name,
+        base,
+        kind: "base",
+        description: "Base model",
+        subtitle: "Serverless",
+        facts,
+        releaseDate: "",
+      })
+      expect(draft.description).toBe("Base model")
+      expect(draft.subtitle).toBe("Serverless")
+      expect(draft.facts).toEqual([{ label: "Vision", value: "Supported" }])
+      expect(draft.facts).not.toBe(facts)
+      expect(draft.facts?.at(0)).not.toBe(facts.at(0))
+
+      applyEntry(draft, {
+        id: base.id,
+        name: base.name,
+        base,
+        kind: "base",
+        description: "",
+        subtitle: "",
+        facts: [],
+        releaseDate: "",
+      })
+      expect(draft.description).toBeUndefined()
+      expect(draft.subtitle).toBeUndefined()
+      expect(draft.facts).toBeUndefined()
+      expect("description" in draft).toBe(false)
+      expect("subtitle" in draft).toBe(false)
+      expect("facts" in draft).toBe(false)
+    }),
   )
 })

@@ -9146,6 +9146,11 @@ export type ModelCost = {
   }
 }
 
+export type ModelFact = {
+  label: string
+  value: string
+}
+
 export type ModelV2Info = {
   id: string
   providerID: string
@@ -9182,6 +9187,9 @@ export type ModelV2Info = {
     input?: number
     output: number
   }
+  description?: string
+  subtitle?: string
+  facts?: Array<ModelFact>
 }
 
 export type ProviderAisdk = {
