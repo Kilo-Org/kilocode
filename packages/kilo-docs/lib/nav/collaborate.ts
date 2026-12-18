@@ -27,6 +27,10 @@ export const CollaborateNav: NavSection[] = [
       },
       { href: "/collaborate/teams/billing", children: "Billing" },
       { href: "/collaborate/teams/analytics", children: "Analytics" },
+      {
+        href: "/collaborate/teams/service-accounts",
+        children: "Service Accounts",
+      },
     ],
   },
   {

@@ -34,6 +34,7 @@ Kilo Code's paid plans provide powerful team management features:
 - [**Analytics**](/docs/collaborate/teams/analytics) — Usage insights and trends
 - [**Billing**](/docs/collaborate/teams/billing) — Manage payments and invoices
 - [**Custom Modes for Organizations**](/docs/collaborate/teams/custom-modes-org) — Share custom modes across your team
+- [**Service Accounts**](/docs/collaborate/teams/service-accounts) — Create dedicated accounts for background inference, integrations, and CI/CD
 
 ## Enterprise
 
