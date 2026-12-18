@@ -123,6 +123,15 @@ internal class ActiveListRenderer(
         bodyHeight = height
     }
 
+    @RequiresEdt
+    fun preferredWidth(list: JList<out ActiveItem>, value: ActiveItem, index: Int): Int {
+        val sectionTitle = activeListSectionTitle(model.items, index)
+        syncHeader(sectionTitle, index)
+        if (value is ActiveGap) return top.preferredSize.width
+        val state = state(list, value, index, false, false).copy(actionsVisible = true)
+        return maxOf(top.preferredSize.width, body.bodyPreferredWidth(state))
+    }
+
     /** Hit regions of the row body's buttons, in cell coordinates. */
     fun buttons(x: Int, y: Int): List<ActiveHit> {
         val origin = SwingUtilities.convertPoint(body, 0, 0, this)

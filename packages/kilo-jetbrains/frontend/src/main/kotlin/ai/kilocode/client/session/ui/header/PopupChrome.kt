@@ -9,8 +9,10 @@ import com.intellij.ui.components.JBList
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
+import java.awt.Dimension
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 /** Shared native-popup surface, list padding, and header insets for session toolbar controls. */
 internal object PopupChrome {
@@ -41,6 +43,21 @@ internal object PopupChrome {
             val minimum = ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE.height + button.top + button.bottom
             height = maxOf(height, minimum + bar.top + bar.bottom)
         }
+    }
+
+    /** Fit every row when possible, but never let the popup exceed two-thirds of the IDE frame. */
+    @RequiresEdt
+    fun fit(list: ActiveList, minimum: Int, head: JComponent, anchor: JComponent) {
+        val frame = SwingUtilities.getWindowAncestor(anchor)?.size?.takeIf { it.width > 0 && it.height > 0 }
+            ?: SwingUtilities.getRootPane(anchor)?.size?.takeIf { it.width > 0 && it.height > 0 }
+        val limit = frame?.width?.let { it * 2 / 3 } ?: Int.MAX_VALUE
+        val available = frame?.height?.let { it * 2 / 3 - head.preferredSize.height } ?: Int.MAX_VALUE
+        fun measure(bar: Boolean) = maxOf(minimum, list.preferredWidth(bar), head.preferredSize.width)
+            .coerceAtMost(limit)
+        val initial = measure(false)
+        val width = measure(list.preferredHeight(initial) > available)
+        val preferred = list.preferredHeight(width)
+        list.preferredSize = Dimension(width, preferred.coerceAtMost(available.coerceAtLeast(0)))
     }
 
     class Label @RequiresEdt constructor(text: String, style: SessionEditorStyle, right: Boolean = false) : PlainLabel(text) {

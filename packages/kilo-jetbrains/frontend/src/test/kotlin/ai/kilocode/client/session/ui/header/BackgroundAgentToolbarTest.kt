@@ -26,6 +26,7 @@ import java.awt.Point
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
+import javax.swing.JRootPane
 import javax.swing.SwingUtilities
 
 class BackgroundAgentToolbarTest : BasePlatformTestCase() {
@@ -357,11 +358,11 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test live popup grows to the scroll cap and shrinks back to one row`() {
+    fun `test live popup fits every row until reaching two thirds of the frame`() {
         val toolbar = toolbar()
         val one = listOf(agent("a", BackgroundAgentStatus.RUNNING))
         toolbar.update(one)
-        layout(toolbar, 400)
+        val root = layout(toolbar, 400)
         val popup = checkNotNull(capturePopup { click(checkNotNull(toolbar.triggerAvatar("a"))) })
         try {
             val list = Tree(popup.content).activeList()
@@ -370,10 +371,11 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
 
             toolbar.update((1..3).map { agent("j$it", BackgroundAgentStatus.RUNNING) })
             assertTrue(list.preferredSize.height > initial)
+            assertEquals(list.preferredHeight(list.preferredSize.width), list.preferredSize.height)
             assertTrue(popup.size.height > height)
 
             toolbar.update((1..40).map { agent("j$it", BackgroundAgentStatus.RUNNING) })
-            assertEquals(JBUI.scale(300), list.preferredSize.height)
+            assertEquals(root.height * 2 / 3, popup.size.height)
             assertEquals(list.parent.preferredSize, popup.size)
 
             toolbar.update(one)
@@ -381,6 +383,32 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
             assertEquals(height, popup.size.height)
         } finally {
             toolbar.closePopup()
+        }
+    }
+
+    fun `test live popup expands to the widest agent until reaching two thirds of the frame`() {
+        val toolbar = toolbar()
+        toolbar.update(listOf(agent("a", BackgroundAgentStatus.RUNNING, title = "Short agent")))
+        val root = layout(toolbar, 1200)
+        val popup = checkNotNull(capturePopup { click(checkNotNull(toolbar.triggerAvatar("a"))) })
+        try {
+            val list = Tree(popup.content).activeList()
+            val initial = list.parent.preferredSize.width
+            assertEquals(JBUI.scale(380), initial)
+
+            toolbar.update(
+                listOf(agent("a", BackgroundAgentStatus.RUNNING, title = "Plan a picnic location everyone can reach comfortably")),
+            )
+            val resized = list.parent.preferredSize.width
+            assertTrue("resized=$resized measured=${list.preferredWidth()} initial=$initial", resized > initial)
+            assertEquals(resized, popup.size.width)
+
+            toolbar.update(
+                listOf(agent("a", BackgroundAgentStatus.RUNNING, title = "Extremely wide background agent ".repeat(100))),
+            )
+            assertEquals(root.width * 2 / 3, popup.size.width)
+        } finally {
+            popup.cancel()
         }
     }
 
@@ -453,10 +481,15 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         }
     }
 
-    private fun layout(toolbar: BackgroundAgentToolbar, width: Int) {
+    private fun layout(toolbar: BackgroundAgentToolbar, width: Int, height: Int = 600): JRootPane {
+        val root = JRootPane()
+        root.contentPane.layout = null
+        root.contentPane.add(toolbar)
+        root.setSize(width, height)
         toolbar.setSize(width, 40)
         toolbar.doLayout()
         layoutTree(toolbar)
+        return root
     }
 
     private fun layoutTree(component: Component) {

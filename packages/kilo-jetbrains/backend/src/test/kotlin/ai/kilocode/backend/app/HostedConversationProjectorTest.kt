@@ -87,7 +87,7 @@ class HostedConversationProjectorTest {
     fun `assistant message projects text reasoning and tool with stable ids`() {
         val events = project(
             "conversation.message.updated",
-            """{"properties":{"sessionID":"ses_1","message":{"id":"msg_a","type":"assistant","time":{"created":20,"completed":30},"agent":"build","model":{"providerID":"kilo","id":"m"},
+            """{"properties":{"sessionID":"ses_1","parentID":"msg_u","message":{"id":"msg_a","type":"assistant","time":{"created":20,"completed":30},"agent":"build","model":{"providerID":"kilo","id":"m"},
             "content":[
               {"type":"text","text":"answer"},
               {"type":"reasoning","text":"thinking"},
@@ -96,6 +96,7 @@ class HostedConversationProjectorTest {
         )
         val info = assertIs<ChatEventDto.MessageUpdated>(events[0]).info
         assertEquals("assistant", info.role)
+        assertEquals("msg_u", info.parentID)
         assertEquals(30.0, info.time.completed)
         val byId = parts(events).associateBy { it.id }
         assertEquals("answer", byId["msg_a_000000"]?.text)
@@ -192,10 +193,14 @@ class HostedConversationProjectorTest {
 
     @Test
     fun `delta before any message announces a minimal assistant message first`() {
-        val events = project("conversation.event", delta("msg_x", 0, "solo"))
+        val events = project(
+            "conversation.event",
+            """{"properties":{"sessionID":"ses_1","event":{"type":"session.text.delta","data":{"assistantMessageID":"msg_x","parentID":"msg_u","ordinal":0,"delta":"solo"}}}}""",
+        )
         val info = assertIs<ChatEventDto.MessageUpdated>(events[0]).info
         assertEquals("msg_x", info.id)
         assertEquals("assistant", info.role)
+        assertEquals("msg_u", info.parentID)
         assertEquals("msg_x_000000", assertIs<ChatEventDto.PartDelta>(events.last()).partID)
         // A repeated delta does not re-announce the message.
         assertTrue(project("conversation.event", delta("msg_x", 0, "!")).none { it is ChatEventDto.MessageUpdated })

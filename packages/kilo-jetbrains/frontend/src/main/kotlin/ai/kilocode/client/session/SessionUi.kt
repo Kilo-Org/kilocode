@@ -23,6 +23,7 @@ import ai.kilocode.client.plugin.KiloDocs
 import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.board.SessionBoardDialog
 import ai.kilocode.client.session.model.FileAttachment
+import ai.kilocode.client.session.model.Message
 import ai.kilocode.client.session.model.Notice
 import ai.kilocode.client.session.model.PromptAttachment
 import ai.kilocode.client.session.model.SessionModelEvent
@@ -204,6 +205,10 @@ class SessionUi(
     // count baseline would be permanently too high for the next send.
     private var pendingSend: Set<String>? = null
     private var pendingMessage: String? = null
+    // The backend persists queued user messages before their turns start. Release the retained draft
+    // on persistence, but keep their to-do dismissal pending until an assistant message starts the turn.
+    private var pendingQueued = false
+    private val queuedTodos = mutableSetOf<String>()
     private var historyReady = false
     private data class Handoff(
         val message: String,
@@ -1163,11 +1168,15 @@ class SessionUi(
 
                 is SessionModelEvent.MessageAdded -> {
                     confirmPendingSend()
+                    confirmQueuedTodo(event.info, hosted || hostedRef)
                     syncDock()
                     refreshBoardIfEmpty()
                 }
 
-                is SessionModelEvent.MessageUpdated -> confirmPendingSend()
+                is SessionModelEvent.MessageUpdated -> {
+                    confirmPendingSend()
+                    confirmQueuedTodo(event.info, false)
+                }
 
                 is SessionModelEvent.MessageRemoved,
                 is SessionModelEvent.HistoryLoaded,
@@ -1179,6 +1188,9 @@ class SessionUi(
                     // so re-check here too; otherwise the retained draft would linger until the
                     // next submit.
                     confirmPendingSend()
+                    if (event is SessionModelEvent.MessageRemoved) queuedTodos.remove(event.id)
+                    if (event is SessionModelEvent.Cleared) queuedTodos.clear()
+                    confirmQueuedTodo()
                     syncDock()
                     // Covers opening a session with an existing board, and this session's own first
                     // board post; a subagent's post is caught by the busy->idle probe instead.
@@ -1393,6 +1405,7 @@ class SessionUi(
         if (command != null) {
             pendingSend = userMessageIds()
             pendingMessage = item?.message
+            pendingQueued = controller.model.state.isBusy()
             item?.started?.invoke(text)
             if (clearDraft) prompt.clear()
             controller.command(command.first, command.second, files, select, item?.message)
@@ -1431,6 +1444,7 @@ class SessionUi(
             // the transcript already). A queued send baselines the in-flight turn's message, so that
             // turn cannot be mistaken for confirmation of this one.
             pendingSend = userMessageIds()
+            pendingQueued = controller.model.state.isBusy()
             if (preparationFailure != null) {
                 preparationFailure = null
                 messageBody.setPreparationFailure(null)
@@ -1459,15 +1473,48 @@ class SessionUi(
         syncHandoff()
         val baseline = pendingSend ?: return
         val message = pendingMessage
-        val confirmed = if (message == null) {
-            userMessageIds().any { it !in baseline }
+        val candidate = if (message == null) {
+            controller.model.messages().firstOrNull {
+                it.info.role == "user" && it.info.id !in baseline && !controller.model.isOptimistic(it.info.id)
+            }?.info?.id
         } else {
-            controller.model.message(message)?.info?.role == "user" && !controller.model.isOptimistic(message)
+            controller.model.message(message)?.takeIf {
+                it.info.role == "user" && !controller.model.isOptimistic(message)
+            }?.info?.id
         }
-        if (!confirmed) return
+        if (candidate == null) return
+        if (pendingQueued) queuedTodos.add(candidate) else todoToolbar?.dismissCompleted()
+        pendingQueued = false
         pendingSend = null
         pendingMessage = null
         prompt.clearLastSubmission()
+    }
+
+    @RequiresEdt
+    private fun confirmQueuedTodo() {
+        val id = controller.model.messages().firstNotNullOfOrNull { message ->
+            message.info.parentID?.takeIf { message.info.role == "assistant" && it in queuedTodos }
+        } ?: return
+        queuedTodos.remove(id)
+        todoToolbar?.dismissCompleted()
+    }
+
+    @RequiresEdt
+    private fun confirmQueuedTodo(message: Message, fallback: Boolean) {
+        if (message.info.role != "assistant") return
+        val parent = message.info.parentID?.takeIf { it.isNotBlank() }
+        if (parent != null) {
+            if (queuedTodos.remove(parent)) todoToolbar?.dismissCompleted()
+            return
+        }
+        // A hosted delta can announce a provisional assistant before Cloud supplies parentID. Only
+        // consume the oldest queued marker if this first announcement actually hides completed work.
+        if (!fallback) return
+        val id = queuedTodos.firstOrNull() ?: return
+        val toolbar = todoToolbar ?: return
+        val visible = toolbar.isVisible
+        toolbar.dismissCompleted()
+        if (visible && !toolbar.isVisible) queuedTodos.remove(id)
     }
 
     @RequiresEdt
