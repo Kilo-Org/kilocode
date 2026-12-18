@@ -67,9 +67,10 @@ Kilo automatically applies prompt caching on supported providers. Repeated conte
 
 ## Rate Limits
 
-- **Free models** (`kilo-auto/free`): 100 requests per hour per IP.
-- **Paid models**: Kilo does not impose gateway-level rate limits on paid traffic. However, [org-level per-user daily spending limits](/docs/gateway/usage-and-billing) and upstream provider rate limits can still apply.
+- **Free models** (including `kilo-auto/free`): Requests count toward a shared allowance per account when signed in or per IP address when anonymous.
+- **Paid models**: The gateway limits requests per account. Upstream providers may also apply rate limits.
 
+See [Gateway rate limiting](/docs/gateway/usage-and-billing#rate-limiting) for how to handle HTTP 429 responses.
 
 ## How Costs Are Calculated
 
