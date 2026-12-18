@@ -20,14 +20,15 @@ Kilo's **Code Reviews** feature automatically analyzes your pull or merge reques
 
 | Platform | Integration Type | Details |
 |---|---|---|
-| GitHub | GitHub App | [GitHub Setup Guide](./github) |
-| GitLab | OAuth or PAT | [GitLab Setup Guide](./gitlab) |
+| GitHub | GitHub App | [GitHub Setup Guide](/docs/automate/code-reviews/github) |
+| GitLab | OAuth or PAT | [GitLab Setup Guide](/docs/automate/code-reviews/gitlab) |
+| Bitbucket Cloud | Organization Workspace Access Token | [Bitbucket Setup Guide](/docs/automate/code-reviews/bitbucket) |
 
 ## Prerequisites
 
 Before enabling Code Reviews:
 
-- **A platform integration must be configured:** Connect your GitHub or GitLab account via the [Integrations page](https://app.kilo.ai/integrations) so that the Review Agent can access your repositories. See the [Integration setup guide](/docs/automate/integrations) for detailed instructions.
+- **A platform integration must be configured:** Connect your GitHub, GitLab, or Bitbucket Cloud account via the [Integrations page](https://app.kilo.ai/integrations) so that the Review Agent can access your repositories. Bitbucket Cloud is available for organization accounts only. See the [Integration setup guide](/docs/automate/integrations) for detailed instructions.
 - **Kilo Code credits:** The AI model uses credits when analyzing your code.
 
 ## Cost
@@ -67,8 +68,9 @@ Organization reviews use the organization as the owner. A member's personal bala
 
 Once configured, the Review Agent runs automatically on PR/MR events. For platform-specific setup, see:
 
-- [GitHub Code Reviews](./github)
-- [GitLab Code Reviews](./gitlab)
+- [GitHub Code Reviews](/docs/automate/code-reviews/github)
+- [GitLab Code Reviews](/docs/automate/code-reviews/gitlab)
+- [Bitbucket Cloud Code Reviews](/docs/automate/code-reviews/bitbucket)
 
 ## Repository Guidance with REVIEW.md
 
@@ -174,7 +176,7 @@ When a pull request or merge request is opened or updated:
    - Risk and severity tagging
 5. Only repositories you’ve selected will trigger automatic analysis.
 
-Reviews are posted directly in your platform (GitHub or GitLab) as if coming from a team reviewer.
+Reviews are posted directly in your platform (GitHub, GitLab, or Bitbucket Cloud) as if coming from a team reviewer. Bitbucket Cloud reviews are available for organization accounts only.
 
 {% callout type="info" title="Bot-generated PRs are ignored by default" %}
 Kilo does not automatically review pull or merge requests opened by bots, such as Dependabot, Renovate, or other automation accounts. This keeps review credits and notifications focused on human-authored changes.
