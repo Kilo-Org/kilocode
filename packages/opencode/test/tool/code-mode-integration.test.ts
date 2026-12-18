@@ -340,8 +340,8 @@ describe("code mode integration (real MCP server)", () => {
       [{ kind: "mcp", key: "fixtures_add", url: REMOTE }],
       [{ kind: "mcp", key: "fixtures_get_text", url: REMOTE }],
     ])
-    // kilocode_change end
   })
+  // kilocode_change end
 
   // kilocode_change start - code mode must pin managed approval to the connected MCP client
   test("rechecks the current MCP tool client before scripted transport", async () => {
