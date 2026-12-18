@@ -7,6 +7,38 @@ import { TestCli } from "../../script/kilocode/test-cli"
 const root = path.resolve(import.meta.dir, "../..")
 
 describe("CLI subprocess test bundle", () => {
+  test("executes an explicit native CLI path directly", () => {
+    const prior = process.env[TestCli.NATIVE]
+    process.env[TestCli.NATIVE] = path.join(root, "dist", "native-kilo")
+    try {
+      expect(TestCli.command({ bin: "bun", args: ["run", "src/index.ts"] })).toEqual({
+        bin: process.env[TestCli.NATIVE],
+        args: [],
+      })
+    } finally {
+      if (prior === undefined) delete process.env[TestCli.NATIVE]
+      else process.env[TestCli.NATIVE] = prior
+    }
+  })
+
+  test("executes the JavaScript test bundle through Bun", () => {
+    const native = process.env[TestCli.NATIVE]
+    const prior = process.env[TestCli.ENV]
+    delete process.env[TestCli.NATIVE]
+    process.env[TestCli.ENV] = path.join(root, "dist", "test-cli.js")
+    try {
+      expect(TestCli.command({ bin: "bun", args: ["run", "src/index.ts"] })).toEqual({
+        bin: process.execPath,
+        args: ["run", process.env[TestCli.ENV]],
+      })
+    } finally {
+      if (native === undefined) delete process.env[TestCli.NATIVE]
+      else process.env[TestCli.NATIVE] = native
+      if (prior === undefined) delete process.env[TestCli.ENV]
+      else process.env[TestCli.ENV] = prior
+    }
+  })
+
   test(
     "starts real CLI processes from the shared bundle",
     async () => {
