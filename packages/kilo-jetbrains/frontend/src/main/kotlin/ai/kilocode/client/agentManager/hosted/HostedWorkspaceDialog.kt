@@ -226,7 +226,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     @RequiresEdt
     private fun reauthorize() {
-        val org = identity()?.second ?: return
+        val requested = identity() ?: return
+        val org = requested.second ?: return
         if (!retry.isEnabled) return
         retry.isEnabled = false
         scope.launch {
@@ -240,15 +241,17 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             }
             ui {
                 retry.isEnabled = true
+                if (identity() != requested) return@ui
                 val refusal = result?.error?.takeIf { it.resource == "organization" }
                 if (refusal != null) {
-                    val message = refusal.detail ?: profiles.error?.message
-                        ?: KiloBundle.message("profile.notice.switchUnavailable")
+                    val message = refusal.detail?.takeIf { it.isNotBlank() }
+                        ?: profiles.error?.message?.takeIf { it.isNotBlank() }
+                        ?: KiloBundle.message("hosted.workspace.profiles.failed")
                     profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
                     syncValidation()
                     return@ui
                 }
-                if (result == null || result.superseded || identity()?.second != org) return@ui
+                if (result == null || result.superseded) return@ui
                 repositories.retry()
                 reloads.tryEmit(Unit)
             }

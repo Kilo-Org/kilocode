@@ -422,6 +422,8 @@ class FakeAppRpcApi : KiloAppRpcApi {
 
     /** When set, [setOrganization] will throw this exception. */
     var organizationError: Exception? = null
+    var organizationGate: CompletableDeferred<Unit>? = null
+    val organizationAttempts = AtomicInteger()
 
     /** Directories passed to [startLogin] in order. */
     val startDirectories = mutableListOf<String?>()
@@ -543,6 +545,8 @@ class FakeAppRpcApi : KiloAppRpcApi {
 
     override suspend fun setOrganization(organizationId: String?): ProfileSyncDto {
         assertNotEdt("setOrganization")
+        organizationAttempts.incrementAndGet()
+        organizationGate?.await()
         organizationError?.let { throw it }
         orgSelections.add(organizationId)
         organizationResult?.let { return publishResult(it) }

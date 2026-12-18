@@ -906,6 +906,9 @@ class HostedStreamLifecycleTest {
             assertTrue(mock.awaitFeed(path), "initial native stream did not open")
             assertTrue(mock.awaitFeed(system), "initial system stream did not open")
             next(received) { it is ChatEventDto.Resnapshot && it.phase == "start" }
+            mock.pushFeed(path, """{"type":"session.status","properties":{"sessionID":"ses_cloud","status":{"type":"busy"}}}""")
+            assertEquals("busy", (next(received) { it is ChatEventDto.SessionStatusChanged } as ChatEventDto.SessionStatusChanged).status.type)
+            assertEquals("busy", app.hosted.statuses.value[session]?.type)
 
             mock.hostedAttach = """{"attachmentID":"wrk_att_next","session":{"providerID":"cloud","sessionID":"ses_cloud"},"expiresAt":1}"""
             app.hosted.rebindContext()
@@ -917,6 +920,7 @@ class HostedStreamLifecycleTest {
             val cloud = "/cloud-agent/event?workspace=wrk_att_next"
             assertTrue(mock.awaitFeed(native), "replacement native stream did not reopen")
             assertTrue(mock.awaitFeed(cloud), "replacement system stream did not reopen")
+            assertEquals("busy", app.hosted.statuses.value[session]?.type)
             next(received) { it is ChatEventDto.Resnapshot && it.phase == "start" }
             mock.pushFeed(native, """{"type":"session.status","properties":{"sessionID":"ses_cloud","status":{"type":"idle"}}}""")
             assertEquals("idle", (next(received) { it is ChatEventDto.SessionStatusChanged } as ChatEventDto.SessionStatusChanged).status.type)

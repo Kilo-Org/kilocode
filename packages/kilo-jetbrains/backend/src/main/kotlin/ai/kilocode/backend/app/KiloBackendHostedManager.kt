@@ -435,9 +435,6 @@ class KiloBackendHostedManager(
         synchronized(this@KiloBackendHostedManager) {
             rebind(api)
             sessions.clear()
-            permissionOwner.clear()
-            questionOwner.clear()
-            _statuses.value = emptyMap()
             val chat = this.chat
             if (started && chat != null) begin(chat)
         }

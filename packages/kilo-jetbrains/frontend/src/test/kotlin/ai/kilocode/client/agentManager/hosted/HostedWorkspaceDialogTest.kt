@@ -389,24 +389,63 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         )
 
         waitFor("The organization authorization remedy was not shown") { visible(retry()) }
-        edt { retry().doClick() }
-        waitFor("Profiles did not reload after organization authorization") { profile().isEnabled }
-        waitFor("Repositories did not reload after organization authorization") { repos.get() == 2 }
-        waitFor("The refreshed repository catalog was not shown") { options() == listOf(fresh) }
+        waitFor("The initial repository request did not start") { repos.get() == 1 && pending.get() != null }
+        try {
+            edt { retry().doClick() }
+            waitFor("Profiles did not reload after organization authorization") { profile().isEnabled }
+            waitFor("Repositories did not reload after organization authorization") { repos.get() == 2 }
+            waitFor("The refreshed repository catalog was not shown") { options() == listOf(fresh) }
 
-        assertEquals(listOf(scope.organizationID), appRpc.orgSelections)
-        assertEquals(2, calls.get())
-        assertTrue(requireNotNull(pending.get()).isCancelled)
-        edt {
-            assertFalse(retry().isVisible)
-            assertNull(requireNotNull(dialog).validationForTest())
+            assertEquals(listOf(scope.organizationID), appRpc.orgSelections)
+            assertEquals(2, calls.get())
+            assertTrue(requireNotNull(pending.get()).isCancelled)
+            edt {
+                assertFalse(retry().isVisible)
+                assertNull(requireNotNull(dialog).validationForTest())
+            }
+        } finally {
+            stale.complete(Unit)
         }
-        stale.complete(Unit)
-        coroutines.drain()
+        waitFor("The stale repository request did not complete") { requireNotNull(pending.get()).isCompleted }
         edt {
             assertEquals(listOf(fresh), options())
             assertFalse(status("failed"))
             assertNull(requireNotNull(dialog).validationForTest())
+        }
+    }
+
+    fun `test stale organization refusal does not overwrite a newer identity`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "Old organization authorization was refused",
+        ))
+        val gate = CompletableDeferred<Unit>()
+        appRpc.organizationGate = gate
+        val calls = AtomicInteger()
+        val failure = HostedWorkspaceProfileListDto(error = HostedFailureDto(
+            "organization_sign_in_required",
+            "Authorize the selected organization again to use hosted sessions",
+        ))
+        open(
+            load = { if (calls.incrementAndGet() == 1) failure else profiles },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+
+        waitFor("The organization authorization remedy was not shown") { visible(retry()) }
+        edt { retry().doClick() }
+        waitFor("Organization authorization did not start") { appRpc.organizationAttempts.get() == 1 }
+        app._state.value = app.state.value.copy(profile = ProfileDto("next@example.com", currentOrgId = "org-2"))
+        waitFor("The new identity profiles did not load") { calls.get() == 2 && edt { profile().isEnabled } }
+        gate.complete(Unit)
+        waitFor("The stale organization authorization did not finish") { appRpc.orgSelections.size == 1 }
+
+        edt {
+            assertFalse(retry().isVisible)
+            assertNull(requireNotNull(dialog).validationForTest())
+            assertTrue(profile().isEnabled)
         }
     }
 
@@ -447,6 +486,31 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         edt {
             assertTrue(retry().isVisible)
             assertTrue(retry().isEnabled)
+            assertFalse(okButton().isEnabled)
+        }
+    }
+
+    fun `test blank organization refusal keeps the actionable authorization message`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "   ",
+        ))
+        val message = "Authorize the selected organization again to use hosted sessions"
+        open(
+            load = { HostedWorkspaceProfileListDto(error = HostedFailureDto("organization_sign_in_required", message)) },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+
+        waitFor("The organization authorization remedy was not shown") { visible(retry()) }
+        edt { retry().doClick() }
+        waitFor("The organization refusal did not finish") { appRpc.orgSelections.size == 1 && edt { retry().isEnabled } }
+
+        edt {
+            assertEquals(message, requireNotNull(dialog).validationForTest()?.message)
+            assertTrue(retry().isVisible)
             assertFalse(okButton().isEnabled)
         }
     }
