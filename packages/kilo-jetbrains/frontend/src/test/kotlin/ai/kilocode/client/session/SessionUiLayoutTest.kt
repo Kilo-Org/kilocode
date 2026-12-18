@@ -244,10 +244,11 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(toolbar.isVisible)
     }
 
-    fun `test queued prompt hides todos completed before its message is persisted`() {
+    fun `test queued prompt hides completed todos only when its assistant turn starts`() {
         showMessages()
         rpc.prompts.clear()
         ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Busy("Working"))
             controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
         }
         pumpEdt()
@@ -262,6 +263,12 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(toolbar.isVisible)
 
         emit(ChatEventDto.MessageUpdated("ses_test", message("queued_todo_prompt")))
+        assertTrue(toolbar.isVisible)
+
+        emit(ChatEventDto.MessageUpdated(
+            "ses_test",
+            message("queued_todo_assistant").copy(role = "assistant", parentID = "queued_todo_prompt"),
+        ))
 
         assertFalse(toolbar.isVisible)
     }
@@ -287,6 +294,8 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         val toolbar = checkNotNull(ui.todoToolbar())
         val field = SessionUi::class.java.getDeclaredField("pendingSend").apply { isAccessible = true }
         field.set(ui, emptySet<String>())
+        val queued = SessionUi::class.java.getDeclaredField("pendingQueued").apply { isAccessible = true }
+        queued.set(ui, true)
 
         controller().prompt("Continue the task")
         val id = controller().model.messages().single { controller().model.isOptimistic(it.info.id) }.info.id
@@ -303,6 +312,13 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         pumpEdt()
 
         assertFalse(controller().model.isOptimistic(id))
+        assertTrue(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(
+                message("hosted_assistant").copy(sessionID = hosted, role = "assistant", parentID = id),
+            )
+        }
+        pumpEdt()
         assertFalse(toolbar.isVisible)
     }
 

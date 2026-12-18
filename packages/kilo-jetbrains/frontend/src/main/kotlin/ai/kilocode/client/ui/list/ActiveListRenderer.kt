@@ -128,7 +128,8 @@ internal class ActiveListRenderer(
         val sectionTitle = activeListSectionTitle(model.items, index)
         syncHeader(sectionTitle, index)
         if (value is ActiveGap) return top.preferredSize.width
-        return maxOf(top.preferredSize.width, body.bodyPreferredWidth(state(list, value, index, false, false)))
+        val state = state(list, value, index, false, false).copy(actionsVisible = true)
+        return maxOf(top.preferredSize.width, body.bodyPreferredWidth(state))
     }
 
     /** Hit regions of the row body's buttons, in cell coordinates. */
