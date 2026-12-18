@@ -35,9 +35,9 @@ The organization sidebar groups navigation into **Dashboard**, **Cloud**, and **
 - **Subscriptions** (Owners, Admins, and Billing Managers) - Manage your plan and seat allocation. See [Subscriptions and seats](#subscriptions-and-seats).
 - **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, and DoltHub for organization workflows. See [Integrations](/docs/automate/integrations).
 - **Service Accounts** (Owners and Admins) - Create dedicated accounts for background inference, shared integrations, and CI/CD pipelines. See [Organization Service Accounts](/docs/gateway/oauth#organization-service-accounts).
-- **Model Access** (Enterprise only; Owners, Admins, and Billing Managers) - Control which models and providers your team can use. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **Model Access** (Enterprise only; Owners, Admins, and Billing Managers can edit; Members have read-only access) - Control which models and providers your team can use. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 - **Custom Modes** - Share organization-specific modes with your team. See [Custom Modes for Organizations](/docs/collaborate/teams/custom-modes-org).
-- **Audit Logs** (Enterprise only; Owners, Admins, and Billing Managers) - Review timestamped organization activity. See [Audit Logs](/docs/collaborate/enterprise/audit-logs).
+- **Audit Logs** (Enterprise only; Owners) - Review timestamped organization activity. See [Audit Logs](/docs/collaborate/enterprise/audit-logs).
 - **Invoices** (Owners, Admins, and Billing Managers) - View and download billing history and invoices. See [Billing](/docs/collaborate/teams/billing).
 - **Bring Your Own Key (BYOK)** - Store shared provider API keys for your team; pasted organization keys are managed by Owners and Admins. See [Bring Your Own Key (BYOK)](/docs/getting-started/byok).
 
