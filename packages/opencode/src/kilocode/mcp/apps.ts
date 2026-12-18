@@ -64,14 +64,23 @@ export namespace McpApps {
       )
       if (!entry) return yield* new HttpApiError.BadRequest({})
       const key = toolName(ctx.payload.server, entry.def.name)
-      const allowed = yield* permissions.unattended({
-        permission: key,
-        patterns: ["*"],
-        managedTools: [ManagedTools.mcp(key, client)],
-      })
-      if (!allowed || (yield* mcp.clients())[ctx.payload.server] !== client) {
+      const auth = yield* permissions
+        .unattended({
+          permission: key,
+          patterns: ["*"],
+          managedTools: [ManagedTools.mcp(key, client)],
+        })
+        .pipe(
+          Effect.map((allowed) => ({ allowed })),
+          Effect.catchTag("ManagedPermissionError", (error) => Effect.succeed({ error })),
+        )
+      if ((yield* mcp.clients())[ctx.payload.server] !== client) {
         return yield* new HttpApiError.BadRequest({})
       }
+      if ("error" in auth) {
+        return { content: [{ type: "text", text: auth.error.message }], isError: true }
+      }
+      if (!auth.allowed) return yield* new HttpApiError.BadRequest({})
       const result = yield* Effect.tryPromise(() =>
         client.callTool({ name: entry.def.name, arguments: ctx.payload.arguments ?? {} }),
       ).pipe(

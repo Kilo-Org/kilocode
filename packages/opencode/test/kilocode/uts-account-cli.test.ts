@@ -983,23 +983,44 @@ if (process.platform !== "win32") {
               body: JSON.stringify({ server: target, name }),
               signal: AbortSignal.timeout(15_000),
             })
-            await response.body?.cancel()
-            return response.status
+            const text = await response.text()
+            const body: unknown = text ? JSON.parse(text) : undefined
+            return { status: response.status, body }
           })
-        expect(yield* widget("search")).toBe(200)
-        expect(yield* widget("private")).toBe(400)
-        expect(yield* widget("review")).toBe(400)
-        expect(yield* widget("search", "other")).toBe(400)
-        expect(yield* widget("review.now")).toBe(400)
-        expect(yield* widget("local_ask")).toBe(400)
-        expect(yield* widget("local_deny")).toBe(400)
-        expect(yield* widget("local_agent")).toBe(400)
+        expect(yield* widget("search")).toMatchObject({ status: 200 })
+        const explicit = yield* widget("private")
+        expect(explicit).toEqual({
+          status: 200,
+          body: {
+            content: [
+              { type: "text", text: `Tool "catalog_private" is blocked by your organization's policy.` },
+            ],
+            isError: true,
+          },
+        })
+        const fallback = yield* widget("search", "other")
+        expect(fallback).toEqual({
+          status: 200,
+          body: {
+            content: [
+              { type: "text", text: `Tool "other_search" is blocked by your organization's fallback policy.` },
+            ],
+            isError: true,
+          },
+        })
+        expect(JSON.stringify([explicit, fallback])).not.toContain(url)
+        expect(JSON.stringify([explicit, fallback])).not.toContain("catalog_*")
+        expect(yield* widget("review")).toMatchObject({ status: 400 })
+        expect(yield* widget("review.now")).toMatchObject({ status: 400 })
+        expect(yield* widget("local_ask")).toMatchObject({ status: 400 })
+        expect(yield* widget("local_deny")).toMatchObject({ status: 400 })
+        expect(yield* widget("local_agent")).toMatchObject({ status: 400 })
         expect(calls).toEqual(["/approved:search"])
         manual = true
         tag = '"tools-manual"'
         yield* req("/instance/reload", {})
         expect(yield* req("/permission/policy")).toMatchObject({ client_configuration: { disable_auto_approve: true } })
-        expect(yield* widget("search")).toBe(400)
+        expect(yield* widget("search")).toMatchObject({ status: 400 })
         expect(calls).toEqual(["/approved:search"])
         expect(existsSync(join(dir, "file"))).toBe(true)
         expect(existsSync(join(dir, "plugin"))).toBe(true)

@@ -96,7 +96,7 @@ export interface Interface {
   ) => Effect.Effect<boolean>
   readonly pending: (id: string) => Effect.Effect<Request | undefined>
   readonly managedState: () => Effect.Effect<PermissionV1.ManagedState>
-  readonly unattended: (input: Managed.Check) => Effect.Effect<boolean>
+  readonly unattended: (input: Managed.Check) => Effect.Effect<boolean, Managed.Refused>
   readonly authorizationScope: () => Effect.Effect<string>
   readonly canEnableUnrestricted: () => Effect.Effect<boolean>
   // kilocode_change end
@@ -704,7 +704,9 @@ const layer = Layer.effect(
       unattended: (input) =>
         Effect.gen(function* () {
           const result = yield* authorize(input).pipe(
-            Effect.match({ onFailure: () => undefined, onSuccess: (value) => value }),
+            Effect.catch((err) =>
+              err.reason === "denied" && err.denial ? Effect.fail(err) : Effect.succeed(undefined),
+            ),
           )
           if (!result || result.ask || result.manual) return false
           const cfg = yield* config.get()
