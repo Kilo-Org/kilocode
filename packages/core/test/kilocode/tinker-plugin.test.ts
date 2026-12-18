@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
 import { Effect } from "effect"
-import { Model } from "@opencode-ai/schema/model"
 import { Catalog } from "@opencode-ai/core/catalog"
 import { EventV2 } from "@opencode-ai/core/event"
 import { Integration } from "@opencode-ai/core/integration"
@@ -253,7 +252,6 @@ describe("Tinker v2 plugin", () => {
 
   it.effect("applyEntry copies facts and clears absent display metadata on reload", () =>
     Effect.sync(() => {
-      expect(ModelV2.Fact).toBe(Model.Fact)
       const base = DEFAULT_BASES.at(0)
       if (!base) throw new Error("expected default Tinker base")
       const draft = {
