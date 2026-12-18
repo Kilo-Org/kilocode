@@ -91,14 +91,14 @@ Open Settings with the {% svgIcon src="/docs/img/desktop/settings.svg" /%} gear 
 
 ## Chat with the agent
 
-The rest of the window is where you chat with the agent. Type a message, use `@` to mention workspace files, or `/` to run a command. Type `/compact` between turns to summarize the chat so far and free up context. Code blocks in the agent's replies are syntax-highlighted and follow your light or dark theme.
+The rest of the window is where you chat with the agent. Type a message, use `@` to mention workspace files, or `/` to run a command. Type `/compact` between turns to summarize the chat so far and free up context. Kilo Desktop also compacts automatically when the conversation's context is nearly full or reaches the model's context limit. When compaction runs, a **Conversation summarized** card in the chat says why it ran, shows which recent messages were kept word for word, and lets you toggle the full summary with **Show summary** and **Hide summary**. Code blocks in the agent's replies are syntax-highlighted and follow your light or dark theme.
 
 ### Input controls
 
 The controls around the input let you:
 
 - **Add an attachment** with the **+** button.
-- **Choose an agent** to set how it approaches your request. Pick a default agent — Code, Plan, Ask, or Debug — or a custom agent you've configured. See [Using agents](/docs/code-with-ai/agents/using-agents) for what each one does.
+- **Choose an agent** to set how it approaches your request. Pick a default agent — Code, Plan, Ask, or Debug — or a custom agent you've configured. The picker includes custom agents defined for the active workspace, and new chats start on the workspace's `default_agent` when it names a selectable agent. The agent also loads instructions from `~/.config/kilo/AGENTS.md` (read on every turn, so changes apply without restarting) and from `AGENTS.md` files in the workspace. See [Using agents](/docs/code-with-ai/agents/using-agents) for what each one does and [AGENTS.md](/docs/customize/agents-md) for writing instructions.
 - **Approval mode** controls how permission requests are answered. **Manually approve** leaves them for you; **Automatically approve** answers them for you, except requests that still require human approval.
 - **Pick a model** for the chat. The available models depend on how you're signed in and which providers you've connected. The list can include [Kilo Gateway](/docs/gateway) models, provider models you've added, or a [local model](/docs/desktop/features/local-inference) you've added. The picker labels free models **Free** and models that use your own API key **BYOK**. Use the filter to show only free models. Free models may use your data for training; see [Privacy](/docs/desktop/settings/general#privacy). Each chat keeps its own model and effort. New chats start with the model you last picked for a new chat.
 
