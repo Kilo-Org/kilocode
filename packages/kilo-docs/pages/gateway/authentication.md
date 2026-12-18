@@ -72,7 +72,7 @@ If your app connects on behalf of a user instead of using your own API key, use 
 
 ## Anonymous access
 
-The gateway allows unauthenticated access for free models only. Anonymous requests are identified by IP address and are subject to rate limiting (200 requests per hour per IP).
+The gateway allows unauthenticated access for free models only. Anonymous requests are identified by IP address and are subject to rate limiting (100 requests per hour per IP).
 
 Free models include models tagged with `:free` in their model ID, such as `minimax/minimax-m2.1:free` and `z-ai/glm-5:free`.
 
@@ -90,16 +90,22 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 | DeepSeek | `deepseek` |
 | Fireworks | `fireworks` |
 | Google AI Studio | `google` |
-| Inception | `inception` |
-| OpenAI | `openai` |
-| MiniMax | `minimax` |
-| Mistral | `mistral` |
+| Mistral AI | `mistral` |
 | Moonshot AI (Kimi) | `moonshotai` |
 | Nebius Token Factory | `nebius` |
 | Novita | `novita` |
+| OpenAI | `openai` |
+| MiniMax | `minimax` |
 | SpaceXAI | `xai` |
 | Xiaomi | `xiaomi` |
-| Z.AI | `zai` |
+| Z.ai | `zai` |
+| OpenRouter | `openrouter` |
+| Vertex AI | `vertex` |
+| Cohere | `cohere` |
+| Eden AI | `edenai` |
+| Vercel AI Gateway | `vercel-ai-gateway` |
+| Alibaba Token Plan | `alibaba-token-plan` |
+| Morph BYOK | `morph-byok` |
 | BytePlus Coding Plan | `byteplus-coding` |
 | Chutes BYOK | `chutes-byok` |
 | Inceptron BYOK | `inceptron-byok` |
@@ -121,9 +127,13 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 2. Keys are encrypted at rest using AES-256 encryption
 3. When you make a request for a model from that provider, the gateway automatically uses your key
 4. Usage is tracked but not billed to your Kilo balance (cost is set to $0)
-5. If a BYOK key's provider answers with an error, the gateway retries with your next BYOK key that serves the model, in route order. It never falls back to Kilo's keys: when every BYOK key fails, the request returns the last key's failure
+5. If a BYOK key's provider answers with an error, the gateway retries with your next BYOK key that serves the model, in route order
+6. By default, BYOK fails closed: when every BYOK key fails, the request returns the last key's failure and does not fall back to Kilo's keys
+7. To allow fallback, enable **Fall back to Kilo credits** in your BYOK settings. When enabled, a request whose BYOK keys all fail falls back to Kilo's keys and is billed to your Kilo credits
 
-BYOK keys can be configured at the personal level or at the organization level. Organization-level keys apply to all members of the organization and require owner or billing manager access to manage.
+Models without a BYOK route and auto models (`kilo-auto/*`) do not use BYOK keys and are billed to your Kilo credits.
+
+BYOK keys can be configured at the personal level or at the organization level, including the **Fall back to Kilo credits** setting for each scope. Organization-level keys apply to all members of the organization and require owner or admin access to manage.
 
 ## Request headers
 
