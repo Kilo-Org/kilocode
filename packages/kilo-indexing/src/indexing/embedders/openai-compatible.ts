@@ -48,6 +48,8 @@ type OpenAICompatibleOptions = {
   headers?: Record<string, string>
   dimensions?: number
   managed?: ManagedEmbedding
+  documentPrompt?: string
+  queryPrompt?: string
 }
 
 /**
@@ -65,6 +67,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
   private readonly headers: Record<string, string>
   private readonly dimensions?: number
   private readonly managed?: ManagedEmbedding
+  private readonly prompts: { document?: string; query?: string }
   private readonly omitted = new Set<string>()
 
   // Global rate limiting state shared across all instances
@@ -115,6 +118,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     this.maxItemTokens = maxItemTokens || MAX_ITEM_TOKENS
     this.headers = options.headers ?? {}
     this.dimensions = options.dimensions
+    this.prompts = { document: options.documentPrompt, query: options.queryPrompt }
   }
 
   /**
@@ -123,7 +127,11 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
    * @param model Optional model identifier
    * @returns Promise resolving to embedding response
    */
-  async createEmbeddings(texts: string[], model?: string): Promise<EmbeddingResponse> {
+  async createEmbeddings(
+    texts: string[],
+    model?: string,
+    purpose: "document" | "query" = "document",
+  ): Promise<EmbeddingResponse> {
     const modelToUse = model || this.defaultModelId
 
     // Apply model-specific query prefix if required
@@ -139,7 +147,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
       processedTexts,
       this.maxItemTokens,
       MAX_BATCH_TOKENS,
-      (batch) => this._embedBatchWithRetries(batch, modelToUse),
+      (batch) => this._embedBatchWithRetries(batch, modelToUse, this.prompts[purpose]),
       (index, tokens) => log.warn(`Text at index ${index} exceeds token limit (${tokens} > ${this.maxItemTokens})`),
     )
   }
@@ -183,12 +191,14 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     dimensions: number | undefined,
     signal?: AbortSignal,
     validationTimeoutMs?: number,
+    prompt?: string,
   ): Promise<OpenAIEmbeddingResponse> {
     const body = JSON.stringify({
       input: batchTexts,
       model,
       encoding_format: "base64",
       ...(dimensions !== undefined ? { dimensions } : {}),
+      ...(prompt !== undefined ? { prompt_name: prompt } : {}),
     })
     const response = this.managed
       ? await this.managed(body, validationTimeoutMs)
@@ -197,9 +207,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
           headers: {
             "Content-Type": "application/json",
             ...this.headers,
-            ...(this.apiKey
-              ? { "api-key": this.apiKey, Authorization: "Bearer " + this.apiKey }
-              : {}),
+            ...(this.apiKey ? { "api-key": this.apiKey, Authorization: "Bearer " + this.apiKey } : {}),
           },
           body,
           signal,
@@ -245,7 +253,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
   private async request(
     texts: string[],
     model: string,
-    options: { signal?: AbortSignal; timeout?: number; maxRetries?: number } = {},
+    options: { signal?: AbortSignal; timeout?: number; maxRetries?: number; prompt?: string } = {},
   ): Promise<{
     response: OpenAIEmbeddingResponse
     projected?: { embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }
@@ -260,6 +268,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
           dimensions,
           options.signal,
           deadline === undefined ? undefined : Math.max(0, Math.ceil(deadline - performance.now())),
+          options.prompt,
         )
       }
       const body = {
@@ -270,6 +279,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
         // By requesting base64 encoding, we bypass the package's parser and handle decoding ourselves.
         encoding_format: "base64" as const,
         ...(dimensions !== undefined ? { dimensions } : {}),
+        ...(options.prompt !== undefined ? { prompt_name: options.prompt } : {}),
       }
       if (options.timeout === undefined && options.maxRetries === undefined) {
         return this.embeddingsClient.embeddings.create(body)
@@ -335,13 +345,14 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
   private async _embedBatchWithRetries(
     batchTexts: string[],
     model: string,
+    prompt?: string,
   ): Promise<{ embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }> {
     for (let attempts = 0; attempts < MAX_RETRIES; attempts++) {
       // Check global rate limit before attempting request
       if (!this.managed) await this.waitForGlobalRateLimit()
 
       try {
-        const { projected } = await this.request(batchTexts, model)
+        const { projected } = await this.request(batchTexts, model, { prompt })
         if (!projected) throw new Error("Invalid response from embedding endpoint")
 
         return projected
@@ -391,32 +402,35 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
         // Test with a minimal embedding request
         const testTexts = ["test"]
         const modelToUse = this.defaultModelId
-        let response: OpenAIEmbeddingResponse
+        for (const prompt of new Set(Object.values(this.prompts))) {
+          let response: OpenAIEmbeddingResponse
 
-        // Abort full-endpoint requests on timeout. Base URLs get an SDK timeout instead.
-        const ctl = this.isFullUrl && !this.managed ? new AbortController() : undefined
-        const timer = ctl ? setTimeout(() => ctl.abort(), REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS) : undefined
+          // Abort full-endpoint requests on timeout. Base URLs get an SDK timeout instead.
+          const ctl = this.isFullUrl && !this.managed ? new AbortController() : undefined
+          const timer = ctl ? setTimeout(() => ctl.abort(), REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS) : undefined
 
-        try {
-          const result = await this.request(testTexts, modelToUse, {
-            signal: ctl?.signal,
-            timeout: REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,
-            maxRetries: REMOTE_EMBEDDER_VALIDATION_MAX_RETRIES,
-          })
-          response = result.response
-        } finally {
-          if (timer) clearTimeout(timer)
-        }
+          try {
+            const result = await this.request(testTexts, modelToUse, {
+              signal: ctl?.signal,
+              timeout: REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,
+              maxRetries: REMOTE_EMBEDDER_VALIDATION_MAX_RETRIES,
+              prompt,
+            })
+            response = result.response
+          } finally {
+            if (timer) clearTimeout(timer)
+          }
 
-        const error = (response as { error?: string | { message?: string } }).error
-        const message = typeof error === "string" ? error : error?.message
-        if (message) return { valid: false, error: this.managed ? "Invalid response from Kilo Gateway" : message }
+          const error = (response as { error?: string | { message?: string } }).error
+          const message = typeof error === "string" ? error : error?.message
+          if (message) return { valid: false, error: this.managed ? "Invalid response from Kilo Gateway" : message }
 
-        // Check if we got a valid response
-        if (!response?.data || response.data.length === 0) {
-          return {
-            valid: false,
-            error: "Invalid response from embedding endpoint",
+          // Check if we got a valid response
+          if (!response?.data || response.data.length === 0) {
+            return {
+              valid: false,
+              error: "Invalid response from embedding endpoint",
+            }
           }
         }
 
