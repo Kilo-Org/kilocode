@@ -28,6 +28,60 @@ export namespace RipgrepBinary {
 
   export class Service extends Context.Service<Service, Interface>()("@opencode/RipgrepBinary") {}
 
+  // kilocode_change start
+  const EXTRACTORS = ["pwsh.exe", "tar", "powershell.exe"] as const
+
+  export function extractors(find: (name: string) => boolean) {
+    return EXTRACTORS.filter((name) => name === "powershell.exe" || find(name))
+  }
+
+  export function unzipArgs(name: string, archive: string, dir: string) {
+    if (name === "tar") return ["-xf", archive, "-C", dir]
+    const quote = (value: string) => value.replaceAll("'", "''")
+    return [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${quote(archive)}' -DestinationPath '${quote(dir)}' -Force`,
+    ]
+  }
+
+  const rg = (dir: string, config: (typeof PLATFORM)[keyof typeof PLATFORM]) =>
+    path.join(dir, `ripgrep-${VERSION}-${config.platform}`, process.platform === "win32" ? "rg.exe" : "rg")
+
+  const tail = (text: string) => {
+    const trimmed = text.trim()
+    return trimmed.length > 2048 ? `...${trimmed.slice(-2048)}` : trimmed
+  }
+
+  export function unzip(opts: {
+    names: readonly string[]
+    archive: string
+    dir: (name: string) => Effect.Effect<string>
+    run: (name: string, args: string[]) => Effect.Effect<{ stdout: string; stderr: string; code: number }, unknown>
+    made: (dir: string) => Effect.Effect<boolean>
+  }): Effect.Effect<string, Error> {
+    return Effect.gen(function* () {
+      const failed: string[] = []
+      for (const name of opts.names) {
+        const dir = yield* opts.dir(name.replaceAll(".", "-"))
+        const result = yield* opts.run(name, unzipArgs(name, opts.archive, dir)).pipe(
+          Effect.map((out) => {
+            const output = tail(`${out.stderr}\n${out.stdout}`)
+            return { ok: out.code === 0, detail: `${name} exited ${out.code}${output ? `: ${output}` : ""}` }
+          }),
+          Effect.catch((err) =>
+            Effect.succeed({ ok: false, detail: `${name} failed: ${err instanceof Error ? err.message : String(err)}` }),
+          ),
+        )
+        if (result.ok && (yield* opts.made(dir))) return dir
+        failed.push(result.ok ? `${name} exited 0 but wrote no ripgrep executable` : result.detail)
+      }
+      return yield* Effect.fail(new Error(`failed to extract ripgrep archive; tried ${failed.join("; ")}`))
+    })
+  }
+  // kilocode_change end
+
   const layer = Layer.effect(
     Service,
     Effect.gen(function* () {
@@ -53,35 +107,32 @@ export namespace RipgrepBinary {
         config: (typeof PLATFORM)[keyof typeof PLATFORM],
         target: string,
       ) {
-        const dir = yield* fs.makeTempDirectoryScoped({ directory: Global.Path.bin, prefix: "ripgrep-" })
-
-        if (config.extension === "zip") {
-          const shell = (yield* Effect.sync(() => which("powershell.exe") ?? which("pwsh.exe"))) ?? "powershell.exe"
-          const result = yield* run(shell, [
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${archive.replaceAll("'", "''")}' -DestinationPath '${dir.replaceAll("'", "''")}' -Force`,
-          ])
-          if (result.code !== 0)
-            throw new Error(
-              result.stderr.trim() || result.stdout.trim() || `ripgrep extraction failed with code ${result.code}`,
-            )
-        }
+        const base = yield* fs.makeTempDirectoryScoped({ directory: Global.Path.bin, prefix: "ripgrep-" })
+        // kilocode_change start
+        const dir =
+          config.extension !== "zip"
+            ? base
+            : yield* unzip({
+                names: extractors((name) => which(name) != null),
+                archive,
+                dir: (name) => {
+                  const child = path.join(base, name)
+                  return fs.ensureDir(child).pipe(Effect.orDie, Effect.as(child))
+                },
+                run: (name, args) => run(name, args),
+                made: (out) => fs.isFile(rg(out, config)).pipe(Effect.orDie),
+              })
+        const extracted = rg(dir, config)
+        // kilocode_change end
 
         if (config.extension === "tar.gz") {
-          const result = yield* run("tar", ["-xzf", archive, "-C", dir])
+          const result = yield* run("tar", ["-xzf", archive, "-C", base])
           if (result.code !== 0)
             throw new Error(
               result.stderr.trim() || result.stdout.trim() || `ripgrep extraction failed with code ${result.code}`,
             )
         }
 
-        const extracted = path.join(
-          dir,
-          `ripgrep-${VERSION}-${config.platform}`,
-          process.platform === "win32" ? "rg.exe" : "rg",
-        )
         if (!(yield* fs.isFile(extracted))) throw new Error(`ripgrep archive did not contain executable: ${extracted}`)
 
         yield* fs.copyFile(extracted, target)
