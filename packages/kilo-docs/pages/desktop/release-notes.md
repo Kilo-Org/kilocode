@@ -18,7 +18,7 @@ Released December 18, 2026
 - Kilo Desktop now loads your global instructions from `~/.config/kilo/AGENTS.md`.
 - When a chat is compacted, a **Conversation summarized** card shows why it ran, which messages were kept, and the summary.
 - Select **Refresh tools** in **Settings → Agent Behavior** to pick up an MCP server's new tools without restarting.
-- The model picker now shows details for models from every provider, with **Copy** for the model ID.
+- The model picker now shows details for models from every provider, and **Copy** for the model ID of models outside the Kilo Gateway.
 
 **Improvements and bug fixes**
 
