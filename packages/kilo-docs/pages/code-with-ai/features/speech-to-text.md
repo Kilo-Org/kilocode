@@ -11,27 +11,13 @@ Use voice input in prompt fields instead of typing. When the Kilo provider is en
 
 ## Get ready
 
-Voice input needs FFmpeg plus access to the Kilo provider.
+Voice input needs access to the Kilo provider. Audio capture works out of the box on macOS, and on Linux and Windows it uses the bundled FFmpeg helper.
 
-### Install FFmpeg
+### Audio capture
 
-FFmpeg is required for audio capture and processing. Install it for your platform:
+**macOS:** Records through native AVFoundation capture via `osascript`, so you do not need to install FFmpeg. If you set `KILO_FFMPEG_PATH` or `FFMPEG_PATH`, the extension uses that FFmpeg binary instead.
 
-**macOS:**
-
-```bash
-brew install ffmpeg
-```
-
-**Linux (Ubuntu/Debian):**
-
-```bash
-sudo apt update
-sudo apt install ffmpeg
-```
-
-**Windows:**
-Download from [ffmpeg.org/download.html](https://ffmpeg.org/download.html) and add to your system PATH.
+**Linux and Windows:** Use the bundled FFmpeg helper included with the extension. If the bundled helper is unavailable, the extension falls back to a system `ffmpeg` binary in standard install locations or on your `PATH`. You only need to install FFmpeg manually if your installation is missing the bundled helper.
 
 ### Sign in
 
@@ -86,13 +72,11 @@ When you are signed in to the enabled Kilo provider, a microphone button appears
 
 You can also use **Cmd/Ctrl+K** while a Kilo prompt or review comment field is focused. Tap it to start or stop recording, or hold it while speaking and release to transcribe and submit the focused field. Press it during transcription to cancel.
 
-The feature includes real-time audio level visualization and voice activity detection to automatically detect when you're speaking.
-
 ---
 
 ## Review details
 
-- **Audio processing**: Uses FFmpeg for system audio capture
+- **Audio capture**: Uses native AVFoundation capture on macOS (unless `KILO_FFMPEG_PATH` or `FFMPEG_PATH` is set) and the bundled FFmpeg helper on Linux and Windows, with fallback to a system `ffmpeg` binary on `PATH`
 - **Transcription**: Sends audio through Kilo Gateway with the selected transcription model, or straight to your own base URL when one is set
 
 ---
@@ -108,7 +92,7 @@ The feature includes real-time audio level visualization and voice activity dete
 
 - Confirm the Kilo provider remains enabled and signed in, or that your custom base URL and API key are correct
 - For a custom base URL, confirm the service exposes `/models` and `/audio/transcriptions`
-- Verify FFmpeg is installed and in your PATH
+- On Linux and Windows, verify a working `ffmpeg` binary is available on your PATH if the bundled helper cannot start. On macOS, confirm microphone access is allowed for the editor
 - Check your internet connection
 - Try speaking more clearly or adjusting your microphone settings
 
@@ -120,5 +104,6 @@ Voice transcription has these requirements:
 
 - Requires an active internet connection, unless your custom base URL points at a local service
 - Requires a local VS Code window. In remote windows audio capture runs on the remote machine, which usually has no microphone
+- On Linux and Windows, requires the bundled FFmpeg helper or a system `ffmpeg` binary on `PATH`
 - Requires Kilo Gateway access through your Kilo account, or a custom OpenAI-compatible base URL
 - Transcription accuracy depends on audio quality and speech clarity
