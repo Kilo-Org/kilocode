@@ -47,6 +47,7 @@ import { HighlightedText, type UserFile } from "./highlighted-text"
 import { ReasoningContent } from "./reasoning-content"
 import type { ReasoningDisplay } from "./reasoning-open"
 import { ShellOutput } from "./shell-output"
+import { subagentResult } from "./subagent-result"
 import { StickyAccordionHeader } from "./sticky-accordion-header"
 import { TextShimmer } from "./text-shimmer"
 import { ToolApprovalProvider, resolveToolApproval } from "./tool-approval"
@@ -956,15 +957,6 @@ function stripWorkdirPrefixes(line: string) {
   return rest.trim()
 }
 
-// A completed foreground child wraps its final text; a background start returns the model instruction instead.
-function subagentResult(output: string, completed: boolean) {
-  const text = output.trim()
-  if (!text) return ""
-  const match = /^<subagent\b[^>]*>\s*([\s\S]*?)\s*<\/subagent>$/.exec(text)
-  if (match) return match[1]!.trim()
-  return completed ? text : ""
-}
-
 ToolRegistry.register({
   name: "subagent",
   render(props) {
@@ -1056,7 +1048,7 @@ ToolRegistry.register({
       const id = childID()
       return id && child ? child.tools(id) : []
     }
-    const result = () => (childID() ? "" : subagentResult(props.output, props.metadata.status === "completed"))
+    const result = () => subagentResult(props.output, props.metadata.status === "completed", !!childID())
     const label = () => description() || title()
     const count = () => tools().length
     const autoScroll = createAutoScroll({ working: () => props.status === "running" })

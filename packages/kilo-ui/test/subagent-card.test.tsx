@@ -154,6 +154,24 @@ test("a child board post shows the recipient from its result title", async () =>
   expect(row.querySelector('[data-slot="task-tool-subtitle"]')?.textContent).toBe("RESULT to main")
 })
 
+test("a child card shows tool history without repeating the final result", async () => {
+  const card = mountChildCard(
+    { tools: () => [childTool], running: () => false, load: () => {} },
+    {
+      metadata: { sessionID: "ses_child", status: "completed" },
+      output: "<subagent>Final child response</subagent>",
+      status: "completed",
+      partID: "subagent-result",
+      forceOpen: true,
+    },
+  )
+  mounted.push(card)
+
+  await waitFor(() => card.host.querySelector('[data-slot="task-tool-item"]'))
+  expect(card.host.querySelector('[data-component="task-tools"]')?.textContent).toContain("child.ts")
+  expect(card.host.textContent).not.toContain("Final child response")
+})
+
 test("a card asks for the child history again when its cached tools disappear", async () => {
   const [tools, setTools] = createSignal<SessionMessageAssistantTool[]>([])
   const loads: string[] = []
