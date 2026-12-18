@@ -248,7 +248,17 @@ Route TypeSafe System One requests through the gateway with your Kilo API key. T
 POST /systemone
 ```
 
-The gateway forwards each request to OpenRouter using the platform credential, so no OpenRouter key is required. Requests are limited to the pinned `typesafe/jev-1.13` model, and an HTTP request that omits the model defaults to it; the bare `jev-1.13` SDK model ID is also accepted. Gateway authentication, rate limits, balance checks, and organization policy apply, and upstream usage is billed to your Kilo account.
+By default, the gateway forwards each request to OpenRouter using the platform credential, so no OpenRouter key is required. Requests route to the Vercel AI Gateway when your user or organization BYOK key, or your organization gateway settings, direct them there. Models served only by Vercel are not supported.
+
+Any System One model in OpenRouter's catalog is accepted; non-System One models return `404`. When a request omits the model, it defaults to `typesafe/jev-1.13`, and the bare `jev-1.13` SDK model ID is accepted as an alias for it.
+
+Gateway authentication, rate limits, and organization policy apply, and balance checks apply to default routes. Upstream usage on default routes is billed to your Kilo account. BYOK routes don't require Kilo credits and bill upstream usage to the BYOK provider key instead.
+
+Request limits:
+
+- `state` is capped at 128 KiB of serialized JSON.
+- `questions` is capped at 128 KiB of serialized JSON.
+- Each request must include between 1 and 64 questions.
 
 ```typescript
 import { TypeSafeClient } from "@typesafe-ai/sdk"
