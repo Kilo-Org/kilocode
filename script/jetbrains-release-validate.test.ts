@@ -2,17 +2,22 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import {
   createTeamMembershipChecker,
-  excludedApprovers,
   fetchPullBundle,
+  isLaterReview,
   latestHeadApprovers,
+  parseRetryAfterMs,
+  validateCommitsAndExcludedApprovers,
+  verifyNotSuperseded,
+  verifyReleaseCommitBoundToHead,
   verifyTwoPersonApproval,
   type PullCommit,
   type PullReview,
   type TeamMembershipResult,
 } from "./jetbrains-release-validate"
 
-const HEAD_SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const BASE_SHA = "1111111111111111111111111111111111111111"
 const OLD_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const HEAD_SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const MERGE_SHA = "cccccccccccccccccccccccccccccccccccccccc"
 
 const servers: Array<{ stop: () => void }> = []
@@ -35,6 +40,16 @@ async function expectRejects(promise: Promise<unknown>, pattern: string): Promis
   throw new Error(`Expected promise to reject with "${pattern}", but it resolved`)
 }
 
+function commit(overrides: Partial<PullCommit> = {}): PullCommit {
+  return {
+    sha: overrides.sha ?? HEAD_SHA,
+    parents: overrides.parents ?? [BASE_SHA],
+    author: overrides.author === undefined ? { login: "kilo-maintainer[bot]", type: "Bot" } : overrides.author,
+    committer: overrides.committer === undefined ? { login: "web-flow", type: "User" } : overrides.committer,
+    verified: overrides.verified ?? true,
+  }
+}
+
 function review(overrides: Partial<PullReview> & { login: string; state: string }): PullReview {
   return {
     id: overrides.id ?? 1,
@@ -53,8 +68,9 @@ describe("jetbrains-release-validate two-person approval", () => {
         author: { login: "kirillk", type: "User" },
         mergedBy: { login: "chrarnoldus", type: "User" },
         headRefOid: HEAD_SHA,
+        commitCount: 1,
       },
-      commits: [{ sha: HEAD_SHA, author: { login: "kirillk", type: "User" }, committer: { login: "web-flow", type: "User" } }],
+      commits: [commit({ author: { login: "kirillk", type: "User" } })],
       reviews: [review({ login: "chrarnoldus", state: "APPROVED" })],
       checkTeamMember: memberOf(["chrarnoldus", "kirillk"]),
     })
@@ -68,10 +84,11 @@ describe("jetbrains-release-validate two-person approval", () => {
         author: { login: "kilo-maintainer[bot]", type: "Bot" },
         mergedBy: { login: "kirillk", type: "User" },
         headRefOid: HEAD_SHA,
+        commitCount: 2,
       },
       commits: [
-        { sha: OLD_SHA, author: { login: "kilo-maintainer[bot]", type: "Bot" }, committer: { login: "web-flow", type: "User" } },
-        { sha: HEAD_SHA, author: { login: "kirillk", type: "User" }, committer: { login: "kirillk", type: "User" } },
+        commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+        commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
       ],
       reviews: [review({ login: "chrarnoldus", state: "APPROVED" })],
       checkTeamMember: memberOf(["chrarnoldus", "kirillk"]),
@@ -86,8 +103,9 @@ describe("jetbrains-release-validate two-person approval", () => {
         author: { login: "kilo-maintainer[bot]", type: "Bot" },
         mergedBy: { login: "kirillk", type: "User" },
         headRefOid: HEAD_SHA,
+        commitCount: 1,
       },
-      commits: [{ sha: HEAD_SHA, author: { login: "kilo-maintainer[bot]", type: "Bot" }, committer: { login: "web-flow", type: "User" } }],
+      commits: [commit()],
       reviews: [review({ login: "iscekic", state: "APPROVED" })],
       checkTeamMember: memberOf(["iscekic", "kirillk"]),
     })
@@ -102,13 +120,35 @@ describe("jetbrains-release-validate two-person approval", () => {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
           mergedBy: { login: "kirillk", type: "User" },
           headRefOid: HEAD_SHA,
+          commitCount: 2,
         },
         commits: [
-          { sha: OLD_SHA, author: { login: "kilo-maintainer[bot]", type: "Bot" }, committer: { login: "web-flow", type: "User" } },
-          { sha: HEAD_SHA, author: { login: "kirillk", type: "User" }, committer: { login: "kirillk", type: "User" } },
+          commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+          commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
         ],
         reviews: [review({ login: "kirillk", state: "APPROVED" })],
         checkTeamMember: memberOf(["kirillk", "iscekic"]),
+      }),
+      "no independent approver",
+    )
+  })
+
+  test("rejects bot-authored PR where merger also approved even if another human authored a commit", async () => {
+    await expectRejects(
+      verifyTwoPersonApproval({
+        pr: "17405",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "iscekic", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 2,
+        },
+        commits: [
+          commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+          commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
+        ],
+        reviews: [review({ login: "iscekic", state: "APPROVED" })],
+        checkTeamMember: memberOf(["iscekic", "kirillk"]),
       }),
       "no independent approver",
     )
@@ -122,13 +162,132 @@ describe("jetbrains-release-validate two-person approval", () => {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
           mergedBy: { login: "kirillk", type: "User" },
           headRefOid: HEAD_SHA,
+          commitCount: 1,
         },
-        commits: [{ sha: HEAD_SHA, author: { login: "kilo-maintainer[bot]", type: "Bot" }, committer: { login: "web-flow", type: "User" } }],
+        commits: [commit()],
         reviews: [review({ login: "kirillk", state: "APPROVED" })],
         checkTeamMember: memberOf(["kirillk"]),
       }),
       "no independent approver",
     )
+  })
+
+  test("rejects bot-opened PR with null or bot merger", async () => {
+    await expectRejects(
+      verifyTwoPersonApproval({
+        pr: "17406",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: null,
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit()],
+        reviews: [review({ login: "iscekic", state: "APPROVED" })],
+        checkTeamMember: memberOf(["iscekic"]),
+      }),
+      "no identifiable human merger",
+    )
+
+    await expectRejects(
+      verifyTwoPersonApproval({
+        pr: "17407",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kilo-maintainer[bot]", type: "Bot" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit()],
+        reviews: [review({ login: "iscekic", state: "APPROVED" })],
+        checkTeamMember: memberOf(["iscekic"]),
+      }),
+      "no identifiable human merger",
+    )
+  })
+
+  test("rejects unverified, unattributed, web-flow-authored, and unexpected-bot commits", async () => {
+    await expectRejects(
+      verifyTwoPersonApproval({
+        pr: "17408",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit({ verified: false })],
+        reviews: [review({ login: "iscekic", state: "APPROVED" })],
+        checkTeamMember: memberOf(["iscekic"]),
+      }),
+      "not cryptographically verified",
+    )
+
+    await expectRejects(
+      verifyTwoPersonApproval({
+        pr: "17409",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit({ author: null })],
+        reviews: [review({ login: "iscekic", state: "APPROVED" })],
+        checkTeamMember: memberOf(["iscekic"]),
+      }),
+      "unattributed GitHub author or committer",
+    )
+
+    await expectRejects(
+      verifyTwoPersonApproval({
+        pr: "17410",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit({ author: { login: "github-actions[bot]", type: "Bot" } })],
+        reviews: [review({ login: "iscekic", state: "APPROVED" })],
+        checkTeamMember: memberOf(["iscekic"]),
+      }),
+      "unexpected bot github-actions[bot]",
+    )
+
+    await expectRejects(
+      verifyTwoPersonApproval({
+        pr: "17411",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit({ author: { login: "web-flow", type: "User" } })],
+        reviews: [review({ login: "iscekic", state: "APPROVED" })],
+        checkTeamMember: memberOf(["iscekic"]),
+      }),
+      "web-flow as author",
+    )
+  })
+
+  test("rejects PRs exceeding GitHub 250-commit cap or with commit count mismatch", () => {
+    expect(() =>
+      validateCommitsAndExcludedApprovers(
+        "17412",
+        { author: { login: "kirillk", type: "User" }, mergedBy: { login: "kirillk", type: "User" }, commitCount: 251 },
+        [commit()],
+      ),
+    ).toThrow("250-commit API limit")
+
+    expect(() =>
+      validateCommitsAndExcludedApprovers(
+        "17413",
+        { author: { login: "kirillk", type: "User" }, mergedBy: { login: "kirillk", type: "User" }, commitCount: 2 },
+        [commit()],
+      ),
+    ).toThrow("commit list mismatch")
   })
 
   test("rejects empty reviews and bot-only reviews", async () => {
@@ -139,8 +298,9 @@ describe("jetbrains-release-validate two-person approval", () => {
           author: { login: "kirillk", type: "User" },
           mergedBy: { login: "kirillk", type: "User" },
           headRefOid: HEAD_SHA,
+          commitCount: 1,
         },
-        commits: [],
+        commits: [commit({ author: { login: "kirillk", type: "User" } })],
         reviews: [review({ login: "kilo-code-bot", user: { login: "kilo-code-bot", type: "Bot" }, state: "APPROVED" })],
         checkTeamMember: memberOf(["iscekic"]),
       }),
@@ -156,8 +316,9 @@ describe("jetbrains-release-validate two-person approval", () => {
           author: { login: "kirillk", type: "User" },
           mergedBy: { login: "kirillk", type: "User" },
           headRefOid: HEAD_SHA,
+          commitCount: 1,
         },
-        commits: [],
+        commits: [commit({ author: { login: "kirillk", type: "User" } })],
         reviews: [review({ login: "iscekic", state: "APPROVED", commit_id: OLD_SHA })],
         checkTeamMember: memberOf(["iscekic"]),
       }),
@@ -165,17 +326,24 @@ describe("jetbrains-release-validate two-person approval", () => {
     )
   })
 
-  test("rejects approval superseded by CHANGES_REQUESTED or DISMISSED, ignores trailing COMMENTED", () => {
+  test("rejects approval superseded by CHANGES_REQUESTED or DISMISSED even with null/malformed timestamps", () => {
     const revoked = latestHeadApprovers(
       [
         review({ id: 1, login: "iscekic", state: "APPROVED", submitted_at: "2026-12-18T10:00:00Z" }),
-        review({ id: 2, login: "iscekic", state: "CHANGES_REQUESTED", submitted_at: "2026-12-18T10:05:00Z" }),
+        review({ id: 2, login: "iscekic", state: "CHANGES_REQUESTED", submitted_at: null }),
         review({ id: 3, login: "chrarnoldus", state: "APPROVED", submitted_at: "2026-12-18T10:00:00Z" }),
-        review({ id: 4, login: "chrarnoldus", state: "DISMISSED", submitted_at: "2026-12-18T10:06:00Z" }),
+        review({ id: 4, login: "chrarnoldus", state: "DISMISSED", submitted_at: "not-a-timestamp" }),
       ],
       HEAD_SHA,
     )
     expect(revoked).toEqual([])
+
+    expect(
+      isLaterReview(
+        review({ id: 10, login: "iscekic", state: "DISMISSED", submitted_at: null }),
+        review({ id: 9, login: "iscekic", state: "APPROVED", submitted_at: "2026-12-18T10:00:00Z" }),
+      ),
+    ).toBe(true)
 
     const stillApproved = latestHeadApprovers(
       [
@@ -195,8 +363,9 @@ describe("jetbrains-release-validate two-person approval", () => {
           author: { login: "kirillk", type: "User" },
           mergedBy: { login: "kirillk", type: "User" },
           headRefOid: HEAD_SHA,
+          commitCount: 1,
         },
-        commits: [],
+        commits: [commit({ author: { login: "kirillk", type: "User" } })],
         reviews: [review({ login: "outside-contributor", state: "APPROVED" })],
         checkTeamMember: async () => ({ kind: "inactive", state: "pending" }),
       }),
@@ -204,16 +373,17 @@ describe("jetbrains-release-validate two-person approval", () => {
     )
   })
 
-  test("does not treat GitHub web-flow committer as a human commit author", () => {
-    const commits: PullCommit[] = [
-      { sha: HEAD_SHA, author: { login: "kilo-maintainer[bot]", type: "Bot" }, committer: { login: "web-flow", type: "User" } },
-    ]
-    const res = excludedApprovers(
-      { author: { login: "kilo-maintainer[bot]", type: "Bot" }, mergedBy: { login: "kirillk", type: "User" } },
-      commits,
+  test("binds JetBrains-Commit to the first PR commit parent and rejects superseded versions", () => {
+    expect(() => verifyReleaseCommitBoundToHead("17303", BASE_SHA, [commit({ parents: [BASE_SHA] })])).not.toThrow()
+    expect(() => verifyReleaseCommitBoundToHead("17303", OLD_SHA, [commit({ parents: [BASE_SHA] })])).toThrow(
+      "does not match JetBrains-Commit",
     )
-    expect(res.hasHumanAuthorOrCommitter).toBe(false)
-    expect([...res.excluded]).toEqual(["kirillk"])
+
+    const tags = ["jetbrains/v7.2.0", "jetbrains/v7.2.1-rc.18", "jetbrains/v7.2.1-rc.19"]
+    expect(() => verifyNotSuperseded("7.2.1-rc.19", "rc", tags)).not.toThrow()
+    expect(() => verifyNotSuperseded("7.2.1", "stable", tags)).not.toThrow()
+    expect(() => verifyNotSuperseded("7.2.1-rc.18", "rc", tags)).toThrow("superseded rc version")
+    expect(() => verifyNotSuperseded("7.1.9", "stable", tags)).toThrow("superseded stable version")
   })
 })
 
@@ -229,7 +399,13 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     ).toThrow("MEMBER_TOKEN is required")
   })
 
-  test("retries transient 503 and resolves active membership, and fails closed on 403", async () => {
+  test("parses bounded Retry-After headers", () => {
+    expect(parseRetryAfterMs("2", 30_000)).toBe(2000)
+    expect(parseRetryAfterMs("120", 30_000)).toBe(30_000)
+    expect(parseRetryAfterMs("invalid", 30_000)).toBeNull()
+  })
+
+  test("retries transient 429/503 with Retry-After, resolves active membership, and fails closed on 403", async () => {
     let attempts = 0
     const server = Bun.serve({
       port: 0,
@@ -237,7 +413,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
         const url = new URL(req.url)
         if (url.pathname.endsWith("/memberships/iscekic")) {
           attempts++
-          if (attempts === 1) return new Response("unavailable", { status: 503 })
+          if (attempts === 1) return new Response("rate limited", { status: 429, headers: { "Retry-After": "0" } })
           return Response.json({ state: "active", role: "maintainer" })
         }
         if (url.pathname.endsWith("/memberships/outsider")) {
@@ -257,6 +433,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
       team: "cloud-codeowners",
       memberToken: "test-member-token",
       retryBaseMs: 1,
+      maxRetryDelayMs: 50,
       maxAttempts: 3,
     })
 
@@ -266,7 +443,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     await expectRejects(checker("forbidden"), "HTTP 403")
   })
 
-  test("paginates PR commits and reviews via Link headers", async () => {
+  test("paginates both PR commits and reviews via Link headers and parses verification/parents", async () => {
     const server = Bun.serve({
       port: 0,
       fetch(req) {
@@ -278,6 +455,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
             merged: true,
             merged_at: "2026-12-18T12:00:00Z",
             merge_commit_sha: MERGE_SHA,
+            commits: 2,
             body: "JetBrains-Version: 7.3.0-rc.1",
             base: { ref: "main", repo: { full_name: "Kilo-Org/kilocode" } },
             head: { ref: "jetbrains/release/v7.3.0-rc.1", sha: HEAD_SHA, repo: { full_name: "Kilo-Org/kilocode" } },
@@ -287,15 +465,49 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
           })
         }
         if (url.pathname === "/repos/Kilo-Org/kilocode/pulls/99/commits") {
+          const page = url.searchParams.get("page") ?? "1"
+          if (page === "1") {
+            return new Response(
+              JSON.stringify([
+                {
+                  sha: OLD_SHA,
+                  parents: [{ sha: BASE_SHA }],
+                  author: { login: "kilo-maintainer[bot]", type: "Bot" },
+                  committer: { login: "web-flow", type: "User" },
+                  commit: { verification: { verified: true } },
+                },
+              ]),
+              {
+                headers: {
+                  "Content-Type": "application/json",
+                  Link: `<${base}/repos/Kilo-Org/kilocode/pulls/99/commits?per_page=100&page=2>; rel="next"`,
+                },
+              },
+            )
+          }
           return Response.json([
-            { sha: HEAD_SHA, author: { login: "kilo-maintainer[bot]", type: "Bot" }, committer: { login: "web-flow", type: "User" } },
+            {
+              sha: HEAD_SHA,
+              parents: [{ sha: OLD_SHA }],
+              author: { login: "kirillk", type: "User" },
+              committer: { login: "web-flow", type: "User" },
+              commit: { verification: { verified: true } },
+            },
           ])
         }
         if (url.pathname === "/repos/Kilo-Org/kilocode/pulls/99/reviews") {
           const page = url.searchParams.get("page") ?? "1"
           if (page === "1") {
             return new Response(
-              JSON.stringify([{ id: 1, user: { login: "kilo-code-bot", type: "Bot" }, state: "COMMENTED", commit_id: HEAD_SHA, submitted_at: "2026-12-18T11:00:00Z" }]),
+              JSON.stringify([
+                {
+                  id: 1,
+                  user: { login: "kilo-code-bot", type: "Bot" },
+                  state: "COMMENTED",
+                  commit_id: HEAD_SHA,
+                  submitted_at: "2026-12-18T11:00:00Z",
+                },
+              ]),
               {
                 headers: {
                   "Content-Type": "application/json",
@@ -305,7 +517,13 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
             )
           }
           return Response.json([
-            { id: 2, user: { login: "iscekic", type: "User" }, state: "APPROVED", commit_id: HEAD_SHA, submitted_at: "2026-12-18T11:30:00Z" },
+            {
+              id: 2,
+              user: { login: "iscekic", type: "User" },
+              state: "APPROVED",
+              commit_id: HEAD_SHA,
+              submitted_at: "2026-12-18T11:30:00Z",
+            },
           ])
         }
         return new Response("not found", { status: 404 })
@@ -321,7 +539,10 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
       retryBaseMs: 1,
     })
     expect(bundle.pull.state).toBe("MERGED")
-    expect(bundle.pull.headRefOid).toBe(HEAD_SHA)
+    expect(bundle.pull.commitCount).toBe(2)
+    expect(bundle.commits).toHaveLength(2)
+    expect(bundle.commits[0]?.parents).toEqual([BASE_SHA])
+    expect(bundle.commits[0]?.verified).toBe(true)
     expect(bundle.reviews).toHaveLength(2)
     expect(bundle.reviews[1]?.user?.login).toBe("iscekic")
   })

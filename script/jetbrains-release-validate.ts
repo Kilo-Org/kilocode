@@ -8,8 +8,11 @@ import semver from "semver"
 import { parseArgs } from "util"
 
 const REQUIRED_REVIEW_TEAM = "cloud-codeowners"
+const ALLOWED_BOT_COMMIT_AUTHOR = "kilo-maintainer[bot]"
+const MAX_PR_COMMITS = 250
 const MAX_API_ATTEMPTS = 3
 const RETRY_BASE_MS = 1000
+const MAX_RETRY_DELAY_MS = 30_000
 const MAX_PAGES = 20
 
 export type GitHubActor = {
@@ -22,6 +25,7 @@ export type PullData = {
   body: string
   headRefName: string
   headRefOid: string
+  commitCount: number
   isCrossRepository: boolean
   labels: { name: string }[]
   mergedAt: string | null
@@ -33,8 +37,10 @@ export type PullData = {
 
 export type PullCommit = {
   sha: string
+  parents: string[]
   author: GitHubActor | null
   committer: GitHubActor | null
+  verified: boolean
 }
 
 export type PullReview = {
@@ -61,10 +67,25 @@ function normalizeLogin(login: string): string {
   return login.trim().toLowerCase()
 }
 
-export function excludedApprovers(
-  pull: Pick<PullData, "author" | "mergedBy">,
+export function validateCommitsAndExcludedApprovers(
+  pr: string,
+  pull: Pick<PullData, "author" | "mergedBy" | "commitCount">,
   commits: readonly PullCommit[],
 ): { excluded: Set<string>; hasHumanAuthorOrCommitter: boolean } {
+  if (pull.commitCount <= 0) {
+    throw new Error(`PR #${pr} reports no commits (${pull.commitCount}).`)
+  }
+  if (pull.commitCount > MAX_PR_COMMITS) {
+    throw new Error(
+      `PR #${pr} has ${pull.commitCount} commits, exceeding GitHub's ${MAX_PR_COMMITS}-commit API limit for release verification.`,
+    )
+  }
+  if (commits.length !== pull.commitCount) {
+    throw new Error(
+      `PR #${pr} commit list mismatch: API returned ${commits.length} commits, expected ${pull.commitCount}.`,
+    )
+  }
+
   const excluded = new Set<string>()
   let hasHumanAuthorOrCommitter = false
 
@@ -74,24 +95,49 @@ export function excludedApprovers(
   }
 
   for (const commit of commits) {
-    if (commit.author && !isBotActor(commit.author)) {
-      excluded.add(normalizeLogin(commit.author.login))
+    if (!commit.verified) {
+      throw new Error(
+        `PR #${pr} commit ${commit.sha} is not cryptographically verified; unverified commits cannot be attributed for two-person release approval.`,
+      )
+    }
+    if (!commit.author?.login || !commit.committer?.login) {
+      throw new Error(
+        `PR #${pr} commit ${commit.sha} has an unattributed GitHub author or committer; fail closed.`,
+      )
+    }
+
+    const authorLogin = normalizeLogin(commit.author.login)
+    const committerLogin = normalizeLogin(commit.committer.login)
+    if (authorLogin === "web-flow") {
+      throw new Error(`PR #${pr} commit ${commit.sha} uses web-flow as author; cannot establish commit authorship.`)
+    }
+
+    if (isBotActor(commit.author)) {
+      if (authorLogin !== ALLOWED_BOT_COMMIT_AUTHOR) {
+        throw new Error(
+          `PR #${pr} commit ${commit.sha} is authored by unexpected bot ${commit.author.login} (only ${ALLOWED_BOT_COMMIT_AUTHOR} is permitted).`,
+        )
+      }
+    } else {
+      excluded.add(authorLogin)
       hasHumanAuthorOrCommitter = true
     }
-    if (
-      commit.committer &&
-      !isBotActor(commit.committer) &&
-      normalizeLogin(commit.committer.login) !== "web-flow"
-    ) {
-      excluded.add(normalizeLogin(commit.committer.login))
+
+    if (!isBotActor(commit.committer) && committerLogin !== "web-flow") {
+      excluded.add(committerLogin)
       hasHumanAuthorOrCommitter = true
     }
   }
 
-  // On a bot-only release PR (for example prepare-jetbrains-release.yml with no human commits),
-  // the person who approves cannot also be the person who merges — otherwise one account can
-  // trigger, approve, and merge alone.
-  if (!hasHumanAuthorOrCommitter && pull.mergedBy && !isBotActor(pull.mergedBy)) {
+  // Whenever the PR was opened by a bot (or has no human author/committer), exclude the merger
+  // unconditionally so one account cannot trigger, approve, and merge alone.
+  const botOpenedPr = !pull.author || isBotActor(pull.author)
+  if (botOpenedPr || !hasHumanAuthorOrCommitter) {
+    if (!pull.mergedBy || isBotActor(pull.mergedBy)) {
+      throw new Error(
+        `PR #${pr} was opened by a bot and has no identifiable human merger for two-person verification.`,
+      )
+    }
     excluded.add(normalizeLogin(pull.mergedBy.login))
   }
 
@@ -126,16 +172,47 @@ export function latestHeadApprovers(reviews: readonly PullReview[], headSha: str
   return approvers
 }
 
-function isLaterReview(candidate: PullReview, current: PullReview): boolean {
-  const candidateTime = candidate.submitted_at ? Date.parse(candidate.submitted_at) : 0
-  const currentTime = current.submitted_at ? Date.parse(current.submitted_at) : 0
-  if (candidateTime !== currentTime) return candidateTime > currentTime
+export function isLaterReview(candidate: PullReview, current: PullReview): boolean {
+  const candidateTime = candidate.submitted_at ? Date.parse(candidate.submitted_at) : Number.NaN
+  const currentTime = current.submitted_at ? Date.parse(current.submitted_at) : Number.NaN
+  if (Number.isFinite(candidateTime) && Number.isFinite(currentTime) && candidateTime !== currentTime) {
+    return candidateTime > currentTime
+  }
   return candidate.id > current.id
+}
+
+export function verifyReleaseCommitBoundToHead(
+  pr: string,
+  expectedReleaseCommit: string,
+  commits: readonly PullCommit[],
+): void {
+  const first = commits[0]
+  if (!first) throw new Error(`PR #${pr} has no commits to bind JetBrains-Commit.`)
+  if (first.parents.length !== 1 || first.parents[0]?.toLowerCase() !== expectedReleaseCommit.toLowerCase()) {
+    throw new Error(
+      `PR #${pr} first commit ${first.sha} has parents [${first.parents.join(", ")}], which does not match JetBrains-Commit ${expectedReleaseCommit}.`,
+    )
+  }
+}
+
+export function verifyNotSuperseded(ver: string, kind: "rc" | "stable", existingTags: readonly string[]): void {
+  for (const tag of existingTags) {
+    if (!tag.startsWith("jetbrains/v")) continue
+    const candidate = tag.slice("jetbrains/v".length)
+    if (!semver.valid(candidate)) continue
+    const isCandidateRc = candidate.includes("-rc.")
+    if ((kind === "rc") !== isCandidateRc) continue
+    if (semver.gt(candidate, ver)) {
+      throw new Error(
+        `Refusing to publish superseded ${kind} version ${ver}: newer tag ${tag} already exists on origin.`,
+      )
+    }
+  }
 }
 
 export async function verifyTwoPersonApproval(input: {
   pr: string
-  pull: Pick<PullData, "author" | "mergedBy" | "headRefOid">
+  pull: Pick<PullData, "author" | "mergedBy" | "headRefOid" | "commitCount">
   commits: readonly PullCommit[]
   reviews: readonly PullReview[]
   checkTeamMember: (login: string) => Promise<TeamMembershipResult>
@@ -145,17 +222,12 @@ export async function verifyTwoPersonApproval(input: {
   if (!input.pull.headRefOid || !/^[0-9a-f]{40}$/i.test(input.pull.headRefOid)) {
     throw new Error(`PR #${input.pr} is missing a valid head commit SHA`)
   }
+  const { excluded } = validateCommitsAndExcludedApprovers(input.pr, input.pull, input.commits)
+
   const headApprovers = latestHeadApprovers(input.reviews, input.pull.headRefOid)
   if (headApprovers.length === 0) {
     throw new Error(
       `PR #${input.pr} has no active APPROVED review on its final head commit ${input.pull.headRefOid}.`,
-    )
-  }
-
-  const { excluded, hasHumanAuthorOrCommitter } = excludedApprovers(input.pull, input.commits)
-  if (!hasHumanAuthorOrCommitter && (!input.pull.mergedBy || isBotActor(input.pull.mergedBy))) {
-    throw new Error(
-      `PR #${input.pr} was authored only by bots and has no identifiable human merger for two-person verification.`,
     )
   }
 
@@ -176,13 +248,27 @@ export async function verifyTwoPersonApproval(input: {
   )
 }
 
+export function parseRetryAfterMs(header: string | null, maxMs = MAX_RETRY_DELAY_MS): number | null {
+  if (!header) return null
+  const trimmed = header.trim()
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(Number(trimmed) * 1000, maxMs)
+  }
+  const targetMs = Date.parse(trimmed)
+  if (Number.isFinite(targetMs)) {
+    return Math.min(Math.max(0, targetMs - Date.now()), maxMs)
+  }
+  return null
+}
+
 export async function githubFetchJson(
   url: string,
   token: string,
-  opts?: { allowNotFound?: boolean; retryBaseMs?: number; maxAttempts?: number },
+  opts?: { allowNotFound?: boolean; retryBaseMs?: number; maxRetryDelayMs?: number; maxAttempts?: number },
 ): Promise<{ status: number; data: unknown; nextUrl: string | null }> {
   const maxAttempts = opts?.maxAttempts ?? MAX_API_ATTEMPTS
   const retryBaseMs = opts?.retryBaseMs ?? RETRY_BASE_MS
+  const maxRetryDelayMs = opts?.maxRetryDelayMs ?? MAX_RETRY_DELAY_MS
 
   let lastError: Error | null = null
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -199,7 +285,7 @@ export async function githubFetchJson(
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
       if (attempt < maxAttempts) {
-        await Bun.sleep(retryBaseMs * attempt)
+        await Bun.sleep(Math.min(retryBaseMs * attempt, maxRetryDelayMs))
         continue
       }
       throw new Error(`GitHub API request to ${url} failed after ${maxAttempts} attempts: ${lastError.message}`, {
@@ -219,7 +305,8 @@ export async function githubFetchJson(
     const bodyText = (await response.text()).slice(0, 300)
     const retryable = response.status === 429 || (response.status >= 500 && response.status <= 599)
     if (retryable && attempt < maxAttempts) {
-      await Bun.sleep(retryBaseMs * attempt)
+      const headerDelay = parseRetryAfterMs(response.headers.get("retry-after"), maxRetryDelayMs)
+      await Bun.sleep(headerDelay ?? Math.min(retryBaseMs * attempt, maxRetryDelayMs))
       continue
     }
     throw new Error(`GitHub API GET ${url} failed with HTTP ${response.status}: ${bodyText}`)
@@ -237,14 +324,14 @@ function parseNextLink(linkHeader: string | null): string | null {
   return null
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 async function fetchAllPages(
   initialUrl: string,
   token: string,
-  opts?: { retryBaseMs?: number; maxAttempts?: number },
+  opts?: { retryBaseMs?: number; maxRetryDelayMs?: number; maxAttempts?: number },
 ): Promise<Record<string, unknown>[]> {
   const items: Record<string, unknown>[] = []
   let url: string | null = initialUrl
@@ -254,7 +341,7 @@ async function fetchAllPages(
       throw new Error(`Expected array from ${url}, received ${typeof res.data}`)
     }
     for (const entry of res.data) {
-      if (!isRecord(entry)) throw new Error(`Expected object item from ${url}`)
+      if (!isObjectRecord(entry)) throw new Error(`Expected object item from ${url}`)
       items.push(entry)
     }
     url = res.nextUrl
@@ -271,6 +358,7 @@ export function createTeamMembershipChecker(input: {
   team: string
   memberToken: string
   retryBaseMs?: number
+  maxRetryDelayMs?: number
   maxAttempts?: number
 }): (login: string) => Promise<TeamMembershipResult> {
   if (!input.memberToken.trim()) {
@@ -288,13 +376,14 @@ export function createTeamMembershipChecker(input: {
     const res = await githubFetchJson(url, input.memberToken, {
       allowNotFound: true,
       retryBaseMs: input.retryBaseMs,
+      maxRetryDelayMs: input.maxRetryDelayMs,
       maxAttempts: input.maxAttempts,
     })
 
     let result: TeamMembershipResult
     if (res.status === 404) {
       result = { kind: "not_member" }
-    } else if (isRecord(res.data) && typeof res.data.state === "string") {
+    } else if (isObjectRecord(res.data) && typeof res.data.state === "string") {
       result = res.data.state === "active" ? { kind: "active" } : { kind: "inactive", state: res.data.state }
     } else {
       throw new Error(`Unexpected team membership payload for ${login}`)
@@ -306,8 +395,23 @@ export function createTeamMembershipChecker(input: {
 }
 
 function parseActor(raw: unknown): GitHubActor | null {
-  if (!isRecord(raw) || typeof raw.login !== "string" || !raw.login) return null
+  if (!isObjectRecord(raw) || typeof raw.login !== "string" || !raw.login) return null
   return { login: raw.login, type: typeof raw.type === "string" ? raw.type : undefined }
+}
+
+function parseParents(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const shas: string[] = []
+  for (const item of raw) {
+    if (isObjectRecord(item) && typeof item.sha === "string") shas.push(item.sha)
+  }
+  return shas
+}
+
+function parseVerified(rawCommit: unknown): boolean {
+  if (!isObjectRecord(rawCommit)) return false
+  if (!isObjectRecord(rawCommit.verification)) return false
+  return rawCommit.verification.verified === true
 }
 
 export async function fetchPullBundle(input: {
@@ -316,22 +420,27 @@ export async function fetchPullBundle(input: {
   pr: string
   ghToken: string
   retryBaseMs?: number
+  maxRetryDelayMs?: number
   maxAttempts?: number
 }): Promise<{ pull: PullData; commits: PullCommit[]; reviews: PullReview[] }> {
-  const retryOpts = { retryBaseMs: input.retryBaseMs, maxAttempts: input.maxAttempts }
+  const retryOpts = {
+    retryBaseMs: input.retryBaseMs,
+    maxRetryDelayMs: input.maxRetryDelayMs,
+    maxAttempts: input.maxAttempts,
+  }
   const prUrl = `${input.apiBaseUrl}/repos/${input.repo}/pulls/${input.pr}`
   const prRes = await githubFetchJson(prUrl, input.ghToken, retryOpts)
-  if (!isRecord(prRes.data)) {
+  if (!isObjectRecord(prRes.data)) {
     throw new Error(`Unexpected PR response for ${input.repo}#${input.pr}`)
   }
   const raw = prRes.data
-  const base = isRecord(raw.base) ? raw.base : undefined
-  const head = isRecord(raw.head) ? raw.head : undefined
-  const headRepo = head && isRecord(head.repo) ? head.repo : undefined
+  const base = isObjectRecord(raw.base) ? raw.base : undefined
+  const head = isObjectRecord(raw.head) ? raw.head : undefined
+  const headRepo = head && isObjectRecord(head.repo) ? head.repo : undefined
   const labelsRaw = Array.isArray(raw.labels) ? raw.labels : []
   const labels: { name: string }[] = []
   for (const item of labelsRaw) {
-    if (isRecord(item) && typeof item.name === "string") labels.push({ name: item.name })
+    if (isObjectRecord(item) && typeof item.name === "string") labels.push({ name: item.name })
   }
 
   const pull: PullData = {
@@ -339,6 +448,7 @@ export async function fetchPullBundle(input: {
     body: typeof raw.body === "string" ? raw.body : "",
     headRefName: head && typeof head.ref === "string" ? head.ref : "",
     headRefOid: head && typeof head.sha === "string" ? head.sha : "",
+    commitCount: typeof raw.commits === "number" ? raw.commits : 0,
     isCrossRepository:
       !headRepo ||
       typeof headRepo.full_name !== "string" ||
@@ -357,8 +467,10 @@ export async function fetchPullBundle(input: {
   const rawCommits = await fetchAllPages(`${prUrl}/commits?per_page=100`, input.ghToken, retryOpts)
   const commits: PullCommit[] = rawCommits.map((item) => ({
     sha: typeof item.sha === "string" ? item.sha : "",
+    parents: parseParents(item.parents),
     author: parseActor(item.author),
     committer: parseActor(item.committer),
+    verified: parseVerified(item.commit),
   }))
 
   const rawReviews = await fetchAllPages(`${prUrl}/reviews?per_page=100`, input.ghToken, retryOpts)
@@ -377,11 +489,6 @@ async function main() {
   const repo = process.env.GH_REPO ?? process.env.GITHUB_REPOSITORY ?? "Kilo-Org/kilocode"
   const [owner] = repo.split("/")
   if (!owner) throw new Error(`Invalid repository name: ${repo}`)
-
-  const apiBaseUrl = (process.env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, "")
-  const ghToken = (process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? "").trim()
-  if (!ghToken) throw new Error("GH_TOKEN is required to validate the JetBrains release PR.")
-  const memberToken = (process.env.MEMBER_TOKEN ?? "").trim()
 
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
@@ -408,6 +515,11 @@ This helper never creates, moves, deletes, or pushes tags.
 `)
     process.exit(0)
   }
+
+  const apiBaseUrl = (process.env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, "")
+  const ghToken = (process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? "").trim()
+  if (!ghToken) throw new Error("GH_TOKEN is required to validate the JetBrains release PR.")
+  const memberToken = (process.env.MEMBER_TOKEN ?? "").trim()
 
   const dir = values.dir
 
@@ -475,8 +587,19 @@ This helper never creates, moves, deletes, or pushes tags.
   if (!/^jetbrains\/v\d+\.\d+\.\d+(-rc\.\d+)?$/.test(tag)) throw new Error(`Invalid JetBrains tag: ${tag}`)
   if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error(`Invalid JetBrains commit: ${commit}`)
 
+  // Bind JetBrains-Commit to the approved PR commit chain so editing the PR body or moving a tag
+  // after approval cannot redirect publishing to a different commit.
+  verifyReleaseCommitBoundToHead(pr, commit, commits)
+
   await $`git -C ${dir} fetch origin --tags`
   await $`git -C ${dir} fetch origin +refs/heads/main:refs/remotes/origin/main`
+
+  const existingTags = (await $`git -C ${dir} tag --list ${"jetbrains/v*"}`.text())
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  verifyNotSuperseded(ver, kind, existingTags)
+
   await onMain(dir, data.mergeCommit.oid, `Merge commit of release PR ${pr}`)
   const existing = await $`git -C ${dir} rev-parse -q --verify ${`refs/tags/${tag}`}`.nothrow()
   if (existing.exitCode !== 0) throw new Error(`${tag} does not exist`)

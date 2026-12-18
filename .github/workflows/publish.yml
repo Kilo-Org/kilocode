@@ -1155,13 +1155,18 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/slack"
           kind="release"
-          if [ "$PRE_RELEASE" = "true" ]; then kind="pre-release"; fi
+          downstream='`publish`, AUR/Homebrew, and `jetbrains-pin`'
+          if [ "$PRE_RELEASE" = "true" ]; then
+            kind="pre-release"
+            downstream='`publish` and `jetbrains-pin`'
+          fi
           jq -n \
             --arg kind "$kind" \
             --arg version "$VERSION" \
             --arg actor "$ACTOR" \
             --arg url "$RUN_URL" \
-            '{text: (":rocket: Kilo \($kind) `v\($version)` (started by `\($actor)`) is ready for approval: <\($url)|Review deployments> (single `release-commit-push` stamp — `publish` and package managers run automatically after).")}' \
+            --arg downstream "$downstream" \
+            '{text: (":rocket: Kilo \($kind) `v\($version)` (started by `\($actor)`) is ready for approval: <\($url)|Review deployments> (single `release-commit-push` stamp — \($downstream) run automatically after).")}' \
             > "$RUNNER_TEMP/slack/payload.json"
 
       - name: Notify Slack
@@ -1173,9 +1178,10 @@ jobs:
 
   # Creates the release commit on main and its tag, once every gate before publishing passed.
   # `release-commit-push` is the single mandatory two-person environment approval gate
-  # (`cloud-codeowners`, `prevent_self_review: true`) for publish.yml: downstream jobs in
-  # `release` (`publish`) and `release-keys` (`package-managers`, `jetbrains-pin`) all transitively
-  # depend on `release-push` in this same workflow_dispatch run on main. It mints a scoped
+  # (`cloud-codeowners`, `prevent_self_review: true`) for publish.yml: every publishing job in
+  # `release` (`publish`) and `release-keys` (`package-managers`, `jetbrains-pin`) transitively
+  # depends on `release-push` in this same workflow_dispatch run on main (only the read-only
+  # `oidc-check` diagnostic job declares `release` without depending on `release-push`). It mints a scoped
   # kilo-release-committer app token from STS under ci-kilocode-release-push (environment
   # release-commit-push, main only) and runs only pinned actions from GitHub's actions
   # organisation and this repository's code: Bun from setup-bun without installing packages, and
@@ -1796,7 +1802,7 @@ jobs:
   # runner image, no third-party packages.
   oidc-check:
     name: Check Marketplace trusted publishing
-    if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode'
+    if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 5

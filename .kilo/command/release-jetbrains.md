@@ -189,7 +189,9 @@ After the changelog commit succeeds, show the release PR URL again and tell the 
 
 ## Approve And Publish
 
-Ask the user to approve the release changelog and metadata. Before merging or publishing, verify the PR approval and required checks are green:
+Publishing validates two-person control directly on the merged PR: an active `@Kilo-Org/cloud-codeowners` member distinct from the PR author, commit authors, and (on bot-opened PRs) the merger must submit an `APPROVED` review on the final PR head commit before merge. Every commit on the PR must be cryptographically verified.
+
+Ask another `@Kilo-Org/cloud-codeowners` member to approve the final PR head commit (changelog and metadata). Before merging or publishing, verify the independent approval and required checks are green:
 
 ```bash
 gh pr view <pr> --json mergeStateStatus,reviewDecision,statusCheckRollup
