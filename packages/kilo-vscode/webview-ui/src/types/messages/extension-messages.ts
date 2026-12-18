@@ -633,6 +633,7 @@ export interface IndexingSettingsLoadedMessage {
 export interface ChatSettingsLoadedMessage {
   type: "chatSettingsLoaded"
   settings: {
+    showSessionActions: boolean
     shiftTabCyclesVariant: boolean
     agentManagerSplash: boolean
     browserAutomation: boolean
