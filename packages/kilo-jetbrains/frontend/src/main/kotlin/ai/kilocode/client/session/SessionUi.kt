@@ -1168,7 +1168,7 @@ class SessionUi(
 
                 is SessionModelEvent.MessageAdded -> {
                     confirmPendingSend()
-                    confirmQueuedTodo(event.info, hostedRef)
+                    confirmQueuedTodo(event.info, hosted || hostedRef)
                     syncDock()
                     refreshBoardIfEmpty()
                 }
@@ -1502,9 +1502,9 @@ class SessionUi(
     @RequiresEdt
     private fun confirmQueuedTodo(message: Message, fallback: Boolean) {
         if (message.info.role != "assistant") return
-        val parent = message.info.parentID
-        if (parent != null && queuedTodos.remove(parent)) {
-            todoToolbar?.dismissCompleted()
+        val parent = message.info.parentID?.takeIf { it.isNotBlank() }
+        if (parent != null) {
+            if (queuedTodos.remove(parent)) todoToolbar?.dismissCompleted()
             return
         }
         // A hosted delta can announce a provisional assistant before Cloud supplies parentID. Only

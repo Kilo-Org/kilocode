@@ -277,12 +277,7 @@ class SessionUiLayoutTest : SessionUiTestBase() {
 
     fun `test hosted queued prompt waits for its authoritative message before hiding completed todos`() {
         val hosted = "hosted:kilo-cloud:worktree_1:ses_one"
-        val manager = object : SessionManager {
-            override val hosted = true
-            override fun newSession() = Unit
-            override fun showHistory(back: (() -> Unit)?) = Unit
-            override fun openSession(ref: SessionRef) = Unit
-        }
+        val manager = hostedManager()
         Disposer.dispose(ui)
         ui = newUi(hosted, manager = manager)
         ui.setHostedPreparation(HostedReadiness.Ready, null)
@@ -317,10 +312,44 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(toolbar.isVisible)
         ApplicationManager.getApplication().invokeAndWait {
             controller().model.upsertMessage(
+                message("current_turn_assistant").copy(
+                    sessionID = hosted,
+                    role = "assistant",
+                    parentID = "current_turn_user",
+                ),
+            )
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(
                 message("hosted_assistant").copy(sessionID = hosted, role = "assistant"),
             )
         }
         pumpEdt()
+        assertFalse(toolbar.isVisible)
+    }
+
+    fun `test blank hosted session uses parentless assistant fallback`() {
+        ui = newUi(manager = hostedManager())
+        settle()
+        layout()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        val toolbar = checkNotNull(ui.todoToolbar())
+        val field = SessionUi::class.java.getDeclaredField("pendingSend").apply { isAccessible = true }
+        field.set(ui, emptySet<String>())
+        val queued = SessionUi::class.java.getDeclaredField("pendingQueued").apply { isAccessible = true }
+        queued.set(ui, true)
+
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(message("blank_hosted_user"))
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+            controller().model.upsertMessage(message("blank_hosted_assistant").copy(role = "assistant"))
+        }
+        pumpEdt()
+
         assertFalse(toolbar.isVisible)
     }
 
@@ -1622,6 +1651,13 @@ class SessionUiLayoutTest : SessionUiTestBase() {
     // newUi(...)` swap in this file: SessionController.dispose() cancels the shared `scope`, which
     // would kill every later coroutine (including the replacement UI's own branch/local refresh)
     // launched on that same scope for the rest of the test.
+    private fun hostedManager() = object : SessionManager {
+        override val hosted = true
+        override fun newSession() = Unit
+        override fun showHistory(back: (() -> Unit)?) = Unit
+        override fun openSession(ref: SessionRef) = Unit
+    }
+
     private fun dock(pr: WorktreePrDto? = null): BranchDock {
         val fake = FakeWorktreeRpcApi().apply {
             branchResult = BranchStatusDto(branch = "feature/topic", availability = GhAvailability.OK, pr = pr)
