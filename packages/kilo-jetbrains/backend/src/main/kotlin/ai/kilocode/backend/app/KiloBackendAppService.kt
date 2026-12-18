@@ -419,9 +419,10 @@ class KiloBackendAppService private constructor(
                     }
                     is ConnectionState.Error -> setAppError(
                         message = next.message,
-                        errors = next.details?.let {
-                            listOf(LoadError(resource = "connection", detail = it))
-                        } ?: emptyList(),
+                        // `status` carries the CLI exit code, so clients can tell a machine that moved to
+                        // Kilo v2 (KiloCliExit.MOVED_TO_V2) from any other startup failure.
+                        errors = if (next.details == null && next.code == null) emptyList()
+                        else listOf(LoadError(resource = "connection", status = next.code, detail = next.details)),
                     )
                 }
             }

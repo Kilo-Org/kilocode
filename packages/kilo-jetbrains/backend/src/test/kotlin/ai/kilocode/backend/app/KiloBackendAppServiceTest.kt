@@ -879,6 +879,35 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `moved to v2 exit code reaches the app state and the DTO`() = runBlocking {
+        val failing = object : ai.kilocode.backend.cli.CliServer {
+            override var forceExtract = false
+            override fun process(): Process? = null
+            override suspend fun init(onProgress: (CliDownload) -> Unit, onResolved: () -> Unit) = ai.kilocode.backend.cli.CliServer.State.Error(
+                message = "CLI process exited with code 78 before announcing a port",
+                details = "You've moved to v2, please update",
+                code = ai.kilocode.rpc.dto.KiloCliExit.MOVED_TO_V2,
+            )
+            override fun exited(proc: Process) {}
+            override fun stop() {}
+            override fun dispose() {}
+        }
+        val svc = KiloBackendAppService.create(scope, failing, log)
+        svc.connect()
+
+        withTimeout(5_000) {
+            svc.appState.first { it is KiloAppState.Error }
+        }
+
+        val err = svc.appState.value as KiloAppState.Error
+        val conn = err.errors.single { it.resource == "connection" }
+        assertEquals(78, conn.status)
+        assertEquals("You've moved to v2, please update", conn.detail)
+        val dto = ai.kilocode.backend.rpc.appStateDto(err)
+        assertEquals(78, dto.errors.single { it.resource == "connection" }.status)
+    }
+
+    @Test
     fun `app load error emits final warn log`() = runBlocking {
         mock.configStatus = 500
         mock.config = """{"error":"internal"}"""

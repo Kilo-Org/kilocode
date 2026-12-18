@@ -70,7 +70,13 @@ sealed class SessionControllerEvent {
             override fun toString() = "ConnectionChanged downloading $percent"
         }
 
-        data class ShowError(val summary: String, val detail: String?, val source: String = "app") : ConnectionChanged() {
+        /** [restore] offers the steps for going back to Kilo v1 (the machine moved to Kilo v2). */
+        data class ShowError(
+            val summary: String,
+            val detail: String?,
+            val source: String = "app",
+            val restore: Boolean = false,
+        ) : ConnectionChanged() {
             override fun toString() = "ConnectionChanged error $source"
         }
 
