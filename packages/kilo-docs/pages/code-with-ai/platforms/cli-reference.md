@@ -1211,7 +1211,7 @@ Options:
   --branch        repository branch  [string]
   --model         Cloud Agent model  [string]
   --mode          Cloud Agent mode  [string]
-  --org-id        Kilo organization ID; must match the selected Kilo organization  [string]
+  --org-id        Kilo organization ID; hosted Cloud Agent tasks are personal only  [string]
   --stream        follow the session event feed and print events as JSONL  [boolean]
 ```
 
