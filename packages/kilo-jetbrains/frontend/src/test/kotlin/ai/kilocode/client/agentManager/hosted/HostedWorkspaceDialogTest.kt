@@ -47,6 +47,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.SimpleColoredComponent
@@ -390,10 +391,12 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             },
         )
 
-        waitFor("The organization authorization remedy was not shown") { visible(retry()) }
-        waitFor("Organization authorization did not start") { appRpc.organizationAttempts.get() == 1 }
+        waitFor("The organization authorization warning was not shown") { visible(banner()) }
+        assertEquals(0, appRpc.organizationAttempts.get())
         waitFor("The initial repository request did not start") { repos.get() == 1 && pending.get() != null }
         try {
+            edt { authorize().doClick() }
+            waitFor("Organization authorization did not start") { appRpc.organizationAttempts.get() == 1 }
             authorize.complete(Unit)
             waitFor("Profiles did not reload after organization authorization") { profile().isEnabled }
             waitFor("Repositories did not reload after organization authorization") { repos.get() == 2 }
@@ -403,7 +406,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             assertEquals(2, calls.get())
             assertTrue(requireNotNull(pending.get()).isCancelled)
             edt {
-                assertFalse(retry().isVisible)
+                assertFalse(banner().isVisible)
                 assertNull(requireNotNull(dialog).validationForTest())
             }
         } finally {
@@ -437,17 +440,19 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
         )
 
-        waitFor("The organization authorization remedy was not shown") { visible(retry()) }
+        waitFor("The organization authorization warning was not shown") { visible(banner()) }
+        assertEquals(0, appRpc.organizationAttempts.get())
+        edt { authorize().doClick() }
         waitFor("Organization authorization did not start") { appRpc.organizationAttempts.get() == 1 }
         app._state.value = app.state.value.copy(profile = ProfileDto("next@example.com", currentOrgId = "org-2"))
         waitFor("The new identity profiles did not load") { calls.get() == 2 && edt { profile().isEnabled } }
         gate.complete(Unit)
         waitFor("The stale organization authorization did not finish") {
-            appRpc.orgSelections.size == 1 && edt { retry().isEnabled }
+            appRpc.orgSelections.size == 1 && edt { authorize().isEnabled }
         }
 
         edt {
-            assertFalse(retry().isVisible)
+            assertFalse(banner().isVisible)
             assertNull(requireNotNull(dialog).validationForTest())
             assertTrue(profile().isEnabled)
         }
@@ -478,17 +483,19 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             },
         )
 
-        waitFor("The organization authorization remedy was not shown") { visible(retry()) }
+        waitFor("The organization authorization warning was not shown") { visible(banner()) }
+        assertEquals(0, appRpc.organizationAttempts.get())
+        edt { authorize().doClick() }
         waitFor("The organization refusal detail was not shown") {
-            edt { requireNotNull(dialog).validationForTest()?.message == "Organization authorization was refused" }
+            edt { banner().text == "Organization authorization was refused" && authorize().isEnabled }
         }
 
         assertEquals(listOf(scope.organizationID), appRpc.orgSelections)
         assertEquals(1, calls.get())
         assertEquals(1, repos.get())
         edt {
-            assertTrue(retry().isVisible)
-            assertTrue(retry().isEnabled)
+            assertTrue(banner().isVisible)
+            assertEquals("", requireNotNull(dialog).validationForTest()?.message)
             assertFalse(okButton().isEnabled)
         }
     }
@@ -507,12 +514,17 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
         )
 
-        waitFor("The organization authorization remedy was not shown") { visible(retry()) }
-        waitFor("The organization refusal did not finish") { appRpc.orgSelections.size == 1 && edt { retry().isEnabled } }
+        waitFor("The organization authorization warning was not shown") { visible(banner()) }
+        assertEquals(0, appRpc.organizationAttempts.get())
+        edt { authorize().doClick() }
+        waitFor("The organization refusal did not finish") {
+            appRpc.orgSelections.size == 1 && edt { authorize().isEnabled }
+        }
 
         edt {
-            assertEquals(message, requireNotNull(dialog).validationForTest()?.message)
-            assertTrue(retry().isVisible)
+            assertEquals(message, banner().text)
+            assertTrue(banner().isVisible)
+            assertEquals("", requireNotNull(dialog).validationForTest()?.message)
             assertFalse(okButton().isEnabled)
         }
     }
@@ -787,7 +799,8 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             profile().selectedIndex = 2
             val links = useDefault().parent as Stack
             assertEquals(UiStyle.Gap.pad(), links.space)
-            assertEquals(listOf(useDefault(), retry(), manage()), links.components.toList())
+            assertEquals(listOf(useDefault(), manage()), links.components.toList())
+            assertSame(banner(), banner().parent.components.first())
             val row = profile().parent
             row.size = row.preferredSize
             row.doLayout()
@@ -1700,8 +1713,12 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.useDefault") }
 
     @RequiresEdt
-    private fun retry(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
-        .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.authorize") }
+    private fun banner(): EditorNotificationPanel = controls().filterIsInstance<EditorNotificationPanel>().single()
+
+    @RequiresEdt
+    private fun authorize(): HyperlinkLabel = requireNotNull(
+        banner().findLabelByName(KiloBundle.message("hosted.workspace.dialog.profile.authorize")),
+    )
 
     @RequiresEdt
     private fun manage(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()

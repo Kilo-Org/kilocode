@@ -24,6 +24,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.ValidationInfo
+import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.JBLabel
@@ -125,7 +126,6 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var profiles = HostedWorkspaceProfileListDto()
     private var loading = true
     private var loadedFor: Pair<String, String?>? = null
-    private var attempted: Pair<String, String?>? = null
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val ready: Boolean get() = super.ready && profilesReady() && !repositories.blocked && hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
@@ -148,9 +148,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private val manage = HyperlinkLabel(KiloBundle.message("hosted.workspace.dialog.profile.manage")).apply {
         addHyperlinkListener { browse("https://app.kilo.ai/cloud?settings=profiles") }
     }
-    private val retry = HyperlinkLabel(KiloBundle.message("hosted.workspace.dialog.profile.authorize")).apply {
+    private val authorization = EditorNotificationPanel(EditorNotificationPanel.Status.Warning).apply {
         isVisible = false
-        addHyperlinkListener { reauthorize() }
+    }
+    private val authorize = authorization.createActionLabel(KiloBundle.message("hosted.workspace.dialog.profile.authorize")) {
+        reauthorize()
     }
     private var result: HostedCreatePlan? = null
 
@@ -182,7 +184,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                     profiles = HostedWorkspaceProfileListDto()
                     profile.model = DefaultComboBoxModel(arrayOf(Loading))
                     profile.isEnabled = false
-                    retry.isVisible = false
+                    syncAuthorization(null)
                     syncUseDefault()
                     syncValidation()
                 }
@@ -204,8 +206,9 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                     loadedFor = requested
                     val items = if (loaded.error == null) listOf(None) + loaded.items else listOf(Failed)
                     profile.model = DefaultComboBoxModel(items.toTypedArray())
-                    val authorize = loaded.error?.code == "organization_sign_in_required" && requested?.second != null
-                    retry.isVisible = authorize
+                    syncAuthorization(loaded.error?.takeIf {
+                        it.code == "organization_sign_in_required" && requested?.second != null
+                    })
                     val original = draft?.additional?.scope
                     val own = draft?.scope
                     profile.selectedItem = when {
@@ -219,10 +222,6 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                     profile.isEnabled = loaded.error == null
                     syncUseDefault()
                     syncValidation()
-                    if (authorize && attempted != requested) {
-                        attempted = requested
-                        reauthorize()
-                    }
                 }
             }
         }
@@ -234,8 +233,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private fun reauthorize() {
         val requested = identity() ?: return
         val org = requested.second ?: return
-        if (!retry.isEnabled) return
-        retry.isEnabled = false
+        if (!authorize.isEnabled) return
+        authorize.isEnabled = false
         scope.launch {
             val result = try {
                 app.setOrganization(org)
@@ -246,7 +245,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 null
             }
             ui {
-                retry.isEnabled = true
+                authorize.isEnabled = true
                 if (identity() != requested) return@ui
                 val refusal = result?.error?.takeIf { it.resource == "organization" }
                 if (refusal != null) {
@@ -254,6 +253,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                         ?: profiles.error?.message?.takeIf { it.isNotBlank() }
                         ?: KiloBundle.message("hosted.workspace.profiles.failed")
                     profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
+                    syncAuthorization(profiles.error)
                     syncValidation()
                     return@ui
                 }
@@ -262,6 +262,14 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 reloads.tryEmit(Unit)
             }
         }
+    }
+
+    @RequiresEdt
+    private fun syncAuthorization(failure: HostedFailureDto?) {
+        failure?.message?.takeIf { it.isNotBlank() }?.let(authorization::text)
+        authorization.isVisible = failure != null
+        authorization.revalidate()
+        authorization.repaint()
     }
 
     @RequiresEdt
@@ -294,6 +302,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     override fun doValidate(): ValidationInfo? = when {
         prompt.isSpeechActive -> ValidationInfo("")
         loading || loadedFor != identity() -> ValidationInfo("")
+        profiles.error?.code == "organization_sign_in_required" -> ValidationInfo("")
         profiles.error != null -> ValidationInfo(
             profiles.error?.message ?: KiloBundle.message("hosted.workspace.profiles.failed"),
         )
@@ -315,7 +324,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             addLabeledComponent(
                 KiloBundle.message("hosted.workspace.dialog.profile"),
                 BorderLayoutPanel(UiStyle.Gap.pad(), 0).addToCenter(profile).addToRight(
-                    Stack.horizontal(gap = UiStyle.Gap.pad()).next(useDefault).next(retry).next(manage),
+                    Stack.horizontal(gap = UiStyle.Gap.pad()).next(useDefault).next(manage),
                 ),
             )
             addLabeledComponent(KiloBundle.message("agentManager.section.label"), sectionPicker(sections, draft?.section ?: section))
@@ -323,7 +332,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         val prompt = draft?.let {
             PendingPrompt(it.prompt, it.agent, it.model.substringBefore('/'), it.model.substringAfter('/'), it.variant)
         }
-        return content(null, fields, prompt)
+        return content(authorization, fields, prompt)
     }
 
     override fun getPreferredFocusedComponent(): JComponent = prompt.defaultFocusedComponent
