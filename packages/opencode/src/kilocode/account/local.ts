@@ -48,7 +48,7 @@ export function accountLocation(
   }
   if (platform === "win32") {
     const root = source.KILO_TEST_HOME
-    if (root && win32.isAbsolute(root)) return { dir: win32.join(root, "data", "kilo-uts"), env }
+    if (root && win32.isAbsolute(root)) return { dir: win32.join(root, "kilo-uts"), env }
     return { dir: win32.join(windowsLocalAppData(), "kilo-uts"), env }
   }
   throw new AccountError("Kilo UTS requires a supported system credential store", "store_prerequisite_absent")

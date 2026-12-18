@@ -66,7 +66,7 @@ test("account data directory follows each supported platform store", () => {
     "/Users/u/Library/Application Support/kilo-uts",
   )
   expect(normalize(accountLocation("win32", { KILO_TEST_HOME: "C:\\tests\\home" }, "/ignored").dir)).toBe(
-    "C:/tests/home/data/kilo-uts",
+    "C:/tests/home/kilo-uts",
   )
   expect(normalize(accountLocation("darwin", { KILO_CLI_UTS_ENVIRONMENT: "staging" }, "/Users/u").env)).toBe("staging")
   expect(() => accountLocation("freebsd", {}, "/home/u")).toThrow("supported system credential store")
