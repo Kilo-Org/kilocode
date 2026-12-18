@@ -192,6 +192,15 @@ try {
     await settle()
     assert.equal(view.root.querySelector('[data-slot="message-part-tool-error-message"]')?.textContent, error)
   }
+
+  const command = mount(
+    failed("bash", { command: 'git commit -m "fix: thing"' }, "Command is blocked by your organization's policy."),
+  )
+  await settle()
+  assert.equal(
+    command.root.querySelector('[data-slot="message-part-tool-error-message"]')?.textContent,
+    "Command is blocked by your organization's policy.",
+  )
 } finally {
   for (const dispose of disposals) dispose()
   await win.happyDOM.cancelAsync()

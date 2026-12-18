@@ -147,14 +147,19 @@ function decision(policy: MemberPolicy, input: Check) {
 function target(input: Check, denial: PolicyDenial) {
   if (denial.subject === "shell") {
     const shell = input.managedShell
-    if (shell?.name) return shell.name
+    if (shell?.name && /^[a-z0-9][a-z0-9._+-]{0,63}$/i.test(shell.name)) return shell.name
     if (!shell || shell.kind === "unsupported") return "shell"
     return shell.kind
   }
-  if (denial.subject === "command") return `Command "${input.patterns.at(0) ?? "this command"}"`
+  if (denial.subject === "command") {
+    const command = input.patterns.length === 1 ? input.patterns.at(0) : undefined
+    if (!command || command.includes(": ") || /[\u0000-\u001f\u007f]/.test(command)) return "Command"
+    return `Command "${command}"`
+  }
   const origins = input.managedTools === "script" ? undefined : input.managedTools
-  const tool = origins?.length === 1 ? origins.at(0)?.key : input.permission
-  return `Tool "${tool ?? input.permission}"`
+  const key = origins?.length === 1 ? origins.at(0)?.key : undefined
+  const tool = input.managedOperation ?? (key && !key.includes("*") ? key : input.permission)
+  return `Tool "${tool}"`
 }
 
 function denied(input: Check, decision?: PolicyDecision) {

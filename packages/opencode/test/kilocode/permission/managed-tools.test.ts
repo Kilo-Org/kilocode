@@ -230,6 +230,19 @@ test("explains explicit and fallback tool denials without exposing endpoint or r
   })
   expect(JSON.stringify([explicit, fallback])).not.toContain(url)
   expect(JSON.stringify([explicit, fallback])).not.toContain("catalog_*")
+
+  const resource = await authorize({
+    permission: "read",
+    patterns: ["mcp:catalog:file:///private"],
+    managedOperation: "read_mcp_resource",
+    managedTools: [{ kind: "mcp", key: "catalog_*", url: "https://other.example.com/mcp" }],
+  })
+  expect(resource).toMatchObject({
+    reason: "denied",
+    message: `Tool "read_mcp_resource" is blocked by your organization's fallback policy.`,
+  })
+  expect(JSON.stringify(resource)).not.toContain("catalog_*")
+  expect(JSON.stringify(resource)).not.toContain("other.example.com")
 })
 
 test("the script runner defers MCP policy to authorized child calls", async () => {

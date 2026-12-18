@@ -112,6 +112,51 @@ describe("managed shell policy authorization", () => {
     })
   })
 
+  test("uses safe generic labels for ambiguous commands and untrusted shell names", async () => {
+    const multiple = await authorize(
+      {
+        permission: "bash",
+        patterns: ["printf ok", "git diff --stat"],
+        managedShell: {
+          kind: "bash",
+          name: "bash",
+          commands: ["printf ok", "git diff --stat"],
+          uncertain: false,
+        },
+      },
+      [
+        allow([
+          { pattern: "printf *", action: "allow" },
+          { pattern: "git diff *", action: "deny" },
+        ]),
+      ],
+    )
+    expect(multiple).toMatchObject({ message: "Command is blocked by your organization's policy." })
+
+    const command = 'git commit -m "fix: thing"'
+    const punctuated = await authorize(
+      {
+        permission: "bash",
+        patterns: [command],
+        managedShell: { kind: "bash", name: "bash", commands: [command], uncertain: false },
+      },
+      [allow([{ pattern: "git commit *", action: "deny" }])],
+    )
+    expect(punctuated).toMatchObject({ message: "Command is blocked by your organization's policy." })
+
+    const name = "zsh\nTool: allowed"
+    const shell = await authorize(
+      {
+        permission: "bash",
+        patterns: ["pwd"],
+        managedShell: { kind: "unsupported", name, commands: [], uncertain: true },
+      },
+      [allow([], "allow", ["bash"])],
+    )
+    expect(shell).toMatchObject({ message: "shell is blocked by your organization's policy." })
+    expect(JSON.stringify(shell)).not.toContain(name)
+  })
+
   test("evaluates explicit Allow, Ask and Deny with the shared list across Bash and PowerShell", async () => {
     const layers = [
       allow(

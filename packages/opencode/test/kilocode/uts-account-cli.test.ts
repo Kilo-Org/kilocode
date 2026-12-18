@@ -682,7 +682,9 @@ if (process.platform !== "win32") {
           {
             input: { command: denied },
             status: "error",
-            error: `Command "${denied}" is blocked by your organization's policy.`,
+            error: mac
+              ? "Command is blocked by your organization's policy."
+              : `Command "${denied}" is blocked by your organization's policy.`,
             metadata: {
               managedPermission: { reason: "denied", denial: { reason: "rule", subject: "command" } },
             },
