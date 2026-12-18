@@ -65,7 +65,7 @@ Kilo prints a verification URL and a code. Open the URL in a browser on any devi
 
 In VS Code, the sign-in card shows a code and verification URL that you approve in your browser. Remote VS Code windows (SSH, containers, Codespaces) use device-code authorization and forward approval links to your local browser.
 
-If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo may prompt you to complete your organization's SSO during or right after sign-in. See [SSO](/docs/collaborate/enterprise/sso) for organization setup. If organization authorization is not completed, the CLI remains signed in to your personal account and prints the command to authorize the organization later.
+If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo may prompt you to complete your organization's SSO during or right after sign-in. See [SSO](/docs/collaborate/enterprise/sso) for organization setup. If authorization of an optional default organization is not completed, the CLI remains signed in to your personal account and prints the command to authorize the organization later. If your account requires an organization, you must authorize it to finish signing in.
 
 ## Switch organizations
 
@@ -75,7 +75,7 @@ If you belong to one or more Kilo organizations, you can choose which organizati
 
 1. Open your Kilo account **Profile** view.
 2. Use the organization selector. Organization accounts label it **Organization policy**; other accounts label it **Account**.
-3. Select an organization or **Personal Account** when your account allows it, then approve the change in your browser.
+3. Select an organization or **Personal Account** when your account allows it. Selecting **Personal Account**, or switching to an organization whose policy grant is cached (or can be minted silently), completes without opening your browser. Only organizations that need fresh authorization require approval in the browser.
 
 The selector remembers the organization for the current workspace so that workspace's CLI restores it the next time it starts. Signing out clears the workspace choice. Remote VS Code windows show a device code to confirm the change in your browser. Organizations you switch away from are cached locally, so returning to an organization you already authorized does not open the browser again.
 
