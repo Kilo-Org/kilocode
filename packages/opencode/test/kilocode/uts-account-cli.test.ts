@@ -1186,22 +1186,24 @@ if (process.platform === "win32") {
           }),
         ).toMatchObject({ status: 204 })
 
-        const approval = (command: string) =>
+        const approval = () =>
           pollWithTimeout(
             req("/permission").pipe(
               Effect.map((result) => {
                 if (!Array.isArray(result.body)) return undefined
-                return result.body.find(
-                  (item) => item.sessionID === id && item.permission === "bash" && item.metadata?.command === command,
-                )
+                return result.body.find((item) => item.sessionID === id && item.permission === "bash")
               }),
             ),
-            `Timed out waiting for managed PowerShell approval: ${command}`,
+            "Timed out waiting for managed PowerShell approval",
             "30 seconds",
           )
         for (const command of [commands.explicit, commands.fallback]) {
-          const pending = yield* approval(command)
-          expect(pending).toMatchObject({ managed: { revision: fixture.revision }, always: [] })
+          const pending = yield* approval()
+          expect(pending).toMatchObject({
+            patterns: [command],
+            managed: { revision: fixture.revision },
+            always: [],
+          })
           const endpoint = `/permission/${pending.id}/reply`
           expect(yield* req(endpoint, { reply: "once" })).toMatchObject({ status: 200, body: false })
           expect(yield* req(endpoint, { reply: "always", interactive: true })).toMatchObject({
