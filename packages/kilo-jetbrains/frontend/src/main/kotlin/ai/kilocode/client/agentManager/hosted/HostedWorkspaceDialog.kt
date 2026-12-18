@@ -147,7 +147,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private val manage = HyperlinkLabel(KiloBundle.message("hosted.workspace.dialog.profile.manage")).apply {
         addHyperlinkListener { browse("https://app.kilo.ai/cloud?settings=profiles") }
     }
-    private val retry = HyperlinkLabel(KiloBundle.message("common.retry")).apply {
+    private val retry = HyperlinkLabel(KiloBundle.message("hosted.workspace.dialog.profile.authorize")).apply {
         isVisible = false
         addHyperlinkListener { reauthorize() }
     }

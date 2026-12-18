@@ -1635,7 +1635,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
     @RequiresEdt
     private fun retry(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
-        .single { it.text == KiloBundle.message("common.retry") }
+        .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.authorize") }
 
     @RequiresEdt
     private fun manage(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
