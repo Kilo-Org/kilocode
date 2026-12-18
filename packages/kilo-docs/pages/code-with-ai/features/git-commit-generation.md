@@ -152,7 +152,7 @@ git add <files>
 git add .
 ```
 
-Only lock files or binary-only changes with no other eligible files can still produce a no-changes error.
+Only changes that consist solely of lock files can still produce a no-changes error.
 
 ### Poor message quality
 

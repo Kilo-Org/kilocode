@@ -18,7 +18,7 @@ Kilo Code creates a todo list proactively when:
 - A task requires multiple distinct steps
 - The work is non-trivial and benefits from planning
 - You provide multiple tasks or ask for a todo list
-- You are working in a built-in agent that supports todo lists, such as `code`, `plan`, or `debug`
+- You are working in a built-in agent that supports todo lists, such as `code` or `debug`
 - New instructions arrive during an active task
 
 You can also ask Kilo to "use the `todowrite` tool" or "create a todo list". Kilo decides what goes in the list and updates it as work progresses.
