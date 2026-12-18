@@ -689,6 +689,30 @@ class KiloHostedManagementTest {
     }
 
     @Test
+    fun `hosted reads preserve the selected organization authorization remedy`() = runBlocking(Dispatchers.Default) {
+        val api = KiloHostedRpcApiImpl(scoped())
+        val request = HostedWorkspaceRepositoryRequestDto(ACCOUNT, ORG, "Kilo-Org/kilocode")
+        val failures = mapOf(
+            "organization_sign_in_required" to "Authorize the selected organization again to use hosted sessions",
+            "organization_mismatch" to "The active organization has changed",
+        )
+
+        for ((code, message) in failures) {
+            val body = """{"_tag":"InvalidRequestError","message":"$message","kind":"$code"}"""
+            val expected = HostedFailureDto(code, message)
+            mock.hostedManagementStatus = 400
+            mock.hostedProfiles = body
+            assertEquals(expected, api.workspaceProfiles(null).error)
+            mock.hostedRepositoriesStatus = 400
+            mock.hostedRepositories = body
+            assertEquals(expected, api.workspaceRepositories(request).failure)
+        }
+
+        mock.hostedProfiles = """{"_tag":"InvalidRequestError","message":"Malformed request","kind":"unknown"}"""
+        assertEquals(HostedFailureDto("invalid_request", "Malformed request"), api.workspaceProfiles(null).error)
+    }
+
+    @Test
     fun `additional repository catalog and explicit creates refuse stale signed out or incomplete scopes without dispatch`() = runBlocking(Dispatchers.Default) {
         val app = scoped()
         val api = KiloHostedRpcApiImpl(app)

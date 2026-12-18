@@ -140,6 +140,12 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
     }
 
     @RequiresEdt
+    fun retry() {
+        if (pending != null || scope == null) return
+        request(null)
+    }
+
+    @RequiresEdt
     private fun request(page: Int?) {
         val scope = scope ?: return
         if (pending != null) return

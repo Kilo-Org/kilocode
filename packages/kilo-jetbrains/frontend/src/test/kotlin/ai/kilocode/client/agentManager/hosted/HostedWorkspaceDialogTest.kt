@@ -63,6 +63,7 @@ import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JButton
 import javax.swing.JLabel
@@ -357,6 +358,36 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test organization authorization failure retries consent and reloads Cloud data`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        val calls = AtomicInteger()
+        val repos = AtomicInteger()
+        val failure = HostedWorkspaceProfileListDto(error = HostedFailureDto(
+            "organization_sign_in_required",
+            "Authorize the selected organization again to use hosted sessions",
+        ))
+        open(
+            load = { if (calls.incrementAndGet() == 1) failure else profiles },
+            list = {
+                repos.incrementAndGet()
+                HostedWorkspaceRepositoryPageDto()
+            },
+        )
+
+        waitFor("The organization authorization remedy was not shown") { visible(retry()) }
+        edt { retry().doClick() }
+        waitFor("Profiles did not reload after organization authorization") { profile().isEnabled }
+        waitFor("Repositories did not reload after organization authorization") { repos.get() == 2 }
+
+        assertEquals(listOf(scope.organizationID), appRpc.orgSelections)
+        assertEquals(2, calls.get())
+        edt {
+            assertFalse(retry().isVisible)
+            assertNull(requireNotNull(dialog).validationForTest())
+        }
+    }
+
     fun `test profiles loading first does not enable creation before the model catalog arrives`() {
         val gate = CompletableDeferred<Unit>()
         rpc.modelsGate = gate
@@ -627,7 +658,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             profile().selectedIndex = 2
             val links = useDefault().parent as Stack
             assertEquals(UiStyle.Gap.pad(), links.space)
-            assertEquals(listOf(useDefault(), manage()), links.components.toList())
+            assertEquals(listOf(useDefault(), retry(), manage()), links.components.toList())
             val row = profile().parent
             row.size = row.preferredSize
             row.doLayout()
@@ -1538,6 +1569,10 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
     private fun useDefault(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
         .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.useDefault") }
+
+    @RequiresEdt
+    private fun retry(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
+        .single { it.text == KiloBundle.message("common.retry") }
 
     @RequiresEdt
     private fun manage(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
