@@ -1795,11 +1795,8 @@ jobs:
           url="$(printf '%s\n' "$out" | grep -oE 'https://github\.com/[^ ]+/pull/[0-9]+' | head -n 1 || true)"
           if [ -n "$url" ]; then echo "::notice title=JetBrains CLI pin bump PR::$url"; fi
   # kilocode_change end
-  # kilocode_change start - check VS Code Marketplace trusted publishing without
-  # building or publishing anything. Exchanges the GitHub OIDC token for a
-  # Marketplace credential exactly as `vsce publish --oidc` does, then checks
-  # that the credential may publish as kilocode. Runs only curl and jq from the
-  # runner image, no third-party packages.
+  # kilocode_change start - reject non-main oidc_check dispatches loudly instead
+  # of succeeding with zero jobs executed (oidc-check itself runs only on main).
   oidc-check-ref-guard:
     name: Reject non-main trusted publishing check
     if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode' && github.ref != 'refs/heads/main'
@@ -1813,6 +1810,11 @@ jobs:
           echo "::error::Run oidc_check from main (got $GITHUB_REF). Nothing was checked."
           exit 1
 
+  # Check VS Code Marketplace trusted publishing without building or publishing
+  # anything. Exchanges the GitHub OIDC token for a Marketplace credential
+  # exactly as `vsce publish --oidc` does, then checks that the credential may
+  # publish as kilocode. Runs only curl and jq from the runner image, no
+  # third-party packages.
   oidc-check:
     name: Check Marketplace trusted publishing
     if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main'
