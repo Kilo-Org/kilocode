@@ -82,7 +82,7 @@ If you plan to remain on that version for a while, you may also want to temporar
 **Installation Problems**
 
 - Ensure stable internet connection
-- Verify VS Code version 1.84.0 or later
+- Verify VS Code version 1.105.1 or later
 - If VS Code Marketplace is inaccessible, try the Open VSX Registry method
 
 **Windows Users**
