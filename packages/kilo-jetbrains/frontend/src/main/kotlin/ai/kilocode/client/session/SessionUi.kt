@@ -66,8 +66,10 @@ import ai.kilocode.client.session.ui.attachment.ensureAttachmentEditorKind
 import ai.kilocode.client.session.ui.attachment.isEmbeddedAttachment
 import ai.kilocode.client.agentManager.worktree.GithubIntegrationListener
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
+import ai.kilocode.client.session.ui.header.BackgroundAgentToolbar
 import ai.kilocode.client.session.ui.header.BranchDock
 import ai.kilocode.client.session.ui.header.SessionHeaderPanel
+import ai.kilocode.client.session.ui.header.TodoToolbar
 import ai.kilocode.client.session.ui.selection.SessionContextMenu
 import ai.kilocode.client.session.ui.selection.SessionHoverCopyOverlay
 import ai.kilocode.client.session.ui.selection.SessionSelection
@@ -75,6 +77,7 @@ import ai.kilocode.client.session.ui.search.SessionSearch
 import ai.kilocode.client.session.ui.search.SessionSearchKeys
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionEditorStyleTarget
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.held
 import ai.kilocode.client.ui.layout.HAlign
 import ai.kilocode.client.ui.layout.Stack
@@ -265,6 +268,10 @@ class SessionUi(
     private lateinit var header: SessionHeaderPanel
 
     private var dock: BranchDock? = null
+
+    private var agentToolbar: BackgroundAgentToolbar? = null
+
+    private var todoToolbar: TodoToolbar? = null
 
     private var bottom: JComponent? = null
 
@@ -661,8 +668,14 @@ class SessionUi(
         messageBody.revalidate()
     }
 
+    internal fun agentToolbar(): BackgroundAgentToolbar? = agentToolbar
+
+    internal fun todoToolbar(): TodoToolbar? = todoToolbar
+
     internal fun setModalContent(content: JComponent?, maxW: (() -> Int)? = null, focus: (() -> JComponent)? = null) {
         modalFocus = if (content == null) null else focus
+        if (content != null) agentToolbar?.closePopup()
+        if (content != null) todoToolbar?.closePopup()
         root.setModalContent(content, maxW)
     }
 
@@ -800,9 +813,24 @@ class SessionUi(
             compactVisible = { manager?.supportsCompact != false },
             boardVisible = { board },
             onShowBoard = ::showBoard,
-            onOpenSubagent = ::openSubagent,
             onJumpTimeline = { message, part -> jumpTimeline(message, part) },
         )
+        if (!hosted && !hostedRef) {
+            // A read-only subagent transcript stays interactive for Open all: a subagent can start its
+            // own background tasks when its task permission allows it, and VS Code lists those in the
+            // subagent's own view. The readonly flag hides stop actions while keeping row navigation.
+            agentToolbar = BackgroundAgentToolbar(
+                readonly = readonly,
+                onOpen = ::openSubagent,
+                onCancel = controller::cancelBackgroundAgent,
+                onCancelAll = { jobs -> jobs.forEach(controller::cancelBackgroundAgent) },
+                onClear = controller::clearBackgroundAgents,
+                avatarColor = { id -> AgentAvatarIdentity.palette(controller.model.childSessions())[id] },
+            ).also { it.update(controller.model.backgroundAgents) }
+        }
+        todoToolbar = TodoToolbar(::openSubagent).also {
+            it.update(controller.model.todos, controller.model.backgroundAgents)
+        }
         if (!readonly && showBranchDock()) {
             val owner = manager
             val newWorktree = if (owner?.supportsNewWorktree == true) owner::newWorktree else null
@@ -815,6 +843,8 @@ class SessionUi(
                 onMove = move,
                 onNewWorktree = newWorktree,
                 header = owner?.hostedInEditorTab != true,
+                agents = agentToolbar,
+                todos = todoToolbar,
             )
         }
 
@@ -949,11 +979,50 @@ class SessionUi(
                 }
                 container.next(row)
             }
+            // Linked-worktree tabs show no branch dock. Keep the session controls in one fallback row
+            // above the prompt instead of hiding background-agent or to-do progress.
+            if (dock == null) {
+                sessionToolbar(tab)?.let(container::next)
+            }
             container.next(aligned)
             bottom = container
             root.content.add(container, BorderLayout.SOUTH)
+        } else {
+            // Read-only transcripts have no composer, so read-only session controls get their own row
+            // pinned below the transcript and appear only while they have content.
+            sessionToolbar(manager?.hostedInEditorTab == true)?.let {
+                root.content.add(it, BorderLayout.SOUTH)
+            }
         }
         add(root, BorderLayout.CENTER)
+    }
+
+    @RequiresEdt
+    private fun sessionToolbar(tab: Boolean): JComponent? {
+        val controls = listOfNotNull(agentToolbar, todoToolbar)
+        if (controls.isEmpty()) return null
+        val tools = Stack.fitHorizontal(UiStyle.Gap.sm()).apply { controls.forEach(::next) }
+        val slot = tools.align(HAlign.CENTER, VAlign.CENTER)
+        val row = if (tab) {
+            slot.align(
+                HAlign.CENTER,
+                VAlign.FIT,
+                maxW = { SessionUiStyle.SessionLayout.readableWidth(slot, style.transcriptFont) },
+            )
+        } else {
+            slot
+        }
+        fun sync() {
+            val visible = controls.any { it.isVisible }
+            slot.isVisible = visible
+            row.isVisible = visible
+            row.revalidate()
+            row.repaint()
+        }
+        agentToolbar?.onDockChange = ::sync
+        todoToolbar?.onVisibilityChange = ::sync
+        sync()
+        return row
     }
 
     private fun bindUi() {
@@ -1104,6 +1173,8 @@ class SessionUi(
                 is SessionModelEvent.HistoryLoaded,
                 is SessionModelEvent.Cleared -> {
                     if (event is SessionModelEvent.HistoryLoaded) historyReady = true
+                    agentToolbar?.update(controller.model.backgroundAgents)
+                    todoToolbar?.update(controller.model.todos, controller.model.backgroundAgents)
                     // A reload can surface the pending send's own message without a MessageAdded,
                     // so re-check here too; otherwise the retained draft would linger until the
                     // next submit.
@@ -1127,10 +1198,15 @@ class SessionUi(
                 is SessionModelEvent.ContentUpdated,
                 is SessionModelEvent.ContentRemoved,
                 is SessionModelEvent.DiffUpdated,
-                is SessionModelEvent.TodosUpdated,
-                is SessionModelEvent.BackgroundAgentsUpdated,
                 is SessionModelEvent.HeaderUpdated,
                 is SessionModelEvent.Compacted -> Unit
+
+                is SessionModelEvent.BackgroundAgentsUpdated -> {
+                    agentToolbar?.update(event.agents)
+                    todoToolbar?.update(controller.model.todos, event.agents)
+                }
+
+                is SessionModelEvent.TodosUpdated -> todoToolbar?.update(event.todos, controller.model.backgroundAgents)
             }
         }
     }
@@ -1196,6 +1272,8 @@ class SessionUi(
             } else {
                 popup.hideAll()
                 promptRail.hideAll()
+                agentToolbar?.closePopup()
+                todoToolbar?.closePopup()
             }
         }
 
@@ -1905,6 +1983,8 @@ class SessionUi(
         load.applyStyle(style)
         header.applyStyle(style)
         dock?.applyStyle(style)
+        agentToolbar?.applyStyle(style)
+        todoToolbar?.applyStyle(style)
         prompt.applyStyle(style)
         connection.applyStyle(style)
         scroll.applyStyle(style)
@@ -2021,6 +2101,8 @@ class SessionUi(
         issuesJob?.cancel()
         hide.stop()
         popup.hideAll()
+        agentToolbar?.closePopup()
+        todoToolbar?.closePopup()
         if (this::promptRail.isInitialized) promptRail.hideAll()
         if (this::search.isInitialized) Disposer.dispose(search)
         modalFocus = null

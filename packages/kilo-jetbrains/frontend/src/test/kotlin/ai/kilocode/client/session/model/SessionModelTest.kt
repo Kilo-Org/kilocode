@@ -1,5 +1,7 @@
 package ai.kilocode.client.session.model
 
+import ai.kilocode.client.session.background.BackgroundAgent
+import ai.kilocode.client.session.background.BackgroundAgentStatus
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.DiffFileDto
@@ -1077,6 +1079,25 @@ class SessionModelTest : BasePlatformTestCase() {
         assertEquals("DiffUpdated files=0", events.single().toString())
     }
 
+    fun `test clear applies only to the previous completion when a job resumes or needs input`() {
+        val done = BackgroundAgent("done", "child1", "Done", BackgroundAgentStatus.COMPLETED)
+        val resumed = done.copy(job = "resumed", session = "child2")
+        val waiting = done.copy(job = "waiting", session = "child3")
+        val snapshot = listOf(done, resumed, waiting)
+        model.setBackgroundAgents(snapshot)
+        model.clearBackgroundAgents(setOf(done.job, resumed.job, waiting.job))
+        model.setBackgroundAgents(snapshot)
+        assertTrue(model.backgroundAgents.isEmpty())
+
+        val running = resumed.copy(status = BackgroundAgentStatus.RUNNING)
+        val permission = waiting.copy(waiting = true)
+        model.setBackgroundAgents(listOf(done, running, permission))
+        assertEquals(listOf(running, permission), model.backgroundAgents)
+
+        model.setBackgroundAgents(snapshot)
+        assertEquals(listOf(resumed, waiting), model.backgroundAgents)
+    }
+
     fun `test setTodos stores todos and fires TodosUpdated`() {
         model.setTodos(listOf(
             TodoDto("Write tests", "pending", "high"),
@@ -1210,18 +1231,6 @@ class SessionModelTest : BasePlatformTestCase() {
         assertEquals(1000L, model.header.context?.limit)
         assertEquals(200L, model.header.context?.output)
         assertEquals(200L, model.header.tokens?.input)
-    }
-
-    fun `test header snapshot tracks todo summary`() {
-        model.upsertMessage(msg("a1", "assistant"))
-        model.setTodos(listOf(
-            TodoDto("Write tests", "completed", "high"),
-            TodoDto("Ship it", "pending", "medium"),
-        ))
-
-        assertEquals(2, model.header.todos.total)
-        assertEquals(1, model.header.todos.completed)
-        assertEquals("Write tests", model.header.todos.items[0].content)
     }
 
     fun `test header snapshot tracks session title and timeline`() {

@@ -280,7 +280,7 @@ internal class ActiveRenderer(
         val value = state.item
         inline = value.inlineBadges
         val weak = UiStyle.Colors.weak()
-        val titleFg = if (value.progress != null) weak else state.foreground
+        val titleFg = if (value.progress != null || (value.muted && !state.selected)) weak else state.foreground
 
         isOpaque = state.opaque
         background = state.background
@@ -295,8 +295,8 @@ internal class ActiveRenderer(
         title.clear()
         // Bold carries most rows by default: the description under it and the icon beside it both
         // render in the muted secondary color, so cfg.title separates the two lines when enabled.
-        val style = if (cfg.title == ActiveWeight.BOLD) SimpleTextAttributes.STYLE_BOLD else SimpleTextAttributes.STYLE_PLAIN
-        title.append(value.title, SimpleTextAttributes(style, titleFg))
+        val weight = if (cfg.title == ActiveWeight.BOLD) SimpleTextAttributes.STYLE_BOLD else SimpleTextAttributes.STYLE_PLAIN
+        title.append(value.title, SimpleTextAttributes(weight, titleFg))
         value.note?.takeIf { it.isNotBlank() }?.let {
             title.append("  $it", SimpleTextAttributes.GRAYED_ATTRIBUTES)
         }

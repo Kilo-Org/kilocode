@@ -290,7 +290,7 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
      *
      * Call sites are not always `KiloBundle.message("literal")` on one line: the key argument can
      * span multiple lines, and can itself be an `if`/`when` expression choosing between two or more
-     * literal keys (see `BackgroundAgentStrip.overflow`, `SkillsConfigurable.sourceDialogTitle`). A
+     * literal keys (see `BackgroundAgentToolbar overflow text`, `SkillsConfigurable.sourceDialogTitle`). A
      * plain single-line regex misses both, so this walks each call's balanced parentheses instead:
      * it finds the call's first top-level argument (the key expression, delimited by the call's own
      * parens and its first top-level comma) and pulls every quoted literal out of just that
@@ -421,12 +421,16 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
             "session.header.agents.more.many" to "7",
             "session.header.agents.more.accessible.many" to "7",
             "session.header.agents.running.many" to "7",
+            "session.header.agents.runningCount.many" to "7",
+            "session.header.agents.done.many" to "7",
         )
 
         val AGENT_PLAIN = listOf(
             "session.header.agents.more.one",
             "session.header.agents.more.accessible.one",
             "session.header.agents.running.one",
+            "session.header.agents.runningCount.one",
+            "session.header.agents.done.one",
         )
 
         val CHECKPOINTS = listOf(
@@ -512,8 +516,7 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
             "session.header.agents.openAll" to emptyList(),
             "session.header.agents.stop" to emptyList(),
             "session.header.agents.stopAll" to listOf("STOP_COUNT"),
-            "session.header.agents.dismiss" to emptyList(),
-            "session.header.agents.clearFinished" to emptyList(),
+            "session.header.agents.clear" to emptyList(),
             "session.header.agents.status.running" to emptyList(),
             "session.header.agents.status.completed" to emptyList(),
             "session.header.agents.status.cancelled" to emptyList(),

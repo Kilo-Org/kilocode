@@ -1988,12 +1988,12 @@ class SessionController(
         }
     }
 
-    /** Hide finished background-agent rows [jobs] locally. Never deletes the child session or job record. */
+    /** Hide terminal background-agent rows locally without deleting their sessions or job records. */
     @RequiresEdt
-    fun dismissBackgroundAgents(jobs: Set<String>) {
+    fun clearBackgroundAgents(jobs: Set<String>) {
         assertEdt()
         if (jobs.isEmpty()) return
-        updateModel { model.dismissBackgroundAgents(jobs) }
+        updateModel { model.clearBackgroundAgents(jobs) }
     }
 
     /**
