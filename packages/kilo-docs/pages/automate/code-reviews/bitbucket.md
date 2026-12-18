@@ -13,7 +13,7 @@ Bitbucket Cloud Code Reviews are available for **organization accounts only**. P
 
 - A Kilo organization account at [app.kilo.ai](https://app.kilo.ai)
 - Permission to manage your organization's Bitbucket integration
-- A Bitbucket Cloud **Workspace Access Token** with access to the repositories you want to review and permission to read pull requests and post pull request comments
+- A Bitbucket Cloud **Workspace Access Token** created with access to the repositories you want to review and scopes for reading and writing pull requests and managing webhooks (plus repository admin if your token setup requires it). Create the token in your Bitbucket workspace settings under **Access tokens**.
 - Kilo Code credits for AI model usage
 
 ## Setup
@@ -99,17 +99,17 @@ You don't need to set up webhooks manually.
 4. Confirm the pull request is not a draft
 5. Confirm you are using a Bitbucket Cloud pull request URL in the manual trigger
 
+### The workspace access token is rejected
+
+- Verify the token belongs to the Bitbucket workspace you connected and was created in that workspace's settings under **Access tokens**
+- Confirm the token grants access to the selected repositories, pull request read/write permissions, and webhook management (plus repository admin if your token setup requires it) — without webhook management, Kilo cannot create webhooks and reviews won't trigger automatically
+- If the token was revoked or rotated in Bitbucket, reconnect the workspace with a new Workspace Access Token
+
 ### Reviews are failing
 
 - Check the Code Reviews page for error details
 - Ensure you have sufficient Kilo Code credits
 - Very large pull requests may time out — consider splitting the change into smaller pull requests
-
-### The workspace access token is rejected
-
-- Verify the token belongs to the Bitbucket workspace you connected
-- Confirm the token grants access to the selected repositories and pull request read/write permissions
-- If the token was revoked or rotated in Bitbucket, reconnect the workspace with a new Workspace Access Token
 
 ### Bitbucket is not offered for a personal account
 
