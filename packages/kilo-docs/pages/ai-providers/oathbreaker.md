@@ -66,12 +66,12 @@ export OATHBREAKER_API_KEY="your-api-key"
 
 Oathbreaker AI serves abliterated open models including:
 
-- `oathbreaker-glm-5.3` — 131K context
-- `oathbreaker-glm-5.3-flash` — 131K context
+- `oathbreaker-glm-5.3` — 1M context
+- `oathbreaker-glm-5.3-flash` — 1M context
 - `oathbreaker-kimi-k3.1-pro` — 524K context
-- `oathbreaker-deepseek-v4.1-flash` and `oathbreaker-deepseek-v4.1-flash-1214` — 262K context
-- `oathbreaker-deepseek-v4.1-flash-fast` — 65K context
-- `oathbreaker-qwen4-35b-a3b` (Qwen 4) — 65K context
+- `oathbreaker-deepseek-v4.1-flash` and `oathbreaker-deepseek-v4.1-flash-1214` — 524K context
+- `oathbreaker-deepseek-v4.1-flash-fast` — 524K context
+- `oathbreaker-qwen4-35b-a3b` (Qwen 4) — 524K context
 
 Tool calling and reasoning are supported across the model line. These models take text only. See the [Oathbreaker AI models page](https://oathbreaker.ai/models) for the full, current model list.
 
@@ -85,4 +85,4 @@ Tool calling and reasoning are supported across the model line. These models tak
 
 - **Invalid API key:** Check that `OATHBREAKER_API_KEY` is set in the same environment that launches Kilo, or reconnect the provider in Settings.
 - **Out of credit (HTTP 402 `insufficient_credit`):** Your balance can't cover the request, and nothing was charged. Add credit in the [dashboard](https://oathbreaker.ai/dashboard).
-- **Context limit:** A request larger than the model's context is refused before it runs and isn't charged. Start a new task, or switch to a model with a larger context such as `oathbreaker-kimi-k3.1-pro`.
+- **Context limit:** A request larger than the model's context is refused before it runs and isn't charged. Start a new task, or switch to a model with a larger context such as `oathbreaker-glm-5.3-flash`.
