@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import { Context, Effect, Layer } from "effect"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
+import * as McpSession from "@/kilocode/mcp/session" // kilocode_change
 import { McpPaths } from "../../src/server/routes/instance/httpapi/groups/mcp"
 import { Server } from "../../src/server/server"
 import { resetDatabase } from "../fixture/db"
@@ -56,6 +57,25 @@ const readResponse = Effect.fnUntraced(function* (input: { app: TestApp; path: s
 })
 
 describe("mcp HttpApi", () => {
+  // kilocode_change start
+  it.instance("keeps an ACP registration out of workspace status and disconnects it privately", () =>
+    Effect.gen(function* () {
+      const tmp = yield* TestInstance
+      const handler = HttpApiApp.webHandler()
+      const headers = { "content-type": "application/json", [McpSession.header]: "ses_first" }
+      const added = yield* request(handler, McpPaths.status, tmp.directory, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "private", config: { type: "local", command: ["echo"], enabled: false } }),
+      })
+      expect(yield* json(added)).toEqual({ private: { status: "disabled" } })
+      expect(yield* json(yield* request(handler, McpPaths.status, tmp.directory))).toEqual({})
+      const closed = yield* request(handler, "/mcp/private/disconnect", tmp.directory, { method: "POST", headers })
+      expect(closed.status).toBe(200)
+    }),
+  )
+  // kilocode_change end
+
   it.instance(
     "serves status endpoint",
     () =>

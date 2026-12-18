@@ -1,3 +1,5 @@
+import * as McpSession from "@/kilocode/mcp/session" // kilocode_change
+import { HttpServerRequest } from "effect/unstable/http" // kilocode_change
 import { MCP } from "@/mcp"
 import { RuntimeFlags } from "@/effect/runtime-flags" // kilocode_change
 import { Effect, Schema } from "effect"
@@ -26,7 +28,12 @@ export const mcpHandlers = HttpApiBuilder.group(InstanceHttpApi, "mcp", (handler
     })
 
     const add = Effect.fn("McpHttpApi.add")(function* (ctx: { payload: typeof AddPayload.Type }) {
-      const result = (yield* mcp.add(ctx.payload.name, ctx.payload.config)).status
+      // kilocode_change start - the ACP adapter labels only session-provided servers
+      const session = (yield* HttpServerRequest.HttpServerRequest).headers[McpSession.header]
+      const result = (yield* mcp
+        .add(ctx.payload.name, ctx.payload.config)
+        .pipe(Effect.provideService(McpSession.Current, session))).status
+      // kilocode_change end
       return yield* Schema.decodeUnknownEffect(StatusMap)(
         "status" in result ? { [ctx.payload.name]: result } : result,
       ).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
@@ -116,9 +123,11 @@ export const mcpHandlers = HttpApiBuilder.group(InstanceHttpApi, "mcp", (handler
     })
 
     const disconnect = Effect.fn("McpHttpApi.disconnect")(function* (ctx: { params: { name: string } }) {
+      const session = (yield* HttpServerRequest.HttpServerRequest).headers[McpSession.header] // kilocode_change
       yield* mcp
         .disconnect(ctx.params.name)
         .pipe(
+          Effect.provideService(McpSession.Current, session), // kilocode_change
           Effect.catchTag("MCP.NotFoundError", (error) =>
             Effect.fail(
               new McpServerNotFoundError({ name: error.name, message: `MCP server not found: ${error.name}` }),
