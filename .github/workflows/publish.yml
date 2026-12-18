@@ -1103,9 +1103,87 @@ jobs:
     outputs:
       bundle-sha256: ${{ steps.commit.outputs.bundle-sha256 }}
 
-  # Creates the release commit on main and its tag, once every gate before publishing passed. It
-  # mints a scoped kilo-release-committer app token from STS under ci-kilocode-release-push
-  # (environment release-commit-push, main only) and runs only pinned actions from GitHub's actions
+  # Posts a Slack alert to #team-core-agents as soon as every build, signing, smoke-test and
+  # draft-asset gate finishes and release-push pauses for its single release-commit-push approval.
+  # Runs in parallel with release-push (never blocks or fails the release) and installs no packages:
+  # reads only KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK from STS under ci-kilocode-notify
+  # (environment automation, main only). Read .github/actions/kilo-credentials/README.md before
+  # adding or moving a step.
+  notify-approval:
+    name: Notify Slack for release approval
+    needs:
+      - release-draft
+      - build-cli
+      - upload-cli
+      - sign-cli-windows
+      - sbom-cli-signed
+      - build-vscode
+      - pack-signed-cli
+      - validate-cli-unix
+      - validate-cli-windows
+      - release-commit
+      - release-assets
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
+    continue-on-error: true
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    environment: automation
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout the kilo-credentials action
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/kilo-credentials
+
+      - name: Read the STS bundle
+        id: creds
+        uses: ./.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-notify
+          secrets: KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK
+
+      - name: Build Slack payload
+        env:
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          PRE_RELEASE: ${{ inputs.pre_release }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/slack"
+          kind="release"
+          downstream='`publish`, AUR/Homebrew, and `jetbrains-pin`'
+          if [ "$PRE_RELEASE" = "true" ]; then
+            kind="pre-release"
+            downstream='`publish` and `jetbrains-pin`'
+          fi
+          jq -n \
+            --arg kind "$kind" \
+            --arg version "$VERSION" \
+            --arg actor "$ACTOR" \
+            --arg url "$RUN_URL" \
+            --arg downstream "$downstream" \
+            '{text: (":rocket: Kilo \($kind) `v\($version)` (started by `\($actor)`) is ready for approval: <\($url)|Review deployments> (single `release-commit-push` stamp — \($downstream) run automatically after).")}' \
+            > "$RUNNER_TEMP/slack/payload.json"
+
+      - name: Notify Slack
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
+        with:
+          webhook: ${{ steps.creds.outputs.KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK }}
+          webhook-type: incoming-webhook
+          payload-file-path: ${{ runner.temp }}/slack/payload.json
+
+  # Creates the release commit on main and its tag, once every gate before publishing passed.
+  # `release-commit-push` is the single mandatory two-person environment approval gate
+  # (`cloud-codeowners`, `prevent_self_review: true`) for publish.yml: every publishing job in
+  # `release` (`publish`) and `release-keys` (`package-managers`, `jetbrains-pin`) transitively
+  # depends on `release-push` in this same workflow_dispatch run on main (only the read-only
+  # `oidc-check` diagnostic job declares `release` without depending on `release-push`). It mints a scoped
+  # kilo-release-committer app token from STS under ci-kilocode-release-push (environment
+  # release-commit-push, main only) and runs only pinned actions from GitHub's actions
   # organisation and this repository's code: Bun from setup-bun without installing packages, and
   # script/kilocode/release-push.ts, which checks the bundle (release-check.ts), has GitHub create
   # the release commit from the checked tree (GitHub signs what it creates; main refuses unsigned
@@ -1658,9 +1736,7 @@ jobs:
   jetbrains-pin:
     name: Open JetBrains CLI pin PR
     needs: [release-draft, publish]
-    # Temporarily disabled to avoid a second environment approval (release-keys) on pre-releases;
-    # re-enable once moved to the bot maintainer workflow.
-    if: false
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
     runs-on: ubuntu-24.04-8core-x64 # GitHub-hosted because the job holds release keys; static egress for the org IP allow list.
     environment: release-keys
     timeout-minutes: 5
@@ -1719,14 +1795,29 @@ jobs:
           url="$(printf '%s\n' "$out" | grep -oE 'https://github\.com/[^ ]+/pull/[0-9]+' | head -n 1 || true)"
           if [ -n "$url" ]; then echo "::notice title=JetBrains CLI pin bump PR::$url"; fi
   # kilocode_change end
-  # kilocode_change start - check VS Code Marketplace trusted publishing without
-  # building or publishing anything. Exchanges the GitHub OIDC token for a
-  # Marketplace credential exactly as `vsce publish --oidc` does, then checks
-  # that the credential may publish as kilocode. Runs only curl and jq from the
-  # runner image, no third-party packages.
+  # kilocode_change start - reject non-main oidc_check dispatches loudly instead
+  # of succeeding with zero jobs executed (oidc-check itself runs only on main).
+  oidc-check-ref-guard:
+    name: Reject non-main trusted publishing check
+    if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode' && github.ref != 'refs/heads/main'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require main
+        run: |
+          echo "::error::Run oidc_check from main (got $GITHUB_REF). Nothing was checked."
+          exit 1
+
+  # Check VS Code Marketplace trusted publishing without building or publishing
+  # anything. Exchanges the GitHub OIDC token for a Marketplace credential
+  # exactly as `vsce publish --oidc` does, then checks that the credential may
+  # publish as kilocode. Runs only curl and jq from the runner image, no
+  # third-party packages.
   oidc-check:
     name: Check Marketplace trusted publishing
-    if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode'
+    if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 5
