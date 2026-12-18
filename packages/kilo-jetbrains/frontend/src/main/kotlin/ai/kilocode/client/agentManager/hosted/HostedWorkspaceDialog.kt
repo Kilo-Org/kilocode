@@ -11,6 +11,7 @@ import ai.kilocode.client.app.hostedScope
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
+import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
 import ai.kilocode.rpc.dto.HostedAgentDto
@@ -229,17 +230,25 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         if (!retry.isEnabled) return
         retry.isEnabled = false
         scope.launch {
-            val refreshed = try {
-                !app.setOrganization(org).superseded
+            val result = try {
+                app.setOrganization(org)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log.warn("Cloud organization reauthorization failed", e)
-                false
+                null
             }
             ui {
                 retry.isEnabled = true
-                if (!refreshed || identity()?.second != org) return@ui
+                val refusal = result?.error?.takeIf { it.resource == "organization" }
+                if (refusal != null) {
+                    val message = refusal.detail ?: profiles.error?.message
+                        ?: KiloBundle.message("profile.notice.switchUnavailable")
+                    profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
+                    syncValidation()
+                    return@ui
+                }
+                if (result == null || result.superseded || identity()?.second != org) return@ui
                 repositories.retry()
                 reloads.tryEmit(Unit)
             }

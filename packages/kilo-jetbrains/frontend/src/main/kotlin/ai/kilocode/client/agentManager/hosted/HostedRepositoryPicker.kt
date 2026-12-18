@@ -141,7 +141,10 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
 
     @RequiresEdt
     fun retry() {
-        if (pending != null || scope == null) return
+        if (!checkScope() || scope == null) return
+        generation++
+        pending?.cancel()
+        pending = null
         request(null)
     }
 

@@ -673,7 +673,7 @@ class KiloHostedManagementTest {
             Triple(200, page.replace("[]", """[{"id":9007199254740992,"fullName":"Kilo-Org/bad-id","private":false}]"""), "invalid_response" to true),
             Triple(503, """{"message":"$unsupported","service":"session-host"}""", unsupported to false),
             Triple(503, """{"message":"$unavailable","service":"session-host"}""", unavailable to true),
-            Triple(503, """{"message":{"unexpected":"not forwarded"}}""", "unavailable" to true),
+            Triple(503, """{"message":"not forwarded"}""", "unavailable" to true),
             Triple(404, """{"name":"NotFoundError","data":{"message":"$inaccessible"}}""", inaccessible to false),
         )
         for ((status, body, expected) in cases) {
@@ -710,6 +710,11 @@ class KiloHostedManagementTest {
 
         mock.hostedProfiles = """{"_tag":"InvalidRequestError","message":"Malformed request","kind":"unknown"}"""
         assertEquals(HostedFailureDto("invalid_request", "Malformed request"), api.workspaceProfiles(null).error)
+        mock.hostedRepositories = mock.hostedProfiles
+        assertEquals(
+            HostedFailureDto("invalid_request", "repository catalog failed: HTTP 400"),
+            api.workspaceRepositories(request).failure,
+        )
     }
 
     @Test

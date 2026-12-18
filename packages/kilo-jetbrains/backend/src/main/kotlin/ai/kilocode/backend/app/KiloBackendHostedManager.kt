@@ -430,6 +430,19 @@ class KiloBackendHostedManager(
         }
     }
 
+    /** Recreates retired leases without forgetting the live frontend owners that must receive them. */
+    suspend fun rebindContext() = lock.withLock {
+        synchronized(this@KiloBackendHostedManager) {
+            rebind(api)
+            sessions.clear()
+            permissionOwner.clear()
+            questionOwner.clear()
+            _statuses.value = emptyMap()
+            val chat = this.chat
+            if (started && chat != null) begin(chat)
+        }
+    }
+
     /** Full teardown for application disposal, where no RPC collector can survive the service. */
     @Synchronized
     fun close() {
@@ -1516,7 +1529,8 @@ class KiloBackendHostedManager(
         val reason = sequenceOf(root?.wireString("kind"), message, (root?.get("data") as? JsonObject)?.wireString("message"))
             .filterNotNull().firstOrNull { REPOSITORY_ERRORS[it] == response.code }
         if (reason != null) return HostedFailureDto(reason, reason, retryable = reason == CATALOG_UNAVAILABLE)
-        return failure(response, op)
+        val scope = response.code == 400 && root?.wireString("kind") in SCOPE_ERRORS
+        return failure(if (scope) response else response.copy(body = null), op)
     }
 
     private fun JsonObject.wireString(name: String): String? =

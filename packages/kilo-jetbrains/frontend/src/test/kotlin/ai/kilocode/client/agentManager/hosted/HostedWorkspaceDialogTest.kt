@@ -29,11 +29,13 @@ import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.ModelStateDto
 import ai.kilocode.rpc.dto.ModelsWorkspaceDto
 import ai.kilocode.rpc.dto.ProfileDto
+import ai.kilocode.rpc.dto.ProfileSyncDto
 import ai.kilocode.rpc.dto.ProviderDto
 import ai.kilocode.rpc.dto.ProvidersDto
 import com.intellij.openapi.application.EDT
@@ -363,12 +365,70 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
         val calls = AtomicInteger()
         val repos = AtomicInteger()
+        val stale = CompletableDeferred<Unit>()
+        val pending = AtomicReference<Job>()
+        val fresh = repo(7, "fresh")
         val failure = HostedWorkspaceProfileListDto(error = HostedFailureDto(
             "organization_sign_in_required",
             "Authorize the selected organization again to use hosted sessions",
         ))
         open(
             load = { if (calls.incrementAndGet() == 1) failure else profiles },
+            list = {
+                if (repos.incrementAndGet() == 1) {
+                    pending.set(currentCoroutineContext()[Job])
+                    withContext(NonCancellable) { stale.await() }
+                    HostedWorkspaceRepositoryPageDto(failure = HostedFailureDto(
+                        "organization_sign_in_required",
+                        "Stale organization authorization",
+                    ))
+                } else {
+                    HostedWorkspaceRepositoryPageDto(listOf(fresh), "installation")
+                }
+            },
+        )
+
+        waitFor("The organization authorization remedy was not shown") { visible(retry()) }
+        edt { retry().doClick() }
+        waitFor("Profiles did not reload after organization authorization") { profile().isEnabled }
+        waitFor("Repositories did not reload after organization authorization") { repos.get() == 2 }
+        waitFor("The refreshed repository catalog was not shown") { options() == listOf(fresh) }
+
+        assertEquals(listOf(scope.organizationID), appRpc.orgSelections)
+        assertEquals(2, calls.get())
+        assertTrue(requireNotNull(pending.get()).isCancelled)
+        edt {
+            assertFalse(retry().isVisible)
+            assertNull(requireNotNull(dialog).validationForTest())
+        }
+        stale.complete(Unit)
+        coroutines.drain()
+        edt {
+            assertEquals(listOf(fresh), options())
+            assertFalse(status("failed"))
+            assertNull(requireNotNull(dialog).validationForTest())
+        }
+    }
+
+    fun `test organization authorization refusal stays visible without reloading Cloud data`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "Organization authorization was refused",
+        ))
+        val calls = AtomicInteger()
+        val repos = AtomicInteger()
+        val failure = HostedWorkspaceProfileListDto(error = HostedFailureDto(
+            "organization_sign_in_required",
+            "Authorize the selected organization again to use hosted sessions",
+        ))
+        open(
+            load = {
+                calls.incrementAndGet()
+                failure
+            },
             list = {
                 repos.incrementAndGet()
                 HostedWorkspaceRepositoryPageDto()
@@ -377,14 +437,17 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
         waitFor("The organization authorization remedy was not shown") { visible(retry()) }
         edt { retry().doClick() }
-        waitFor("Profiles did not reload after organization authorization") { profile().isEnabled }
-        waitFor("Repositories did not reload after organization authorization") { repos.get() == 2 }
+        waitFor("The organization refusal detail was not shown") {
+            edt { requireNotNull(dialog).validationForTest()?.message == "Organization authorization was refused" }
+        }
 
         assertEquals(listOf(scope.organizationID), appRpc.orgSelections)
-        assertEquals(2, calls.get())
+        assertEquals(1, calls.get())
+        assertEquals(1, repos.get())
         edt {
-            assertFalse(retry().isVisible)
-            assertNull(requireNotNull(dialog).validationForTest())
+            assertTrue(retry().isVisible)
+            assertTrue(retry().isEnabled)
+            assertFalse(okButton().isEnabled)
         }
     }
 
