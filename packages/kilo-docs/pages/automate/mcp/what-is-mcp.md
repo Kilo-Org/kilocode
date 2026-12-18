@@ -46,4 +46,4 @@ Ready to dig deeper? Check out these guides:
 - [MCP Overview](/docs/automate/mcp/overview) - A quick glance at the MCP documentation structure
 - [Using MCP in Kilo Code](/docs/automate/mcp/using-in-kilo-code) - Get started with MCP in Kilo Code, including creating simple servers
 - [MCP vs API](/docs/automate/mcp/mcp-vs-api) - Technical advantages compared to traditional APIs
-- [STDIO & SSE Transports](/docs/automate/mcp/server-transports) - Local vs. hosted deployment models
+- [Server Transports](/docs/automate/mcp/server-transports) - Local vs. hosted deployment models
