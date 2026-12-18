@@ -7,6 +7,20 @@ import { TestCli } from "../../script/kilocode/test-cli"
 const root = path.resolve(import.meta.dir, "../..")
 
 describe("CLI subprocess test bundle", () => {
+  test("executes an explicit native CLI path directly", () => {
+    const prior = process.env[TestCli.ENV]
+    process.env[TestCli.ENV] = path.join(root, "dist", "native-kilo")
+    try {
+      expect(TestCli.command({ bin: "bun", args: ["run", "src/index.ts"] })).toEqual({
+        bin: process.env[TestCli.ENV],
+        args: [],
+      })
+    } finally {
+      if (prior === undefined) delete process.env[TestCli.ENV]
+      else process.env[TestCli.ENV] = prior
+    }
+  })
+
   test(
     "starts real CLI processes from the shared bundle",
     async () => {
