@@ -19,7 +19,7 @@ Still stumped after reading this? Come find us in discord at #vscode.
 
 ### Where did code indexing go?
 
-Codebase indexing is available in **Settings → Indexing**. It is opt-in: turn on **Global Enable** to index every workspace, or **Enable for This Project** to index only the current workspace. You can also configure it in `kilo.jsonc`.
+Codebase indexing is available in **Settings → Indexing**. It is opt-in: choose **Global** under **Configuration scope** and turn on **Enable globally** to index every workspace, or choose **Local** and turn on **Enable for this project** to index only the current workspace. You can also configure it in `kilo.jsonc`.
 See the [Codebase Indexing documentation](/docs/customize/context/codebase-indexing) for setup details.
 
 ### How do checkpoints work in the new extension?
