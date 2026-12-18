@@ -486,6 +486,26 @@ test("disabled - disables edit/write/apply_patch when edit denied", () => {
   expect(result.has("bash")).toBe(false)
 })
 
+test("disabled - disables kilo_local_recall when recall denied", () => {
+  const result = Permission.disabled(
+    ["kilo_local_recall", "bash"],
+    [
+      { permission: "*", pattern: "*", action: "allow" },
+      { permission: "recall", pattern: "*", action: "deny" },
+    ],
+  )
+  expect(result.has("kilo_local_recall")).toBe(true)
+  expect(result.has("bash")).toBe(false)
+})
+
+test("disabled - does not disable kilo_local_recall when recall is ask", () => {
+  const result = Permission.disabled(
+    ["kilo_local_recall", "bash"],
+    [{ permission: "recall", pattern: "*", action: "ask" }],
+  )
+  expect(result.size).toBe(0)
+})
+
 test("disabled - does not disable when partially denied", () => {
   const result = Permission.disabled(
     ["bash"],
