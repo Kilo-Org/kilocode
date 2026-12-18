@@ -345,6 +345,16 @@ describe("jetbrains-release-validate two-person approval", () => {
       ),
     ).toBe(true)
 
+    // Valid later timestamp wins even when numeric review id is smaller.
+    const revokedByTimestamp = latestHeadApprovers(
+      [
+        review({ id: 50, login: "iscekic", state: "APPROVED", submitted_at: "2026-12-18T10:00:00Z" }),
+        review({ id: 40, login: "iscekic", state: "CHANGES_REQUESTED", submitted_at: "2026-12-18T10:05:00Z" }),
+      ],
+      HEAD_SHA,
+    )
+    expect(revokedByTimestamp).toEqual([])
+
     const stillApproved = latestHeadApprovers(
       [
         review({ id: 1, login: "iscekic", state: "APPROVED", submitted_at: "2026-12-18T10:00:00Z" }),
@@ -373,17 +383,32 @@ describe("jetbrains-release-validate two-person approval", () => {
     )
   })
 
-  test("binds JetBrains-Commit to the first PR commit parent and rejects superseded versions", () => {
-    expect(() => verifyReleaseCommitBoundToHead("17303", BASE_SHA, [commit({ parents: [BASE_SHA] })])).not.toThrow()
+  test("binds JetBrains-Commit to all external PR parents and rejects superseded versions across tracks", () => {
+    expect(() =>
+      verifyReleaseCommitBoundToHead("17303", BASE_SHA, [
+        commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+        commit({ sha: HEAD_SHA, parents: [OLD_SHA] }),
+      ]),
+    ).not.toThrow()
     expect(() => verifyReleaseCommitBoundToHead("17303", OLD_SHA, [commit({ parents: [BASE_SHA] })])).toThrow(
-      "does not match JetBrains-Commit",
+      "do not match JetBrains-Commit",
     )
+    // Reject multi-root history even if a backdated commit whose parent matches sorts first.
+    const OTHER_BASE = "2222222222222222222222222222222222222222"
+    expect(() =>
+      verifyReleaseCommitBoundToHead("17303", BASE_SHA, [
+        commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+        commit({ sha: HEAD_SHA, parents: [OLD_SHA, OTHER_BASE] }),
+      ]),
+    ).toThrow("do not match JetBrains-Commit")
 
     const tags = ["jetbrains/v7.2.0", "jetbrains/v7.2.1-rc.18", "jetbrains/v7.2.1-rc.19"]
-    expect(() => verifyNotSuperseded("7.2.1-rc.19", "rc", tags)).not.toThrow()
-    expect(() => verifyNotSuperseded("7.2.1", "stable", tags)).not.toThrow()
-    expect(() => verifyNotSuperseded("7.2.1-rc.18", "rc", tags)).toThrow("superseded rc version")
-    expect(() => verifyNotSuperseded("7.1.9", "stable", tags)).toThrow("superseded stable version")
+    expect(() => verifyNotSuperseded("7.2.1-rc.19", tags)).not.toThrow()
+    expect(() => verifyNotSuperseded("7.2.1", tags)).not.toThrow()
+    expect(() => verifyNotSuperseded("7.2.1-rc.18", tags)).toThrow("superseded version")
+    expect(() => verifyNotSuperseded("7.1.9", tags)).toThrow("superseded version")
+    // Cross-kind: once stable 7.2.1 exists, publishing older 7.2.1-rc.19 is refused.
+    expect(() => verifyNotSuperseded("7.2.1-rc.19", [...tags, "jetbrains/v7.2.1"])).toThrow("superseded version")
   })
 })
 

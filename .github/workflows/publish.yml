@@ -1800,6 +1800,19 @@ jobs:
   # Marketplace credential exactly as `vsce publish --oidc` does, then checks
   # that the credential may publish as kilocode. Runs only curl and jq from the
   # runner image, no third-party packages.
+  oidc-check-ref-guard:
+    name: Reject non-main trusted publishing check
+    if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require main
+        run: |
+          echo "::error::Run oidc_check from main (got $GITHUB_REF). Nothing was checked."
+          exit 1
+
   oidc-check:
     name: Check Marketplace trusted publishing
     if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main'

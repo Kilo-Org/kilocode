@@ -186,25 +186,31 @@ export function verifyReleaseCommitBoundToHead(
   expectedReleaseCommit: string,
   commits: readonly PullCommit[],
 ): void {
-  const first = commits[0]
-  if (!first) throw new Error(`PR #${pr} has no commits to bind JetBrains-Commit.`)
-  if (first.parents.length !== 1 || first.parents[0]?.toLowerCase() !== expectedReleaseCommit.toLowerCase()) {
+  if (commits.length === 0) throw new Error(`PR #${pr} has no commits to bind JetBrains-Commit.`)
+  const inPr = new Set(commits.map((item) => item.sha.toLowerCase()))
+  const externalParents = new Set<string>()
+  for (const item of commits) {
+    for (const parent of item.parents) {
+      const normalized = parent.toLowerCase()
+      if (!inPr.has(normalized)) externalParents.add(normalized)
+    }
+  }
+  const expected = expectedReleaseCommit.toLowerCase()
+  if (externalParents.size !== 1 || !externalParents.has(expected)) {
     throw new Error(
-      `PR #${pr} first commit ${first.sha} has parents [${first.parents.join(", ")}], which does not match JetBrains-Commit ${expectedReleaseCommit}.`,
+      `PR #${pr} external parent commits [${[...externalParents].join(", ")}] do not match JetBrains-Commit ${expectedReleaseCommit}.`,
     )
   }
 }
 
-export function verifyNotSuperseded(ver: string, kind: "rc" | "stable", existingTags: readonly string[]): void {
+export function verifyNotSuperseded(ver: string, existingTags: readonly string[]): void {
   for (const tag of existingTags) {
     if (!tag.startsWith("jetbrains/v")) continue
     const candidate = tag.slice("jetbrains/v".length)
     if (!semver.valid(candidate)) continue
-    const isCandidateRc = candidate.includes("-rc.")
-    if ((kind === "rc") !== isCandidateRc) continue
     if (semver.gt(candidate, ver)) {
       throw new Error(
-        `Refusing to publish superseded ${kind} version ${ver}: newer tag ${tag} already exists on origin.`,
+        `Refusing to publish superseded version ${ver}: newer tag ${tag} already exists on origin.`,
       )
     }
   }
@@ -598,7 +604,7 @@ This helper never creates, moves, deletes, or pushes tags.
     .split(/\r?\n/)
     .map((item) => item.trim())
     .filter(Boolean)
-  verifyNotSuperseded(ver, kind, existingTags)
+  verifyNotSuperseded(ver, existingTags)
 
   await onMain(dir, data.mergeCommit.oid, `Merge commit of release PR ${pr}`)
   const existing = await $`git -C ${dir} rev-parse -q --verify ${`refs/tags/${tag}`}`.nothrow()
