@@ -1803,7 +1803,7 @@ jobs:
   oidc-check-ref-guard:
     name: Reject non-main trusted publishing check
     if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode' && github.ref != 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     permissions:
       contents: read
