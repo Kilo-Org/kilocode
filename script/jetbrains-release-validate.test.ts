@@ -25,6 +25,16 @@ function memberOf(members: string[]): (login: string) => Promise<TeamMembershipR
   return async (login) => (set.has(login.toLowerCase()) ? { kind: "active" } : { kind: "not_member" })
 }
 
+async function expectRejects(promise: Promise<unknown>, pattern: string): Promise<void> {
+  try {
+    await promise
+  } catch (error) {
+    expect(error instanceof Error ? error.message : String(error)).toContain(pattern)
+    return
+  }
+  throw new Error(`Expected promise to reject with "${pattern}", but it resolved`)
+}
+
 function review(overrides: Partial<PullReview> & { login: string; state: string }): PullReview {
   return {
     id: overrides.id ?? 1,
@@ -85,7 +95,7 @@ describe("jetbrains-release-validate two-person approval", () => {
   })
 
   test("rejects bot-authored PR where the human commit author self-approved (PR #17264/#17221 regression)", async () => {
-    await expect(
+    await expectRejects(
       verifyTwoPersonApproval({
         pr: "17264",
         pull: {
@@ -100,11 +110,12 @@ describe("jetbrains-release-validate two-person approval", () => {
         reviews: [review({ login: "kirillk", state: "APPROVED" })],
         checkTeamMember: memberOf(["kirillk", "iscekic"]),
       }),
-    ).rejects.toThrow("no independent approver")
+      "no independent approver",
+    )
   })
 
   test("rejects pure bot-authored PR where the same human both approved and merged", async () => {
-    await expect(
+    await expectRejects(
       verifyTwoPersonApproval({
         pr: "17401",
         pull: {
@@ -116,11 +127,12 @@ describe("jetbrains-release-validate two-person approval", () => {
         reviews: [review({ login: "kirillk", state: "APPROVED" })],
         checkTeamMember: memberOf(["kirillk"]),
       }),
-    ).rejects.toThrow("no independent approver")
+      "no independent approver",
+    )
   })
 
   test("rejects empty reviews and bot-only reviews", async () => {
-    await expect(
+    await expectRejects(
       verifyTwoPersonApproval({
         pr: "17402",
         pull: {
@@ -132,11 +144,12 @@ describe("jetbrains-release-validate two-person approval", () => {
         reviews: [review({ login: "kilo-code-bot", user: { login: "kilo-code-bot", type: "Bot" }, state: "APPROVED" })],
         checkTeamMember: memberOf(["iscekic"]),
       }),
-    ).rejects.toThrow("no active APPROVED review")
+      "no active APPROVED review",
+    )
   })
 
   test("rejects stale approval on an earlier commit", async () => {
-    await expect(
+    await expectRejects(
       verifyTwoPersonApproval({
         pr: "17403",
         pull: {
@@ -148,7 +161,8 @@ describe("jetbrains-release-validate two-person approval", () => {
         reviews: [review({ login: "iscekic", state: "APPROVED", commit_id: OLD_SHA })],
         checkTeamMember: memberOf(["iscekic"]),
       }),
-    ).rejects.toThrow("no active APPROVED review")
+      "no active APPROVED review",
+    )
   })
 
   test("rejects approval superseded by CHANGES_REQUESTED or DISMISSED, ignores trailing COMMENTED", () => {
@@ -174,7 +188,7 @@ describe("jetbrains-release-validate two-person approval", () => {
   })
 
   test("rejects approver who is not an active cloud-codeowners member", async () => {
-    await expect(
+    await expectRejects(
       verifyTwoPersonApproval({
         pr: "17404",
         pull: {
@@ -186,7 +200,8 @@ describe("jetbrains-release-validate two-person approval", () => {
         reviews: [review({ login: "outside-contributor", state: "APPROVED" })],
         checkTeamMember: async () => ({ kind: "inactive", state: "pending" }),
       }),
-    ).rejects.toThrow("cloud-codeowners")
+      "cloud-codeowners",
+    )
   })
 
   test("does not treat GitHub web-flow committer as a human commit author", () => {
@@ -248,7 +263,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     expect(await checker("iscekic")).toEqual({ kind: "active" })
     expect(attempts).toBe(2)
     expect(await checker("outsider")).toEqual({ kind: "not_member" })
-    await expect(checker("forbidden")).rejects.toThrow("HTTP 403")
+    await expectRejects(checker("forbidden"), "HTTP 403")
   })
 
   test("paginates PR commits and reviews via Link headers", async () => {

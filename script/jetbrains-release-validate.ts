@@ -202,7 +202,9 @@ export async function githubFetchJson(
         await Bun.sleep(retryBaseMs * attempt)
         continue
       }
-      throw new Error(`GitHub API request to ${url} failed after ${maxAttempts} attempts: ${lastError.message}`)
+      throw new Error(`GitHub API request to ${url} failed after ${maxAttempts} attempts: ${lastError.message}`, {
+        cause: lastError,
+      })
     }
 
     if (response.status === 404 && opts?.allowNotFound) {
@@ -409,7 +411,7 @@ This helper never creates, moves, deletes, or pushes tags.
 
   const dir = values.dir
 
-  const pr = String(values.pr ?? process.env.PR_NUMBER ?? "").trim()
+  const pr = (values.pr ?? process.env.PR_NUMBER ?? "").trim()
   if (!/^[1-9]\d*$/.test(pr))
     throw new Error(`--pr must be a positive integer, got ${values.pr ?? process.env.PR_NUMBER}`)
   const expected = values.merge ?? process.env.MERGE_COMMIT
