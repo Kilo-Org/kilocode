@@ -23,11 +23,15 @@ import { TestInstance, testInstanceStoreLayer, tmpdirScoped } from "../../fixtur
 import { testEffect } from "../../lib/effect"
 
 const shells = {
-  bash: { kind: "bash" },
-  zsh: { kind: "zsh" },
-  sh: { kind: "unsupported" },
-  pwsh: { kind: "powershell", edition: process.platform === "win32" ? "windows" : "unix" },
-  powershell: { kind: "powershell", edition: process.platform === "win32" ? "desktop" : "unix" },
+  bash: { kind: "bash", name: "bash" },
+  zsh: { kind: "zsh", name: "zsh" },
+  sh: { kind: "unsupported", name: "sh" },
+  pwsh: { kind: "powershell", name: "pwsh", edition: process.platform === "win32" ? "windows" : "unix" },
+  powershell: {
+    kind: "powershell",
+    name: "powershell",
+    edition: process.platform === "win32" ? "desktop" : "unix",
+  },
 } as const
 
 const cases = [
@@ -341,6 +345,7 @@ unix("rechecks a skill batch before each approved command", () =>
     expect(events).toEqual(["bash", "first recheck", "recheck"])
     expect(requests.at(0)?.managedShell).toEqual({
       kind: "bash",
+      name: "bash",
       commands: ["printf first", "printf second"],
       uncertain: true,
     })

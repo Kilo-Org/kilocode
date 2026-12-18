@@ -5,6 +5,7 @@ import { match } from "../../core/src/util/wildcard"
 import {
   createPolicyClient,
   decide,
+  detail,
   MemberPolicySchema,
   type MemberPolicy,
   type PolicyEntry,
@@ -475,6 +476,67 @@ describe("member policy schema and evaluator", () => {
       { schema_version: 2, shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
     )
     expect(decide(veto, { tool: "bash", shell }, match)).toBe("deny")
+  })
+
+  test("reports safe denial provenance with deterministic shell, rule and fallback precedence", () => {
+    const tool = policy({ schema_version: 2, tools: { websearch: "deny" } })
+    expect(detail(tool, { tool: "websearch" }, match)).toEqual({
+      action: "deny",
+      denial: { reason: "rule", subject: "tool" },
+    })
+
+    const custom = policy({
+      schema_version: 2,
+      custom_tools: { fallback: "deny", rules: [{ pattern: "blocked_*", action: "deny", source: "plugin" }] },
+    })
+    expect(
+      detail(
+        custom,
+        { tool: "blocked_call", origins: [{ kind: "custom", key: "blocked_call", source: "plugin" }] },
+        match,
+      ),
+    ).toEqual({ action: "deny", denial: { reason: "rule", subject: "tool" } })
+    expect(
+      detail(custom, { tool: "other_call", origins: [{ kind: "custom", key: "other_call", source: "plugin" }] }, match),
+    ).toEqual({ action: "deny", denial: { reason: "fallback", subject: "tool" } })
+
+    const shell = policy({
+      schema_version: 2,
+      shell: {
+        allowed_shells: ["bash"],
+        fallback: "deny",
+        rules: [{ pattern: "git diff *", action: "deny" }],
+      },
+    })
+    const bash = (command: string) => ({ kind: "bash" as const, commands: [command], uncertain: false })
+    expect(detail(shell, { tool: "bash", shell: bash("git diff --stat") }, match)).toEqual({
+      action: "deny",
+      denial: { reason: "rule", subject: "command" },
+    })
+    expect(detail(shell, { tool: "bash", shell: bash("pwd") }, match)).toEqual({
+      action: "deny",
+      denial: { reason: "fallback", subject: "command" },
+    })
+    expect(detail(shell, { tool: "bash", shell: { kind: "zsh", commands: ["pwd"], uncertain: false } }, match)).toEqual(
+      { action: "deny", denial: { reason: "shell", subject: "shell" } },
+    )
+
+    const layered = policy(
+      { schema_version: 2, custom_tools: { fallback: "deny", rules: [] } },
+      { schema_version: 2, tools: { bash: "deny" } },
+      { schema_version: 2, shell: { allowed_shells: [], fallback: "allow", rules: [] } },
+    )
+    const input = {
+      tool: "bash",
+      shell: bash("secret-command"),
+      origins: [{ kind: "custom", key: "hidden_tool" }],
+    } as const
+    const result = detail(layered, input, match)
+    expect(result).toEqual({ action: "deny", denial: { reason: "shell", subject: "shell" } })
+    const serialized = JSON.stringify(result)
+    expect(serialized).not.toContain("secret-command")
+    expect(serialized).not.toContain("hidden_tool")
+    expect(serialized).not.toContain("bash")
   })
 
   test("matches layered decisions without changing local matcher input", () => {

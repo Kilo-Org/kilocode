@@ -90,9 +90,10 @@ function split(input: string) {
 
 export function interpreter(shell: string) {
   const name = Shell.name(shell)
-  if (!Shell.ps(shell)) return { kind: name === "bash" || name === "zsh" ? name : "unsupported" } as const
+  if (!Shell.ps(shell)) return { kind: name === "bash" || name === "zsh" ? name : "unsupported", name } as const
   return {
     kind: "powershell",
+    name,
     edition: process.platform !== "win32" ? "unix" : name === "powershell" ? "desktop" : "windows",
   } as const
 }

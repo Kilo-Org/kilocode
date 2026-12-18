@@ -52,6 +52,9 @@ describe("Permission.ask denial provenance", () => {
           expect(Exit.isFailure(exit)).toBe(true)
           const err = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
           expect(err).toBeInstanceOf(Permission.DeniedError)
+          expect((err as Permission.DeniedError).message).toBe(
+            `The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules ${JSON.stringify(ruleset.at(0))}`,
+          )
 
           const approval = PermissionProvenance.classifyDenial({
             ruleset: (err as Permission.DeniedError).ruleset,

@@ -1,4 +1,11 @@
-import { decide, type MemberPolicy, type PolicyShell, type PolicyTool } from "@kilocode/kilo-gateway/permission-policy"
+import {
+  detail,
+  type MemberPolicy,
+  type PolicyDecision,
+  type PolicyDenial,
+  type PolicyShell,
+  type PolicyTool,
+} from "@kilocode/kilo-gateway/permission-policy"
 import { Wildcard } from "@opencode-ai/core/util/wildcard"
 import { PermissionV2 } from "@opencode-ai/core/permission"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
@@ -73,17 +80,27 @@ const Reason = Schema.Literals([
   "changed",
   "interactive-required",
 ])
+const Denial = Schema.Struct({
+  reason: Schema.Literals(["rule", "fallback", "shell"]),
+  subject: Schema.Literals(["command", "tool", "shell"]),
+})
 
 export class Refused extends Schema.TaggedErrorClass<Refused>()("ManagedPermissionError", {
   reason: Reason,
   message: Schema.String,
+  denial: Schema.optional(Denial),
 }) {}
 
-export function metadata(reason: Refused["reason"]) {
-  return { managedPermission: { reason } }
+export function metadata(error: Refused) {
+  return {
+    managedPermission: {
+      reason: error.reason,
+      ...(error.denial ? { denial: error.denial } : {}),
+    },
+  }
 }
 
-export function refusal(reason: typeof Reason.Type, permission?: string, message?: string) {
+export function refusal(reason: typeof Reason.Type, permission?: string, message?: string, denial?: PolicyDenial) {
   const messages = {
     unavailable: "Organization permission policy is unavailable.",
     unauthorized: "Your account is not authorized to read this organization's permission policy.",
@@ -93,7 +110,7 @@ export function refusal(reason: typeof Reason.Type, permission?: string, message
     changed: "Organization permission policy changed before execution. Retry the operation for a new authorization.",
     "interactive-required": "Organization permission policy requires interactive approval for this operation.",
   }
-  return new Refused({ reason, message: message ?? messages[reason] })
+  return new Refused({ reason, message: message ?? messages[reason], denial })
 }
 
 export function publicState(state: PolicyState): PermissionV1.ManagedState {
@@ -113,7 +130,7 @@ export function publicState(state: PolicyState): PermissionV1.ManagedState {
 }
 
 function decision(policy: MemberPolicy, input: Check) {
-  return decide(
+  return detail(
     policy,
     {
       tool: input.permission,
@@ -125,6 +142,30 @@ function decision(policy: MemberPolicy, input: Check) {
     },
     Wildcard.match,
   )
+}
+
+function target(input: Check, denial: PolicyDenial) {
+  if (denial.subject === "shell") {
+    const shell = input.managedShell
+    if (shell?.name) return shell.name
+    if (!shell || shell.kind === "unsupported") return "shell"
+    return shell.kind
+  }
+  if (denial.subject === "command") return `Command "${input.patterns.at(0) ?? "this command"}"`
+  const origins = input.managedTools === "script" ? undefined : input.managedTools
+  const tool = origins?.length === 1 ? origins.at(0)?.key : input.permission
+  return `Tool "${tool ?? input.permission}"`
+}
+
+function denied(input: Check, decision?: PolicyDecision) {
+  const denial = decision?.action === "deny" ? decision.denial : undefined
+  if (!denial) return refusal("denied", input.permission)
+  const name = target(input, denial)
+  const message =
+    denial.reason === "fallback"
+      ? `${name} is blocked by your organization's fallback policy.`
+      : `${name} is blocked by your organization's policy.`
+  return refusal("denied", input.permission, message, denial)
 }
 
 export const authorize = Effect.fn("Permission.managed")(function* (
@@ -146,27 +187,32 @@ export const authorize = Effect.fn("Permission.managed")(function* (
   const layers = yield* mdm()
   const patterns = request.patterns.length ? request.patterns : ["*"]
   // The MCP resource operation is a fallback permission, but shares the read's policy snapshot and prompt.
-  const decisions = (input: Check) => [
-    decision(state.policy, input),
-    ...layers.flatMap((rules) =>
-      patterns.map(
-        (pattern) =>
-          rules.findLast(
-            (rule) => Wildcard.match(input.permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
-          )?.action,
+  const decisions = (input: Check) => {
+    const policy = decision(state.policy, input)
+    const actions = [
+      policy.action,
+      ...layers.flatMap((rules) =>
+        patterns.map(
+          (pattern) =>
+            rules.findLast(
+              (rule) => Wildcard.match(input.permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
+            )?.action,
+        ),
       ),
-    ),
-  ]
+    ]
+    return { actions, policy }
+  }
   const primary = decisions(request)
-  const exact = request.managedOperation ? decisions({ permission: request.managedOperation, patterns }) : []
-  if (primary.includes("deny")) return yield* refusal("denied", request.permission)
-  if (exact.includes("deny")) return yield* refusal("denied", request.managedOperation)
-  const operation = exact.some((value) => value !== undefined) ? request.managedOperation : undefined
+  const input = request.managedOperation ? { permission: request.managedOperation, patterns } : undefined
+  const exact = input ? decisions(input) : undefined
+  if (primary.actions.includes("deny")) return yield* denied(request, primary.policy)
+  if (input && exact?.actions.includes("deny")) return yield* denied(input, exact.policy)
+  const operation = exact?.actions.some((value) => value !== undefined) ? request.managedOperation : undefined
   return {
     state,
     operation,
-    ask: primary.includes("ask") || exact.includes("ask"),
-    enforced: operation !== undefined || primary.some((value) => value !== undefined),
+    ask: primary.actions.includes("ask") || exact?.actions.includes("ask") === true,
+    enforced: operation !== undefined || primary.actions.some((value) => value !== undefined),
     manual: state.policy.policy.client_configuration?.disable_auto_approve === true,
   }
 })

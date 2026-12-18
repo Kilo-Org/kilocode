@@ -578,12 +578,12 @@ if (process.platform !== "win32") {
             .filter((part) => part.type === "tool" && part.tool === "bash")
             .map((part) => part.state)
         })
-        const probe = Effect.fn("probe")(function* () {
+        const probe = Effect.fn("probe")(function* (command = "print -r -- ${(U):-hello}") {
           const session = yield* req("/session", {})
           const id = session.body.id
           if (typeof id !== "string") throw new Error("Missing probe session ID")
           yield* llm.reset // A rejected permission may leave the final text reply queued.
-          yield* llm.tool("bash", { command: "print -r -- ${(U):-hello}", description: "Check default zsh" })
+          yield* llm.tool("bash", { command, description: "Check the selected shell" })
           yield* llm.text("Done")
           const result = yield* req(`/session/${id}/message`, {
             agent: "code",
@@ -597,8 +597,27 @@ if (process.platform !== "win32") {
           tag = '"disabled-zsh"'
           body = docs({ shell: { ...layer.shell, allowed_shells: ["bash"] } })
           expect(yield* reload()).toMatchObject({ status: 200 })
-          expect(yield* probe()).toMatchObject({ status: "error", metadata: { managedPermission: { reason: "denied" } } })
+          expect(yield* probe()).toMatchObject({
+            status: "error",
+            error: "zsh is blocked by your organization's policy.",
+            metadata: {
+              managedPermission: { reason: "denied", denial: { reason: "shell", subject: "shell" } },
+            },
+          })
         }
+
+        tag = '"deny-shell-fallback"'
+        body = docs({
+          shell: { ...layer.shell, allowed_shells: [mac ? "zsh" : "bash"], fallback: "deny", rules: [] },
+        })
+        expect(yield* reload()).toMatchObject({ status: 200 })
+        expect(yield* probe("pwd")).toMatchObject({
+          status: "error",
+          error: `Command "pwd" is blocked by your organization's fallback policy.`,
+          metadata: {
+            managedPermission: { reason: "denied", denial: { reason: "fallback", subject: "command" } },
+          },
+        })
 
         // Category restrictions must not recategorize or block a built-in shell call.
         tag = '"supported-tools"'
@@ -660,7 +679,14 @@ if (process.platform !== "win32") {
           "30 seconds",
         )
         expect(yield* tools(eid)).toMatchObject([
-          { input: { command: denied }, status: "error", metadata: { managedPermission: { reason: "denied" } } },
+          {
+            input: { command: denied },
+            status: "error",
+            error: `Command "${denied}" is blocked by your organization's policy.`,
+            metadata: {
+              managedPermission: { reason: "denied", denial: { reason: "rule", subject: "command" } },
+            },
+          },
           { input: { command: "touch ./policy-e2e-allowed.txt" }, status: "completed" },
           { input: { command: uncertain }, status: "error" },
         ])
