@@ -1462,7 +1462,7 @@ class SessionUi(
         val baseline = pendingSend ?: return
         val message = pendingMessage
         val confirmed = if (message == null) {
-            userMessageIds().any { it !in baseline }
+            userMessageIds().any { it !in baseline && !controller.model.isOptimistic(it) }
         } else {
             controller.model.message(message)?.info?.role == "user" && !controller.model.isOptimistic(message)
         }

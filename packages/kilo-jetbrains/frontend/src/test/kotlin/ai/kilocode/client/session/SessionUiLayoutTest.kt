@@ -1,6 +1,7 @@
 package ai.kilocode.client.session
 
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
+import ai.kilocode.client.app.HostedReadiness
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
@@ -262,6 +263,46 @@ class SessionUiLayoutTest : SessionUiTestBase() {
 
         emit(ChatEventDto.MessageUpdated("ses_test", message("queued_todo_prompt")))
 
+        assertFalse(toolbar.isVisible)
+    }
+
+    fun `test hosted queued prompt waits for its authoritative message before hiding completed todos`() {
+        val hosted = "hosted:kilo-cloud:worktree_1:ses_one"
+        val manager = object : SessionManager {
+            override val hosted = true
+            override fun newSession() = Unit
+            override fun showHistory(back: (() -> Unit)?) = Unit
+            override fun openSession(ref: SessionRef) = Unit
+        }
+        Disposer.dispose(ui)
+        ui = newUi(hosted, manager = manager)
+        ui.setHostedPreparation(HostedReadiness.Ready, null)
+        settle()
+        layout()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Busy("Working"))
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+        val field = SessionUi::class.java.getDeclaredField("pendingSend").apply { isAccessible = true }
+        field.set(ui, emptySet<String>())
+
+        controller().prompt("Continue the task")
+        val id = controller().model.messages().single { controller().model.isOptimistic(it.info.id) }.info.id
+        assertTrue(controller().model.isOptimistic(id))
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(message(id).copy(sessionID = hosted))
+        }
+        pumpEdt()
+
+        assertFalse(controller().model.isOptimistic(id))
         assertFalse(toolbar.isVisible)
     }
 
