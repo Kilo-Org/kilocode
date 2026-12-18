@@ -98,7 +98,7 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 | Nebius Token Factory | `nebius` |
 | Novita AI | `novita` |
 | OpenAI API key | `openai` |
-| SpaceXSI | `xai` |
+| SpaceXAI | `xai` |
 | Xiaomi (pay as you go) | `xiaomi` |
 | Z.ai (pay as you go) | `zai` |
 | Alibaba Token Plan (Singapore) | `alibaba-token-plan` |
@@ -129,9 +129,9 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 5. If a BYOK route answers with an error, the gateway retries the remaining configured BYOK routes that serve the model, in route order
 6. By default, a request does not fall back to Kilo credits when every BYOK route fails. Enable the **Fall back to Kilo credits** setting to route failed or unservable BYOK requests to Kilo's own providers instead, billed to your Kilo credits
 
-You can enable **Fall back to Kilo credits** on your personal BYOK page or, for organization-level BYOK, on your organization's BYOK page (managed by owners and admins). Auto models always fall back to Kilo credits, and requests for models without an enabled BYOK route use Kilo credits.
+You can enable **Fall back to Kilo credits** on your personal BYOK page or, for organization-level BYOK, on your organization's BYOK page (managed by owners, admins, and billing managers). Auto models always fall back to Kilo credits, and requests for models without an enabled BYOK route use Kilo credits.
 
-BYOK keys can be configured at the personal level or at the organization level. Organization-level keys apply to all members of the organization and are managed by owners and admins.
+BYOK keys can be configured at the personal level or at the organization level. Organization-level keys apply to all members of the organization and are managed by owners, admins, and billing managers.
 
 ## Request headers
 
@@ -144,4 +144,4 @@ The gateway accepts the following headers:
 | `X-KiloCode-OrganizationId` | No | Organization context for org-scoped requests |
 | `X-KiloCode-TaskId` | No | Task identifier for prompt cache keying |
 | `X-KiloCode-Version` | No | Client version string |
-| `x-kilocode-mode` | No | Mode hint for `kilo-auto` model routing |
+| `x-kilocode-mode` | No | Client agent mode hint; does not control `kilo-auto` routing |

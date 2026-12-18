@@ -102,7 +102,7 @@ Storing your key as a [BYOK (Bring Your Own Key)](/docs/getting-started/byok) ke
 
 {% image src="/docs/img/nebius/cloud-byok.png" alt="Kilo Cloud BYOK page with the Add API Key dialog and Nebius Token Factory selected as provider" width="800" caption="Add API Key dialog with Nebius Token Factory selected as provider" /%}
 
-Organization-level keys apply to all members of the organization and require owner or billing manager access to manage. For details on how BYOK routing works, see [Bring Your Own Key (BYOK)](/docs/getting-started/byok).
+Organization-level keys apply to all members of the organization and require owner, admin, or billing manager access to manage. For details on how BYOK routing works, see [Bring Your Own Key (BYOK)](/docs/getting-started/byok).
 
 ## Control Nebius Access Org-Wide (Kilo Gateway)
 
