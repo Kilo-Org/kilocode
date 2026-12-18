@@ -64,7 +64,7 @@ When making requests on behalf of an organization, include the organization ID i
 X-KiloCode-OrganizationId: your_org_id
 ```
 
-The gateway applies the organization's [billing and access policies](/docs/gateway/usage-and-billing#organization-accounts) to these requests.
+The gateway applies the organization's [access policies](/docs/gateway/usage-and-billing#organization-controls) and charges any Kilo credit usage to its [shared balance](/docs/gateway/usage-and-billing#organization-accounts).
 
 ## OAuth 2.1 for third-party apps
 

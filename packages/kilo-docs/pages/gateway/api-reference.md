@@ -737,6 +737,7 @@ This most commonly happens when a conversation history contains many large inlin
 | 400 | Bad request -- invalid parameters or model ID |
 | 401 | Unauthorized -- invalid or missing API key |
 | 402 | Insufficient balance -- add credits to continue |
+| 403 | Forbidden -- for example, the OAuth token lacks the required scope |
 | 404 | Model blocked by organization policy or no eligible provider |
 | 413 | Payload too large -- request body exceeds the 20MB limit |
 | 429 | Rate limited -- too many requests |
