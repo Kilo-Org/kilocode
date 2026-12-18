@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.9.4
+
+### Patch Changes
+
+- [#17283](https://github.com/Kilo-Org/kilocode/pull/17283) [`37c41e3`](https://github.com/Kilo-Org/kilocode/commit/37c41e33a65578c2d701c3ea176590f606ec2c42) - Move background agents and to-do progress to the chat toolbar and open their details in native IntelliJ popups.
+
 ## 7.10.0
 
 ### Minor Changes

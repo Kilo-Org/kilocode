@@ -1,5 +1,7 @@
 # kilo-code
 
+## 7.10.0
+
 ## 7.9.3
 
 ### Patch Changes
