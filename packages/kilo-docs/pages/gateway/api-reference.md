@@ -1,6 +1,6 @@
 ---
 title: "API Reference"
-description: "Complete API reference for the Kilo AI Gateway, including chat completions and model listing endpoints."
+description: "Complete API reference for the Kilo AI Gateway, including inference, embeddings, audio, and model catalog endpoints."
 ---
 
 # API Reference
@@ -240,6 +240,105 @@ The gateway automatically handles common tool calling issues:
 - **Missing results**: Inserts placeholder results for tool calls without responses
 - **ID normalization**: Normalizes tool call IDs per provider requirements (Anthropic, Mistral)
 
+## OpenAI Responses API
+
+Create a response with the OpenAI Responses API. Use this endpoint with OpenAI SDKs and clients that target `/responses` instead of `/chat/completions`.
+
+```
+POST /responses
+```
+
+Authentication follows the same rules as chat completions: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous access is limited to free models. See [Authentication](/docs/gateway/authentication) and [OAuth 2.1 for third-party apps](/docs/gateway/oauth).
+
+### Request example
+
+```json
+{
+  "model": "openai/gpt-5.4",
+  "input": "Summarize the benefits of vector search in one paragraph.",
+  "stream": false
+}
+```
+
+The request accepts standard OpenAI Responses API fields, including `model`, `input`, `instructions`, `tools`, and `stream`. When `stream` is `true`, the response is a series of SSE events.
+
+```typescript
+type ResponsesRequest = {
+  model: string // Model ID (e.g., "openai/gpt-5.4")
+  input: string | object[] // Conversation input
+  instructions?: string
+  tools?: object[]
+  stream?: boolean
+  // Additional OpenAI Responses API fields are passed through
+}
+```
+
+### Response
+
+The gateway returns an OpenAI-compatible Responses object with `id`, `object`, `created`, `model`, `output`, and `usage`. Streaming responses emit OpenAI-compatible SSE events.
+
+## Anthropic Messages API
+
+Create a message with the Anthropic Messages API. Use this endpoint with Anthropic SDKs and clients that target `/messages`.
+
+```
+POST /messages
+```
+
+Authentication follows the same rules as chat completions: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous access is limited to free models.
+
+### Request example
+
+```json
+{
+  "model": "anthropic/claude-sonnet-4.6",
+  "max_tokens": 500,
+  "messages": [{ "role": "user", "content": "What is quantum computing?" }]
+}
+```
+
+The request accepts standard Anthropic Messages API fields, including `model`, `max_tokens`, `messages`, `system`, `tools`, `temperature`, and `stream`.
+
+### Response
+
+The gateway returns an Anthropic-compatible message object with `id`, `type`, `role`, `content`, `stop_reason`, and `usage`. When `stream` is `true`, the response is an Anthropic-compatible SSE stream.
+
+## Gemini API
+
+Call Gemini-native `generateContent` and `streamGenerateContent` routes. These routes are available under both the default base URL and the `v1beta` compatibility base URL:
+
+```
+POST https://ai-gateway.kilo.ai/api/v1/models/{model}:generateContent
+POST https://ai-gateway.kilo.ai/api/v1/models/{model}:streamGenerateContent
+POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:generateContent
+POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:streamGenerateContent
+```
+
+`{model}` is the model ID. The request body uses Gemini API fields such as `contents`, `systemInstruction`, and `generationConfig`.
+
+Authentication follows the same rules as chat completions: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous access is limited to free models.
+
+### Request example
+
+```json
+{
+  "contents": [
+    {
+      "role": "user",
+      "parts": [{ "text": "What is quantum computing?" }]
+    }
+  ],
+  "generationConfig": {
+    "maxOutputTokens": 500,
+    "temperature": 0.7
+  }
+}
+```
+
+### Response
+
+`generateContent` returns a Gemini-compatible response with `candidates` and `usageMetadata`. `streamGenerateContent` returns the streamed response as server-sent events.
+
 ## TypeSafe System One
 
 Route TypeSafe System One requests through the gateway with your Kilo API key. This endpoint is not OpenAI-compatible; use it with the `@typesafe-ai/sdk` client, with its base URL set to `https://ai-gateway.kilo.ai/api` (the SDK appends `/v1/systemone`).
@@ -317,6 +416,313 @@ GET /providers
 ```
 
 No authentication required.
+
+## List models by provider
+
+Retrieve available models grouped by provider.
+
+```
+GET /models-by-provider
+```
+
+No authentication required. The response groups models by provider ID. Each model entry uses the same fields as `GET /models`, including `id`, `name`, `context_length`, and `pricing`.
+
+## List model endpoints
+
+List the upstream provider endpoints that can serve a specific model.
+
+```
+GET /models/{provider}/{model}/endpoints
+```
+
+`{provider}` is the provider slug and `{model}` is the model slug. For example, `/models/anthropic/claude-sonnet-4.6/endpoints` lists the endpoints serving `anthropic/claude-sonnet-4.6`.
+
+No authentication required. The response lists the available provider endpoints for the model, including the upstream provider and endpoint details.
+
+## Validate a model
+
+Validate a model ID against the gateway catalog and the authenticated account or organization before sending an inference request.
+
+```
+POST /models/validate
+```
+
+Requires authentication. Send a JSON body with the model to validate:
+
+```json
+{
+  "model": "anthropic/claude-sonnet-4.6"
+}
+```
+
+The response reports whether the model is valid and available. Invalid, unknown, or disallowed models return an error status.
+
+## Organization models
+
+Retrieve the models available to a specific organization.
+
+```
+GET /organizations/{id}/models
+```
+
+Requires authentication and membership in the organization. The response has the same shape as `GET /models`. Organization model allow lists, provider restrictions, and BYOK configuration determine which models are returned.
+
+### Validate an organization model
+
+Validate a model ID against an organization's catalog and policies before sending an inference request.
+
+```
+POST /organizations/{id}/models/validate
+```
+
+Requires authentication and membership in the organization. Send the same JSON body as `POST /models/validate`:
+
+```json
+{
+  "model": "anthropic/claude-sonnet-4.6"
+}
+```
+
+The response reports whether the model is valid and available to the organization.
+
+## Embeddings
+
+Create embeddings for one or more input strings. The request and response follow the OpenAI embeddings API.
+
+```
+POST /embeddings
+```
+
+Authentication follows the same rules as chat completions: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope.
+
+### Request example
+
+```bash
+curl -X POST "https://ai-gateway.kilo.ai/api/v1/embeddings" \
+  -H "Authorization: Bearer $KILO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "mistral/mistral-embed",
+    "input": ["First document", "Second document"]
+  }'
+```
+
+```typescript
+type EmbeddingRequest = {
+  model: string // Embedding model ID
+  input: string | string[] // Text to embed
+  encoding_format?: "float" | "base64"
+  dimensions?: number
+  user?: string
+}
+```
+
+### Response
+
+```typescript
+type EmbeddingResponse = {
+  object: "list"
+  data: Array<{
+    object: "embedding"
+    embedding: number[]
+    index: number
+  }>
+  model: string
+  usage: {
+    prompt_tokens: number
+    total_tokens: number
+  }
+}
+```
+
+## List embedding models
+
+Retrieve the embedding model catalog used by Kilo indexing and search features.
+
+```
+GET /embedding-models
+```
+
+No authentication required.
+
+### Response
+
+```json
+{
+  "defaultModel": "mistral/mistral-embed",
+  "models": [
+    {
+      "id": "mistral/mistral-embed",
+      "name": "Mistral Embed",
+      "dimension": 1024,
+      "scoreThreshold": 0.4,
+      "note": "Optional note"
+    }
+  ],
+  "aliases": {
+    "mistral-embed": "mistral/mistral-embed"
+  }
+}
+```
+
+`models[].dimension` is the embedding vector size, `models[].scoreThreshold` is the minimum similarity score used for semantic search, and `models[].note` is optional. `aliases` maps alternative model names to canonical model IDs.
+
+## Audio transcriptions
+
+Transcribe an audio file. The endpoint accepts both JSON and `multipart/form-data` requests.
+
+```
+POST /audio/transcriptions
+```
+
+Requires authentication. Include the `X-KiloCode-OrganizationId` header to use organization context. See [Voice Transcription](/docs/code-with-ai/features/speech-to-text) for client setup.
+
+### JSON request
+
+Send base64-encoded audio with `input_audio`:
+
+```typescript
+type TranscriptionRequest = {
+  model: string // Transcription model ID (e.g., "fish-audio/transcribe-1")
+  input_audio: {
+    data: string // Base64-encoded audio
+    format: string // Audio format (e.g., "wav")
+  }
+  language?: string
+  prompt?: string
+  temperature?: number
+}
+```
+
+### Multipart request
+
+Send the audio as a file upload using OpenAI-compatible form fields:
+
+| Field | Required | Description |
+|---|---|---|
+| `file` | Yes | Audio file to transcribe. |
+| `model` | Yes | Transcription model ID. |
+| `language` | No | Language hint for transcription. |
+| `prompt` | No | Text to guide transcription. |
+| `response_format` | No | Requested response format. |
+| `temperature` | No | Sampling temperature. |
+
+### Response
+
+```json
+{
+  "text": "Hello, world!",
+  "usage": {
+    "prompt_tokens": 10,
+    "completion_tokens": 5,
+    "total_tokens": 15
+  }
+}
+```
+
+`usage` is optional and depends on the transcription provider.
+
+## List transcription models
+
+Retrieve the transcription models available to your account or organization.
+
+```
+GET /transcription-models
+```
+
+Requires authentication. Organization-scoped catalogs use the `X-KiloCode-OrganizationId` header.
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": "fish-audio/transcribe-1",
+      "name": "Fish Audio: Transcribe 1"
+    }
+  ]
+}
+```
+
+## FIM completions
+
+Create a fill-in-the-middle completion between a prefix and a suffix. This endpoint is useful for inline code completion tools.
+
+```
+POST /fim/completions
+```
+
+Authentication follows the same rules as chat completions: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous access is limited to free models.
+
+### Request example
+
+```json
+{
+  "model": "mistral/codestral-2501",
+  "prompt": "def add(a, b):\n    ",
+  "suffix": "\n\nprint(add(1, 2))",
+  "max_tokens": 64,
+  "temperature": 0
+}
+```
+
+The request accepts `model`, `prompt`, optional `suffix`, and the same generation parameters as chat completions, including `max_tokens`, `temperature`, `top_p`, `stop`, and `stream`.
+
+### Response
+
+The response contains the generated text between `prompt` and `suffix` in a completion response with `choices[]` and `usage`. When `stream` is `true`, the response is streamed.
+
+## Account profile
+
+Retrieve the authenticated account's profile, organization, and balance.
+
+```
+GET /profile
+```
+
+Requires authentication. You can authenticate with an API key or with an OAuth access token carrying the `kilo-gateway:profile.read` scope. Calling this endpoint with an inference-only OAuth token returns `403` with `insufficient_scope`. See [OAuth 2.1 for third-party apps](/docs/gateway/oauth) for the profile scope and organization binding rules.
+
+### Response
+
+```json
+{
+  "account": {
+    "id": "acct_123",
+    "name": "Example User",
+    "email": "user@example.com"
+  },
+  "organization": {
+    "id": "org_123",
+    "name": "Acme"
+  },
+  "balance": {
+    "credits": 14.25,
+    "isDepleted": false
+  }
+}
+```
+
+`organization` is `null` for a personal account. The response is scoped to the authenticated account and organization.
+
+## Auto-routing preview
+
+Preview the routing decision for an auto model without running inference or consuming credits.
+
+```
+POST /auto-routing/preview
+```
+
+Requires authentication. Send the model and conversation context you would send to chat completions:
+
+```json
+{
+  "model": "kilo-auto/frontier",
+  "messages": [{ "role": "user", "content": "Design a database schema" }]
+}
+```
+
+The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated and no usage is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
 
 ## Request size limits
 
