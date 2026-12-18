@@ -46,7 +46,7 @@ When your balance reaches zero, requests to paid models will return HTTP 402 wit
     "message": "Insufficient balance. Please add credits to continue.",
     "code": 402,
     "metadata": {
-      "buyCreditsUrl": "https://app.kilo.ai/credits"
+      "buyCreditsUrl": "https://app.kilo.ai/profile"
     }
   }
 }
@@ -100,11 +100,10 @@ Set a maximum daily spend per organization member. When a member reaches their d
 
 ### Free model rate limits
 
-All free model requests (both anonymous and authenticated) are rate-limited by IP address:
+Free model rate limits depend on how you authenticate:
 
-| Scope | Limit |
-|---|---|
-| Free models per IP | 200 requests per hour |
+- **Signed-in callers**: Rate-limited per account. Organization bot keys count against the organization's bot bucket.
+- **Anonymous callers**: Rate-limited per IP address.
 
 When rate-limited, you receive HTTP 429:
 
@@ -119,7 +118,7 @@ When rate-limited, you receive HTTP 429:
 
 ### Paid model limits
 
-Paid model requests are not rate-limited by the gateway itself, but may be rate-limited by upstream providers. Organization per-user daily spending limits provide an additional layer of cost control.
+Paid model requests are subject to gateway-level per-account rate limiting, which returns HTTP 429. Requests may also be rate-limited by upstream providers, and organization per-user daily spending limits provide an additional layer of cost control.
 
 ## Usage data
 
