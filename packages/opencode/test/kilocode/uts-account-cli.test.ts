@@ -246,6 +246,7 @@ function environment(home: string) {
     XDG_CACHE_HOME: join(home, "cache"),
     XDG_STATE_HOME: join(home, "state"),
     XDG_DATA_HOME: join(home, "data"),
+    KILO_TEST_HOME: home,
     KILO_CLI_UTS_ENVIRONMENT: "development",
     KILO_CLI_UTS_DEV_ISSUER: issuer,
     KILO_CLI_UTS_DEV_PROFILE: profile,
