@@ -6,7 +6,7 @@ sidebar_label: Uttapen
 
 # Using Uttapen With Kilo Code
 
-Uttapen is an OpenAI-compatible gateway to 400+ models from OpenAI, Anthropic, Google, DeepSeek and more, with one API key and a prepaid wallet. Kilo Code uses the `uttapen` provider ID and reads your API key from `UTTAPEN_API_KEY`.
+Uttapen is an OpenAI-compatible gateway to 400+ models from OpenAI, Anthropic, Google, DeepSeek and more, with one API key and a prepaid wallet. Once Uttapen is in the [models.dev](https://models.dev) provider catalog, Kilo Code lists it as the `uttapen` provider and reads your API key from `UTTAPEN_API_KEY`. Until then, add it as a custom provider as shown below.
 
 **Website:** [https://uttapen.ir/en](https://uttapen.ir/en)
 
@@ -38,9 +38,9 @@ See [OpenAI Compatible](/docs/ai-providers/openai-compatible) for more on custom
 {% /tab %}
 {% tab label="CLI" %}
 
-**Method 1 — `/connect` (recommended)**
+**Method 1 — `/connect`**
 
-Run `kilo`, then use the `/connect` command, select **Uttapen**, and paste your API key when prompted:
+Run `kilo`, then use the `/connect` command, select **Uttapen**, and paste your API key when prompted. If **Uttapen** is not in the `/connect` list yet, use Method 2 instead:
 
 ```bash
 kilo
@@ -108,9 +108,9 @@ The catalog changes often. Check `https://api.uttapen.ir/v1/models` for the curr
 
 ## Troubleshooting
 
-- **Invalid API key:** Create a new key in your Uttapen account, then reconnect with `/connect`, or update `UTTAPEN_API_KEY` if you use the config file.
+- **Invalid API key:** Create a new key in your Uttapen account, then reconnect with `/connect` (if Uttapen is listed there), or update `UTTAPEN_API_KEY` if you use the config file.
 - **Model not found:** Copy the exact model ID from `https://api.uttapen.ir/v1/models`, including the vendor prefix.
-- **Provider not visible:** Click **Show more providers**, or add Uttapen as a custom provider as described above.
+- **Provider not visible:** Click **Show more providers**, or add Uttapen as a custom provider (VSCode) or through `kilo.json` (CLI, Method 2) as described above.
 
 {% callout type="note" %}
 This documentation was contributed by the Uttapen team.
