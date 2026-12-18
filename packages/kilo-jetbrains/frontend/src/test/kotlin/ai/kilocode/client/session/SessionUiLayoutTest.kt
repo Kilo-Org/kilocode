@@ -234,7 +234,9 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(toolbar.isVisible)
 
         ui.submitPrompt("Run another task")
-        settle()
+        assertTrue("send never reached the backend", pumpUntil { rpc.prompts.size >= 2 })
+        assertTrue(toolbar.isVisible)
+        emit(ChatEventDto.MessageUpdated("ses_test", message("accepted_todo_prompt")))
 
         assertFalse(toolbar.isVisible)
         ApplicationManager.getApplication().invokeAndWait {
@@ -315,7 +317,7 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(toolbar.isVisible)
         ApplicationManager.getApplication().invokeAndWait {
             controller().model.upsertMessage(
-                message("hosted_assistant").copy(sessionID = hosted, role = "assistant", parentID = id),
+                message("hosted_assistant").copy(sessionID = hosted, role = "assistant"),
             )
         }
         pumpEdt()

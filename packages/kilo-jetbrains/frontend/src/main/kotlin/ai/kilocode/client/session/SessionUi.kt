@@ -23,6 +23,7 @@ import ai.kilocode.client.plugin.KiloDocs
 import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.board.SessionBoardDialog
 import ai.kilocode.client.session.model.FileAttachment
+import ai.kilocode.client.session.model.Message
 import ai.kilocode.client.session.model.Notice
 import ai.kilocode.client.session.model.PromptAttachment
 import ai.kilocode.client.session.model.SessionModelEvent
@@ -1167,14 +1168,14 @@ class SessionUi(
 
                 is SessionModelEvent.MessageAdded -> {
                     confirmPendingSend()
-                    confirmQueuedTodo()
+                    confirmQueuedTodo(event.info, hostedRef)
                     syncDock()
                     refreshBoardIfEmpty()
                 }
 
                 is SessionModelEvent.MessageUpdated -> {
                     confirmPendingSend()
-                    confirmQueuedTodo()
+                    confirmQueuedTodo(event.info, false)
                 }
 
                 is SessionModelEvent.MessageRemoved,
@@ -1407,7 +1408,6 @@ class SessionUi(
             pendingQueued = controller.model.state.isBusy()
             item?.started?.invoke(text)
             if (clearDraft) prompt.clear()
-            todoToolbar?.dismissCompleted()
             controller.command(command.first, command.second, files, select, item?.message)
             scroll.followBottom(follow)
             return
@@ -1451,7 +1451,6 @@ class SessionUi(
             }
             pendingMessage = item?.message
             item?.started?.invoke(text)
-            todoToolbar?.dismissCompleted()
             controller.prompt(text, allFiles, editor?.context, select, injectedTitle, item?.message)
             scroll.followBottom(follow)
         }
@@ -1498,6 +1497,24 @@ class SessionUi(
         } ?: return
         queuedTodos.remove(id)
         todoToolbar?.dismissCompleted()
+    }
+
+    @RequiresEdt
+    private fun confirmQueuedTodo(message: Message, fallback: Boolean) {
+        if (message.info.role != "assistant") return
+        val parent = message.info.parentID
+        if (parent != null && queuedTodos.remove(parent)) {
+            todoToolbar?.dismissCompleted()
+            return
+        }
+        // A hosted delta can announce a provisional assistant before Cloud supplies parentID. Only
+        // consume the oldest queued marker if this first announcement actually hides completed work.
+        if (!fallback) return
+        val id = queuedTodos.firstOrNull() ?: return
+        val toolbar = todoToolbar ?: return
+        val visible = toolbar.isVisible
+        toolbar.dismissCompleted()
+        if (visible && !toolbar.isVisible) queuedTodos.remove(id)
     }
 
     @RequiresEdt
