@@ -14,7 +14,7 @@ jobs:
     if: github.repository == 'Kilo-Org/kilocode'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
-      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+      - uses: useblacksmith/checkout@b917122faa60f86dad6637966fe694b91ac3c007 # kilocode_change
         env: { BLACKSMITH_VM_ID: "" }
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
