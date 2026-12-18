@@ -241,7 +241,7 @@ internal class TodoToolbar(
         if (size != before) {
             val location = if (area.isShowing && open.isVisible) open.locationOnScreen else null
             if (location != null) {
-                location.y = popupY(location.y, area.locationOnScreen.y, live.component.height, size.height)
+                location.y = PopupChrome.popupY(location.y, area.locationOnScreen.y, live.component.height, size.height)
             }
             open.setSize(location, size)
             open.moveToFitScreen()
@@ -416,7 +416,3 @@ internal class TodoToolbar(
         )
     }
 }
-
-/** Keep the edge nearest the trigger fixed, including when IntelliJ places the popup below it. */
-internal fun popupY(top: Int, trigger: Int, height: Int, next: Int): Int =
-    if (top < trigger) top + height - next else top

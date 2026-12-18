@@ -229,13 +229,13 @@ class TodoToolbarTest : BasePlatformTestCase() {
     }
 
     fun `test resizing above the trigger preserves the bottom edge and gap`() {
-        assertEquals(170, popupY(top = 250, trigger = 320, height = 60, next = 140))
-        assertEquals(250, popupY(top = 170, trigger = 320, height = 140, next = 60))
+        assertEquals(170, PopupChrome.popupY(top = 250, trigger = 320, height = 60, next = 140))
+        assertEquals(250, PopupChrome.popupY(top = 170, trigger = 320, height = 140, next = 60))
     }
 
     fun `test resizing below the trigger preserves the top edge`() {
-        assertEquals(360, popupY(top = 360, trigger = 320, height = 60, next = 140))
-        assertEquals(360, popupY(top = 360, trigger = 320, height = 140, next = 60))
+        assertEquals(360, PopupChrome.popupY(top = 360, trigger = 320, height = 60, next = 140))
+        assertEquals(360, PopupChrome.popupY(top = 360, trigger = 320, height = 140, next = 60))
     }
 
     fun `test live popup grows to the scroll cap and shrinks back to one row`() {

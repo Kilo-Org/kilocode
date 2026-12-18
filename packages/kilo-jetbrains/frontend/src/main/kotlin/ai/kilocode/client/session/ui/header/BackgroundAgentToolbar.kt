@@ -239,26 +239,42 @@ internal class BackgroundAgentToolbar(
         }
         val head = PopupChrome.header(left, openBar.component)
 
-        val width = JBUI.scale(POPUP_WIDTH)
-        val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
-        list.preferredSize = Dimension(width, height)
+        sizeList(list)
         val component = JPanel(BorderLayout()).apply {
             background = popupBackground
             add(head, BorderLayout.NORTH)
             add(list, BorderLayout.CENTER)
-            preferredSize = Dimension(width, head.preferredSize.height + height)
         }
         return PopupContent(component, list, status, actions, openBar)
     }
 
     @RequiresEdt
+    private fun sizeList(list: ActiveList) {
+        val width = JBUI.scale(POPUP_WIDTH)
+        val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
+        list.preferredSize = Dimension(width, height)
+    }
+
+    @RequiresEdt
     private fun syncPopup() {
         val live = live ?: return
+        val open = popup ?: return
+        val before = live.component.preferredSize
         live.list.update(items())
         live.actions.updateActionsImmediately()
         live.openBar.updateActionsImmediately()
         live.status.text = headerStatus()
         live.status.isVisible = showStatus()
+        sizeList(live.list)
+        val size = live.component.preferredSize
+        if (size != before) {
+            val location = if (area.isShowing && open.isVisible) open.locationOnScreen else null
+            if (location != null) {
+                location.y = PopupChrome.popupY(location.y, area.locationOnScreen.y, live.component.height, size.height)
+            }
+            open.setSize(location, size)
+            open.moveToFitScreen()
+        }
         live.component.revalidate()
         live.component.repaint()
     }

@@ -57,4 +57,8 @@ internal object PopupChrome {
             foreground = style.editorForeground
         }
     }
+
+    /** Keep the edge nearest the trigger fixed, including when IntelliJ places the popup below it. */
+    fun popupY(top: Int, trigger: Int, height: Int, next: Int): Int =
+        if (top < trigger) top + height - next else top
 }

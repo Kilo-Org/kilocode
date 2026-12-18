@@ -357,6 +357,33 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test live popup grows to the scroll cap and shrinks back to one row`() {
+        val toolbar = toolbar()
+        val one = listOf(agent("a", BackgroundAgentStatus.RUNNING))
+        toolbar.update(one)
+        layout(toolbar, 400)
+        val popup = checkNotNull(capturePopup { click(checkNotNull(toolbar.triggerAvatar("a"))) })
+        try {
+            val list = Tree(popup.content).activeList()
+            val initial = list.preferredSize.height
+            val height = list.parent.preferredSize.height
+
+            toolbar.update((1..3).map { agent("j$it", BackgroundAgentStatus.RUNNING) })
+            assertTrue(list.preferredSize.height > initial)
+            assertTrue(popup.size.height > height)
+
+            toolbar.update((1..40).map { agent("j$it", BackgroundAgentStatus.RUNNING) })
+            assertEquals(JBUI.scale(300), list.preferredSize.height)
+            assertEquals(list.parent.preferredSize, popup.size)
+
+            toolbar.update(one)
+            assertEquals(initial, list.preferredSize.height)
+            assertEquals(height, popup.size.height)
+        } finally {
+            toolbar.closePopup()
+        }
+    }
+
     fun `test clear beside done label clears every agent`() {
         val cleared = mutableListOf<Set<String>>()
         val toolbar = toolbar(onClear = { cleared.add(it) })
