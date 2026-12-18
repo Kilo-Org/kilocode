@@ -117,7 +117,12 @@ export type PolicyTool =
 export type PolicyShell = {
   commands: readonly string[]
   uncertain: boolean
+  name?: string
 } & ({ kind: "bash" | "zsh" | "unsupported" } | { kind: "powershell"; edition: Edition })
+export type PolicyDenial =
+  | { reason: "rule" | "fallback"; subject: "command" | "tool" }
+  | { reason: "shell"; subject: "shell" }
+export type PolicyDecision = { action: PolicyAction | undefined; denial?: PolicyDenial }
 
 type Match = (input: string, pattern: string) => boolean
 type Rule = z.infer<typeof rules>[number]
@@ -129,8 +134,30 @@ function restrict(a: PolicyAction | undefined, b: PolicyAction | undefined): Pol
   return a ?? b
 }
 
-function evaluate(rules: Rule[], input: string, match: Match, fallback?: PolicyAction) {
-  return rules.findLast((rule) => match(input, rule.pattern))?.action ?? fallback
+const rank = { fallback: 0, rule: 1, shell: 2 } as const
+
+function mark(action: PolicyAction | undefined, denial?: PolicyDenial): PolicyDecision {
+  return { action, ...(action === "deny" && denial ? { denial } : {}) }
+}
+
+function merge(a: PolicyDecision, b: PolicyDecision): PolicyDecision {
+  const action = restrict(a.action, b.action)
+  if (action !== "deny") return { action }
+  const left = a.action === "deny" ? a.denial : undefined
+  const right = b.action === "deny" ? b.denial : undefined
+  const denial = !left || (right && rank[right.reason] > rank[left.reason]) ? right : left
+  return { action, ...(denial ? { denial } : {}) }
+}
+
+function evaluate(
+  rules: Rule[],
+  input: string,
+  match: Match,
+  fallback: PolicyAction | undefined,
+  subject: "command" | "tool",
+) {
+  const rule = rules.findLast((rule) => match(input, rule.pattern))
+  return rule ? mark(rule.action, { reason: "rule", subject }) : mark(fallback, { reason: "fallback", subject })
 }
 
 function resource(tool: string, input: string) {
@@ -177,14 +204,16 @@ function endpoint(value?: string) {
 function category(layer: PolicyBlock, origin: PolicyTool) {
   if (origin.kind === "custom") {
     const block = layer.custom_tools
-    if (!block) return undefined
+    if (!block) return mark(undefined)
     const rule = block.rules.findLast(
       (rule) => (!rule.source || rule.source === origin.source) && glob(origin.key, rule.pattern),
     )
-    return rule?.action ?? block.fallback
+    return rule
+      ? mark(rule.action, { reason: "rule", subject: "tool" })
+      : mark(block.fallback, { reason: "fallback", subject: "tool" })
   }
   const block = layer.mcp_tools
-  if (!block) return undefined
+  if (!block) return mark(undefined)
   const url = endpoint(origin.url)
   const rule = block.rules.findLast((rule) => {
     if (!glob(origin.key, rule.pattern)) return false
@@ -193,40 +222,88 @@ function category(layer: PolicyBlock, origin: PolicyTool) {
     const pattern = new URL(rule.server.url)
     return url.origin === pattern.origin && glob(url.pathname, pattern.pathname)
   })
-  return rule?.action ?? block.fallback
+  return rule
+    ? mark(rule.action, { reason: "rule", subject: "tool" })
+    : mark(block.fallback, { reason: "fallback", subject: "tool" })
 }
 
-function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefined): PolicyAction | undefined {
-  if (!block) return undefined
-  if (!shell || shell.kind === "unsupported") return "deny"
-  if (!block.allowed_shells.includes(shell.kind)) return "deny"
+function shellDecision(block: PolicyBlock["shell"], shell: PolicyShell | undefined): PolicyDecision {
+  if (!block) return mark(undefined)
+  if (!shell || shell.kind === "unsupported") return mark("deny", { reason: "shell", subject: "shell" })
+  if (!block.allowed_shells.includes(shell.kind)) return mark("deny", { reason: "shell", subject: "shell" })
   const uncertain = shell.uncertain || !shell.commands.length
   const decisions = shell.commands.map((command) => {
     const input = command.replaceAll("\\", "/")
     const action = (text: string, fold: number) =>
-      evaluate(block.rules, text, (value, pattern) => glob(value, pattern.replaceAll("\\", "/"), fold))
-    if (shell.kind !== "powershell") return action(input, 0) ?? block.fallback
+      evaluate(
+        block.rules,
+        text,
+        (value, pattern) => glob(value, pattern.replaceAll("\\", "/"), fold),
+        undefined,
+        "command",
+      )
+    const fallback = () => mark(block.fallback, { reason: "fallback", subject: "command" })
+    if (shell.kind !== "powershell") {
+      const result = action(input, 0)
+      return result.action === undefined ? fallback() : result
+    }
     const name = command.match(/^\S+/)?.at(0) ?? ""
     const names = spellings(name, shell.edition)
     if (names) {
       // Each spelling has its own last match. An unmatched sibling must not
       // introduce a fallback that overrides an explicit rule.
       const args = input.slice(name.length)
-      const result = names.reduce<PolicyAction | undefined>((value, key) => {
+      const result = names.reduce<PolicyDecision>((value, key) => {
         // Native targets of one-way aliases (e.g. Unix md -> mkdir) are not indexed.
         const fold = spellings(key, shell.edition) ? key.length : 0
-        return restrict(value, action(key.replaceAll("\\", "/") + args, fold))
-      }, undefined)
-      return result ?? block.fallback
+        return merge(value, action(key.replaceAll("\\", "/") + args, fold))
+      }, mark(undefined))
+      return result.action === undefined ? fallback() : result
     }
-    const literal = action(input, 0) ?? block.fallback
+    const direct = action(input, 0)
+    const literal = direct.action === undefined ? fallback() : direct
     if (!/^(?:\w[\w.-]*\\)?[a-z]\w*-\w+$/i.test(name)) return literal
     // An unknown Verb-Noun may be a case-sensitive native executable or a cmdlet.
     // Neither interpretation may grant access that the other would refuse.
-    return restrict(literal, action(input, name.length) ?? block.fallback)
+    const folded = action(input, name.length)
+    return merge(literal, folded.action === undefined ? fallback() : folded)
   })
-  if (uncertain) return decisions.includes("deny") || block.fallback === "deny" ? "deny" : "ask"
-  return decisions.reduce<PolicyAction | undefined>((value, next) => restrict(value, next), undefined) ?? block.fallback
+  const result = decisions.reduce<PolicyDecision>((value, next) => merge(value, next), mark(undefined))
+  if (!uncertain)
+    return result.action === undefined ? mark(block.fallback, { reason: "fallback", subject: "command" }) : result
+  if (result.action === "deny") return result
+  if (block.fallback === "deny") return mark("deny", { reason: "fallback", subject: "command" })
+  return mark("ask")
+}
+
+export function detail(
+  policy: MemberPolicy,
+  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell; origins?: readonly PolicyTool[] },
+  match: Match,
+): PolicyDecision {
+  if (!policy.managed) return mark(undefined)
+  const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
+  function exact(layer: PolicyBlock, key: string) {
+    const tool = layer.tools && Object.hasOwn(layer.tools, key) ? layer.tools[key] : undefined
+    if (typeof tool === "string") return mark(tool, { reason: "rule", subject: "tool" })
+    if (typeof tool === "object") {
+      if (!resources.length) return mark(tool.fallback, { reason: "fallback", subject: "tool" })
+      return resources.reduce(
+        (decision, path) => merge(decision, evaluate(tool.rules, path, match, tool.fallback, "tool")),
+        mark(undefined),
+      )
+    }
+    return mark(undefined)
+  }
+  return (policy.policy.agent_permissions?.layers ?? []).reduce((decision, layer) => {
+    const tool = merge(decision, exact(layer, input.tool))
+    const shell = input.tool === "bash" ? merge(tool, shellDecision(layer.shell, input.shell)) : tool
+    return (input.origins ?? []).reduce((decision, origin) => {
+      const result = merge(decision, category(layer, origin))
+      // A custom registration can also have a grouped permission (e.g. write -> edit).
+      return origin.kind === "custom" && origin.key !== input.tool ? merge(result, exact(layer, origin.key)) : result
+    }, shell)
+  }, mark(undefined))
 }
 
 export function decide(
@@ -234,28 +311,7 @@ export function decide(
   input: { tool: string; resources?: readonly string[]; shell?: PolicyShell; origins?: readonly PolicyTool[] },
   match: Match,
 ): PolicyAction | undefined {
-  if (!policy.managed) return undefined
-  const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
-  let decision: PolicyAction | undefined
-  function exact(layer: PolicyBlock, key: string) {
-    const tool = layer.tools && Object.hasOwn(layer.tools, key) ? layer.tools[key] : undefined
-    if (typeof tool === "string") decision = restrict(decision, tool)
-    if (typeof tool === "object") {
-      if (!resources.length) decision = restrict(decision, tool.fallback)
-      for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
-    }
-  }
-  for (const layer of policy.policy.agent_permissions?.layers ?? []) {
-    exact(layer, input.tool)
-    if (input.tool === "bash") decision = restrict(decision, shellDecision(layer.shell, input.shell))
-    for (const origin of input.origins ?? []) {
-      decision = restrict(decision, category(layer, origin))
-      // A custom registration can also have a grouped permission (e.g. write -> edit).
-      if (origin.kind === "custom" && origin.key !== input.tool) exact(layer, origin.key)
-    }
-    if (decision === "deny") return decision
-  }
-  return decision
+  return detail(policy, input, match).action
 }
 
 export function unrestricted(policy: MemberPolicy): boolean {

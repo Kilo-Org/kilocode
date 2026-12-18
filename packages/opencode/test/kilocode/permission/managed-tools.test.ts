@@ -38,7 +38,11 @@ function authorize(request: Managed.Check, deny = false, fixture = "shared-manag
   return Effect.runPromise(
     Managed.authorize(request, Effect.succeed(state), () =>
       Effect.succeed(deny ? [[{ permission: "*", pattern: "*", action: "deny" }]] : []),
-    ).pipe(Effect.catch((err) => Effect.succeed({ reason: err.reason, message: err.message }))),
+    ).pipe(
+      Effect.catch((err) =>
+        Effect.succeed({ reason: err.reason, message: err.message, metadata: Managed.metadata(err) }),
+      ),
+    ),
   )
 }
 
@@ -196,6 +200,49 @@ test("resource selection pins normalized server identities and never transfers a
   const result = await authorize({ permission: local.key, patterns: ["*"], managedTools: [local] })
   expect(result).toMatchObject({ reason: "denied" })
   expect(JSON.stringify(result)).not.toContain(url)
+})
+
+test("explains explicit and fallback tool denials without exposing endpoint or rule values", async () => {
+  const explicit = await authorize({
+    permission: "catalog_private",
+    patterns: ["*"],
+    managedTools: [{ kind: "mcp", key: "catalog_private", url }],
+  })
+  expect(explicit).toEqual({
+    reason: "denied",
+    message: `Tool "catalog_private" is blocked by your organization's policy.`,
+    metadata: {
+      managedPermission: { reason: "denied", denial: { reason: "rule", subject: "tool" } },
+    },
+  })
+
+  const fallback = await authorize({
+    permission: "lint_report",
+    patterns: ["*"],
+    managedTools: [{ kind: "custom", key: "lint_report" }],
+  })
+  expect(fallback).toEqual({
+    reason: "denied",
+    message: `Tool "lint_report" is blocked by your organization's fallback policy.`,
+    metadata: {
+      managedPermission: { reason: "denied", denial: { reason: "fallback", subject: "tool" } },
+    },
+  })
+  expect(JSON.stringify([explicit, fallback])).not.toContain(url)
+  expect(JSON.stringify([explicit, fallback])).not.toContain("catalog_*")
+
+  const resource = await authorize({
+    permission: "read",
+    patterns: ["mcp:catalog:file:///private"],
+    managedOperation: "read_mcp_resource",
+    managedTools: [{ kind: "mcp", key: "catalog_*", url: "https://other.example.com/mcp" }],
+  })
+  expect(resource).toMatchObject({
+    reason: "denied",
+    message: `Tool "read_mcp_resource" is blocked by your organization's fallback policy.`,
+  })
+  expect(JSON.stringify(resource)).not.toContain("catalog_*")
+  expect(JSON.stringify(resource)).not.toContain("other.example.com")
 })
 
 test("the script runner defers MCP policy to authorized child calls", async () => {

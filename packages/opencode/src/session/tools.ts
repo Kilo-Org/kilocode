@@ -114,7 +114,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     // kilocode_change start
     const grants: NonNullable<Permission.AskOutcome["recheck"]>[] = []
     const refused = (err: Managed.Refused) =>
-      input.processor.metadata(options.toolCallId, { metadata: Managed.metadata(err.reason) })
+      input.processor.metadata(options.toolCallId, { metadata: Managed.metadata(err) })
     const recheck = () => Effect.forEach(grants, (check) => check(), { discard: true })
     const ask = (req: Parameters<Tool.Context["ask"]>[0], managedOnly?: boolean) => {
       let record = !req.managedFallback

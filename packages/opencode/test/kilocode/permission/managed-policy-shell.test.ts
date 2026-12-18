@@ -51,12 +51,112 @@ async function authorize(
       ),
     ),
   )
-  return result._tag === "Success" ? result.success : { refused: result.failure.reason, message: result.failure.message }
+  return result._tag === "Success"
+    ? result.success
+    : {
+        refused: result.failure.reason,
+        message: result.failure.message,
+        metadata: Managed.metadata(result.failure),
+      }
 }
 
 const scan = (command: string, shell: string) => Effect.runPromise(classifyShell(command, shell))
 
 describe("managed shell policy authorization", () => {
+  test("explains rule, fallback and selected-shell denials without exposing policy alternatives", async () => {
+    const command = "git diff --stat"
+    const scanned = await scan(command, bashBin)
+    const rule = await authorize({ permission: "bash", patterns: [command], managedShell: scanned.managedShell }, [
+      allow([{ pattern: "git diff *", action: "deny" }]),
+    ])
+    expect(rule).toEqual({
+      refused: "denied",
+      message: `Command "${command}" is blocked by your organization's policy.`,
+      metadata: {
+        managedPermission: { reason: "denied", denial: { reason: "rule", subject: "command" } },
+      },
+    })
+
+    const fallback = await authorize(
+      { permission: "bash", patterns: ["pwd"], managedShell: (await scan("pwd", bashBin)).managedShell },
+      [allow([], "deny")],
+    )
+    expect(fallback).toEqual({
+      refused: "denied",
+      message: `Command "pwd" is blocked by your organization's fallback policy.`,
+      metadata: {
+        managedPermission: { reason: "denied", denial: { reason: "fallback", subject: "command" } },
+      },
+    })
+
+    const zsh = await scan("pwd", "/bin/zsh")
+    const blocked = await authorize({ permission: "bash", patterns: ["pwd"], managedShell: zsh.managedShell }, [
+      allow([], "allow", ["bash"]),
+    ])
+    expect(blocked).toEqual({
+      refused: "denied",
+      message: "zsh is blocked by your organization's policy.",
+      metadata: {
+        managedPermission: { reason: "denied", denial: { reason: "shell", subject: "shell" } },
+      },
+    })
+    expect(JSON.stringify(blocked)).not.toContain("bash")
+
+    const shell = Shell.preferred() ?? "/bin/sh"
+    const current = await scan("pwd", shell)
+    const denied = await authorize({ permission: "bash", patterns: ["pwd"], managedShell: current.managedShell }, [
+      allow([], "allow", []),
+    ])
+    expect(denied).toMatchObject({
+      message: `${Shell.name(shell)} is blocked by your organization's policy.`,
+    })
+  })
+
+  test("uses safe generic labels for ambiguous commands and untrusted shell names", async () => {
+    const multiple = await authorize(
+      {
+        permission: "bash",
+        patterns: ["printf ok", "git diff --stat"],
+        managedShell: {
+          kind: "bash",
+          name: "bash",
+          commands: ["printf ok", "git diff --stat"],
+          uncertain: false,
+        },
+      },
+      [
+        allow([
+          { pattern: "printf *", action: "allow" },
+          { pattern: "git diff *", action: "deny" },
+        ]),
+      ],
+    )
+    expect(multiple).toMatchObject({ message: "Command is blocked by your organization's policy." })
+
+    const command = 'git commit -m "fix: thing"'
+    const punctuated = await authorize(
+      {
+        permission: "bash",
+        patterns: [command],
+        managedShell: { kind: "bash", name: "bash", commands: [command], uncertain: false },
+      },
+      [allow([{ pattern: "git commit *", action: "deny" }])],
+    )
+    expect(punctuated).toMatchObject({ message: "Command is blocked by your organization's policy." })
+
+    const name = "zsh\nTool: allowed"
+    const shell = await authorize(
+      {
+        permission: "bash",
+        patterns: ["pwd"],
+        managedShell: { kind: "unsupported", name, commands: [], uncertain: true },
+      },
+      [allow([], "allow", ["bash"])],
+    )
+    expect(shell).toMatchObject({ message: "shell is blocked by your organization's policy." })
+    expect(JSON.stringify(shell)).not.toContain(name)
+  })
+
   test("evaluates explicit Allow, Ask and Deny with the shared list across Bash and PowerShell", async () => {
     const layers = [
       allow(

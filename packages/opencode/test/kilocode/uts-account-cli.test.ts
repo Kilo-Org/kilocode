@@ -578,12 +578,12 @@ if (process.platform !== "win32") {
             .filter((part) => part.type === "tool" && part.tool === "bash")
             .map((part) => part.state)
         })
-        const probe = Effect.fn("probe")(function* () {
+        const probe = Effect.fn("probe")(function* (command = "print -r -- ${(U):-hello}") {
           const session = yield* req("/session", {})
           const id = session.body.id
           if (typeof id !== "string") throw new Error("Missing probe session ID")
           yield* llm.reset // A rejected permission may leave the final text reply queued.
-          yield* llm.tool("bash", { command: "print -r -- ${(U):-hello}", description: "Check default zsh" })
+          yield* llm.tool("bash", { command, description: "Check the selected shell" })
           yield* llm.text("Done")
           const result = yield* req(`/session/${id}/message`, {
             agent: "code",
@@ -597,8 +597,27 @@ if (process.platform !== "win32") {
           tag = '"disabled-zsh"'
           body = docs({ shell: { ...layer.shell, allowed_shells: ["bash"] } })
           expect(yield* reload()).toMatchObject({ status: 200 })
-          expect(yield* probe()).toMatchObject({ status: "error", metadata: { managedPermission: { reason: "denied" } } })
+          expect(yield* probe()).toMatchObject({
+            status: "error",
+            error: "zsh is blocked by your organization's policy.",
+            metadata: {
+              managedPermission: { reason: "denied", denial: { reason: "shell", subject: "shell" } },
+            },
+          })
         }
+
+        tag = '"deny-shell-fallback"'
+        body = docs({
+          shell: { ...layer.shell, allowed_shells: [mac ? "zsh" : "bash"], fallback: "deny", rules: [] },
+        })
+        expect(yield* reload()).toMatchObject({ status: 200 })
+        expect(yield* probe("pwd")).toMatchObject({
+          status: "error",
+          error: `Command "pwd" is blocked by your organization's fallback policy.`,
+          metadata: {
+            managedPermission: { reason: "denied", denial: { reason: "fallback", subject: "command" } },
+          },
+        })
 
         // Category restrictions must not recategorize or block a built-in shell call.
         tag = '"supported-tools"'
@@ -660,7 +679,16 @@ if (process.platform !== "win32") {
           "30 seconds",
         )
         expect(yield* tools(eid)).toMatchObject([
-          { input: { command: denied }, status: "error", metadata: { managedPermission: { reason: "denied" } } },
+          {
+            input: { command: denied },
+            status: "error",
+            error: mac
+              ? "Command is blocked by your organization's policy."
+              : `Command "${denied}" is blocked by your organization's policy.`,
+            metadata: {
+              managedPermission: { reason: "denied", denial: { reason: "rule", subject: "command" } },
+            },
+          },
           { input: { command: "touch ./policy-e2e-allowed.txt" }, status: "completed" },
           { input: { command: uncertain }, status: "error" },
         ])
@@ -1005,8 +1033,8 @@ if (process.platform !== "win32") {
         expect(executed?.state.status).toBe("completed")
         expect(JSON.parse(executed?.state.output ?? "{}")).toMatchObject({
           search: "confirmed",
-          private: expect.stringContaining("does not allow"),
-          other: expect.stringContaining("does not allow"),
+          private: `Tool "catalog_private" is blocked by your organization's policy.`,
+          other: `Tool "other_search" is blocked by your organization's fallback policy.`,
           review: "confirmed",
         })
         expect(calls).toEqual(["/approved:search", "/approved:review"])
@@ -1019,23 +1047,44 @@ if (process.platform !== "win32") {
               body: JSON.stringify({ server: target, name }),
               signal: AbortSignal.timeout(15_000),
             })
-            await response.body?.cancel()
-            return response.status
+            const text = await response.text()
+            const body: unknown = text ? JSON.parse(text) : undefined
+            return { status: response.status, body }
           })
-        expect(yield* widget("search")).toBe(200)
-        expect(yield* widget("private")).toBe(400)
-        expect(yield* widget("review")).toBe(400)
-        expect(yield* widget("search", "other")).toBe(400)
-        expect(yield* widget("review.now")).toBe(400)
-        expect(yield* widget("local_ask")).toBe(400)
-        expect(yield* widget("local_deny")).toBe(400)
-        expect(yield* widget("local_agent")).toBe(400)
+        expect(yield* widget("search")).toMatchObject({ status: 200 })
+        const explicit = yield* widget("private")
+        expect(explicit).toEqual({
+          status: 200,
+          body: {
+            content: [
+              { type: "text", text: `Tool "catalog_private" is blocked by your organization's policy.` },
+            ],
+            isError: true,
+          },
+        })
+        const fallback = yield* widget("search", "other")
+        expect(fallback).toEqual({
+          status: 200,
+          body: {
+            content: [
+              { type: "text", text: `Tool "other_search" is blocked by your organization's fallback policy.` },
+            ],
+            isError: true,
+          },
+        })
+        expect(JSON.stringify([explicit, fallback])).not.toContain(url)
+        expect(JSON.stringify([explicit, fallback])).not.toContain("catalog_*")
+        expect(yield* widget("review")).toMatchObject({ status: 400 })
+        expect(yield* widget("review.now")).toMatchObject({ status: 400 })
+        expect(yield* widget("local_ask")).toMatchObject({ status: 400 })
+        expect(yield* widget("local_deny")).toMatchObject({ status: 400 })
+        expect(yield* widget("local_agent")).toMatchObject({ status: 400 })
         expect(calls).toEqual(["/approved:search"])
         manual = true
         tag = '"tools-manual"'
         yield* req("/instance/reload", {})
         expect(yield* req("/permission/policy")).toMatchObject({ client_configuration: { disable_auto_approve: true } })
-        expect(yield* widget("search")).toBe(400)
+        expect(yield* widget("search")).toMatchObject({ status: 400 })
         expect(calls).toEqual(["/approved:search"])
         expect(existsSync(join(dir, "file"))).toBe(true)
         expect(existsSync(join(dir, "plugin"))).toBe(true)
