@@ -38,12 +38,12 @@ async function list(file: string) {
 }
 
 export async function verify(input: { file: string; binary: string; entry: string }) {
-  const entry = input.entry.toLowerCase()
-  const count = (await list(input.file)).filter((name) => name.toLowerCase() === entry).length
+  const count = (await list(input.file)).filter((name) => name === input.entry).length
   if (count !== 1) {
     throw new Error(`${basename(input.file)} must contain exactly one ${input.entry}; found ${count}`)
   }
 
+  const entry = input.entry.toLowerCase()
   const files = await read(input.file, (name) => name === entry)
   const embedded = files.get(entry)
   if (!embedded) throw new Error(`${basename(input.file)} does not contain ${input.entry}`)

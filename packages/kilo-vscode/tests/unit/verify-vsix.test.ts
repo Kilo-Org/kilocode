@@ -55,6 +55,13 @@ describe("VSIX CLI verification", () => {
     )
   })
 
+  test("rejects a differently cased embedded CLI entry", async () => {
+    const input = await fixture("selected-cli", [{ path: "extension/bin/Kilo", content: "selected-cli" }])
+    await expect(verify({ ...input, entry: "extension/bin/kilo" })).rejects.toThrow(
+      "must contain exactly one extension/bin/kilo; found 0",
+    )
+  })
+
   test("rejects different embedded CLI bytes", async () => {
     const input = await fixture("packaged-cli")
     await Bun.write(input.binary, "selected-cli")
