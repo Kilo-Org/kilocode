@@ -164,24 +164,16 @@ Manage your Kilo Teams plan and seat allocation.
 
 ## Model Access (Enterprise only)
 
-- Enable/disable models and providers
-- Filter by model Data Policy:
-  - Allows Training
-  - Retains Prompts
-  - Can Publish
-- Extensive other filters:
-  - Location
-  - Input/Output Modalities
-  - Context Length
-  - Pricing
+- Enable or disable models and providers
+- Filter the **Models** and **Providers** tabs with **Search** and **Show enabled only**
+- Filter the **Providers** tab further by **Trains on data**, **Retains prompts**, and **Provider location**
+- Enable or disable all shown models or providers with the bulk actions
 
-### Gateway availability
+### Model and provider details
 
-In a model's details dialog, the provider table includes a **Regions** column that shows the inference regions the provider listing can be pinned to, such as US, EU, AU, and JP. A listing without region data shows a dash.
+In a model's or provider's details dialog, the listing table includes a **Regions** column with inference-region flags such as US, EU, AU, and JP. A listing without region data shows a dash. Listings that require OpenRouter carry an **OpenRouter required** tag.
 
-Below the provider table, a read-only **Gateway availability** line lists the gateways serving the model: **Vercel AI Gateway**, **OpenRouter**, or both.
-
-Gateway availability appears on the Enterprise-only Model Access page; organizations on other plans cannot open it.
+Model Access is Enterprise-only; organizations on other plans cannot open the **Providers & Models** page.
 
 ## Single Sign-On (SSO) (Enterprise only)
 
