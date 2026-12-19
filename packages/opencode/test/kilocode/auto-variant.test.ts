@@ -71,16 +71,19 @@ describe("clearReasoningEffort", () => {
   test("does not mutate the original or its nested objects", () => {
     const reasoning = { effort: "high", summary: "auto" }
     const thinkingConfig = { includeThoughts: true, thinkingLevel: "high" }
-    const options = { reasoning, thinkingConfig }
+    const reasoningConfig = { type: "adaptive", maxReasoningEffort: "high" }
+    const options = { reasoning, thinkingConfig, reasoningConfig }
 
     const result = clearReasoningEffort(options)
 
     expect(options).toEqual({
       reasoning: { effort: "high", summary: "auto" },
       thinkingConfig: { includeThoughts: true, thinkingLevel: "high" },
+      reasoningConfig: { type: "adaptive", maxReasoningEffort: "high" },
     })
     expect(result.reasoning).not.toBe(reasoning)
     expect(result.thinkingConfig).not.toBe(thinkingConfig)
+    expect(result.reasoningConfig).not.toBe(reasoningConfig)
   })
 
   test("leaves unrelated options alone", () => {
