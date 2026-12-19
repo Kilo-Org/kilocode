@@ -1,5 +1,39 @@
 import { createContext, useContext, createSignal, type Accessor, type ParentComponent } from "solid-js"
 
+export const HISTORY_SEARCH_PAGE_BATCH = 3
+
+export type SearchEmptyState = "searching" | "content-limited" | "history-limited" | "no-results" | undefined
+
+export function searchEmptyState(input: {
+  invalid: boolean
+  searching: boolean
+  contentLimited: boolean
+  historyLimited: boolean
+  query: string
+  count: number
+}): SearchEmptyState {
+  if (input.invalid || !input.query || input.count > 0) return undefined
+  if (input.searching) return "searching"
+  if (input.contentLimited) return "content-limited"
+  if (input.historyLimited) return "history-limited"
+  return "no-results"
+}
+
+export function historySearch(input: {
+  active: boolean
+  query: string
+  hasMore: boolean
+  loading: boolean
+  requested: number
+  limit: number
+}) {
+  const pending = input.active && !!input.query && input.hasMore
+  const exhausted = input.requested >= input.limit
+  const searching = pending && (!exhausted || input.loading)
+  const limited = pending && exhausted && !input.loading
+  return { searching, limited, load: pending && !exhausted && !input.loading }
+}
+
 export interface SearchMatch {
   key: string
   /** Index (0-based) of this occurrence among all matches within the same row. */
@@ -51,12 +85,29 @@ interface TranscriptSearchContextValue {
    * older history hadn't been searched yet. */
   searchingHistory: Accessor<boolean>
   setSearchingHistory: (value: boolean) => void
+  historyLimited: Accessor<boolean>
+  setHistoryLimited: (value: boolean) => void
+  historyPageLimit: Accessor<number>
+  historyPagesRequested: Accessor<number>
+  requestHistoryPage: () => void
+  searchEarlierHistory: () => void
+  contentLimited: Accessor<boolean>
+  setContentLimited: (value: boolean) => void
 }
 
 const TranscriptSearchContext = createContext<TranscriptSearchContextValue>()
 
 export const TranscriptSearchProvider: ParentComponent = (props) => {
-  const [query, setQuery] = createSignal("")
+  const [query, setQuerySignal] = createSignal("")
+  const [historyPageLimit, setHistoryPageLimit] = createSignal(HISTORY_SEARCH_PAGE_BATCH)
+  const [historyPagesRequested, setHistoryPagesRequested] = createSignal(0)
+  const [historyLimited, setHistoryLimited] = createSignal(false)
+  const setQuery = (value: string) => {
+    setQuerySignal(value)
+    setHistoryPageLimit(HISTORY_SEARCH_PAGE_BATCH)
+    setHistoryPagesRequested(0)
+    setHistoryLimited(false)
+  }
   const [matchCase, setMatchCase] = createSignal(false)
   const [wholeWord, setWholeWord] = createSignal(false)
   const [regex, setRegex] = createSignal(false)
@@ -71,6 +122,7 @@ export const TranscriptSearchProvider: ParentComponent = (props) => {
   const [jump, setJump] = createSignal(0)
   const [invalid, setInvalid] = createSignal(false)
   const [searchingHistory, setSearchingHistory] = createSignal(false)
+  const [contentLimited, setContentLimited] = createSignal(false)
 
   return (
     <TranscriptSearchContext.Provider
@@ -97,6 +149,14 @@ export const TranscriptSearchProvider: ParentComponent = (props) => {
         setInvalid,
         searchingHistory,
         setSearchingHistory,
+        historyLimited,
+        setHistoryLimited,
+        historyPageLimit,
+        historyPagesRequested,
+        requestHistoryPage: () => setHistoryPagesRequested((count) => count + 1),
+        searchEarlierHistory: () => setHistoryPageLimit((limit) => limit + HISTORY_SEARCH_PAGE_BATCH),
+        contentLimited,
+        setContentLimited,
       }}
     >
       {props.children}

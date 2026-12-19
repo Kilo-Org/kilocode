@@ -1524,6 +1524,11 @@ export const dict = {
     "Velg hvor nettlenker åpnes fra Kilo-samtaler. Krever Integrert nettleser.",
   "settings.experimental.browserLinks.external": "Systemnettleser",
   "settings.experimental.browserLinks.integrated": "Integrert nettleser",
+  "chat.message.large": "Stor melding: {{count}} deler er utelatt fra chatten.",
+  "chat.message.openFull": "Åpne hele meldingen",
+  "chat.search.contentLimited": "Resultatene utelater skjult innhold i store meldinger",
+  "chat.search.moreHistory": "Flere tidligere meldinger er tilgjengelige",
+  "chat.search.noResultsLoaded": "Ingen resultater i lastede meldinger",
   "chat.search.searchingHistory": "Søker i tidligere meldinger…",
   "browserTab.noSession":
     "Åpne nettleseren fra en økt for å forhåndsvise en lokal applikasjon eller en offentlig HTTPS-side.",

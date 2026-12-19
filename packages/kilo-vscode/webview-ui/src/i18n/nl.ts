@@ -1554,6 +1554,11 @@ export const dict = {
     "Kies waar weblinks openen vanuit Kilo-chats. Vereist de geïntegreerde browser.",
   "settings.experimental.browserLinks.external": "Systeembrowser",
   "settings.experimental.browserLinks.integrated": "Geïntegreerde browser",
+  "chat.message.large": "Groot bericht: {{count}} onderdelen weggelaten uit de chat.",
+  "chat.message.openFull": "Volledig bericht openen",
+  "chat.search.contentLimited": "Resultaten sluiten weggelaten inhoud van grote berichten uit",
+  "chat.search.moreHistory": "Er zijn oudere berichten beschikbaar",
+  "chat.search.noResultsLoaded": "Geen resultaten in geladen berichten",
   "chat.search.searchingHistory": "Eerdere berichten doorzoeken…",
   "browserTab.noSession":
     "Open de browser vanuit een sessie om een lokale applicatie of een openbare HTTPS-pagina te bekijken.",

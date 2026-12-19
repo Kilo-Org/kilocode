@@ -470,8 +470,27 @@
   padding-bottom: 6px;
 }
 
-.vscode-session-turn[data-row="assistant"]:has(> .vscode-session-turn-assistant:empty) {
+.vscode-session-turn[data-row="assistant"]:has(> .vscode-session-turn-assistant:empty):not(
+    :has([data-slot="transcript-large-message"])
+  ) {
   padding-bottom: 0;
+}
+
+[data-slot="transcript-large-message"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  max-width: var(--chat-readable-width);
+  margin-inline: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border-weak-base);
+  border-radius: 4px;
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--kilo-font-size-11);
 }
 
 .vscode-session-turn-user {

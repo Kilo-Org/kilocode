@@ -1527,6 +1527,11 @@ export const dict = {
     "Выберите, где открывать веб-ссылки из чатов Kilo. Требуется встроенный браузер.",
   "settings.experimental.browserLinks.external": "Системный браузер",
   "settings.experimental.browserLinks.integrated": "Встроенный браузер",
+  "chat.message.large": "Большое сообщение: {{count}} частей скрыто в чате.",
+  "chat.message.openFull": "Открыть полное сообщение",
+  "chat.search.contentLimited": "Результаты не включают скрытое содержимое больших сообщений",
+  "chat.search.moreHistory": "Доступны более ранние сообщения",
+  "chat.search.noResultsLoaded": "Нет результатов в загруженных сообщениях",
   "chat.search.searchingHistory": "Поиск в более ранних сообщениях…",
   "browserTab.noSession":
     "Откройте браузер из сеанса, чтобы просмотреть локальное приложение или публичную HTTPS-страницу.",

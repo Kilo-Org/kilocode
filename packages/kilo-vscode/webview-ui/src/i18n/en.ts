@@ -1509,5 +1509,10 @@ export const dict = {
   "chat.search.close": "Close search",
   "chat.search.invalidRegex": "Invalid regular expression",
   "chat.search.noResults": "No results",
+  "chat.message.large": "Large message: {{count}} parts omitted from chat.",
+  "chat.message.openFull": "Open full message",
+  "chat.search.contentLimited": "Results omit content from large messages",
+  "chat.search.moreHistory": "More earlier messages available",
+  "chat.search.noResultsLoaded": "No results in loaded messages",
   "chat.search.searchingHistory": "Searching earlier messages…",
 }

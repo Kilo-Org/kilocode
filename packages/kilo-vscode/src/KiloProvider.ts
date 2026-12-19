@@ -100,7 +100,7 @@ import { disposeGitChangesTarget } from "./kilo-provider/git-changes-target"
 import { interceptMessage } from "./kilo-provider/git-changes-request"
 import { matchFollowup, recordFollowup, type Followup } from "./kilo-provider/followup-session"
 import { clearCommandsCache, loadCommands } from "./kilo-provider/commands"
-import { fetchMessagePage, MESSAGE_PAGE_LIMIT } from "./kilo-provider/message-page"
+import { boundMessageParts, fetchMessageJSON, fetchMessagePage, MESSAGE_PAGE_LIMIT } from "./kilo-provider/message-page"
 import { createSessionPageState, fetchSessionPage } from "./kilo-provider/session-page"
 import { editPaths } from "./kilo-provider/session-edits"
 import {
@@ -541,6 +541,10 @@ type Enrollment =
   | { kind: "reconnect"; owner: EnrollmentOwner; flow: ReconnectFlow }
 
 type EnrollmentStatus = { kind: "stale" } | { kind: "blocked" } | { kind: "ready"; status: unknown }
+
+function* messageParts(messages: Iterable<{ parts: Iterable<unknown> }>): Generator<unknown> {
+  for (const message of messages) yield* message.parts
+}
 
 export class KiloProvider implements vscode.WebviewViewProvider, TelemetryPropertiesProvider {
   public static readonly viewType = "kilo-code.SidebarProvider"
@@ -993,6 +997,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private slimParts<T>(parts: T[]) {
     if (!this.slimEditMetadata) return parts
     return slimParts(parts)
+  }
+
+  private prepareMessageParts<T>(parts: T[]) {
+    const bounded = boundMessageParts(parts)
+    return { ...bounded, parts: this.slimParts(bounded.parts) }
   }
 
   private get forkCtx() {
@@ -1653,6 +1662,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
             before: message.before,
             limit: message.limit,
           })
+          break
+        case "openMessageInEditor":
+          void this.handleOpenMessageInEditor(message.sessionID, message.messageID)
           break
         case "loadSessions":
           this.handleLoadSessions(message.more === true).catch((e) =>
@@ -2731,18 +2743,18 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       // Drop results for a session deleted mid-fetch. Prepend/reconcile have
       // no abort controller, so this guard prevents ghost entries.
       if (!this.trackedSessionIds.has(sessionID)) return
-      const messages = page.items.map((m) => ({
-        ...this.slimInfo(m.info),
-        ...(m.info.role === "assistant" ? { costRoute } : {}),
-        parts: this.slimParts(m.parts),
-        createdAt: new Date(m.info.time.created).toISOString(),
-      }))
+      const messages = page.items.map((m) => {
+        const bounded = this.prepareMessageParts(m.parts)
+        return {
+          ...this.slimInfo(m.info),
+          ...(m.info.role === "assistant" ? { costRoute } : {}),
+          parts: bounded.parts,
+          ...(bounded.omitted > 0 ? { partsTruncated: bounded.omitted } : {}),
+          createdAt: new Date(m.info.time.created).toISOString(),
+        }
+      })
       if (mode === "replace" || mode === "reconcile") {
-        void this.recoverSessionGitStatus(
-          page.items.flatMap((message) => message.parts),
-          sessionID,
-          page.cursor,
-        )
+        void this.recoverSessionGitStatus(page.items, sessionID, page.cursor)
       }
       for (const message of messages) {
         this.connectionService.recordMessageSessionId(message.id, message.sessionID)
@@ -2807,16 +2819,24 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       }
       const [info, history] = await Promise.all([
         retry(() => this.client!.session.get({ sessionID, directory: workspaceDir }, { throwOnError: true })),
-        retry(() => this.client!.session.messages({ sessionID, directory: workspaceDir }, { throwOnError: true })),
+        fetchMessagePage(this.client, {
+          sessionID,
+          workspaceDir,
+          limit: MESSAGE_PAGE_LIMIT,
+        }),
       ])
       this.postMessage({ type: "sessionUpdated", session: this.sessionToWebview(info.data) })
 
-      const messages = history.data.map((m) => ({
-        ...this.slimInfo(m.info),
-        ...(m.info.role === "assistant" ? { costRoute } : {}),
-        parts: this.slimParts(m.parts),
-        createdAt: new Date(m.info.time.created).toISOString(),
-      }))
+      const messages = history.items.map((m) => {
+        const bounded = this.prepareMessageParts(m.parts)
+        return {
+          ...this.slimInfo(m.info),
+          ...(m.info.role === "assistant" ? { costRoute } : {}),
+          parts: bounded.parts,
+          ...(bounded.omitted > 0 ? { partsTruncated: bounded.omitted } : {}),
+          createdAt: new Date(m.info.time.created).toISOString(),
+        }
+      })
 
       for (const message of messages) {
         this.connectionService.recordMessageSessionId(message.id, message.sessionID)
@@ -2831,7 +2851,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         sessionID,
         messages,
         mode: "replace",
-        hasMore: false,
+        cursor: history.cursor,
+        hasMore: Boolean(history.cursor),
       })
 
       // Recover any prompts emitted by the child before we started tracking it.
@@ -3158,6 +3179,29 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.postMessage({
         type: "error",
         message: getErrorMessage(error) || "Failed to export session transcript",
+      })
+    }
+  }
+
+  private async handleOpenMessageInEditor(sessionID: string, messageID: string): Promise<void> {
+    if (!this.client) {
+      this.postMessage({ type: "error", message: "Not connected to CLI backend", sessionID })
+      return
+    }
+    try {
+      const content = await fetchMessageJSON(this.client, {
+        sessionID,
+        messageID,
+        workspaceDir: this.getWorkspaceDirectory(sessionID),
+      })
+      const document = await vscode.workspace.openTextDocument({ content, language: "json" })
+      await vscode.window.showTextDocument(document, { preview: true })
+    } catch (error) {
+      console.error("[Kilo New] KiloProvider: Failed to open full message:", error)
+      this.postMessage({
+        type: "error",
+        message: getErrorMessage(error) || "Failed to open full message",
+        sessionID,
       })
     }
   }
@@ -7196,10 +7240,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     void this.refreshGitStatusFromParts([event.properties.part], sessionID)
   }
 
-  private async refreshGitStatusFromParts(parts: unknown[], sessionID?: string, recover = false): Promise<boolean> {
+  private async refreshGitStatusFromParts(
+    parts: Iterable<unknown>,
+    sessionID?: string,
+    recover = false,
+  ): Promise<boolean> {
     const base = this.getWorkspaceDirectory(sessionID)
-    const edits = editPaths(parts, base)
-    if (!recover && edits.length === 0) return false
+    const edits = recover ? undefined : editPaths(parts, base)
+    if (edits?.length === 0) return false
 
     const cached = sessionID ? this.sessionGitDirectories.get(sessionID) : undefined
     if (cached) {
@@ -7213,14 +7261,18 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       return true
     }
 
-    const file = edits.find((item) => this.isCurrentProjectGitDirectory(item, sessionID))
+    const file = (edits ?? editPaths(parts, base)).find((item) => this.isCurrentProjectGitDirectory(item, sessionID))
     if (!file) return false
     await this.refreshGitStatus(path.dirname(file), sessionID)
     return sessionID ? this.sessionGitDirectories.has(sessionID) : true
   }
 
-  private async recoverSessionGitStatus(parts: unknown[], sessionID: string, cursor?: string): Promise<void> {
-    if (await this.refreshGitStatusFromParts(parts, sessionID, true)) return
+  private async recoverSessionGitStatus(
+    messages: Iterable<{ parts: Iterable<unknown> }>,
+    sessionID: string,
+    cursor?: string,
+  ): Promise<void> {
+    if (await this.refreshGitStatusFromParts(messageParts(messages), sessionID, true)) return
     if (!cursor || !this.client || !this.trackedSessionIds.has(sessionID)) return
     if (this.sessionGitRecoveries.has(sessionID)) return
     this.sessionGitRecoveries.add(sessionID)
@@ -7237,10 +7289,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       return
     }
     if (!this.trackedSessionIds.has(sessionID)) return
-    await this.refreshGitStatusFromParts(
-      history.data.flatMap((message) => message.parts),
-      sessionID,
-    )
+    await this.refreshGitStatusFromParts(messageParts(history.data), sessionID)
   }
 
   private isCurrentProjectGitDirectory(directory: string, sessionID?: string): boolean {

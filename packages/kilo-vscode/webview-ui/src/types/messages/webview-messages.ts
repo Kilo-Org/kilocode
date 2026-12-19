@@ -122,6 +122,12 @@ export interface LoadMessagesRequest {
   limit?: number
 }
 
+export interface OpenMessageInEditorRequest {
+  type: "openMessageInEditor"
+  sessionID: string
+  messageID: string
+}
+
 export interface LoadSessionsRequest {
   type: "loadSessions"
   more?: boolean
@@ -1806,6 +1812,7 @@ export type WebviewMessage =
   | CreateSessionRequest
   | ClearSessionRequest
   | LoadMessagesRequest
+  | OpenMessageInEditorRequest
   | LoadSessionsRequest
   | RequestSessionModelUsageMessage
   | RequestSessionDollarsMessage

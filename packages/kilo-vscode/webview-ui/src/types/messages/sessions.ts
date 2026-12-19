@@ -13,6 +13,7 @@ export interface Message {
   role: "user" | "assistant"
   content?: string
   parts?: Part[]
+  partsTruncated?: number
   createdAt: string
   time?: { created: number; completed?: number }
   agent?: string

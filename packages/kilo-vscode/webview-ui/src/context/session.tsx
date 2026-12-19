@@ -67,13 +67,15 @@ import {
   inUse,
   dropSet,
   emptyPageState,
+  hasMessagePartSnapshot,
   messageParts,
   optimistic,
   reconcileSessionToolParts,
   removeSessionToolPart,
   removeSessionToolPartsForMessage,
   revertPromptState,
-  upsertSessionToolPart,
+  toSessionToolPart,
+  upsertSessionToolPartInPlace,
   type MessagePageState,
 } from "./session-utils"
 import { Identifier } from "../utils/id"
@@ -1232,9 +1234,18 @@ export const SessionProvider: ParentComponent = (props) => {
   function patchToolPart(sessionID: string | undefined, messageID: string, part: Part) {
     const sid = sessionID ?? part.sessionID
     if (!sid) return
-    if (part.type !== "tool") return
-    const tools = upsertSessionToolPart(store.toolParts[sid] ?? [], part, { id: messageID, sessionID: sid })
-    setTools(sid, tools)
+    const next = toSessionToolPart(part, { id: messageID, sessionID: sid })
+    if (!next) return
+    const tools = store.toolParts[sid]
+    if (!tools) {
+      setTools(sid, [next])
+      return
+    }
+    setStore(
+      "toolParts",
+      sid,
+      produce((tools: ToolPart[]) => upsertSessionToolPartInPlace(tools, next)),
+    )
   }
 
   function dropToolPart(sessionID: string | undefined, partID: string) {
@@ -1424,12 +1435,14 @@ export const SessionProvider: ParentComponent = (props) => {
 
     recoverPrefs(message.sessionID, [message])
 
-    if (message.parts && message.parts.length > 0) {
-      optimisticParts.delete(message.id)
-      stash.remove(message.id)
-      setStore("parts", message.id, message.parts.map(isolate))
+    if (hasMessagePartSnapshot(message)) {
+      if (message.parts.length > 0) {
+        optimisticParts.delete(message.id)
+        stash.remove(message.id)
+        setStore("parts", message.id, message.parts.map(isolate))
+      }
+      rebuildToolParts(message.sessionID, store.messages[message.sessionID] ?? [])
     }
-    rebuildToolParts(message.sessionID, store.messages[message.sessionID] ?? [])
   }
 
   function handleResumeResult(message: ExtensionMessage): void {

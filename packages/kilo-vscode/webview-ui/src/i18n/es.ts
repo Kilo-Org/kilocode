@@ -1550,6 +1550,11 @@ export const dict = {
     "Elige dónde se abren los enlaces web desde los chats de Kilo. Requiere el Navegador integrado.",
   "settings.experimental.browserLinks.external": "Navegador del sistema",
   "settings.experimental.browserLinks.integrated": "Navegador integrado",
+  "chat.message.large": "Mensaje grande: se omitieron {{count}} partes en el chat.",
+  "chat.message.openFull": "Abrir mensaje completo",
+  "chat.search.contentLimited": "Los resultados omiten el contenido oculto de los mensajes grandes",
+  "chat.search.moreHistory": "Hay más mensajes anteriores",
+  "chat.search.noResultsLoaded": "Sin resultados en los mensajes cargados",
   "chat.search.searchingHistory": "Buscando en mensajes anteriores…",
   "browserTab.noSession":
     "Abre el navegador desde una sesión para previsualizar una aplicación local o una página HTTPS pública.",

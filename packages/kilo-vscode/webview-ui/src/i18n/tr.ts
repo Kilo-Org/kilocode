@@ -1540,6 +1540,11 @@ export const dict = {
     "Kilo sohbetlerindeki web bağlantılarının nerede açılacağını seçin. Entegre Tarayıcı gerektirir.",
   "settings.experimental.browserLinks.external": "Sistem tarayıcısı",
   "settings.experimental.browserLinks.integrated": "Entegre Tarayıcı",
+  "chat.message.large": "Büyük mesaj: {{count}} bölüm sohbette gösterilmedi.",
+  "chat.message.openFull": "Tam mesajı aç",
+  "chat.search.contentLimited": "Sonuçlar büyük mesajlardan gizlenen içeriği içermiyor",
+  "chat.search.moreHistory": "Daha eski mesajlar mevcut",
+  "chat.search.noResultsLoaded": "Yüklenen mesajlarda sonuç yok",
   "chat.search.searchingHistory": "Önceki mesajlarda aranıyor…",
   "browserTab.noSession":
     "Yerel bir uygulamayı veya genel bir HTTPS sayfasını önizlemek için tarayıcıyı bir oturumdan açın.",

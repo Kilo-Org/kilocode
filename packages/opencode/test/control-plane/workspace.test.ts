@@ -17,7 +17,8 @@ import { Session as SessionNs } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionProjector } from "@opencode-ai/core/session/projector"
-import { EventSequenceTable } from "@opencode-ai/core/event/sql"
+import { EventSequenceTable, EventTable } from "@opencode-ai/core/event/sql" // kilocode_change
+import { EventV2 } from "@opencode-ai/core/event" // kilocode_change
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, provideTmpdirInstance, requireInstance, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -1082,6 +1083,80 @@ describe("workspace CRUD", () => {
       )
     })
   })
+
+  // kilocode_change start
+  it.live(
+    "sessionWarp fails locally with 409 and sends no replay when the event log is not contiguous",
+    () => {
+      const calls: FetchCall[] = []
+      return Effect.gen(function* () {
+        yield* HttpServer.serveEffect()(
+          Effect.gen(function* () {
+            const req = yield* HttpServerRequest.HttpServerRequest
+            const bodyText = yield* req.text
+            calls.push({
+              url: new URL(req.url, "http://localhost"),
+              method: req.method,
+              headers: new Headers(req.headers),
+              bodyText,
+              json: bodyText ? JSON.parse(bodyText) : undefined,
+            })
+            // Every endpoint would 500: the preflight must stop the warp before any HTTP call.
+            return HttpServerResponse.text("unexpected", { status: 500 })
+          }),
+        )
+        const url = yield* serverUrl()
+        yield* provideTmpdirInstance(
+          () =>
+            Effect.gen(function* () {
+              const workspace = yield* Workspace.Service
+              const sessionSvc = yield* SessionNs.Service
+              const instance = yield* requireInstance
+              const { db } = yield* Database.Service
+              const targetType = unique("warp-gap-target")
+              const target = workspaceInfo(instance.project.id, targetType, { directory: "gap-target-dir" })
+              yield* insertWorkspace(target)
+              registerAdapter(instance.project.id, targetType, remoteAdapter(`${url}/gap-target`).adapter)
+              const session = yield* sessionSvc.create({})
+
+              // Simulate a compacted log: the fresh session owns seq 0, add seq 2 with seq 1 missing.
+              yield* db
+                .insert(EventTable)
+                .values({
+                  id: EventV2.ID.make(`evt_gap_${crypto.randomUUID()}`),
+                  aggregate_id: session.id,
+                  seq: 2,
+                  type: "session.updated.1",
+                  data: { sessionID: session.id, info: session },
+                })
+                .run()
+                .pipe(Effect.orDie)
+
+              const error = yield* workspace
+                .sessionWarp({ workspaceID: target.id, sessionID: session.id })
+                .pipe(Effect.flip)
+              expect(error).toBeInstanceOf(Workspace.SessionWarpHttpError)
+              expect((error as Workspace.SessionWarpHttpError).status).toBe(409)
+              expect((error as Workspace.SessionWarpHttpError).body).toBe("non-contiguous event sequence")
+              expect(calls).toEqual([])
+
+              // A failed preflight must not link the session to the remote workspace.
+              expect(
+                (yield* db
+                  .select({ workspaceID: SessionTable.workspace_id })
+                  .from(SessionTable)
+                  .where(eq(SessionTable.id, session.id))
+                  .get()
+                  .pipe(Effect.orDie))?.workspaceID,
+              ).toBeNull()
+            }),
+          { git: true },
+        )
+      })
+    },
+    30_000,
+  )
+  // kilocode_change end
 })
 
 describe("workspace sync state", () => {

@@ -62,7 +62,7 @@ import { PromptRail } from "./PromptRail"
 import { capacity, historyAction, promptItems, railEntries, type PromptRailItem } from "./prompt-rail"
 import { onTimelineHighlight, type TimelineHighlight } from "../../utils/timeline/highlight"
 import { escapeRegExp } from "../../utils/escape-regexp"
-import { useTranscriptSearch, type SearchMatch } from "../../context/transcript-search"
+import { historySearch, useTranscriptSearch, type SearchMatch } from "../../context/transcript-search"
 import { applyTranscriptHighlights, clearTranscriptHighlights } from "./transcript-search-highlight"
 import { rowSearchText, type SearchTextRange } from "./transcript-search-text"
 import type { QuestionRequest, SuggestionRequest } from "../../types/messages"
@@ -240,30 +240,23 @@ export const MessageList: Component<MessageListProps> = (props) => {
     search.setInvalid(search.active() && !!q && search.regex() && !pattern())
   })
 
-  // Sessions only load the most recent page (session.tsx's MESSAGE_PAGE_LIMIT)
-  // up front; matches() only ever sees currently-loaded rows(). Without this,
-  // an active search would silently miss everything in older, not-yet-loaded
-  // history — undermining the main "find something in a long session" use
-  // case, and a partial match count while some history remains unsearched
-  // could actively mislead a user into the wrong conclusion. While a query
-  // is active, keep requesting older pages until there aren't any more or
-  // the search is no longer active; each completed load feeds back into
-  // hasOlderMessages()/loadingOlderMessages(), both tracked here, so this
-  // effect naturally re-fires and continues the chain without an explicit
-  // loop. searchingHistory (surfaced to the widget) stays true for that
-  // whole stretch, so "No results"/a final count aren't shown until the
-  // entire session has actually been searched.
-  //
-  // Deliberately uncapped: an earlier revision capped this and offered an
-  // opt-in to search further, but a possibly-incomplete count is worse than
-  // the cost of loading a very long session's full history. Revisit with a
-  // cap (or a lazy/incremental search strategy) in a follow-up if this
-  // proves too slow/expensive in practice on very long sessions.
   createEffect(() => {
-    const searching = search.active() && !!search.query() && session.hasOlderMessages()
-    search.setSearchingHistory(searching)
-    if (!searching || session.loadingOlderMessages()) return
-    session.loadOlderMessages()
+    const state = historySearch({
+      active: search.active(),
+      query: search.query(),
+      hasMore: session.hasOlderMessages(),
+      loading: session.loadingOlderMessages(),
+      requested: search.historyPagesRequested(),
+      limit: search.historyPageLimit(),
+    })
+    search.setSearchingHistory(state.searching)
+    search.setHistoryLimited(state.limited)
+    if (!state.load || !session.loadOlderMessages()) return
+    search.requestHistoryPage()
+  })
+
+  createEffect(() => {
+    search.setContentLimited(session.messages().some((message) => (message.partsTruncated ?? 0) > 0))
   })
 
   const matches = createMemo(() => {

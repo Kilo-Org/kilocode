@@ -1534,6 +1534,11 @@ export const dict = {
     "Wybierz, gdzie otwierają się linki internetowe z czatów Kilo. Wymaga zintegrowanej przeglądarki.",
   "settings.experimental.browserLinks.external": "Przeglądarka systemowa",
   "settings.experimental.browserLinks.integrated": "Zintegrowana przeglądarka",
+  "chat.message.large": "Duża wiadomość: pominięto {{count}} części w czacie.",
+  "chat.message.openFull": "Otwórz pełną wiadomość",
+  "chat.search.contentLimited": "Wyniki nie obejmują pominiętej treści dużych wiadomości",
+  "chat.search.moreHistory": "Dostępne są wcześniejsze wiadomości",
+  "chat.search.noResultsLoaded": "Brak wyników w załadowanych wiadomościach",
   "chat.search.searchingHistory": "Wyszukiwanie we wcześniejszych wiadomościach…",
   "browserTab.noSession":
     "Otwórz przeglądarkę z sesji, aby wyświetlić podgląd lokalnej aplikacji lub publicznej strony HTTPS.",

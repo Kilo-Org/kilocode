@@ -23,6 +23,8 @@ import { type Target, type WorkspaceInfo, WorkspaceInfo as WorkspaceInfoSchema }
 import { WorkspaceV2 } from "@opencode-ai/core/workspace"
 import { Session } from "@/session/session"
 import { SessionPrompt } from "@/session/prompt"
+import { KiloControlPlaneWorkspace } from "@/kilocode/control-plane/workspace" // kilocode_change
+import { KiloSessionLocks } from "@/kilocode/session/locks" // kilocode_change
 import { SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionID } from "@/session/schema"
 import { NotFoundError } from "@/storage/storage"
@@ -642,74 +644,96 @@ const layer = Layer.effect(
           return
         }
 
-        const rows = yield* db
-          .select({
-            id: EventTable.id,
-            aggregateID: EventTable.aggregate_id,
-            seq: EventTable.seq,
-            type: EventTable.type,
-            data: EventTable.data,
-          })
-          .from(EventTable)
-          .where(eq(EventTable.aggregate_id, input.sessionID))
-          .orderBy(asc(EventTable.seq))
-          .all()
-          .pipe(Effect.orDie)
-        if (rows.length === 0)
-          return yield* new SessionEventsNotFoundError({
-            message: `No events found for session: ${input.sessionID}`,
-            sessionID: input.sessionID,
-          })
+        // kilocode_change start - hold the per-session lock for the whole remote
+        // warp (read -> replay -> steal -> workspace link) so event-log compaction
+        // cannot delete snapshot rows inside this window. withPermit releases on
+        // every exit path, including failure and interruption.
+        yield* KiloSessionLocks.withLock(
+          input.sessionID,
+          Effect.gen(function* () {
+            const rows = yield* db
+              .select({
+                id: EventTable.id,
+                aggregateID: EventTable.aggregate_id,
+                seq: EventTable.seq,
+                type: EventTable.type,
+                data: EventTable.data,
+              })
+              .from(EventTable)
+              .where(eq(EventTable.aggregate_id, input.sessionID))
+              .orderBy(asc(EventTable.seq))
+              .all()
+              .pipe(Effect.orDie)
+            if (rows.length === 0)
+              return yield* new SessionEventsNotFoundError({
+                message: `No events found for session: ${input.sessionID}`,
+                sessionID: input.sessionID,
+              })
 
-        const batches = Iterable.chunksOf(rows, 10)
-        const total = Iterable.size(batches)
+            // Compacted local sessions keep their high-water mark but have seq gaps.
+            // remote replayAll requires a contiguous log from seq 0, so fail before replay.
+            const sequenceGap = KiloControlPlaneWorkspace.findSequenceGap(rows)
+            if (sequenceGap !== undefined)
+              return yield* new SessionWarpHttpError({
+                message: `Session ${input.sessionID} has compacted event history and cannot be warped to a remote workspace yet`,
+                workspaceID,
+                sessionID: input.sessionID,
+                status: 409,
+                body: "non-contiguous event sequence",
+              })
 
-        yield* Effect.forEach(
-          batches,
-          (events, i) =>
-            Effect.gen(function* () {
-              const response = yield* http.execute(
-                HttpClientRequest.post(route(target.url, "/sync/replay"), {
-                  headers: new Headers(target.headers),
-                  body: HttpBody.jsonUnsafe({
-                    directory: space.directory ?? "",
-                    events,
-                  }),
+            const batches = Iterable.chunksOf(rows, 10)
+            const total = Iterable.size(batches)
+
+            yield* Effect.forEach(
+              batches,
+              (events, i) =>
+                Effect.gen(function* () {
+                  const response = yield* http.execute(
+                    HttpClientRequest.post(route(target.url, "/sync/replay"), {
+                      headers: new Headers(target.headers),
+                      body: HttpBody.jsonUnsafe({
+                        directory: space.directory ?? "",
+                        events,
+                      }),
+                    }),
+                  )
+
+                  if (response.status < 200 || response.status >= 300) {
+                    const body = yield* response.text
+                    return yield* new SessionWarpHttpError({
+                      message: `Failed to warp session ${input.sessionID} into workspace ${workspaceID}: HTTP ${response.status} ${body}`,
+                      workspaceID,
+                      sessionID: input.sessionID,
+                      status: response.status,
+                      body,
+                    })
+                  }
                 }),
-              )
+              { discard: true },
+            )
 
-              if (response.status < 200 || response.status >= 300) {
-                const body = yield* response.text
-                return yield* new SessionWarpHttpError({
-                  message: `Failed to warp session ${input.sessionID} into workspace ${workspaceID}: HTTP ${response.status} ${body}`,
-                  workspaceID,
-                  sessionID: input.sessionID,
-                  status: response.status,
-                  body,
-                })
-              }
-            }),
-          { discard: true },
-        )
+            const response = yield* http.execute(
+              HttpClientRequest.post(route(target.url, "/sync/steal"), {
+                headers: new Headers(target.headers),
+                body: HttpBody.jsonUnsafe({ sessionID: input.sessionID }),
+              }),
+            )
+            if (response.status < 200 || response.status >= 300) {
+              const body = yield* response.text
+              return yield* new SessionWarpHttpError({
+                message: `Failed to steal session ${input.sessionID} into workspace ${workspaceID}: HTTP ${response.status} ${body}`,
+                workspaceID,
+                sessionID: input.sessionID,
+                status: response.status,
+                body,
+              })
+            }
 
-        const response = yield* http.execute(
-          HttpClientRequest.post(route(target.url, "/sync/steal"), {
-            headers: new Headers(target.headers),
-            body: HttpBody.jsonUnsafe({ sessionID: input.sessionID }),
+            yield* session.setWorkspace({ sessionID: input.sessionID, workspaceID })
           }),
         )
-        if (response.status < 200 || response.status >= 300) {
-          const body = yield* response.text
-          return yield* new SessionWarpHttpError({
-            message: `Failed to steal session ${input.sessionID} into workspace ${workspaceID}: HTTP ${response.status} ${body}`,
-            workspaceID,
-            sessionID: input.sessionID,
-            status: response.status,
-            body,
-          })
-        }
-
-        yield* session.setWorkspace({ sessionID: input.sessionID, workspaceID: input.workspaceID })
+        // kilocode_change end
       })
     })
 

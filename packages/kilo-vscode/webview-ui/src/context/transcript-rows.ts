@@ -15,6 +15,7 @@ export interface TranscriptUserRow extends TranscriptMeta {
   parts: Part[]
   interrupted: boolean
   answered: boolean
+  omittedParts?: number
 }
 
 /**
@@ -33,6 +34,7 @@ export interface TranscriptAssistantRow extends TranscriptMeta {
   parts: Part[]
   copy?: string
   timing?: TurnTiming
+  omittedParts?: number
 }
 
 export interface TranscriptDiffRow extends TranscriptMeta {
@@ -209,6 +211,7 @@ export function transcriptRows(
         parts: user,
         interrupted: turn.assistant.some((msg) => terminal(msg) && msg.error?.name === "MessageAbortedError"),
         answered: turn.assistant.length > 0,
+        omittedParts: turn.user.partsTruncated,
       })
     }
 
@@ -223,6 +226,7 @@ export function transcriptRows(
           message: msg,
           parts: visible,
           copy: copied,
+          omittedParts: msg.partsTruncated,
         })
         continue
       }
@@ -235,6 +239,7 @@ export function transcriptRows(
           message: msg,
           parts: chunk,
           copy: copied,
+          omittedParts: start === 0 ? msg.partsTruncated : undefined,
         }
         assistant.push(row)
         rows.push(row)
