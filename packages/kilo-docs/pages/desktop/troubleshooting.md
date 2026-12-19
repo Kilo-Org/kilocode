@@ -24,7 +24,7 @@ Choose one recovery path:
 - **Continue on Kilo v2.** Install or open Kilo v2 and keep working there. Your moved data is already in Kilo v2.
 - **Go back to Kilo v1.** Select **Open restore steps** and follow [Go back to Kilo v1](/docs/getting-started/restore-v1). Those steps include moving `v2-install.json` aside so Kilo Desktop v1 can start again.
 
-The dialog shows a backup folder only when Kilo v2 kept a backup that passed. Use that folder with the restore steps. Without a backup, data that moved to Kilo v2 can't return to Kilo v1.
+The dialog shows a backup folder only when Kilo v2 finished making a backup successfully. Use that folder with the restore steps. Without a backup, data that moved to Kilo v2 can't return to Kilo v1.
 
 ## The Changes tab or branch picker isn't available
 
