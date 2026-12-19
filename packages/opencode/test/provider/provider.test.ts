@@ -1553,13 +1553,15 @@ test("models.dev reasoning options replace generated variants and unsupported to
       reasoningSummary: "auto",
       include: ["reasoning.encrypted_content"],
     },
+    auto: {}, // kilocode_change
   })
   expect(models.empty.variants).toEqual({})
-  expect(Object.keys(models.fallback.variants ?? {})).toEqual(["none", "low", "medium", "high", "xhigh"])
+  expect(Object.keys(models.fallback.variants ?? {})).toEqual(["none", "low", "medium", "high", "xhigh", "auto"]) // kilocode_change
   expect(models.override.variants).toEqual({
     high: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } },
+    auto: {}, // kilocode_change
   })
-  expect(models.anthropicCompatible.variants).toEqual({ max: { effort: "max" } })
+  expect(models.anthropicCompatible.variants).toEqual({ max: { effort: "max" }, auto: {} }) // kilocode_change
   expect(models["gemini-3-pro-fast"].variants).toEqual(models.override.variants)
 })
 
@@ -1587,6 +1589,7 @@ test("MERGE Gateway exposes declared effort variants without model-specific hand
     high: { reasoningEffort: "high" },
     xhigh: { reasoningEffort: "xhigh" },
     max: { reasoningEffort: "max" },
+    auto: {}, // kilocode_change
   })
 })
 

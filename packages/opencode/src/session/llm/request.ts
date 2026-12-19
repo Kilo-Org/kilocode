@@ -27,6 +27,7 @@ import {
 import { Identity } from "@kilocode/kilo-telemetry"
 import { KiloSession } from "@/kilocode/session"
 import { stripInternalModelOptions, stripInternalOptions } from "@/kilocode/agent/options" // kilocode_change
+import { clearReasoningEffort } from "@/kilocode/provider/auto-variant" // kilocode_change
 import { KilocodeSystemPrompt } from "@/kilocode/system-prompt"
 import { KiloLLM } from "@/kilocode/session/llm"
 // kilocode_change end
@@ -111,6 +112,8 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
   const modelOptions = stripInternalModelOptions(input.model.options)
   const agentOptions = stripInternalOptions(input.agent.options)
   const options = mergeOptions(mergeOptions(mergeOptions(base, modelOptions), agentOptions), variant)
+  // Auto leaves the effort to the provider, so strip effort keys the base defaults forced.
+  if (input.user.model.variant === "auto") clearReasoningEffort(options) // kilocode_change
   // kilocode_change end
   if (
     input.model.api.npm === "@ai-sdk/azure" &&

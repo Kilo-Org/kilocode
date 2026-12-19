@@ -395,8 +395,8 @@ const reasoningOptionSchema = z.discriminatedUnion("type", [
  * which the gateway maps to Anthropic's `effort`. Unknown entries (e.g. `budget_tokens`) are dropped
  * one by one.
  *
- * Models with effort variants also get an `auto` variant. Its empty body overrides nothing,
- * so the provider and model choose how much to think instead of the caller forcing a level.
+ * Models with effort variants also get an `auto` variant. Its empty body adds no override;
+ * the client clears base effort defaults so the provider and model choose how much to think.
  */
 function legacyVariants(
   raw: readonly unknown[],

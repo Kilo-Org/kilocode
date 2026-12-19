@@ -16,6 +16,7 @@ import { Effect, Schema } from "effect"
 import type { LanguageModelV3 } from "@ai-sdk/provider"
 import { mapValues, omit, pickBy } from "remeda"
 import { reasoningSummary } from "./reasoning-summary"
+import { withAuto } from "./auto-variant"
 import {
   dropBlankEndpoint,
   isVertexHost,
@@ -116,7 +117,7 @@ export function customProviderVariants(model: Provider.Model, npm: unknown, gene
 
   const supported = typeof npm === "string" && CUSTOM_PROVIDER_PACKAGES.has(npm) && model.api.npm === npm
   const variants = generate(model)
-  if (Object.keys(variants).length > 0) return variants
+  if (Object.keys(variants).length > 0) return withAuto(variants)
   if (!model.capabilities.reasoning || !supported) return variants
 
   const fallback = Object.fromEntries(
@@ -137,9 +138,8 @@ export function customProviderVariants(model: Provider.Model, npm: unknown, gene
       return [effort, { reasoningEffort: effort }]
     }),
   )
-  // Appended so the first variant keeps its existing default meaning.
   // An empty variant overrides nothing, so the provider decides how much to think.
-  return { ...fallback, auto: {} }
+  return withAuto(fallback)
 }
 
 // ---------------------------------------------------------------------------

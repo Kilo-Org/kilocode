@@ -128,7 +128,7 @@ describe("ProviderTransform.reasoningVariants - models.dev reasoning_options", (
 
     const info = Provider.fromModelsDevProvider(provider)
     const gpt56 = info.models["gpt-5.6"]
-    expect(Object.keys(gpt56.variants ?? {})).toEqual(["none", "low", "medium", "high", "xhigh", "max"])
+    expect(Object.keys(gpt56.variants ?? {})).toEqual(["none", "low", "medium", "high", "xhigh", "max", "auto"])
     expect(gpt56.variants?.["max"]).toEqual({
       reasoningEffort: "max",
       reasoningSummary: "detailed",
@@ -136,7 +136,7 @@ describe("ProviderTransform.reasoningVariants - models.dev reasoning_options", (
     })
 
     const gpt5 = info.models["gpt-5"]
-    expect(Object.keys(gpt5.variants ?? {})).toEqual(["minimal", "low", "medium", "high"])
+    expect(Object.keys(gpt5.variants ?? {})).toEqual(["minimal", "low", "medium", "high", "auto"])
   })
 })
 
@@ -179,7 +179,7 @@ describe("custom provider fallback reasoning efforts", () => {
   test("preserves successful heuristics", () => {
     const model = mockModel({ api: { id: "custom", url: "https://api.test.com", npm: "@ai-sdk/openai-compatible" } })
     const generated = { low: { reasoningEffort: "low" }, high: { reasoningEffort: "high" } }
-    expect(customProviderVariants(model, model.api.npm, () => generated)).toBe(generated)
+    expect(customProviderVariants(model, model.api.npm, () => generated)).toEqual({ ...generated, auto: {} })
   })
 
   test("prefers configured variants to inference", () => {
