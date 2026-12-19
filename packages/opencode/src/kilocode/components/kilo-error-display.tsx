@@ -41,7 +41,7 @@ export function KiloErrorBlock(props: KiloErrorBlockProps) {
         >
           <text fg={theme.text}>{title()}</text>
           <text fg={theme.textMuted}>{description()}</text>
-          <text fg={theme.primary}>{"Run /connect or `kilo auth login` to connect to Kilo Gateway"}</text>
+          <text fg={theme.primary}>{"Run /connect or `kilo account login` to connect to Kilo Gateway"}</text>
         </box>
       </Match>
     </Switch>

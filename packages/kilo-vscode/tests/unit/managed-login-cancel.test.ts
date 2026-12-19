@@ -546,4 +546,94 @@ describe("managed sign-in cancellation races", () => {
       expect(msg.error).toMatch(expected)
     }
   })
+
+  test("clears an inactive managed grant before authorizing a new login", async () => {
+    resetAccountForTests()
+    const authorize = deferred<unknown>()
+    const site = context(authorize)
+    let removed = 0
+    const raw = site.ctx.client as unknown as {
+      kilo: { authStatus?: () => Promise<{ data: unknown }> }
+      auth?: { remove: (input: { providerID: string }) => Promise<void> }
+    }
+    raw.kilo.authStatus = async () => ({
+      data: { authenticated: false, uts: { state: "failed", reason: "inactive", version: null } },
+    })
+    raw.auth = {
+      remove: async ({ providerID }) => {
+        expect(providerID).toBe("kilo")
+        removed++
+        site.store.committed = false
+      },
+    }
+    // Simulate the dead local grant still occupying the store before logout runs.
+    site.store.committed = true
+    authorize.resolve({
+      data: {
+        attemptID: "attempt-after-inactive",
+        url: "https://kilo.ai/device?code=WXYZ-5678",
+        instructions: "Open URL and enter code: WXYZ-5678",
+      },
+    })
+    await handleLogin(site.ctx, 1, () => 1)
+    expect(removed).toBe(1)
+    expect(site.posted.some((msg) => postedType(msg) === "deviceAuthStarted")).toBe(true)
+    expect(site.posted.some((msg) => postedType(msg) === "deviceAuthFailed")).toBe(false)
+  })
+
+  test("never revokes an active grant when profile read fails during already_signed_in recovery", async () => {
+    resetAccountForTests()
+    const authorize = deferred<unknown>()
+    const site = context(authorize)
+    let removed = 0
+    const raw = site.ctx.client as unknown as {
+      kilo: { authStatus?: () => Promise<{ data: unknown }> }
+      auth?: { remove: (input: { providerID: string }) => Promise<void> }
+    }
+    raw.kilo.authStatus = async () => ({
+      data: { authenticated: true, type: "oauth", uts: { state: "signed_in", version: "grant-live" } },
+    })
+    raw.auth = {
+      remove: async () => {
+        removed++
+      },
+    }
+    site.store.committed = true
+    await handleLogin(site.ctx, 1, () => 1)
+    expect(removed).toBe(0)
+    expect(site.posted.at(-1)).toEqual(
+      expect.objectContaining({ type: "deviceAuthFailed", error: alreadySignedIn().message }),
+    )
+  })
+
+  test("does not revoke a grant when the attempt is cancelled or superseded during authStatus", async () => {
+    resetAccountForTests()
+    const authorize = deferred<unknown>()
+    const statusRead = deferred<{ data: unknown }>()
+    const site = context(authorize)
+    let removed = 0
+    let current = 1
+    const raw = site.ctx.client as unknown as {
+      kilo: { authStatus?: () => Promise<{ data: unknown }> }
+      auth?: { remove: (input: { providerID: string }) => Promise<void> }
+    }
+    raw.kilo.authStatus = () => statusRead.promise
+    raw.auth = {
+      remove: async () => {
+        removed++
+      },
+    }
+    site.store.committed = true
+    const flow = handleLogin(site.ctx, 1, () => current)
+    await Promise.resolve()
+    await Promise.resolve()
+    // Attempt is cancelled while authStatus is still in flight.
+    current = 2
+    statusRead.resolve({
+      data: { authenticated: false, uts: { state: "failed", reason: "inactive", version: null } },
+    })
+    await flow
+    expect(removed).toBe(0)
+    expect(site.posted).toEqual([])
+  })
 })

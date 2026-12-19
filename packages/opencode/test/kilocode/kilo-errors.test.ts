@@ -111,7 +111,7 @@ describe("signed-out copy", () => {
   it("gives `kilo run` a one-line message that names the login command", () => {
     const error = makeAPIError({ statusCode: 401, responseBody: SIGNED_OUT })
     expect(kiloErrorLine(error)).toBe(
-      "You've been signed out of Kilo. Run `kilo auth login` to connect to Kilo Gateway.",
+      "You've been signed out of Kilo. Run `kilo account login` to connect to Kilo Gateway.",
     )
   })
 
