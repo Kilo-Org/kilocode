@@ -11,7 +11,7 @@ description: "Using Kilo Code in JetBrains IDEs"
 
 ## Kilo v1 after moving to Kilo v2
 
-Once Kilo v2 takes over your machine, the Kilo v1 JetBrains plugin no longer starts and shows a connection error saying you have moved to Kilo v2. Click **Open restore steps**, next to **Retry**, to open [Go back to Kilo v1](/docs/getting-started/restore-v1). Restoring Kilo v1 requires the backup Kilo v2 made when you moved and the steps on that page; the v1 plugin does not run again without them.
+Once Kilo v2 takes over your machine, the Kilo v1 JetBrains plugin no longer starts and shows a connection error saying you have moved to Kilo v2. Click **Open restore steps**, next to **Try again**, to open [Go back to Kilo v1](/docs/getting-started/restore-v1). Restoring Kilo v1 requires the backup Kilo v2 made when you moved and the steps on that page; the v1 plugin does not run again without them.
 
 ## Settings
 
