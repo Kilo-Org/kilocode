@@ -28,8 +28,11 @@ import ai.kilocode.rpc.dto.ProviderOAuthReadyDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import ai.kilocode.rpc.dto.ProviderSettingsProviderDto
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.ActionToolbar
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.ui.ValidationInfo
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.CollectionListModel
@@ -1391,6 +1394,82 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
         edt { assertTrue(rows(panel).isEmpty()) }
     }
 
+    fun `test add custom provider stays enabled while initial state loads`() {
+        val state = CompletableDeferred<ProviderSettingsDto>()
+        val rpc = installProvider(ProviderSettingsDto())
+        rpc.states.add(state)
+        val panel = edt { createUi() }
+
+        flushUntil { rpc.stateCalls.size == 1 }
+
+        edt {
+            assertTrue(actionEnabled(panel, KiloBundle.message("settings.providers.addCustom")))
+            assertFalse(actionEnabled(panel, KiloBundle.message("settings.providers.refresh")))
+        }
+
+        state.complete(providerState(provider("openai", "OpenAI")))
+        flushUntil { edt { rows(panel).map { it.key } == listOf("openai") } }
+
+        edt {
+            assertTrue(actionEnabled(panel, KiloBundle.message("settings.providers.addCustom")))
+            assertTrue(actionEnabled(panel, KiloBundle.message("settings.providers.refresh")))
+            panel.dispose()
+            ui = null
+            assertFalse(actionEnabled(panel, KiloBundle.message("settings.providers.addCustom")))
+            assertFalse(actionEnabled(panel, KiloBundle.message("settings.providers.refresh")))
+        }
+    }
+
+    fun `test add custom provider is disabled while oauth is in flight`() {
+        val ready = CompletableDeferred<ProviderOAuthReadyDto>()
+        val rpc = installProvider(
+            ProviderSettingsDto(
+                providers = listOf(provider("github-copilot", "GitHub Copilot")),
+                auth = mapOf("github-copilot" to listOf(ProviderAuthMethodDto("oauth", "OAuth"))),
+            ),
+        )
+        rpc.authorizesReady.add(ready)
+        val panel = edt { createUi() }
+
+        flushUntil { rpc.stateCalls.size == 1 && edt { rows(panel).map { it.key } == listOf("github-copilot") } }
+        edt { triggerPrimary(panel) }
+        flushUntil { rpc.authorizes.size == 1 && edt { text(panel).contains("Starting OAuth for GitHub Copilot") } }
+
+        edt {
+            assertFalse(actionEnabled(panel, KiloBundle.message("settings.providers.addCustom")))
+            components(panel).filterIsInstance<JButton>().single { it.text == "Cancel" && it.isVisible }.doClick()
+        }
+
+        flushUntil { edt { rows(panel).single().disabled.not() } }
+        edt { assertTrue(actionEnabled(panel, KiloBundle.message("settings.providers.addCustom"))) }
+    }
+
+    fun `test saving custom provider while reload is pending clears busy and ignores stale reload`() {
+        val pending = CompletableDeferred<ProviderSettingsDto>()
+        val rpc = installProvider(ProviderSettingsDto())
+        rpc.states.add(pending)
+        val panel = edt { createUi() }
+
+        flushUntil { rpc.stateCalls.size == 1 }
+
+        val saved = providerState(provider("internal", "Internal LLM"))
+        edt {
+            applyCustom(panel, saved, "internal")
+            val search = components(panel).filterIsInstance<SearchTextField>().single()
+            assertEquals(listOf("internal"), rows(panel).map { it.key })
+            assertFalse(rows(panel).single().disabled)
+            assertTrue(search.isEnabled)
+            assertTrue(search.textEditor.isEnabled)
+            assertTrue(actionEnabled(panel, KiloBundle.message("settings.providers.refresh")))
+            assertFalse(text(panel).contains("Loading providers"))
+        }
+
+        pending.complete(providerState(provider("stale", "Stale")))
+        flushUntil { pending.isCompleted }
+
+        edt { assertEquals(listOf("internal"), rows(panel).map { it.key }) }
+    }
+
     private fun content() = edt { ProvidersContent({}, {}, {}, {}, {}) }
 
     private fun content(panel: ProvidersSettingsUi) = components(panel).filterIsInstance<ProvidersContent>().single()
@@ -1465,6 +1544,26 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
         val method = dialog.javaClass.getDeclaredMethod(name)
         method.isAccessible = true
         return method.invoke(dialog)
+    }
+
+    private fun toolbarAction(panel: ProvidersSettingsUi, text: String): AnAction = components(panel)
+        .filterIsInstance<ActionToolbar>()
+        .single()
+        .actionGroup
+        .getChildren(null)
+        .single { it.templatePresentation.text == text }
+
+    private fun actionEnabled(panel: ProvidersSettingsUi, text: String): Boolean {
+        val action = toolbarAction(panel, text)
+        val event = TestActionEvent.createTestEvent(action)
+        action.update(event)
+        return event.presentation.isEnabled
+    }
+
+    private fun applyCustom(panel: ProvidersSettingsUi, state: ProviderSettingsDto, id: String?) {
+        val method = panel.javaClass.getDeclaredMethod("applyCustom", ProviderSettingsDto::class.java, String::class.java)
+        method.isAccessible = true
+        method.invoke(panel, state, id)
     }
 
     private fun center(rect: Rectangle) = Point(rect.x + rect.width / 2, rect.y + rect.height / 2)
