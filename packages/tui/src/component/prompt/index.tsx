@@ -23,7 +23,7 @@ import { Spinner } from "../spinner"
 import { useSDK } from "../../context/sdk"
 import { useRoute } from "../../context/route"
 import { useProject } from "../../context/project"
-import { receivingModel, unsupportedAttachments } from "../../kilocode/attachment-support" // kilocode_change
+import { commandTarget, receivingModel, unsupportedAttachments } from "../../kilocode/attachment-support" // kilocode_change
 import { useSync } from "../../context/sync"
 import { useNudge } from "@/kilocode/cli/cmd/tui/context/nudge" // kilocode_change
 import { useSessionDollars } from "../../kilocode/session-visibility" // kilocode_change
@@ -1109,25 +1109,35 @@ export function Prompt(props: PromptProps) {
       return false
     }
     // kilocode_change start - block attachments the selected model cannot read
-    const slashText = expandTrackedPastedText(
-      store.prompt.input,
-      input.extmarks.getAllForTypeId(promptPartTypeId).flatMap((extmark) => {
-        const partIndex = store.extmarkToPartIndex.get(extmark.id)
-        const part = partIndex === undefined ? undefined : store.prompt.parts[partIndex]
-        if (part?.type !== "text") return []
-        return [{ start: extmark.start, end: extmark.end, text: part.text }]
-      }),
-    )
-    // Same condition as the slash command branch below; the server routes those, so the guard skips them
-    const slash =
-      !steer() &&
-      slashText.startsWith("/") &&
-      sync.data.command.some((x) => slashMatches(x, slashText.split("\n")[0].split(" ")[0].slice(1)))
+    const expandedText = () =>
+      expandTrackedPastedText(
+        store.prompt.input,
+        input.extmarks.getAllForTypeId(promptPartTypeId).flatMap((extmark) => {
+          const partIndex = store.extmarkToPartIndex.get(extmark.id)
+          const part = partIndex === undefined ? undefined : store.prompt.parts[partIndex]
+          if (part?.type !== "text") return []
+          return [{ start: extmark.start, end: extmark.end, text: part.text }]
+        }),
+      )
+    // Shared with the dispatch branches below so the guard and dispatch cannot drift apart.
+    const slashCommand = (text: string) => {
+      if (steer() || !text.startsWith("/")) return undefined
+      const name = text.split("\n")[0].split(" ")[0].slice(1)
+      return sync.data.command.find((x) => slashMatches(x, name))
+    }
+    const matchedCommand = slashCommand(expandedText())
     const receiver = receivingModel({
       mode: store.mode,
       session: props.sessionID ? sync.session.get(props.sessionID) : undefined,
       selected: selectedModel,
-      slash,
+      command: matchedCommand
+        ? commandTarget({
+            command: matchedCommand,
+            selected: selectedModel,
+            agents: sync.data.agent,
+            agent: agent.name,
+          })
+        : undefined,
     })
     const capabilities = receiver
       ? sync.data.provider.find((item) => item.id === receiver.providerID)?.models[receiver.modelID]?.capabilities?.input
@@ -1196,15 +1206,7 @@ export function Prompt(props: PromptProps) {
       sessionID = res.data.id
     }
 
-    const inputText = expandTrackedPastedText(
-      store.prompt.input,
-      input.extmarks.getAllForTypeId(promptPartTypeId).flatMap((extmark) => {
-        const partIndex = store.extmarkToPartIndex.get(extmark.id)
-        const part = partIndex === undefined ? undefined : store.prompt.parts[partIndex]
-        if (part?.type !== "text") return []
-        return [{ start: extmark.start, end: extmark.end, text: part.text }]
-      }),
-    )
+    const inputText = expandedText()
 
     // Filter out text parts (pasted content) since they're now expanded inline
     const nonTextParts = store.prompt.parts.filter((part) => part.type !== "text")
@@ -1242,11 +1244,8 @@ export function Prompt(props: PromptProps) {
         command: inputText,
       })
       setStore("mode", "normal")
-    } else if (
-      !steer() && // kilocode_change - subagent views send slash text as a plain steer
-      inputText.startsWith("/") &&
-      sync.data.command.some((x) => slashMatches(x, inputText.split("\n")[0].split(" ")[0].slice(1))) // kilocode_change
-    ) {
+    } else if (slashCommand(inputText)) {
+      // kilocode_change - subagent views send slash text as a plain steer
       move.startSubmit()
       // Parse command from first line, preserve multi-line content in arguments
       const firstLineEnd = inputText.indexOf("\n")
