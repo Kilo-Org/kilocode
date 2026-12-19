@@ -568,6 +568,7 @@ test("derives variants from reasoning_options and keeps legacy variants only wit
     none: { reasoning: { enabled: false, effort: "none" } },
     minimal: { reasoning: { enabled: true, effort: "minimal" } },
     high: { reasoning: { enabled: true, effort: "high" }, verbosity: "high" },
+    auto: {},
   })
   expect(variants("test/toggle")).toEqual({
     instant: { reasoning: { enabled: false, effort: "none" } },
@@ -577,11 +578,15 @@ test("derives variants from reasoning_options and keeps legacy variants only wit
     none: { reasoning: { enabled: false, effort: "none" } },
     low: { reasoning: { enabled: true, effort: "low" } },
     high: { reasoning: { enabled: true, effort: "high" } },
+    auto: {},
   })
   expect(variants("test/always-on")).toEqual({ thinking: { reasoning: { enabled: true, effort: "high" } } })
   expect(variants("test/no-efforts")).toBeUndefined()
   expect(variants("test/legacy")).toEqual(legacy)
-  expect(variants("test/mixed")).toEqual({ high: { reasoning: { enabled: true, effort: "high" } } })
+  expect(variants("test/mixed")).toEqual({
+    high: { reasoning: { enabled: true, effort: "high" } },
+    auto: {},
+  })
   expect(variants("test/unknown-only")).toBeUndefined()
   expect(variants("test/malformed")).toEqual(legacy)
 })

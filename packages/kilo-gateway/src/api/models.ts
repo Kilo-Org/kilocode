@@ -394,6 +394,9 @@ const reasoningOptionSchema = z.discriminatedUnion("type", [
  * `instant`/`thinking`, and effort variants of Anthropic models also get the matching `verbosity`,
  * which the gateway maps to Anthropic's `effort`. Unknown entries (e.g. `budget_tokens`) are dropped
  * one by one.
+ *
+ * Models with effort variants also get an `auto` variant. Its empty body adds no override;
+ * the client clears base effort defaults so the provider and model choose how much to think.
  */
 function legacyVariants(
   raw: readonly unknown[],
@@ -424,7 +427,7 @@ function legacyVariants(
           : []
         : [...(toggle && !efforts.includes("none") ? ["none"] : []), ...efforts].map((effort) => [effort, effort])
   if (entries.length === 0) return undefined
-  return Object.fromEntries(
+  const variants = Object.fromEntries(
     entries.map(([name, effort]) => [
       name,
       {
@@ -433,6 +436,9 @@ function legacyVariants(
       },
     ]),
   )
+  if (efforts.length === 0) return variants
+  // Appended so the first variant keeps its existing default meaning.
+  return { ...variants, auto: {} }
 }
 
 /**
