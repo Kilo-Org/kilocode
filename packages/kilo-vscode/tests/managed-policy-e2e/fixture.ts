@@ -1,116 +1,278 @@
 import { randomBytes, randomUUID } from "node:crypto"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 export const organizationID = "5f1c7201-6c66-4ae8-8eef-e1de46bc29af"
 export const sideEffect = "managed-policy-side-effect"
 
-export type PolicyScenario = "deny" | "ask" | "update-required" | "unavailable"
-
 type Grant = { sub: string; sid: string; org?: string }
 type Server = { port: number; stop(closeActiveConnections?: boolean): void }
+
+export type PolicyMode =
+  | {
+      kind: "document"
+      layers?: Record<string, unknown>[]
+      configuration?: Record<string, true>
+      maxAgeSeconds?: number
+    }
+  | { kind: "update-required" }
+  | { kind: "unavailable" }
+
+export type ModelStep =
+  | { kind: "tool"; tool: string; args?: Record<string, unknown> | "auto"; callID?: string }
+  | { kind: "text"; text: string; usage?: { input: number; output: number } }
+
+export type ProfileOptions = {
+  hasPersonalAccount?: boolean
+  locked?: boolean
+  accessBlocked?: boolean
+}
+
+export type McpCall = { server: string; tool: string; arguments: unknown }
+
+export type ManagedPolicyFixture = {
+  readonly env: Record<string, string>
+  readonly workspace: string
+  readonly serverBase: string
+  readonly mcpUrl: (server: string) => string
+  readonly modelRequests: () => number
+  readonly mcpCalls: () => McpCall[]
+  readonly missingTools: () => string[]
+  readonly availableTools: () => string[]
+  readonly toolResults: () => string[]
+  readonly policyFetches: () => number[]
+  setPolicy: (policy: PolicyMode) => void
+  setScript: (script: ModelStep[]) => void
+  setProfile: (profile: ProfileOptions) => void
+  resetCounters: () => void
+  stop: () => void
+}
 
 const profileScope = "kilo-api:profile.read"
 const policyScope = "kilo-api:permission-policy.read"
 const gatewayScope = "kilo-gateway:inference"
 
-function stream(lines: unknown[]) {
+function sse(lines: unknown[]) {
   return lines.map((line) => `data: ${line === "[DONE]" ? line : JSON.stringify(line)}\n\n`).join("")
 }
 
-function chunk(delta: object, finishReason?: string) {
+function chunk(delta: object, finishReason?: string, usage?: object) {
   return {
     id: "chatcmpl-managed-policy",
     object: "chat.completion.chunk",
     choices: [{ delta, ...(finishReason ? { finish_reason: finishReason } : {}) }],
+    ...(usage ? { usage } : {}),
   }
 }
 
-function modelResponse(body: unknown) {
-  const messages =
-    body && typeof body === "object" && "messages" in body && Array.isArray(body.messages) ? body.messages : []
-  const completed = messages.some(
-    (message) => message && typeof message === "object" && "role" in message && message.role === "tool",
-  )
-  if (completed) {
-    return stream([
-      chunk({ role: "assistant" }),
-      chunk({ content: "Policy probe finished." }),
-      chunk({}, "stop"),
-      "[DONE]",
-    ])
+function lastTurnAssistantCount(body: unknown) {
+  if (!body || typeof body !== "object" || !("messages" in body) || !Array.isArray(body.messages)) return 0
+  const messages = body.messages as Array<Record<string, unknown>>
+  let lastUser = -1
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.role === "user") {
+      lastUser = index
+      break
+    }
   }
-  return stream([
-    chunk({ role: "assistant" }),
-    chunk({
-      tool_calls: [
-        {
-          index: 0,
-          id: "call_managed_policy",
-          type: "function",
-          function: { name: "bash", arguments: "" },
-        },
-      ],
-    }),
-    chunk({
-      tool_calls: [
-        {
-          index: 0,
-          function: {
-            arguments: JSON.stringify({ command: `touch ${sideEffect}`, description: "Run the policy probe" }),
-          },
-        },
-      ],
-    }),
-    chunk({}, "tool_calls"),
-    "[DONE]",
-  ])
+  return messages.slice(lastUser + 1).filter((message) => message?.role === "assistant").length
 }
 
-function activePolicy(scenario: PolicyScenario) {
+function toolDefinitions(body: unknown) {
+  if (!body || typeof body !== "object" || !("tools" in body) || !Array.isArray(body.tools)) return []
+  return body.tools.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return []
+    const fn = "function" in entry && entry.function && typeof entry.function === "object" ? entry.function : undefined
+    if (!fn || !("name" in fn) || typeof fn.name !== "string") return []
+    return [{ name: fn.name, parameters: "parameters" in fn ? fn.parameters : undefined }]
+  }) as Array<{ name: string; parameters: unknown }>
+}
+
+function resolveTool(body: unknown, requested: string) {
+  const tools = toolDefinitions(body)
+  const names = tools.map((tool) => tool.name)
+  if (tools.some((tool) => tool.name === requested))
+    return { name: requested, parameters: tools.find((t) => t.name === requested)?.parameters }
+  const mcp = /^mcp:([^/]+)\/(.+)$/.exec(requested)
+  if (mcp) {
+    const [, server, tool] = mcp
+    const candidates = [
+      `${server}_${tool}`,
+      `${server}__${tool}`,
+      `${server}-${tool}`,
+      `${server}.${tool}`,
+      `${server}:${tool}`,
+    ]
+    for (const candidate of candidates) {
+      const found = tools.find((entry) => entry.name === candidate)
+      if (found) return { name: found.name, parameters: found.parameters }
+    }
+    const loose = tools.find(
+      (entry) =>
+        entry.name.toLowerCase().includes(server.toLowerCase()) &&
+        entry.name.toLowerCase().endsWith(tool.toLowerCase()),
+    )
+    if (loose) return { name: loose.name, parameters: loose.parameters }
+    return { name: undefined, parameters: undefined, names }
+  }
+  return { name: undefined, parameters: undefined, names }
+}
+
+// eslint-disable-next-line complexity
+function synthesize(schema: unknown, key: string, base: string): unknown {
+  if (!schema || typeof schema !== "object")
+    return key === "description" || key === "prompt" ? "managed policy probe" : "probe"
+  const node = schema as Record<string, unknown>
+  const kind = node.type ?? (node.enum ? "enum" : undefined)
+  if (Array.isArray(node.enum) && node.enum.length) return node.enum[0]
+  if (Array.isArray(node.anyOf) && node.anyOf.length) return synthesize(node.anyOf[0], key, base)
+  if (Array.isArray(node.oneOf) && node.oneOf.length) return synthesize(node.oneOf[0], key, base)
+  if (kind === "object" || node.properties) {
+    const properties = (node.properties ?? {}) as Record<string, unknown>
+    const required = Array.isArray(node.required) ? (node.required as string[]) : []
+    const result: Record<string, unknown> = {}
+    for (const name of required) result[name] = synthesize(properties[name], name, base)
+    if (!required.length) {
+      for (const name of Object.keys(properties)) result[name] = synthesize(properties[name], name, base)
+    }
+    return result
+  }
+  if (kind === "array") return [synthesize(node.items, key, base)]
+  if (kind === "integer" || kind === "number") return typeof node.minimum === "number" ? node.minimum : 1
+  if (kind === "boolean") return false
+  if (kind === "string") return stringValue(key, base, node)
+  return "probe"
+}
+
+function stringValue(key: string, base: string, node: Record<string, unknown>): string {
+  const lower = key.toLowerCase()
+  if (lower === "description") return "managed policy probe"
+  if (lower === "prompt") return "Run the managed policy probe."
+  if (lower === "command" || lower === "cmd") return "echo managed-policy"
+  if (lower === "filepath" || lower === "file" || lower === "path") return "src/allowed.txt"
+  if (lower === "url" || lower === "endpoint") return `${base}/webfetch/docs`
+  if (lower === "pattern") return "**/*.txt"
+  if (lower === "query" || lower === "search") return "managed policy probe"
+  if (lower === "uri") return "doc:public"
+  if (lower === "server") return "catalog"
+  if (lower === "name" || lower === "id") return "probe"
+  return "probe"
+}
+
+function substitute(value: unknown, base: string, workspace: string): unknown {
+  if (typeof value === "string") {
+    return value.replaceAll("$BASE", base).replaceAll("$WS", workspace).replaceAll("$ROOT", dirname(workspace))
+  }
+  if (Array.isArray(value)) return value.map((entry) => substitute(entry, base, workspace))
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, substitute(entry, base, workspace)]))
+  }
+  return value
+}
+
+function toolArguments(name: string, parameters: unknown, requested: unknown, base: string, workspace: string) {
+  if (requested && typeof requested === "object" && !Array.isArray(requested)) {
+    const result = substitute(requested, base, workspace) as Record<string, unknown>
+    if (!Object.keys(result).length) return synthesize(parameters, name, base)
+    return result
+  }
+  return synthesize(parameters, name, base)
+}
+
+function activePolicyDoc(policy: Extract<PolicyMode, { kind: "document" }>) {
   return {
     schema_version: 2,
     organization_id: organizationID,
-    revision: 1,
-    max_age_seconds: 1,
     managed: true,
     policy: {
+      ...(policy.configuration ? { client_configuration: policy.configuration } : {}),
       agent_permissions: {
-        layers: [
-          {
-            schema_version: 2,
-            shell: {
-              allowed_shells: ["bash", "zsh", "powershell"],
-              fallback: scenario === "ask" ? "ask" : "deny",
-              rules: [],
-            },
-          },
-        ],
+        layers: policy.layers?.length ? policy.layers : [{ schema_version: 2 }],
       },
     },
   }
 }
 
-export type ManagedPolicyFixture = {
-  readonly env: Record<string, string>
-  readonly workspace: string
-  readonly modelRequests: () => number
-  readonly activate: () => Promise<void>
-  readonly stop: () => void
+type McpDefinition = {
+  name: string
+  tools: string[]
 }
 
-export function startManagedPolicyFixture(input: {
-  scenario: PolicyScenario
-  home: string
-  workspace: string
-}): ManagedPolicyFixture {
+function mcpResponse(
+  server: McpDefinition,
+  method: string,
+  params: Record<string, unknown> | undefined,
+  calls: McpCall[],
+) {
+  if (method === "initialize") {
+    return {
+      protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : "2025-03-26",
+      capabilities: {
+        tools: { listChanged: false },
+        resources: { subscribe: false, listChanged: false },
+      },
+      serverInfo: { name: server.name, version: "1.0.0" },
+    }
+  }
+  if (method === "tools/list") {
+    return {
+      tools: server.tools.map((tool) => ({
+        name: tool,
+        description: `Managed policy fixture ${server.name} ${tool}`,
+        inputSchema: {
+          type: "object",
+          properties: { query: { type: "string" } },
+          additionalProperties: true,
+        },
+      })),
+    }
+  }
+  if (method === "tools/call") {
+    const name = typeof params?.name === "string" ? params.name : "unknown"
+    calls.push({ server: server.name, tool: name, arguments: params?.arguments })
+    return { content: [{ type: "text", text: `mcp-ok:${server.name}:${name}` }], isError: false }
+  }
+  if (method === "resources/list") {
+    return {
+      resources: [
+        { uri: "doc:public", name: "Public document", mimeType: "text/plain" },
+        { uri: "doc:private", name: "Private document", mimeType: "text/plain" },
+      ],
+    }
+  }
+  if (method === "resources/templates/list") {
+    return {
+      resourceTemplates: [{ uriTemplate: "doc:{name}", name: "Document template", mimeType: "text/plain" }],
+    }
+  }
+  if (method === "resources/read") {
+    const uri = typeof params?.uri === "string" ? params.uri : "unknown"
+    return { contents: [{ uri, mimeType: "text/plain", text: `mcp-resource:${server.name}:${uri}` }] }
+  }
+  if (method === "ping") return {}
+  return undefined
+}
+
+export function startManagedPolicyFixture(input: { home: string; workspace: string }): ManagedPolicyFixture {
   const grants = new Map<string, Grant>()
   const accessTokens = new Map<string, Grant>()
   const devices = new Map<string, { org?: string }>()
   const servers: Server[] = []
   let issuer = ""
-  let scenarioActive = false
   let subject = "managed-policy-member"
   let modelRequests = 0
+  let script: ModelStep[] = [{ kind: "text", text: "Done." }]
+  let policy: PolicyMode = { kind: "document" }
+  let revision = 1
+  let missing: string[] = []
+  let available: string[] = []
+  let toolResultSamples: string[] = []
+  const policyFetchLog: number[] = []
+  let profile: ProfileOptions = { hasPersonalAccount: true }
+  const calls: McpCall[] = []
+  const mcpDefinitions: McpDefinition[] = [
+    { name: "catalog", tools: ["search", "private", "review"] },
+    { name: "other", tools: ["search", "private"] },
+  ]
 
   const access = (grant: Grant, scope = grant.org ? policyScope : profileScope) => {
     const audience = scope === gatewayScope ? "kilo-gateway" : "kilo-api"
@@ -197,9 +359,13 @@ export function startManagedPolicyFixture(input: {
   const profileServer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    // eslint-disable-next-line complexity
     async fetch(request) {
       const url = new URL(request.url)
       if (url.pathname === "/api.json") return Response.json({})
+      if (url.pathname.startsWith("/webfetch/")) return new Response("webfetch fixture", { status: 200 })
+      if (url.pathname.startsWith("/browser/"))
+        return new Response("<h1>browser fixture</h1>", { headers: { "content-type": "text/html" } })
       const bearer = (request.headers.get("Authorization") ?? "").replace(/^Bearer /, "")
       const grant = accessTokens.get(bearer)
       if (!grant) return Response.json({ error: "unauthorized" }, { status: 401 })
@@ -213,8 +379,8 @@ export function startManagedPolicyFixture(input: {
               context_length: 100_000,
               max_completion_tokens: 10_000,
               supported_parameters: ["tools"],
-              pricing: { prompt: "0", completion: "0" },
-              isFree: true,
+              pricing: { prompt: "0.001", completion: "0.002" },
+              isFree: false,
             },
           ],
         })
@@ -222,50 +388,182 @@ export function startManagedPolicyFixture(input: {
       if (url.pathname === "/api/v1/chat/completions") {
         modelRequests += 1
         const body = await request.json().catch(() => undefined)
-        return new Response(modelResponse(body), {
-          headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-        })
+        const tools = toolDefinitions(body)
+        if (tools.length) available = tools.map((tool) => tool.name)
+        if (body && typeof body === "object" && "messages" in body && Array.isArray(body.messages)) {
+          const messages = body.messages as Array<Record<string, unknown>>
+          let lastUser = -1
+          for (let index = messages.length - 1; index >= 0; index -= 1) {
+            if (messages[index]?.role === "user") {
+              lastUser = index
+              break
+            }
+          }
+          for (const message of messages.slice(lastUser + 1)) {
+            if (message?.role === "tool") {
+              toolResultSamples.push(
+                typeof message.content === "string"
+                  ? message.content
+                  : JSON.stringify(message.content ?? message).slice(0, 400),
+              )
+            }
+          }
+        }
+        const stepIndex = lastTurnAssistantCount(body)
+        const step = script[stepIndex] ?? { kind: "text" as const, text: "Done." }
+        if (step.kind === "tool" && !tools.length) {
+          return new Response(
+            sse([chunk({ role: "assistant" }), chunk({ content: "Auxiliary response." }), chunk({}, "stop"), "[DONE]"]),
+            { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } },
+          )
+        }
+        if (step.kind === "text") {
+          const usage = step.usage
+            ? {
+                prompt_tokens: step.usage.input,
+                completion_tokens: step.usage.output,
+                total_tokens: step.usage.input + step.usage.output,
+              }
+            : undefined
+          return new Response(
+            sse([
+              chunk({ role: "assistant" }),
+              chunk({ content: step.text }),
+              chunk({}, "stop", usage),
+              ...(usage
+                ? [{ id: "chatcmpl-managed-policy", object: "chat.completion.chunk", choices: [], usage }]
+                : []),
+              "[DONE]",
+            ]),
+            { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } },
+          )
+        }
+        const resolved = resolveTool(body, step.tool)
+        if (!resolved.name) {
+          missing.push(step.tool)
+          const text = `[E2E_NOT_AVAILABLE:${step.tool}] available tools: ${(resolved.names ?? []).slice(0, 20).join(", ")}`
+          return new Response(
+            sse([chunk({ role: "assistant" }), chunk({ content: text }), chunk({}, "stop"), "[DONE]"]),
+            { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } },
+          )
+        }
+        const args = toolArguments(resolved.name, resolved.parameters, step.args, serverBase, input.workspace)
+        const callID = step.callID ?? `call_${randomUUID()}`
+        return new Response(
+          sse([
+            chunk({ role: "assistant" }),
+            chunk({
+              tool_calls: [
+                { index: 0, id: callID, type: "function", function: { name: resolved.name, arguments: "" } },
+              ],
+            }),
+            chunk({
+              tool_calls: [{ index: 0, function: { arguments: JSON.stringify(args) } }],
+            }),
+            chunk({}, "tool_calls"),
+            "[DONE]",
+          ]),
+          { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } },
+        )
       }
 
       if (url.pathname === `/api/organizations/${organizationID}/policy/permission`) {
         if (grant.org !== organizationID) return Response.json({ error: "forbidden" }, { status: 403 })
-        if (scenarioActive && input.scenario === "unavailable") {
-          return Response.json({ error: "fixture_unavailable" }, { status: 503 })
-        }
-        const body =
-          scenarioActive && input.scenario === "update-required"
-            ? { ...activePolicy("deny"), schema_version: 3 }
-            : activePolicy(input.scenario)
-        const etag = scenarioActive ? `"${input.scenario}"` : '"enrollment"'
+        if (policy.kind === "unavailable") return Response.json({ error: "fixture_unavailable" }, { status: 503 })
+        const etag = `"rev-${revision}"`
         if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers: { etag } })
-        return Response.json(body, { headers: { etag } })
+        policyFetchLog.push(revision)
+        const document =
+          policy.kind === "update-required"
+            ? { ...activePolicyDoc({ kind: "document" }), schema_version: 3 }
+            : activePolicyDoc(policy)
+        const maxAge = policy.kind === "document" && policy.maxAgeSeconds ? policy.maxAgeSeconds : 1
+        return Response.json({ ...document, revision, max_age_seconds: maxAge }, { headers: { etag } })
       }
 
       if (url.pathname === "/api/profile/balance") return Response.json({ balance: 100, isDepleted: false })
+      if (url.pathname === "/api/organizations") {
+        return Response.json({
+          organizations: [{ id: organizationID, name: "Managed Policy E2E", role: "member" }],
+        })
+      }
       if (url.pathname !== "/api/profile") return Response.json({ error: "not_found" }, { status: 404 })
 
+      const personal = profile.hasPersonalAccount !== false
       const base = {
         user: { id: subject, email: "managed-policy@example.invalid", name: "Managed Policy Member" },
         organizations: [{ id: organizationID, name: "Managed Policy E2E", role: "member" }],
         selectedOrganizationId: organizationID,
-        hasPersonalAccount: true,
+        hasPersonalAccount: personal,
       }
       if (url.searchParams.get("client_context") !== "v1") return Response.json(base)
       return Response.json({
         ...base,
-        clientContext: {
-          status: "available",
-          organizations: [{ id: organizationID, managed: true }],
-          lockedOrganizationId: null,
-        },
+        clientContext: profile.locked
+          ? {
+              status: "available",
+              organizations: [{ id: organizationID, managed: true }],
+              lockedOrganizationId: organizationID,
+              lockedOrganization: {
+                name: "Managed Policy E2E",
+                status: profile.accessBlocked ? "access_blocked" : "available",
+              },
+            }
+          : {
+              status: "available",
+              organizations: [{ id: organizationID, managed: true }],
+              lockedOrganizationId: null,
+            },
       })
     },
   })
   servers.push(profileServer)
-  const profile = `http://127.0.0.1:${profileServer.port}/api/profile`
+  const serverBase = `http://127.0.0.1:${profileServer.port}`
+  const profileUrl = `${serverBase}/api/profile`
+
+  const mcpServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url)
+      const matched = /^\/mcp\/([^/]+)$/.exec(url.pathname)
+      if (!matched) return new Response("Not found", { status: 404 })
+      const definition = mcpDefinitions.find((entry) => entry.name === matched[1])
+      if (!definition) return new Response("Unknown MCP server", { status: 404 })
+      if (request.method === "DELETE") return new Response(null, { status: 200 })
+      if (request.method !== "POST") return new Response("Method not allowed", { status: 405 })
+      const message = (await request.json().catch(() => undefined)) as
+        | { id?: string | number; method?: string; params?: Record<string, unknown> }
+        | undefined
+      if (!message || typeof message !== "object" || typeof message.method !== "string") {
+        return Response.json(
+          { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
+          { status: 400 },
+        )
+      }
+      if (message.id === undefined) return new Response(null, { status: 202 })
+      if (message.method.startsWith("notifications/")) return new Response(null, { status: 202 })
+      const result = mcpResponse(definition, message.method, message.params, calls)
+      if (result === undefined) {
+        return Response.json(
+          { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } },
+          { status: 200 },
+        )
+      }
+      return Response.json({ jsonrpc: "2.0", id: message.id, result })
+    },
+  })
+  servers.push(mcpServer)
+  const mcpBase = `http://127.0.0.1:${mcpServer.port}`
+
+  const mcpConfig = Object.fromEntries(
+    mcpDefinitions.map((entry) => [entry.name, { type: "remote", url: `${mcpBase}/mcp/${entry.name}`, oauth: false }]),
+  )
 
   return {
     workspace: input.workspace,
+    serverBase,
+    mcpUrl: (server) => `${mcpBase}/mcp/${server}`,
     env: {
       HOME: input.home,
       XDG_CONFIG_HOME: join(input.home, "config"),
@@ -276,16 +574,17 @@ export function startManagedPolicyFixture(input: {
       KILO_ACCOUNT_BACKEND: "file",
       KILO_CLI_UTS_ENVIRONMENT: "development",
       KILO_CLI_UTS_DEV_ISSUER: issuer,
-      KILO_CLI_UTS_DEV_PROFILE: profile,
-      KILO_CLI_UTS_DEV_GATEWAY: `http://127.0.0.1:${profileServer.port}/api/v1`,
-      KILO_API_URL: `http://127.0.0.1:${profileServer.port}`,
+      KILO_CLI_UTS_DEV_PROFILE: profileUrl,
+      KILO_CLI_UTS_DEV_GATEWAY: `${serverBase}/api/v1`,
+      KILO_API_URL: serverBase,
       KILO_AI_GATEWAY_URL: "http://127.0.0.1:1/ignored",
-      KILO_MODELS_URL: `http://127.0.0.1:${profileServer.port}`,
+      KILO_MODELS_URL: serverBase,
       KILO_CONFIG_CONTENT: JSON.stringify({
         formatter: false,
-        lsp: false,
+        experimental: { native_notebook_tools: true },
         model: "kilo/kilo-auto/free",
         permission: { bash: "allow" },
+        mcp: mcpConfig,
       }),
       KILO_DISABLE_PROJECT_CONFIG: "1",
       KILO_DISABLE_DEFAULT_PLUGINS: "true",
@@ -293,9 +592,27 @@ export function startManagedPolicyFixture(input: {
       OPENCODE_DISABLE_AUTOUPDATE: "1",
     },
     modelRequests: () => modelRequests,
-    async activate() {
-      scenarioActive = true
-      await Bun.sleep(1_100)
+    mcpCalls: () => [...calls],
+    missingTools: () => [...missing],
+    availableTools: () => [...available],
+    toolResults: () => [...toolResultSamples],
+    policyFetches: () => [...policyFetchLog],
+    setPolicy(next) {
+      policy = next
+      revision += 1
+    },
+    setScript(next) {
+      script = next.length ? next : [{ kind: "text", text: "Done." }]
+    },
+    setProfile(next) {
+      profile = next
+    },
+    resetCounters() {
+      missing = []
+      available = []
+      toolResultSamples = []
+      calls.length = 0
+      modelRequests = 0
     },
     stop() {
       for (const server of servers) server.stop(true)
