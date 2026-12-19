@@ -26,7 +26,7 @@ export function retryable(status: number): boolean {
   return status >= 500
 }
 
-const RETRYABLE_ACCOUNT_REASONS = new Set(["context_changed", "lock_conflict", "context_unavailable"])
+const RETRYABLE_ACCOUNT_REASONS = new Set(["context_changed", "context_unavailable", "execution_unavailable"])
 
 function accountReason(error: unknown) {
   if (!error || typeof error !== "object" || !("reason" in error)) return undefined
@@ -35,8 +35,10 @@ function accountReason(error: unknown) {
 }
 
 export function retryableRequest(status: number, error: unknown): boolean {
-  const reason = accountReason(error)
-  if (reason !== undefined) return RETRYABLE_ACCOUNT_REASONS.has(reason)
+  if (status === 409) {
+    const reason = accountReason(error)
+    if (reason !== undefined) return RETRYABLE_ACCOUNT_REASONS.has(reason)
+  }
   return retryable(status)
 }
 

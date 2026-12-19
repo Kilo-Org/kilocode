@@ -293,7 +293,7 @@ describe("AssistantMessage visible row contract (source)", () => {
 
   it("filters suppressed tools that have no visible renderer", () => {
     expect(parts).toContain(
-      '(part.state.status === "completed" || part.state.status === "error") && !!ToolRegistry.render(part.tool)',
+      'part.state.status === "error" || (part.state.status === "completed" && !!ToolRegistry.render(part.tool))',
     )
   })
 

@@ -14,24 +14,29 @@ describe("retryableRequest", () => {
     "credential_scope_mismatch",
     "session_scope_changed",
     "session_scope_unknown",
-    "execution_unavailable",
     "credential_rejected",
     "context_invalid",
     "organization_access_blocked",
+    "lock_conflict",
   ])("does not retry terminal account admission refusal %s", (reason) => {
     expect(retryableRequest(409, { reason, message: "server copy can change" })).toBe(false)
   })
 
   it("retries transient account admission reasons", () => {
     expect(retryableRequest(409, { reason: "context_changed" })).toBe(true)
-    expect(retryableRequest(409, { reason: "lock_conflict" })).toBe(true)
     expect(retryableRequest(409, { reason: "context_unavailable" })).toBe(true)
+    expect(retryableRequest(409, { reason: "execution_unavailable" })).toBe(true)
   })
 
   it("keeps unrelated conflicts and transient statuses retryable", () => {
     expect(retryableRequest(409, { error: "session_busy" })).toBe(true)
     expect(retryableRequest(409, undefined)).toBe(true)
     expect(retryableRequest(503, undefined)).toBe(true)
+  })
+
+  it("only uses account reasons for conflict responses", () => {
+    expect(retryableRequest(503, { reason: "policy_update_required" })).toBe(true)
+    expect(retryableRequest(400, { reason: "policy_update_required" })).toBe(false)
   })
 
   it("does not depend on the English error copy when no structured reason exists", () => {

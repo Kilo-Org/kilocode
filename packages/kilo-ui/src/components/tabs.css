@@ -78,6 +78,11 @@
         padding: 0;
         border: none;
       }
+
+      [data-component="card"][data-variant="info"] {
+        padding: 12px;
+        border: 1px solid color-mix(in srgb, var(--border-info-base) 55%, var(--border-weaker-base));
+      }
     }
   }
 }

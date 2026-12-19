@@ -963,10 +963,10 @@ async function runChatScenarios(
       fixture.resetCounters()
       const policyRevision = fixture.setPolicy(scenario.policy)
       fixture.setScript([...scenario.steps, { kind: "text", text: `Finished ${scenario.id}.` }])
-      await reloadPolicy(chatTarget, fixture, policyRevision)
       const shots: string[] = []
       let result: CaseResult
       try {
+        await reloadPolicy(chatTarget, fixture, policyRevision)
         await waitForConnectedPrompt(chatTarget.prompt)
         const prompt = `E2E ${scenario.id}: ${scenario.prompt ?? scenario.title}`
         await sendPrompt(chatTarget.prompt, chatTarget.body, prompt)
