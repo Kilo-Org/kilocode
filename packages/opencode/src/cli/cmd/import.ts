@@ -181,16 +181,19 @@ export const storeImportedSession = Effect.fn("Cli.import.store")(function* (
                 .run()
             }
           }
+          // Persist redaction before commit so a crash or write failure cannot leave an unmarked import.
+          yield* Visibility.redact(storage, row.id).pipe(
+            Effect.mapError((err) => new CliError({ message: `Failed to record session visibility: ${err.message}` })),
+          )
           return true
         }),
       { behavior: "immediate" },
     )
-    .pipe(Effect.orDie)
+    .pipe(Effect.catch((err) => (err instanceof CliError ? Effect.fail(err) : Effect.die(err))))
 
   if (!inserted) {
     return yield* new CliError({ message: `Session ID already exists locally, import skipped: ${row.id}` })
   }
-  yield* Visibility.forget(storage, row.id)
 })
 // kilocode_change end
 

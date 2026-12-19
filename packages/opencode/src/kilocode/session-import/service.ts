@@ -37,7 +37,7 @@ export namespace SessionImportService {
           .where(eq(target(SessionTable.id), input.id))
           .get()
         if (row && !input.force) return { ok: true, id: input.id, skipped: true }
-        yield* Visibility.forget(yield* Storage.Service, SessionID.make(input.id))
+        yield* Visibility.redact(yield* Storage.Service, SessionID.make(input.id))
 
         if (row && input.force)
           yield* db

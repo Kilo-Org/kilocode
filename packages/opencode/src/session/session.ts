@@ -686,9 +686,10 @@ export const layer: Layer.Layer<
       const source = input.sourceID ?? result.parentID
       if (source) yield* SandboxPolicy.inherit(source, result.id, input.sandboxFallback, input.sourceDirectory)
       const org = yield* source
-        ? SessionVisibility.organization(storage, source)
-        : SessionVisibility.capture(auth, config)
-      yield* SessionVisibility.remember(storage, result.id, org)
+        ? SessionVisibility.inherit(storage, source, result.id).pipe(Effect.orDie)
+        : SessionVisibility.capture(auth, config).pipe(
+            Effect.tap((scope) => SessionVisibility.remember(storage, result.id, scope)),
+          )
       yield* billing.create(result.id, source)
       if (org === null && input.captureOwner) {
         yield* bindIngestOwner(storage, result.id, source, input.captureOwner)

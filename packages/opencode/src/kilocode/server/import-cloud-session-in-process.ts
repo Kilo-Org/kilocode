@@ -124,8 +124,8 @@ export namespace CloudSessionImportInProcess {
 
     const org = yield* organization
     yield* checkCurrent
+    let wrote = false
     const imported = yield* Effect.gen(function* () {
-      yield* Visibility.remember(storage, session.id, org)
       yield* events.publish(
         Session.Event.Created,
         { sessionID: session.id, info: session },
@@ -139,6 +139,10 @@ export namespace CloudSessionImportInProcess {
                 yield* database.db.insert(PartTable).values([row]).run().pipe(Effect.orDie)
               }
               yield* checkCurrent.pipe(Effect.orDie)
+              wrote = true
+              yield* org === undefined
+                ? Visibility.redact(storage, session.id).pipe(Effect.orDie)
+                : Visibility.remember(storage, session.id, org)
             }),
         },
       )
@@ -146,8 +150,8 @@ export namespace CloudSessionImportInProcess {
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.gen(function* () {
-          // The rolled-back session must not keep the scope remembered before its transaction.
-          yield* Visibility.forget(storage, session.id)
+          // Only roll back visibility when this import actually wrote it for a new session.
+          if (wrote) yield* Visibility.forget(storage, session.id)
           const error = Cause.squash(cause)
           if (error instanceof AccountChanged || error instanceof Internal) return yield* error
           log.error("cloud session import failed", {
