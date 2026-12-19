@@ -16,6 +16,10 @@ The Kilo Code VS Code extension uses the shared Kilo agent runtime while integra
 
 The extension includes its own embedded runtime. No separate Kilo CLI installation is required.
 
+## Kilo v1 after moving to Kilo v2
+
+Once Kilo v2 takes over your machine, the Kilo v1 VS Code extension no longer starts and shows an error saying you have moved to Kilo v2. Select the **Open restore steps** action in the error notification to open [Go back to Kilo v1](/docs/getting-started/restore-v1). Restoring Kilo v1 requires the backup Kilo v2 made when you moved and the steps on that page; the v1 extension does not run again without them.
+
 ## Key Features
 
 Key features include:
