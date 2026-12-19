@@ -113,7 +113,7 @@ For a standard text model that can also inspect images, use:
 
 If `modalities` is omitted and the model ID matches a models.dev catalog entry for that provider, Kilo uses the catalog's modalities. For completely custom models with no catalog match, Kilo defaults to text input and text output only. Set `attachment: true` alongside image, audio, video, or PDF input modalities when the provider supports sending those files as attachments.
 
-### Token Limits (limit)
+### Token Limits (limit) {% #token-limits-limit %}
 
 The `limit` object controls how Kilo manages the model's context window and output length. These values are specified in **tokens**.
 
