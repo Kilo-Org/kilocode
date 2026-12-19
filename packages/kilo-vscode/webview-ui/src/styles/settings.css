@@ -416,20 +416,24 @@
   overflow-clip-margin: 6px;
 }
 
-.settings-info-notice {
+.settings-notice {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
 }
 
-.settings-info-notice > [data-component="icon"] {
+.settings-notice > [data-component="icon"] {
   flex: none;
   color: var(--icon-info-active);
   margin-top: 2px;
 }
 
-.settings-info-notice-message {
+.settings-notice[data-variant="error"] > [data-component="icon"] {
+  color: var(--icon-critical-base);
+}
+
+.settings-notice-message {
   flex: 1;
   min-width: 0;
   color: var(--text-base);

@@ -13,6 +13,7 @@ import type { AgentConfig, AgentInfo, PermissionConfig, PermissionRuleItem } fro
 import { removable } from "./agent-behaviour-patches"
 import { parseModelString } from "../../../../src/shared/provider-model"
 import SettingsRow from "./SettingsRow"
+import { SettingsNotice } from "./SettingsNotice"
 import { buildExport } from "./mode-io"
 import { modelPatch } from "./mode-model"
 import PermissionEditor from "./PermissionEditor"
@@ -129,17 +130,9 @@ const ModeEditView: Component<Props> = (props) => {
       </div>
 
       <Show when={native()}>
-        <Card style={{ "margin-bottom": "12px" }}>
-          <div
-            style={{
-              "font-size": "var(--kilo-font-size-12)",
-              color: "var(--text-weak-base, var(--vscode-descriptionForeground))",
-              padding: "4px 0",
-            }}
-          >
-            {language.t("settings.agentBehaviour.editMode.native")}
-          </div>
-        </Card>
+        <SettingsNotice style={{ "margin-bottom": "12px" }}>
+          {language.t("settings.agentBehaviour.editMode.native")}
+        </SettingsNotice>
       </Show>
 
       {/* Description (full-width, custom modes only) */}

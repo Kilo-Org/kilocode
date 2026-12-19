@@ -8,6 +8,7 @@ import { useConfig } from "../../context/config"
 import { useLanguage } from "../../context/language"
 import { useMemory } from "../../context/memory"
 import SettingsRow from "./SettingsRow"
+import { SettingsNotice } from "./SettingsNotice"
 import PatternList from "./PatternList"
 
 const ContextTab: Component<{ onNavigateToModels?: () => void }> = (props) => {
@@ -89,19 +90,7 @@ const ContextTab: Component<{ onNavigateToModels?: () => void }> = (props) => {
             {language.t("settings.context.memory.inspect")}
           </Button>
         </SettingsRow>
-        <Show when={memory.error()}>
-          {(err) => (
-            <div
-              style={{
-                padding: "8px 12px",
-                color: "var(--vscode-errorForeground)",
-                "font-size": "var(--kilo-font-size-12)",
-              }}
-            >
-              {err()}
-            </div>
-          )}
-        </Show>
+        <Show when={memory.error()}>{(err) => <SettingsNotice variant="error">{err()}</SettingsNotice>}</Show>
       </Card>
 
       {/* Compaction settings */}

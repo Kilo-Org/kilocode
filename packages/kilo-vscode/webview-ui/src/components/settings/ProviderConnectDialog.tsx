@@ -18,6 +18,7 @@ import {
   LOCAL_PROVIDER_API_KEY_PLACEHOLDER,
 } from "../../utils/local-providers"
 import AnacondaDesktopDialog from "./AnacondaDesktopDialog"
+import { SettingsNotice } from "./SettingsNotice"
 
 interface ProviderConnectDialogProps {
   providerID: string
@@ -268,9 +269,7 @@ const ProviderConnectDialog: Component<ProviderConnectDialogProps> = (props) => 
         )}
       </For>
       <Show when={props.error && !props.invalidKey}>
-        <div style={{ color: "var(--vscode-errorForeground)", "font-size": "var(--kilo-font-size-13)" }}>
-          {props.error}
-        </div>
+        <SettingsNotice variant="error">{props.error}</SettingsNotice>
       </Show>
     </>
   )
