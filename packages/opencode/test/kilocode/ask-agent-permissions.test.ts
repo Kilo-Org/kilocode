@@ -93,6 +93,10 @@ describe("Ask agent bash permissions", () => {
       "git log --graph",
       "git blame src/index.ts",
       "git rev-parse HEAD",
+      "git remote -v",
+      "git branch -r",
+      "git branch --list -r --merged",
+      "git branch --list -a 'dev-*'",
     ]
 
     for (const cmd of allowed) {
@@ -129,6 +133,26 @@ describe("Ask agent bash permissions", () => {
       "man -P sh ls",
       "man -Psh ls",
       "man --pager=sh ls",
+      // Git read commands with a writing option or subcommand
+      "git log --output=notes.txt -1",
+      "git log -1 --output notes.txt",
+      "git log -1 --output\tnotes.txt",
+      "git show --output=notes.txt HEAD",
+      "git diff HEAD --output=notes.txt",
+      "git ls-remote --upload-pack='touch marker' .",
+      "git ls-remote --upload-pack sh .",
+      "git ls-remote --upload-p=sh .",
+      "git ls-remote --exec=sh .",
+      'git ls-remote --"upload-pack"=sh .',
+      "git remote -v add evil https://example.com/repo.git",
+      "git remote -v -v add evil https://example.com/repo.git",
+      "git remote --verbose add evil https://example.com/repo.git",
+      "git remote -v set-url origin https://example.com/repo.git",
+      "git branch -r -d origin/main",
+      "git branch -r -qd origin/main",
+      "git branch -r --del origin/main",
+      "git branch -a -D feature",
+      "git branch -a -m old new",
     ]
 
     for (const cmd of denied) {
