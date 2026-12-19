@@ -42,6 +42,32 @@ describe("withAuto", () => {
     expect(variants.low.reasoningConfig.maxReasoningEffort).toBe("low")
   })
 
+  test("keeps native Anthropic adaptive thinking with its display", () => {
+    const variants = {
+      low: { thinking: { type: "adaptive", display: "summarized" }, effort: "low" },
+      high: { thinking: { type: "adaptive", display: "summarized" }, effort: "high" },
+    }
+
+    expect(withAuto(variants)).toEqual({
+      ...variants,
+      auto: { thinking: { type: "adaptive", display: "summarized" } },
+    })
+    expect(variants.low.effort).toBe("low")
+  })
+
+  test("keeps SAP adaptive thinking and drops only the effort", () => {
+    const variants = {
+      high: {
+        modelParams: { thinking: { type: "adaptive", display: "summarized" }, output_config: { effort: "high" } },
+      },
+    }
+
+    expect(withAuto(variants)).toEqual({
+      ...variants,
+      auto: { modelParams: { thinking: { type: "adaptive", display: "summarized" } } },
+    })
+  })
+
   test("keeps auto empty for budget-based Bedrock variants", () => {
     const variants = {
       high: { reasoningConfig: { type: "enabled", budgetTokens: 16_000, maxReasoningEffort: "high" } },
