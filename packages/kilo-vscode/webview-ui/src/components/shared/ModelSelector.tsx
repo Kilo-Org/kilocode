@@ -243,8 +243,8 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
 
   const visibleModels = createMemo(() => {
     if (!open()) return []
+    if (props.models) return props.models.filter((m) => modelAllowedByByokPolicy(m, restricted()))
     const c = connected()
-    if (props.models) return props.models.filter((m) => available(m, c))
     return models().filter((m) => available(m, c))
   })
 
