@@ -226,7 +226,7 @@
     "serialize-javascript": "^7.1.3",
     "@vscode/vsce": {
       "@azure/identity": "^4.14.1",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "@hey-api/json-schema-ref-parser": {
       "js-yaml": "^4.3.2"
@@ -273,34 +273,34 @@
     },
     "@npmcli/map-workspaces": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "@vscode/test-cli": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "mocha": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "test-exclude": {
       "glob": "^14.0.2",
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "@npmcli/arborist": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "@ts-morph/common": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "@tufjs/models": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "ignore-walk": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     }
   },
   "patchedDependencies": {
