@@ -26,6 +26,11 @@ export function retryable(status: number): boolean {
   return status >= 500
 }
 
+export function retryableRequest(status: number, message: string | undefined): boolean {
+  if (status === 409 && message && /organization(?:'s)? permission policy/i.test(message)) return false
+  return retryable(status)
+}
+
 /**
  * Extract a retry delay (in ms) from standard response headers.
  *
