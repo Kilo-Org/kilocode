@@ -277,6 +277,20 @@ describe("tool.apply_patch freeform", () => {
   )
   // kilocode_change end
 
+  it.instance(
+    "approves project-relative pattern for a non-git folder",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const { ctx, calls } = makeCtx()
+        yield* execute({ patchText: "*** Begin Patch\n*** Add File: .local/test/test.md\n+created\n*** End Patch" }, ctx)
+        expect(calls.length).toBe(1)
+        expect(calls[0].patterns).toEqual([".local/test/test.md"])
+        expect(yield* readText(path.join(test.directory, ".local", "test", "test.md"))).toBe("created\n")
+      }),
+    { git: false },
+  )
+
   it.instance("applies multiple hunks to one file", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance

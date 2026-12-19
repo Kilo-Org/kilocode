@@ -2,4 +2,4 @@
 "@kilocode/cli": patch
 ---
 
-Fix `edit` permission path patterns matching differently in folders without Git. Patterns are now relative to the project directory before and after `git init`.
+Fix `edit` permission rules not applying in folders that are not Git repositories. Rules now match consistently before and after `git init`.

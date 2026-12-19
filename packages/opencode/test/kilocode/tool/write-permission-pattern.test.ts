@@ -3,6 +3,7 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Effect } from "effect"
 import path from "path"
 import { WriteTool } from "../../../src/tool/write"
+import { EditTool } from "../../../src/tool/edit"
 import { LSP } from "@/lsp/lsp"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { EventV2Bridge } from "../../../src/event-v2-bridge"
@@ -66,6 +67,36 @@ describe("kilocode write permission pattern (#15209)", () => {
           expect(patterns).toEqual([".local/test/test.md"])
           expect(Permission.evaluate("edit", patterns[0]!, rules).action).toBe("allow")
           expect(Permission.evaluate("edit", ".local/other/x.txt", rules).action).toBe("deny")
+        }),
+      { git },
+    )
+
+    it.instance(
+      "asks edit permission with a project-relative pattern for create and update",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* TestInstance
+          const info = yield* EditTool
+          const tool = yield* info.init()
+          const requests: string[][] = []
+          const askCtx = {
+            sessionID: SessionID.make("ses_test-15209-edit"),
+            messageID: MessageID.make("msg_test"),
+            callID: "",
+            agent: "build",
+            abort: AbortSignal.any([]),
+            messages: [],
+            metadata: () => Effect.void,
+            ask: (req) =>
+              Effect.sync(() => {
+                requests.push(req.patterns)
+              }),
+          }
+          const filePath = path.join(test.directory, ".local", "test", "test.md")
+          yield* tool.execute({ filePath, oldString: "", newString: "hi" }, askCtx)
+          yield* tool.execute({ filePath, oldString: "hi", newString: "bye" }, askCtx)
+          expect(requests).toEqual([[".local/test/test.md"], [".local/test/test.md"]])
+          expect(Permission.evaluate("edit", requests[1]![0]!, rules).action).toBe("allow")
         }),
       { git },
     )
