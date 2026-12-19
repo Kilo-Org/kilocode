@@ -1064,6 +1064,8 @@ const layer = Layer.effect(
                     abort: ac.signal,
                     set: status.set,
                     used: retries.provider,
+                    providerID: input.model.providerID, // kilocode_change
+                    apiUrl: input.model.api.url, // kilocode_change
                   }),
                   set: (info) => {
                     if (info.attempt > 0) retries.provider += 1

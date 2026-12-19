@@ -305,21 +305,23 @@ export namespace SessionNetwork {
     await reply({ requestID: input.requestID })
   }
 
-  async function watch(input: { requestID: QuestionID; abort: AbortSignal }) {
+  async function watch(input: { requestID: QuestionID; abort: AbortSignal; baseURL?: string }) {
     while (!input.abort.aborted) {
       await Bun.sleep(POLL_MS)
       if (input.abort.aborted) return
       const s = await state()
       const req = s.pending.get(input.requestID)
       if (!req || req.info.restored) return
-      const ok = await probe().catch(() => false)
+      // The provider's own socket counts. Public URLs alone never recover a local model
+      // on a machine that has no internet.
+      const ok = await probeProvider(input.baseURL).catch(() => false)
       if (!ok) continue
       await restore({ requestID: input.requestID })
       return
     }
   }
 
-  export async function ask(input: { sessionID: SessionID; message: string; abort: AbortSignal }) {
+  export async function ask(input: { sessionID: SessionID; message: string; abort: AbortSignal; baseURL?: string }) {
     const s = await state()
     const id = QuestionID.ascending()
     const info: Wait = {
@@ -362,7 +364,7 @@ export namespace SessionNetwork {
       }
       log.warn("waiting for network", { sessionID: input.sessionID, requestID: id, message: input.message })
       void Bus.publish(s.context, Event.Asked, info)
-      void watch({ requestID: id, abort: input.abort }).catch((err) => {
+      void watch({ requestID: id, abort: input.abort, baseURL: input.baseURL }).catch((err) => {
         log.error("restore watch failed", { err, requestID: id })
       })
     })
