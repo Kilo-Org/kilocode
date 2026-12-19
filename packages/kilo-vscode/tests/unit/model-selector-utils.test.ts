@@ -15,10 +15,23 @@ import {
   autoChoices,
   rankModelSearch,
   mostUsedModels,
+  modelAllowedByByokPolicy,
 } from "../../webview-ui/src/components/shared/model-selector-utils"
 import type { EnrichedModel } from "../../webview-ui/src/context/provider"
 
 const labels = { select: "Select model", noProviders: "No providers", notSet: "Not set" }
+
+describe("modelAllowedByByokPolicy", () => {
+  it("allows any provider when local credentials are not restricted", () => {
+    expect(modelAllowedByByokPolicy({ providerID: "openai" }, false)).toBe(true)
+    expect(modelAllowedByByokPolicy({ providerID: KILO_GATEWAY_ID }, false)).toBe(true)
+  })
+
+  it("only allows Kilo Gateway models when BYOK is restricted", () => {
+    expect(modelAllowedByByokPolicy({ providerID: "openai" }, true)).toBe(false)
+    expect(modelAllowedByByokPolicy({ providerID: KILO_GATEWAY_ID }, true)).toBe(true)
+  })
+})
 
 describe("providerSortKey", () => {
   it("returns 0 for kilo gateway", () => {

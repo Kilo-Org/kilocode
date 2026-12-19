@@ -252,7 +252,16 @@ function mcpResponse(
   return undefined
 }
 
-export function startManagedPolicyFixture(input: { home: string; workspace: string }): ManagedPolicyFixture {
+export type FixtureOptions = {
+  byok?: boolean
+}
+
+export function startManagedPolicyFixture(input: {
+  home: string
+  workspace: string
+  options?: FixtureOptions
+}): ManagedPolicyFixture {
+  const options = input.options ?? {}
   const grants = new Map<string, Grant>()
   const accessTokens = new Map<string, Grant>()
   const devices = new Map<string, { org?: string }>()
@@ -275,7 +284,11 @@ export function startManagedPolicyFixture(input: { home: string; workspace: stri
   ]
 
   const access = (grant: Grant, scope = grant.org ? policyScope : profileScope) => {
-    const audience = scope === gatewayScope ? "kilo-gateway" : "kilo-api"
+    const audience = scope?.startsWith("session-ingest:")
+      ? "session-ingest"
+      : scope === gatewayScope
+        ? "kilo-gateway"
+        : "kilo-api"
     const token =
       "eyJ9." +
       Buffer.from(
@@ -582,13 +595,50 @@ export function startManagedPolicyFixture(input: { home: string; workspace: stri
       KILO_MODELS_URL: serverBase,
       KILO_CONFIG_CONTENT: JSON.stringify({
         formatter: false,
-        experimental: { native_notebook_tools: true },
+        experimental: { native_notebook_tools: true, image_generation: true },
+        plugin: ["@kilocode/kilo-indexing"],
         model: "kilo/kilo-auto/free",
-        permission: { bash: "allow", "catalog_*": "allow", "other_*": "allow" },
+        permission: {
+          bash: "allow",
+          "catalog_*": "allow",
+          "other_*": "allow",
+          repo_clone: "allow",
+          repo_overview: "allow",
+        },
         mcp: mcpConfig,
+        ...(options.byok
+          ? {
+              provider: {
+                "byok-fixture": {
+                  name: "BYOK Fixture",
+                  id: "byok-fixture",
+                  env: [],
+                  npm: "@ai-sdk/openai-compatible",
+                  models: {
+                    "byok-model": {
+                      id: "byok-model",
+                      name: "BYOK Fixture Model",
+                      attachment: false,
+                      reasoning: false,
+                      temperature: false,
+                      tool_call: true,
+                      release_date: "2025-01-01",
+                      limit: { context: 100_000, output: 10_000 },
+                      cost: { input: 0, output: 0 },
+                      options: {},
+                    },
+                  },
+                  options: { apiKey: "fixture", baseURL: `${serverBase}/api/v1` },
+                },
+              },
+            }
+          : {}),
       }),
       KILO_DISABLE_PROJECT_CONFIG: "1",
-      KILO_DISABLE_DEFAULT_PLUGINS: "true",
+      KILO_EXPERIMENTAL_LSP_TOOL: "1",
+      KILO_EXPERIMENTAL_CONTEXT_TOOLS: "1",
+      KILO_EXPERIMENTAL_SCOUT: "1",
+      KILO_REMOTE: "1",
       KILO_TELEMETRY_LEVEL: "off",
       OPENCODE_DISABLE_AUTOUPDATE: "1",
     },

@@ -36,7 +36,7 @@ type CaseResult = {
   id: string
   title: string
   group: string
-  result: "passed" | "failed" | "blocked"
+  result: "passed" | "failed" | "blocked" | "not_applicable"
   attribution: string
   expected: string
   screenshots: string[]
@@ -132,7 +132,7 @@ async function chat(browser: Browser, timeout = 20_000) {
           0,
         )
       ) {
-        return { prompt: direct, body: frame.locator("body"), frame }
+        return { prompt: direct, body: frame.locator("body") }
       }
       const nestedFrame = frame.locator("iframe").first().contentFrame()
       const nested = nestedFrame.locator("textarea.prompt-input")
@@ -431,6 +431,7 @@ function writeSettings(userData: string) {
       "kilo-code.new.model.modelID": "kilo-auto/free",
       "kilo-code.new.agentWorkStyle": "autonomous",
       "kilo-code.new.autoApprove.enabled": false,
+      "kilo-code.new.experimental.browserAutomation": true,
     }),
   )
 }
@@ -568,6 +569,46 @@ async function findFrame(browser: Browser, match: RegExp, timeout = 20_000) {
       })),
   )
   throw new Error(`No frame matched ${match}: ${JSON.stringify(details)}`)
+}
+
+async function enableIndexingConsent(page: Page, browser: Browser) {
+  await openCommand(page, "Settings")
+  const settings = await findFrame(browser, /Global Config/i)
+  await clickTab(settings, /^Indexing$/i)
+  const deadline = Date.now() + 15_000
+  let result: { ok: boolean; checked?: boolean } = { ok: false }
+  while (Date.now() < deadline && !result.ok) {
+    result = await settings
+      .evaluate(() => {
+        const row = [...document.querySelectorAll<HTMLElement>('[data-slot="settings-row"]')].find(
+          (element) => element.getAttribute("data-search-label") === "Enable indexing",
+        )
+        const control = row?.querySelector<HTMLElement>('[role="switch"], button')
+        if (!control) return { ok: false }
+        const checked =
+          control.getAttribute("aria-checked") === "true" || control.getAttribute("data-checked") === "true"
+        if (!checked) control.click()
+        return { ok: true, checked }
+      })
+      .catch(() => ({ ok: false }))
+    if (!result.ok) await Bun.sleep(200)
+  }
+  if (!result.ok) throw new Error("Indexing consent switch was not available in settings")
+  const statusDeadline = Date.now() + 20_000
+  let text = ""
+  while (Date.now() < statusDeadline) {
+    text = await settings.locator("body").innerText()
+    if (!/Indexing disabled/i.test(text)) break
+    await Bun.sleep(250)
+  }
+  await page
+    .evaluate(() => {
+      const tab = document.querySelector(".tabs-container .tab.active")
+      const close = tab?.querySelector('.codicon-close, [aria-label*="Close"]')
+      close?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    })
+    .catch(() => undefined)
+  await Bun.sleep(400)
 }
 
 async function clickTab(frame: Frame, match: RegExp) {
@@ -864,6 +905,121 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
   }
 }
 
+async function waitForValue<T>(
+  read: () => Promise<T>,
+  accept: (value: T) => boolean,
+  timeout = 15_000,
+  label = "condition",
+) {
+  const deadline = Date.now() + timeout
+  let value = await read()
+  while (!accept(value) && Date.now() < deadline) {
+    await Bun.sleep(200)
+    value = await read()
+  }
+  if (!accept(value)) throw new Error(`Timed out waiting for ${label}; latest=${JSON.stringify(value).slice(0, 600)}`)
+  return value
+}
+
+type ChatTarget = Awaited<ReturnType<typeof chat>>
+
+async function modelPickerText(chatTarget: ChatTarget) {
+  const popover = chatTarget.body.locator(".model-selector-popover").first()
+  if (
+    !(await bounded(
+      popover.count().catch(() => 0),
+      500,
+      0,
+    ))
+  )
+    return ""
+  return await bounded(
+    popover.innerText().catch(() => ""),
+    1_000,
+    "",
+  )
+}
+
+async function openModelPicker(chatTarget: ChatTarget) {
+  const clicked = await bounded(
+    chatTarget.body.evaluate((element) => {
+      const button = [...element.querySelectorAll<HTMLButtonElement>('button[aria-label^="Select model:"]')].find(
+        (candidate) => !candidate.closest(".model-selector-popover"),
+      )
+      button?.click()
+      return Boolean(button)
+    }),
+    2_000,
+    false,
+  )
+  if (!clicked) throw new Error("Model picker trigger was not available")
+  await waitForValue(
+    async () =>
+      await bounded(
+        chatTarget.body
+          .locator(".model-selector-popover")
+          .count()
+          .catch(() => 0),
+        500,
+        0,
+      ),
+    (count) => count > 0,
+    10_000,
+    "model picker to open",
+  )
+}
+
+async function closeModelPicker(chatTarget: ChatTarget) {
+  const popover = chatTarget.body.locator(".model-selector-popover")
+  if (
+    !(await bounded(
+      popover.count().catch(() => 0),
+      500,
+      0,
+    ))
+  )
+    return
+  try {
+    await chatTarget.body.evaluate((element) => {
+      element.ownerDocument.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    })
+  } catch {
+    void 0
+  }
+  try {
+    await waitForValue(
+      async () =>
+        await bounded(
+          popover.count().catch(() => 0),
+          500,
+          0,
+        ),
+      (count) => count === 0,
+      3_000,
+      "model picker to close",
+    )
+  } catch {
+    await chatTarget.body.evaluate((element) => {
+      const button = [...element.querySelectorAll<HTMLButtonElement>('button[aria-label^="Select model:"]')].find(
+        (candidate) => !candidate.closest(".model-selector-popover"),
+      )
+      button?.click()
+    })
+    await Bun.sleep(300)
+  }
+}
+
+async function headerStats(chatTarget: ChatTarget) {
+  return await bounded(
+    chatTarget.body.evaluate((element) => {
+      const node = element.querySelector('[data-slot="task-header-stats"]')
+      return node ? (node.textContent ?? "") : ""
+    }),
+    1_200,
+    "",
+  )
+}
+
 async function reloadPolicy(
   chatTarget: { prompt: Locator; body: Locator },
   fixture: ManagedPolicyFixture,
@@ -891,6 +1047,7 @@ async function runChatScenarios(
   selectedIds: Set<string>,
   executable: string,
   extensions: string,
+  applyPatch = false,
 ): Promise<CaseResult[]> {
   if (!selectedIds.size) return []
   const results: CaseResult[] = []
@@ -951,7 +1108,14 @@ async function runChatScenarios(
     await enroll(fixture, workspace)
     loggedIn = true
     clearPolicyCache(home)
-    const launched = launch({ executable, workspace, userData, extensions, debug, env: fixture.env })
+    const launched = launch({
+      executable,
+      workspace,
+      userData,
+      extensions,
+      debug,
+      env: applyPatch ? { ...fixture.env, KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` } : fixture.env,
+    })
     editor = launched.editor
     stdoutPromise = launched.stdout
     stderrPromise = launched.stderr
@@ -974,6 +1138,7 @@ async function runChatScenarios(
     await completeOnboarding(chatTarget.body)
     await waitForConnectedPrompt(chatTarget.prompt)
     await waitForModel(chatTarget.body)
+    if (selectedIds.has("TOOL-semantic-search-deny")) await enableIndexingConsent(page, browser)
     await Bun.sleep(2_000)
 
     for (const scenario of scenarios) {
@@ -1055,19 +1220,20 @@ async function runChatScenarios(
             await Bun.sleep(200)
           }
           if (missing) {
-            const shot = await shoot(`${scenario.id}-missing-tool`)
+            const notApplicable = scenario.notApplicableWhenMissing === true
+            const shot = await shoot(notApplicable ? `${scenario.id}-not-applicable` : `${scenario.id}-missing-tool`)
             if (shot) shots.push(shot)
             result = {
               id: scenario.id,
               title: scenario.title,
               group: scenario.group,
-              result: "blocked",
-              attribution: scenario.expect.attribution,
+              result: notApplicable ? "not_applicable" : "blocked",
+              attribution: notApplicable ? "Not applicable — no built-in tool consumer" : scenario.expect.attribution,
               expected: expectText,
               screenshots: shots,
               observed: after.slice(0, 800),
               missingTools: fixture.missingTools(),
-              error: "Requested tool is not available in this session",
+              ...(notApplicable ? {} : { error: "Requested tool is not available in this session" }),
             }
           } else if (!matched) {
             const shot = await shoot(`${scenario.id}-failed`)
@@ -1184,6 +1350,304 @@ async function runChatScenarios(
   }
 }
 
+const RELOAD_SCENARIOS = [
+  { id: "RL-01-reload-policy-ui", group: "RELOAD" },
+  { id: "RL-02-reload-dollars", group: "RELOAD" },
+] as const
+
+async function runReloadScenarios(
+  selectedIds: Set<string>,
+  executable: string,
+  extensions: string,
+): Promise<CaseResult[]> {
+  const results: CaseResult[] = []
+  for (const scenario of RELOAD_SCENARIOS) {
+    if (!selectedIds.has(scenario.id)) continue
+    results.push(await runReloadScenario(scenario.id, executable, extensions))
+  }
+  return results
+}
+
+async function runReloadScenario(id: string, executable: string, extensions: string): Promise<CaseResult> {
+  const uiProbe = id === "RL-01-reload-policy-ui"
+  const title = uiProbe
+    ? "/reload refreshes provider settings, auto-approve state, and model picker"
+    : "/reload refreshes session dollar visibility from policy"
+  const expected = uiProbe
+    ? "settings notice, auto-approve shield state, and model picker refresh in both directions"
+    : "session cost hides and restores after /reload"
+  const shots: string[] = []
+  const observed: string[] = []
+  let capture: Page | undefined
+  let browser: Browser | undefined
+  let editor: Bun.Subprocess | undefined
+  let stdoutPromise: Promise<string> | undefined
+  let stderrPromise: Promise<string> | undefined
+  let root: string | undefined
+  let workspace = ""
+  let fixtureRef: ManagedPolicyFixture | undefined
+  let loggedIn = false
+  const shoot = async (suffix: string) => {
+    const file = join(outputRoot, `${id}-${suffix}.png`)
+    try {
+      rmSync(file, { force: true })
+    } catch {
+      void 0
+    }
+    if (!capture) return
+    try {
+      await capture.screenshot({ path: file, animations: "disabled" })
+    } catch {
+      return
+    }
+    if (existsSync(file)) shots.push(file)
+  }
+  try {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "kmp-reload-")))
+    const home = join(root, "home")
+    workspace = join(root, "workspace")
+    const userData = join(root, "user-data")
+    for (const path of [
+      home,
+      workspace,
+      userData,
+      join(userData, "User"),
+      join(home, "config"),
+      join(home, "cache"),
+      join(home, "state"),
+      join(home, "data"),
+    ]) {
+      mkdirSync(path, { recursive: true })
+    }
+    prepareWorkspace(workspace, root)
+    writeSettings(userData)
+    const fixture = startManagedPolicyFixture({ home, workspace, options: { byok: uiProbe } })
+    fixtureRef = fixture
+    fixture.setProfile({ hasPersonalAccount: true })
+    fixture.setPolicy({ kind: "document", maxAgeSeconds: 300 })
+    fixture.setScript([
+      uiProbe
+        ? { kind: "text", text: "Reload probe." }
+        : { kind: "text", text: `Finished ${id}.`, usage: { input: 2_000_000, output: 1_500_000 } },
+    ])
+    const debug = await port()
+    console.log(`[policy-e2e] ${id}: enroll`)
+    await enroll(fixture, workspace)
+    loggedIn = true
+    clearPolicyCache(home)
+    const launched = launch({ executable, workspace, userData, extensions, debug, env: fixture.env })
+    editor = launched.editor
+    stdoutPromise = launched.stdout
+    stderrPromise = launched.stderr
+    browser = await connect(debug)
+    const page = await workbench(browser)
+    capture = page
+    let chatTarget: ChatTarget | undefined
+    let chatError: unknown
+    for (let attempt = 0; attempt < 3 && !chatTarget; attempt += 1) {
+      await openKilo(page)
+      try {
+        chatTarget = await chat(browser)
+      } catch (error) {
+        chatError = error
+        await openKilo(page)
+        await Bun.sleep(500)
+      }
+    }
+    if (!chatTarget) throw chatError
+    await completeOnboarding(chatTarget.body)
+    await waitForConnectedPrompt(chatTarget.prompt)
+    await waitForModel(chatTarget.body)
+    await Bun.sleep(2_000)
+
+    if (uiProbe) {
+      await openCommand(page, "Settings")
+      const settings = await findFrame(browser, /Global Config/i)
+      await clickTab(settings, /^Providers$/i)
+      const settingsText = () =>
+        bounded(
+          settings
+            .locator("body")
+            .innerText()
+            .catch(() => ""),
+          1_500,
+          "",
+        )
+      const notice = /Your organization restricts local inference credentials/i
+      await waitForValue(settingsText, (text) => text.trim().length > 0, 15_000, "Providers settings page")
+      if (notice.test(await settingsText())) {
+        throw new Error("BYOK restriction notice was present before the policy change")
+      }
+      observed.push("before: Providers settings shows no BYOK restriction")
+      await shoot("before")
+
+      await openModelPicker(chatTarget)
+      await waitForValue(
+        () => modelPickerText(chatTarget),
+        (text) => /BYOK Fixture Model/i.test(text),
+        10_000,
+        "initial model picker to include the BYOK fixture model",
+      )
+      observed.push("before: model picker includes BYOK fixture model")
+      await shoot("picker-before")
+      await closeModelPicker(chatTarget)
+
+      const revised = fixture.setPolicy({
+        kind: "document",
+        configuration: { disable_client_byok: true, disable_auto_approve: true },
+        maxAgeSeconds: 300,
+      })
+      await reloadPolicy(chatTarget, fixture, revised)
+      await waitForValue(
+        settingsText,
+        (text) => notice.test(text),
+        15_000,
+        "Providers settings BYOK notice after /reload",
+      )
+      observed.push("restricted: Providers settings refreshed with BYOK restriction notice")
+
+      const shield = chatTarget.body.locator("button.prompt-status-button").first()
+      const label = await waitForValue(
+        async () =>
+          (await bounded(
+            shield.getAttribute("aria-label").catch(() => ""),
+            500,
+            "",
+          )) ?? "",
+        (value) => /manual approvals/i.test(value),
+        10_000,
+        "auto-approve state to refresh to manual approvals",
+      )
+      observed.push(`restricted: shield aria-label=${label}`)
+      await shoot("restricted")
+
+      await openModelPicker(chatTarget)
+      const pickerRestricted = await waitForValue(
+        () => modelPickerText(chatTarget),
+        (text) => text.trim().length > 0,
+        10_000,
+        "model picker to open after policy reload",
+      )
+      if (/BYOK Fixture Model/i.test(pickerRestricted)) {
+        throw new Error("Model picker still lists BYOK models under disable_client_byok")
+      }
+      observed.push("restricted: model picker hides BYOK fixture model")
+      await shoot("picker-restricted")
+      await closeModelPicker(chatTarget)
+
+      const restoredRevision = fixture.setPolicy({ kind: "document", maxAgeSeconds: 300 })
+      await reloadPolicy(chatTarget, fixture, restoredRevision)
+      await waitForValue(
+        settingsText,
+        (text) => !notice.test(text),
+        15_000,
+        "Providers BYOK notice to clear after /reload",
+      )
+      observed.push("restored: Providers settings cleared BYOK restriction notice")
+      const restoredLabel = await waitForValue(
+        async () =>
+          (await bounded(
+            shield.getAttribute("aria-label").catch(() => ""),
+            500,
+            "",
+          )) ?? "",
+        (value) => !/manual approvals/i.test(value),
+        10_000,
+        "auto-approve state to refresh after policy restore",
+      )
+      observed.push(`restored: shield aria-label=${restoredLabel}`)
+
+      await openModelPicker(chatTarget)
+      await waitForValue(
+        () => modelPickerText(chatTarget),
+        (text) => /BYOK Fixture Model/i.test(text),
+        10_000,
+        "model picker to restore BYOK fixture model",
+      )
+      observed.push("restored: model picker lists BYOK fixture model again")
+      await shoot("restored")
+      await closeModelPicker(chatTarget)
+    } else {
+      const prompt = `E2E ${id}: dollar visibility probe`
+      await sendPrompt(chatTarget.prompt, chatTarget.body, prompt)
+      await waitForText(chatTarget.body, new RegExp(`Finished ${id}\\.`), 40_000, prompt)
+      await waitForIdle(chatTarget.body).catch(() => undefined)
+      const stats = await waitForValue(
+        () => headerStats(chatTarget),
+        (text) => /\$\s?\d/.test(text),
+        15_000,
+        "session cost to render before reload",
+      )
+      observed.push(`before: task-header-stats=${stats}`)
+      await shoot("before")
+
+      const hiddenRevision = fixture.setPolicy({
+        kind: "document",
+        configuration: { hide_session_dollar_values: true },
+        maxAgeSeconds: 300,
+      })
+      await reloadPolicy(chatTarget, fixture, hiddenRevision)
+      const hiddenStats = await waitForValue(
+        () => headerStats(chatTarget),
+        (text) => !/\$\s?\d/.test(text),
+        20_000,
+        "session cost to disappear after /reload",
+      )
+      observed.push(`hidden: task-header-stats=${hiddenStats}`)
+      await shoot("hidden")
+
+      const restoredRevision = fixture.setPolicy({ kind: "document", maxAgeSeconds: 300 })
+      await reloadPolicy(chatTarget, fixture, restoredRevision)
+      const restoredStats = await waitForValue(
+        () => headerStats(chatTarget),
+        (text) => /\$\s?\d/.test(text),
+        20_000,
+        "session cost to reappear after /reload",
+      )
+      observed.push(`restored: task-header-stats=${restoredStats}`)
+      await shoot("restored")
+    }
+
+    return {
+      id,
+      title,
+      group: "RELOAD",
+      result: "passed",
+      attribution: "n/a (reload refresh verification)",
+      expected,
+      screenshots: shots,
+      observed: observed.join("\n"),
+    }
+  } catch (error) {
+    await shoot("failed")
+    return {
+      id,
+      title,
+      group: "RELOAD",
+      result: "failed",
+      attribution: "n/a (reload refresh verification)",
+      expected,
+      screenshots: shots,
+      observed: observed.join("\n"),
+      error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+    }
+  } finally {
+    await cleanup({
+      editor,
+      browser,
+      stdout: stdoutPromise,
+      stderr: stderrPromise,
+      log: join(outputRoot, `${id}.log`),
+      copyLogsFrom: root ? join(root, "user-data", "logs") : undefined,
+      copyLogsTo: join(outputRoot, `${id}-vscode-logs`),
+      fixture: fixtureRef,
+      workspace: workspace || undefined,
+      root,
+      loggedIn,
+    })
+  }
+}
+
 mkdirSync(outputRoot, { recursive: true })
 const reuse = process.env.KILO_MANAGED_POLICY_E2E_SKIP_BUILD === "1"
 let binaryDigest = ""
@@ -1231,18 +1695,25 @@ const placeholder = {
 }
 const uiAll = buildUiScenarios().map((scenario) => ({ id: scenario.id, group: "CFG", scenario }))
 const chatAll = buildChatScenarios(placeholder)
-validateSelector(tokens, [...uiAll, ...chatAll])
+const reloadAll = RELOAD_SCENARIOS.map((scenario) => ({ id: scenario.id, group: scenario.group }))
+validateSelector(tokens, [...uiAll, ...chatAll, ...reloadAll])
 const uiScenarios = filterScenarios(uiAll, tokens).map((entry) => entry.scenario)
 const selectedChatIds = new Set(filterScenarios(chatAll, tokens).map((scenario) => scenario.id))
-if (!uiScenarios.length && !selectedChatIds.size) {
+const selectedReloadIds = new Set(filterScenarios(reloadAll, tokens).map((scenario) => scenario.id))
+if (!uiScenarios.length && !selectedChatIds.size && !selectedReloadIds.size) {
   throw new Error(`Scenario selector matched no scenarios: ${tokens.join(", ") || "(empty)"}`)
 }
+const APPLY_PATCH_SCENARIOS = new Set(["BIN-15-apply-patch-deny", "KEYS-02-apply-patch-key-inert"])
 const results: CaseResult[] = []
 for (const scenario of uiScenarios) {
   results.push(await runUiScenario(scenario, executable, extensions))
 }
 
-results.push(...(await runChatScenarios(buildChatScenarios, selectedChatIds, executable, extensions)))
+const normalChatIds = new Set([...selectedChatIds].filter((id) => !APPLY_PATCH_SCENARIOS.has(id)))
+const applyPatchIds = new Set([...selectedChatIds].filter((id) => APPLY_PATCH_SCENARIOS.has(id)))
+results.push(...(await runChatScenarios(buildChatScenarios, normalChatIds, executable, extensions, false)))
+results.push(...(await runChatScenarios(buildChatScenarios, applyPatchIds, executable, extensions, true)))
+results.push(...(await runReloadScenarios(selectedReloadIds, executable, extensions)))
 
 const report = {
   revision: revision.stdout.trim(),
@@ -1258,12 +1729,14 @@ writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n")
 const passed = results.filter((result) => result.result === "passed").length
 const failed = results.filter((result) => result.result === "failed").length
 const blocked = results.filter((result) => result.result === "blocked").length
+const notApplicable = results.filter((result) => result.result === "not_applicable").length
 console.log(
   JSON.stringify({
     report: reportPath,
     passed,
     failed,
     blocked,
+    notApplicable,
     total: results.length,
   }),
 )

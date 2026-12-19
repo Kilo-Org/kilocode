@@ -11,6 +11,7 @@ export type ChatScenario = {
   expect: { kind: "error" | "prompt" | "success"; match: RegExp; attribution: string }
   prompt?: string
   checks?: { mcpCalls?: number; sideEffectAbsent?: boolean; absent?: RegExp; present?: RegExp; fileExists?: string[] }
+  notApplicableWhenMissing?: boolean
 }
 
 export type UiScenario = {
@@ -97,7 +98,8 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
     steps: ModelStep[],
     expect: ChatScenario["expect"],
     checks?: ChatScenario["checks"],
-  ): ChatScenario => ({ id, title, group, policy, steps, expect, checks })
+    options?: { notApplicableWhenMissing?: boolean },
+  ): ChatScenario => ({ id, title, group, policy, steps, expect, checks, ...options })
 
   return [
     scenario(
@@ -495,6 +497,8 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
       tools({ list: "deny" }),
       [{ kind: "tool", tool: "list", args: "auto" }],
       { kind: "success", match: /./, attribution: "n/a" },
+      undefined,
+      { notApplicableWhenMissing: true },
     ),
     scenario(
       "KEYS-04-todoread-missing",
@@ -503,6 +507,8 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
       tools({ todoread: "deny" }),
       [{ kind: "tool", tool: "todoread", args: "auto" }],
       { kind: "success", match: /./, attribution: "n/a" },
+      undefined,
+      { notApplicableWhenMissing: true },
     ),
     scenario(
       "MCP-01-baseline",
