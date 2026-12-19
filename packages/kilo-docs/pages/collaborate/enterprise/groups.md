@@ -85,7 +85,11 @@ A reusable named Agent permission policy controls capabilities across the config
 | `unrestricted_mode` | Whether unrestricted mode is available |
 | `by_os` | Per-OS permissions composed with the base settings |
 
-Rule actions resolve to **allow**, **ask**, or **deny**; `unrestricted_mode` is **allow** or **deny**. Use the **Visual** tab to edit rules in a structured view, or the **JSON** tab to edit the same policy as JSON. For the execution OS, both the base settings and the matching `by_os` layer apply, and they compose with the same strictest-wins rule as other layers.
+Rule actions resolve to **allow**, **ask**, or **deny**; `unrestricted_mode` is **allow** or **deny**. Edit rules in a structured view using the **Built-in & Shell** tab for built-in tools and shell commands, the **MCP & Custom** tab for MCP and custom tools, or the **JSON** tab to edit the same policy as JSON.
+
+MCP tool rules can include an optional URL constraint: an exact HTTP(S) origin with an optional path wildcard. Local MCP tools never satisfy a URL constraint. Custom tool rules can include an optional source constraint for **Plugin** or project tool-file provenance; a rule without a source constraint matches either source.
+
+For the execution OS, both the base settings and the matching `by_os` layer apply, and they compose with the same strictest-wins rule as other layers.
 
 ### Client configuration
 

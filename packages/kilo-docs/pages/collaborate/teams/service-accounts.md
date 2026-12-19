@@ -13,7 +13,9 @@ Only organization Owners and Admins can create and manage Service Accounts.
 
 1. Open `https://app.kilo.ai/organizations/<org-id>/service-accounts`, replacing `<org-id>` with your organization ID.
 2. Or open your organization in [app.kilo.ai](https://app.kilo.ai) and select **Service Accounts** in the organization sidebar.
-3. Use the Service Account card to manage its API keys, OIDC trust policies, and spend caps.
+3. Select **Create Service Account**.
+4. Enter the Service Account name, then submit the form.
+5. Use the Service Account card to manage its API keys, OIDC trust policies, and spend caps.
 
 {% callout type="note" %}
 Service Accounts are listed under **Account** in the organization sidebar. See [Dashboard](/docs/collaborate/teams/dashboard#account-section) for the full sidebar layout.
@@ -24,7 +26,7 @@ Service Accounts are listed under **Account** in the organization sidebar. See [
 Service Accounts are built for machine workloads:
 
 - **Inference-only access:** Credentials are restricted to `kilo-gateway:inference`. Service Accounts cannot sign in interactively, access user profiles, or manage organization settings.
-- **Per-account spend caps:** Set optional daily and monthly USD limits. Caps use UTC calendar windows and are enforced even on seat-based Teams and Enterprise organizations. Exceeding a cap suspends the Service Account immediately.
+- **Per-account spend caps:** Set optional daily and monthly USD limits. Caps use UTC calendar windows and are enforced even on seat-based Teams and Enterprise organizations. Exceeding a cap blocks further paid inference requests while the Service Account remains Active until you raise the cap or usage falls back within it.
 - **Instant suspension:** Suspending a Service Account cuts off AI Gateway inference immediately for all of its API keys, Workload OIDC tokens, and OAuth access tokens.
 
 ## Credential flows

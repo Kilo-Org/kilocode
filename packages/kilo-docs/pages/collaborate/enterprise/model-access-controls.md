@@ -35,7 +35,7 @@ Lists all available models across all providers. For each model you can:
 
 - Toggle access on or off
 - Search by model name, ID, or provider
-- Filter to show only currently allowed models
+- Filter with **Show enabled only** to show only currently allowed models
 
 ### Providers Tab
 
@@ -72,13 +72,19 @@ The **New models** card has an **Enable new models by default** toggle.
 The **Request routing** card controls where requests are routed and how OpenRouter is used.
 
 - **Inference region** selects where inference requests are routed: **Global**, **United States**, **European Union**, **Australia**, or **Japan**.
-- **Allow OpenRouter** controls whether requests can be routed through OpenRouter. Selecting a specific inference region automatically disables **Allow OpenRouter**.
-- Requests that use your own provider keys (BYOK) are exempt from these routing rules.
-- Routing through OpenRouter is required for some features, such as voice transcription and per-request spending limits.
+- **Allow OpenRouter** controls whether requests can be routed through OpenRouter using Kilo credits. Selecting a specific inference region automatically disables **Allow OpenRouter**.
+- To route through OpenRouter with your organization's own OpenRouter key, add that key as a BYOK provider. Requests that use your own provider keys (BYOK) are exempt from these routing rules.
+- Routing through OpenRouter is required for these features:
+  - Voice transcription
+  - Per-request spending limits
+  - Audio inputs (`input_audio`) in Chat Completions and Responses
+  - Video inputs (`video_url`) in Chat Completions
 
-### Provider details dialog
+### Model and provider details dialogs
 
-Select a provider to open its details dialog. It lists that provider's models with a **Model allowed** checkbox for each. **Select all** and **Deselect all** above the list allow or deny every model the dialog lists in one action. The change goes into the same unsaved draft as the per-model checkboxes and applies only after you save. The controls are unavailable when you do not have permission to edit.
+Select a model or provider to open its details dialog. The listing table includes a **Regions** column with inference-region flags such as US, EU, AU, and JP; a listing without region data shows a dash. Listings that require OpenRouter carry an **OpenRouter required** tag.
+
+A provider's details dialog lists that provider's models with a **Model allowed** checkbox for each. **Select all** and **Deselect all** above the list allow or deny every model the dialog lists in one action. The change goes into the same unsaved draft as the per-model checkboxes and applies only after you save. The controls are unavailable when you do not have permission to edit.
 
 ### Bulk actions
 
@@ -111,7 +117,12 @@ Provider controls also decide how a router is routed:
 
 ## Model pricing
 
-The model and provider detail dialogs show the price Kilo bills for each model in the **In** and **Out** columns. When Kilo bills a model at a custom discounted rate, the dialog shows the discounted price with the original list price struck through above it, so the saving is visible. Models without a discount show the list price only.
+The model and provider detail dialogs show the list price for each model in the **In** and **Out** columns, per million tokens. No struck-through discount is displayed.
+
+- Transcription models show a per-unit rate, such as per hour (`/hour`) or per second (`/second`), with **Out** shown as a dash.
+- Some models show **Free** instead of a numeric price.
+- Routers and other models with variable pricing show **Varies**.
+- Offerings available only through your own provider key show **Billed by provider**.
 
 ## Filtering Options
 
@@ -123,7 +134,7 @@ Use filters to find the models or providers you want to block:
 | **Show enabled only** | Models & Providers | Show only currently allowed items |
 | **Trains on data** | Providers | Filter by whether the provider trains on user prompts |
 | **Retains prompts** | Providers | Filter by whether the provider retains user prompts |
-| **Location** | Providers | Filter by provider headquarters or datacenter country |
+| **Provider location** | Providers | Filter by provider headquarters or datacenter country |
 
 ## Example Use Cases
 
