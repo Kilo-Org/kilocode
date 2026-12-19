@@ -1565,6 +1565,32 @@ test("models.dev reasoning options replace generated variants and unsupported to
   expect(models["gemini-3-pro-fast"].variants).toEqual(models.override.variants)
 })
 
+// kilocode_change start - adaptive Bedrock auto keeps thinking without effort
+test("adaptive Bedrock auto keeps thinking enabled without an effort", () => {
+  const provider = {
+    id: "bedrock",
+    name: "Bedrock",
+    env: [],
+    npm: "@ai-sdk/amazon-bedrock",
+    models: {
+      "us.anthropic.claude-opus-4-7-v1:0": {
+        id: "us.anthropic.claude-opus-4-7-v1:0",
+        name: "Claude Opus 4.7",
+        reasoning: true,
+        reasoning_options: [{ type: "effort", values: ["low", "high"] }],
+        limit: { context: 200_000, output: 64_000 },
+      },
+    },
+  } as unknown as ModelsDev.Provider
+
+  const model = Provider.fromModelsDevProvider(provider).models["us.anthropic.claude-opus-4-7-v1:0"]
+  expect(model.variants?.high).toEqual({
+    reasoningConfig: { type: "adaptive", maxReasoningEffort: "high", display: "summarized" },
+  })
+  expect(model.variants?.auto).toEqual({ reasoningConfig: { type: "adaptive", display: "summarized" } })
+})
+// kilocode_change end
+
 test("MERGE Gateway exposes declared effort variants without model-specific handling", () => {
   const provider = {
     id: "merge-gateway",

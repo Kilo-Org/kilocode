@@ -28,6 +28,28 @@ describe("withAuto", () => {
   test("does not re-add auto when config disabled it", () => {
     expect(withAuto({ low: {}, auto: {} }, true)).toEqual({ low: {} })
   })
+
+  test("keeps adaptive Bedrock thinking enabled without forcing an effort", () => {
+    const variants = {
+      low: { reasoningConfig: { type: "adaptive", maxReasoningEffort: "low", display: "summarized" } },
+      high: { reasoningConfig: { type: "adaptive", maxReasoningEffort: "high", display: "summarized" } },
+    }
+
+    expect(withAuto(variants)).toEqual({
+      ...variants,
+      auto: { reasoningConfig: { type: "adaptive", display: "summarized" } },
+    })
+    expect(variants.low.reasoningConfig.maxReasoningEffort).toBe("low")
+  })
+
+  test("keeps auto empty for budget-based Bedrock variants", () => {
+    const variants = {
+      high: { reasoningConfig: { type: "enabled", budgetTokens: 16_000, maxReasoningEffort: "high" } },
+      max: { reasoningConfig: { type: "enabled", budgetTokens: 16_000, maxReasoningEffort: "max" } },
+    }
+
+    expect(withAuto(variants).auto).toEqual({})
+  })
 })
 
 describe("autoDisabled", () => {

@@ -31,7 +31,10 @@ export function withAuto(variants: Variants, disabled = false): Variants {
     return rest
   }
   if ("auto" in variants && Object.keys(variants.auto).length === 0) return variants
-  return { ...variants, auto: {} }
+  // Bedrock Claude needs an explicit adaptive-thinking flag to think at all.
+  // Reuse the variant's adaptive config but clear its effort so Auto still thinks.
+  const adaptive = Object.values(variants).find((variant) => variant?.reasoningConfig?.type === "adaptive")
+  return { ...variants, auto: adaptive ? clearReasoningEffort(adaptive) : {} }
 }
 
 /** Return options with forced reasoning effort keys removed. */
