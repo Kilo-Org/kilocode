@@ -15,11 +15,13 @@ This documentation is organized into several sections:
 
 - [**Using MCP in Kilo Code**](using-in-kilo-code) - Comprehensive guide to configuring, enabling, and managing MCP servers with Kilo Code. Includes server settings, tool approval, and troubleshooting.
 
+- [**Using MCP in CLI**](using-in-cli) - Guide to configuring and using MCP servers in the Kilo CLI.
+
 - [**MCP Tool Permissions**](using-in-kilo-code#auto-approve-tools) - Control which MCP tools auto-approve, prompt, or are blocked entirely using the same `allow` / `ask` / `deny` permission system as built-in tools.
 
 - [**What is MCP?**](what-is-mcp) - Clear explanation of the Model Context Protocol, its client-server architecture, and how it enables AI systems to interact with external tools.
 
-- [**STDIO & SSE Transports**](server-transports) - Detailed comparison of local (STDIO) and remote (SSE) transport mechanisms with deployment considerations for each approach.
+- [**Server Transports**](server-transports) - Detailed comparison of local (STDIO) and remote (Streamable HTTP and deprecated SSE) transport mechanisms with deployment considerations for each approach.
 
 - [**MCP vs API**](mcp-vs-api) - Analysis of the fundamental distinction between MCP and REST APIs, explaining how they operate at different layers of abstraction for AI systems.
 
@@ -38,7 +40,7 @@ Have you created an MCP server that others might find useful? Share it with the 
 ### Submission Guidelines
 
 - Document all available tools and resources your server provides
-- Include example configurations for both STDIO and SSE transports if applicable
+- Include example configurations for both STDIO and Streamable HTTP transports if applicable
 - Specify any required environment variables or API keys
 - Note any platform-specific requirements (Windows, macOS, Linux)
 - Follow the [contribution guidelines](https://github.com/Kilo-Org/kilo-marketplace/blob/main/CONTRIBUTING.md) in the marketplace repository

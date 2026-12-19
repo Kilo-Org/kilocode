@@ -122,7 +122,7 @@ MCP supports two main transport types:
 - **Local (STDIO)**: Servers run as a child process on your machine, communicating over stdin/stdout.
 - **Remote (HTTP/SSE)**: Servers hosted over HTTP/HTTPS. Kilo Code tries `StreamableHTTP` first, then falls back to `SSE` automatically.
 
-For more details, see [STDIO & SSE Transports](server-transports).
+For more details, see [Server Transports](server-transports).
 
 ### STDIO Transport
 
