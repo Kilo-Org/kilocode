@@ -12,7 +12,8 @@
  * plain-text prose like "see https://example.com." is returned unchanged.
  *
  * Only the hostname is replaced, not the full href, to avoid side-effects such
- * as new URL() appending a trailing slash to bare origins.
+ * as new URL() appending a trailing slash to bare origins. Userinfo, port, path,
+ * query and fragment are left exactly as written.
  */
 export function normalizeUrls(text: string) {
   return text.replace(/https?:\/\/\S+/g, (match) => {
@@ -22,15 +23,25 @@ export function normalizeUrls(text: string) {
     const tail = match.slice(stripped.length)
     try {
       const parsed = new URL(stripped)
-      // Extract the raw hostname from the stripped string so we can replace
-      // only that part — using href would add a trailing slash to bare origins.
-      const afterScheme = stripped.indexOf("//") + 2
-      const slashPos = stripped.indexOf("/", afterScheme)
-      const rawHost = slashPos === -1 ? stripped.slice(afterScheme) : stripped.slice(afterScheme, slashPos)
-      const colon = rawHost.indexOf(":")
-      const rawHostname = colon === -1 ? rawHost : rawHost.slice(0, colon)
-      if (rawHostname === parsed.hostname) return match // plain ASCII — nothing to change
-      return stripped.replace(rawHostname, parsed.hostname) + tail
+      // Locate the raw hostname inside the authority so only that slice is
+      // replaced. For http/https, the URL parser skips any extra leading "/"
+      // or "\\" right after "//", the authority ends at the first "/", "\\",
+      // "?" or "#", userinfo ends at the last "@", and the hostname ends at
+      // the port colon (or the closing "]" of an IPv6 literal). Using href
+      // would add a trailing slash to bare origins.
+      const scheme = stripped.indexOf("//") + 2
+      const offset = stripped.slice(scheme).search(/[^/\\]/)
+      if (offset === -1) return match
+      const base = scheme + offset
+      const end = stripped.slice(base).search(/[/\\?#]/)
+      const authority = end === -1 ? stripped.slice(base) : stripped.slice(base, base + end)
+      const at = authority.lastIndexOf("@") + 1
+      const start = base + at
+      const host = authority.slice(at)
+      const stop = host.startsWith("[") ? host.indexOf("]") + 1 : host.indexOf(":")
+      const raw = stop <= 0 ? host : host.slice(0, stop)
+      if (!raw || raw === parsed.hostname) return match // plain ASCII — nothing to change
+      return stripped.slice(0, start) + parsed.hostname + stripped.slice(start + raw.length) + tail
     } catch {
       return match
     }

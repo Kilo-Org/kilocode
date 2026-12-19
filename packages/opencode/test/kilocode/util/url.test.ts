@@ -134,6 +134,74 @@ describe("normalizeUrls", () => {
       expect(result).toContain("/path?q=1#anchor")
     })
 
+    test("preserves query string on a bare origin", () => {
+      const url = "https://example.com?x=1"
+      expect(normalizeUrls(url)).toBe(url)
+    })
+
+    test("preserves fragment on a bare origin", () => {
+      const url = "https://example.com#frag"
+      expect(normalizeUrls(url)).toBe(url)
+    })
+
+    test("punycodes only the hostname when query follows a bare unicode origin", () => {
+      expect(normalizeUrls("https://\u0430pitest.com?x=1#f")).toBe("https://xn--pitest-2nf.com?x=1#f")
+    })
+
+    test("preserves port with query and fragment and no path", () => {
+      expect(normalizeUrls("https://\u0430pitest.com:8443?x=1#f")).toBe("https://xn--pitest-2nf.com:8443?x=1#f")
+    })
+
+    test("preserves a unicode port-bearing host with a path", () => {
+      expect(normalizeUrls("https://\u0430pitest.com:8443/status")).toBe("https://xn--pitest-2nf.com:8443/status")
+    })
+
+    test("punycodes the host, not the username, when userinfo is present", () => {
+      const input = "https://user:pass@\u0430pitest.com/status"
+      expect(normalizeUrls(input)).toBe("https://user:pass@xn--pitest-2nf.com/status")
+    })
+
+    test("handles username-only userinfo with query and no path", () => {
+      expect(normalizeUrls("https://user@\u0430pitest.com?x=1")).toBe("https://user@xn--pitest-2nf.com?x=1")
+    })
+
+    test("leaves unicode in userinfo, path, query and fragment untouched", () => {
+      const input = "https://\u0430dmin:p\u0430ss@\u0430pitest.com:81/\u0430/b?q=\u0430#\u0430"
+      expect(normalizeUrls(input)).toBe("https://\u0430dmin:p\u0430ss@xn--pitest-2nf.com:81/\u0430/b?q=\u0430#\u0430")
+    })
+
+    test("leaves ASCII userinfo URLs untouched", () => {
+      const url = "https://user:pass@example.com:8080/a?b=1#c"
+      expect(normalizeUrls(url)).toBe(url)
+    })
+
+    test("uses the last @ as the userinfo delimiter", () => {
+      expect(normalizeUrls("https://a@b@\u0430pitest.com/x")).toBe("https://a@b@xn--pitest-2nf.com/x")
+    })
+
+    test("leaves IPv6 literals untouched", () => {
+      expect(normalizeUrls("http://[::1]:8080/p")).toBe("http://[::1]:8080/p")
+      expect(normalizeUrls("http://[::1]")).toBe("http://[::1]")
+    })
+
+    test("treats backslash as an authority terminator", () => {
+      expect(normalizeUrls("https://\u0430pitest.com\\@evil.com/")).toBe("https://xn--pitest-2nf.com\\@evil.com/")
+    })
+
+    test("skips extra leading slashes and backslashes after scheme without duplicating host", () => {
+      expect(normalizeUrls("https:///example.com/")).toBe("https:///example.com/")
+      expect(normalizeUrls("https://\\example.com/")).toBe("https://\\example.com/")
+      expect(normalizeUrls("https://///\\\\example.com/")).toBe("https://///\\\\example.com/")
+    })
+
+    test("punycodes IDN hostnames after extra leading slashes or backslashes", () => {
+      expect(normalizeUrls("https:///\u0430pitest.com/")).toBe("https:///xn--pitest-2nf.com/")
+      expect(normalizeUrls("https://\\\u0430pitest.com/")).toBe("https://\\xn--pitest-2nf.com/")
+      expect(normalizeUrls("https:///user:pass@\u0430pitest.com:8443/p?q=1#f")).toBe(
+        "https:///user:pass@xn--pitest-2nf.com:8443/p?q=1#f",
+      )
+    })
+
     test("preserves a URL that fails to parse verbatim", () => {
       const malformed = "https://[unclosed"
       expect(normalizeUrls(malformed)).toBe(malformed)
