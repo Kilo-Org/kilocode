@@ -16,8 +16,16 @@ export function kiloProviderOptions(options: { [x: string]: any }) {
     store: false,
     forceReasoning: openrouter.reasoning?.enabled,
   } satisfies OpenAIResponsesProviderOptions
+  // Auto leaves `reasoning` unset, so omit thinking instead of forcing it off and
+  // let the provider/model decide. Only an explicit toggle disables thinking.
+  const thinking =
+    openrouter.reasoning?.enabled === true
+      ? ({ type: "adaptive" } as const)
+      : openrouter.reasoning?.enabled === false
+        ? ({ type: "disabled" } as const)
+        : undefined
   result.anthropic = {
-    thinking: { type: openrouter.reasoning?.enabled ? "adaptive" : "disabled" },
+    ...(thinking ? { thinking } : {}),
     effort: openrouter.verbosity,
   } satisfies AnthropicProviderOptions
   result.openaiCompatible = {

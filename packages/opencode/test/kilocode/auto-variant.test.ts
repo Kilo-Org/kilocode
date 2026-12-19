@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { clearReasoningEffort, withAuto } from "../../src/kilocode/provider/auto-variant"
+import { autoDisabled, clearReasoningEffort, withAuto } from "../../src/kilocode/provider/auto-variant"
 
 describe("withAuto", () => {
   test("appends auto after effort variants", () => {
@@ -24,11 +24,31 @@ describe("withAuto", () => {
   test("drops auto when no effort variant remains", () => {
     expect(withAuto({ auto: {} })).toEqual({})
   })
+
+  test("does not re-add auto when config disabled it", () => {
+    expect(withAuto({ low: {}, auto: {} }, true)).toEqual({ low: {} })
+  })
+})
+
+describe("autoDisabled", () => {
+  test("detects a disabled auto entry", () => {
+    expect(autoDisabled({ auto: { disabled: true } })).toBe(true)
+  })
+
+  test("detects a null delete sentinel", () => {
+    expect(autoDisabled({ auto: null })).toBe(true)
+  })
+
+  test("ignores other variants and enabled auto", () => {
+    expect(autoDisabled({ auto: { disabled: false }, low: { disabled: true } })).toBe(false)
+    expect(autoDisabled({ low: { disabled: true } })).toBe(false)
+    expect(autoDisabled(undefined)).toBe(false)
+  })
 })
 
 describe("clearReasoningEffort", () => {
-  test("removes forced effort keys and keeps summaries", () => {
-    const options: Record<string, any> = {
+  test("returns options without forced effort keys but keeps summaries", () => {
+    const options = {
       reasoningEffort: "medium",
       reasoning_effort: "high",
       effort: "high",
@@ -39,9 +59,7 @@ describe("clearReasoningEffort", () => {
       include: ["reasoning.encrypted_content"],
     }
 
-    clearReasoningEffort(options)
-
-    expect(options).toEqual({
+    expect(clearReasoningEffort(options)).toEqual({
       reasoning: { summary: "auto" },
       thinkingConfig: { includeThoughts: true },
       reasoningConfig: { type: "adaptive" },
@@ -50,9 +68,23 @@ describe("clearReasoningEffort", () => {
     })
   })
 
+  test("does not mutate the original or its nested objects", () => {
+    const reasoning = { effort: "high", summary: "auto" }
+    const thinkingConfig = { includeThoughts: true, thinkingLevel: "high" }
+    const options = { reasoning, thinkingConfig }
+
+    const result = clearReasoningEffort(options)
+
+    expect(options).toEqual({
+      reasoning: { effort: "high", summary: "auto" },
+      thinkingConfig: { includeThoughts: true, thinkingLevel: "high" },
+    })
+    expect(result.reasoning).not.toBe(reasoning)
+    expect(result.thinkingConfig).not.toBe(thinkingConfig)
+  })
+
   test("leaves unrelated options alone", () => {
     const options = { temperature: 0.2, reasoningSummary: "auto" }
-    clearReasoningEffort(options)
-    expect(options).toEqual({ temperature: 0.2, reasoningSummary: "auto" })
+    expect(clearReasoningEffort(options)).toEqual({ temperature: 0.2, reasoningSummary: "auto" })
   })
 })

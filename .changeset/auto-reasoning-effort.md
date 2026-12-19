@@ -3,4 +3,4 @@
 "@kilocode/kilo-gateway": minor
 ---
 
-Add an **Auto** reasoning effort option for models that expose effort levels. Auto clears any forced effort, including provider base defaults such as gpt-5 (medium) and gemini-3 (high), so the provider and model choose how much to think. The option is offered for Kilo Gateway models, custom-provider fallback efforts, and models.dev heuristic or reasoning-option variants.
+Add an **Auto** reasoning effort option for models that expose effort levels. Auto clears any forced effort, including provider base defaults such as gpt-5 (medium) and gemini-3 (high), so the provider and model choose how much to think. The option is offered for Kilo Gateway models, custom-provider fallback efforts, and models.dev heuristic or reasoning-option variants, and can be removed through provider config like any other variant. Kilo Gateway Anthropic requests only send `thinking: disabled` for an explicit reasoning-off variant; without one, the thinking setting is omitted so the provider decides.

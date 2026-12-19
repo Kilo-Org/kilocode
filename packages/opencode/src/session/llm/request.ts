@@ -111,9 +111,12 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
   // so it never leaks into providerOptions and gets rejected by strict providers
   const modelOptions = stripInternalModelOptions(input.model.options)
   const agentOptions = stripInternalOptions(input.agent.options)
-  const options = mergeOptions(mergeOptions(mergeOptions(base, modelOptions), agentOptions), variant)
+  const merged = mergeOptions(mergeOptions(mergeOptions(base, modelOptions), agentOptions), variant)
   // Auto leaves the effort to the provider, so strip effort keys the base defaults forced.
-  if (input.user.model.variant === "auto") clearReasoningEffort(options) // kilocode_change
+  // Small requests skip variant resolution, and a stale auto on a model without it must not strip.
+  const auto =
+    !input.small && input.user.model.variant === "auto" && input.model.variants?.["auto"] !== undefined // kilocode_change
+  const options = auto ? clearReasoningEffort(merged) : merged // kilocode_change
   // kilocode_change end
   if (
     input.model.api.npm === "@ai-sdk/azure" &&

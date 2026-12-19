@@ -1731,6 +1731,30 @@ it.instance(
   },
 )
 
+// kilocode_change start - auto can be disabled like any other variant
+it.instance(
+  "config can disable the auto variant",
+  Effect.gen(function* () {
+    yield* set("ANTHROPIC_API_KEY", "test-api-key")
+    const providers = yield* list
+    const model = providers[ProviderV2.ID.anthropic].models["claude-sonnet-4-6"]
+    expect(model.variants!["max"]).toBeDefined()
+    expect(model.variants!["auto"]).toBeUndefined()
+  }),
+  {
+    config: {
+      provider: {
+        anthropic: {
+          models: {
+            "claude-sonnet-4-6": { variants: { auto: { disabled: true } } },
+          },
+        },
+      },
+    },
+  },
+)
+// kilocode_change end
+
 it.instance(
   "configured variants remain authoritative", // kilocode_change
   Effect.gen(function* () {

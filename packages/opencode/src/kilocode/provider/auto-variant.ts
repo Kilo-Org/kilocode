@@ -13,10 +13,18 @@ const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "m
 
 type Variants = Record<string, Record<string, any>>
 
+/** Whether config explicitly removes the auto variant. */
+export function autoDisabled(variants: unknown): boolean {
+  if (!variants || typeof variants !== "object" || Array.isArray(variants)) return false
+  const auto = (variants as Record<string, unknown>).auto
+  if (auto === null) return true
+  return typeof auto === "object" && auto !== null && (auto as Record<string, unknown>).disabled === true
+}
+
 /** Keep `auto` in sync with the effort variants that remain available. */
-export function withAuto(variants: Variants): Variants {
+export function withAuto(variants: Variants, disabled = false): Variants {
   const effort = Object.keys(variants).some((name) => name !== "auto" && EFFORTS.has(name))
-  if (!effort) {
+  if (disabled || !effort) {
     if (!("auto" in variants)) return variants
     const rest = { ...variants }
     delete rest.auto
@@ -26,14 +34,23 @@ export function withAuto(variants: Variants): Variants {
   return { ...variants, auto: {} }
 }
 
-/** Remove forced reasoning effort keys so the provider and model decide. */
-export function clearReasoningEffort(options: Record<string, any>) {
-  delete options.reasoningEffort
-  delete options.reasoning_effort
-  delete options.effort
-  if (options.reasoning && typeof options.reasoning === "object") delete options.reasoning.effort
-  if (options.thinkingConfig && typeof options.thinkingConfig === "object")
-    delete options.thinkingConfig.thinkingLevel
-  if (options.reasoningConfig && typeof options.reasoningConfig === "object")
-    delete options.reasoningConfig.maxReasoningEffort
+/** Return options with forced reasoning effort keys removed. */
+export function clearReasoningEffort(options: Record<string, any>): Record<string, any> {
+  const next = { ...options }
+  delete next.reasoningEffort
+  delete next.reasoning_effort
+  delete next.effort
+  if (next.reasoning && typeof next.reasoning === "object") {
+    next.reasoning = { ...next.reasoning }
+    delete next.reasoning.effort
+  }
+  if (next.thinkingConfig && typeof next.thinkingConfig === "object") {
+    next.thinkingConfig = { ...next.thinkingConfig }
+    delete next.thinkingConfig.thinkingLevel
+  }
+  if (next.reasoningConfig && typeof next.reasoningConfig === "object") {
+    next.reasoningConfig = { ...next.reasoningConfig }
+    delete next.reasoningConfig.maxReasoningEffort
+  }
+  return next
 }

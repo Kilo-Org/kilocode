@@ -49,7 +49,7 @@ import {
   wrapFirstByte,
   vertexAuthFetch,
 } from "@/kilocode/provider/provider"
-import { withAuto } from "@/kilocode/provider/auto-variant" // kilocode_change
+import { autoDisabled, withAuto } from "@/kilocode/provider/auto-variant" // kilocode_change
 import * as ModelsRefresh from "@/kilocode/provider/models-refresh"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import * as UtsGateway from "@/kilocode/provider/uts-gateway" // kilocode_change
@@ -1668,7 +1668,8 @@ const layer = Layer.effect(
               pickBy(merged, (v): v is NonNullable<typeof v> => !!v && !v.disabled), // kilocode_change - drop null delete sentinels
               (v) => omit(v, ["disabled"]),
             )
-            if (parsedModel.capabilities.reasoning) parsedModel.variants = withAuto(parsedModel.variants) // kilocode_change
+            if (parsedModel.capabilities.reasoning)
+              parsedModel.variants = withAuto(parsedModel.variants, autoDisabled(model.variants)) // kilocode_change
             parsed.models[modelID] = parsedModel
           }
           database[providerID] = parsed
@@ -1833,7 +1834,8 @@ const layer = Layer.effect(
                 (v) => omit(v, ["disabled"]),
               )
             }
-            if (model.capabilities.reasoning) model.variants = withAuto(model.variants) // kilocode_change
+            if (model.capabilities.reasoning)
+              model.variants = withAuto(model.variants, autoDisabled(configVariants)) // kilocode_change
           }
 
           if (Object.keys(provider.models).length === 0) {
@@ -1929,7 +1931,7 @@ const layer = Layer.effect(
             (v) => omit(v, ["disabled"]),
           )
         }
-        if (model.capabilities.reasoning) model.variants = withAuto(model.variants) // kilocode_change
+        if (model.capabilities.reasoning) model.variants = withAuto(model.variants, autoDisabled(configVariants)) // kilocode_change
       }
       const catalog = { ...base.catalog, [ProviderV2.ID.kilo]: raw }
       const providers =
