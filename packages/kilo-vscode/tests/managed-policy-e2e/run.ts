@@ -573,23 +573,40 @@ async function findFrame(browser: Browser, match: RegExp, timeout = 20_000) {
 async function clickTab(frame: Frame, match: RegExp) {
   const deadline = Date.now() + 20_000
   while (Date.now() < deadline) {
-    try {
-      const clicked = await frame.evaluate((source) => {
-        const re = new RegExp(source, "i")
-        const nodes = [...document.querySelectorAll<HTMLElement>('[role="tab"], button, [role="button"], [aria-label]')]
-        const target = nodes.find((node) => {
-          const aria = (node.getAttribute("aria-label") ?? "").trim()
-          const text = (node.textContent ?? "").trim()
-          return re.test(aria) || re.test(text)
-        })
-        target?.click()
-        return Boolean(target)
-      }, match.source)
-      if (clicked) return
-    } catch {
-      // wait for the settings webview to finish loading
+    const tabs = frame.locator('[role="tab"], button, [role="button"]')
+    const count = await bounded(
+      tabs.count().catch(() => 0),
+      500,
+      0,
+    )
+    for (let index = 0; index < count; index += 1) {
+      const tab = tabs.nth(index)
+      const text = await bounded(
+        tab.innerText().catch(() => ""),
+        400,
+        "",
+      )
+      const label =
+        (await bounded(
+          tab.getAttribute("aria-label").catch(() => ""),
+          400,
+          "",
+        )) ?? ""
+      if (!match.test(text.trim()) && !match.test(label.trim())) continue
+      const clicked = await tab
+        .click({ timeout: 3_000 })
+        .then(() => true)
+        .catch(() => false)
+      if (!clicked) {
+        await bounded(
+          tab.dispatchEvent("click").catch(() => undefined),
+          1_000,
+          undefined,
+        )
+      }
+      return
     }
-    await Bun.sleep(150)
+    await Bun.sleep(200)
   }
   throw new Error(`Could not click tab matching ${match}`)
 }
@@ -725,7 +742,7 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
       scenario.action === "about"
     ) {
       await openCommand(page, "Settings")
-      const settings = await findFrame(browser, /Auto Approve|About Kilo Code|Providers/i)
+      const settings = await findFrame(browser, /Global Config/i)
       const tab =
         scenario.action === "providers"
           ? /^Providers$/i
