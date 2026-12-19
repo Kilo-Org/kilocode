@@ -415,3 +415,26 @@
 [data-component="card"]:has(.settings-search-flash) {
   overflow-clip-margin: 6px;
 }
+
+.settings-info-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-info-notice > [data-component="icon"] {
+  flex: none;
+  color: var(--icon-info-active);
+  margin-top: 2px;
+}
+
+.settings-info-notice-message {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-base);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-large);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

@@ -19,6 +19,7 @@ import { chromium, type Browser, type Frame, type Locator, type Page } from "pla
 import { verify } from "../../script/verify-vsix"
 import { organizationID, sideEffect, startManagedPolicyFixture, type ManagedPolicyFixture } from "./fixture"
 import { buildChatScenarios, buildUiScenarios, type ChatScenario, type UiScenario } from "./scenarios"
+import { filterScenarios, parseSelector, validateSelector } from "./selector"
 
 const packageRoot = resolve(import.meta.dir, "../..")
 const repositoryRoot = resolve(packageRoot, "../..")
@@ -274,6 +275,17 @@ async function waitForText(body: Locator, match: RegExp, timeout = 30_000, after
   throw new Error(`Timed out waiting for ${match}; latest text:\n${latest.slice(-1500)}`)
 }
 
+async function waitForIdle(body: Locator, timeout = 25_000) {
+  const deadline = Date.now() + timeout
+  let text = ""
+  while (Date.now() < deadline) {
+    text = await bodyText(body)
+    if (!/Writing response|Considering next steps|Esc\s+to stop/i.test(text)) return
+    await Bun.sleep(200)
+  }
+  throw new Error(`Kilo session did not become idle; latest text:\n${text.slice(-600)}`)
+}
+
 async function sendPrompt(prompt: Locator, body: Locator, text: string) {
   await waitForConnectedPrompt(prompt)
   await prompt.fill("")
@@ -324,12 +336,88 @@ async function clickButton(body: Locator, pattern: string) {
 }
 
 async function stop(process: Bun.Subprocess, browser: Browser | undefined) {
-  if (process.exitCode === null) {
-    process.kill("SIGTERM")
-    await Promise.race([process.exited, Bun.sleep(5_000)])
-    if (process.exitCode === null) process.kill("SIGKILL")
+  try {
+    if (process.exitCode === null) {
+      process.kill("SIGTERM")
+      await Promise.race([process.exited, Bun.sleep(5_000)])
+      if (process.exitCode === null) process.kill("SIGKILL")
+    }
+  } catch {
+    void 0
   }
-  if (browser) await Promise.race([browser.close().catch(() => undefined), Bun.sleep(2_000)])
+  try {
+    if (browser) await Promise.race([browser.close().catch(() => undefined), Bun.sleep(2_000)])
+  } catch {
+    void 0
+  }
+}
+
+type SessionCleanup = {
+  editor?: Bun.Subprocess
+  browser?: Browser
+  stdout?: Promise<string>
+  stderr?: Promise<string>
+  log: string
+  copyLogsFrom?: string
+  copyLogsTo?: string
+  fixture?: ManagedPolicyFixture
+  workspace?: string
+  root?: string
+  loggedIn?: boolean
+}
+
+async function cleanup(input: SessionCleanup) {
+  try {
+    if (input.editor) await stop(input.editor, input.browser)
+    else if (input.browser) await Promise.race([input.browser.close().catch(() => undefined), Bun.sleep(2_000)])
+  } catch {
+    void 0
+  }
+  try {
+    const [stdout, stderr] = await Promise.all([
+      Promise.race([(input.stdout ?? Promise.resolve("")).catch(() => ""), Bun.sleep(2_000).then(() => "")]),
+      Promise.race([(input.stderr ?? Promise.resolve("")).catch(() => ""), Bun.sleep(2_000).then(() => "")]),
+    ])
+    writeFileSync(input.log, `${stdout}\n${stderr}`)
+  } catch {
+    void 0
+  }
+  try {
+    if (input.copyLogsFrom && input.copyLogsTo && existsSync(input.copyLogsFrom)) {
+      cpSync(input.copyLogsFrom, input.copyLogsTo, { recursive: true, force: true })
+    }
+  } catch {
+    void 0
+  }
+  try {
+    if (input.loggedIn && input.fixture && input.workspace) {
+      await command(binary, ["account", "logout"], {
+        cwd: input.workspace,
+        env: input.fixture.env,
+        allowFailure: true,
+      })
+    }
+  } catch {
+    void 0
+  }
+  try {
+    input.fixture?.stop()
+  } catch {
+    void 0
+  }
+  try {
+    if (input.root) rmSync(input.root, { recursive: true, force: true })
+  } catch {
+    void 0
+  }
+}
+
+function clearPolicyCache(home: string) {
+  try {
+    rmSync(join(home, "data", "kilo", "managed-permissions-v1"), { recursive: true, force: true })
+  } catch {
+    void 0
+  }
 }
 
 function writeSettings(userData: string) {
@@ -339,8 +427,8 @@ function writeSettings(userData: string) {
       "workbench.startupEditor": "none",
       "security.workspace.trust.enabled": false,
       "telemetry.telemetryLevel": "off",
-      "kilo-code.new.providerID": "kilo",
-      "kilo-code.new.modelID": "kilo-auto/free",
+      "kilo-code.new.model.providerID": "kilo",
+      "kilo-code.new.model.modelID": "kilo-auto/free",
       "kilo-code.new.agentWorkStyle": "autonomous",
       "kilo-code.new.autoApprove.enabled": false,
     }),
@@ -419,7 +507,6 @@ async function enroll(fixture: ManagedPolicyFixture, workspace: string) {
     cwd: workspace,
     env: fixture.env,
   })
-  await Bun.sleep(1_200)
 }
 
 async function openCommand(page: Page, label: string) {
@@ -509,58 +596,75 @@ async function clickTab(frame: Frame, match: RegExp) {
 
 // eslint-disable-next-line complexity
 async function runUiScenario(scenario: UiScenario, executable: string, extensions: string): Promise<CaseResult> {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), `kmp-ui-${scenario.id.slice(0, 8).toLowerCase()}-`)))
-  const home = join(root, "home")
-  const workspace = join(root, "workspace")
-  const userData = join(root, "user-data")
-  for (const path of [
-    home,
-    workspace,
-    userData,
-    join(userData, "User"),
-    join(home, "config"),
-    join(home, "cache"),
-    join(home, "state"),
-    join(home, "data"),
-  ]) {
-    mkdirSync(path, { recursive: true })
-  }
-  prepareWorkspace(workspace, root)
-  writeSettings(userData)
-  const fixture = startManagedPolicyFixture({ home, workspace })
-  fixture.setProfile(scenario.profile ?? { hasPersonalAccount: true })
-  fixture.setPolicy({ kind: "document" })
-  fixture.setScript([
-    {
-      kind: "text",
-      text: `Finished ${scenario.id}.`,
-      usage: { input: 2_000_000, output: 1_500_000 },
-    },
-  ])
-  const debug = await port()
   const shots: string[] = []
   const observed: string[] = []
+  let capture: Page | undefined
   let browser: Browser | undefined
-  let page: Page | undefined
   let editor: Bun.Subprocess | undefined
   let stdoutPromise: Promise<string> | undefined
   let stderrPromise: Promise<string> | undefined
+  let root: string | undefined
+  let workspace = ""
+  let fixtureRef: ManagedPolicyFixture | undefined
+  let loggedIn = false
   const shoot = async (suffix: string) => {
     const file = join(outputRoot, `${scenario.id}${suffix}.png`)
-    await page?.screenshot({ path: file, animations: "disabled" }).catch(() => undefined)
+    try {
+      rmSync(file, { force: true })
+    } catch {
+      void 0
+    }
+    if (!capture) return
+    try {
+      await capture.screenshot({ path: file, animations: "disabled" })
+    } catch {
+      return
+    }
     if (existsSync(file)) shots.push(file)
   }
   try {
+    root = realpathSync(mkdtempSync(join(tmpdir(), `kmp-ui-${scenario.id.slice(0, 8).toLowerCase()}-`)))
+    const home = join(root, "home")
+    workspace = join(root, "workspace")
+    const userData = join(root, "user-data")
+    for (const path of [
+      home,
+      workspace,
+      userData,
+      join(userData, "User"),
+      join(home, "config"),
+      join(home, "cache"),
+      join(home, "state"),
+      join(home, "data"),
+    ]) {
+      mkdirSync(path, { recursive: true })
+    }
+    prepareWorkspace(workspace, root)
+    writeSettings(userData)
+    const fixture = startManagedPolicyFixture({ home, workspace })
+    fixtureRef = fixture
+    fixture.setProfile(scenario.profile ?? { hasPersonalAccount: true })
+    fixture.setPolicy({ kind: "document" })
+    fixture.setScript([
+      {
+        kind: "text",
+        text: `Finished ${scenario.id}.`,
+        usage: { input: 2_000_000, output: 1_500_000 },
+      },
+    ])
+    const debug = await port()
     console.log(`[policy-e2e] ${scenario.id}: enroll`)
     await enroll(fixture, workspace)
+    loggedIn = true
     fixture.setPolicy(scenario.policy)
-    await Bun.sleep(1_300)
+    clearPolicyCache(home)
     const launched = launch({ executable, workspace, userData, extensions, debug, env: fixture.env })
     editor = launched.editor
     stdoutPromise = launched.stdout
     stderrPromise = launched.stderr
     browser = await connect(debug)
-    page = await workbench(browser)
+    const page = await workbench(browser)
+    capture = page
     let chatTarget: Awaited<ReturnType<typeof chat>> | undefined
     let chatError: unknown
     for (let attempt = 0; attempt < 3 && !chatTarget; attempt += 1) {
@@ -659,6 +763,7 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
         `E2E ${scenario.id}:`,
       )
       observed.push(after.slice(-800))
+      await waitForIdle(chatTarget.body).catch(() => undefined)
       if (scenario.expect.text && !scenario.expect.text.test(after)) {
         throw new Error(`Expected ${scenario.expect.text} after prompt; text:\n${after.slice(-1200)}`)
       }
@@ -724,88 +829,116 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
       error: error instanceof Error ? (error.stack ?? error.message) : String(error),
     }
   } finally {
-    if (editor) await stop(editor, browser)
-    const [stdout, stderr] = await Promise.all([
-      Promise.race([stdoutPromise ?? "", Bun.sleep(2_000).then(() => "")]),
-      Promise.race([stderrPromise ?? "", Bun.sleep(2_000).then(() => "")]),
-    ])
-    writeFileSync(join(outputRoot, `${scenario.id}.log`), `${stdout}\n${stderr}`)
-    const logs = join(userData, "logs")
-    if (existsSync(logs)) cpSync(logs, join(outputRoot, `${scenario.id}-vscode-logs`), { recursive: true, force: true })
-    await command(binary, ["account", "logout"], { cwd: workspace, env: fixture.env, allowFailure: true })
-    fixture.stop()
-    rmSync(root, { recursive: true, force: true })
+    await cleanup({
+      editor,
+      browser,
+      stdout: stdoutPromise,
+      stderr: stderrPromise,
+      log: join(outputRoot, `${scenario.id}.log`),
+      copyLogsFrom: root ? join(root, "user-data", "logs") : undefined,
+      copyLogsTo: join(outputRoot, `${scenario.id}-vscode-logs`),
+      fixture: fixtureRef,
+      workspace: workspace || undefined,
+      root,
+      loggedIn,
+    })
   }
 }
 
-function matches(selector: string | undefined, id: string, group?: string) {
-  if (!selector) return true
-  return selector
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .some((entry) => entry === id || (group && entry === group) || id.startsWith(`${entry}-`) || id.startsWith(entry))
+async function reloadPolicy(
+  chatTarget: { prompt: Locator; body: Locator },
+  fixture: ManagedPolicyFixture,
+  revision: number,
+  timeout = 20_000,
+) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    if (fixture.policyFetches().includes(revision)) return
+    await waitForIdle(chatTarget.body).catch(() => undefined)
+    await waitForConnectedPrompt(chatTarget.prompt)
+    await sendPrompt(chatTarget.prompt, chatTarget.body, "/reload")
+    const settle = Date.now() + 800
+    while (Date.now() < settle) {
+      if (fixture.policyFetches().includes(revision)) return
+      await Bun.sleep(100)
+    }
+  }
+  throw new Error(`Policy reload did not fetch revision ${revision}`)
 }
 
 // eslint-disable-next-line complexity
 async function runChatScenarios(
   build: (context: { base: string; catalogUrl: string; otherUrl: string }) => ChatScenario[],
-  only: string | undefined,
+  selectedIds: Set<string>,
   executable: string,
   extensions: string,
 ): Promise<CaseResult[]> {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "kmp-chat-")))
-  const home = join(root, "home")
-  const workspace = join(root, "workspace")
-  const userData = join(root, "user-data")
-  for (const path of [
-    home,
-    workspace,
-    userData,
-    join(userData, "User"),
-    join(home, "config"),
-    join(home, "cache"),
-    join(home, "state"),
-    join(home, "data"),
-  ]) {
-    mkdirSync(path, { recursive: true })
-  }
-  prepareWorkspace(workspace, root)
-  writeSettings(userData)
-  const fixture = startManagedPolicyFixture({ home, workspace })
-  const scenarios = build({
-    base: fixture.serverBase,
-    catalogUrl: fixture.mcpUrl("catalog"),
-    otherUrl: fixture.mcpUrl("other"),
-  }).filter((scenario) => matches(only, scenario.id, scenario.group))
-  if (!scenarios.length) {
-    fixture.stop()
-    rmSync(root, { recursive: true, force: true })
-    return []
-  }
-  fixture.setPolicy({ kind: "document" })
-  fixture.setScript([{ kind: "text", text: "Ready." }])
-  const debug = await port()
+  if (!selectedIds.size) return []
+  const results: CaseResult[] = []
   let browser: Browser | undefined
-  let page: Page | undefined
   let editor: Bun.Subprocess | undefined
   let stdoutPromise: Promise<string> | undefined
   let stderrPromise: Promise<string> | undefined
-  const results: CaseResult[] = []
+  let root: string | undefined
+  let workspace = ""
+  let fixtureRef: ManagedPolicyFixture | undefined
+  let loggedIn = false
+  let capture: Page | undefined
   const shoot = async (name: string) => {
     const file = join(outputRoot, `${name}.png`)
-    await page?.screenshot({ path: file, animations: "disabled" }).catch(() => undefined)
+    try {
+      rmSync(file, { force: true })
+    } catch {
+      void 0
+    }
+    if (!capture) return undefined
+    try {
+      await capture.screenshot({ path: file, animations: "disabled" })
+    } catch {
+      return undefined
+    }
     return existsSync(file) ? file : undefined
   }
   try {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "kmp-chat-")))
+    const home = join(root, "home")
+    workspace = join(root, "workspace")
+    const userData = join(root, "user-data")
+    for (const path of [
+      home,
+      workspace,
+      userData,
+      join(userData, "User"),
+      join(home, "config"),
+      join(home, "cache"),
+      join(home, "state"),
+      join(home, "data"),
+    ]) {
+      mkdirSync(path, { recursive: true })
+    }
+    prepareWorkspace(workspace, root)
+    writeSettings(userData)
+    const fixture = startManagedPolicyFixture({ home, workspace })
+    fixtureRef = fixture
+    const scenarios = build({
+      base: fixture.serverBase,
+      catalogUrl: fixture.mcpUrl("catalog"),
+      otherUrl: fixture.mcpUrl("other"),
+    }).filter((scenario) => selectedIds.has(scenario.id))
+    fixture.setPolicy({ kind: "document" })
+    fixture.setScript([{ kind: "text", text: "Ready." }])
+    const debug = await port()
     console.log(`[policy-e2e] chat matrix: enroll`)
     await enroll(fixture, workspace)
+    loggedIn = true
+    clearPolicyCache(home)
     const launched = launch({ executable, workspace, userData, extensions, debug, env: fixture.env })
     editor = launched.editor
     stdoutPromise = launched.stdout
     stderrPromise = launched.stderr
     browser = await connect(debug)
-    page = await workbench(browser)
+    const page = await workbench(browser)
+    capture = page
     let chatTarget: Awaited<ReturnType<typeof chat>> | undefined
     let chatError: unknown
     for (let attempt = 0; attempt < 3 && !chatTarget; attempt += 1) {
@@ -828,9 +961,9 @@ async function runChatScenarios(
       console.log(`[policy-e2e] chat ${scenario.id}: run`)
       const expectText = scenario.expect.match.source
       fixture.resetCounters()
-      fixture.setPolicy(scenario.policy)
+      const policyRevision = fixture.setPolicy(scenario.policy)
       fixture.setScript([...scenario.steps, { kind: "text", text: `Finished ${scenario.id}.` }])
-      await Bun.sleep(1_300)
+      await reloadPolicy(chatTarget, fixture, policyRevision)
       const shots: string[] = []
       let result: CaseResult
       try {
@@ -867,6 +1000,7 @@ async function runChatScenarios(
           }
           if (!clicked) throw new Error(`Permission prompt did not appear; latest text:\n${after.slice(-1200)}`)
           const afterText = await waitForText(chatTarget.body, new RegExp(`Finished ${scenario.id}\\.`), 40_000, prompt)
+          await waitForIdle(chatTarget.body).catch(() => undefined)
           const afterShot = await shoot(`${scenario.id}-after`)
           if (afterShot) shots.push(afterShot)
           result = {
@@ -935,6 +1069,7 @@ async function runChatScenarios(
             await waitForText(chatTarget.body, new RegExp(`Finished ${scenario.id}\\.`), 25_000, prompt).catch(
               () => undefined,
             )
+            await waitForIdle(chatTarget.body).catch(() => undefined)
             const finalFull = await bodyText(chatTarget.body)
             const finalIndex = finalFull.lastIndexOf(prompt)
             const finalAfter = finalIndex >= 0 ? finalFull.slice(finalIndex) : finalFull
@@ -983,6 +1118,10 @@ async function runChatScenarios(
             result.result = "failed"
             result.error = `Expected text ${scenario.checks.present} missing`
           }
+          if (result.result === "passed" && result.renderGap) {
+            result.result = "failed"
+            result.error = "Expected policy error was not rendered in the VS Code transcript"
+          }
         }
       } catch (error) {
         const shot = await shoot(`${scenario.id}-failed`)
@@ -1010,17 +1149,19 @@ async function runChatScenarios(
     }
     return results
   } finally {
-    if (editor) await stop(editor, browser)
-    const [stdout, stderr] = await Promise.all([
-      Promise.race([stdoutPromise ?? "", Bun.sleep(2_000).then(() => "")]),
-      Promise.race([stderrPromise ?? "", Bun.sleep(2_000).then(() => "")]),
-    ])
-    writeFileSync(join(outputRoot, "chat-matrix.log"), `${stdout}\n${stderr}`)
-    const logs = join(userData, "logs")
-    if (existsSync(logs)) cpSync(logs, join(outputRoot, "chat-matrix-vscode-logs"), { recursive: true, force: true })
-    await command(binary, ["account", "logout"], { cwd: workspace, env: fixture.env, allowFailure: true })
-    fixture.stop()
-    rmSync(root, { recursive: true, force: true })
+    await cleanup({
+      editor,
+      browser,
+      stdout: stdoutPromise,
+      stderr: stderrPromise,
+      log: join(outputRoot, "chat-matrix.log"),
+      copyLogsFrom: root ? join(root, "user-data", "logs") : undefined,
+      copyLogsTo: join(outputRoot, "chat-matrix-vscode-logs"),
+      fixture: fixtureRef,
+      workspace: workspace || undefined,
+      root,
+      loggedIn,
+    })
   }
 }
 
@@ -1063,14 +1204,26 @@ console.log("[policy-e2e] packaged extension installed")
 const version = await command(cli[0] ?? executable, [...cli.slice(1), "--version"])
 const revision = await command("git", ["rev-parse", "HEAD"], { cwd: repositoryRoot })
 
-const only = process.env.KILO_MANAGED_POLICY_E2E_ONLY
-const uiScenarios = buildUiScenarios().filter((scenario) => matches(only, scenario.id, "CFG"))
+const tokens = parseSelector(process.env.KILO_MANAGED_POLICY_E2E_ONLY)
+const placeholder = {
+  base: "http://127.0.0.1:1",
+  catalogUrl: "http://127.0.0.1:1/mcp/catalog",
+  otherUrl: "http://127.0.0.1:1/mcp/other",
+}
+const uiAll = buildUiScenarios().map((scenario) => ({ id: scenario.id, group: "CFG", scenario }))
+const chatAll = buildChatScenarios(placeholder)
+validateSelector(tokens, [...uiAll, ...chatAll])
+const uiScenarios = filterScenarios(uiAll, tokens).map((entry) => entry.scenario)
+const selectedChatIds = new Set(filterScenarios(chatAll, tokens).map((scenario) => scenario.id))
+if (!uiScenarios.length && !selectedChatIds.size) {
+  throw new Error(`Scenario selector matched no scenarios: ${tokens.join(", ") || "(empty)"}`)
+}
 const results: CaseResult[] = []
 for (const scenario of uiScenarios) {
   results.push(await runUiScenario(scenario, executable, extensions))
 }
 
-results.push(...(await runChatScenarios(buildChatScenarios, only, executable, extensions)))
+results.push(...(await runChatScenarios(buildChatScenarios, selectedChatIds, executable, extensions)))
 
 const report = {
   revision: revision.stdout.trim(),
@@ -1083,12 +1236,29 @@ const report = {
 }
 const reportPath = join(outputRoot, "results.json")
 writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n")
+const passed = results.filter((result) => result.result === "passed").length
+const failed = results.filter((result) => result.result === "failed").length
+const blocked = results.filter((result) => result.result === "blocked").length
 console.log(
   JSON.stringify({
     report: reportPath,
-    passed: results.filter((result) => result.result === "passed").length,
-    failed: results.filter((result) => result.result === "failed").length,
-    blocked: results.filter((result) => result.result === "blocked").length,
+    passed,
+    failed,
+    blocked,
     total: results.length,
   }),
 )
+if (!results.length) {
+  console.error("Managed policy E2E ran no scenarios")
+  process.exit(1)
+}
+if (failed > 0) {
+  console.error(`Managed policy E2E failed: ${failed} scenario(s)`)
+  process.exit(1)
+}
+if (blocked > 0 && process.env.KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED !== "1") {
+  console.error(
+    `Managed policy E2E blocked: ${blocked} scenario(s). Set KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1 to allow blocked cases.`,
+  )
+  process.exit(1)
+}

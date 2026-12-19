@@ -1,5 +1,6 @@
 import { Button } from "@kilocode/kilo-ui/button"
 import { Card } from "@kilocode/kilo-ui/card"
+import { SettingsInfoNotice } from "./SettingsInfoNotice"
 import { Collapsible } from "@kilocode/kilo-ui/collapsible"
 import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import { Icon } from "@kilocode/kilo-ui/icon"
@@ -179,7 +180,7 @@ const ProvidersTab: Component = () => {
   return (
     <div>
       <Show when={restricted()}>
-        <Card>{language.t("settings.providers.byokRestricted")}</Card>
+        <SettingsInfoNotice>{language.t("settings.providers.byokRestricted")}</SettingsInfoNotice>
       </Show>
       <Show when={!disabledIds().has(KILO_PROVIDER_ID)}>
         {/* Kilo Gateway — always at the top, not editable */}

@@ -4798,10 +4798,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         if (abortController.signal.aborted) return
 
         const status = result.response?.status ?? 0
-        const message = getErrorMessage(result.error)
 
         // Non-retryable status codes fail immediately without retry
-        if (!retryableRequest(status, message)) {
+        if (!retryableRequest(status, result.error)) {
           this.postMessage({ type: "sessionStatus", sessionID: sid, status: "idle" })
           throw result.error
         }

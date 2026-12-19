@@ -40,7 +40,7 @@ export type ManagedPolicyFixture = {
   readonly availableTools: () => string[]
   readonly toolResults: () => string[]
   readonly policyFetches: () => number[]
-  setPolicy: (policy: PolicyMode) => void
+  setPolicy: (policy: PolicyMode) => number
   setScript: (script: ModelStep[]) => void
   setProfile: (profile: ProfileOptions) => void
   resetCounters: () => void
@@ -366,6 +366,8 @@ export function startManagedPolicyFixture(input: { home: string; workspace: stri
       if (url.pathname.startsWith("/webfetch/")) return new Response("webfetch fixture", { status: 200 })
       if (url.pathname.startsWith("/browser/"))
         return new Response("<h1>browser fixture</h1>", { headers: { "content-type": "text/html" } })
+      const chatCompletion = url.pathname === "/api/v1/chat/completions"
+      if (chatCompletion) modelRequests += 1
       const bearer = (request.headers.get("Authorization") ?? "").replace(/^Bearer /, "")
       const grant = accessTokens.get(bearer)
       if (!grant) return Response.json({ error: "unauthorized" }, { status: 401 })
@@ -386,7 +388,6 @@ export function startManagedPolicyFixture(input: { home: string; workspace: stri
         })
       }
       if (url.pathname === "/api/v1/chat/completions") {
-        modelRequests += 1
         const body = await request.json().catch(() => undefined)
         const tools = toolDefinitions(body)
         if (tools.length) available = tools.map((tool) => tool.name)
@@ -477,7 +478,7 @@ export function startManagedPolicyFixture(input: { home: string; workspace: stri
           policy.kind === "update-required"
             ? { ...activePolicyDoc({ kind: "document" }), schema_version: 3 }
             : activePolicyDoc(policy)
-        const maxAge = policy.kind === "document" && policy.maxAgeSeconds ? policy.maxAgeSeconds : 1
+        const maxAge = policy.kind === "document" && policy.maxAgeSeconds ? policy.maxAgeSeconds : 300
         return Response.json({ ...document, revision, max_age_seconds: maxAge }, { headers: { etag } })
       }
 
@@ -583,7 +584,7 @@ export function startManagedPolicyFixture(input: { home: string; workspace: stri
         formatter: false,
         experimental: { native_notebook_tools: true },
         model: "kilo/kilo-auto/free",
-        permission: { bash: "allow" },
+        permission: { bash: "allow", "catalog_*": "allow", "other_*": "allow" },
         mcp: mcpConfig,
       }),
       KILO_DISABLE_PROJECT_CONFIG: "1",
@@ -600,6 +601,7 @@ export function startManagedPolicyFixture(input: { home: string; workspace: stri
     setPolicy(next) {
       policy = next
       revision += 1
+      return revision
     },
     setScript(next) {
       script = next.length ? next : [{ kind: "text", text: "Done." }]
@@ -611,6 +613,7 @@ export function startManagedPolicyFixture(input: { home: string; workspace: stri
       missing = []
       available = []
       toolResultSamples = []
+      policyFetchLog.length = 0
       calls.length = 0
       modelRequests = 0
     },

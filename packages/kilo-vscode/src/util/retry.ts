@@ -26,8 +26,17 @@ export function retryable(status: number): boolean {
   return status >= 500
 }
 
-export function retryableRequest(status: number, message: string | undefined): boolean {
-  if (status === 409 && message && /organization(?:'s)? permission policy/i.test(message)) return false
+const RETRYABLE_ACCOUNT_REASONS = new Set(["context_changed", "lock_conflict", "context_unavailable"])
+
+function accountReason(error: unknown) {
+  if (!error || typeof error !== "object" || !("reason" in error)) return undefined
+  const reason = error.reason
+  return typeof reason === "string" ? reason : undefined
+}
+
+export function retryableRequest(status: number, error: unknown): boolean {
+  const reason = accountReason(error)
+  if (reason !== undefined) return RETRYABLE_ACCOUNT_REASONS.has(reason)
   return retryable(status)
 }
 
