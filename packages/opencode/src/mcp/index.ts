@@ -995,7 +995,7 @@ const layer = Layer.effect(
       return yield* Effect.tryPromise({
         try: () => {
           const client = createClient(directory)
-          return client.connect(transport, { timeout: mcpConfig.timeout }).then(async () => { // kilocode_change
+          return client.connect(transport).then(async () => {
             await authProvider.commit()
             return { authorizationUrl: "", oauthState, client } satisfies AuthResult
           })
