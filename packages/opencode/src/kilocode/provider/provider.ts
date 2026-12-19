@@ -119,7 +119,7 @@ export function customProviderVariants(model: Provider.Model, npm: unknown, gene
   if (Object.keys(variants).length > 0) return variants
   if (!model.capabilities.reasoning || !supported) return variants
 
-  return Object.fromEntries(
+  const fallback = Object.fromEntries(
     FALLBACK_EFFORTS.map((effort) => {
       if (npm === "@ai-sdk/anthropic") {
         return [effort, effort === "none" ? { thinking: { type: "disabled" } } : { effort }]
@@ -137,6 +137,9 @@ export function customProviderVariants(model: Provider.Model, npm: unknown, gene
       return [effort, { reasoningEffort: effort }]
     }),
   )
+  // Appended so the first variant keeps its existing default meaning.
+  // An empty variant overrides nothing, so the provider decides how much to think.
+  return { ...fallback, auto: {} }
 }
 
 // ---------------------------------------------------------------------------

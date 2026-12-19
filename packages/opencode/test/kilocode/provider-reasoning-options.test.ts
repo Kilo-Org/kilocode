@@ -141,7 +141,7 @@ describe("ProviderTransform.reasoningVariants - models.dev reasoning_options", (
 })
 
 describe("custom provider fallback reasoning efforts", () => {
-  const efforts = ["none", "low", "medium", "high", "xhigh", "max"]
+  const efforts = ["none", "low", "medium", "high", "xhigh", "max", "auto"]
 
   for (const npm of ["@ai-sdk/openai-compatible", "@ai-sdk/openai", "@ai-sdk/anthropic"]) {
     test(`${npm} exposes broad efforts after heuristics fail`, () => {
@@ -152,6 +152,7 @@ describe("custom provider fallback reasoning efforts", () => {
       const result = customProviderVariants(model, npm, ProviderTransform.variants)
 
       expect(Object.keys(result)).toEqual(efforts)
+      expect(result.auto).toEqual({})
       if (npm === "@ai-sdk/anthropic") {
         expect(result.none).toEqual({ thinking: { type: "disabled" } })
         expect(result.max).toEqual({ effort: "max" })
