@@ -250,7 +250,7 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
 
   // Keep trigger availability live without constructing the closed popup's catalog.
   const hasProviders = createMemo(() => {
-    if (props.models) return props.models.length > 0
+    if (props.models) return props.models.some((m) => modelAllowedByByokPolicy(m, restricted()))
     const c = connected()
     return models().some((m) => available(m, c))
   })

@@ -1539,7 +1539,7 @@ async function runReloadScenario(id: string, executable: string, extensions: str
       await reloadPolicy(chatTarget, fixture, restoredRevision)
       await waitForValue(
         settingsText,
-        (text) => !notice.test(text),
+        (text) => text.trim().length > 0 && !notice.test(text),
         15_000,
         "Providers BYOK notice to clear after /reload",
       )
@@ -1551,7 +1551,7 @@ async function runReloadScenario(id: string, executable: string, extensions: str
             500,
             "",
           )) ?? "",
-        (value) => !/manual approvals/i.test(value),
+        (value) => value.trim().length > 0 && !/manual approvals/i.test(value),
         10_000,
         "auto-approve state to refresh after policy restore",
       )
@@ -1589,7 +1589,7 @@ async function runReloadScenario(id: string, executable: string, extensions: str
       await reloadPolicy(chatTarget, fixture, hiddenRevision)
       const hiddenStats = await waitForValue(
         () => headerStats(chatTarget),
-        (text) => !/\$\s?\d/.test(text),
+        (text) => text.trim().length > 0 && !/\$\s?\d/.test(text),
         20_000,
         "session cost to disappear after /reload",
       )
