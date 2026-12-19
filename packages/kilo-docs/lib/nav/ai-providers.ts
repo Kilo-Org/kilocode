@@ -85,6 +85,7 @@ export const AiProvidersNav: NavSection[] = [
       { href: "/ai-providers/ovhcloud", children: "OVHcloud" },
       { href: "/ai-providers/sap-ai-core", children: "SAP AI Core" },
       { href: "/ai-providers/venice", children: "Venice AI" },
+      { href: "/ai-providers/seb-ai", children: "Seb AI" },
     ],
   },
   {
