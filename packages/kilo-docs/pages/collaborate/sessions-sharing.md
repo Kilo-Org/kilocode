@@ -63,8 +63,8 @@ Note: Sharing creates a read‑only view for the public link so your private ses
 If someone shares a session with you, you can fork it to create your own copy:
 
 - From the share page, choose “Open in Editor” (recommended), or run one of these commands:
-  - CLI: kilocode --fork SHARE_ID
-  - In‑app command: /session fork SHARE_ID
+  - CLI: kilo --session SHARE_TOKEN --cloud-fork
+  - In‑app command: /session fork SHARE_TOKEN
 
 Forking creates a new session in your account, with its own ID, and copies over the relevant context so you can continue independently.
 
