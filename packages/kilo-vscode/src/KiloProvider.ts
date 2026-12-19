@@ -131,7 +131,7 @@ import * as McpOAuth from "./kilo-provider/mcp-oauth"
 import { mcpAuth } from "./services/mcp-auth"
 import { mcpRemoval } from "./services/mcp-removal"
 import { marketplaceBundles } from "./services/marketplace/bundles"
-import { retryable, backoff, MAX_RETRIES } from "./util/retry"
+import { retryableRequest, backoff, MAX_RETRIES } from "./util/retry"
 import { hasGit } from "./kilo-provider/git-status"
 import {
   handleRequestMigrationData,
@@ -4798,9 +4798,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         if (abortController.signal.aborted) return
 
         const status = result.response?.status ?? 0
+        const message = getErrorMessage(result.error)
 
         // Non-retryable status codes fail immediately without retry
-        if (!retryable(status)) {
+        if (!retryableRequest(status, message)) {
           this.postMessage({ type: "sessionStatus", sessionID: sid, status: "idle" })
           throw result.error
         }
