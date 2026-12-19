@@ -721,7 +721,7 @@ export function buildUiScenarios(): UiScenario[] {
       title: "Settings Auto-Approve page under disable_auto_approve",
       action: "autoApproveSettings",
       policy: doc({ configuration: configuration({ disable_auto_approve: true }) }),
-      expect: {},
+      expect: { text: /Session Cost Alert/i },
       attribution: "silent (verify page copy)",
     },
     {

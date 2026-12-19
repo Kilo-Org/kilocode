@@ -597,14 +597,16 @@ async function clickTab(frame: Frame, match: RegExp) {
         .click({ timeout: 3_000 })
         .then(() => true)
         .catch(() => false)
-      if (!clicked) {
-        await bounded(
-          tab.dispatchEvent("click").catch(() => undefined),
-          1_000,
-          undefined,
-        )
-      }
-      return
+      if (clicked) return
+      const dispatched = await bounded(
+        tab
+          .dispatchEvent("click")
+          .then(() => true)
+          .catch(() => false),
+        1_000,
+        false,
+      )
+      if (dispatched) return
     }
     await Bun.sleep(200)
   }
