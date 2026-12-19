@@ -39,9 +39,7 @@ This dimension captures trust and dependency—whether AI is a side tool or an i
 
 - Queries per hour worked
 - Percentage of AI suggestions accepted
-- AI-generated lines merged into the codebase
-- **Retention rate:** Percentage of AI-suggested lines merged unaltered
-- Multi-agent chains (coding → review → deploy)
+- Multi-agent chains using the coding agent, Cloud Agent, and Reviewer Agent
 
 **What it tells you:** High Depth scores indicate that developers trust AI output enough to ship it. Low Depth may mean developers are experimenting with AI but not adopting its suggestions, which could signal context or quality issues.
 
@@ -55,9 +53,9 @@ This dimension captures reach and rollout—how many team members are using AI a
 
 **Signals measured:**
 
-- Percentage of users using any AI agent weekly
-- Percentage of users adopting 2+ agents
-- Percentage adopting 4+ agents
+- Weekly usage days across the 7-day lookback window
+- Percentage of users adopting 2+ agent types
+- Percentage of users adopting 3+ agent types
 - Weekday usage breadth (usage throughout the week vs. concentrated on specific days)
 
 **What it tells you:** Coverage reveals adoption gaps. A team might have power users driving high Frequency and Depth scores while other team members barely use AI at all.
@@ -136,7 +134,7 @@ While the dashboard shows aggregate scores, the real insight often comes from un
 
 ## What About Individual Scores?
 
-Individual user scores are available through the "Only my usage" toggle. However, the real value of the AI Adoption Score is in:
+Individual user scores are available by selecting **My Usage** or **Personal** in the **Scope** selector in the **Filters & Controls** sidebar. However, the real value of the AI Adoption Score is in:
 
 - **Aggregate team metrics** — Understanding organizational trends
 - **Distribution analysis** — Identifying adoption gaps

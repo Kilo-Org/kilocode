@@ -45,17 +45,18 @@ A stacked bar chart shows your daily adoption scores over time. The chart uses t
 
 Filter the data by selecting:
 
+- **Today** — Current day
+- **Yesterday** — Previous day
 - **Past Week** — Last 7 days
 - **Past Month** — Last 30 days
 - **Past Year** — Last 365 days
-- **All** — Complete history
 
-### Personal vs. Organization View
+### Scope Selector
 
-Use the **"Only my usage"** toggle to switch between:
+Use the **Scope** selector in the **Filters & Controls** sidebar to choose which usage to view:
 
-- **Enabled** — Your individual adoption metrics
-- **Disabled** — Organization-wide adoption metrics
+- **Organization context** — **My Usage**, the current organization, a child organization, or **All Organizations**
+- **Personal context** — **Personal** or **All Usage**
 
 ### Trend Indicators
 
