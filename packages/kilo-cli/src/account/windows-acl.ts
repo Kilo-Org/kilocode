@@ -10,6 +10,18 @@ const SECURITY_INFORMATION = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMAT
 const ACL_REVISION = 2
 const FILE_ALL_ACCESS = 0x1f01ff
 const OBJECT_AND_CONTAINER_INHERIT = 3
+const BUILTIN_ADMIN_SID = 26 // WinBuiltinAdministratorsSid
+
+export function windowsOwnerTrusted(
+  subject: bigint,
+  user: bigint,
+  defaultOwner: bigint,
+  equal: (left: bigint, right: bigint) => boolean,
+  admin: (sid: bigint) => boolean,
+): boolean {
+  if (!subject) return false
+  return equal(user, subject) || (defaultOwner !== 0n && equal(defaultOwner, subject)) || admin(subject)
+}
 
 function nativePath(path: string) {
   return Buffer.from(win32.toNamespacedPath(path) + "\0", "utf16le")
@@ -48,6 +60,7 @@ function loadWindowsAcl() {
     GetTokenInformation: { args: ["i64", "u32", "ptr", "u32", "ptr"], returns: "i32" },
     GetLengthSid: { args: ["ptr"], returns: "u32" },
     EqualSid: { args: ["ptr", "ptr"], returns: "i32" },
+    IsWellKnownSid: { args: ["ptr", "u32"], returns: "i32" },
     InitializeAcl: { args: ["ptr", "u32", "u32"], returns: "i32" },
     AddAccessAllowedAceEx: { args: ["ptr", "u32", "u32", "u32", "ptr"], returns: "i32" },
     InitializeSecurityDescriptor: { args: ["ptr", "u32"], returns: "i32" },
@@ -73,9 +86,11 @@ function loadWindowsAcl() {
     return BigInt(address)
   }
   const user = allocate(USER_BYTES)
+  const tokenOwner = allocate(USER_BYTES)
   const returned = Buffer.alloc(4)
-  // GetCurrentProcessToken() is the pseudo-handle -4; TokenUser is information class 1.
+  // GetCurrentProcessToken() is the pseudo-handle -4; TokenUser is 1, TokenOwner is 4.
   if (!api.GetTokenInformation(-4n, 1, user, USER_BYTES, ptr(returned))) notPrivate()
+  const hasTokenOwner = api.GetTokenInformation(-4n, 4, tokenOwner, USER_BYTES, ptr(returned)) !== 0
 
   const descriptors = new Map<boolean, bigint>()
   function creationSecurity(directory: boolean) {
@@ -98,6 +113,7 @@ function loadWindowsAcl() {
 
   function verify(handle: bigint) {
     const sid = read.u64(user, 0)
+    const defaultOwner = hasTokenOwner ? read.u64(tokenOwner, 0) : 0n
     const result = Buffer.alloc(32)
     const security = api.GetSecurityInfo(handle, SE_FILE_OBJECT, SECURITY_INFORMATION, ptr(result), null,
       ptr(result, 8), null, ptr(result, 16))
@@ -108,7 +124,14 @@ function loadWindowsAcl() {
           !(result.readUInt16LE(24) & SE_DACL_PROTECTED)) notPrivate("daclNotProtected")
       const owner = result.readBigUInt64LE()
       const dacl = result.readBigUInt64LE(8)
-      if (!owner || !dacl || !api.EqualSid(owner, sid)) notPrivate("ownerMismatch")
+      const trusted = windowsOwnerTrusted(
+        owner,
+        sid,
+        defaultOwner,
+        (left, right) => api.EqualSid(left, right) !== 0,
+        (candidate) => api.IsWellKnownSid(candidate, BUILTIN_ADMIN_SID) !== 0,
+      )
+      if (!trusted || !dacl) notPrivate("ownerMismatch")
       const count = read.u16(dacl, 4)
       if (!count) notPrivate("daclEmpty")
       for (let i = 0; i < count; i++) {
