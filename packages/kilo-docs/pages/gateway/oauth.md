@@ -77,7 +77,7 @@ The AI Gateway metadata names the resource and its authorization server:
 }
 ```
 
-Each supported endpoint also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/models/{model}:streamGenerateContent`, and their `/api/v1beta/...` equivalents) advertise `kilo-gateway:inference` in the same way. When an inference request reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries a `WWW-Authenticate` challenge whose `Bearer` `resource_metadata` parameter points to the requested endpoint's metadata URL, so a client can discover the flow from a refused call alone.
+Each supported endpoint other than the Gemini-style model routes noted below also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. When an inference request to an endpoint with endpoint-specific metadata reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries a `WWW-Authenticate` challenge whose `Bearer` `resource_metadata` parameter points to that endpoint's metadata URL, so a client can discover the flow from a refused call alone.
 
 ## Scopes and resource
 
@@ -108,8 +108,10 @@ The `kilo-gateway:inference` scope covers these endpoints:
 Send one of these resource indicators as the `resource` parameter:
 
 - The origin: `https://ai-gateway.kilo.ai`
-- An exact endpoint URL, such as `https://ai-gateway.kilo.ai/api/v1/chat/completions` or `https://ai-gateway.kilo.ai/api/v1beta/models/{model}:generateContent` for `kilo-gateway:inference`, or `https://ai-gateway.kilo.ai/api/v1/profile` for `kilo-gateway:profile.read`
+- An exact endpoint URL, such as `https://ai-gateway.kilo.ai/api/v1/chat/completions` for `kilo-gateway:inference`, or `https://ai-gateway.kilo.ai/api/v1/profile` for `kilo-gateway:profile.read`
 - The service URN: `urn:kilo:service:kilo-gateway`
+
+Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/models/{model}:streamGenerateContent`, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. Use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for those routes.
 
 UTS checks scope validity first: an unknown, malformed, or disallowed scope is refused with `invalid_scope`. UTS checks `resource` next: an unknown resource, or a resource that does not admit a requested scope, such as `/api/v1/profile` with `kilo-gateway:inference`, is refused with `invalid_target`.
 
