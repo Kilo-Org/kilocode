@@ -74,7 +74,7 @@ for await (const textPart of result.textStream) {
 ### In a Next.js API route
 
 ```typescript
-import { streamText } from "ai"
+import { convertToModelMessages, streamText } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
 
 const kilo = createOpenAI({
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
 
   const result = streamText({
     model: kilo.chat("anthropic/claude-sonnet-4.5"),
-    messages,
+    messages: await convertToModelMessages(messages),
   })
 
   return result.toUIMessageStreamResponse()
