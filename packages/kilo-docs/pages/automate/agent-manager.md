@@ -166,19 +166,17 @@ You can also import a PR directly from the new worktree dialog: click **New Work
 
 #### Badge colors
 
-The badge color reflects the most important signal, evaluated in priority order:
+The badge color reflects the pull request's lifecycle state:
 
 | State | Color | Condition |
 |---|---|---|
 | Draft | Gray | PR is in draft state |
 | Merged | Purple | PR has been merged |
 | Closed | Red | PR was closed without merging |
-| Checks failing | Red | Any CI check has failed |
-| Changes requested | Yellow | A reviewer requested changes |
-| Checks pending | Yellow (pulsing) | CI checks are still running |
-| Open (default) | Green | PR is open, no failing or pending checks, no blocking review |
+| Checks pending | Yellow (pulsing) | PR is open and CI checks are still running |
+| Open (default) | Green | PR is open and CI checks are not pending |
 
-When checks are pending on an open PR, the badge pulses to indicate activity.
+When checks are pending on an open PR, the badge pulses to indicate activity. Failing checks and requested changes do not change the badge color; they appear as a status icon overlaid on the badge (see [Badge icon](#badge-icon)).
 
 #### Badge icon
 
