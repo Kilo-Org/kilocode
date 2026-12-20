@@ -51,12 +51,15 @@ STDIO transport is ideal for:
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
-const server = new Server({ name: "local-server", version: "1.0.0" })
+const server = new Server(
+  { name: "local-server", version: "1.0.0" },
+  { capabilities: {} },
+)
 // Register tools...
 
 // Use STDIO transport
-const transport = new StdioServerTransport(server)
-transport.listen()
+const transport = new StdioServerTransport()
+await server.connect(transport)
 ```
 
 ## Streamable HTTP transport
@@ -115,7 +118,10 @@ import express from "express"
 const app = express()
 app.use(express.json())
 
-const server = new Server({ name: "remote-server", version: "1.0.0" })
+const server = new Server(
+  { name: "remote-server", version: "1.0.0" },
+  { capabilities: {} },
+)
 // Register tools...
 
 const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
@@ -183,12 +189,34 @@ import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js"
 import express from "express"
 
 const app = express()
-const server = new Server({ name: "remote-server", version: "1.0.0" })
-// Register tools...
+app.use(express.json())
 
-// Use SSE transport
-const transport = new SSEServerTransport(server)
-app.use("/mcp", transport.requestHandler())
+const transports = new Map<string, SSEServerTransport>()
+
+app.get("/mcp", async (req, res) => {
+  const server = new Server(
+    { name: "remote-server", version: "1.0.0" },
+    { capabilities: {} },
+  )
+  // Register tools...
+
+  // Each SSE connection gets its own transport and server instance
+  const transport = new SSEServerTransport("/mcp/messages", res)
+  transports.set(transport.sessionId, transport)
+  res.on("close", () => transports.delete(transport.sessionId))
+  await server.connect(transport)
+})
+
+app.post("/mcp/messages", async (req, res) => {
+  const sessionId = req.query.sessionId
+  const transport = typeof sessionId === "string" ? transports.get(sessionId) : undefined
+  if (!transport) {
+    res.status(400).send("Unknown sessionId")
+    return
+  }
+  await transport.handlePostMessage(req, res, req.body)
+})
+
 app.listen(3000, () => {
   console.log("MCP server listening on port 3000")
 })
