@@ -60,7 +60,7 @@ export interface SessionContextValue {
   messages: Accessor<Message[]>
 
   // Transient in-chat notices for the current session (not persisted history)
-  transientErrors: Accessor<TransientNotice[]>
+  transientErrors: (sessionID?: string) => TransientNotice[]
 
   // Messages for current session with soft-reverted turns hidden
   visibleMessages: Accessor<Message[]>

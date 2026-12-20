@@ -28,12 +28,19 @@ describe("transient in-chat notices", () => {
     expect(store.session?.[0]?.id).toStartWith("transient:policy:")
   })
 
-  it("replaces an earlier transient notice instead of stacking notices", () => {
+  it("keeps one notice per kind when a different kind arrives", () => {
     const { store, controller } = setup()
     controller.add("session", "model", { message: "Select model", reason: "model_unavailable" })
     controller.add("session", "policy", { message: "Update Kilo.", reason: "policy_update_required" })
+    expect(store.session?.map((notice) => notice.kind)).toEqual(["model", "policy"])
+  })
+
+  it("replaces an earlier notice of the same kind", () => {
+    const { store, controller } = setup()
+    controller.add("session", "model", { message: "Select model", reason: "model_unavailable" })
+    controller.add("session", "model", { message: "Unavailable model", reason: "model_unavailable" })
     expect(store.session).toHaveLength(1)
-    expect(store.session?.[0]?.kind).toBe("policy")
+    expect(store.session?.[0]?.message).toBe("Unavailable model")
   })
 
   it("clears a notice when the policy resolves", () => {
@@ -67,8 +74,10 @@ describe("transient in-chat notices", () => {
   it("clears only model notices when a model is selected", () => {
     const { store, controller } = setup()
     controller.add("session", "model", { message: "Select model", reason: "model_unavailable" })
+    controller.add("session", "policy", { message: "Update Kilo.", reason: "policy_update_required" })
     controller.clear("session", ["model"])
-    expect(store.session).toHaveLength(0)
+    expect(store.session).toHaveLength(1)
+    expect(store.session?.[0]?.kind).toBe("policy")
   })
 
   it("skips sessions that cannot render transient chat notices", () => {

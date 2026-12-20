@@ -36,7 +36,9 @@ export function createTransientErrors(input: {
     },
     add(sessionID: string, kind: TransientErrorKind, data: { message: string; reason: string }): boolean {
       if (!sessionID || sessionID === COMPOSER || sessionID.startsWith("cloud:")) return false
+      const current = input.notices()[sessionID] ?? []
       input.set(sessionID, [
+        ...current.filter((notice) => notice.kind !== kind),
         {
           id: transientErrorID(kind),
           sessionID,

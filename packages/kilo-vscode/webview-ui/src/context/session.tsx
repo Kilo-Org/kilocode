@@ -1402,15 +1402,14 @@ export const SessionProvider: ParentComponent = (props) => {
   function handleMessageCreated(message: Message) {
     if (transcriptDropped(message.sessionID)) return
     if (message.role === "assistant") clearSessionDraftDiscarded(message.sessionID)
-    transient.clear(message.sessionID)
     // Message confirmed by server — no longer optimistic.
     // Keep placeholder parts until their canonical part.updated events arrive.
     // The message.updated SSE event does not include parts, so clearing them
     // here makes a queued prompt render only its status during that gap.
     const pending = pendingOptimistic.get(message.sessionID)
-    pending?.delete(message.id)
-
+    const confirmed = pending?.delete(message.id) === true
     const exists = (store.messages[message.sessionID] ?? []).some((msg) => msg.id === message.id)
+    if (!exists || confirmed) transient.clear(message.sessionID)
     setStore("messages", message.sessionID, (msgs = []) => {
       if (message.sessionErrorID && msgs.some((msg) => msg.sessionErrorID === message.sessionErrorID)) return msgs
       const current = withoutResolvedSessionErrors(msgs, [message])
@@ -2214,24 +2213,17 @@ export const SessionProvider: ParentComponent = (props) => {
   function available(selection: ModelSelection | null, scope?: string): selection is ModelSelection {
     const env = environment()
     const resolved = resolveModelSelection({ ...env, session: selection })
-    if (selection && resolved?.providerID === selection.providerID && resolved.modelID === selection.modelID)
-      return true
-    const toast = unavailableModelToast(selection, env.providers, provider.kiloUnavailable(), language.t)
     const target = scope ?? currentSessionID() ?? draftSessionID()
+    if (selection && resolved?.providerID === selection.providerID && resolved.modelID === selection.modelID) {
+      if (target) transient.clear(target, ["model"])
+      return true
+    }
+    const toast = unavailableModelToast(selection, env.providers, provider.kiloUnavailable(), language.t)
     const notice = [toast.title, toast.description].filter(Boolean).join(": ")
     if (target && notice && transient.add(target, "model", { message: notice, reason: "model_unavailable" }))
       return false
     showToast(toast)
     return false
-  }
-
-  function prepareDraft(sid: string | undefined, draftID: string | undefined, preview: string | null) {
-    const draft = preview ? draftID : (draftID ?? mintDraft(sid, undefined, false))
-    if (!preview && !sid && draft && (!draftID || draftSessionID() === draft)) {
-      setUserClearedSession(false)
-      setDraftSessionID(draft)
-    }
-    return { draft, scope: preview ? (draftID ?? sid) : (draft ?? sid ?? draftSessionID()) }
   }
 
   function sendMessage(
@@ -2254,17 +2246,17 @@ export const SessionProvider: ParentComponent = (props) => {
     const messageID = Identifier.ascending("message")
 
     const sid = origin === undefined ? currentSessionID() : (origin ?? undefined)
+    const selection = providerID && modelID ? { providerID, modelID } : selected(draftID ?? sid)
+    if (!available(selection, draftID ?? sid ?? draftSessionID())) return false
+    recordModelUsage(selection.providerID, selection.modelID)
     const preview = sid?.startsWith("cloud:")
       ? sid.slice("cloud:".length)
       : origin === undefined
         ? cloudPreviewId()
         : null
-    const selection = providerID && modelID ? { providerID, modelID } : selected(draftID ?? sid)
-    const prepared = prepareDraft(sid, draftID, preview)
-    if (!available(selection, prepared.scope)) return false
-    recordModelUsage(selection.providerID, selection.modelID)
     if (preview) {
-      const settings = submission(prepared.scope, selection)
+      const scope = draftID ?? sid
+      const settings = submission(scope, selection)
       vscode.postMessage({
         type: "importAndSend",
         cloudSessionId: preview,
@@ -2284,7 +2276,7 @@ export const SessionProvider: ParentComponent = (props) => {
 
     dismiss(sid)
 
-    const effectiveDraftID = mintDraft(sid, prepared.draft, false)
+    const effectiveDraftID = mintDraft(sid, draftID, false)
     const scope = effectiveDraftID ?? sid
     if (scope) {
       if (!sid && (!draftID || draftSessionID() === scope)) {
@@ -2772,8 +2764,8 @@ export const SessionProvider: ParentComponent = (props) => {
     return id ? store.messages[id] || [] : []
   }
 
-  const transientErrors = () => {
-    const id = currentSessionID() ?? draftSessionID()
+  const transientErrors = (sessionID?: string) => {
+    const id = sessionID ?? currentSessionID() ?? draftSessionID()
     return id ? (notices[id] ?? []) : []
   }
 

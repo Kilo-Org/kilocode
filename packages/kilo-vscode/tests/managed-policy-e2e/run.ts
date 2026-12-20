@@ -1919,7 +1919,10 @@ async function runReloadScenario(id: string, executable: string, extensions: str
       await openShieldHint()
       const restoredText = await waitForValue(
         () => bodyText(chatTarget.body),
-        (text) => text.trim().length > 0 && /Auto-approve is (enabled|disabled)\./i.test(text),
+        (text) =>
+          text.trim().length > 0 &&
+          /Auto-approve is (enabled|disabled)\./i.test(text) &&
+          !/Your organization does not allow unrestricted mode\./i.test(text),
         10_000,
         "auto-approve tooltip after /reload",
       )
