@@ -22,12 +22,12 @@ When you sign up for Kilo Code, you can start immediately with free models, or a
 
 Kilo Code offers a streamlined registration that connects you directly to frontier coding models:
 
-1. **Start Registration:** Click "Try Kilo Code for Free" in the extension
-2. **Sign In:** Use your Google account to sign in at kilo.ai
-3. **Authorize VS Code:**
-   - kilo.ai will prompt you to open Visual Studio Code
-   - For web-based IDEs, you'll copy the API key manually instead
-4. **Complete Setup:** Allow VS Code to open the authorization URL when prompted
+1. **Open Kilo Profile:** Open the **Profile** view in the VS Code extension.
+2. **Start Sign-In:** Click **Login with Kilo Code**. The extension shows a verification URL, a one-time code, a QR code, and a countdown.
+3. **Approve in Your Browser:** Open the verification URL or scan the QR code, sign in with your Kilo account, and enter the one-time code when prompted.
+4. **Return to VS Code:** After you approve the sign-in in your browser, the extension completes sign-in automatically.
+
+Remote VS Code windows (SSH, containers, and Codespaces) use the same code-based device authorization and forward approval links to your local browser. For details, see [Authentication](/docs/getting-started/setup-authentication).
 
 <!-- <img src="/img/setting-up/signupflow.gif" alt="Sign up and registration flow with Kilo Code" width="600" /> -->
 
