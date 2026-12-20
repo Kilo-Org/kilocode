@@ -16,7 +16,7 @@ Seb AI is not yet in Kilo Code's built-in provider catalog, so it is added as a 
 2.  **Navigate to Settings:** Open **Settings** and find the **API Key Generator**.
 3.  **Create a Key:** Generate a key and copy it. Store it securely — treat it like a password.
 
-No credit card is required for the free models (`seb-ai-s1-mini`, `seb-ai-s1`, `seb-ai-s1-pro`, `seb-ai-s2`, `seb-ai-coder`).
+No credit card is required for the free models (`seb-ai-s1-mini`, `seb-ai-s1`, `seb-ai-s1-pro`, `seb-ai-s2`, `seb-ai-coder`, `seb-ai-s3`).
 
 ## Configuration in Kilo Code
 
