@@ -26,7 +26,7 @@ These changes affect existing v1 setups immediately on first run:
 
 | Area | Kilo v1 | Kilo v2 | Action on Day 1 |
 |---|---|---|---|
-| External directory access | Prompted before accessing paths outside the project | `external_directory` is `allow` by default on `code` | Add `{ "action": "external_directory", "resource": "*", "effect": "ask" }` to `permissions` if you want v1's prompt back. |
+| External directory access | Prompted before accessing paths outside the project | `external_directory` defaults to `ask` on `code`, with built-in `allow` rules only for Kilo-managed directories | Existing behavior is preserved. Add an `allow` rule for a specific `external_directory` resource to grant access without prompting. |
 | Workflows folder | `.kilo/workflows/*.md` | Existing project workflows remain available as slash commands. An explicit command with the same name wins. | Keep existing workflows in place. Use `.kilo/commands/` for new commands. `@file` references in command templates are no longer auto-expanded. |
 | Built-in agents | `code`, `architect`, `ask`, `debug`, `orchestrator` | Primary picker shows `code`, `ask`, `debug`, `plan` (`build` aliases `code`; `orchestrator` is hidden from the picker and kept read-only for existing sessions) | Use `plan` instead of `architect`. Delegate parallel work with `subagent` directly from `code`. |
 | Permissions and tool names | `permission` object (`bash`, `task`, `write`, `patch`) | Ordered `permissions` array where the last match wins; `write` and `patch` are `edit`, while `bash` and `task` keep the same action names | Old `permission` still loads. When writing new rules, put broad `"*"` rules first and use `bash`, `task`, and `edit`. |

@@ -143,7 +143,7 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
 - Unmatched actions prompt (`ask`).
 - A `deny` on `resource: "*"` hides that tool from the model.
 - Top-level `permissions` apply to every agent. A broad top-level `allow` cannot widen `ask` or `plan`; use that agent's own `permissions` for an explicit exception. You can restrict `explore`'s shell rules but cannot widen them.
-- `external_directory` defaults to `allow` on `code` in v2. Add `{ "action": "external_directory", "resource": "*", "effect": "ask" }` to restore the v1 prompt.
+- `external_directory` defaults to `ask` on `code` in v2. Built-in `allow` rules apply only to Kilo-managed directories, such as the config, temporary, skill, and reference directories. Add an `allow` rule for a specific `external_directory` resource if you want to grant access without prompting.
 - MCP tools match `<server>_<tool>` (for example `github_*`).
 - With local project config enabled, `.kilocodeignore` can deny `read` and `edit` (including writes and patches) even when a permission rule allows them. It does not filter shell commands or search results.
 
@@ -154,7 +154,7 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 | Key | Effect |
 |---|---|
 | `indexing` | Configures codebase indexing and `semantic_search` (`enabled`, `provider`, `model`, `vectorStore`: `lancedb` or `qdrant`, search tuning). See [Codebase Indexing](/docs/customize/context/codebase-indexing). |
-| `sandbox` | `{ enabled, network: "allow"\|"deny", writable_paths, allowed_hosts }`. Only global config (or `KILO_CONFIG_CONTENT`) can set `writable_paths` and `allowed_hosts`; project configs can only enable the sandbox or tighten `network` to `"deny"`. See [Sandboxing](/docs/getting-started/settings/sandboxing). |
+| `sandbox` | `{ enabled, network: "allow"\|"deny", writable_paths, allowed_hosts }`. Only global config can set `writable_paths` and `allowed_hosts`; `KILO_CONFIG_CONTENT` is treated as local config and strips those fields. Project and inline configs can only enable the sandbox or tighten `network` to `"deny"`. See [Sandboxing](/docs/getting-started/settings/sandboxing). |
 | `session_sync` | Default on (global config only). Syncs signed-in sessions; manage with `kilo sync status\|enable\|disable\|flush`. |
 | `retention` | Opt-in cleanup of old local sessions. Set `retention.enabled` to `true` in the global config; `retention.maxAgeDays` defaults to `30`. A recent or active session protects its session tree. |
 | `remote_control` | Allows Kilo Cloud to drive local sessions (also `/remote` or `kilo remote`). |
@@ -164,7 +164,8 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 | `commit_message` | `{ "prompt": "..." }` overrides the commit-message generation prompt. |
 | `reasoning_display` | `expanded`, `preview`, or `headline` (`auto_collapse_reasoning` is deprecated). |
 | `terminal_command_display`, `code_edit_display`, `mcp_tool_display`, `code_mode_display` | `expanded` or `collapsed` for VS Code chat tool cards. |
-| `auto_approve` | Global config only. Persists auto-approve state across clients (`/auto-approve` or `Ctrl+Alt+A`). Project config can narrow with `false`, never enable it. Explicit denies and interactive prompts still apply. |
+
+Saved auto-approve (`/auto-approve` or `Ctrl+Alt+A`) is not a config key. Toggling it persists a global allow-all permission rule (`permission` `"*"` -> `"*"` -> `allow`) shared across clients. Project rules can narrow that rule, and explicit `deny` rules and interactive prompts still apply. A managed policy can prevent enabling saved auto-approve.
 
 ## Terminal client settings (`cli.json`)
 
