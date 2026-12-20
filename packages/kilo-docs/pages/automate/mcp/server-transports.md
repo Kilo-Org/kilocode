@@ -51,12 +51,15 @@ STDIO transport is ideal for:
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
-const server = new Server({ name: "local-server", version: "1.0.0" })
+const server = new Server(
+  { name: "local-server", version: "1.0.0" },
+  { capabilities: { tools: {} } },
+)
 // Register tools...
 
 // Use STDIO transport
-const transport = new StdioServerTransport(server)
-transport.listen()
+const transport = new StdioServerTransport()
+await server.connect(transport)
 ```
 
 ## Streamable HTTP transport
@@ -115,14 +118,28 @@ import express from "express"
 const app = express()
 app.use(express.json())
 
-const server = new Server({ name: "remote-server", version: "1.0.0" })
+const server = new Server(
+  { name: "remote-server", version: "1.0.0" },
+  { capabilities: { tools: {} } },
+)
 // Register tools...
 
 const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
 await server.connect(transport)
 
 app.post("/mcp", async (req, res) => {
-  await transport.handleRequest(req, res, req.body)
+  try {
+    await transport.handleRequest(req, res, req.body)
+  } catch (error) {
+    console.error("Error handling MCP request:", error)
+    if (!res.headersSent) {
+      res.status(500).json({
+        jsonrpc: "2.0",
+        error: { code: -32603, message: "Internal server error" },
+        id: null,
+      })
+    }
+  }
 })
 
 app.listen(3000, () => {
@@ -183,12 +200,49 @@ import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js"
 import express from "express"
 
 const app = express()
-const server = new Server({ name: "remote-server", version: "1.0.0" })
-// Register tools...
+app.use(express.json())
 
-// Use SSE transport
-const transport = new SSEServerTransport(server)
-app.use("/mcp", transport.requestHandler())
+const transports = new Map<string, SSEServerTransport>()
+
+app.get("/mcp", async (req, res) => {
+  const server = new Server(
+    { name: "remote-server", version: "1.0.0" },
+    { capabilities: { tools: {} } },
+  )
+  // Register tools...
+
+  // Each SSE connection gets its own transport and server instance
+  const transport = new SSEServerTransport("/mcp/messages", res)
+  transports.set(transport.sessionId, transport)
+  res.on("close", () => transports.delete(transport.sessionId))
+  try {
+    await server.connect(transport)
+  } catch (error) {
+    transports.delete(transport.sessionId)
+    console.error("Error connecting MCP transport:", error)
+    if (!res.headersSent) {
+      res.status(500).send("Failed to connect transport")
+    }
+  }
+})
+
+app.post("/mcp/messages", async (req, res) => {
+  const sessionId = req.query.sessionId
+  const transport = typeof sessionId === "string" ? transports.get(sessionId) : undefined
+  if (!transport) {
+    res.status(400).send("Unknown sessionId")
+    return
+  }
+  try {
+    await transport.handlePostMessage(req, res, req.body)
+  } catch (error) {
+    console.error("Error handling MCP message:", error)
+    if (!res.headersSent) {
+      res.status(500).send("Failed to handle message")
+    }
+  }
+})
+
 app.listen(3000, () => {
   console.log("MCP server listening on port 3000")
 })
