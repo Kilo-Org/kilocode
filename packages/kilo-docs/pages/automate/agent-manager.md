@@ -105,12 +105,13 @@ Agent Manager worktree defaults belong to a repository. Open a project's setting
 
 The **Worktree Setup Script** control opens or creates the setup script for the selected repository. See [Setup Scripts](#setup-scripts) for supported filenames and execution behavior.
 
-### Branch naming
+### Application-wide settings
 
-The same settings tab has two application-wide controls:
+The same settings tab has three application-wide controls:
 
 - **Automatic branch naming** is on by default. Kilo names a branch once the conversation describes a clear task. It does not rename explicitly named or published branches.
 - **Branch prefix** adds a prefix such as `feature/` to automatically named branches. It is empty by default and does not affect explicit names.
+- **Pre-warm worktrees** is on by default. Kilo prepares a ready worktree in the background so new sessions start faster. It uses extra disk space for one checkout per open project.
 
 Use **Save** to apply these settings.
 
@@ -535,7 +536,7 @@ The project and worktree context owns document tabs, loaded content, and comment
 
 ## Browser previews
 
-Enable **Browser Automation** in **Settings > Experimental** to show the Browser panel. It is off by default. Open the panel with the **Browser** button and enter your local application's URL. Each session has its own browser, with developer tools and console diagnostics beside the preview.
+Enable **Integrated Browser** in **Settings > Experimental** to show the Browser panel. It is off by default. Open the panel with the **Browser** button and enter your local application's URL. Each session has its own browser, with developer tools and console diagnostics beside the preview.
 
 Use **Select element** to attach an element reference to your next message. It includes enough page context for Kilo to identify the element, plus a source file and line when the page provides a verifiable location. Add your instruction before sending it.
 
@@ -726,7 +727,8 @@ Closing a managed worktree removes it from Agent Manager, deletes its `.kilo/wor
 | `Cmd+Shift+M` | `Ctrl+Shift+M` | Open / focus Agent Manager (works from anywhere) |
 | `Cmd+N` | `Ctrl+N` | Configure a new worktree |
 | `Cmd+Shift+N` | `Ctrl+Shift+N` | Create a new worktree immediately |
-| `Cmd+Shift+O` | `Ctrl+Shift+O` | Import/open worktree |
+| `Cmd+Shift+O` | `Ctrl+Shift+O` | Open selected worktree in VS Code |
+| `Cmd+Shift+R` | `Ctrl+Shift+R` | Open pull request panel |
 | `Cmd+Shift+W` | `Ctrl+Shift+W` | Close current worktree |
 | `Cmd+T` | `Ctrl+T` | New agent session tab in worktree |
 | `Cmd+W` | `Ctrl+W` | Close the focused tab or terminal; the last side terminal hides instead of stopping |
