@@ -72,7 +72,7 @@ By default Ollama truncates prompts to a very short length, [as documented here]
 
 You need to have at least 32k to get decent results, but increasing the context size increases memory usage and may decrease performance, depending on your hardware.
 
-To configure the context window, set "Context Window Size (num_ctx)" in the API Provider settings.
+To configure the context window for a model, set `limit.context` under `provider.ollama.models.<model>` in your `kilo.json` config file. See [Token Limits](/docs/code-with-ai/agents/custom-models#token-limits-limit) for details.
 
 ### Configure the Timeout
 
@@ -100,7 +100,9 @@ Use `ollama/<model_name>` for the selected model. If you see `ollama-cloud/...`,
 {
   "provider": {
     "ollama": {
-      "baseURL": "http://localhost:11434/v1",
+      "options": {
+        "baseURL": "http://127.0.0.1:11434/v1",
+      },
     },
   },
 }
