@@ -55,7 +55,7 @@ On seat-based Teams and Enterprise plans, members draw from the organization's s
 **Step 2: Kilo Setup**
 
 1. **Create organization** at [app.kilo.ai](https://app.kilo.ai)
-2. **Subscribe to Teams ($15/user/month)** or **Enterprise ([Contact Sales](https://kilo.ai/contact-sales))**
+2. **Subscribe to Teams ($15/user/month billed annually, or $18/user/month billed monthly)** or **Enterprise ([Contact Sales](https://kilo.ai/contact-sales))**
 3. **Configure team settings** and usage policies
 4. **Purchase initial AI credits** based on usage estimates
 
