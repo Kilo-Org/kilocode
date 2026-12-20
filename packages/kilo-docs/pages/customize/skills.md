@@ -448,7 +448,9 @@ When designing REST APIs, follow these conventions:
 {% tabs %}
 {% tab label="VSCode" %}
 
-The new platform does not have a marketplace UI yet. You can find and share skills through:
+Open the **Marketplace** from the Kilo sidebar in VS Code to browse and install skills. For details, see [Marketplace](/docs/customize/marketplace).
+
+You can also find and share skills through:
 
 - **[Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace)** — Browse community skills on GitHub and manually download them into your skills directory
 - **[Agent Skills Specification](https://agentskills.io/home)** — The open specification that skills follow, enabling interoperability across different AI agents
@@ -457,7 +459,7 @@ The new platform does not have a marketplace UI yet. You can find and share skil
 {% /tab %}
 {% tab label="CLI" %}
 
-The new platform does not have a marketplace UI yet. You can find and share skills through:
+Install skills from the Marketplace in the VS Code extension, or find and share them manually through:
 
 - **[Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace)** — Browse community skills on GitHub and manually download them into your skills directory
 - **[Agent Skills Specification](https://agentskills.io/home)** — The open specification that skills follow, enabling interoperability across different AI agents
@@ -537,12 +539,12 @@ Have you created a skill that others might find useful? Share it with the commun
 {% tabs %}
 {% tab label="VSCode" %}
 
-While the new platform does not yet have a built-in marketplace UI, skills from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) can be manually downloaded into your `.kilo/skills/` directory or loaded via `skills.urls` in config.
+Skills from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) can be browsed and installed through the [Marketplace](/docs/customize/marketplace) in VS Code, or manually downloaded into your `.kilo/skills/` directory or loaded via `skills.urls` in config.
 
 {% /tab %}
 {% tab label="CLI" %}
 
-While the new platform does not yet have a built-in marketplace UI, skills from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) can be manually downloaded into your `.kilo/skills/` directory or loaded via `skills.urls` in config.
+Skills can be installed from the Marketplace in the VS Code extension, or manually from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) by downloading them into your `.kilo/skills/` directory or loading them via `skills.urls` in config.
 
 {% /tab %}
 {% /tabs %}
