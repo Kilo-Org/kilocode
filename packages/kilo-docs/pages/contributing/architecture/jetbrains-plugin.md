@@ -60,14 +60,16 @@ Frontend calls RPC from coroutines, not Event Dispatch Thread (EDT). Swing creat
 
 ## Bundled CLI lifecycle
 
-Backend extracts CLI resource from plugin JAR into IntelliJ system path:
+Backend extracts the bundled `kilo-cli.zip` resource from the plugin JAR into a version- and platform-scoped directory under the IntelliJ system path:
 
 ```text
-<PathManager.getSystemPath()>/kilo/bin/kilo
-<PathManager.getSystemPath()>/kilo/bin/kilo.exe   # Windows
+<PathManager.getSystemPath()>/kilo/repo-cli/<cli-version>/<platform>/bin/kilo
+<PathManager.getSystemPath()>/kilo/repo-cli/<cli-version>/<platform>/bin/kilo.exe   # Windows
 ```
 
-It chooses platform resource by OS and CPU architecture, reuses extracted binary when resource size matches, and can force re-extraction during reinstall flow. This editor-owned child is separate from detached local daemon managed by `kilo daemon`.
+`<platform>` combines OS and CPU architecture, such as `darwin-arm64` or `linux-x64`. Extraction writes a `.complete` marker next to the platform directory. The cached binary is reused only when both the executable and the `.complete` marker exist; the reinstall flow can force re-extraction even when the cache is complete. Extraction also prunes stale version directories under `kilo/repo-cli/`. When no bundled archive is available, the downloader falls back to the pinned CLI cache under `<PathManager.getSystemPath()>/kilo/cli/<cli-version>/<platform>/bin/kilo` (`kilo.exe` on Windows), verifies the archive SHA-256, and records the digest in its `.complete` marker.
+
+This editor-owned child is separate from detached local daemon managed by `kilo daemon`.
 
 | Area | Behavior |
 |---|---|
