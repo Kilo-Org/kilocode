@@ -22,7 +22,7 @@ sidebar_label: CLōD
 {% tab label="VSCode" %}
 
 1. Open **Settings** (gear icon) and go to the **Providers** tab.
-2. Select **OpenAI Compatible** (or **CLōD** once synced from the models.dev catalog).
+2. Scroll to the bottom and click **Custom provider**, then set **Provider API** to **OpenAI Compatible**. Once CLōD is in the models.dev catalog, you can instead click **Show more providers** and select **CLōD**.
 3. Set the **Base URL** to `https://api.clod.io/v1`.
 4. Paste your CLōD API key.
 5. Enter a model ID such as `clod/deepseek-v4p1-flash` (or `clod/gemma-4-31b-it` for the free tier).
@@ -30,7 +30,7 @@ sidebar_label: CLōD
 {% /tab %}
 {% tab label="CLI" %}
 
-Set `CLOD_API_KEY` in your environment and configure an OpenAI-compatible provider entry in `~/.config/kilo/kilo.json` or `./kilo.json`:
+Set `CLOD_API_KEY` in your environment and configure an OpenAI-compatible provider entry in `~/.config/kilo/kilo.json` or `./kilo.json`. The example reads the key through the provider-level `"env"` field, which works in both global and project config (`{env:CLOD_API_KEY}` inside `apiKey` only resolves in trusted config such as the global `~/.config/kilo/kilo.json`):
 
 ```bash
 export CLOD_API_KEY="your-api-key"
@@ -41,16 +41,18 @@ export CLOD_API_KEY="your-api-key"
   "provider": {
     "clod": {
       "npm": "@ai-sdk/openai-compatible",
+      "env": ["CLOD_API_KEY"],
       "options": {
-        "baseURL": "https://api.clod.io/v1",
-        "apiKey": "{env:CLOD_API_KEY}"
+        "baseURL": "https://api.clod.io/v1"
       },
       "models": {
         "clod/deepseek-v4p1-flash": {
-          "name": "DeepSeek V4.1 Flash"
+          "name": "DeepSeek V4.1 Flash",
+          "limit": { "context": 1000000, "output": 32768 }
         },
         "clod/gemma-4-31b-it": {
-          "name": "Gemma 4 31B IT (Free)"
+          "name": "Gemma 4 31B IT (Free)",
+          "limit": { "context": 256000 }
         }
       }
     }
