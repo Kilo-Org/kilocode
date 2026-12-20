@@ -80,7 +80,7 @@ Not every hosted flow launches Cloud Agent. Shared services also route model req
 | Family | Primary services | Role |
 |---|---|---|
 | Session execution | `cloud-agent-next`{% linebreak /%}`session-ingest`{% linebreak /%}`git-token-service`{% linebreak /%}`notifications` | Hosted coding sessions, session ingestion, repository credentials, and completion push |
-| Automation | `code-review-infra`{% linebreak /%}`auto-triage-infra`{% linebreak /%}`auto-fix-infra`{% linebreak /%}`security-auto-analysis`{% linebreak /%}`security-sync`{% linebreak /%}`webhook-agent-ingest` | Queue-backed review, triage, fix, security, and configured trigger flows |
+| Automation | `code-review-infra`{% linebreak /%}`security-auto-analysis`{% linebreak /%}`security-sync`{% linebreak /%}`webhook-agent-ingest` | Queue-backed review, security, and configured trigger flows |
 | Real-time chat | `kilo-chat`{% linebreak /%}`event-service`{% linebreak /%}`notifications` | Conversation state, WebSocket delivery, and mobile push |
 | Multi-agent orchestration | `gastown`{% linebreak /%}`wasteland` | Town execution and collaborative commons |
 | Evaluation and operations | `o11y`{% linebreak /%}`kilo-ops`{% linebreak /%}`model-eval-ingest` | Metrics, alerts, operations, and model-evaluation ingestion |
@@ -157,8 +157,6 @@ flowchart TB
 |---|---|
 | Kilo Bot | Launches Cloud Agent for requested repository work |
 | Code Review | Runs queued review sessions through Cloud Agent |
-| Auto Triage | Can classify issue without Cloud Agent during duplicate check; launches Cloud Agent when classification session is needed |
-| Auto Fix | Launches Cloud Agent to create issue-fix pull request |
 | Security Agent | Runs model triage in `security-auto-analysis`; launches Cloud Agent only for selected deep analysis |
 | Webhook Agent Ingest | Delivers configured prompt to Cloud Agent |
 
@@ -195,7 +193,7 @@ flowchart TB
   end
 ```
 
-PostgreSQL holds owner-scoped findings, analysis queue rows, owner pause or block state, Security Agent configuration, and audit records. See [Automation Services](/docs/contributing/architecture/automation-services#security-agent) for queue lifecycle and its static-source limitation, and [Cloud Security](/docs/contributing/architecture/cloud-security#security-agent-sync-and-cleanup) for trust boundaries.
+PostgreSQL holds owner-scoped findings, analysis queue rows, owner pause or block state, Security Agent configuration, and audit records. Scheduled sync enqueues eligible findings for auto-analysis. See [Automation Services](/docs/contributing/architecture/automation-services#security-agent) for queue lifecycle, and [Cloud Security](/docs/contributing/architecture/cloud-security#security-agent-sync-and-cleanup) for trust boundaries.
 
 ## Chat events and notifications
 
@@ -283,7 +281,7 @@ Paths below are relative to [`Kilo-Org/cloud`](https://github.com/Kilo-Org/cloud
 |---|---|
 | Cloud Agent session service and bindings | `services/cloud-agent-next/`{% linebreak /%}`services/cloud-agent-next/wrangler.jsonc` |
 | Session ingestion and Git tokens | `services/session-ingest/`{% linebreak /%}`services/git-token-service/` |
-| Automation Workers | `services/code-review-infra/`{% linebreak /%}`services/auto-triage-infra/`{% linebreak /%}`services/auto-fix-infra/`{% linebreak /%}`services/webhook-agent-ingest/` |
+| Automation Workers | `services/code-review-infra/`{% linebreak /%}`services/webhook-agent-ingest/` |
 | Security Agent | `apps/web/src/lib/security-agent/`{% linebreak /%}`services/security-auto-analysis/`{% linebreak /%}`services/security-sync/` |
 | Chat, events, and notifications | `services/kilo-chat/`{% linebreak /%}`services/event-service/`{% linebreak /%}`services/notifications/` |
 | Multi-agent orchestration | `services/gastown/`{% linebreak /%}`services/wasteland/` |

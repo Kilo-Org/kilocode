@@ -23,7 +23,7 @@ Automation state and credentials are scoped to owner where supported. Owner is p
 |---|---|
 | Owner scope | Personal user owner or organization owner, handled separately where supported |
 | Source-control target | GitHub is primary across automation; GitLab target support exists in selected paths |
-| Command ingress | GitHub, Slack, and Linear command surfaces are distinct from target repository support |
+| Command ingress | GitHub, Slack, Linear, and Discord command surfaces are distinct from target repository support |
 | Credentials | Web control plane resolves user, bot, or installation token and passes scoped access to Worker or Cloud Agent |
 | Callback auth | Workers use internal secrets, service bindings, or per-run callback secrets depending on flow |
 | Cloud Agent sandbox | Launches inherit policy-selected sandbox allocation and session-specific workspace paths; see [Cloud Agent](/docs/contributing/architecture/cloud-platform#cloud-agent) |
@@ -64,10 +64,8 @@ flowchart LR
 
 | Service | Trigger | Orchestration boundary | Execution target | Output or recovery |
 |---|---|---|---|---|
-| Kilo Bot | GitHub, Slack, or Linear command ingress | Web control plane bot libraries | Cloud Agent for requested repository work | Command response and coding-session result |
+| Kilo Bot | GitHub, Slack, Linear, or Discord command ingress | Web control plane bot libraries | Cloud Agent for requested repository work | Command response and coding-session result |
 | Code Review | Pull-request webhook or review dispatch | Database queue and `code-review-infra` Durable Object per review | Cloud Agent review session | Pull-request feedback; dispatch next waiting review |
-| Auto Triage | GitHub issue event or dispatch queue | Web duplicate check and `auto-triage-infra` Durable Object per ticket | Cloud Agent only when classification session is needed | Labels, status, callback, and timeout alarm |
-| Auto Fix | `kilo-auto-fix` label or dispatch rule | `auto-fix-infra` Durable Object per fix ticket | Cloud Agent branch and pull-request work | Pull request and lifecycle status callback |
 | Security Agent | Interactive or scheduled Dependabot sync plus analysis queue | `security-sync` and `security-auto-analysis` Workers | Model triage in `security-auto-analysis`; Cloud Agent only for selected deep analysis | Finding state, audit records, and stale-analysis cleanup |
 | Webhook Agent Ingest | HTTP webhook or scheduled alarm | `webhook-agent-ingest` queue and `TriggerDO` | Cloud Agent destination | Destination delivery and queue retry behavior |
 
@@ -77,8 +75,8 @@ Kilo Bot command ingress and repository target support are separate concerns.
 
 | Concern | Current static-source statement |
 |---|---|
-| Command ingress | GitHub, Slack, and Linear are current Kilo Bot command surfaces |
-| GitHub target | Supported across bot, review, triage, fix, security, and Cloud Agent paths |
+| Command ingress | GitHub, Slack, Linear, and Discord are current Kilo Bot command surfaces |
+| GitHub target | Supported across bot, review, security, and Cloud Agent paths |
 | GitLab target | Supported in selected Cloud Agent and bot context paths |
 | GitLab command ingress | GitLab repository support does not imply note or comment-triggered Kilo Bot commands |
 
@@ -99,30 +97,6 @@ Code Review queues pull-request work in database, enforces per-owner concurrency
 
 History: personal accounts had a default limit of 1 before balance-based tiers. The 1 or 3 tiers started on April 29, 2026 in [cloud pull request #2886](https://github.com/Kilo-Org/cloud/pull/2886).
 
-## Auto Triage
-
-Auto Triage classifies GitHub issues and applies labels or status updates. Duplicate check happens through web backend. Non-duplicate issues can launch Cloud Agent classification through prepare, initiate, and callback flow.
-
-| Concern | Behavior |
-|---|---|
-| Trigger | GitHub issue event or dispatch queue |
-| Duplicate check | Calls Next.js API and can complete without Cloud Agent |
-| Execution | Cloud Agent session runs structured classification prompt when needed |
-| Callback | `POST /tickets/:ticketId/classification-callback` with per-ticket secret |
-| Output | High-confidence classification applies labels such as `kilo-auto-fix` for downstream Auto Fix |
-| Recovery | Durable Object alarm marks stuck ticket failed |
-
-## Auto Fix
-
-Auto Fix receives dispatch requests when issues are selected for automated fixes. Durable Object manages fix session state, launches Cloud Agent, and reports status to backend.
-
-| Concern | Behavior |
-|---|---|
-| Trigger | Label or dispatch rule selects issue for fixing |
-| Orchestration | `AutoFixOrchestrator` owns fix session state |
-| Execution | Cloud Agent creates branch and pull request |
-| Output | Worker reports lifecycle updates to internal backend API |
-
 ## Security Agent
 
 Security Agent splits finding sync from analysis. Findings, queue rows, and owner state remain scoped to personal or organization owner.
@@ -131,11 +105,11 @@ Security Agent splits finding sync from analysis. Findings, queue rows, and owne
 |---|---|
 | Interactive finding sync | Web product checks owner integration permissions, fetches Dependabot alerts, normalizes results, and upserts findings |
 | Scheduled finding sync | `security-sync` six-hour cron selects enabled GitHub security-scan owners and emits one owner-level queue message per owner |
-| Scheduled sync consumer | `security-sync` filters owner repositories, resolves owner-scoped GitHub credentials through Git Token Service binding, and updates findings, SLA dates, and audit state through Hyperdrive |
+| Scheduled sync consumer | `security-sync` filters owner repositories, resolves owner-scoped GitHub credentials through Git Token Service binding, updates findings, SLA dates, and audit state through Hyperdrive, and enqueues eligible findings for auto-analysis |
 | Analysis lifecycle | `security-auto-analysis` claims queued analysis rows, runs model triage, and launches Cloud Agent only when deep analysis is needed |
 | Cleanup | Web cron reconciles stale `running` findings only when no matching queue row remains `pending` or `running` |
 
-Static source proves scheduled sync and separate auto-analysis infrastructure. It does not prove newly synced findings are automatically enqueued for analysis. See [Cloud Platform](/docs/contributing/architecture/cloud-platform#security-agent) for durable topology and [Cloud Security](/docs/contributing/architecture/cloud-security#security-agent-sync-and-cleanup) for trust boundaries.
+Scheduled sync enqueues eligible findings for auto-analysis. See [Cloud Platform](/docs/contributing/architecture/cloud-platform#security-agent) for durable topology and [Cloud Security](/docs/contributing/architecture/cloud-security#security-agent-sync-and-cleanup) for trust boundaries.
 
 ## Webhook Agent Ingest
 
@@ -169,8 +143,6 @@ Paths below are relative to [`Kilo-Org/cloud`](https://github.com/Kilo-Org/cloud
 |---|---|
 | Kilo Bot | `apps/web/src/lib/bot/`{% linebreak /%}`apps/web/src/lib/bots/`{% linebreak /%}`apps/web/src/lib/slack-bot/` |
 | Code Review | `apps/web/src/lib/code-reviews/`{% linebreak /%}`services/code-review-infra/` |
-| Auto Triage | `apps/web/src/lib/auto-triage/`{% linebreak /%}`services/auto-triage-infra/` |
-| Auto Fix | `apps/web/src/lib/auto-fix/`{% linebreak /%}`services/auto-fix-infra/` |
 | Security Agent | `apps/web/src/lib/security-agent/`{% linebreak /%}`services/security-sync/`{% linebreak /%}`services/security-auto-analysis/` |
 | Webhook Agent Ingest | `services/webhook-agent-ingest/` |
 | Cloud Agent | `services/cloud-agent-next/` |
