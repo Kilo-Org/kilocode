@@ -1164,7 +1164,7 @@ export function buildUiScenarios(): UiScenario[] {
       policy: doc(),
       expect: {
         text: /Complete the organization change in your browser\./i,
-        absentAfter: /Complete the organization change in your browser\./i,
+        absentAfter: /Complete the organization change in your browser\.|Managed Policy Second Org/i,
         textAfter: /Managed Policy E2E/i,
       },
       attribution: "n/a — cancelled switch keeps current organization",

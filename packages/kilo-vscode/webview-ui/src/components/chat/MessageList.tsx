@@ -891,6 +891,7 @@ export const MessageList: Component<MessageListProps> = (props) => {
           ref={autoScroll.contentRef}
           data-slot="message-list-content"
           class={isEmpty() ? "message-list-content-empty" : "message-list-content"}
+          classList={{ "has-transient-notices": session.transientErrors().length > 0 }}
         >
           <Show when={session.loading()}>
             <div class="message-list-loading" role="status">
@@ -994,19 +995,23 @@ export const MessageList: Component<MessageListProps> = (props) => {
               <For each={props.suggestions?.()}>{(req) => <SuggestBar request={req} />}</For>
             </Show>
           </Show>
-          <For each={session.transientErrors()}>
-            {(notice) => (
-              <ErrorDisplay
-                error={
-                  {
-                    name: notice.kind === "policy" ? "KiloAccountContextError" : "KiloModelUnavailableError",
-                    data: { message: notice.message, reason: notice.reason, source: notice.kind },
-                  } as unknown as ErrorDisplayProps["error"]
-                }
-                onLogin={server.goToLogin}
-              />
-            )}
-          </For>
+          <Show when={session.transientErrors().length > 0}>
+            <div class="chat-transient-notices">
+              <For each={session.transientErrors()}>
+                {(notice) => (
+                  <ErrorDisplay
+                    error={
+                      {
+                        name: notice.kind === "policy" ? "KiloAccountContextError" : "KiloModelUnavailableError",
+                        data: { message: notice.message, reason: notice.reason, source: notice.kind },
+                      } as unknown as ErrorDisplayProps["error"]
+                    }
+                    onLogin={server.goToLogin}
+                  />
+                )}
+              </For>
+            </div>
+          </Show>
         </div>
       </div>
 
