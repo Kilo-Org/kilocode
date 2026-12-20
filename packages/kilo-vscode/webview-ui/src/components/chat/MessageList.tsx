@@ -117,6 +117,7 @@ export const MessageList: Component<MessageListProps> = (props) => {
   const server = useServer()
   const vscode = useVSCode()
   const language = useLanguage()
+  const transientErrors = () => session.transientErrors?.() ?? []
 
   const autoScroll = createAutoScroll({
     working: () => session.status() !== "idle",
@@ -891,7 +892,7 @@ export const MessageList: Component<MessageListProps> = (props) => {
           ref={autoScroll.contentRef}
           data-slot="message-list-content"
           class={isEmpty() ? "message-list-content-empty" : "message-list-content"}
-          classList={{ "has-transient-notices": session.transientErrors().length > 0 }}
+          classList={{ "has-transient-notices": transientErrors().length > 0 }}
         >
           <Show when={session.loading()}>
             <div class="message-list-loading" role="status">
@@ -995,9 +996,9 @@ export const MessageList: Component<MessageListProps> = (props) => {
               <For each={props.suggestions?.()}>{(req) => <SuggestBar request={req} />}</For>
             </Show>
           </Show>
-          <Show when={session.transientErrors().length > 0}>
+          <Show when={transientErrors().length > 0}>
             <div class="chat-transient-notices">
-              <For each={session.transientErrors()}>
+              <For each={transientErrors()}>
                 {(notice) => (
                   <ErrorDisplay
                     error={
