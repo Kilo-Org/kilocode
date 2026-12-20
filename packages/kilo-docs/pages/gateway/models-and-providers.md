@@ -80,6 +80,10 @@ Highest performance and capability for any task. Frontier dynamically auto-route
 
 Session-aware routing that classifies each request by difficulty and routes to the cheapest model proven accurate enough for the task. When no confident routing decision can be made, requests fall back to `deepseek/deepseek-v4.1-flash-1017`.
 
+### `kilo-auto/balanced`
+
+Balanced auto-routing for matching prompts to suitable models and budgets. The underlying model is resolved server-side.
+
 ### `kilo-auto/free`
 
 Free with limited capability. No credits required. The resolved model is selected dynamically per session from a curated set of available free models; the mapping updates server-side as free model availability shifts.
@@ -96,6 +100,17 @@ Automatically routes to a small, fast model for lightweight background tasks (se
 |---|---|
 | Account has paid balance | `google/gemma-4-26b-a4b-it` |
 | No balance / free account | `google/gemma-4-26b-a4b-it:free` |
+
+### Custom routers
+
+Custom routers route across your own model pools. Select a router by its model ID:
+
+| Scope | Model ID |
+|---|---|
+| Personal | `kilo-auto/custom/<slug>` |
+| Organization | `kilo-auto/custom/org/<slug>` |
+
+Organization-scoped model catalogs serve organization custom routers with the `kilo-auto/custom/org/<slug>` form. See [Custom routers](/docs/code-with-ai/agents/auto-model#custom-routers) for configuration details.
 
 ### Example usage
 
