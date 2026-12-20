@@ -120,9 +120,9 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
 |---|---|---|
 | `permission` and `tools` | `permissions` | Ordered array of `{ action, resource, effect }` where the last match wins. Put broad `"*"` rules first. Only `write` and `patch` are renamed to `edit`; `bash` and `task` keep their action names. |
 | `agent` and `mode` | `agents` | `prompt` -> `system`, `disable` -> `disabled`, `maxSteps` -> `steps`, `model` + `variant` -> `provider/model#variant`. |
-| `small_model` | `agents.title.model` | Configures the model used for session titles. |
-| `command` | `commands` | `subtask` -> `subagent`. A model-only entry can change an existing command without repeating its template. |
-| `provider` | `providers` | `npm` -> `package` (with `aisdk:` prefix for AI SDK packages), `api` -> `settings.baseURL`, `options` split into `settings`, `headers`, `body`. |
+| `small_model` | Not converted | `small_model` is not migrated. To set the model used for session titles, configure `agents.title.model`. |
+| `command` | `commands` | Entries are copied unchanged, including `subtask`. A model-only entry can change an existing command without repeating its template. |
+| `provider` | `providers` | When `npm` is set, `api` becomes `{ type: "aisdk", package, url, settings }`: `package` keeps the `npm` value unchanged (no `aisdk:` prefix), `url` comes from `api`, and lowered `options` populate `settings`. Option headers and body move under `request` (`request.headers`, `request.body`). |
 | `mcp.<name>` | `mcp.servers.<name>` | `enabled: false` -> `disabled: true`; OAuth keys use `snake_case`. A numeric server `timeout` maps to `request` in milliseconds; use an object to set `startup` and `request` separately. |
 | `skills.{paths,urls}` | `skills` | Single ordered array of paths and URLs. |
 | `compaction.preserve_recent_tokens` | `compaction.keep.tokens` | `compaction.prune` is retained. `compaction.reserved` maps to an integer `compaction.buffer`. `tail_turns` and `threshold_percent` are not converted or retained. |
@@ -130,7 +130,7 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
 | `enabled_providers` / `disabled_providers` | `experimental.policies` | Expressed as `provider.use` allow/deny statements. |
 | `snapshot` | `snapshots` | Boolean value unchanged. |
 | `autoupdate` | `autoupdate` | Keeps its boolean or `"notify"` value unchanged. |
-| `attachment` | `media` | Nested `image` fields keep the same names. |
+| `attachment` | `attachments` | Nested `image` fields keep the same names. |
 | `reference` | `references` | Entry shapes unchanged. |
 
 ## Permissions quick rules
