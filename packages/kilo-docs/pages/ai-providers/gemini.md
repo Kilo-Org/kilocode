@@ -32,7 +32,7 @@ You can temporarily keep a Standard key working by restricting it to the Gemini 
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add Google Gemini and enter your API key.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
