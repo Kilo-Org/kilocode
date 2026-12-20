@@ -87,6 +87,20 @@ Once installed, `@kilocode-bot` is available on any issue or PR in the repositor
 
 ---
 
+## Changing the model
+
+The model used for `@kilocode-bot` mentions is controlled by the **AI Model** selector in the GitHub integration at [app.kilo.ai](https://app.kilo.ai). Open **Integrations** > **GitHub** and choose a model from the **AI Model** dropdown.
+
+- The selected model is saved per connected GitHub installation, so each installation can use a different model.
+- When no model is selected, Kilo uses **Auto Frontier** (`kilo-auto/frontier`).
+- Organization model access controls can restrict the available models or change which model is used for a mention.
+
+For organization installations, you need the **Owner**, **Admin**, or **Billing Manager** role to change the AI Model. The selected model must also pass your organization's Model Access Controls.
+
+Agent-only GitHub connections do not show the AI Model selector. For those connections, set the model in the Slack integration and Cloud Agent session model settings instead.
+
+---
+
 ## GitHub IP allow lists
 
 If your GitHub organization uses an IP allow list, ask Kilo support to enable fixed GitHub egress for your Kilo organization.
