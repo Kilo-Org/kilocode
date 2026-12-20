@@ -31,16 +31,16 @@ Claude models are then marked **BYOK** in the model picker when you use the **Ki
 | | Personal account | Organization |
 |---|---|---|
 | **Who can link or remove it** | You | Organization owners and admins |
-| **What it pays for** | Your Claude requests outside any organization | Every member's Claude requests, and Kilo services such as Code Reviews |
+| **What it pays for** | Your Claude requests outside any organization, unless you share the link with an organization | Every member's Claude requests, and Kilo services such as Code Reviews |
 
 An organization has one link for all its members, and organization requests use the link granted to the organization, not an unshared personal link. Personal and organization scopes can share a linked Claude account with each other, so an organization request can use a personal link after you share it with the organization. Linking a personal account replaces any Anthropic API key saved on your personal BYOK page.
 
 ## Billing
 
-- Anthropic bills your Claude organization. Kilo charges no credits for these requests.
+- Anthropic bills your Claude organization. When Anthropic bills a request, Kilo charges no credits for it.
 - Set or change the spend limit under [Linked platforms in Claude Console](https://platform.claude.com/linked-platforms).
 - If Anthropic declines billing, the request fails unless the optional **Fall back to Kilo credits** setting is enabled.
-- **Fall back to Kilo credits** is off by default and can be enabled on personal and organization BYOK pages. Organization owners and admins control the organization setting. When enabled, requests the link cannot serve continue through your saved BYOK routes and then Kilo credits. Kilo credits are spent only when this setting is enabled.
+- **Fall back to Kilo credits** is off by default and can be enabled on personal and organization BYOK pages. Organization owners and admins control the organization setting. When enabled, requests the link cannot serve continue through your saved BYOK routes and then Kilo credits.
 - Requests still run in Kilo's Anthropic organization, so your own organization's settings, such as data retention and encryption keys, do not apply.
 
 To stop using the link, choose **Remove from Kilo** on the card.
