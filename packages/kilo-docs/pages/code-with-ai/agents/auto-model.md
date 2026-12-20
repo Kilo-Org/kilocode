@@ -1,11 +1,11 @@
 ---
 title: "Auto Model"
-description: "Smart model routing that selects an AI model for each Auto Model tier"
+description: "Smart model routing that selects an AI model for each request"
 ---
 
 # Auto Model
 
-Auto Model is a smart routing system that selects an underlying model for each request. Each tier uses its own routing strategy so you can balance cost and capability to fit your needs.
+Auto Model is a smart routing system that selects an underlying model for each request. Platform Auto Model tiers route each request server-side in the Kilo Gateway, and custom routers let you define your own model pool and routing mode.
 
 | Tier | Best For | Pricing |
 |---|---|---|
@@ -17,9 +17,9 @@ Auto Model is a smart routing system that selects an underlying model for each r
 
 1. Select an Auto Model tier (e.g. `kilo-auto/frontier`) in the model dropdown
 2. Start working in any mode (Code, Architect, Debug, etc.)
-3. The system automatically routes your requests to the best model for that task
+3. Kilo Gateway classifies each request in context and routes it to the best model for the selected tier
 
-That's it. No configuration needed.
+Platform routing happens server-side per request in the Kilo Gateway. It does not depend on or switch with your client mode, and no configuration is needed.
 
 You can see which underlying models are used, as well as the cost, in the expanded model picker. Model mapping information is also available on the [Gateway Model page](/docs/gateway/models-and-providers#kilo-autofrontier).
 
@@ -29,15 +29,15 @@ The underlying models behind each Auto Model tier are updated server-side as bet
 
 ## Tiers
 
-- **Frontier** — Routes to the latest and most capable paid models. Uses different models for reasoning-heavy tasks (planning, architecture, debugging) versus implementation tasks (coding, building, exploring), pairing the right capability to each type of work.
-- **Efficient** — Session-aware routing that classifies the difficulty of each request in real time and routes it to the cheapest model proven accurate enough for that task, based on Kilo's continuously-run benchmarks. Routine work stays lean while harder tasks get a more capable model. Because it watches your session in context, it keeps using a model across related turns and only switches when a cheaper option is clearly worth it. If a routing decision can't be made, it falls back to a fixed, cost-effective baseline model, so quality never drops below that baseline. A good default for most developers who want strong AI assistance without paying frontier prices.
-- **Free** — Routes to the best available free models on OpenRouter, splitting traffic across them. Because free model availability shifts over time as providers change promotional periods, the mapping is updated server-side — you always get the best free option without having to track what's currently available. Quality will be lower than paid tiers, and the models may change over time.
+- **Frontier** — Routes each request server-side in the Kilo Gateway using the frontier benchmarked model pool, governed by [Platform routing mode](#platform-routing-mode) and organization model policies. It uses different models for reasoning-heavy tasks (planning, architecture, debugging) versus implementation tasks (coding, building, exploring), pairing the right capability to each type of work.
+- **Efficient** — Session-aware routing that classifies each request by difficulty in real time and routes it to the cheapest model proven accurate enough for that task, based on Kilo's continuously-run benchmarks. Routine work stays lean while harder tasks get a more capable model. Because it watches your session in context, it keeps using a model across related turns and only switches when a cheaper option is clearly worth it. If a confident routing decision can't be made, it falls back to a fixed, cost-effective baseline model, so quality never drops below that baseline. A good default for most developers who want strong AI assistance without paying frontier prices.
+- **Free** — Routes each request server-side to the best available free models on OpenRouter, distributing traffic across them. Because free model availability shifts over time as providers change promotional periods, the mapping is updated server-side — you always get the best free option without having to track what's currently available. Quality will be lower than paid tiers, and the models may change over time.
 
 ### How Auto Efficient routing works
 
-1. Kilo observes your coding session in context
-2. It classifies each task by complexity
-3. It routes to the benchmark-proven best model for that task automatically
+1. Kilo Gateway observes your coding session in context
+2. It classifies each request by difficulty
+3. It routes the request server-side to the benchmark-proven best model for that task
 
 You get lean costs on routine work and stronger models when the work demands it — with no manual switching.
 
@@ -49,7 +49,7 @@ For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit pers
 
 ## Platform routing mode
 
-**Platform routing mode** controls how Kilo routes requests for the platform Auto Model tiers, `kilo-auto/efficient` and `kilo-auto/frontier`. Configure it on the **Platform routing mode** card in the **Auto routing** tab:
+**Platform routing mode** controls how the Kilo Gateway routes requests for the platform Auto Model tiers, `kilo-auto/efficient` and `kilo-auto/frontier`. The Gateway applies the selected mode server-side to each request. Configure it on the **Platform routing mode** card in the **Auto routing** tab:
 
 - **Personal** — your [profile page](https://app.kilo.ai/profile)
 - **Organization** — your organization's **Providers & Models** page, on the **Auto routing** tab. Owners, admins, and billing managers can edit; members see a read-only view.
@@ -75,34 +75,38 @@ Settings resolve in this order: an organization's setting overrides each member'
 
 Each router has these settings:
 
-- **Pool entries** — 1–20 exact model and thinking-variant pairs. Variants stay distinct, so the same model with different thinking variants (for example `max` and `xhigh`) counts as separate entries.
-- **Routing mode** — the router's own routing mode, such as **Best accuracy per dollar** or **Best accuracy**.
-- **Benchmark difficulty** — **Efficient** or **Frontier**, which selects the platform benchmark set used to evaluate the router's entries.
-- **Default model** — the pool entry used as a fallback when routing cannot select another entry.
+- **Pool entries** — 1–20 entries. A gateway entry names a gateway model ID. A client entry names a `provider/model` and carries its thinking variants (up to 20). Duplicate entry keys are rejected. Thinking variants are evaluated and selected as exact model-and-variant pairs within the entry; they do not create additional pool entries.
+- **Routing mode** — the router's own setting, independent of platform routing mode. Choose **Best accuracy per dollar**, **Best accuracy**, or **Cheapest**.
+- **Benchmark difficulty** — **Efficient** or **Frontier**. Selects the benchmark dataset and routing thresholds used for the router's entries. It does not change the router's routing mode or model pool.
+- **Default entry** — the pool entry tried first when routing cannot select another entry.
 
-New entries are benchmarked before they serve traffic, and routing only selects among entries with a usable benchmark result. If no entry can serve a request, the request falls back to the router's default model.
+### Benchmarking and routing
+
+Saving a pool starts no benchmark. Routing selects only entries with a usable benchmark measurement.
+
+- Existing or shared platform benchmark measurements can serve multiple pools. An entry can link to a platform measurement with `measuredAs`.
+- Gateway-only entries are benchmarked after an explicit confirmed request.
+- Client entries use `kilo auto eval <router>` to run missing evaluations.
+
+### Fallback behavior
+
+When routing cannot select an entry, the router tries the default entry first, then tries the first remaining pool entry the client can serve that fits the request, in saved order. If no pool entry can serve the request, the request fails with the custom router unavailable error. A custom router never routes outside its pool.
 
 For organization routers, owners, admins, and billing managers can edit the router; members see a read-only view. You can also manage client-model entries from the CLI with `kilo auto router list`, `kilo auto router add`, and `kilo auto router remove`, and run missing evaluations with `kilo auto eval`.
 
 ## Benefits
 
-### Cost Optimization
+### Cost optimization
 
-Automatically uses the best model for a given task, selecting the best balance of cost and capability for a given task. Uses the more economical models for more straight forward tasks, while reserving stronger reasoning models for planning tasks. You get optimal cost-to-capability ratio without thinking about it.
+Automatically uses the best model for a given task, selecting the best balance of cost and capability. It uses more economical models for straightforward tasks while reserving stronger reasoning models for planning tasks. You get an optimal cost-to-capability ratio without thinking about it.
 
-### No Configuration Required
+### No configuration required
 
-No need to manually switch models when changing modes. Auto Model handles routing transparently in the background.
+No need to manually switch models when a task gets harder or easier. Kilo Gateway routes each request transparently in the background.
 
-### Flexible Cost Control
+### Flexible cost control
 
 Pick the tier that fits your budget. Frontier gives you the best models for demanding work; Efficient minimizes cost per task by matching model capability to task difficulty, at a fraction of Frontier's cost; Free costs nothing.
-
-## Requirements
-
-{% callout type="warning" title="Version Requirements" %}
-Auto Model requires **VS Code/JetBrains extension v5.2.3+** or **CLI v1.0.15+** for automatic mode-based switching. On older versions, Auto Model tiers will default to a single model for all requests.
-{% /callout %}
 
 ## Getting Started
 
@@ -113,7 +117,7 @@ Select an Auto Model tier from the model dropdown in the Kilo Code chat interfac
 1. Open Kilo Code in VS Code or JetBrains
 2. Click the model selector dropdown
 3. Choose an Auto Model such as `kilo-auto/frontier` or `kilo-auto/efficient`
-4. Start chatting - the right model is selected automatically based on your current mode
+4. Start chatting - the Kilo Gateway routes each request to the right model automatically
 
 ## When to Use Auto Model
 
