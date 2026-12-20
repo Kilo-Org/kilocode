@@ -73,17 +73,17 @@ For implementation requests, the bot creates a new branch, commits the changes, 
 
 - A Kilo Code account with available credits
 - Your GitHub integration configured via the Integrations tab at [app.kilo.ai](https://app.kilo.ai)
-- The Kilo Code Bot GitHub App installed on the relevant repositories
+- The **KiloConnect** GitHub App installed on the relevant repositories
 
 ---
 
 ## Setup
 
 1. Go to [app.kilo.ai](https://app.kilo.ai) and navigate to the **Integrations** tab
-2. Connect your GitHub account through the **KiloConnect** GitHub App if you haven't already
-3. Install the **Kilo Code Bot** GitHub App on your repositories at [github.com/apps/kilo-code-bot](https://github.com/apps/kilo-code-bot/)
+2. Connect GitHub through the **KiloConnect** GitHub App if you haven't already
+3. Install the **KiloConnect** GitHub App on the repositories you want Kilo to access
 
-Once installed, `@kilocode-bot` is available on any issue or PR in the repositories you've authorized.
+Connecting your personal GitHub identity is optional; `@kilocode-bot` only needs the **KiloConnect** GitHub App installation. Once installed, `@kilocode-bot` is available on any issue or PR in the repositories you've authorized.
 
 ---
 
@@ -148,10 +148,10 @@ Kilo Code credits are consumed the same way as any other Kilo interface. Credit 
 ## Troubleshooting
 
 **The bot isn't responding to mentions.**
-Make sure the Kilo Code Bot GitHub App is installed on the repository and that you're mentioning `@kilocode-bot` (not `@kilo`).
+Make sure the KiloConnect GitHub App is installed on the repository and that you're mentioning `@kilocode-bot` (not `@kilo`).
 
 **The bot can't access the repository.**
-Verify that both the KiloConnect App and the Kilo Code Bot App are installed and have access to the repository in question.
+Verify that the KiloConnect GitHub App is installed and has access to the repository in question.
 
 **The implementation doesn't match what I expected.**
 Try providing more context in the issue description or comment. The bot works best when the problem and desired outcome are clearly described.
