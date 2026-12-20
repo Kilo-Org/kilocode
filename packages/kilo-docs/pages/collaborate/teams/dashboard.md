@@ -64,19 +64,25 @@ View all team members with:
 - Current role (Owner, Admin, Billing Manager, Member)
 - Last activity timestamp
 
+### Management cards
+
+The organization overview includes cards for common management tasks:
+
+- **Sub-organizations** - Open **Manage Sub-Organizations** to manage people, usage, credits, models, and permissions across business units. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
+- **Single Sign-On** - Select **Set up SSO** to configure Single Sign-On for your organization. See [SSO](/docs/collaborate/enterprise/sso).
+- **Providers & Models** (Enterprise only) - Configure model access and data-sharing controls. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+
 ### Quick actions
 
-- **Buy Credits** - Direct link to credit purchase
+- **Buy More Credits** - Direct link to credit purchase
 - **Invite Member** - Send team invitations
-- **Manage Seats** - Adjust subscription size
-- **Policy Settings** - Configure data collection preferences
+- **Add Seats** - Add seats to your subscription
+- **Remove Seats** - Remove unused seats from your subscription
 
 ### Data collection controls
 
-Toggle organization-wide policies:
-
-- **Code training opt-out** - Prevent AI providers from using your code for training
-- **Usage analytics** - Control internal usage tracking
+- **Teams** - Use the **Data Collection Policy** selector to allow data collection, deny it, or use the extension's setting. See [Data collection controls](/docs/gateway/usage-and-billing#data-collection-controls).
+- **Enterprise** - Manage provider data-sharing controls in **Providers & Models**. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 
 ## Usage and analytics
 
@@ -137,7 +143,7 @@ Manage your Kilo Teams plan and seat allocation.
 ### Current plan details
 
 - **Plan type** (Kilo Teams)
-- **Monthly cost** per seat ($15/user/month)
+- **Cost** per seat ($15/user/month billed annually, or $18/user/month billed monthly)
 - **Billing cycle** dates and next charge
 - **Plan benefits** and included features
 
