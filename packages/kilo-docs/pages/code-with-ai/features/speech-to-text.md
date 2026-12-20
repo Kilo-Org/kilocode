@@ -49,6 +49,7 @@ By default the model list and the audio itself go through Kilo Gateway. To use a
 
 With a base URL set:
 
+- You must also set an explicit transcription model ID (`experimental.speech_to_text_model`), as in the example above. Without an explicit model ID, the microphone button does not appear, because Kilo does not fall back to a Kilo Gateway model for a custom endpoint
 - The model list is read from `{base_url}/models`, and the model field accepts any ID that service exposes
 - Audio is uploaded straight to `{base_url}/audio/transcriptions` as a multipart request, so it never passes through Kilo Gateway
 - The API key is sent as a bearer token, and voice input works without signing in to Kilo
@@ -85,7 +86,7 @@ You can also use **Cmd/Ctrl+K** while a Kilo prompt or review comment field is f
 
 **Microphone button not appearing:**
 
-- Enable and sign in to the Kilo provider, or set a custom transcription base URL
+- Enable and sign in to the Kilo provider, or set a custom transcription base URL together with an explicit `experimental.speech_to_text_model` value
 - Confirm you are in a local VS Code window. Voice input is unavailable in remote windows such as Remote-SSH, WSL, and dev containers, because audio capture runs on the machine that hosts the extension
 
 **Transcription errors:**
@@ -105,5 +106,5 @@ Voice transcription has these requirements:
 - Requires an active internet connection, unless your custom base URL points at a local service
 - Requires a local VS Code window. In remote windows audio capture runs on the remote machine, which usually has no microphone
 - On Linux and Windows, requires the bundled FFmpeg helper or a system `ffmpeg` binary on `PATH`
-- Requires Kilo Gateway access through your Kilo account, or a custom OpenAI-compatible base URL
+- Requires Kilo Gateway access through your Kilo account, or a custom OpenAI-compatible base URL with an explicit `experimental.speech_to_text_model` value
 - Transcription accuracy depends on audio quality and speech clarity
