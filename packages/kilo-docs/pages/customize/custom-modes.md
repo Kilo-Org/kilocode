@@ -556,7 +556,10 @@ color: "#F59E0B"
 permission:
   edit:
     "*": "deny"
-    "*.{test,spec}.{js,ts}": "allow"
+    "*.test.js": "allow"
+    "*.test.ts": "allow"
+    "*.spec.js": "allow"
+    "*.spec.ts": "allow"
 ---
 
 You are a test engineer focused on code quality.
@@ -605,7 +608,13 @@ Focus on:
       "mode": "primary",
       "prompt": "You are a test engineer focused on code quality.",
       "permission": {
-        "edit": { "*": "deny", "*.{test,spec}.{js,ts}": "allow" },
+        "edit": {
+          "*": "deny",
+          "*.test.js": "allow",
+          "*.test.ts": "allow",
+          "*.spec.js": "allow",
+          "*.spec.ts": "allow",
+        },
       },
     },
   },
@@ -643,7 +652,10 @@ color: "#F59E0B"
 permission:
   edit:
     "*": "deny"
-    "*.{test,spec}.{js,ts}": "allow"
+    "*.test.js": "allow"
+    "*.test.ts": "allow"
+    "*.spec.js": "allow"
+    "*.spec.ts": "allow"
 ---
 
 You are a test engineer focused on code quality.
@@ -692,7 +704,13 @@ Focus on:
       "mode": "primary",
       "prompt": "You are a test engineer focused on code quality.",
       "permission": {
-        "edit": { "*": "deny", "*.{test,spec}.{js,ts}": "allow" },
+        "edit": {
+          "*": "deny",
+          "*.test.js": "allow",
+          "*.test.ts": "allow",
+          "*.spec.js": "allow",
+          "*.spec.ts": "allow",
+        },
       },
     },
   },
