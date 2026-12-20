@@ -173,12 +173,12 @@ Kilo layers terminal settings from `tui.json` and `tui.jsonc` files. Later sourc
 
 1. Global config directory: `~/.config/kilo/tui.json(c)` (or `$XDG_CONFIG_HOME/kilo/`).
 2. Explicit override: the file path set in `KILO_TUI_CONFIG`.
-3. Project files: `tui.json(c)` files in the current directory and each ancestor up to the git worktree root, loaded farthest-to-nearest so the closest file wins.
-4. Config directories: `tui.json(c)` files in each discovered `.kilo/` and `.kilocode/` directory, plus `KILO_CONFIG_DIR` when set.
+3. Project files: `tui.json(c)` files in the current directory and each ancestor up to the filesystem root, loaded farthest-to-nearest so the closest file wins.
+4. Config directories: `tui.json(c)` files in each discovered `.kilo/` and `.kilocode/` directory (walking ancestors up to the filesystem root), plus `KILO_CONFIG_DIR` when set.
 
 Within a directory, `tui.jsonc` wins over `tui.json`. Common keys include `theme`, `keybinds` (`keybinds.leader` defaults to `ctrl+x`), `leader_timeout` (default `2000` ms), `attention` (notifications and sounds, off by default), `diff_style`, `cursor`, `mouse`, `prompt`, `scroll_speed`, `scroll_acceleration`, `plugin`, and `plugin_enabled`.
 
-Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; edit `tui.json(c)` directly for custom `keybinds`.
+Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; edit `tui.json(c)` directly for custom `keybinds`. Changes saved through **Open settings** or the settings API reload the running TUI, while edits made directly to `tui.json(c)` take effect after restarting the TUI.
 
 ## Environment variables
 
@@ -193,6 +193,7 @@ Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; ed
 | `KILO_DISABLE_CLAUDE_CODE` | Disables `CLAUDE.md` and `.claude/skills/` discovery (`KILO_DISABLE_CLAUDE_CODE_PROMPT` and `KILO_DISABLE_CLAUDE_CODE_SKILLS` control each individually). |
 | `KILO_DISABLE_AUTOUPDATE` | Disables CLI auto-updates. |
 | `KILO_SERVER_PASSWORD` | Sets HTTP Basic Auth password for `kilo serve`. |
+| `KILO_SERVER_USERNAME` | Sets HTTP Basic Auth username for `kilo serve` (defaults to `kilo`). |
 | `KILO_LOG_LEVEL` | Sets log verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`). |
 | `KILO_PRINT_LOGS` | Set to `1` to mirror server/CLI logs to stderr. |
 
