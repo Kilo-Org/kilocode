@@ -76,7 +76,7 @@ Settings resolve in this order: an organization's setting overrides each member'
 Each router has these settings:
 
 - **Pool entries** — 1–20 entries. A gateway entry names a gateway model ID. A client entry names a `provider/model` and carries its thinking variants (up to 20). Duplicate entry keys are rejected. Thinking variants are evaluated and selected as exact model-and-variant pairs within the entry; they do not create additional pool entries.
-- **Routing mode** — the router's own setting, independent of platform routing mode. Choose **Best accuracy per dollar**, **Best accuracy**, or **Cheapest**.
+- **Routing mode** — the router's own setting, independent of platform routing mode. Choose **Best accuracy per dollar** or **Best accuracy**.
 - **Benchmark difficulty** — **Efficient** or **Frontier**. Selects the benchmark dataset and routing thresholds used for the router's entries. It does not change the router's routing mode or model pool.
 - **Default entry** — the pool entry tried first when routing cannot select another entry.
 
@@ -84,7 +84,7 @@ Each router has these settings:
 
 Saving a pool starts no benchmark. Routing selects only entries with a usable benchmark measurement.
 
-- Existing or shared platform benchmark measurements can serve multiple pools. An entry can link to a platform measurement with `measuredAs`.
+- Existing or shared platform benchmark measurements can serve multiple pools. An entry can link to a platform measurement (`measuredAs`) using the `--measured-as` flag of `kilo auto router add` or the link control in the web editor.
 - Gateway-only entries are benchmarked after an explicit confirmed request.
 - Client entries use `kilo auto eval <router>` to run missing evaluations.
 
