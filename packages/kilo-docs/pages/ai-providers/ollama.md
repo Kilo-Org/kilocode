@@ -86,7 +86,19 @@ Two settings are involved:
 
 ### Configure the Timeout
 
-By default, API requests time out after 10 minutes. Local models can be slow, if you hit this timeout you can consider increasing it here: VS Code Extensions panel > Kilo Code gear menu > Settings > API Request Timeout.
+By default, API requests time out after 5 minutes. Local models can be slow, so if you hit this timeout, increase it with `provider.ollama.options.timeout` in your `kilo.json` config file. The value is in milliseconds, or use `false` to disable the timeout:
+
+```jsonc
+{
+  "provider": {
+    "ollama": {
+      "options": {
+        "timeout": 600000,
+      },
+    },
+  },
+}
+```
 
 ### Configure Kilo Code
 

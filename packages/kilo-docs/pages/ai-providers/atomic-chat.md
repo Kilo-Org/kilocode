@@ -72,7 +72,7 @@ Optional auto-detect without a provider block:
 }
 ```
 
-To disable the provider entirely, use `disabled_providers: ["atomic-chat"]` or remove `@kilocode/plugin-atomic-chat` from the `plugin` array in your config.
+To disable the provider entirely, set `disabled_providers: ["atomic-chat"]` in your config. Removing `@kilocode/plugin-atomic-chat` from the `plugin` array does not disable it, because Kilo re-adds the bundled plugin at startup.
 
 {% /tab %}
 {% /tabs %}
