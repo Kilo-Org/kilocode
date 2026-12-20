@@ -1,6 +1,6 @@
 ---
 title: "Kilo v2 Configuration"
-description: "Configure Kilo v2 with kilo.json(c) and cli.json: file locations, precedence, v1-to-v2 key mapping, Kilo settings, and environment variables."
+description: "Configure Kilo v2 with kilo.json(c) and tui.json(c): file locations, precedence, v1-to-v2 key mapping, Kilo settings, and environment variables."
 noindex: true
 ---
 
@@ -9,7 +9,7 @@ noindex: true
 Kilo v2 splits configuration into two surfaces:
 
 - **`kilo.json` / `kilo.jsonc`** (server and workspace config): models, agents, commands, skills, permissions, policies, MCP servers, plugins, providers, and Kilo features (`sandbox`, `indexing`, `session_sync`, and more).
-- **`~/.config/kilo/cli.json`** (terminal client config): themes, keybindings, leader key, sidebar, diffs, notifications, and terminal UI settings. Global only.
+- **`tui.json` / `tui.jsonc`** (terminal client config): themes, keybinds, leader timeout, notifications, diffs, cursor, prompt, and other terminal UI settings. Kilo layers global and project files, and `KILO_TUI_CONFIG` and `KILO_CONFIG_DIR` add overrides.
 
 {% callout type="info" title="Coming from Kilo v1?" %}
 Existing supported v1 keys in `kilo.json(c)` continue to load automatically without modifying your files. You can update to native v2 syntax gradually.
@@ -31,7 +31,7 @@ For ordinary settings, later sources override earlier ones. The local sources ar
 | 6 | Managed system config | `/etc/kilo/kilo.json(c)` (Linux), `/Library/Application Support/kilo/kilo.json(c)` (macOS), `%ProgramData%\kilo\kilo.json(c)` (Windows) |
 | 7 (highest) | macOS MDM preferences | `/Library/Managed Preferences/[<user>/]ai.opencode.managed.plist` |
 
-Within each project pass, a linked git worktree also reads the corresponding directories in the primary checkout as lower-priority defaults. If you enable `experimental.project_overlay`, its per-project directory under `~/.config/kilo/project/<project-id>/` loads after `KILO_CONFIG_DIR` and before inline JSON.
+Within each project pass, a linked git worktree also reads the corresponding directories in the primary checkout as lower-priority defaults.
 
 Connected integrations can supply settings below the global directory. For `policies`, broader authority wins so user and project files cannot relax managed denials. See [policy evaluation order](/docs/v2/enterprise#policy-evaluation-order).
 
@@ -167,13 +167,18 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 
 Saved auto-approve (`/auto-approve` or `Ctrl+Alt+A`) is not a config key. Toggling it persists a global allow-all permission rule (`permission` `"*"` -> `"*"` -> `allow`) shared across clients. Project rules can narrow that rule, and explicit `deny` rules and interactive prompts still apply. A managed policy can prevent enabling saved auto-approve.
 
-## Terminal client settings (`cli.json`)
+## Terminal client settings (`tui.json`)
 
-Edit `cli.json` in the global config directory (`~/.config/kilo/` by default, or `$XDG_CONFIG_HOME/kilo/`). `KILO_CONFIG_DIR` does not move this file. There is no project-level CLI config.
+Kilo layers terminal settings from `tui.json` and `tui.jsonc` files. Later sources override earlier ones:
 
-Common keys include `theme` (`name`, `mode`), `keybinds` (`keybinds.leader` defaults to `ctrl+x`), `leader` (`timeout`, default `2000` ms), `attention` (notifications and sounds, off by default), `diffs`, `session` (`thinking`, `sidebar`, `scrollbar`), `tabs`, `prompt`, `terminal`, `mini`, `animations`, `mouse`, `cursor`, and terminal `plugins`.
+1. Global config directory: `~/.config/kilo/tui.json(c)` (or `$XDG_CONFIG_HOME/kilo/`).
+2. Explicit override: the file path set in `KILO_TUI_CONFIG`.
+3. Project files: `tui.json(c)` files in the current directory and each ancestor up to the git worktree root, loaded farthest-to-nearest so the closest file wins.
+4. Config directories: `tui.json(c)` files in each discovered `.kilo/` and `.kilocode/` directory, plus `KILO_CONFIG_DIR` when set.
 
-Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; edit `cli.json` directly for custom `keybinds`.
+Within a directory, `tui.jsonc` wins over `tui.json`. Common keys include `theme`, `keybinds` (`keybinds.leader` defaults to `ctrl+x`), `leader_timeout` (default `2000` ms), `attention` (notifications and sounds, off by default), `diff_style`, `cursor`, `mouse`, `prompt`, `scroll_speed`, `scroll_acceleration`, `plugin`, and `plugin_enabled`.
+
+Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; edit `tui.json(c)` directly for custom `keybinds`.
 
 ## Environment variables
 
@@ -181,22 +186,22 @@ Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; ed
 |---|---|
 | `KILO_CONFIG` | Path to an additional config file. |
 | `KILO_CONFIG_DIR` | Adds a config directory after project config; the global directory stays in place. |
+| `KILO_TUI_CONFIG` | Path to an additional `tui.json(c)` file loaded after the global terminal config. |
 | `KILO_DB` | Selects a SQLite session database. Kilo refuses a custom path to an unconverted v1 store. |
 | `KILO_CONFIG_CONTENT` | Inline JSON config applied after project config and `KILO_CONFIG_DIR`, before managed settings. |
 | `KILO_DISABLE_PROJECT_CONFIG` | Skips project config files and `.kilo/` directories. |
 | `KILO_DISABLE_CLAUDE_CODE` | Disables `CLAUDE.md` and `.claude/skills/` discovery (`KILO_DISABLE_CLAUDE_CODE_PROMPT` and `KILO_DISABLE_CLAUDE_CODE_SKILLS` control each individually). |
 | `KILO_DISABLE_AUTOUPDATE` | Disables CLI auto-updates. |
-| `KILO_SERVER_PASSWORD` | Sets HTTP Basic Auth password for `kilo serve` (also `OPENCODE_PASSWORD`). |
-| `OPENCODE_LOG_LEVEL` | Sets log verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`). Uses the `OPENCODE_` name. |
-| `OPENCODE_PRINT_LOGS` | Mirrors server/CLI logs to stderr. Uses the `OPENCODE_` name. |
-| `OPENCODE_CLI_CONFIG_CONTENT` | Inline JSON merged over `cli.json`. Uses the `OPENCODE_` name. |
+| `KILO_SERVER_PASSWORD` | Sets HTTP Basic Auth password for `kilo serve`. |
+| `KILO_LOG_LEVEL` | Sets log verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`). |
+| `KILO_PRINT_LOGS` | Set to `1` to mirror server/CLI logs to stderr. |
 
 ## Inspect loaded configuration
 
 Use the built-in debug commands instead of guessing which files or rules are active:
 
 ```bash
-kilo debug config   # Loaded config documents and directories, in order
-kilo debug agents   # Effective agent definitions and permissions
-kilo debug paths    # Resolved config, data, state, cache, log, and database paths
+kilo debug config          # Resolved configuration as JSON
+kilo debug agent <name>    # Agent configuration details
+kilo debug paths           # Global paths (data, config, cache, state)
 ```
