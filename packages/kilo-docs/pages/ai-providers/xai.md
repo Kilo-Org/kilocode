@@ -135,20 +135,19 @@ Then set your default model:
 
 Some models feature specialized reasoning capabilities, allowing them to "think before responding" - particularly useful for complex problem-solving tasks.
 
-### Controlling Reasoning Effort
+### Controlling reasoning effort
 
-When using reasoning-enabled models, you can control how hard the model thinks with the `reasoning_effort` parameter:
+When using reasoning-enabled models, you select a reasoning effort variant. Available efforts are model-dependent: most reasoning models support `low`, `medium`, and `high`, and some models expose additional tiers such as `none` or `xhigh`.
 
-- `low`: Minimal thinking time, using fewer tokens for quick responses
-- `high`: Maximum thinking time, leveraging more tokens for complex problems
+In VS Code, type `/variant` in the prompt input to open the reasoning effort selector, or press `Shift+Tab` to cycle through a model's variants. In the CLI, type `/variants` to open the selector, or press `Ctrl+T` to cycle through a model's variants. See [Model Selection](/docs/code-with-ai/agents/model-selection) for details.
 
-Choose `low` for simple queries that should complete quickly, and `high` for harder problems where response latency is less important.
+Choose a lower effort for simple queries that should complete quickly, and a higher effort for harder problems where response latency is less important.
 
-### Key Features
+### Key features
 
-- **Step-by-Step Problem Solving**: The model thinks through problems methodically before delivering an answer
-- **Math & Quantitative Strength**: Excels at numerical challenges and logic puzzles
-- **Reasoning Trace Access**: The model's thinking process is available via the `reasoning_content` field in the response completion object
+- **Step-by-step problem solving**: The model thinks through problems methodically before delivering an answer
+- **Math and quantitative strength**: Excels at numerical challenges and logic puzzles
+- **Reasoning display**: Kilo Code shows the model's reasoning in Reasoning Blocks. See [Reasoning Blocks](/docs/getting-started/settings#reasoning-blocks) to choose how reasoning is displayed.
 
 ## Tips and Notes
 
