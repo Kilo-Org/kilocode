@@ -326,11 +326,11 @@ metadata:
 
 ### Naming Rules
 
-Kilo Code identifies each skill by the `name` field in its frontmatter. The directory name is used only for discovery; the `name` field does not need to match it.
+Kilo Code identifies each skill by the `name` field in its frontmatter, not by its directory name; the `name` field does not need to match the folder.
 
 - **Use unique names**: Skill names should be unique across all loaded skills. When two skills share a name, Kilo Code logs a duplicate-name warning and the duplicate overrides the earlier entry, so keep names distinct to avoid ambiguity.
 - **Follow the specification**: Per the Agent Skills specification, use lowercase letters, numbers, and hyphens, keep the name at 64 characters or fewer, and do not start or end with a hyphen.
-- **Do not rely on the directory name**: Renaming a skill folder without updating `name` changes how the skill is discovered but not the name the agent sees.
+- **Directory name does not affect discovery or identity**: Kilo Code finds skills by scanning for `SKILL.md` files under configured skill directories and keys each skill by its frontmatter `name`. Renaming a skill folder changes only the skill's file path, not its name or how it is discovered.
 
 ## Optional Bundled Resources
 
@@ -521,7 +521,9 @@ When the agent uses a skill, it invokes the `skill` tool with the skill's name. 
 | Error or symptom | Cause | Solution |
 |---|---|---|
 | Skill not appearing (silently skipped) | Missing `name` field, non-string `name`, or non-string `description` in frontmatter | Add a string `name` and `description` to the YAML frontmatter |
-| "Failed to parse skill" | Invalid YAML frontmatter | Fix the YAML syntax in the `SKILL.md` frontmatter |
+| Skill not appearing in the system prompt | Missing `description` field in frontmatter | Add a string `description` to the YAML frontmatter |
+| "Failed to parse YAML frontmatter" | Invalid YAML frontmatter that cannot be repaired automatically | Fix the YAML syntax in the `SKILL.md` frontmatter |
+| "Failed to parse skill" | The `SKILL.md` file could not be read, or a referenced file is blocked (for example, outside the allowed project scope) | Check file permissions and paths, or move referenced files inside the project |
 | Skill not appearing | Wrong directory structure | Verify the file is named `SKILL.md` and sits in a configured skills directory, following `skills/skill-name/SKILL.md` |
 
 ## Contributing to the Marketplace
