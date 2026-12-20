@@ -54,9 +54,11 @@ This dimension captures reach and rollout—how many team members are using AI a
 **Signals measured:**
 
 - Weekly usage days across the 7-day lookback window
-- Percentage of users adopting 2+ agent types
-- Percentage of users adopting 3+ agent types
+- Percentage of active users adopting 2+ agent types
+- Percentage of active users adopting 3+ agent types
 - Weekday usage breadth (usage throughout the week vs. concentrated on specific days)
+
+Coverage is averaged across active users only, not all team members.
 
 **What it tells you:** Coverage reveals adoption gaps. A team might have power users driving high Frequency and Depth scores while other team members barely use AI at all.
 
@@ -84,9 +86,9 @@ Usage is normalized on a per-developer basis. This means a 10-person team using 
 
 Extreme usage by individual power users is capped to prevent a single enthusiastic developer from skewing the entire team's score.
 
-### Rolling Window
+### Daily Calculation
 
-Scores use a **weekly rolling window** for stability. This smooths out day-to-day fluctuations while still responding to real changes in behavior.
+Scores are computed **daily** rather than over a weekly rolling window. This keeps scores responsive to real changes in behavior.
 
 ### Multi-Source Aggregation
 
