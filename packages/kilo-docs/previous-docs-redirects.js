@@ -919,7 +919,13 @@ module.exports = [
   // ============================================
   {
     source: "/docs/advanced-usage/deploy",
-    destination: "/docs/deploy-secure/deploy",
+    destination: "/docs/deploy-secure",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/deploy-secure/deploy",
+    destination: "/docs/deploy-secure",
     basePath: false,
     permanent: true,
   },
