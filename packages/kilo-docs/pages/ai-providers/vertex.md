@@ -78,7 +78,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "google-vertex/claude-sonnet-4@20250514",
+  "model": "google-vertex/claude-sonnet-5@default",
 }
 ```
 
