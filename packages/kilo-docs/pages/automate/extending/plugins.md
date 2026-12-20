@@ -95,7 +95,7 @@ kilo plugin my-plugin --global
 kilo plugin my-plugin --force
 ```
 
-The command resolves the package, reads its `package.json` for plugin entrypoints, and writes the entry into the appropriate config file (`.kilo/opencode.jsonc` / `.kilo/tui.jsonc` for local installs, or `~/.config/kilo/opencode.jsonc` / `~/.config/kilo/tui.jsonc` for `--global`) while preserving JSONC comments.
+The command resolves the package, reads its `package.json` for plugin entrypoints, and writes the entry into the appropriate config file (`.kilo/opencode.json` / `.kilo/tui.json` for local installs, or `~/.config/kilo/opencode.json` / `~/.config/kilo/tui.json` for `--global`). It checks for `${name}.json` first and uses an existing `${name}.jsonc` file as a fallback; when neither file exists, it creates the `.json` file. Existing JSONC comments are preserved.
 
 ### How plugins are installed
 
