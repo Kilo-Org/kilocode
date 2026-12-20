@@ -842,6 +842,155 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.20] - 2026-12-20
+
+### Added
+- feat: stop Kilo v1 once the machine has moved to v2 by @fpliger in https://github.com/Kilo-Org/kilocode/pull/17266
+
+### Fixed
+- fix(cli): explain managed policy refusals by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17301
+- fix(jetbrains): refine session toolbar controls by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17327
+- fix(docs): remove UTF-8 BOM from customize page frontmatter by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17419
+- fix(docs): correct tool availability and document missing tools by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17426
+- fix(vscode): surface managed policy refusals by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17356
+- fix(jetbrains): reauthorize hosted organization access by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17344
+
+### Changed
+- docs(gateway): fix rate-limiting scope and credit purchase URL by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17302
+- release(jetbrains): v7.2.1-rc.19 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17303
+- docs(kilo-docs): fix relative links in What is MCP guide by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17304
+- docs(getting-started): update Getting Started overview with live Cloud Agent web access and Kilo Desktop by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17305
+- docs(getting-started): replace end-of-life Kilo Deploy link with Security Agent by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17307
+- docs(auth): document organization switching, device-code SSO, and headless keyring fallback by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17306
+- docs(desktop): document automatic compaction, workspace agents, and AGENTS.md in quickstart by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17310
+- docs(collaborate): align team roles, seat rules, and audit logs with cloud behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17309
+- docs: explain GitHub IP allow lists for fixed egress by @eshurakov in https://github.com/Kilo-Org/kilocode/pull/17313
+- docs(kilo-docs): sync BYOK providers and Vertex AI credentials by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17312
+- docs(vscode): update What's New for codebase indexing and Auto-Approve by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17315
+- docs(auto-model): document Platform routing mode and Custom routers by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17316
+- docs(gateway): update TypeSafe System One model, routing, BYOK, and limit details by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17317
+- docs(teams): update Organization Dashboard navigation and gateway availability docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17318
+- docs(gateway): align authentication and auto-model docs with gateway behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17319
+- docs: update Model Access Controls with Advanced policies tab and Admin permissions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17321
+- docs(collaborate): remove obsolete verified-domain auto-join documentation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17323
+- docs: update Groups / Policies documentation for Admin role, UI labels, and managed permission policies by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17324
+- test: verify managed policy release artifacts by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17308
+- docs(kilo-docs): document personal access tokens and organization bot keys for Kilo Gateway by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17326
+- docs(kilo-docs): update minimum VS Code version in installation troubleshooting by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17325
+- docs(faq): document CLI organization-switching commands and SSO challenge flow by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17329
+- docs(gateway): document missing public AI Gateway API endpoints by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17328
+- docs(mcp): update CLI default timeout and add logout and debug subcommands by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17330
+- docs(kilo-docs): add Bitbucket Cloud Code Reviews documentation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17331
+- docs: replace legacy Architect mode references with Plan mode in cost efficiency guide by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17334
+- docs(desktop): update Agent Behavior MCP filters, statuses, and Refresh tools by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17335
+- docs: clarify voice transcription audio capture and remove unimplemented feature claims by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17337
+- docs(gateway): align HTTP 402 and 429 error response schemas with live gateway payloads by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17338
+- ci(release): streamline core and JetBrains release approvals by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17336
+- docs(kilo-docs): update Kilo Desktop docs for 1.0.3 by @MihaelaStoica in https://github.com/Kilo-Org/kilocode/pull/17343
+- docs(kilo-docs): clarify gateway spending caps, rate limits, and errors by @chrarnoldus in https://github.com/Kilo-Org/kilocode/pull/17346
+- docs(cli): document kilo account command and fix cloud start --org-id description by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17276
+- Update model selection guidance for Plan mode and current output-limit configuration by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17347
+- docs(collaborate): add Organization Service Accounts guide by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17348
+- docs(auth): align organization sign-in and VS Code switching docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17350
+- docs: correct Code Actions Agent Manager routing by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17351
+- Sync Automate and MCP overview docs with current navigation and transports by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17353
+- docs(kilo-docs): update Enhance Prompt, Git Commit Generation, and Task Todo List documentation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17287
+- docs(kilo-docs): fix broken local configuration import anchor by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17355
+- Fix obsolete fork shared session CLI command in docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17354
+- Correct Service Account spend-cap behavior and creation procedure by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17364
+- Document SSO domain-closed team invitation and enablement rules by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17365
+- docs(cli): clarify what `kilo run --auto` approves by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17366
+- docs: Align adoption dashboard controls and score signals with current behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17367
+- docs: correct VS Code telemetry precedence and settings instructions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17369
+- Correct desktop local model default context length documentation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17368
+- docs: correct enterprise permission policy editor tabs and constraints by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17370
+- Align Teams and Enterprise Model Access docs with current UI by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17371
+- docs(desktop): document moved-to-Kilo-v2 blocking dialog in troubleshooting by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17372
+- Document Kilo v1 stop behavior and restore steps after moving to v2 by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17373
+- Fix broken Token Limits section anchor in custom models docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17374
+- docs(oauth): document prompt=create, prompt_values_supported, acr claim, and resource_documentation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17333
+- docs(v2): correct permission action names in config docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17386
+- docs(teams): reflect current organization trial and subscription flow by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17385
+- docs(kilo-docs): fix permission rule order in .kilocodeignore examples by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17384
+- docs: correct permission rule ordering examples and macOS case matching guidance by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17387
+- docs(vertex): replace deprecated Claude model in CLI example by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17389
+- docs(adoption-dashboard): correct score signals and dashboard controls by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17388
+- docs(architecture): correct automation service inventory and security sync by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17390
+- docs(ai-providers): document native v0 provider and current models by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17391
+- docs(collaborate): qualify Teams plan pricing by billing cycle by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17393
+- docs: correct message feedback privacy disclosure by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17395
+- docs(kilo-docs): fix Ollama baseURL nesting and context window guidance by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17392
+- docs(v2): correct permission, sandbox, and auto-approve docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17397
+- docs(v2): align v2 overview and migration guide with shipped behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17396
+- docs(cloudflare): fix nonexistent kilo auth commands by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17398
+- docs(gateway): fix OAuth, Gemini, transcription, and BYOK accuracy by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17394
+- docs(ai-providers): correct Atomic Chat, Ollama, and OpenAI-compatible behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17400
+- docs(kilo-docs): fix stale v2 terminal config, env vars, and debug commands by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17399
+- docs(gateway): align API reference with gateway request and auth contracts by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17402
+- docs: correct SAP AI Core setup and capabilities by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17403
+- docs(teams): align dashboard with shipped billing and UI by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17404
+- docs(teams): correct sub-organization invitation parent-membership rule by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17407
+- docs(v2): remove nonexistent config keys and align TUI settings by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17406
+- docs(code-reviews): correct Bitbucket Cloud capabilities and prerequisites by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17410
+- docs(v2): correct MCP timeout, compaction, and autoupdate mappings by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17412
+- docs: correct Agent Manager review and worktree-close behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17405
+- docs(cli-runtime): correct daemon credential description by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17413
+- docs(v2): correct migration guide facts for auth, memory, LSP, and subagent depth by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17409
+- docs(v2): align config reference with live schema and loaders by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17415
+- docs: correct required fields for custom model modalities and token limits by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17414
+- docs(kilo-docs): correct JetBrains bundled CLI path and cache rules by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17416
+- docs: update Vercel AI SDK examples for v6 APIs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17417
+- docs(kilo-docs): document missing enterprise audit log events by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17418
+- docs(v2): correct enterprise policy and provider guidance by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17408
+- docs: update prompt engineering guidance to current tools and agents by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17420
+- docs(kilo-docs): correct provider credential storage and Mistral reasoning models by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17421
+- docs(zenmux): fix VS Code setup and Vertex AI key example by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17422
+- docs(kilo-docs): remove end-of-life Deploy page and add redirect by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17423
+- docs(skills): reflect shipped Marketplace UI in skills guidance by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17424
+- docs(vscode): correct telemetry precedence and Roo session import by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17427
+- docs: align adoption dashboard scoring docs with implementation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17425
+- docs(desktop): correct config default and gitignored file guidance by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17431
+- docs(automate): correct tool reference in how-tools-work by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17432
+- docs: correct custom subagents UI availability callout by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17433
+- docs(ai-providers): clarify Claude link sharing and Kilo credits fallback by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17430
+- docs(kilo-docs): correct provider API key storage location by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17434
+- docs(github): document the AI Model selector for GitHub bot by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17435
+- docs(agent-manager): align PR badge color table with live badge rendering by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17437
+- docs(kilo-docs): correct Past chats mention click behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17436
+- docs: note explicit model requirement for custom speech-to-text endpoint by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17439
+- docs(agent-manager): correct settings labels and shortcut table by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17428
+- docs(indexing): document Kilo provider and fix CLI status labels by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17438
+- docs(mobile): correct settings paths and account rows by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17441
+- docs: clarify error sound and notification behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17440
+- docs: fix outdated MCP server transport examples by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17443
+- docs(ai-providers): update Kilo Code provider sign-in flow by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17445
+- docs(semantic-search): correct VS Code indexing enablement requirement by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17448
+- docs: correct plugin cache path and installation mechanism by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17447
+- docs(xai): correct reasoning variants and reasoning block output by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17446
+- docs(ai-providers): correct Vercel AI Gateway model and credential details by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17451
+- docs(skills): correct skill name matching rules and error reference by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17449
+- docs(browser-use): correct Playwright MCP browser tool names by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17452
+- docs(bitbucket): document Bitbucket Cloud OAuth connection option by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17454
+- docs(security-reviews): include organization admins in Security Agent permissions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17453
+- docs(kilo-docs): document Organization Auto routes and Edit Files restrictions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17442
+- docs(context): correct compaction pruning default and recent-token clamp by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17455
+- docs: correct default plugin config file extension by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17456
+- docs(faq): correct account selector terminology in credits billing FAQ by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17462
+- docs(v2): correct v1 to v2 configuration key mappings by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17464
+- docs(linear): document AI Model selector for Linear integration by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17465
+- docs(kilo-docs): refresh xAI model examples and limits by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17467
+- docs(kilo-docs): add Anaconda Desktop to local model providers by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17469
+- docs(gateway): document balanced and custom router auto model IDs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17468
+- docs(github): describe single KiloConnect app installation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17466
+- docs: document auto-remediation approval setting by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17470
+- docs: update Community Projects marketplace details and add page to navigation by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17471
+- docs(kilo-docs): correct v2 CLI daemon and migration guidance by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17472
+- docs(ai-providers): fix stale model IDs and Groq catalog docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17474
+- docs(kilo-docs): clarify local session sync in Sessions & Sharing by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17473
+- docs(kilo-docs): add JetBrains log capture and fix support contact by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17476
+- chore(jetbrains): bump CLI pin to v7.10.0 by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17480
+
+
 ## [7.2.1-rc.19] - 2026-12-18
 
 ### Fixed
