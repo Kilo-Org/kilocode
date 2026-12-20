@@ -58,7 +58,7 @@ This dimension captures reach and rollout—how many team members are using AI a
 - Percentage of active users adopting 3+ agent types
 - Weekday usage breadth (usage throughout the week vs. concentrated on specific days)
 
-Coverage is averaged across active users only, not all team members.
+Coverage is averaged across active users only—team members with AI usage in the scoring period—not all team members. Team members who haven't logged in or aren't using the tool do not directly lower the Coverage score.
 
 **What it tells you:** Coverage reveals adoption gaps. A team might have power users driving high Frequency and Depth scores while other team members barely use AI at all.
 
@@ -88,7 +88,7 @@ Extreme usage by individual power users is capped to prevent a single enthusiast
 
 ### Daily Calculation
 
-Scores are computed **daily** rather than over a weekly rolling window. This keeps scores responsive to real changes in behavior.
+Scores are computed independently each day rather than over a weekly rolling window, which keeps scores responsive to real changes in behavior. A single day's score still looks back over a 7-day window for Coverage signals that measure weekly usage days.
 
 ### Multi-Source Aggregation
 

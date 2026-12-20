@@ -111,9 +111,9 @@ This increases efficacy and improves trust in AI-facilitated tasking.
 
 ### Activate Unused Seats
 
-Coverage is partly a numbers game. If you have team members who haven't logged in or aren't using the tool, your score will reflect that.
+Coverage is averaged across active users only, so team members who haven't logged in or aren't using the tool don't directly lower the score. Activating them still broadens adoption across your team and helps usage become more consistent.
 
-**Action:** Check your Organization Dashboard for inactive seats. Consider whether those team members need:
+**Action:** Check your Organization Dashboard for inactive seats and consider onboarding them. Those team members may need:
 
 - A reminder that access exists
 - A walkthrough or onboarding session
