@@ -21,8 +21,8 @@ The primary mechanism for controlling file access is the **permission system** i
 ```json
 {
   "permission": {
-    "read": { "*.env": "deny", "*": "allow" },
-    "edit": { "dist/**": "deny", "*": "allow" }
+    "read": { "*": "allow", "*.env": "deny" },
+    "edit": { "*": "allow", "dist/**": "deny" }
   }
 }
 ```
@@ -47,8 +47,8 @@ The primary mechanism for controlling file access is the **permission system** i
 ```json
 {
   "permission": {
-    "read": { "*.env": "deny", "*": "allow" },
-    "edit": { "dist/**": "deny", "*": "allow" }
+    "read": { "*": "allow", "*.env": "deny" },
+    "edit": { "*": "allow", "dist/**": "deny" }
   }
 }
 ```
@@ -123,14 +123,14 @@ Permission rules are defined per-tool in `kilo.jsonc`. Patterns are evaluated in
 {
   "permission": {
     "read": {
+      "*": "allow",
       "*.env": "deny",
-      "secrets/**": "deny",
-      "*": "allow"
+      "secrets/**": "deny"
     },
     "edit": {
+      "*": "allow",
       "dist/**": "deny",
-      "*.lock": "deny",
-      "*": "allow"
+      "*.lock": "deny"
     }
   }
 }
@@ -163,14 +163,14 @@ Permission rules are defined per-tool in `kilo.jsonc`. Patterns are evaluated in
 {
   "permission": {
     "read": {
+      "*": "allow",
       "*.env": "deny",
-      "secrets/**": "deny",
-      "*": "allow"
+      "secrets/**": "deny"
     },
     "edit": {
+      "*": "allow",
       "dist/**": "deny",
-      "*.lock": "deny",
-      "*": "allow"
+      "*.lock": "deny"
     }
   }
 }
