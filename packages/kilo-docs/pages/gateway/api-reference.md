@@ -309,9 +309,9 @@ Call Gemini-native `generateContent` and `streamGenerateContent` routes. These r
 
 ```
 POST https://ai-gateway.kilo.ai/api/v1/models/{model}:generateContent
-POST https://ai-gateway.kilo.ai/api/v1/models/{model}:streamGenerateContent
+POST https://ai-gateway.kilo.ai/api/v1/models/{model}:streamGenerateContent?alt=sse
 POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:generateContent
-POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:streamGenerateContent
+POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:streamGenerateContent?alt=sse
 ```
 
 `{model}` is the model ID. The request body uses Gemini API fields such as `contents`, `systemInstruction`, and `generationConfig`.
@@ -447,15 +447,15 @@ Validate a model ID against the gateway catalog and the authenticated account or
 POST /models/validate
 ```
 
-Requires authentication. Send a JSON body with the model to validate:
+Authentication is optional on this route. Send a JSON body with the `modelId` to validate:
 
 ```json
 {
-  "model": "anthropic/claude-sonnet-4.6"
+  "modelId": "anthropic/claude-sonnet-4.6"
 }
 ```
 
-The response reports whether the model is valid and available. Invalid, unknown, or disallowed models return an error status.
+The response returns `200` with `{ "valid": true }` when the model is available, or `{ "valid": false, "reason": "unavailable" }` when it is not. A missing or malformed `modelId` returns `400`, and an unexpected server failure returns `500`.
 
 ## Organization models
 
@@ -475,15 +475,15 @@ Validate a model ID against an organization's catalog and policies before sendin
 POST /organizations/{id}/models/validate
 ```
 
-Requires authentication and membership in the organization. Send the same JSON body as `POST /models/validate`:
+Requires authentication and membership in the organization. Send the same `modelId` JSON body as `POST /models/validate`:
 
 ```json
 {
-  "model": "anthropic/claude-sonnet-4.6"
+  "modelId": "anthropic/claude-sonnet-4.6"
 }
 ```
 
-The response reports whether the model is valid and available to the organization.
+The response returns `200` with `{ "valid": true }` when the model is valid and available to the organization, or `{ "valid": false, "reason": "unavailable" }` when it is not. A missing or malformed `modelId` returns `400`, and an unexpected server failure returns `500`.
 
 ## Embeddings
 
@@ -603,9 +603,6 @@ Send the audio as a file upload using OpenAI-compatible form fields:
 | `file` | Yes | Audio file to transcribe. |
 | `model` | Yes | Transcription model ID. |
 | `language` | No | Language hint for transcription. |
-| `prompt` | No | Text to guide transcription. |
-| `response_format` | No | Requested response format. |
-| `temperature` | No | Sampling temperature. |
 
 ### Response
 
@@ -630,7 +627,7 @@ Retrieve the transcription models available to your account or organization.
 GET /transcription-models
 ```
 
-Requires authentication. Organization-scoped catalogs use the `X-KiloCode-OrganizationId` header.
+No authentication required for the shared transcription model catalog. Organization-scoped catalogs use the `X-KiloCode-OrganizationId` header.
 
 ### Response
 
@@ -653,21 +650,22 @@ Create a fill-in-the-middle completion between a prefix and a suffix. This endpo
 POST /fim/completions
 ```
 
-Authentication follows the same rules as chat completions: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous access is limited to free models.
+Requires authentication: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous requests return `401`.
+
+The endpoint supports only the `mistralai/codestral-2508` model.
 
 ### Request example
 
 ```json
 {
-  "model": "mistral/codestral-2501",
+  "model": "mistralai/codestral-2508",
   "prompt": "def add(a, b):\n    ",
   "suffix": "\n\nprint(add(1, 2))",
-  "max_tokens": 64,
-  "temperature": 0
+  "max_tokens": 64
 }
 ```
 
-The request accepts `model`, `prompt`, optional `suffix`, and the same generation parameters as chat completions, including `max_tokens`, `temperature`, `top_p`, `stop`, and `stream`.
+The request requires `model`, `prompt`, and `max_tokens` (at most `1000`). It also accepts optional `suffix`, `min_tokens`, `stop`, and `stream`. Other fields, such as `temperature` or `top_p`, are not supported.
 
 ### Response
 
@@ -707,22 +705,23 @@ Requires authentication. You can authenticate with an API key or with an OAuth a
 
 ## Auto-routing preview
 
-Preview the routing decision for an auto model without running inference or consuming credits.
+Preview the routing decision for an auto model without generating a completion.
 
 ```
 POST /auto-routing/preview
 ```
 
-Requires authentication. Send the model and conversation context you would send to chat completions:
+Requires authentication. Send a JSON body with `prompt` and `profile`, plus an optional `currentModel`:
 
 ```json
 {
-  "model": "kilo-auto/frontier",
-  "messages": [{ "role": "user", "content": "Design a database schema" }]
+  "prompt": "Design a database schema",
+  "profile": "frontier",
+  "currentModel": "anthropic/claude-sonnet-4.6"
 }
 ```
 
-The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated and no usage is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
+The request schema is strict. Chat-completions fields such as `model` and `messages` are rejected with a `400` error. The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated, but the classifier call is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
 
 ## Request size limits
 

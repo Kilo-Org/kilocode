@@ -35,13 +35,13 @@ This dimension captures trust and dependency—whether AI is a side tool or an i
 
 <!-- <img src="/docs/img/ai-adoption/depth.png" alt="Depth view of the AI Adoption Dashboard" width="600" /> -->
 
-**Signals measured:**
+**Signals used in scoring:**
 
 - Queries per hour worked
-- Percentage of AI suggestions accepted
+- AI suggestion acceptance baseline (fixed at 70% in scoring, not measured)
 - Multi-agent chains using the coding agent, Cloud Agent, and Reviewer Agent
 
-**What it tells you:** High Depth scores indicate that developers trust AI output enough to ship it. Low Depth may mean developers are experimenting with AI but not adopting its suggestions, which could signal context or quality issues.
+**What it tells you:** High Depth scores indicate that developers trust AI output enough to ship it. Low Depth may mean developers are experimenting with AI but not integrating it into shipped work, which could signal context or quality issues.
 
 ### Coverage (20% of total score)
 
@@ -134,13 +134,11 @@ While the dashboard shows aggregate scores, the real insight often comes from un
 
 ## What About Individual Scores?
 
-Individual user scores are available by selecting **My Usage** or **Personal** in the **Scope** selector in the **Filters & Controls** sidebar. However, the real value of the AI Adoption Score is in:
+The AI Adoption Score is organization-scoped and does not provide an individual score through **My Usage** or a **Personal** scope. The real value of the AI Adoption Score is in:
 
 - **Aggregate team metrics** — Understanding organizational trends
 - **Distribution analysis** — Identifying adoption gaps
 - **Comparative benchmarking** — Setting and tracking goals
-
-Individual scores are most useful for personal development and self-assessment, not performance evaluation.
 
 ## Next Steps
 

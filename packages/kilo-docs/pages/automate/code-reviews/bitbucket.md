@@ -13,7 +13,8 @@ Bitbucket Cloud Code Reviews are available for **organization accounts only**. P
 
 - A Kilo organization account at [app.kilo.ai](https://app.kilo.ai)
 - Permission to manage your organization's Bitbucket integration
-- A Bitbucket Cloud **Workspace Access Token** created with access to the repositories you want to review and scopes for reading and writing pull requests and managing webhooks (plus repository admin if your token setup requires it). Create the token in your Bitbucket workspace settings under **Access tokens**.
+- A **Bitbucket Premium** workspace
+- A Bitbucket Cloud **Workspace Access Token** with access to the repositories you want to review and the following permissions: **Account Read**, **Repository Read**, **Repository Write**, **Pull request Read**, **Webhooks Read**, and **Webhooks Write**. Create the token in your Bitbucket workspace settings under **Access tokens**.
 - Kilo Code credits for AI model usage
 
 ## Setup
@@ -35,8 +36,11 @@ Once connected, return here to configure the Review Agent.
    - **Review Style** — Strict, Balanced, or Lenient
    - **Repository Selection** — All repositories or select specific ones
    - **Focus Areas** — Security, performance, bugs, style, testing, documentation
-   - **Use REVIEW.md** — Load repository-specific review guidance, including sub-agent usage, from the base branch
 4. Click **Save Configuration**.
+
+{% callout type="note" %}
+`REVIEW.md` is not currently supported for Bitbucket Cloud repositories.
+{% /callout %}
 
 When you select repositories, Kilo **automatically manages webhooks** on the workspace.
 
@@ -71,13 +75,13 @@ When a review triggers:
 
 ## Manual Pull Request URL Trigger
 
-You can start a review for a specific pull request without waiting for a webhook event:
+A Kilo administrator can start a review for a specific pull request without waiting for a webhook event:
 
 1. Open your organization's **Code Reviews** page.
 2. Paste the Bitbucket Cloud pull request URL into the manual pull request URL field.
 3. Start the review.
 
-Use this when you enable Code Reviews for existing pull requests, after reconnecting Bitbucket Cloud, or when you want to retry a review whose webhook delivery failed.
+This control is only available to Kilo administrators. Use it when you enable Code Reviews for existing pull requests, after reconnecting Bitbucket Cloud, or when you want to retry a review whose webhook delivery failed.
 
 ## Webhooks
 
@@ -102,7 +106,7 @@ You don't need to set up webhooks manually.
 ### The workspace access token is rejected
 
 - Verify the token belongs to the Bitbucket workspace you connected and was created in that workspace's settings under **Access tokens**
-- Confirm the token grants access to the selected repositories, pull request read/write permissions, and webhook management (plus repository admin if your token setup requires it) — without webhook management, Kilo cannot create webhooks and reviews won't trigger automatically
+- Confirm the token grants access to the selected repositories and has the required permissions (**Account Read**, **Repository Read**, **Repository Write**, **Pull request Read**, **Webhooks Read**, and **Webhooks Write**) — without **Webhooks Write**, Kilo cannot create webhooks and reviews won't trigger automatically
 - If the token was revoked or rotated in Bitbucket, reconnect the workspace with a new Workspace Access Token
 
 ### Reviews are failing

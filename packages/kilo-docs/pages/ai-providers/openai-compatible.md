@@ -130,31 +130,15 @@ You can also set the API key via an environment variable instead of putting it i
 {% /tab %}
 {% /tabs %}
 
-### Full Endpoint URL Support
+### Base URL Format
 
-Kilo Code supports full endpoint URLs in the Base URL field, providing greater flexibility for provider configuration:
-
-**Standard Base URL Format:**
+Provide only the base API URL for your provider, for example:
 
 ```
 https://api.provider.com/v1
 ```
 
-**Full Endpoint URL Format:**
-
-```
-https://api.provider.com/v1/chat/completions
-https://custom-endpoint.provider.com/api/v2/models/chat
-```
-
-This enhancement allows you to:
-
-- Connect to providers with non-standard endpoint structures
-- Use custom API gateways or proxy services
-- Work with providers that require specific endpoint paths
-- Integrate with enterprise or self-hosted API deployments
-
-**Note:** When using full endpoint URLs, ensure the URL points to the correct chat completions endpoint for your provider.
+Kilo appends the endpoint path (such as `/chat/completions`) to this base URL automatically. Do not include `/chat/completions` in the Base URL — full endpoint URLs like `https://api.provider.com/v1/chat/completions` are not supported and will produce a duplicated path.
 
 ## Troubleshooting
 

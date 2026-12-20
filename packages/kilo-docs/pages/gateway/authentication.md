@@ -129,7 +129,7 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 5. If a BYOK route answers with an error, the gateway retries the remaining configured BYOK routes that serve the model, in route order
 6. By default, a request does not fall back to Kilo credits when every BYOK route fails. Enable the **Fall back to Kilo credits** setting to route failed or unservable BYOK requests to Kilo's own providers instead, billed to your Kilo credits
 
-You can enable **Fall back to Kilo credits** on your personal BYOK page or, for organization-level BYOK, on your organization's BYOK page (managed by owners, admins, and billing managers). Auto models always fall back to Kilo credits, and requests for models without an enabled BYOK route use Kilo credits.
+You can enable **Fall back to Kilo credits** on your personal BYOK page or, for organization-level BYOK, on your organization's BYOK page. Changing organization-level **Fall back to Kilo credits** is restricted to owners and admins. Auto models always fall back to Kilo credits, and requests for models without an enabled BYOK route use Kilo credits.
 
 BYOK keys can be configured at the personal level or at the organization level. Organization-level keys apply to all members of the organization and are managed by owners, admins, and billing managers.
 

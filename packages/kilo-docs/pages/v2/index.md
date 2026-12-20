@@ -6,7 +6,7 @@ noindex: true
 
 # Kilo v2
 
-Kilo v2 runs on the OpenCode v2 runtime with Kilo's native agents, Kilo Gateway, OS sandboxing, codebase indexing, Agent Manager, Marketplace, and scheduled Flows built on top.
+Kilo v2 runs on the OpenCode v2 runtime with Kilo's native agents, Kilo Gateway, OS sandboxing, codebase indexing, Agent Manager, Marketplace, and scheduled wakeups built on top.
 
 {% callout type="info" title="Coming from Kilo v1?" %}
 The v2 release reads `kilo.json(c)` and supported project `.kilo/` files in place. If it detects v1 data in the session database selected for that build, run `kilo migrate` to review and confirm the move. Normal sessions become available when it finishes. A fresh install skips this step. See [What changed from v1](/docs/v2/whats-changed) for workflow compatibility, terminal settings, and permission changes.
@@ -17,7 +17,7 @@ The v2 release reads `kilo.json(c)` and supported project `.kilo/` files in plac
 | Page | Covers |
 |---|---|
 | [What Changed from v1](/docs/v2/whats-changed) | What works unchanged, Day-1 breaking and behavioral changes, and removed or postponed features. |
-| [Configuration](/docs/v2/config) | Native v2 `kilo.json(c)` and `cli.json` structure, precedence, v1 key mapping, Kilo settings, and environment variables. |
+| [Configuration](/docs/v2/config) | Native v2 `kilo.json(c)` and `tui.json(c)` structure, precedence, v1 key mapping, Kilo settings, and environment variables. |
 | [Enterprise](/docs/v2/enterprise) | Managed machine configuration, the binary `policies` firewall, hardening templates, sandboxing, and Kilo Cloud Enterprise controls. |
 
 ## Install and launch
@@ -51,7 +51,7 @@ The interactive CLI starts or connects to a background service. Use `kilo servic
 {% /tab %}
 {% tab label="VS Code" %}
 
-1. For the preview, install **Kilo Code (v2 preview)** with `code --install-extension kilocode.kilo-code-v2 --pre-release` and open your project.
+1. For the preview, install **Kilo Code (v2 preview)** from the pre-release channel with `code --install-extension kilocode.kilo-code --pre-release` and open your project.
 2. Open the Kilo sidebar and sign in with Kilo Gateway or connect another model provider.
 
 {% /tab %}
@@ -65,7 +65,7 @@ Kilo Gateway is the built-in `kilo` provider.
 2. Complete sign-in in your browser.
 3. If Kilo detects a stored legacy credential, choose **Reconnect to Kilo** and confirm the account if prompted.
 
-Kilo Gateway models appear once you are signed in. Use `kilo account status`, `kilo account profile`, `kilo account balance`, or `kilo account logout` to manage your account, and `kilo models` to list available models.
+Kilo Gateway models appear once you are signed in. Use `kilo account status`, `kilo account profile` (which reports your balance), `kilo account select-organization`, `kilo account personal`, or `kilo account logout` to manage your account, and `kilo models` to list available models.
 
 To connect Anthropic, OpenAI, Bedrock, Vertex, or custom OpenAI-compatible gateways directly, run `/connect` in the TUI or configure them under `providers` in [Configuration](/docs/v2/config).
 
@@ -76,8 +76,8 @@ Kilo v2 extends the OpenCode v2 runtime with Kilo-owned capabilities:
 - **OS sandboxing:** When enabled on macOS or Linux, the sandbox limits where tools can write and denies outbound network access from sandboxed tools by default. See [Sandboxing](/docs/getting-started/settings/sandboxing).
 - **Codebase Indexing and Semantic Search:** Local or Qdrant-backed vector indexing powering `semantic_search` (`/indexing`). See [Codebase Indexing](/docs/customize/context/codebase-indexing) and [Semantic Search](/docs/automate/tools/semantic-search).
 - **Agent Manager and Worktrees:** Parallel sessions in isolated git worktrees with `.kilo/setup-script` and `.kilo/run-script` automation. See [Agent Manager](/docs/automate/agent-manager) and [Agent Manager Workflows](/docs/automate/agent-manager-workflows).
-- **Scheduled Flows and Wakeups:** Always-on local scheduling with `/periodic` Flows (fresh sessions on `every`, `cron`, `at`, or `in` triggers with explicit allowlists) plus per-session `schedule_wakeup` and `cron_*` tools.
-- **Marketplace:** Browse and install skills, agents, and MCP servers into global or project config via VS Code or `/marketplace`. See [Marketplace](/docs/customize/marketplace).
+- **Scheduled Wakeups:** Per-session scheduling with `schedule_wakeup`, `cancel_wakeup`, and `cron_*` tools.
+- **Marketplace:** Browse and install skills, agents, and MCP servers into global or project config from the Kilo Marketplace in the VS Code extension. See [Marketplace](/docs/customize/marketplace).
 - **Shared Agent Board, Remote Control, and Session Sync:** Multi-agent coordination across background subagents, remote control via Kilo Cloud (`/remote`), signed-in session sync (`kilo sync`), privacy mode (`/privacy`), and keep-awake (`/caffeinate`).
 
 ## Unchanged Kilo platform documentation

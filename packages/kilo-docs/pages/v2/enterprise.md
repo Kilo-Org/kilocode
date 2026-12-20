@@ -47,7 +47,7 @@ Within one file, the **last matching statement wins** (put broad `deny` rules fi
 3. Connected integration or well-known remote policies
 4. Global `~/.config/kilo/kilo.json(c)`
 5. Explicit file (`KILO_CONFIG`), then project `kilo.json(c)` and `.kilo/kilo.json(c)`
-6. Additional directory (`KILO_CONFIG_DIR`), then the optional project overlay, then inline JSON (`KILO_CONFIG_CONTENT`, lowest)
+6. Additional directory (`KILO_CONFIG_DIR`), then inline JSON (`KILO_CONFIG_CONTENT`, lowest)
 
 Separately, signed-in Kilo Cloud organization policies are enforced directly at the permission and provider boundary (failing closed when unverifiable) and cannot be relaxed by user or project configuration.
 
@@ -109,13 +109,13 @@ Combine `policies` with Kilo's built-in workstation and cloud guardrails:
 
 - **OS sandboxing (`sandbox`):** Off by default on macOS and Linux. Setting `sandbox: { enabled: true, network: "deny" }` in managed config enables write and network restrictions for new sessions without a saved preference. Users can still turn the sandbox off for a session, and Kilo remembers that choice for the project. Use managed `policies` for tool denials that must apply regardless of the sandbox setting. See [Sandboxing](/docs/getting-started/settings/sandboxing).
 - **Zero-training model filter (`hide_prompt_training_models: true`):** Hides Kilo Gateway models that may train on prompts and denies provider data collection.
-- **Auto-approve guardrail (`auto_approve: false`):** Project configs can turn auto-approve off, never on. Explicit policy denies always take precedence.
+- **Auto-approve guardrail (`permission` rule):** Saved auto-approve persists a global allow-all permission rule rather than a config key. Project rules can narrow it, managed policies can prevent enabling it, and explicit policy denies always take precedence.
 - **Privacy mode (`privacy_mode: true`):** Blurs account email, balance, and team name in the TUI.
 - **Kilo Cloud Enterprise controls:** Manage organization-wide [SSO](/docs/collaborate/enterprise/sso), [Sub-organizations](/docs/collaborate/enterprise/sub-organizations), [Groups](/docs/collaborate/enterprise/groups), [Model Access Controls](/docs/collaborate/enterprise/model-access-controls), and [Audit Logs](/docs/collaborate/enterprise/audit-logs).
 
 ## Verify your deployment
 
-1. Run `kilo debug config` as a standard user and verify the managed file path and `policies` appear in the loaded sources.
+1. Run `kilo debug config` as a standard user and verify the managed `policies` appear in the resolved configuration JSON.
 2. Open `/models` and confirm that only models from approved providers appear. If you also restrict `integration.connect`, check the available sign-in options in `/connect`.
 3. Trigger a denied tool call and verify it fails with `Blocked by configuration policy` without prompting.
 4. Check the server log for policy validation warnings (invalid statements are dropped with a warning while remaining statements continue to apply).

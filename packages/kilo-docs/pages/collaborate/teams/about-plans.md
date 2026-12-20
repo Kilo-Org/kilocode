@@ -28,7 +28,7 @@ No credits are included with a Teams or Enterprise plan purchase.
 - **Team management** - roles, permissions, and usage controls
 - **AI Adoption Score** - see how well your team is using AI to accelerate development
 
-**Cost:** $15 per user per month
+**Cost:** $15 per user per month billed annually, or $18 per user per month billed monthly
 
 ## What You Get from Kilo Enterprise
 

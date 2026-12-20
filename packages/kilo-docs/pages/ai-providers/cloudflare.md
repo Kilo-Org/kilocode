@@ -15,7 +15,7 @@ Kilo Code supports both Cloudflare Workers AI and Cloudflare AI Gateway. Workers
 | `cloudflare-workers-ai` | Cloudflare-hosted Workers AI models | Account ID and API key |
 | `cloudflare-ai-gateway` | Routing through Cloudflare AI Gateway | Account ID, Gateway ID, and Gateway API token |
 
-You can enter these values interactively with `/connect` in the TUI or `kilo auth` from the CLI, or provide them through environment variables.
+You can enter these values interactively with `/connect` in the TUI or `kilo auth login` from the CLI, or provide them through environment variables.
 
 ## Cloudflare Workers AI
 
@@ -38,7 +38,7 @@ Open **Settings** (gear icon) and go to the **Providers** tab to add Cloudflare 
 Use `/connect` in the TUI and choose Cloudflare Workers AI, or run:
 
 ```bash
-kilo auth cloudflare-workers-ai
+kilo auth login --provider cloudflare-workers-ai
 ```
 
 Alternatively, set environment variables before launching Kilo:
@@ -80,7 +80,7 @@ Open **Settings** (gear icon) and go to the **Providers** tab to add Cloudflare 
 Use `/connect` in the TUI and choose Cloudflare AI Gateway, or run:
 
 ```bash
-kilo auth cloudflare-ai-gateway
+kilo auth login --provider cloudflare-ai-gateway
 ```
 
 Alternatively, set environment variables before launching Kilo:
@@ -138,6 +138,6 @@ The gateway credential from `CLOUDFLARE_API_TOKEN` or `CF_AIG_TOKEN` is sent whe
 ## Troubleshooting
 
 - **`CLOUDFLARE_ACCOUNT_ID is missing`** — set `CLOUDFLARE_ACCOUNT_ID` or reconnect the provider with `/connect` so Kilo can store the account ID in auth metadata.
-- **`CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID missing`** — set both values or run `kilo auth cloudflare-ai-gateway`.
-- **`CLOUDFLARE_API_TOKEN (or CF_AIG_TOKEN) is required`** — set one of those variables or reconnect Cloudflare AI Gateway with `kilo auth cloudflare-ai-gateway`.
+- **`CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID missing`** — set both values or run `kilo auth login --provider cloudflare-ai-gateway`.
+- **`CLOUDFLARE_API_TOKEN (or CF_AIG_TOKEN) is required`** — set one of those variables or reconnect Cloudflare AI Gateway with `kilo auth login --provider cloudflare-ai-gateway`.
 - **Model errors through AI Gateway** — confirm the gateway route supports the selected upstream provider/model and that your Gateway API token has access.

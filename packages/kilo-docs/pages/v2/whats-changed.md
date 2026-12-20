@@ -17,7 +17,8 @@ You do not need to rewrite your configuration before trying v2:
 - **Existing `kilo.json(c)` files still load.** v2 normalizes supported v1 keys in memory without rewriting your files: `permission`, `tools`, `agent`, `mode`, `command`, `provider`, `mcp`, `skills.{paths,urls}`, `compaction.{preserve_recent_tokens,reserved}`, `small_model`, `snapshot`, `autoupdate`, `attachment`, `reference`, `enabled_providers`, `disabled_providers`, and `plugin`.
 - **File-based definitions stay in place.** `.kilo/agents/` (plus legacy `agent/`, `mode/`, `modes/`), `.kilo/commands/` (and `command/`), `.kilo/skills/` (and `skill/`, `.claude/skills/`, `.agents/skills/`), `AGENTS.md`, and `CLAUDE.md` continue to be discovered.
 - **Project rules and MCP definitions still load.** In the active local directory, `.kilo/rules/` and the supported `rules-<mode>/` folders provide instructions to all agents, even if a folder names just one mode. `.kilo/mcp.json` supplies MCP server defaults. See [config directories](/docs/v2/config#config-directories) for the supported paths and precedence.
-- **Config edits hot-reload.** Saving `kilo.json(c)` reloads server settings and definitions. Saving `cli.json` reloads terminal preferences. Neither requires restarting Kilo.
+- **Config edits hot-reload.** Saving `kilo.json(c)` reloads server settings and definitions. Terminal preferences saved through Kilo's settings surface (such as `Ctrl+P` -> **Open settings** or the settings API) reload without restarting the TUI; editing `tui.json(c)` directly in an editor takes effect after restarting the TUI.
+- **Kilo-specific config keys apply at runtime.** `web_search`, `subagent_model`, `subagent_variant`, `subagent_variant_overrides`, and `memory_model` are read and applied directly. Global `retention` settings also take effect; see [Kilo-specific settings](/docs/v2/config#kilo-specific-settings).
 - **Todo tracking stays enabled by default.** Unlike upstream OpenCode v2 (which puts todos behind an experimental flag), Kilo v2 keeps `todowrite` enabled by default just like v1.
 
 ## Day-1 behavior and breaking changes
@@ -26,16 +27,16 @@ These changes affect existing v1 setups immediately on first run:
 
 | Area | Kilo v1 | Kilo v2 | Action on Day 1 |
 |---|---|---|---|
-| External directory access | Prompted before accessing paths outside the project | `external_directory` is `allow` by default on `code` | Add `{ "action": "external_directory", "resource": "*", "effect": "ask" }` to `permissions` if you want v1's prompt back. |
+| External directory access | Prompted before accessing paths outside the project | `external_directory` defaults to `ask` on `code`, with built-in `allow` rules only for Kilo-managed directories | Existing behavior is preserved. Add an `allow` rule for a specific `external_directory` resource to grant access without prompting. |
 | Workflows folder | `.kilo/workflows/*.md` | Existing project workflows remain available as slash commands. An explicit command with the same name wins. | Keep existing workflows in place. Use `.kilo/commands/` for new commands. `@file` references in command templates are no longer auto-expanded. |
 | Built-in agents | `code`, `architect`, `ask`, `debug`, `orchestrator` | Primary picker shows `code`, `ask`, `debug`, `plan` (`build` aliases `code`; `orchestrator` is hidden from the picker and kept read-only for existing sessions) | Use `plan` instead of `architect`. Delegate parallel work with `subagent` directly from `code`. |
-| Permissions and tool names | `permission` object (`bash`, `task`, `write`, `patch`) | Ordered `permissions` array where the last match wins; `bash` is `shell`, `task` is `subagent`, `write` and `patch` are `edit` | Old `permission` still loads. When writing new rules, put broad `"*"` rules first and use `shell`, `subagent`, and `edit`. |
+| Permissions and tool names | `permission` object (`bash`, `task`, `write`, `patch`) | Ordered `permissions` array where the last match wins; `write` and `patch` are `edit`, while `bash` and `task` keep the same action names | Old `permission` still loads. When writing new rules, put broad `"*"` rules first and use `bash`, `task`, and `edit`. |
 | Disabling an inherited MCP server | `{ "enabled": false }` without a `type` field | A v1 `mcp.<name>.enabled` override still works for a server supplied by the project's `.kilo/mcp.json`. | For a native v2 server, repeat its definition under `mcp.servers.<name>` and set `"disabled": true`. Remote OAuth fields use `snake_case` (`client_id`, `client_secret`, `callback_port`, `redirect_uri`). |
-| Terminal settings (`tui.json`) | Layered global and project `tui.json(c)` files | One global `~/.config/kilo/cli.json` file | Edit `cli.json` for terminal preferences. There is no project-level terminal config. |
+| Terminal settings (`tui.json`) | Layered global and project `tui.json(c)` files | Layered global and project `tui.json(c)` files, including `.kilo/` and `.kilocode/` directories | No change needed. Use `KILO_TUI_CONFIG` or `KILO_CONFIG_DIR` to add overrides. |
 | Plugins | v1 plugin API and single-file local paths | New plugin API; configured local plugin paths must name a directory (for example `./plugin/local`) | Port v1 plugins to the v2 plugin API. Renaming `plugin` to `plugins` is not enough. |
 | Kilo Gateway sign-in | Legacy static API token | Managed account sign-in | If Kilo detects a stored legacy credential, choose **Reconnect to Kilo** and confirm the account if prompted. Kilo Gateway models are not listed while signed out. |
-| Slash commands | `/share`, `/timestamps`, `/summarize` | Removed | Use `/compact` instead of `/summarize`. New Kilo slash commands include `/periodic`, `/sandbox`, `/indexing`, `/usage`, `/marketplace`, `/remote`, `/privacy`, `/caffeinate`, and `/review`. |
-| Server API and auth | v1 HTTP/SDK API; `KILO_SERVER_USERNAME` supported | Breaking v2 server API (`@opencode/client`); username is fixed and only password is configurable (`KILO_SERVER_PASSWORD` or `OPENCODE_PASSWORD`) | Update custom scripts or integrations that call the local HTTP server API. |
+| Slash commands | `/share`, `/timestamps`, `/summarize` | `/share`, `/timestamps`, and `/summarize` remain registered in the TUI; `/summarize` aliases `/compact`. New Kilo slash commands include `/sandbox`, `/indexing`, `/usage`, `/remote`, `/privacy`, `/caffeinate`, and `/review`. | No change needed. `/compact` remains the primary compaction command. |
+| Server API and auth | v1 HTTP/SDK API (`@kilocode/sdk`); `KILO_SERVER_PASSWORD` and `KILO_SERVER_USERNAME` supported, with the username defaulting to `kilo` | Breaking v2 server API (`@opencode/sdk` and `@opencode/client`); password is configurable (`KILO_SERVER_PASSWORD`) and the username is `opencode` | Update custom scripts or integrations that call the local HTTP server API. |
 | Background service | Per-client process | The interactive CLI uses a background service. The VS Code extension runs its own bundled server. | Use `kilo service status` or `kilo service restart` for the CLI service. Use `kilo --standalone` to launch a private TUI server. |
 | `CLAUDE.md` discovery | Stopped at the first instruction filename found up the tree | Picks per directory (`AGENTS.md` preferred, `CLAUDE.md` fallback) | A root `AGENTS.md` no longer hides a nested `CLAUDE.md`. Set `KILO_DISABLE_CLAUDE_CODE=1` or `KILO_DISABLE_CLAUDE_CODE_PROMPT=1` to skip all `CLAUDE.md` files. |
 
@@ -49,14 +50,13 @@ Supported v1 and native v2 keys can coexist at the top level of `kilo.json(c)` (
 
 - **Memory:** Postponed for the initial v2 release.
 - **JetBrains plugin:** Remains on v1 for now. See [JetBrains Extension](/docs/code-with-ai/platforms/jetbrains).
-- **Config keys accepted without effect yet:** `web_search`, `subagent_model`, `subagent_variant`, `subagent_variant_overrides`, and `memory_model` are accepted by the schema so existing configs stay valid, but they do not take effect yet in this release. Global `retention` settings do take effect; see [Kilo-specific settings](/docs/v2/config#kilo-specific-settings).
 
 ### Removed or intentionally unsupported
 
 - **Inline autocomplete:** Removed.
 - **LSP execution and diagnostics:** v2 accepts and preserves the `lsp` config key without error, but it does not launch language servers, expose LSP tools, or collect LSP diagnostics. Use your project's lint, typecheck, or compiler commands instead.
 - **Ignored v1 config fields:** Some are reported only in debug logs. A quiet startup does not mean they took effect.
-  - `logLevel` (set `OPENCODE_LOG_LEVEL` instead)
+  - `logLevel` (set `KILO_LOG_LEVEL` instead)
   - `server` (use `kilo service` and explicit server options)
   - `layout`
   - Top-level `subagent_depth` (use `experimental.subagent_depth`)

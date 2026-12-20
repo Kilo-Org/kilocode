@@ -23,7 +23,7 @@ Your sessions sync across all of these, so you can start a task on your phone an
 
 - [**Code with AI**](/docs/code-with-ai) — Generate, refactor, and debug code through natural conversation. Use specialized agents (Code, Plan, Debug, Ask) or create your own.
 - [**Collaborate**](/docs/collaborate) — Share sessions, manage team settings, and track AI adoption across your organization.
-- [**Automate**](/docs/automate) — Set up AI-powered code reviews, triage agents, and auto-fixers that open new PRs based on issues.
+- [**Automate**](/docs/automate) — Set up AI-powered code reviews, manage agents with Agent Manager, and connect MCP servers and integrations.
 - [**Security Agent**](/docs/deploy-secure/security-reviews) — Sync GitHub Dependabot alerts, triage findings with AI, and remediate issues with pull requests.
 
 ## Quick Start
