@@ -8,7 +8,7 @@ noindex: true
 
 Kilo v2 splits configuration into two surfaces:
 
-- **`kilo.json` / `kilo.jsonc`** (server and workspace config): models, agents, commands, skills, permissions, policies, MCP servers, plugins, providers, and Kilo features (`sandbox`, `indexing`, `session_sync`, and more).
+- **`kilo.json` / `kilo.jsonc`** (server and workspace config): models, agents, commands, skills, permissions, policies, MCP servers, plugins, providers, and Kilo features (`sandbox`, `indexing`, `retention`, and more).
 - **`tui.json` / `tui.jsonc`** (terminal client config): themes, keybinds, leader timeout, notifications, diffs, cursor, prompt, and other terminal UI settings. Kilo layers global and project files, and `KILO_TUI_CONFIG` and `KILO_CONFIG_DIR` add overrides.
 
 {% callout type="info" title="Coming from Kilo v1?" %}
@@ -155,7 +155,6 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 |---|---|
 | `indexing` | Configures codebase indexing and `semantic_search` (`enabled`, `provider`, `model`, `vectorStore`: `lancedb` or `qdrant`, search tuning). See [Codebase Indexing](/docs/customize/context/codebase-indexing). |
 | `sandbox` | `{ enabled, network: "allow"\|"deny", writable_paths, allowed_hosts }`. Only global config can set `writable_paths` and `allowed_hosts`; `KILO_CONFIG_CONTENT` is treated as local config and strips those fields. Project and inline configs can only enable the sandbox or tighten `network` to `"deny"`. See [Sandboxing](/docs/getting-started/settings/sandboxing). |
-| `session_sync` | Default on (global config only). Syncs signed-in sessions; manage with `kilo sync status\|enable\|disable\|flush`. |
 | `retention` | Opt-in cleanup of old local sessions. Set `retention.enabled` to `true` in the global config; `retention.maxAgeDays` defaults to `30`. A recent or active session protects its session tree. |
 | `remote_control` | Allows Kilo Cloud to drive local sessions (also `/remote` or `kilo remote`). |
 | `privacy_mode` | Blurs account email, balance, and team in the TUI. Any `true` in any config enables it. |
@@ -163,7 +162,7 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 | `shared_agent_board` | Default on. Exposes `board_read` and `board_post` when a session and its subagents are actively coordinating. |
 | `commit_message` | `{ "prompt": "..." }` overrides the commit-message generation prompt. |
 | `reasoning_display` | `expanded`, `preview`, or `headline` (`auto_collapse_reasoning` is deprecated). |
-| `terminal_command_display`, `code_edit_display`, `mcp_tool_display`, `code_mode_display` | `expanded` or `collapsed` for VS Code chat tool cards. |
+| `terminal_command_display`, `code_edit_display`, `mcp_tool_display` | `expanded` or `collapsed` for VS Code chat tool cards. |
 
 Saved auto-approve (`/auto-approve` or `Ctrl+Alt+A`) is not a config key. Toggling it persists a global allow-all permission rule (`permission` `"*"` -> `"*"` -> `allow`) shared across clients. Project rules can narrow that rule, and explicit `deny` rules and interactive prompts still apply. A managed policy can prevent enabling saved auto-approve.
 
@@ -176,7 +175,7 @@ Kilo layers terminal settings from `tui.json` and `tui.jsonc` files. Later sourc
 3. Project files: `tui.json(c)` files in the current directory and each ancestor up to the filesystem root, loaded farthest-to-nearest so the closest file wins.
 4. Config directories: `tui.json(c)` files in each discovered `.kilo/` and `.kilocode/` directory (walking ancestors up to the filesystem root), plus `KILO_CONFIG_DIR` when set.
 
-Within a directory, `tui.jsonc` wins over `tui.json`. Common keys include `theme`, `keybinds` (`keybinds.leader` defaults to `ctrl+x`), `leader_timeout` (default `2000` ms), `attention` (notifications and sounds, off by default), `diff_style`, `cursor`, `mouse`, `prompt`, `scroll_speed`, `scroll_acceleration`, `plugin`, and `plugin_enabled`.
+Within a directory, `tui.jsonc` wins over `tui.json`. Common keys include `theme` (theme name string), `keybinds` (`keybinds.leader` defaults to `ctrl+x`), `leader_timeout` (default `2000` ms), `attention` (notifications and sounds, off by default), `diff_style` (`auto` or `stacked`), `cursor`, `mouse`, `prompt`, `scroll_speed`, `scroll_acceleration`, `plugin`, `plugin_enabled`, `title_icon`, and `vim`.
 
 Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; edit `tui.json(c)` directly for custom `keybinds`. Changes saved through **Open settings** or the settings API reload the running TUI, while edits made directly to `tui.json(c)` take effect after restarting the TUI.
 
