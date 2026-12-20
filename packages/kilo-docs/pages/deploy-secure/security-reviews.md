@@ -455,7 +455,7 @@ If a report query fails, times out, or exceeds its budget, Kilo returns no repor
 
 Personal audit reports are available to the owning user.
 
-Organization audit reports are available to organization owners, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
+Organization audit reports are available to organization owners, admins, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners, admins, or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
 
 Security Agent does not need to be enabled to view an existing report. The report page is available after GitHub integration and the initial Security Agent configuration have been set up. Setup-only states redirect to Settings.
 
