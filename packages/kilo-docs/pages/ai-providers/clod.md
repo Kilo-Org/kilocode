@@ -51,8 +51,7 @@ export CLOD_API_KEY="your-api-key"
           "limit": { "context": 1000000, "output": 32768 }
         },
         "clod/gemma-4-31b-it": {
-          "name": "Gemma 4 31B IT (Free)",
-          "limit": { "context": 256000 }
+          "name": "Gemma 4 31B IT (Free)"
         }
       }
     }
