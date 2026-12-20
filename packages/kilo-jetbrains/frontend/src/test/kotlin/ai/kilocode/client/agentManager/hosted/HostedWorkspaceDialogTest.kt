@@ -29,11 +29,13 @@ import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.ModelStateDto
 import ai.kilocode.rpc.dto.ModelsWorkspaceDto
 import ai.kilocode.rpc.dto.ProfileDto
+import ai.kilocode.rpc.dto.ProfileSyncDto
 import ai.kilocode.rpc.dto.ProviderDto
 import ai.kilocode.rpc.dto.ProvidersDto
 import com.intellij.openapi.application.EDT
@@ -45,6 +47,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.SimpleColoredComponent
@@ -63,6 +66,7 @@ import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JButton
 import javax.swing.JLabel
@@ -357,6 +361,174 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test organization authorization failure retries consent and reloads Cloud data`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        val calls = AtomicInteger()
+        val repos = AtomicInteger()
+        val stale = CompletableDeferred<Unit>()
+        val pending = AtomicReference<Job>()
+        val authorize = CompletableDeferred<Unit>()
+        appRpc.organizationGate = authorize
+        val fresh = repo(7, "fresh")
+        val failure = HostedWorkspaceProfileListDto(error = HostedFailureDto(
+            "organization_sign_in_required",
+            "Authorize the selected organization again to use hosted sessions",
+        ))
+        open(
+            load = { if (calls.incrementAndGet() == 1) failure else profiles },
+            list = {
+                if (repos.incrementAndGet() == 1) {
+                    pending.set(currentCoroutineContext()[Job])
+                    withContext(NonCancellable) { stale.await() }
+                    HostedWorkspaceRepositoryPageDto(failure = HostedFailureDto(
+                        "organization_sign_in_required",
+                        "Stale organization authorization",
+                    ))
+                } else {
+                    HostedWorkspaceRepositoryPageDto(listOf(fresh), "installation")
+                }
+            },
+        )
+
+        waitFor("The organization authorization warning was not shown") { visible(banner()) }
+        assertEquals(0, appRpc.organizationAttempts.get())
+        waitFor("The initial repository request did not start") { repos.get() == 1 && pending.get() != null }
+        try {
+            edt { authorize().doClick() }
+            waitFor("Organization authorization did not start") { appRpc.organizationAttempts.get() == 1 }
+            authorize.complete(Unit)
+            waitFor("Profiles did not reload after organization authorization") { profile().isEnabled }
+            waitFor("Repositories did not reload after organization authorization") { repos.get() == 2 }
+            waitFor("The refreshed repository catalog was not shown") { options() == listOf(fresh) }
+
+            assertEquals(listOf(scope.organizationID), appRpc.orgSelections)
+            assertEquals(2, calls.get())
+            assertTrue(requireNotNull(pending.get()).isCancelled)
+            edt {
+                assertFalse(banner().isVisible)
+                assertNull(requireNotNull(dialog).validationForTest())
+            }
+        } finally {
+            stale.complete(Unit)
+        }
+        waitFor("The stale repository request did not complete") { requireNotNull(pending.get()).isCompleted }
+        edt {
+            assertEquals(listOf(fresh), options())
+            assertFalse(status("failed"))
+            assertNull(requireNotNull(dialog).validationForTest())
+        }
+    }
+
+    fun `test stale organization refusal does not overwrite a newer identity`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "Old organization authorization was refused",
+        ))
+        val gate = CompletableDeferred<Unit>()
+        appRpc.organizationGate = gate
+        val calls = AtomicInteger()
+        val failure = HostedWorkspaceProfileListDto(error = HostedFailureDto(
+            "organization_sign_in_required",
+            "Authorize the selected organization again to use hosted sessions",
+        ))
+        open(
+            load = { if (calls.incrementAndGet() == 1) failure else profiles },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+
+        waitFor("The organization authorization warning was not shown") { visible(banner()) }
+        assertEquals(0, appRpc.organizationAttempts.get())
+        edt { authorize().doClick() }
+        waitFor("Organization authorization did not start") { appRpc.organizationAttempts.get() == 1 }
+        app._state.value = app.state.value.copy(profile = ProfileDto("next@example.com", currentOrgId = "org-2"))
+        waitFor("The new identity profiles did not load") { calls.get() == 2 && edt { profile().isEnabled } }
+        gate.complete(Unit)
+        waitFor("The stale organization authorization did not finish") {
+            appRpc.orgSelections.size == 1 && edt { authorize().isEnabled }
+        }
+
+        edt {
+            assertFalse(banner().isVisible)
+            assertNull(requireNotNull(dialog).validationForTest())
+            assertTrue(profile().isEnabled)
+        }
+    }
+
+    fun `test organization authorization refusal stays visible without reloading Cloud data`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "Organization authorization was refused",
+        ))
+        val calls = AtomicInteger()
+        val repos = AtomicInteger()
+        val failure = HostedWorkspaceProfileListDto(error = HostedFailureDto(
+            "organization_sign_in_required",
+            "Authorize the selected organization again to use hosted sessions",
+        ))
+        open(
+            load = {
+                calls.incrementAndGet()
+                failure
+            },
+            list = {
+                repos.incrementAndGet()
+                HostedWorkspaceRepositoryPageDto()
+            },
+        )
+
+        waitFor("The organization authorization warning was not shown") { visible(banner()) }
+        assertEquals(0, appRpc.organizationAttempts.get())
+        edt { authorize().doClick() }
+        waitFor("The organization refusal detail was not shown") {
+            edt { banner().text == "Organization authorization was refused" && authorize().isEnabled }
+        }
+
+        assertEquals(listOf(scope.organizationID), appRpc.orgSelections)
+        assertEquals(1, calls.get())
+        assertEquals(1, repos.get())
+        edt {
+            assertTrue(banner().isVisible)
+            assertEquals("", requireNotNull(dialog).validationForTest()?.message)
+            assertFalse(okButton().isEnabled)
+        }
+    }
+
+    fun `test blank organization refusal keeps the actionable authorization message`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "   ",
+        ))
+        val message = "Authorize the selected organization again to use hosted sessions"
+        open(
+            load = { HostedWorkspaceProfileListDto(error = HostedFailureDto("organization_sign_in_required", message)) },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+
+        waitFor("The organization authorization warning was not shown") { visible(banner()) }
+        assertEquals(0, appRpc.organizationAttempts.get())
+        edt { authorize().doClick() }
+        waitFor("The organization refusal did not finish") {
+            appRpc.orgSelections.size == 1 && edt { authorize().isEnabled }
+        }
+
+        edt {
+            assertEquals(message, banner().text)
+            assertTrue(banner().isVisible)
+            assertEquals("", requireNotNull(dialog).validationForTest()?.message)
+            assertFalse(okButton().isEnabled)
+        }
+    }
+
     fun `test profiles loading first does not enable creation before the model catalog arrives`() {
         val gate = CompletableDeferred<Unit>()
         rpc.modelsGate = gate
@@ -628,6 +800,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             val links = useDefault().parent as Stack
             assertEquals(UiStyle.Gap.pad(), links.space)
             assertEquals(listOf(useDefault(), manage()), links.components.toList())
+            assertSame(banner(), banner().parent.components.first())
             val row = profile().parent
             row.size = row.preferredSize
             row.doLayout()
@@ -1538,6 +1711,14 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
     private fun useDefault(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
         .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.useDefault") }
+
+    @RequiresEdt
+    private fun banner(): EditorNotificationPanel = controls().filterIsInstance<EditorNotificationPanel>().single()
+
+    @RequiresEdt
+    private fun authorize(): HyperlinkLabel = requireNotNull(
+        banner().findLabelByName(KiloBundle.message("hosted.workspace.dialog.profile.authorize")),
+    )
 
     @RequiresEdt
     private fun manage(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()

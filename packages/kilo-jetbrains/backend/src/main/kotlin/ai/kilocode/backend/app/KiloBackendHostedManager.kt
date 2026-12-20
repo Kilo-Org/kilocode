@@ -121,6 +121,7 @@ class KiloBackendHostedManager(
         private const val UNSUPPORTED = "hosted_workspace_repository_unsupported"
         private const val ACCESS_DENIED = "hosted_workspace_repository_access_denied"
         private const val CATALOG_UNAVAILABLE = "hosted_workspace_repository_catalog_unavailable"
+        private val SCOPE_ERRORS = setOf("organization_sign_in_required", "organization_mismatch")
         private val REPOSITORY_ERRORS = mapOf(
             "hosted_workspace_repository_scope_required" to 400,
             "hosted_workspace_repository_duplicate" to 400,
@@ -424,6 +425,16 @@ class KiloBackendHostedManager(
     suspend fun resetContext() = lock.withLock {
         synchronized(this@KiloBackendHostedManager) {
             reset(detach = true)
+            val chat = this.chat
+            if (started && chat != null) begin(chat)
+        }
+    }
+
+    /** Recreates retired leases without forgetting the live frontend owners that must receive them. */
+    suspend fun rebindContext() = lock.withLock {
+        synchronized(this@KiloBackendHostedManager) {
+            rebind(api)
+            sessions.clear()
             val chat = this.chat
             if (started && chat != null) begin(chat)
         }
@@ -1515,14 +1526,16 @@ class KiloBackendHostedManager(
         val reason = sequenceOf(root?.wireString("kind"), message, (root?.get("data") as? JsonObject)?.wireString("message"))
             .filterNotNull().firstOrNull { REPOSITORY_ERRORS[it] == response.code }
         if (reason != null) return HostedFailureDto(reason, reason, retryable = reason == CATALOG_UNAVAILABLE)
-        return failure(response.copy(body = null), op)
+        val scope = response.code == 400 && root?.wireString("kind") in SCOPE_ERRORS
+        return failure(if (scope) response else response.copy(body = null), op)
     }
 
     private fun JsonObject.wireString(name: String): String? =
         (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
 
     private fun failure(response: Control, op: String): HostedFailureDto {
-        val kind = when (response.code) {
+        val root = parse(response.body)
+        val code = root?.wireString("kind")?.takeIf { response.code == 400 && it in SCOPE_ERRORS } ?: when (response.code) {
             400 -> "invalid_request"
             401 -> "signed_out"
             402 -> "payment_required"
@@ -1532,12 +1545,12 @@ class KiloBackendHostedManager(
             503 -> "unavailable"
             else -> if (response.code >= 500) "unavailable" else "rejected"
         }
-        val message = parse(response.body)?.string("message")
-            ?: parse(response.body)?.string("code")
+        val message = root?.wireString("message")
+            ?: root?.wireString("code")
             ?: "$op failed: HTTP ${response.code}"
-        log.warn("hosted $op failed status=${response.code} code=$kind")
+        log.warn("hosted $op failed status=${response.code} code=$code")
         return HostedFailureDto(
-            code = kind,
+            code = code,
             message = message.take(300),
             retryable = response.code == 502 || response.code == 503 || response.code >= 500,
         )

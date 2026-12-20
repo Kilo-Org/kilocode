@@ -673,7 +673,7 @@ class KiloHostedManagementTest {
             Triple(200, page.replace("[]", """[{"id":9007199254740992,"fullName":"Kilo-Org/bad-id","private":false}]"""), "invalid_response" to true),
             Triple(503, """{"message":"$unsupported","service":"session-host"}""", unsupported to false),
             Triple(503, """{"message":"$unavailable","service":"session-host"}""", unavailable to true),
-            Triple(503, """{"message":{"unexpected":"not forwarded"}}""", "unavailable" to true),
+            Triple(503, """{"message":"not forwarded"}""", "unavailable" to true),
             Triple(404, """{"name":"NotFoundError","data":{"message":"$inaccessible"}}""", inaccessible to false),
         )
         for ((status, body, expected) in cases) {
@@ -686,6 +686,35 @@ class KiloHostedManagementTest {
             assertFalse(failure.message.contains("not forwarded"))
         }
         assertTrue(mock.hostedCreateBodies.isEmpty())
+    }
+
+    @Test
+    fun `hosted reads preserve the selected organization authorization remedy`() = runBlocking(Dispatchers.Default) {
+        val api = KiloHostedRpcApiImpl(scoped())
+        val request = HostedWorkspaceRepositoryRequestDto(ACCOUNT, ORG, "Kilo-Org/kilocode")
+        val failures = mapOf(
+            "organization_sign_in_required" to "Authorize the selected organization again to use hosted sessions",
+            "organization_mismatch" to "The active organization has changed",
+        )
+
+        for ((code, message) in failures) {
+            val body = """{"_tag":"InvalidRequestError","message":"$message","kind":"$code"}"""
+            val expected = HostedFailureDto(code, message)
+            mock.hostedManagementStatus = 400
+            mock.hostedProfiles = body
+            assertEquals(expected, api.workspaceProfiles(null).error)
+            mock.hostedRepositoriesStatus = 400
+            mock.hostedRepositories = body
+            assertEquals(expected, api.workspaceRepositories(request).failure)
+        }
+
+        mock.hostedProfiles = """{"_tag":"InvalidRequestError","message":"Malformed request","kind":"unknown"}"""
+        assertEquals(HostedFailureDto("invalid_request", "Malformed request"), api.workspaceProfiles(null).error)
+        mock.hostedRepositories = mock.hostedProfiles
+        assertEquals(
+            HostedFailureDto("invalid_request", "repository catalog failed: HTTP 400"),
+            api.workspaceRepositories(request).failure,
+        )
     }
 
     @Test
