@@ -1052,6 +1052,11 @@ ToolRegistry.register({
     const label = () => description() || title()
     const count = () => tools().length
     const autoScroll = createAutoScroll({ working: () => props.status === "running" })
+    const scrollRef = (el: HTMLDivElement) => createEffect(() => {
+      autoScroll.scrollRef(props.status === "running" ? el : undefined)
+      if (props.status !== "running") el.scrollTop = 0
+    })
+    const contentRef = (el: HTMLDivElement) => createEffect(() => autoScroll.contentRef(props.status === "running" ? el : undefined))
     const detail = () =>
       [description() ? title() : undefined, count() > 0 ? `(${count()})` : undefined].filter(Boolean).join(" ")
     const trigger = () => (
@@ -1121,8 +1126,8 @@ ToolRegistry.register({
         defer={stored !== true}
         onOpenChange={change}
       >
-        <div ref={autoScroll.scrollRef} onScroll={autoScroll.handleScroll} data-component="tool-output" data-scrollable>
-          <div ref={autoScroll.contentRef} data-component="task-tools">
+        <div ref={scrollRef} onScroll={autoScroll.handleScroll} data-component="tool-output" data-scrollable>
+          <div ref={contentRef} data-component="task-tools">
             <Show when={props.status === "running" && !background() && tools().length === 0}>
               <div data-slot="task-tool-item" data-state="starting">
                 <span data-slot="task-tool-title">{i18n.t("session.messages.taskStarting")}</span>
