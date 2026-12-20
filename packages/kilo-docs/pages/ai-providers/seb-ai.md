@@ -1,6 +1,6 @@
 ---
 title: "Using Seb AI with Kilo Code"
-description: "Connect Seb AI's free chat and coding models to Kilo Code as a custom provider. Setup guide for Seb AI S1, S2 and Coder in VS Code and the CLI."
+description: "Connect Seb AI's free chat and coding models to Kilo Code as a custom provider. Setup guide for Seb AI S1, S2 and Coder in VS Code."
 sidebar_label: Seb AI
 ---
 
