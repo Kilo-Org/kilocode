@@ -17,7 +17,7 @@ The v2 release reads `kilo.json(c)` and supported project `.kilo/` files in plac
 | Page | Covers |
 |---|---|
 | [What Changed from v1](/docs/v2/whats-changed) | What works unchanged, Day-1 breaking and behavioral changes, and removed or postponed features. |
-| [Configuration](/docs/v2/config) | Native v2 `kilo.json(c)` and `cli.json` structure, precedence, v1 key mapping, Kilo settings, and environment variables. |
+| [Configuration](/docs/v2/config) | Native v2 `kilo.json(c)` and `tui.json(c)` structure, precedence, v1 key mapping, Kilo settings, and environment variables. |
 | [Enterprise](/docs/v2/enterprise) | Managed machine configuration, the binary `policies` firewall, hardening templates, sandboxing, and Kilo Cloud Enterprise controls. |
 
 ## Install and launch

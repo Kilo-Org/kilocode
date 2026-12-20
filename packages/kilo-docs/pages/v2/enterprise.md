@@ -47,7 +47,7 @@ Within one file, the **last matching statement wins** (put broad `deny` rules fi
 3. Connected integration or well-known remote policies
 4. Global `~/.config/kilo/kilo.json(c)`
 5. Explicit file (`KILO_CONFIG`), then project `kilo.json(c)` and `.kilo/kilo.json(c)`
-6. Additional directory (`KILO_CONFIG_DIR`), then the optional project overlay, then inline JSON (`KILO_CONFIG_CONTENT`, lowest)
+6. Additional directory (`KILO_CONFIG_DIR`), then inline JSON (`KILO_CONFIG_CONTENT`, lowest)
 
 Separately, signed-in Kilo Cloud organization policies are enforced directly at the permission and provider boundary (failing closed when unverifiable) and cannot be relaxed by user or project configuration.
 
@@ -115,7 +115,7 @@ Combine `policies` with Kilo's built-in workstation and cloud guardrails:
 
 ## Verify your deployment
 
-1. Run `kilo debug config` as a standard user and verify the managed file path and `policies` appear in the loaded sources.
+1. Run `kilo debug config` as a standard user and verify the managed `policies` appear in the resolved configuration JSON.
 2. Open `/models` and confirm that only models from approved providers appear. If you also restrict `integration.connect`, check the available sign-in options in `/connect`.
 3. Trigger a denied tool call and verify it fails with `Blocked by configuration policy` without prompting.
 4. Check the server log for policy validation warnings (invalid statements are dropped with a warning while remaining statements continue to apply).
