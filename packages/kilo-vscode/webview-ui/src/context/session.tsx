@@ -1409,7 +1409,7 @@ export const SessionProvider: ParentComponent = (props) => {
     const pending = pendingOptimistic.get(message.sessionID)
     const confirmed = pending?.delete(message.id) === true
     const exists = (store.messages[message.sessionID] ?? []).some((msg) => msg.id === message.id)
-    if (!exists || confirmed) transient.clear(message.sessionID)
+    if (!message.sessionErrorID && (!exists || confirmed)) transient.clear(message.sessionID)
     setStore("messages", message.sessionID, (msgs = []) => {
       if (message.sessionErrorID && msgs.some((msg) => msg.sessionErrorID === message.sessionErrorID)) return msgs
       const current = withoutResolvedSessionErrors(msgs, [message])
