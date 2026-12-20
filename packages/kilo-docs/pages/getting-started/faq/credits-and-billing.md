@@ -22,7 +22,7 @@ If you have credits in one account but are currently using another, Kilo may sho
 
 In the VS Code Profile view, use the **Account** selector to switch to the account that holds your credits: choose **Personal Account** or the specific Organization. When organization policy applies, the selector is labeled **Organization policy**.
 
-{% image src="/docs/img/faq/credits-environment-selector.png" alt="Account selector dropdown in the VS Code Profile view showing Personal Account and organization choices" caption="Use the Account selector to switch between your Personal Account and an Organization" /%}
+{% image src="/docs/img/faq/credits-environment-selector.png" alt="Account dropdown in the VS Code Profile view showing Organization and Personal choices with OWNER and MEMBER role badges" caption="Use the dropdown to switch between Organization and Personal accounts" /%}
 
 **In the CLI**
 
