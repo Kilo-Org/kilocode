@@ -222,9 +222,9 @@ Auto Remediation is off by default. When enabled, Security Agent can start remed
 - analysis provides a concrete fix path;
 - severity meets the configured Auto Remediation threshold;
 - there is no active attempt, known PR, or duplicate automatic terminal result;
-- approval is not required, or you start remediation manually from the finding.
+- approval is not required.
 
-When Require approval before auto-remediation is enabled, Security Agent rejects automatic remediation for eligible findings with `approval_required` and does not start a remediation attempt. Starting remediation manually from a finding is the approval action.
+When Require approval before auto-remediation is enabled, Security Agent rejects automatic remediation for eligible findings because approval is required and does not start a remediation attempt. Starting remediation manually from a finding is the approval action.
 
 Auto Remediation applies to future findings after their analysis completes. If Include existing findings is enabled and approval is not required, it also queues eligible findings that have already been analyzed. While approval is required, enabling Include existing findings does not queue an existing-finding remediation backlog. Turning approval off while Include existing findings is on checks eligible already-analyzed findings. Duplicate PRs and duplicate automatic attempts for the same analysis result remain suppressed.
 
