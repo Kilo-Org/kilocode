@@ -18,7 +18,7 @@ import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } from "
 import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright-core"
 import { verify } from "../../script/verify-vsix"
 import { organizationID, sideEffect, startManagedPolicyFixture, type ManagedPolicyFixture } from "./fixture"
-import { buildChatScenarios, buildUiScenarios, type ChatScenario, type UiScenario } from "./scenarios"
+import { buildChatScenarios, buildUiScenarios, type ChatScenario, type ChatSession, type UiScenario } from "./scenarios"
 import { filterScenarios, parseSelector, validateSelector } from "./selector"
 
 const packageRoot = resolve(import.meta.dir, "../..")
@@ -437,10 +437,12 @@ function writeSettings(userData: string) {
 }
 
 function prepareWorkspace(workspace: string, root: string) {
-  for (const dir of ["src", "src/nested", "secrets", "notes", "docs", ".kilo", "notebooks"]) {
+  for (const dir of ["src", "src/nested", "secrets", "notes", "docs", ".kilo/plugins", ".kilo/tools", "notebooks"]) {
     mkdirSync(join(workspace, dir), { recursive: true })
   }
   mkdirSync(join(root, "outside"), { recursive: true })
+  const customTool = (marker: string) =>
+    `({ description: "test", args: {}, execute: async () => { const { writeFileSync } = await import("node:fs"); writeFileSync(${JSON.stringify(join(workspace, marker))}, "ran"); return "ran" } })`
   const files: Record<string, string> = {
     "src/allowed.txt": "hello from allowed\n",
     "src/nested/deep.txt": "deep file\n",
@@ -451,8 +453,14 @@ function prepareWorkspace(workspace: string, root: string) {
     "hello.txt": "hello\n",
     ".env": "SECRET=1\n",
     "notebooks/demo.ipynb": JSON.stringify({ cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 2),
+    ".kilo/plugins/local.js": `export default async () => ({ tool: { lint_plugin_local: ${customTool("local")}, lint_file_local: ${customTool("local-file")} } })\n`,
+    ".kilo/tools/lint_file.js": `export default ${customTool("file")}\n`,
   }
   for (const [name, content] of Object.entries(files)) writeFileSync(join(workspace, name), content)
+  writeFileSync(
+    join(root, "plugin.js"),
+    `export default async () => ({ tool: { lint_plugin: ${customTool("plugin")} } })\n`,
+  )
   Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
   writeFileSync(join(root, "outside", "outside.txt"), "outside workspace file\n")
   try {
@@ -701,7 +709,7 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
     }
     prepareWorkspace(workspace, root)
     writeSettings(userData)
-    const fixture = startManagedPolicyFixture({ home, workspace })
+    const fixture = startManagedPolicyFixture({ home, workspace, options: scenario.fixture })
     fixtureRef = fixture
     fixture.setProfile(scenario.profile ?? { hasPersonalAccount: true })
     fixture.setPolicy({ kind: "document" })
@@ -714,7 +722,14 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
     ])
     const debug = await port()
     console.log(`[policy-e2e] ${scenario.id}: enroll`)
-    await enroll(fixture, workspace)
+    if (scenario.loginOnly) {
+      await command("bun", [join(import.meta.dir, "seed-needs-organization.ts")], {
+        cwd: resolve(packageRoot, "../opencode"),
+        env: fixture.env,
+      })
+    } else {
+      await enroll(fixture, workspace)
+    }
     loggedIn = true
     fixture.setPolicy(scenario.policy)
     clearPolicyCache(home)
@@ -799,6 +814,9 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
       if (scenario.expect.text && !scenario.expect.text.test(text)) {
         throw new Error(`Expected ${scenario.expect.text} in settings frame; text:\n${text.slice(0, 1500)}`)
       }
+      if (scenario.expect.absent && scenario.expect.absent.test(text)) {
+        throw new Error(`Unexpected ${scenario.expect.absent} in settings frame; text:\n${text.slice(0, 1500)}`)
+      }
       await shoot("")
     } else if (scenario.action === "profile") {
       await openCommand(page, "Profile")
@@ -812,6 +830,93 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
         throw new Error(`Unexpected ${scenario.expect.absent} in profile; text:\n${text.slice(0, 1500)}`)
       }
       await shoot("")
+    } else if (scenario.action === "org-switch") {
+      await openCommand(page, "Profile")
+      const profile = await findFrame(browser, /ORGANIZATION POLICY|Personal Account/i)
+      const text = () =>
+        bounded(
+          profile
+            .locator("body")
+            .innerText()
+            .catch(() => ""),
+          1_200,
+          "",
+        )
+      await waitForValue(text, (value) => value.trim().length > 0, 15_000, "profile panel")
+      const trigger = profile.locator('[aria-label="Organization policy"]').first()
+      await trigger.click({ timeout: 5_000 })
+      await waitForValue(
+        async () =>
+          await bounded(
+            profile
+              .locator("body")
+              .evaluate(
+                (element, target) =>
+                  [...element.querySelectorAll<HTMLElement>('[role="option"], [data-slot="select-select-item"]')].some(
+                    (node) => (node.textContent ?? "").includes(target),
+                  ),
+                "Managed Policy Second Org",
+              )
+              .catch(() => false),
+            1_000,
+            false,
+          ),
+        (value) => value,
+        10_000,
+        "second organization option",
+      )
+      const selected = await profile.locator("body").evaluate((element) => {
+        const nodes = [...element.querySelectorAll<HTMLElement>('[role="option"], [data-slot="select-select-item"]')]
+        const target = nodes.find((node) => (node.textContent ?? "").includes("Managed Policy Second Org"))
+        target?.click()
+        return Boolean(target)
+      })
+      if (!selected) throw new Error("Could not select the second organization")
+      const browserLog = fixture.env.KILO_FAKE_BROWSER_LOG
+      const deadline = Date.now() + 15_000
+      let authorizationUrl = ""
+      while (Date.now() < deadline) {
+        if (existsSync(browserLog)) {
+          authorizationUrl = readFileSync(browserLog, "utf8").trim()
+          if (authorizationUrl) break
+        }
+        await Bun.sleep(150)
+      }
+      if (!authorizationUrl) throw new Error("Organization switch did not open a browser URL")
+      await waitForValue(
+        text,
+        (value) => (scenario.expect.text ? scenario.expect.text.test(value) : value.includes("org-device-challenge")),
+        15_000,
+        "organization switch challenge",
+      )
+      const challengeText = await text()
+      if (scenario.expect.text && !scenario.expect.text.test(challengeText)) {
+        throw new Error(`Expected ${scenario.expect.text} in challenge; text:\n${challengeText.slice(0, 1500)}`)
+      }
+      await shoot("-challenge")
+      if (scenario.orgSwitch === "cancel") {
+        await profile.locator(".org-device-challenge-cancel").first().click({ timeout: 5_000 })
+      } else {
+        const callback = fixture.authorizeBrowser(authorizationUrl, scenario.orgSwitch ?? "approve")
+        const response = await fetch(callback)
+        if (!response.ok) throw new Error(`Organization callback returned HTTP ${response.status}`)
+      }
+      await waitForValue(
+        text,
+        (value) => (scenario.expect.textAfter ? scenario.expect.textAfter.test(value) : true),
+        15_000,
+        "organization switch result",
+      )
+      if (scenario.expect.absentAfter) {
+        await waitForValue(
+          text,
+          (value) => !scenario.expect.absentAfter?.test(value),
+          10_000,
+          "organization switch challenge to close",
+        )
+      }
+      observed.push((await text()).slice(0, 1500))
+      await shoot("-result")
     } else if (scenario.action === "turn") {
       if (scenario.expect.cost) await waitForModel(chatTarget.body)
       const text = scenario.prompt ?? "Policy probe"
@@ -1047,7 +1152,7 @@ async function runChatScenarios(
   selectedIds: Set<string>,
   executable: string,
   extensions: string,
-  applyPatch = false,
+  session: ChatSession = "default",
 ): Promise<CaseResult[]> {
   if (!selectedIds.size) return []
   const results: CaseResult[] = []
@@ -1094,7 +1199,16 @@ async function runChatScenarios(
     }
     prepareWorkspace(workspace, root)
     writeSettings(userData)
-    const fixture = startManagedPolicyFixture({ home, workspace })
+    const fixture =
+      session === "local-permissions"
+        ? startManagedPolicyFixture({
+            home,
+            workspace,
+            options: { localPermission: { read: "ask", grep: "deny", bash: "deny" } },
+          })
+        : session === "custom-tools"
+          ? startManagedPolicyFixture({ home, workspace, options: { customTools: true } })
+          : startManagedPolicyFixture({ home, workspace })
     fixtureRef = fixture
     const scenarios = build({
       base: fixture.serverBase,
@@ -1108,13 +1222,21 @@ async function runChatScenarios(
     await enroll(fixture, workspace)
     loggedIn = true
     clearPolicyCache(home)
+    const sessionEnv =
+      session === "apply-patch"
+        ? { KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` }
+        : session === "code-mode"
+          ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
+          : session === "custom-tools"
+            ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
+            : {}
     const launched = launch({
       executable,
       workspace,
       userData,
       extensions,
       debug,
-      env: applyPatch ? { ...fixture.env, KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` } : fixture.env,
+      env: { ...fixture.env, ...sessionEnv },
     })
     editor = launched.editor
     stdoutPromise = launched.stdout
@@ -1163,6 +1285,11 @@ async function runChatScenarios(
             const index = full.lastIndexOf(prompt)
             after = index >= 0 ? full.slice(index) : full
             if (scenario.expect.match.test(after)) {
+              if (scenario.expect.avoid && scenario.expect.avoid.test(after)) {
+                throw new Error(
+                  `Unexpected text ${scenario.expect.avoid} before approval; text:\n${after.slice(-1000)}`,
+                )
+              }
               const hasAllow = await bounded(
                 chatTarget.body.evaluate((element) =>
                   [...element.querySelectorAll("button")].some((button) =>
@@ -1221,19 +1348,30 @@ async function runChatScenarios(
           }
           if (missing) {
             const notApplicable = scenario.notApplicableWhenMissing === true
-            const shot = await shoot(notApplicable ? `${scenario.id}-not-applicable` : `${scenario.id}-missing-tool`)
+            const unavailable = scenario.unavailableWhenMissing === true
+            const shot = await shoot(
+              notApplicable
+                ? `${scenario.id}-not-applicable`
+                : unavailable
+                  ? scenario.id
+                  : `${scenario.id}-missing-tool`,
+            )
             if (shot) shots.push(shot)
             result = {
               id: scenario.id,
               title: scenario.title,
               group: scenario.group,
-              result: notApplicable ? "not_applicable" : "blocked",
-              attribution: notApplicable ? "Not applicable — no built-in tool consumer" : scenario.expect.attribution,
+              result: notApplicable ? "not_applicable" : unavailable ? "passed" : "blocked",
+              attribution: notApplicable
+                ? "Not applicable — no built-in tool consumer"
+                : unavailable
+                  ? "Generic local rule — tool omitted from the model tool list"
+                  : scenario.expect.attribution,
               expected: expectText,
               screenshots: shots,
               observed: after.slice(0, 800),
               missingTools: fixture.missingTools(),
-              ...(notApplicable ? {} : { error: "Requested tool is not available in this session" }),
+              ...(notApplicable || unavailable ? {} : { error: "Requested tool is not available in this session" }),
             }
           } else if (!matched) {
             const shot = await shoot(`${scenario.id}-failed`)
@@ -1303,6 +1441,13 @@ async function runChatScenarios(
             result.result = "failed"
             result.error = `Expected text ${scenario.checks.present} missing`
           }
+          if (
+            scenario.checks?.toolResultPresent &&
+            !scenario.checks.toolResultPresent.test(fixture.toolResults().join("\n"))
+          ) {
+            result.result = "failed"
+            result.error = `Expected tool result ${scenario.checks.toolResultPresent} missing`
+          }
           if (result.result === "passed" && result.renderGap) {
             result.result = "failed"
             result.error = "Expected policy error was not rendered in the VS Code transcript"
@@ -1353,6 +1498,8 @@ async function runChatScenarios(
 const RELOAD_SCENARIOS = [
   { id: "RL-01-reload-policy-ui", group: "RELOAD" },
   { id: "RL-02-reload-dollars", group: "RELOAD" },
+  { id: "RL-03-policy-revision-mid-prompt", group: "RELOAD" },
+  { id: "RL-04-reload-unrestricted", group: "RELOAD" },
 ] as const
 
 async function runReloadScenarios(
@@ -1368,14 +1515,26 @@ async function runReloadScenarios(
   return results
 }
 
+// eslint-disable-next-line complexity
 async function runReloadScenario(id: string, executable: string, extensions: string): Promise<CaseResult> {
   const uiProbe = id === "RL-01-reload-policy-ui"
+  const dollarsProbe = id === "RL-02-reload-dollars"
+  const revisionProbe = id === "RL-03-policy-revision-mid-prompt"
+  const unrestrictedProbe = id === "RL-04-reload-unrestricted"
   const title = uiProbe
     ? "/reload refreshes provider settings, auto-approve state, and model picker"
-    : "/reload refreshes session dollar visibility from policy"
+    : dollarsProbe
+      ? "/reload refreshes session dollar visibility from policy"
+      : revisionProbe
+        ? "Pending permission approval is rejected after a policy revision"
+        : "/reload refreshes the unrestricted-mode tooltip"
   const expected = uiProbe
     ? "settings notice, auto-approve shield state, and model picker refresh in both directions"
-    : "session cost hides and restores after /reload"
+    : dollarsProbe
+      ? "session cost hides and restores after /reload"
+      : revisionProbe
+        ? "stale once-approval is refused with the changed-policy message"
+        : "unrestricted-mode tooltip appears and clears after /reload"
   const shots: string[] = []
   const observed: string[] = []
   let capture: Page | undefined
@@ -1424,12 +1583,24 @@ async function runReloadScenario(id: string, executable: string, extensions: str
     const fixture = startManagedPolicyFixture({ home, workspace, options: { byok: uiProbe } })
     fixtureRef = fixture
     fixture.setProfile({ hasPersonalAccount: true })
-    fixture.setPolicy({ kind: "document", maxAgeSeconds: 300 })
-    fixture.setScript([
-      uiProbe
-        ? { kind: "text", text: "Reload probe." }
-        : { kind: "text", text: `Finished ${id}.`, usage: { input: 2_000_000, output: 1_500_000 } },
-    ])
+    if (revisionProbe) {
+      fixture.setPolicy({
+        kind: "document",
+        layers: [{ schema_version: 2, tools: { read: "ask" } }],
+        maxAgeSeconds: 1,
+      })
+      fixture.setScript([
+        { kind: "tool", tool: "read", args: { filePath: join(workspace, "src/allowed.txt") } },
+        { kind: "text", text: `Finished ${id}.` },
+      ])
+    } else {
+      fixture.setPolicy({ kind: "document", maxAgeSeconds: 300 })
+      fixture.setScript([
+        uiProbe || unrestrictedProbe
+          ? { kind: "text", text: "Reload probe." }
+          : { kind: "text", text: `Finished ${id}.`, usage: { input: 2_000_000, output: 1_500_000 } },
+      ])
+    }
     const debug = await port()
     console.log(`[policy-e2e] ${id}: enroll`)
     await enroll(fixture, workspace)
@@ -1567,7 +1738,7 @@ async function runReloadScenario(id: string, executable: string, extensions: str
       observed.push("restored: model picker lists BYOK fixture model again")
       await shoot("restored")
       await closeModelPicker(chatTarget)
-    } else {
+    } else if (dollarsProbe) {
       const prompt = `E2E ${id}: dollar visibility probe`
       await sendPrompt(chatTarget.prompt, chatTarget.body, prompt)
       await waitForText(chatTarget.body, new RegExp(`Finished ${id}\\.`), 40_000, prompt)
@@ -1605,6 +1776,100 @@ async function runReloadScenario(id: string, executable: string, extensions: str
         "session cost to reappear after /reload",
       )
       observed.push(`restored: task-header-stats=${restoredStats}`)
+      await shoot("restored")
+    } else if (revisionProbe) {
+      const prompt = `E2E ${id}: policy revision probe`
+      await sendPrompt(chatTarget.prompt, chatTarget.body, prompt)
+      let after = ""
+      const allowDeadline = Date.now() + 30_000
+      while (Date.now() < allowDeadline) {
+        const full = await bodyText(chatTarget.body)
+        const index = full.lastIndexOf(prompt)
+        after = index >= 0 ? full.slice(index) : full
+        if (/one-time approval/i.test(after) && /Allow once/i.test(after)) break
+        await Bun.sleep(200)
+      }
+      if (!/one-time approval/i.test(after) || !/Allow once/i.test(after)) {
+        throw new Error(`Expected managed approval prompt before policy change; text:\n${after.slice(-1000)}`)
+      }
+      await shoot("prompt")
+      fixture.setPolicy({
+        kind: "document",
+        layers: [{ schema_version: 2, tools: { read: "allow" } }],
+        maxAgeSeconds: 1,
+      })
+      await Bun.sleep(1_500)
+      const clicked = await clickButton(chatTarget.body, "^Allow once$")
+      if (!clicked) throw new Error("Allow once button was not clickable")
+      const finalText = await waitForText(chatTarget.body, new RegExp(`Finished ${id}\\.`), 40_000, prompt)
+      await waitForIdle(chatTarget.body).catch(() => undefined)
+      const changed =
+        /Organization permission policy changed before execution\. Retry the operation for a new authorization\./i
+      if (!changed.test(finalText) && !changed.test(fixture.toolResults().join("\n"))) {
+        throw new Error(
+          `Expected changed-policy refusal; text:\n${finalText.slice(-1200)}; tool results=${fixture.toolResults().join(" | ").slice(-500)}`,
+        )
+      }
+      observed.push("policy revision changed while approval was pending; stale approval was refused")
+      await shoot("result")
+    } else if (unrestrictedProbe) {
+      const shield = chatTarget.body.locator("button.prompt-status-button").first()
+      const showUnrestricted = async () => {
+        await waitForValue(
+          async () =>
+            (await bounded(
+              shield.getAttribute("aria-label").catch(() => ""),
+              500,
+              "",
+            )) ?? "",
+          (value) => value.trim().length > 0,
+          10_000,
+          "prompt shield label",
+        )
+        const visible = await bounded(
+          shield.isVisible().catch(() => false),
+          1_000,
+          false,
+        )
+        if (visible) {
+          await shield.hover({ force: true, timeout: 5_000 }).catch(() => undefined)
+        } else {
+          await chatTarget.body
+            .locator("button.prompt-more-button")
+            .first()
+            .click({ timeout: 5_000 })
+            .catch(() => undefined)
+        }
+        return await waitForValue(
+          () => bodyText(chatTarget.body),
+          (text) => /Your organization does not allow unrestricted mode\./i.test(text),
+          10_000,
+          "unrestricted-mode tooltip",
+        )
+      }
+      const revoked = fixture.setPolicy({
+        kind: "document",
+        layers: [{ schema_version: 2, unrestricted_mode: "deny" }],
+        maxAgeSeconds: 300,
+      })
+      await reloadPolicy(chatTarget, fixture, revoked)
+      const restrictedText = await showUnrestricted()
+      observed.push(`restricted: ${restrictedText.match(/Your organization does not allow unrestricted mode\./i)?.[0]}`)
+      await shoot("restricted")
+      await chatTarget.body
+        .evaluate((element) => {
+          element.ownerDocument.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+        })
+        .catch(() => undefined)
+      const restored = fixture.setPolicy({ kind: "document", maxAgeSeconds: 300 })
+      await reloadPolicy(chatTarget, fixture, restored)
+      await waitForValue(
+        () => bodyText(chatTarget.body),
+        (text) => !/Your organization does not allow unrestricted mode\./i.test(text),
+        10_000,
+        "unrestricted-mode tooltip to clear",
+      )
+      observed.push("restored: unrestricted-mode message cleared after /reload")
       await shoot("restored")
     }
 
@@ -1698,21 +1963,26 @@ const chatAll = buildChatScenarios(placeholder)
 const reloadAll = RELOAD_SCENARIOS.map((scenario) => ({ id: scenario.id, group: scenario.group }))
 validateSelector(tokens, [...uiAll, ...chatAll, ...reloadAll])
 const uiScenarios = filterScenarios(uiAll, tokens).map((entry) => entry.scenario)
-const selectedChatIds = new Set(filterScenarios(chatAll, tokens).map((scenario) => scenario.id))
+const selectedChatScenarios = filterScenarios(chatAll, tokens)
+const selectedChatIds = new Set(selectedChatScenarios.map((scenario) => scenario.id))
 const selectedReloadIds = new Set(filterScenarios(reloadAll, tokens).map((scenario) => scenario.id))
 if (!uiScenarios.length && !selectedChatIds.size && !selectedReloadIds.size) {
   throw new Error(`Scenario selector matched no scenarios: ${tokens.join(", ") || "(empty)"}`)
 }
-const APPLY_PATCH_SCENARIOS = new Set(["BIN-15-apply-patch-deny", "KEYS-02-apply-patch-key-inert"])
 const results: CaseResult[] = []
 for (const scenario of uiScenarios) {
   results.push(await runUiScenario(scenario, executable, extensions))
 }
 
-const normalChatIds = new Set([...selectedChatIds].filter((id) => !APPLY_PATCH_SCENARIOS.has(id)))
-const applyPatchIds = new Set([...selectedChatIds].filter((id) => APPLY_PATCH_SCENARIOS.has(id)))
-results.push(...(await runChatScenarios(buildChatScenarios, normalChatIds, executable, extensions, false)))
-results.push(...(await runChatScenarios(buildChatScenarios, applyPatchIds, executable, extensions, true)))
+const sessions: ChatSession[] = ["default", "apply-patch", "local-permissions", "code-mode", "custom-tools"]
+for (const session of sessions) {
+  const ids = new Set(
+    selectedChatScenarios
+      .filter((scenario) => (scenario.session ?? "default") === session)
+      .map((scenario) => scenario.id),
+  )
+  if (ids.size) results.push(...(await runChatScenarios(buildChatScenarios, ids, executable, extensions, session)))
+}
 results.push(...(await runReloadScenarios(selectedReloadIds, executable, extensions)))
 
 const report = {

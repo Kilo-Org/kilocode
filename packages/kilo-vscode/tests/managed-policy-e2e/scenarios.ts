@@ -1,29 +1,44 @@
-import type { ModelStep, PolicyMode, ProfileOptions } from "./fixture"
+import type { FixtureOptions, ModelStep, PolicyMode, ProfileOptions } from "./fixture"
 
-export type ChatGroup = "BIN" | "TOOL" | "SHELL" | "KEYS" | "MCP"
+export type ChatGroup = "BIN" | "TOOL" | "SHELL" | "KEYS" | "MCP" | "CUSTOM"
+export type ChatSession = "default" | "apply-patch" | "local-permissions" | "code-mode" | "custom-tools"
 
 export type ChatScenario = {
   id: string
   title: string
   group: ChatGroup
+  session?: ChatSession
   policy: PolicyMode
   steps: ModelStep[]
-  expect: { kind: "error" | "prompt" | "success"; match: RegExp; attribution: string }
+  expect: { kind: "error" | "prompt" | "success"; match: RegExp; attribution: string; avoid?: RegExp }
   prompt?: string
-  checks?: { mcpCalls?: number; sideEffectAbsent?: boolean; absent?: RegExp; present?: RegExp; fileExists?: string[] }
+  checks?: {
+    mcpCalls?: number
+    sideEffectAbsent?: boolean
+    absent?: RegExp
+    present?: RegExp
+    toolResultPresent?: RegExp
+    fileExists?: string[]
+  }
   notApplicableWhenMissing?: boolean
+  unavailableWhenMissing?: boolean
 }
 
 export type UiScenario = {
   id: string
   title: string
-  action: "providers" | "autoApproveSettings" | "about" | "shield" | "profile" | "turn"
+  action: "providers" | "autoApproveSettings" | "about" | "shield" | "profile" | "turn" | "org-switch"
   policy: PolicyMode
   profile?: ProfileOptions
+  fixture?: FixtureOptions
+  loginOnly?: boolean
+  orgSwitch?: "approve" | "deny" | "cancel"
   prompt?: string
   expect: {
     text?: RegExp
     absent?: RegExp
+    textAfter?: RegExp
+    absentAfter?: RegExp
     tooltip?: RegExp
     cost?: "visible" | "hidden"
     switchState?: boolean
@@ -98,7 +113,7 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
     steps: ModelStep[],
     expect: ChatScenario["expect"],
     checks?: ChatScenario["checks"],
-    options?: { notApplicableWhenMissing?: boolean },
+    options?: { notApplicableWhenMissing?: boolean; unavailableWhenMissing?: boolean; session?: ChatSession },
   ): ChatScenario => ({ id, title, group, policy, steps, expect, checks, ...options })
 
   return [
@@ -220,6 +235,8 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
       tools({ edit: { rules: [{ pattern: "src/**", action: "deny" }], fallback: "allow" } }),
       [{ kind: "tool", tool: "apply_patch", args: { patchText: patch } }],
       { kind: "error", match: blocked('Tool "edit"'), attribution: "org" },
+      undefined,
+      { session: "apply-patch" },
     ),
     scenario(
       "BIN-18-external-dir-deny",
@@ -489,6 +506,7 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
         attribution: "none (audit: apply_patch asks edit)",
       },
       { absent: /blocked by your organization/i },
+      { session: "apply-patch" },
     ),
     scenario(
       "KEYS-03-list-missing",
@@ -700,6 +718,272 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
       [{ kind: "tool", tool: "read_mcp_resource", args: { server: "catalog", uri: "doc:private" } }],
       { kind: "prompt", match: oneTime, attribution: "org" },
     ),
+    scenario(
+      "BIN-03-local-ask-org-allow",
+      "Organization allow preserves a generic local ask prompt",
+      "BIN",
+      tools({ read: "allow" }),
+      [read("src/allowed.txt")],
+      {
+        kind: "prompt",
+        match: /Permission required/i,
+        avoid: /one-time approval/i,
+        attribution: "Generic local prompt — organization policy allows read",
+      },
+      { absent: /blocked by your organization/i },
+      { session: "local-permissions" },
+    ),
+    scenario(
+      "BIN-06-local-deny-org-allow",
+      "Organization allow preserves a generic local deny rule",
+      "BIN",
+      tools({ grep: "allow" }),
+      [{ kind: "tool", tool: "grep", args: { pattern: "hello" } }],
+      {
+        kind: "error",
+        match: /specified a rule which prevents you from using this specific tool call/i,
+        attribution: "Generic local denial — organization policy allows grep",
+      },
+      undefined,
+      { session: "local-permissions", unavailableWhenMissing: true },
+    ),
+    scenario(
+      "BIN-09-local-deny-bash-org-allow",
+      "Organization allow preserves a generic local bash denial",
+      "BIN",
+      doc(),
+      [{ kind: "tool", tool: "bash", args: { command: "echo local-deny", description: "local deny probe" } }],
+      {
+        kind: "error",
+        match: /specified a rule which prevents you from using this specific tool call/i,
+        attribution: "Generic local denial — organization policy allows shell",
+      },
+      undefined,
+      { session: "local-permissions", unavailableWhenMissing: true },
+    ),
+    scenario(
+      "BIN-08-rule-order-deny-then-allow",
+      "Later allow rule overrides an earlier overlapping deny rule",
+      "BIN",
+      tools({
+        read: {
+          rules: [
+            { pattern: "src/**", action: "deny" },
+            { pattern: "src/allowed.txt", action: "allow" },
+          ],
+          fallback: "allow",
+        },
+      }),
+      [read("src/allowed.txt")],
+      { kind: "success", match: done("BIN-08-rule-order-deny-then-allow"), attribution: "none" },
+      { absent: /blocked by your organization/i },
+    ),
+    scenario(
+      "BIN-08-rule-order-allow-then-deny",
+      "Later deny rule overrides an earlier overlapping allow rule",
+      "BIN",
+      tools({
+        read: {
+          rules: [
+            { pattern: "src/allowed.txt", action: "allow" },
+            { pattern: "src/**", action: "deny" },
+          ],
+          fallback: "allow",
+        },
+      }),
+      [read("src/allowed.txt")],
+      { kind: "error", match: blocked('Tool "read"'), attribution: "org" },
+    ),
+    scenario(
+      "SH-07-shell-rule-order-deny-then-allow",
+      "Later shell allow rule overrides an earlier overlapping deny rule",
+      "SHELL",
+      shell({
+        fallback: "allow",
+        rules: [
+          { pattern: "echo *", action: "deny" },
+          { pattern: "echo allowed", action: "allow" },
+        ],
+      }),
+      [{ kind: "tool", tool: "bash", args: { command: "echo allowed", description: "shell order probe" } }],
+      { kind: "success", match: done("SH-07-shell-rule-order-deny-then-allow"), attribution: "none" },
+      { absent: /blocked by your organization/i },
+    ),
+    scenario(
+      "SH-07-shell-rule-order-allow-then-deny",
+      "Later shell deny rule overrides an earlier overlapping allow rule",
+      "SHELL",
+      shell({
+        fallback: "allow",
+        rules: [
+          { pattern: "echo allowed", action: "allow" },
+          { pattern: "echo *", action: "deny" },
+        ],
+      }),
+      [{ kind: "tool", tool: "bash", args: { command: "echo allowed", description: "shell order probe" } }],
+      { kind: "error", match: blocked('Command "echo allowed"'), attribution: "org" },
+    ),
+    scenario(
+      "MCP-12-rule-order-deny-then-allow",
+      "Later MCP allow rule overrides an earlier overlapping deny rule",
+      "MCP",
+      mcp({
+        fallback: "allow",
+        rules: [
+          { pattern: "catalog_*", action: "deny" },
+          { pattern: "catalog_search", action: "allow" },
+        ],
+      }),
+      [{ kind: "tool", tool: "mcp:catalog/search", args: { query: "policy" } }],
+      { kind: "success", match: done("MCP-12-rule-order-deny-then-allow"), attribution: "none" },
+      { mcpCalls: 1, absent: /blocked by your organization/i },
+    ),
+    scenario(
+      "MCP-12-rule-order-allow-then-deny",
+      "Later MCP deny rule overrides an earlier overlapping allow rule",
+      "MCP",
+      mcp({
+        fallback: "allow",
+        rules: [
+          { pattern: "catalog_search", action: "allow" },
+          { pattern: "catalog_*", action: "deny" },
+        ],
+      }),
+      [{ kind: "tool", tool: "mcp:catalog/search", args: { query: "policy" } }],
+      { kind: "error", match: blocked('Tool "catalog_search"'), attribution: "org" },
+      { mcpCalls: 0 },
+    ),
+    scenario(
+      "MCP-20-stdio-url-rule-fallback",
+      "URL-scoped MCP rule never matches a local stdio server",
+      "MCP",
+      mcp({
+        fallback: "deny",
+        rules: [{ pattern: "*", action: "allow", server: { url: context.catalogUrl } }],
+      }),
+      [{ kind: "tool", tool: "mcp:local/current_directory", args: {} }],
+      { kind: "error", match: fallbackBlocked('Tool "local_current_directory"'), attribution: "org" },
+      { mcpCalls: 0 },
+    ),
+    scenario(
+      "MCP-32-resource-templates-deny",
+      "list_mcp_resource_templates deny blocks template listing",
+      "MCP",
+      tools({ list_mcp_resource_templates: "deny" }),
+      [{ kind: "tool", tool: "list_mcp_resource_templates", args: { server: "catalog" } }],
+      { kind: "error", match: blocked('Tool "list_mcp_resource_templates"'), attribution: "org" },
+    ),
+    scenario(
+      "MCP-33-resource-templates-ask",
+      "list_mcp_resource_templates ask prompts for the catalog server",
+      "MCP",
+      tools({ list_mcp_resource_templates: "ask" }),
+      [{ kind: "tool", tool: "list_mcp_resource_templates", args: { server: "catalog" } }],
+      { kind: "prompt", match: oneTime, attribution: "org" },
+    ),
+    scenario(
+      "MCP-34-resource-templates-allow",
+      "Allowed MCP resource template listing completes",
+      "MCP",
+      doc(),
+      [{ kind: "tool", tool: "list_mcp_resource_templates", args: { server: "catalog" } }],
+      { kind: "success", match: done("MCP-34-resource-templates-allow"), attribution: "none" },
+      { absent: /blocked by your organization/i },
+    ),
+    scenario(
+      "MCP-35-code-mode-nested",
+      "Code-mode script enforces MCP allow, deny, and ask policy",
+      "MCP",
+      mcp({
+        fallback: "deny",
+        rules: [
+          { pattern: "catalog_search", action: "allow", server: { url: context.catalogUrl } },
+          { pattern: "catalog_private", action: "deny", server: { url: context.catalogUrl } },
+          { pattern: "catalog_review", action: "ask", server: { url: context.catalogUrl } },
+        ],
+      }),
+      [
+        {
+          kind: "tool",
+          tool: "execute",
+          args: {
+            code: [
+              "const results = {}",
+              "try { results.search = await tools.catalog.search({}) } catch (error) { results.search = error.message }",
+              "try { results.private = await tools.catalog.private({}) } catch (error) { results.private = error.message }",
+              "results.review = await tools.catalog.review({})",
+              "return results",
+            ].join("\n"),
+          },
+        },
+      ],
+      { kind: "prompt", match: oneTime, attribution: "org" },
+      {
+        mcpCalls: 2,
+        toolResultPresent: /Tool \\?"catalog_private\\?" is blocked by your organization's policy\./,
+      },
+      { session: "code-mode" },
+    ),
+    scenario(
+      "CUSTOM-01-plugin-allow",
+      "Plugin custom tool is allowed by its source-scoped rule",
+      "CUSTOM",
+      doc({
+        layer: {
+          custom_tools: {
+            fallback: "deny",
+            rules: [
+              { pattern: "lint_plugin*", action: "allow", source: "plugin" },
+              { pattern: "lint_file*", action: "allow", source: "project" },
+            ],
+          },
+        },
+      }),
+      [{ kind: "tool", tool: "lint_plugin", args: {} }],
+      { kind: "success", match: done("CUSTOM-01-plugin-allow"), attribution: "none" },
+      { absent: /blocked by your organization/i, fileExists: ["plugin"] },
+      { session: "custom-tools" },
+    ),
+    scenario(
+      "CUSTOM-02-project-allow",
+      "Project custom tool is allowed by its source-scoped rule",
+      "CUSTOM",
+      doc({
+        layer: {
+          custom_tools: {
+            fallback: "deny",
+            rules: [
+              { pattern: "lint_plugin*", action: "allow", source: "plugin" },
+              { pattern: "lint_file*", action: "allow", source: "project" },
+            ],
+          },
+        },
+      }),
+      [{ kind: "tool", tool: "lint_file", args: {} }],
+      { kind: "success", match: done("CUSTOM-02-project-allow"), attribution: "none" },
+      { absent: /blocked by your organization/i, fileExists: ["file"] },
+      { session: "custom-tools" },
+    ),
+    scenario(
+      "CUSTOM-03-fallback-deny",
+      "Project plugin custom tool hits the fallback deny",
+      "CUSTOM",
+      doc({
+        layer: {
+          custom_tools: {
+            fallback: "deny",
+            rules: [
+              { pattern: "lint_plugin*", action: "allow", source: "plugin" },
+              { pattern: "lint_file*", action: "allow", source: "project" },
+            ],
+          },
+        },
+      }),
+      [{ kind: "tool", tool: "lint_plugin_local", args: {} }],
+      { kind: "error", match: fallbackBlocked('Tool "lint_plugin_local"'), attribution: "org" },
+      { absent: undefined },
+      { session: "custom-tools" },
+    ),
   ]
 }
 
@@ -815,6 +1099,67 @@ export function buildUiScenarios(): UiScenario[] {
         },
       }),
       expect: { text: /Your organization restricts local inference credentials/i },
+      attribution: "org",
+    },
+    {
+      id: "CFG-14-needs-organization",
+      title: "Organization-only account with no selected organization",
+      action: "profile",
+      policy: doc(),
+      profile: { hasPersonalAccount: false },
+      loginOnly: true,
+      expect: { text: /Select an organization/i },
+      attribution: "partial — organization-required selector state",
+    },
+    {
+      id: "CFG-16-org-switch-approve",
+      title: "Organization switch browser challenge is approved",
+      action: "org-switch",
+      orgSwitch: "approve",
+      fixture: { multiOrganization: true },
+      policy: doc(),
+      expect: {
+        text: /Complete the organization change in your browser\./i,
+        textAfter: /Managed Policy Second Org/i,
+      },
+      attribution: "org — browser approval challenge and successful organization change",
+    },
+    {
+      id: "CFG-17-org-switch-deny",
+      title: "Organization switch browser challenge is denied",
+      action: "org-switch",
+      orgSwitch: "deny",
+      fixture: { multiOrganization: true },
+      policy: doc(),
+      expect: {
+        text: /Complete the organization change in your browser\./i,
+        textAfter: /The organization policy change was not approved in your browser\./i,
+      },
+      attribution: "org — denied organization switch message",
+    },
+    {
+      id: "CFG-18-org-switch-cancel",
+      title: "Organization switch browser challenge can be cancelled",
+      action: "org-switch",
+      orgSwitch: "cancel",
+      fixture: { multiOrganization: true },
+      policy: doc(),
+      expect: {
+        text: /Complete the organization change in your browser\./i,
+        absentAfter: /Complete the organization change in your browser\./i,
+        textAfter: /Organization policy/i,
+      },
+      attribution: "n/a — cancelled switch keeps current organization",
+    },
+    {
+      id: "CFG-19-byok-actions-hidden",
+      title: "disable_client_byok hides BYOK provider actions",
+      action: "providers",
+      policy: doc({ configuration: configuration({ disable_client_byok: true }) }),
+      expect: {
+        text: /Your organization restricts local inference credentials/i,
+        absent: /Popular providers|Add a custom provider|Sign in with ChatGPT|Change API key/i,
+      },
       attribution: "org",
     },
   ]

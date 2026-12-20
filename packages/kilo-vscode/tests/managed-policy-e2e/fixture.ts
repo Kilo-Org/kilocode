@@ -1,7 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto"
-import { dirname, join } from "node:path"
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 export const organizationID = "5f1c7201-6c66-4ae8-8eef-e1de46bc29af"
+export const secondOrganizationID = "a4e2b3c5-0d1f-4a7b-9d2e-6f8a1c3b5d7e"
 export const sideEffect = "managed-policy-side-effect"
 
 type Grant = { sub: string; sid: string; org?: string }
@@ -40,6 +43,8 @@ export type ManagedPolicyFixture = {
   readonly availableTools: () => string[]
   readonly toolResults: () => string[]
   readonly policyFetches: () => number[]
+  readonly browserLog: string
+  authorizeBrowser: (url: string, outcome: "approve" | "deny") => string
   setPolicy: (policy: PolicyMode) => number
   setScript: (script: ModelStep[]) => void
   setProfile: (profile: ProfileOptions) => void
@@ -254,6 +259,9 @@ function mcpResponse(
 
 export type FixtureOptions = {
   byok?: boolean
+  multiOrganization?: boolean
+  localPermission?: Record<string, string>
+  customTools?: boolean
 }
 
 export function startManagedPolicyFixture(input: {
@@ -277,6 +285,7 @@ export function startManagedPolicyFixture(input: {
   let toolResultSamples: string[] = []
   const policyFetchLog: number[] = []
   let profile: ProfileOptions = { hasPersonalAccount: true }
+  const authorizationCodes = new Map<string, { org?: string }>()
   const calls: McpCall[] = []
   const mcpDefinitions: McpDefinition[] = [
     { name: "catalog", tools: ["search", "private", "review"] },
@@ -309,6 +318,25 @@ export function startManagedPolicyFixture(input: {
     const result = { access_token: token, expires_in: 600, token_type: "Bearer", scope }
     return { ...result, issued_tokens: [{ ...result, audience }] }
   }
+
+  const grantResponse = (org?: string) => {
+    subject ||= `managed-policy-${randomUUID()}`
+    const grant = { sub: subject, sid: randomUUID(), ...(org ? { org } : {}) }
+    const refresh =
+      "kilo_rt_" +
+      Buffer.from(grant.sid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url")
+    grants.set(refresh, grant)
+    return Response.json({ ...access(grant), refresh_token: refresh, refresh_token_expires_in: 2_592_000 })
+  }
+
+  const organizationList = options.multiOrganization
+    ? [
+        { id: organizationID, name: "Managed Policy E2E", role: "member" },
+        { id: secondOrganizationID, name: "Managed Policy Second Org", role: "member" },
+      ]
+    : [{ id: organizationID, name: "Managed Policy E2E", role: "member" }]
+  const knownOrganizations = new Set(organizationList.map((item) => item.id.toLowerCase()))
 
   const issuerServer = Bun.serve({
     hostname: "127.0.0.1",
@@ -347,14 +375,14 @@ export function startManagedPolicyFixture(input: {
       if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
         const pending = devices.get(form.get("device_code") ?? "")
         if (!pending) return Response.json({ error: "invalid_grant" }, { status: 400 })
-        subject ||= `managed-policy-${randomUUID()}`
-        const grant = { sub: subject, sid: randomUUID(), ...(pending.org ? { org: pending.org } : {}) }
-        const refresh =
-          "kilo_rt_" +
-          Buffer.from(grant.sid.replaceAll("-", ""), "hex").toString("base64url") +
-          randomBytes(32).toString("base64url")
-        grants.set(refresh, grant)
-        return Response.json({ ...access(grant), refresh_token: refresh, refresh_token_expires_in: 2_592_000 })
+        return grantResponse(pending.org)
+      }
+
+      if (form.get("grant_type") === "authorization_code") {
+        const pending = authorizationCodes.get(form.get("code") ?? "")
+        if (!pending) return Response.json({ error: "invalid_grant" }, { status: 400 })
+        authorizationCodes.delete(form.get("code") ?? "")
+        return grantResponse(pending.org)
       }
 
       const grant = grants.get(form.get("refresh_token") ?? "")
@@ -481,8 +509,12 @@ export function startManagedPolicyFixture(input: {
         )
       }
 
-      if (url.pathname === `/api/organizations/${organizationID}/policy/permission`) {
-        if (grant.org !== organizationID) return Response.json({ error: "forbidden" }, { status: 403 })
+      const policyMatch = /^\/api\/organizations\/([^/]+)\/policy\/permission$/.exec(url.pathname)
+      if (policyMatch) {
+        const org = policyMatch[1]?.toLowerCase()
+        if (!org || !grant.org || org !== grant.org.toLowerCase() || !knownOrganizations.has(org)) {
+          return Response.json({ error: "forbidden" }, { status: 403 })
+        }
         if (policy.kind === "unavailable") return Response.json({ error: "fixture_unavailable" }, { status: 503 })
         const etag = `"rev-${revision}"`
         if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers: { etag } })
@@ -492,22 +524,23 @@ export function startManagedPolicyFixture(input: {
             ? { ...activePolicyDoc({ kind: "document" }), schema_version: 3 }
             : activePolicyDoc(policy)
         const maxAge = policy.kind === "document" && policy.maxAgeSeconds ? policy.maxAgeSeconds : 300
-        return Response.json({ ...document, revision, max_age_seconds: maxAge }, { headers: { etag } })
+        return Response.json(
+          { ...document, organization_id: org, revision, max_age_seconds: maxAge },
+          { headers: { etag } },
+        )
       }
 
       if (url.pathname === "/api/profile/balance") return Response.json({ balance: 100, isDepleted: false })
       if (url.pathname === "/api/organizations") {
-        return Response.json({
-          organizations: [{ id: organizationID, name: "Managed Policy E2E", role: "member" }],
-        })
+        return Response.json({ organizations: organizationList })
       }
       if (url.pathname !== "/api/profile") return Response.json({ error: "not_found" }, { status: 404 })
 
       const personal = profile.hasPersonalAccount !== false
       const base = {
         user: { id: subject, email: "managed-policy@example.invalid", name: "Managed Policy Member" },
-        organizations: [{ id: organizationID, name: "Managed Policy E2E", role: "member" }],
-        selectedOrganizationId: organizationID,
+        organizations: organizationList,
+        selectedOrganizationId: grant.org ?? organizationID,
         hasPersonalAccount: personal,
       }
       if (url.searchParams.get("client_context") !== "v1") return Response.json(base)
@@ -525,7 +558,7 @@ export function startManagedPolicyFixture(input: {
             }
           : {
               status: "available",
-              organizations: [{ id: organizationID, managed: true }],
+              organizations: organizationList.map((item) => ({ id: item.id, managed: true })),
               lockedOrganizationId: null,
             },
       })
@@ -570,14 +603,46 @@ export function startManagedPolicyFixture(input: {
   servers.push(mcpServer)
   const mcpBase = `http://127.0.0.1:${mcpServer.port}`
 
-  const mcpConfig = Object.fromEntries(
-    mcpDefinitions.map((entry) => [entry.name, { type: "remote", url: `${mcpBase}/mcp/${entry.name}`, oauth: false }]),
-  )
+  const stdioFixture = resolve(import.meta.dir, "../../../..", "packages/opencode/test/fixture/mcp-lifecycle-stdio.ts")
+  const mcpConfig = {
+    ...Object.fromEntries(
+      mcpDefinitions.map((entry) => [
+        entry.name,
+        { type: "remote", url: `${mcpBase}/mcp/${entry.name}`, oauth: false },
+      ]),
+    ),
+    local: { type: "local", command: [process.execPath, stdioFixture] },
+  }
+
+  const browserLog = join(input.home, "browser-open.txt")
+  const fakeBin = join(input.home, "bin")
+  mkdirSync(fakeBin, { recursive: true })
+  writeFileSync(join(fakeBin, "open"), '#!/bin/sh\nprintf \'%s\' "$1" > "$KILO_FAKE_BROWSER_LOG"\nexit 0\n')
+  chmodSync(join(fakeBin, "open"), 0o755)
 
   return {
     workspace: input.workspace,
     serverBase,
+    browserLog,
     mcpUrl: (server) => `${mcpBase}/mcp/${server}`,
+    authorizeBrowser(url, outcome) {
+      const target = new URL(url)
+      const redirect = target.searchParams.get("redirect_uri")
+      const state = target.searchParams.get("state")
+      if (!redirect || !state) throw new Error("Malformed organization authorization URL")
+      const callback = new URL(redirect)
+      callback.searchParams.set("iss", issuer)
+      callback.searchParams.set("state", state)
+      if (outcome === "approve") {
+        const code = `auth_${randomUUID().replaceAll("-", "")}`
+        authorizationCodes.set(code, { org: target.searchParams.get("org") ?? undefined })
+        callback.searchParams.set("code", code)
+      } else {
+        callback.searchParams.set("error", "access_denied")
+        callback.searchParams.set("error_description", "the user denied the request")
+      }
+      return callback.href
+    },
     env: {
       HOME: input.home,
       XDG_CONFIG_HOME: join(input.home, "config"),
@@ -596,7 +661,10 @@ export function startManagedPolicyFixture(input: {
       KILO_CONFIG_CONTENT: JSON.stringify({
         formatter: false,
         experimental: { native_notebook_tools: true, image_generation: true },
-        plugin: ["@kilocode/kilo-indexing"],
+        plugin: [
+          "@kilocode/kilo-indexing",
+          ...(options.customTools ? [pathToFileURL(join(dirname(input.workspace), "plugin.js")).href] : []),
+        ],
         model: "kilo/kilo-auto/free",
         permission: {
           bash: "allow",
@@ -604,6 +672,7 @@ export function startManagedPolicyFixture(input: {
           "other_*": "allow",
           repo_clone: "allow",
           repo_overview: "allow",
+          ...(options.localPermission ?? {}),
         },
         mcp: mcpConfig,
         ...(options.byok
@@ -635,12 +704,14 @@ export function startManagedPolicyFixture(input: {
           : {}),
       }),
       KILO_DISABLE_PROJECT_CONFIG: "1",
+      KILO_FAKE_BROWSER_LOG: browserLog,
       KILO_EXPERIMENTAL_LSP_TOOL: "1",
       KILO_EXPERIMENTAL_CONTEXT_TOOLS: "1",
       KILO_EXPERIMENTAL_SCOUT: "1",
       KILO_REMOTE: "1",
       KILO_TELEMETRY_LEVEL: "off",
       OPENCODE_DISABLE_AUTOUPDATE: "1",
+      PATH: `${fakeBin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
     },
     modelRequests: () => modelRequests,
     mcpCalls: () => [...calls],
