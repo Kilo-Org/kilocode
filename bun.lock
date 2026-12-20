@@ -375,7 +375,7 @@
     },
     "packages/kilo-jetbrains": {
       "name": "@kilocode/kilo-jetbrains",
-      "version": "7.9.3",
+      "version": "7.10.0",
     },
     "packages/kilo-memory": {
       "name": "@kilocode/kilo-memory",
