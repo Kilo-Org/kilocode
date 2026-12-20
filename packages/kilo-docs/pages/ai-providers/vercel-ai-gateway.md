@@ -38,9 +38,9 @@ An API key is required for authentication.
 
 ## Supported Models
 
-The Vercel AI Gateway supports a large and growing number of models. Kilo Code automatically fetches the list of available models from the `https://ai-gateway.vercel.sh/v1/models` endpoint. Only language models are shown.
+The Vercel AI Gateway supports a large and growing number of models. Kilo Code lists available models from Kilo's `models.dev` catalog, which Kilo ships and refreshes, rather than fetching them live from the gateway's `/v1/models` endpoint. Only language models are shown.
 
-The default model is `anthropic/claude-sonnet-4` if no model is selected.
+When you do not select a model, Kilo chooses a default from the provider's available catalog models. Set `model` explicitly if you need a specific model.
 
 Refer to the [Vercel AI Gateway Models page](https://vercel.com/ai-gateway/models) for the complete and up-to-date list.
 
@@ -60,7 +60,7 @@ Check the model description in the dropdown for specific capabilities.
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add Vercel AI Gateway and enter your API key.
 
-The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
+Credentials you enter in VS Code are handled by the Kilo backend's local credential/auth store and kept in sync with `auth.json`; the extension does not write them to `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -108,6 +108,6 @@ Vercel AI Gateway supports automatic prompt caching for select models including 
 
 - **Model Selection:** The Vercel AI Gateway offers a wide range of models. Experiment to find the best one for your needs.
 - **Pricing:** The Vercel AI Gateway charges based on the underlying model's pricing, including costs for cached prompts. See the [Vercel AI Gateway Models page](https://vercel.com/ai-gateway/models) for details.
-- **Temperature:** The default temperature is `0.7` and is configurable per model.
+- **Temperature:** Temperature is sent only for models that support it, using configured or agent settings or model-specific defaults. For other models, Kilo leaves the provider default in place.
 - **Bring Your Own Key (BYOK):** The Vercel AI Gateway has **no markup** if you decide to use your own key for the underlying service.
 - **More info:** Vercel does not add rate limits. Upstream providers may. New accounts receive $5 credits every 30 days until the first payment.
