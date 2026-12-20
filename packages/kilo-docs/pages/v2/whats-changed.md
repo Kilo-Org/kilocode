@@ -20,9 +20,6 @@ You do not need to rewrite your configuration before trying v2:
 - **Config edits hot-reload.** Saving `kilo.json(c)` reloads server settings and definitions. Terminal preferences saved through Kilo's settings surface (such as `Ctrl+P` -> **Open settings** or the settings API) reload without restarting the TUI; editing `tui.json(c)` directly in an editor takes effect after restarting the TUI.
 - **Kilo-specific config keys apply at runtime.** `web_search`, `subagent_model`, `subagent_variant`, `subagent_variant_overrides`, and `memory_model` are read and applied directly. Global `retention` settings also take effect; see [Kilo-specific settings](/docs/v2/config#kilo-specific-settings).
 - **Todo tracking stays enabled by default.** Unlike upstream OpenCode v2 (which puts todos behind an experimental flag), Kilo v2 keeps `todowrite` enabled by default just like v1.
-- **Project memory is available.** Memory tools, `/memory` commands, the settings UI, and the `memory_model` setting ship in v2. See [Memory](/docs/customize/context/memory).
-- **LSP is active.** v2 launches configured language servers and reports diagnostics after edits. The `lsp` tool is available when `KILO_EXPERIMENTAL_LSP_TOOL` is enabled.
-- **Top-level `subagent_depth` applies.** v2 accepts top-level `subagent_depth` and gives it precedence over `experimental.subagent_depth`. When both are set to different values, v2 logs a conflict diagnostic.
 
 ## Day-1 behavior and breaking changes
 
@@ -39,7 +36,7 @@ These changes affect existing v1 setups immediately on first run:
 | Plugins | v1 plugin API and single-file local paths | New plugin API; configured local plugin paths must name a directory (for example `./plugin/local`) | Port v1 plugins to the v2 plugin API. Renaming `plugin` to `plugins` is not enough. |
 | Kilo Gateway sign-in | Legacy static API token | Managed account sign-in | If Kilo detects a stored legacy credential, choose **Reconnect to Kilo** and confirm the account if prompted. Kilo Gateway models are not listed while signed out. |
 | Slash commands | `/share`, `/timestamps`, `/summarize` | `/share`, `/timestamps`, and `/summarize` remain registered in the TUI; `/summarize` aliases `/compact`. New Kilo slash commands include `/sandbox`, `/indexing`, `/usage`, `/remote`, `/privacy`, `/caffeinate`, and `/review`. | No change needed. `/compact` remains the primary compaction command. |
-| Server API and auth | v1 HTTP/SDK API; `KILO_SERVER_PASSWORD` supported | Breaking v2 server API (`@kilocode/sdk`); password is configurable (`KILO_SERVER_PASSWORD`) and the username defaults to `kilo`, configurable with `KILO_SERVER_USERNAME` | Update custom scripts or integrations that call the local HTTP server API. |
+| Server API and auth | v1 HTTP/SDK API (`@kilocode/sdk`); `KILO_SERVER_PASSWORD` and `KILO_SERVER_USERNAME` supported, with the username defaulting to `kilo` | Breaking v2 server API (`@opencode/sdk` and `@opencode/client`); password is configurable (`KILO_SERVER_PASSWORD`) and the username is `opencode` | Update custom scripts or integrations that call the local HTTP server API. |
 | Background service | Per-client process | The interactive CLI uses a background service. The VS Code extension runs its own bundled server. | Use `kilo service status` or `kilo service restart` for the CLI service. Use `kilo --standalone` to launch a private TUI server. |
 | `CLAUDE.md` discovery | Stopped at the first instruction filename found up the tree | Picks per directory (`AGENTS.md` preferred, `CLAUDE.md` fallback) | A root `AGENTS.md` no longer hides a nested `CLAUDE.md`. Set `KILO_DISABLE_CLAUDE_CODE=1` or `KILO_DISABLE_CLAUDE_CODE_PROMPT=1` to skip all `CLAUDE.md` files. |
 
@@ -51,15 +48,18 @@ Supported v1 and native v2 keys can coexist at the top level of `kilo.json(c)` (
 
 ### Postponed or not yet active in v2
 
+- **Memory:** Postponed for the initial v2 release.
 - **JetBrains plugin:** Remains on v1 for now. See [JetBrains Extension](/docs/code-with-ai/platforms/jetbrains).
 
 ### Removed or intentionally unsupported
 
 - **Inline autocomplete:** Removed.
+- **LSP execution and diagnostics:** v2 accepts and preserves the `lsp` config key without error, but it does not launch language servers, expose LSP tools, or collect LSP diagnostics. Use your project's lint, typecheck, or compiler commands instead.
 - **Ignored v1 config fields:** Some are reported only in debug logs. A quiet startup does not mean they took effect.
   - `logLevel` (set `KILO_LOG_LEVEL` instead)
   - `server` (use `kilo service` and explicit server options)
   - `layout`
+  - Top-level `subagent_depth` (use `experimental.subagent_depth`)
   - `compaction.prune` and `compaction.tail_turns` (use `compaction.keep.tokens` and `compaction.buffer`)
   - Provider `id`, `whitelist`, and `blacklist` (use `providers.<id>.models.<model>.disabled: true` or `policies`)
   - Model `release_date`, `attachment`, `reasoning`, `temperature`, `experimental`, non-`deprecated` `status`, and boolean `interleaved`
