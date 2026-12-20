@@ -77,7 +77,7 @@ The AI Gateway metadata names the resource and its authorization server:
 }
 ```
 
-Each supported endpoint other than the Gemini-style model routes noted below also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. When an inference request reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries a `WWW-Authenticate` challenge whose `Bearer` `resource_metadata` parameter points to the requested endpoint's metadata URL, so a client can discover the flow from a refused call alone.
+Each supported endpoint other than the Gemini-style model routes noted below also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. When an inference request to an endpoint with endpoint-specific metadata reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries a `WWW-Authenticate` challenge whose `Bearer` `resource_metadata` parameter points to that endpoint's metadata URL, so a client can discover the flow from a refused call alone.
 
 ## Scopes and resource
 
