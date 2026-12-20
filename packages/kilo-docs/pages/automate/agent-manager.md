@@ -111,9 +111,9 @@ The same settings tab has three application-wide controls:
 
 - **Automatic branch naming** is on by default. Kilo names a branch once the conversation describes a clear task. It does not rename explicitly named or published branches.
 - **Branch prefix** adds a prefix such as `feature/` to automatically named branches. It is empty by default and does not affect explicit names.
-- **Pre-warm worktrees** is on by default. Kilo prepares a ready worktree in the background so new sessions start faster. It uses extra disk space for one checkout per open project.
+- **Pre-warm worktrees** is on by default. Kilo prepares a ready worktree in the background so new sessions start faster. It uses extra disk space for one checkout per open project. This toggle applies immediately.
 
-Use **Save** to apply these settings.
+Use **Save** to apply **Automatic branch naming** and **Branch prefix**.
 
 ## Providers and Authentication
 
