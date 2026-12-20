@@ -57,6 +57,8 @@ The authorization server metadata reports:
 | `client_id_metadata_document_supported` | `true` |
 | `authorization_response_iss_parameter_supported` | `true` |
 
+The OpenID Connect Discovery 1.0 metadata document at `/.well-known/openid-configuration` also reports `prompt_values_supported`: `["none", "login", "consent", "create"]`.
+
 `private_key_jwt` belongs to Kilo's own web client. Your app is a public client and uses `none`.
 
 {% callout type="warning" %}
@@ -70,7 +72,8 @@ The AI Gateway metadata names the resource and its authorization server:
   "resource": "https://ai-gateway.kilo.ai",
   "authorization_servers": ["https://uts.kiloapps.io"],
   "scopes_supported": ["kilo-gateway:inference", "kilo-gateway:profile.read"],
-  "bearer_methods_supported": ["header"]
+  "bearer_methods_supported": ["header"],
+  "resource_documentation": "https://kilo.ai/docs/gateway/oauth"
 }
 ```
 
@@ -82,7 +85,7 @@ Each supported endpoint also has its own metadata document at the same path with
 |---|---|
 | `kilo-gateway:inference` | Run AI Gateway inference for the consented account or organization. |
 | `kilo-gateway:profile.read` | Read the consented account or organization profile and balance. Optional and read-only. |
-| `openid` | OpenID Connect sign-in: mints an EdDSA-signed `id_token` (`sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `at_hash`, and `nonce` when sent) and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
+| `openid` | OpenID Connect sign-in: mints an EdDSA-signed `id_token` (`sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `acr`, `at_hash`, and `nonce` when sent) and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
 | `email` | Must be requested alongside `openid`: releases `email` and `email_verified` in the `id_token` and `/userinfo` response. |
 
 The `kilo-gateway:inference` scope covers these endpoints:
@@ -224,7 +227,7 @@ GET https://uts.kiloapps.io/authorize
 | `state` | Recommended | A fresh unpredictable value per attempt, at most 1024 characters. |
 | `org` | No | A Kilo organization UUID to preselect on the consent screen. |
 | `nonce` | No | OIDC Core 1.0 value (up to 512 non-control characters) echoed verbatim in the issued `id_token`. Valid only when `openid` is requested. |
-| `prompt` | No | OIDC Core 1.0 `none`, or any of `login` and `consent` once (valid when `openid` is requested; `prompt=consent` also forces consent review). |
+| `prompt` | No | OIDC Core 1.0 `none`, or any of `login` and `consent` once, or standalone `create` to start user registration (valid when `openid` is requested; `prompt=consent` also forces consent review). |
 | `max_age` | No | OIDC Core 1.0 non-negative integer seconds since last authentication (valid when `openid` is requested). |
 | `request_uri` | No | Single-use `urn:ietf:params:oauth:request_uri:...` returned by `POST /par` (RFC 9126). Send alongside `client_id`; pushed parameters replace other query parameters. |
 | `authorization_details` | No | Optional JSON array of structured request objects (RFC 9396), up to 4 items and 1024 characters. Supports `type: "kilo_mcp_tool"` (`server`, `actions`, `locations`, `repo`, `max_usd`). Requests with `authorization_details` always show explicit consent review and never silently reuse stored consent. Malformed or unsupported values answer `invalid_authorization_details`. |
@@ -722,13 +725,13 @@ UTS is an OpenID Connect Core 1.0 provider for third-party public clients using 
 
 - **Discovery:** `GET https://uts.kiloapps.io/.well-known/openid-configuration` publishes the OpenID Provider metadata (`userinfo_endpoint`, `end_session_endpoint`, `backchannel_logout_supported: false`, `backchannel_logout_session_supported: false`, `subject_types_supported: ["public"]`, `id_token_signing_alg_values_supported: ["EdDSA"]`, `claims_supported`, and `request_parameter_supported` / `request_uri_parameter_supported` / `claims_parameter_supported: false`, where `request_uri_parameter_supported: false` refers to remote HTTPS JAR request-object URIs rather than RFC 9126 PAR `urn:ietf:params:oauth:request_uri:...` values).
 - **Scopes:** Include `openid` (and optionally `email`) in `scope`. `email` without `openid` is rejected with `invalid_scope`. `profile` claims are not served by UTS.
-- **ID Token:** On `authorization_code` exchange (and `refresh_token` refresh when the OIDC scope is included), `/token` returns an EdDSA-signed `id_token` (`typ: JWT`) verifiable against `https://uts-feed.kiloapps.io/.well-known/jwks.json`. Claims include `iss`, `sub` (public Kilo account UUID), `aud` (your `client_id`), `exp` (10 minutes), `iat`, `auth_time`, `amr`, `at_hash` (left half / 256 bits of `SHA-512(access_token)` per OIDC Core §3.1.3.6 / RFC 8037 Ed25519), `nonce` (echoed from `/authorize` on code exchange), and `email` / `email_verified` when `email` was granted.
+- **ID Token:** On `authorization_code` exchange (and `refresh_token` refresh when the OIDC scope is included), `/token` returns an EdDSA-signed `id_token` (`typ: JWT`) verifiable against `https://uts-feed.kiloapps.io/.well-known/jwks.json`. Claims include `iss`, `sub` (public Kilo account UUID), `aud` (your `client_id`), `exp` (10 minutes), `iat`, `auth_time`, `amr`, `acr` (`urn:kilocode:acr:aal1` for standard sign-in or `urn:kilocode:acr:aal2` for passkey sign-in), `at_hash` (left half / 256 bits of `SHA-512(access_token)` per OIDC Core / RFC 8037 Ed25519), `nonce` (echoed from `/authorize` on code exchange), and `email` / `email_verified` when `email` was granted.
 - **UserInfo:** Call `GET` or `POST https://uts.kiloapps.io/userinfo` with `Authorization: Bearer <oidc_access_token>` (CORS-enabled with `Cache-Control: no-store`). The endpoint verifies live account, grant family, and signing-key revocation status on every request and returns `{ "sub": "..." }` (plus `"email"` and `"email_verified"` when `email` was granted). Passing an `id_token` or a gateway access token returns `401`.
-- **Prompt & freshness:** `prompt=none` returns `login_required`, `consent_required`, or `interaction_required` without showing UI (redirecting back only to HTTPS redirects on the `client_id`'s origin for discovered CIMD clients per RFC 9700 §4.11.2). `prompt=login` and `max_age` force a fresh browser authentication; `prompt=consent` forces consent review.
+- **Prompt & freshness:** `prompt=none` returns `login_required`, `consent_required`, or `interaction_required` without showing UI (redirecting back only to HTTPS redirects on the `client_id`'s origin for discovered CIMD clients per RFC 9700 §4.11.2). `prompt=login` and `max_age` force a fresh browser authentication; `prompt=consent` forces consent review. Standalone `prompt=create` starts user registration and must not be combined with other `prompt` values.
 
 ## Current limitations
 
-- **OIDC scope subset.** UTS supports `openid` and `email` (`sub`, `email`, `email_verified`, `auth_time`, `amr`, `nonce`, `at_hash`), plus RP-Initiated Logout (`end_session_endpoint`). It does not serve the `profile` scope, JWT request objects (`request`), the `claims` request parameter, or back-channel logout push delivery (`backchannel_logout_supported: false`).
+- **OIDC scope subset.** UTS supports `openid` and `email` (`sub`, `email`, `email_verified`, `auth_time`, `amr`, `acr`, `nonce`, `at_hash`), plus RP-Initiated Logout (`end_session_endpoint`). It does not serve the `profile` scope, JWT request objects (`request`), the `claims` request parameter, or back-channel logout push delivery (`backchannel_logout_supported: false`).
 - **Public clients only.** There is no dynamic client registration at `/register`, no developer portal, no confidential client, no `client_secret`, and no `client_credentials` grant.
 - **Third-party scopes.** Third-party clients can request `kilo-gateway:inference`, `kilo-gateway:profile.read`, `openid`, and `email` (with `openid`). Other gateway and account scopes belong to Kilo's own clients and return `invalid_scope`.
 - **No DPoP for third-party clients.** Do not send a `DPoP` header or `dpop_jkt`. The discovery metadata does not advertise `dpop_signing_alg_values_supported` for third-party use.
