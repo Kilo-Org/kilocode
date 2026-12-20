@@ -260,7 +260,7 @@ function mcpResponse(
 export type FixtureOptions = {
   byok?: boolean
   multiOrganization?: boolean
-  localPermission?: Record<string, string>
+  localPermission?: Record<string, string | Record<string, string>>
   customTools?: boolean
   stdioMcp?: boolean
 }
@@ -618,8 +618,12 @@ export function startManagedPolicyFixture(input: {
   const browserLog = join(input.home, "browser-open.txt")
   const fakeBin = join(input.home, "bin")
   mkdirSync(fakeBin, { recursive: true })
-  writeFileSync(join(fakeBin, "open"), '#!/bin/sh\nprintf \'%s\' "$1" > "$KILO_FAKE_BROWSER_LOG"\nexit 0\n')
-  chmodSync(join(fakeBin, "open"), 0o755)
+  const browserShim = '#!/bin/sh\nprintf \'%s\' "$1" > "$KILO_FAKE_BROWSER_LOG"\nexit 0\n'
+  for (const name of ["open", "xdg-open"]) {
+    const shim = join(fakeBin, name)
+    writeFileSync(shim, browserShim)
+    chmodSync(shim, 0o755)
+  }
 
   return {
     workspace: input.workspace,
@@ -706,6 +710,9 @@ export function startManagedPolicyFixture(input: {
       }),
       KILO_DISABLE_PROJECT_CONFIG: "1",
       KILO_FAKE_BROWSER_LOG: browserLog,
+      SSH_CONNECTION: "",
+      SSH_TTY: "",
+      ...(process.platform === "linux" ? { DISPLAY: process.env.DISPLAY || ":0" } : {}),
       KILO_EXPERIMENTAL_LSP_TOOL: "1",
       KILO_EXPERIMENTAL_CONTEXT_TOOLS: "1",
       KILO_EXPERIMENTAL_SCOUT: "1",

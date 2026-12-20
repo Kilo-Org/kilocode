@@ -21,7 +21,6 @@ export type ChatScenario = {
     fileExists?: string[]
   }
   notApplicableWhenMissing?: boolean
-  unavailableWhenMissing?: boolean
 }
 
 export type UiScenario = {
@@ -34,8 +33,10 @@ export type UiScenario = {
   loginOnly?: boolean
   orgSwitch?: "approve" | "deny" | "cancel"
   prompt?: string
+  resolvePolicy?: PolicyMode
   expect: {
     text?: RegExp
+    errorCard?: RegExp
     absent?: RegExp
     textAfter?: RegExp
     absentAfter?: RegExp
@@ -113,7 +114,7 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
     steps: ModelStep[],
     expect: ChatScenario["expect"],
     checks?: ChatScenario["checks"],
-    options?: { notApplicableWhenMissing?: boolean; unavailableWhenMissing?: boolean; session?: ChatSession },
+    options?: { notApplicableWhenMissing?: boolean; session?: ChatSession },
   ): ChatScenario => ({ id, title, group, policy, steps, expect, checks, ...options })
 
   return [
@@ -745,7 +746,7 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
         attribution: "Generic local denial — organization policy allows grep",
       },
       undefined,
-      { session: "local-permissions", unavailableWhenMissing: true },
+      { session: "local-permissions" },
     ),
     scenario(
       "BIN-09-local-deny-bash-org-allow",
@@ -759,7 +760,7 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
         attribution: "Generic local denial — organization policy allows shell",
       },
       undefined,
-      { session: "local-permissions", unavailableWhenMissing: true },
+      { session: "local-permissions" },
     ),
     scenario(
       "BIN-08-rule-order-deny-then-allow",
@@ -1079,12 +1080,29 @@ export function buildUiScenarios(): UiScenario[] {
     },
     {
       id: "CFG-24-update-required",
-      title: "Update-required policy chat message",
+      title: "Update-required policy shows an in-chat error card",
       action: "turn",
       policy: { kind: "update-required" },
       prompt: "Update required probe",
-      expect: { text: /Update Kilo to use this organization's permission policy\./i },
+      expect: {
+        text: /Update Kilo to use this organization's permission policy\./i,
+        errorCard: /Update Kilo to use this organization's permission policy\./i,
+      },
       attribution: "org",
+    },
+    {
+      id: "CFG-25-update-required-recovers",
+      title: "Update-required in-chat error clears after policy resolves and /reload",
+      action: "turn",
+      policy: { kind: "update-required" },
+      resolvePolicy: doc({ maxAgeSeconds: 120 }),
+      prompt: "Update required recovery probe",
+      expect: {
+        text: /Update Kilo to use this organization's permission policy\./i,
+        errorCard: /Update Kilo to use this organization's permission policy\./i,
+        textAfter: /Finished CFG-25-update-required-recovers\./,
+      },
+      attribution: "org — in-chat error card clears when the policy resolves",
     },
     {
       id: "CFG-11-all-flags",
@@ -1147,7 +1165,7 @@ export function buildUiScenarios(): UiScenario[] {
       expect: {
         text: /Complete the organization change in your browser\./i,
         absentAfter: /Complete the organization change in your browser\./i,
-        textAfter: /Organization policy/i,
+        textAfter: /Managed Policy E2E/i,
       },
       attribution: "n/a — cancelled switch keeps current organization",
     },
@@ -1155,6 +1173,7 @@ export function buildUiScenarios(): UiScenario[] {
       id: "CFG-19-byok-actions-hidden",
       title: "disable_client_byok hides BYOK provider actions",
       action: "providers",
+      fixture: { byok: true },
       policy: doc({ configuration: configuration({ disable_client_byok: true }) }),
       expect: {
         text: /Your organization restricts local inference credentials/i,

@@ -691,6 +691,9 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
     if (existsSync(file)) shots.push(file)
   }
   try {
+    if (scenario.action === "org-switch" && process.platform === "win32") {
+      throw new Blocking("Organization switch browser challenge uses Windows ShellExecuteW and cannot be shimmed")
+    }
     root = realpathSync(mkdtempSync(join(tmpdir(), `kmp-ui-${scenario.id.slice(0, 8).toLowerCase()}-`)))
     const home = join(root, "home")
     workspace = join(root, "workspace")
@@ -845,33 +848,12 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
       await waitForValue(text, (value) => value.trim().length > 0, 15_000, "profile panel")
       const trigger = profile.locator('[aria-label="Organization policy"]').first()
       await trigger.click({ timeout: 5_000 })
-      await waitForValue(
-        async () =>
-          await bounded(
-            profile
-              .locator("body")
-              .evaluate(
-                (element, target) =>
-                  [...element.querySelectorAll<HTMLElement>('[role="option"], [data-slot="select-select-item"]')].some(
-                    (node) => (node.textContent ?? "").includes(target),
-                  ),
-                "Managed Policy Second Org",
-              )
-              .catch(() => false),
-            1_000,
-            false,
-          ),
-        (value) => value,
-        10_000,
-        "second organization option",
-      )
-      const selected = await profile.locator("body").evaluate((element) => {
-        const nodes = [...element.querySelectorAll<HTMLElement>('[role="option"], [data-slot="select-select-item"]')]
-        const target = nodes.find((node) => (node.textContent ?? "").includes("Managed Policy Second Org"))
-        target?.click()
-        return Boolean(target)
-      })
-      if (!selected) throw new Error("Could not select the second organization")
+      const option = profile
+        .locator('[role="option"], [data-slot="select-select-item"]')
+        .filter({ hasText: "Managed Policy Second Org" })
+        .first()
+      await option.waitFor({ state: "visible", timeout: 10_000 })
+      await option.click({ timeout: 5_000 })
       const browserLog = fixture.env.KILO_FAKE_BROWSER_LOG
       const deadline = Date.now() + 15_000
       let authorizationUrl = ""
@@ -910,10 +892,18 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
       if (scenario.expect.absentAfter) {
         await waitForValue(
           text,
-          (value) => !scenario.expect.absentAfter?.test(value),
+          (value) => value.trim().length > 0 && !scenario.expect.absentAfter?.test(value),
           10_000,
           "organization switch challenge to close",
         )
+      }
+      if (scenario.expect.absentAfter && scenario.expect.textAfter) {
+        const settled = await text()
+        if (!scenario.expect.textAfter.test(settled)) {
+          throw new Error(
+            `Expected ${scenario.expect.textAfter} after the challenge closed; text:\n${settled.slice(0, 1200)}`,
+          )
+        }
       }
       observed.push((await text()).slice(0, 1500))
       await shoot("-result")
@@ -921,16 +911,77 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
       if (scenario.expect.cost) await waitForModel(chatTarget.body)
       const text = scenario.prompt ?? "Policy probe"
       await sendPrompt(chatTarget.prompt, chatTarget.body, `E2E ${scenario.id}: ${text}`)
-      const after = await waitForText(
-        chatTarget.body,
-        scenario.expect.text ?? new RegExp(`Finished ${scenario.id}\\.`),
-        40_000,
-        `E2E ${scenario.id}:`,
-      )
-      observed.push(after.slice(-800))
-      await waitForIdle(chatTarget.body).catch(() => undefined)
+      let after = ""
+      if (scenario.expect.errorCard) {
+        const pattern = scenario.expect.errorCard
+        const cardTexts = await waitForValue(
+          async () =>
+            await bounded(
+              chatTarget.body
+                .locator(".error-card .error-card-message")
+                .allInnerTexts()
+                .catch(() => []),
+              1_000,
+              [] as string[],
+            ),
+          (texts) => texts.some((text) => pattern.test(text)),
+          40_000,
+          "in-chat error card",
+        )
+        after = await bodyText(chatTarget.body)
+        observed.push(`in-chat error card: ${cardTexts.find((text) => pattern.test(text)) ?? ""}`)
+        await waitForIdle(chatTarget.body).catch(() => undefined)
+        const toastTexts = await bounded(
+          chatTarget.body
+            .locator('[data-component="toast"]')
+            .allInnerTexts()
+            .catch(() => []),
+          1_000,
+          [] as string[],
+        )
+        if (toastTexts.some((text) => pattern.test(text))) {
+          throw new Error(`Policy refusal was rendered as a toast: ${toastTexts.join(" | ")}`)
+        }
+      } else {
+        after = await waitForText(
+          chatTarget.body,
+          scenario.expect.text ?? new RegExp(`Finished ${scenario.id}\\.`),
+          40_000,
+          `E2E ${scenario.id}:`,
+        )
+        observed.push(after.slice(-800))
+        await waitForIdle(chatTarget.body).catch(() => undefined)
+      }
       if (scenario.expect.text && !scenario.expect.text.test(after)) {
         throw new Error(`Expected ${scenario.expect.text} after prompt; text:\n${after.slice(-1200)}`)
+      }
+      if (scenario.resolvePolicy) {
+        const revision = fixture.setPolicy(scenario.resolvePolicy)
+        await reloadPolicy(chatTarget, fixture, revision)
+        const cleared = await waitForValue(
+          () => bodyText(chatTarget.body),
+          (value) => value.trim().length > 0 && !(scenario.expect.errorCard ?? scenario.expect.text)!.test(value),
+          20_000,
+          "in-chat error card to clear after /reload",
+        )
+        observed.push(`resolved after /reload: ${cleared.slice(-300)}`)
+        await shoot("-resolved")
+        const followUp = `E2E ${scenario.id}: recovery probe`
+        await sendPrompt(chatTarget.prompt, chatTarget.body, followUp)
+        const final = await waitForText(
+          chatTarget.body,
+          scenario.expect.textAfter ?? new RegExp(`Finished ${scenario.id}\\.`),
+          40_000,
+          followUp,
+        )
+        await waitForIdle(chatTarget.body).catch(() => undefined)
+        if (scenario.expect.textAfter && !scenario.expect.textAfter.test(final)) {
+          throw new Error(`Expected ${scenario.expect.textAfter} after recovery; text:\n${final.slice(-1200)}`)
+        }
+        if (scenario.expect.errorCard && scenario.expect.errorCard.test(final)) {
+          throw new Error(`Policy error card text remained after recovery; text:\n${final.slice(-1200)}`)
+        }
+        observed.push(`recovered: ${final.slice(-300)}`)
       }
       if (scenario.expect.cost) {
         let stats = ""
@@ -968,7 +1019,9 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
       attribution: scenario.attribution,
       expected: JSON.stringify({
         text: scenario.expect.text?.source,
+        errorCard: scenario.expect.errorCard?.source,
         absent: scenario.expect.absent?.source,
+        textAfter: scenario.expect.textAfter?.source,
         tooltip: scenario.expect.tooltip?.source,
         cost: scenario.expect.cost,
       }),
@@ -985,7 +1038,9 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
       attribution: scenario.attribution,
       expected: JSON.stringify({
         text: scenario.expect.text?.source,
+        errorCard: scenario.expect.errorCard?.source,
         absent: scenario.expect.absent?.source,
+        textAfter: scenario.expect.textAfter?.source,
         tooltip: scenario.expect.tooltip?.source,
         cost: scenario.expect.cost,
       }),
@@ -1204,7 +1259,9 @@ async function runChatScenarios(
         ? startManagedPolicyFixture({
             home,
             workspace,
-            options: { localPermission: { read: "ask", grep: "deny", bash: "deny" } },
+            options: {
+              localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } },
+            },
           })
         : session === "custom-tools"
           ? startManagedPolicyFixture({ home, workspace, options: { customTools: true } })
@@ -1348,30 +1405,19 @@ async function runChatScenarios(
           }
           if (missing) {
             const notApplicable = scenario.notApplicableWhenMissing === true
-            const unavailable = scenario.unavailableWhenMissing === true
-            const shot = await shoot(
-              notApplicable
-                ? `${scenario.id}-not-applicable`
-                : unavailable
-                  ? scenario.id
-                  : `${scenario.id}-missing-tool`,
-            )
+            const shot = await shoot(notApplicable ? `${scenario.id}-not-applicable` : `${scenario.id}-missing-tool`)
             if (shot) shots.push(shot)
             result = {
               id: scenario.id,
               title: scenario.title,
               group: scenario.group,
-              result: notApplicable ? "not_applicable" : unavailable ? "passed" : "blocked",
-              attribution: notApplicable
-                ? "Not applicable — no built-in tool consumer"
-                : unavailable
-                  ? "Generic local rule — tool omitted from the model tool list"
-                  : scenario.expect.attribution,
+              result: notApplicable ? "not_applicable" : "blocked",
+              attribution: notApplicable ? "Not applicable — no built-in tool consumer" : scenario.expect.attribution,
               expected: expectText,
               screenshots: shots,
               observed: after.slice(0, 800),
               missingTools: fixture.missingTools(),
-              ...(notApplicable || unavailable ? {} : { error: "Requested tool is not available in this session" }),
+              ...(notApplicable ? {} : { error: "Requested tool is not available in this session" }),
             }
           } else if (!matched) {
             const shot = await shoot(`${scenario.id}-failed`)
@@ -1587,7 +1633,7 @@ async function runReloadScenario(id: string, executable: string, extensions: str
       fixture.setPolicy({
         kind: "document",
         layers: [{ schema_version: 2, tools: { read: "ask" } }],
-        maxAgeSeconds: 1,
+        maxAgeSeconds: 300,
       })
       fixture.setScript([
         { kind: "tool", tool: "read", args: { filePath: join(workspace, "src/allowed.txt") } },
@@ -1793,12 +1839,11 @@ async function runReloadScenario(id: string, executable: string, extensions: str
         throw new Error(`Expected managed approval prompt before policy change; text:\n${after.slice(-1000)}`)
       }
       await shoot("prompt")
-      fixture.setPolicy({
+      const revised = fixture.setPolicy({
         kind: "document",
         layers: [{ schema_version: 2, tools: { read: "allow" } }],
-        maxAgeSeconds: 1,
+        maxAgeSeconds: 300,
       })
-      await Bun.sleep(1_500)
       const clicked = await clickButton(chatTarget.body, "^Allow once$")
       if (!clicked) throw new Error("Allow once button was not clickable")
       const finalText = await waitForText(chatTarget.body, new RegExp(`Finished ${id}\\.`), 40_000, prompt)
@@ -1810,11 +1855,16 @@ async function runReloadScenario(id: string, executable: string, extensions: str
           `Expected changed-policy refusal; text:\n${finalText.slice(-1200)}; tool results=${fixture.toolResults().join(" | ").slice(-500)}`,
         )
       }
+      if (!fixture.policyFetches().includes(revised)) {
+        throw new Error(
+          `Approval did not revalidate the policy to revision ${revised}; fetches=${JSON.stringify(fixture.policyFetches())}`,
+        )
+      }
       observed.push("policy revision changed while approval was pending; stale approval was refused")
       await shoot("result")
     } else if (unrestrictedProbe) {
       const shield = chatTarget.body.locator("button.prompt-status-button").first()
-      const showUnrestricted = async () => {
+      const openShieldHint = async () => {
         await waitForValue(
           async () =>
             (await bounded(
@@ -1840,6 +1890,9 @@ async function runReloadScenario(id: string, executable: string, extensions: str
             .click({ timeout: 5_000 })
             .catch(() => undefined)
         }
+      }
+      const showUnrestricted = async () => {
+        await openShieldHint()
         return await waitForValue(
           () => bodyText(chatTarget.body),
           (text) => /Your organization does not allow unrestricted mode\./i.test(text),
@@ -1863,12 +1916,16 @@ async function runReloadScenario(id: string, executable: string, extensions: str
         .catch(() => undefined)
       const restored = fixture.setPolicy({ kind: "document", maxAgeSeconds: 300 })
       await reloadPolicy(chatTarget, fixture, restored)
-      await waitForValue(
+      await openShieldHint()
+      const restoredText = await waitForValue(
         () => bodyText(chatTarget.body),
-        (text) => !/Your organization does not allow unrestricted mode\./i.test(text),
+        (text) => text.trim().length > 0 && /Auto-approve is (enabled|disabled)\./i.test(text),
         10_000,
-        "unrestricted-mode tooltip to clear",
+        "auto-approve tooltip after /reload",
       )
+      if (/Your organization does not allow unrestricted mode\./i.test(restoredText)) {
+        throw new Error("Unrestricted-mode restriction remained in the reopened tooltip after /reload")
+      }
       observed.push("restored: unrestricted-mode message cleared after /reload")
       await shoot("restored")
     }
