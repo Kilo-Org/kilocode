@@ -1,6 +1,6 @@
 ---
 title: "Using Unbound with Kilo Code"
-description: "Access Claude, GPT, and other leading models through the Unbound proxy in Kilo Code. Setup guide for VS Code and the CLI."
+description: "Access Claude, GPT, and other leading models through the Unbound proxy in Kilo Code. Setup guide for VS Code."
 sidebar_label: Unbound
 ---
 
@@ -27,7 +27,7 @@ Unbound allows you configure a list of supported models in your application, and
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add Unbound and enter your API key.
 
-The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. Unbound is not yet available as a CLI provider.
 
 {% /tab %}
 {% tab label="CLI" %}
