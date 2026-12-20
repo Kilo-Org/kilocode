@@ -154,9 +154,10 @@ Organization bot keys (`kilo_bot_...`) are inference-only keys for shared organi
 
 1. Go to `https://app.kilo.ai/organizations/<org-id>/service-accounts` (replace `<org-id>` with your organization ID), or open your organization in [app.kilo.ai](https://app.kilo.ai) and select **Service Accounts**.
 2. Open the Service Account card and find **API Keys (`kilo_bot_`)**.
-3. Click **Mint Bot Key**.
+3. Enter the required **Key Name**.
 4. Choose an expiration from 1 to 365 days. The default is 90 days.
-5. Copy the key. It is shown only once.
+5. Click **Mint Bot Key** to submit the form.
+6. Copy the key. It is shown only once.
 
 Bot keys are scoped to `kilo-gateway:inference` and can be revoked individually. An organization can have up to 100 active bot keys. Keys bill to the organization under the Service Account's daily and monthly spend limits, which block further paid inference requests when exceeded without suspending the Service Account. Because keys belong to the Service Account, they keep working if the admin who created them leaves the organization. See [Organization Service Accounts](/docs/gateway/oauth#organization-service-accounts).
 
