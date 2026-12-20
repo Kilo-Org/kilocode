@@ -522,8 +522,8 @@ When the agent uses a skill, it invokes the `skill` tool with the skill's name. 
 |---|---|---|
 | Skill not appearing (silently skipped) | Missing `name` field, non-string `name`, or non-string `description` in frontmatter | Add a string `name` and `description` to the YAML frontmatter |
 | Skill not appearing in the system prompt | Missing `description` field in frontmatter | Add a string `description` to the YAML frontmatter |
-| "Failed to parse YAML frontmatter" | Invalid YAML frontmatter that cannot be repaired automatically | Fix the YAML syntax in the `SKILL.md` frontmatter |
-| "Failed to parse skill" | The `SKILL.md` file could not be read, or a referenced file is blocked (for example, outside the allowed project scope) | Check file permissions and paths, or move referenced files inside the project |
+| "Failed to parse YAML frontmatter" | Invalid YAML frontmatter that cannot be repaired automatically, or a blocked `{file:...}` reference in the skill body (for example, outside the allowed project scope) | Fix the YAML syntax in the `SKILL.md` frontmatter, or move referenced files inside the project |
+| "Failed to parse skill" | The `SKILL.md` file could not be read, or its path is outside the allowed project scope | Check file permissions and paths |
 | Skill not appearing | Wrong directory structure | Verify the file is named `SKILL.md` and sits in a configured skills directory, following `skills/skill-name/SKILL.md` |
 
 ## Contributing to the Marketplace
