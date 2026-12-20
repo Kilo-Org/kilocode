@@ -154,4 +154,4 @@ Choose a lower effort for simple queries that should complete quickly, and a hig
 - **Context Window:** Most Grok models feature large context windows (up to 1M tokens), allowing you to include substantial amounts of code and context in your prompts.
 - **Vision Capabilities:** Select image-capable models (`grok-4.3`, `grok-4.5`, etc.) when you need to process or analyze images or PDFs.
 - **Pricing:** API key pricing varies by model, with base input costs ranging from $1.00 to $2.00 per million tokens and base output costs from $2.00 to $6.00 per million tokens. Refer to the xAI documentation for the most current pricing information.
-- **Performance Tradeoffs:** "Fast" variants typically offer quicker response times but may have higher costs.
+- **Performance Tradeoffs:** "Fast" variants are priced lower and typically offer quicker response times, but may have reduced capabilities compared to flagship models.
