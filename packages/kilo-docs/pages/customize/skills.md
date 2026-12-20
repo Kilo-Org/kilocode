@@ -115,7 +115,7 @@ The remote server must serve an `index.json` file at the URL path with the follo
 ```
 
 Each skill object contains:
-- `name`: The skill name (must match the directory name)
+- `name`: The skill name. Kilo Code uses it as the cache directory name and the URL path segment for file downloads
 - `version`: Optional version string for refreshing cached skill files
 - `files`: Array of files to fetch for this skill (must include `SKILL.md`)
 
@@ -189,7 +189,7 @@ The remote server must serve an `index.json` file at the URL path with the follo
 ```
 
 Each skill object contains:
-- `name`: The skill name (must match the directory name)
+- `name`: The skill name. Kilo Code uses it as the cache directory name and the URL path segment for file downloads
 - `version`: Optional version string for refreshing cached skill files
 - `files`: Array of files to fetch for this skill (must include `SKILL.md`)
 
@@ -324,21 +324,13 @@ metadata:
 ...
 ```
 
-### Name Matching Rule
+### Naming Rules
 
-In Kilo Code, the `name` field **must match** the parent directory name:
+Kilo Code identifies each skill by the `name` field in its frontmatter. The directory name is used only for discovery; the `name` field does not need to match it.
 
-```
-✅ Correct:
-skills/
-└── frontend-design/
-    └── SKILL.md  # name: frontend-design
-
-❌ Incorrect:
-skills/
-└── frontend-design/
-    └── SKILL.md  # name: my-frontend-skill  (doesn't match!)
-```
+- **Use unique names**: Skill names should be unique across all loaded skills. When two skills share a name, Kilo Code logs a duplicate-name warning and the duplicate overrides the earlier entry, so keep names distinct to avoid ambiguity.
+- **Follow the specification**: Per the Agent Skills specification, use lowercase letters, numbers, and hyphens, keep the name at 64 characters or fewer, and do not start or end with a hyphen.
+- **Do not rely on the directory name**: Renaming a skill folder without updating `name` changes how the skill is discovered but not the name the agent sees.
 
 ## Optional Bundled Resources
 
@@ -526,11 +518,11 @@ When the agent uses a skill, it invokes the `skill` tool with the skill's name. 
 
 ### Common Errors
 
-| Error | Cause | Solution |
+| Error or symptom | Cause | Solution |
 |---|---|---|
-| "missing required 'name' field" | No `name` in frontmatter | Add `name: your-skill-name` |
-| "name doesn't match directory" | Mismatch between frontmatter and folder name | Make `name` match exactly |
-| Skill not appearing | Wrong directory structure | Verify path follows `skills/skill-name/SKILL.md` |
+| Skill not appearing (silently skipped) | Missing `name` field, non-string `name`, or non-string `description` in frontmatter | Add a string `name` and `description` to the YAML frontmatter |
+| "Failed to parse skill" | Invalid YAML frontmatter | Fix the YAML syntax in the `SKILL.md` frontmatter |
+| Skill not appearing | Wrong directory structure | Verify the file is named `SKILL.md` and sits in a configured skills directory, following `skills/skill-name/SKILL.md` |
 
 ## Contributing to the Marketplace
 
