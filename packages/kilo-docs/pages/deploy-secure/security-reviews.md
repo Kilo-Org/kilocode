@@ -33,7 +33,7 @@ Turning on Security Agent queues an initial sync for the selected repository sco
 
 Organization members can view the Security Agent dashboard, findings, and analysis evidence. They can also trigger manual syncs, start or retry analysis, start or retry remediation, and request remediation cancellation.
 
-Organization owners and billing managers can change Security Agent settings, turn the agent on or off, dismiss findings, clear orphaned findings, and access organization audit reports. Kilo platform admins can also access these reports for audited support and operations.
+Organization owners, admins, and billing managers can change Security Agent settings, turn the agent on or off, dismiss findings, clear orphaned findings, and access organization audit reports. Kilo platform admins can also access these reports for audited support and operations.
 
 Access to organization notifications is more restricted than access to settings: Security Agent emails go only to current organization owners.
 
@@ -455,7 +455,7 @@ If a report query fails, times out, or exceeds its budget, Kilo returns no repor
 
 Personal audit reports are available to the owning user.
 
-Organization audit reports are available to organization owners, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
+Organization audit reports are available to organization owners, admins, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners, admins, or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
 
 Security Agent does not need to be enabled to view an existing report. The report page is available after GitHub integration and the initial Security Agent configuration have been set up. Setup-only states redirect to Settings.
 
