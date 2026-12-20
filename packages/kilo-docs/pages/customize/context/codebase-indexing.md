@@ -166,7 +166,7 @@ To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticat
 
 | Provider | Config key | Settings | Notes |
 |---|---|---|---|
-| **Kilo** | `kilo` | Kilo account sign-in | Built-in hosted provider; no provider fields are prompted. Selected by default when signed in to Kilo and no other provider is configured. Optional `{ apiKey?, baseUrl?, organizationId? }` overrides exist in config. |
+| **Kilo** | `kilo` | Kilo account sign-in | Built-in hosted provider; no provider fields are prompted. Selected by default when signed in to Kilo and no other provider is configured. Authenticates with your Kilo account; `indexing.kilo` config overrides are not used. |
 | **OpenAI** | `openai` | `{ apiKey }` | Default: `text-embedding-3-small`. |
 | **Ollama** | `ollama` | `{ baseUrl }` | No API costs. Runs fully offline. |
 | **OpenAI-Compatible** | `openai-compatible` | `{ baseUrl, apiKey? }` | For self-hosted or third-party endpoints, including unauthenticated local servers. |
@@ -188,7 +188,7 @@ For a fully local, zero-cost setup, combine **Ollama** (embeddings) with **Lance
 
 ### Status indicator
 
-When indexing is enabled, the TUI session sidebar shows a **Code Indexing** section with a colored dot and a live status label:
+When the indexing plugin is active, the TUI session sidebar shows a **Code Indexing** section with a colored dot and a live status label:
 
 - **In Progress**: Shows the percentage and file counts when known, for example `42% (21/50 files)`. Shows only the percentage when the total file count is unknown, or `In progress` when no percentage is available yet.
 - **Complete**: `Complete`
