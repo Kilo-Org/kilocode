@@ -5,7 +5,7 @@ description: "Share and collaborate on Kilo Code sessions"
 
 # Sessions & Sharing
 
-A session is your platform-agnostic interaction with Kilo. It remembers your repository, your task, and the conversation so you can pause and resume work without losing context. Local sessions stay on the machine where Kilo runs. Account-backed cloud sessions are private to your account by default. You can optionally share a session link with others who can read or fork it.
+A session is your platform-agnostic interaction with Kilo. It remembers your repository, your task, and the conversation so you can pause and resume work without losing context. Local session history and metadata stay in a local SQLite database on the machine where Kilo runs, but organization local v2 sessions can sync to Kilo Cloud. Local session sync is allowed by default unless an organization owner or admin turns it off in organization settings. Account-backed cloud sessions are private to your account by default. You can optionally share a session link with others who can read or fork it.
 
 ## What a session keeps for you
 
@@ -70,7 +70,9 @@ Forking creates a new session with its own ID and copies over the relevant conte
 
 ## Where your session data lives
 
-Kilo stores local session history and metadata in an SQLite database on the machine where Kilo runs. Cloud sessions and shared-session copies use Kilo's cloud services and are separate from the local database. If you share a session, Kilo keeps the shared copy for the link's lifetime while the original session remains private.
+Kilo stores local session history and metadata in an SQLite database on the machine where Kilo runs. For organization accounts, local v2 sessions can also sync to Kilo Cloud. Local session sync is allowed by default; an organization owner or admin can turn it off with **Local session sync** in organization settings. Turning it off stops new uploads for the organization but does not delete sessions that were already synced to Kilo Cloud, and hosted Cloud Agent sessions are unaffected. Each child organization manages its own local session sync setting.
+
+Cloud sessions and shared-session copies use Kilo's cloud services and are separate from the local database. If you share a session, Kilo keeps the shared copy for the link's lifetime while the original session remains private.
 
 See [Session History and Search](/docs/code-with-ai/agents/session-history) to find the local database, search session titles or transcripts, and inspect sessions with the CLI or SQLite.
 
