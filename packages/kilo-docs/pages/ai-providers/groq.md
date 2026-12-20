@@ -1,6 +1,6 @@
 ---
 title: "Using Groq with Kilo Code | Fast LLM Inference"
-description: "Run Llama, Mixtral, and other models at ultra-low latency by configuring Groq in Kilo Code. Setup guide for VS Code and the CLI."
+description: "Run Llama and other models at ultra-low latency by configuring Groq in Kilo Code. Setup guide for VS Code and the CLI."
 sidebar_label: Groq
 ---
 
@@ -16,9 +16,7 @@ To use Groq with Kilo Code, you'll need an API key from the [GroqCloud Console](
 
 ## Supported Models
 
-Kilo Code will attempt to fetch the list of available models from the Groq API.
-
-**Note:** Model availability and specifications may change. Refer to the [Groq Documentation](https://console.groq.com/docs/models) for the most up-to-date list of supported models and their capabilities.
+Kilo Code resolves Groq models from the [models.dev](https://models.dev/) catalog. Model availability and capabilities change over time; see the [Groq Documentation](https://console.groq.com/docs/models) for provider-side details.
 
 ## Configuration in Kilo Code
 
@@ -63,40 +61,12 @@ Then set your default model:
 {% /tab %}
 {% /tabs %}
 
-## Supported Models
-
-Kilo Code supports the following models through Groq:
-
-| Model ID | Provider | Context Window | Notes |
-|---|---|---|---|
-| `moonshotai/kimi-k2-instruct` | Moonshot AI | 128K tokens | Optimized max_tokens limit configured |
-| `llama-3.3-70b-versatile` | Meta | 128K tokens | High-performance Llama model |
-| `llama-3.1-70b-versatile` | Meta | 128K tokens | Versatile reasoning capabilities |
-| `llama-3.1-8b-instant` | Meta | 128K tokens | Fast inference for quick tasks |
-| `mixtral-8x7b-32768` | Mistral AI | 32K tokens | Mixture of experts architecture |
-
-**Note:** Model availability may change. Refer to the [Groq documentation](https://console.groq.com/docs/models) for the latest model list and specifications.
-
-## Model-Specific Features
-
-### Kimi K2 Model
-
-The `moonshotai/kimi-k2-instruct` model includes optimized configuration:
-
-- **Max Tokens Limit:** Automatically configured with appropriate limits for optimal performance
-- **Context Understanding:** Excellent for complex reasoning and long-context tasks
-- **Multilingual Support:** Strong performance across multiple languages
-
 ## Tips and Notes
 
 - **Ultra-Fast Inference:** Groq's hardware acceleration provides exceptionally fast response times
 - **Cost-Effective:** Competitive pricing for high-performance inference
 - **Rate Limits:** Be aware of API rate limits based on your Groq plan
-- **Model Selection:** Choose models based on your specific use case:
-  - **Kimi K2**: Best for complex reasoning and multilingual tasks
-  - **Llama 3.3 70B**: Excellent general-purpose performance
-  - **Llama 3.1 8B Instant**: Fastest responses for simple tasks
-  - **Mixtral**: Good balance of performance and efficiency
+- **Model Selection:** Choose a model from the catalog based on your use case and required context window.
 
 ## Troubleshooting
 
