@@ -59,7 +59,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "xai/grok-3",
+  "model": "xai/grok-4.3",
 }
 ```
 
@@ -122,7 +122,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "xai/grok-3",
+  "model": "xai/grok-4.3",
 }
 ```
 
@@ -151,7 +151,7 @@ Choose a lower effort for simple queries that should complete quickly, and a hig
 
 ## Tips and Notes
 
-- **Context Window:** Most Grok models feature large context windows (up to 131K tokens), allowing you to include substantial amounts of code and context in your prompts.
-- **Vision Capabilities:** Select vision-enabled models (`grok-2-vision-latest`, `grok-2-vision`, etc.) when you need to process or analyze images.
-- **Pricing:** API key pricing varies by model, with input costs ranging from $0.3 to $5.0 per million tokens and output costs from $0.5 to $25.0 per million tokens. Refer to the xAI documentation for the most current pricing information.
-- **Performance Tradeoffs:** "Fast" variants typically offer quicker response times but may have higher costs, while "mini" variants are more economical but may have reduced capabilities.
+- **Context Window:** Most Grok models feature large context windows (up to 1M tokens), allowing you to include substantial amounts of code and context in your prompts.
+- **Vision Capabilities:** Select image-capable models (`grok-4.3`, `grok-4.5`, etc.) when you need to process or analyze images or PDFs.
+- **Pricing:** API key pricing varies by model, with base input costs ranging from $1.00 to $2.00 per million tokens and base output costs from $2.00 to $6.00 per million tokens. Refer to the xAI documentation for the most current pricing information.
+- **Performance Tradeoffs:** "Fast" variants typically offer quicker response times but may have higher costs.
