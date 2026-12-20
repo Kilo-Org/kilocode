@@ -139,7 +139,7 @@ Some models feature specialized reasoning capabilities, allowing them to "think 
 
 When using reasoning-enabled models, you select a reasoning effort variant. Available efforts are model-dependent: most reasoning models support `low`, `medium`, and `high`, and some models expose additional tiers such as `none` or `xhigh`.
 
-Use `/variant` in the prompt input to open the reasoning effort selector, or press `Shift+Tab` to cycle through a model's variants. See [Model Selection](/docs/code-with-ai/agents/model-selection) for details.
+In VS Code, type `/variant` in the prompt input to open the reasoning effort selector, or press `Shift+Tab` to cycle through a model's variants. In the CLI, type `/variants` to open the selector, or press `Ctrl+T` to cycle through a model's variants. See [Model Selection](/docs/code-with-ai/agents/model-selection) for details.
 
 Choose a lower effort for simple queries that should complete quickly, and a higher effort for harder problems where response latency is less important.
 
