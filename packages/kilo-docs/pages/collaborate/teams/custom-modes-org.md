@@ -26,9 +26,16 @@ For example, Admins and Owners can extend these by creating **Custom Modes** wit
 | **Short Description** | A brief summary shown in the mode selector. |
 | **When to Use (optional)** | Guidance for when this mode should be used. Helps the Orchestrator choose the right mode for a task. |
 | **Custom Instructions (optional)** | Add behavioral guidelines specific to this mode. |
-| **Available Tools** | Select which tools this mode can access (Read, Edit, Browser, Commands, MCP). |
+| **Available Tools** | Select which tools this mode can access: **Read Files**, **Edit Files**, **Use Browser**, **Run Commands**, and **Use MCP**. |
+| **File Restriction (optional)** | Shown when **Edit Files** is selected. A regular expression that limits which files the mode can edit. |
+| **Restriction Description (optional)** | Shown when **Edit Files** is selected. Explains the file restriction so users understand what the mode can edit. |
+| **Organization Auto Route (optional)** | The default model this mode uses when routed through Organization Auto. Select an organization-allowed model or organization custom router, or clear the selection to use the **Organization Auto fallback**. Only Owners and Admins can edit routes for Enterprise organizations where Organization Auto is available. Saved routes remain stored while Organization Auto is off and are shown as inactive, and members can still override Organization Auto with a local model selection. |
 
 5. Click **Create Mode** to save.
+
+{% callout type="info" %}
+**Organization Auto routes** are optional. Use them to map a mode to a specific organization-allowed model or organization custom router. When Organization Auto is off, saved routes remain stored but are shown as inactive. Members can still override Organization Auto locally.
+{% /callout %}
 
 Your new mode appears under **Custom Modes** in the Modes dashboard.
 
