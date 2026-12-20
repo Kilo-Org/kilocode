@@ -33,7 +33,7 @@ Turning on Security Agent queues an initial sync for the selected repository sco
 
 Organization members can view the Security Agent dashboard, findings, and analysis evidence. They can also trigger manual syncs, start or retry analysis, start or retry remediation, and request remediation cancellation.
 
-Organization owners and billing managers can change Security Agent settings, turn the agent on or off, dismiss findings, clear orphaned findings, and access organization audit reports. Kilo platform admins can also access these reports for audited support and operations.
+Organization owners, admins, and billing managers can change Security Agent settings, turn the agent on or off, dismiss findings, clear orphaned findings, and access organization audit reports. Kilo platform admins can also access these reports for audited support and operations.
 
 Access to organization notifications is more restricted than access to settings: Security Agent emails go only to current organization owners.
 
