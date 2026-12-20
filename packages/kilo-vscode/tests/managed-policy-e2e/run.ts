@@ -1208,7 +1208,7 @@ async function runChatScenarios(
           })
         : session === "custom-tools"
           ? startManagedPolicyFixture({ home, workspace, options: { customTools: true } })
-          : startManagedPolicyFixture({ home, workspace })
+          : startManagedPolicyFixture({ home, workspace, options: { stdioMcp: session === "default" } })
     fixtureRef = fixture
     const scenarios = build({
       base: fixture.serverBase,

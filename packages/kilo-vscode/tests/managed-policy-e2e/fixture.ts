@@ -262,6 +262,7 @@ export type FixtureOptions = {
   multiOrganization?: boolean
   localPermission?: Record<string, string>
   customTools?: boolean
+  stdioMcp?: boolean
 }
 
 export function startManagedPolicyFixture(input: {
@@ -611,7 +612,7 @@ export function startManagedPolicyFixture(input: {
         { type: "remote", url: `${mcpBase}/mcp/${entry.name}`, oauth: false },
       ]),
     ),
-    local: { type: "local", command: [process.execPath, stdioFixture] },
+    ...(options.stdioMcp ? { local: { type: "local", command: [process.execPath, stdioFixture] } } : {}),
   }
 
   const browserLog = join(input.home, "browser-open.txt")
