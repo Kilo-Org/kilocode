@@ -36,11 +36,12 @@ Kilo alerts on these events:
 
 These rules apply to every channel:
 
+- Error sounds play immediately when an error occurs, including during retries and for subagent sessions.
 - Error notifications are held until the errored turn closes, so a retry that recovers reports completion instead of failure.
 - Completion alerts are suppressed while the session has an active goal.
 - A repeated request for the same question or permission alerts only once.
 - Manual aborts and auto-approved permissions do not alert.
-- Completion and error alerts come from root sessions only. Subagent turns do not alert.
+- Completion sounds and notifications, plus error notifications, come from root sessions only. Subagent turns do not play completion sounds or show completion or error notifications.
 
 Alert text is translated into the extension's supported display languages.
 
