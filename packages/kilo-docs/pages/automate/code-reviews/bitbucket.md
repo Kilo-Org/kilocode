@@ -39,7 +39,7 @@ Once connected, return here to configure the Review Agent.
 4. Click **Save Configuration**.
 
 {% callout type="note" %}
-REVIEW.md is not currently supported for Bitbucket Cloud repositories.
+`REVIEW.md` is not currently supported for Bitbucket Cloud repositories.
 {% /callout %}
 
 When you select repositories, Kilo **automatically manages webhooks** on the workspace.
