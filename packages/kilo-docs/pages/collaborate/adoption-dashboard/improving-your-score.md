@@ -86,7 +86,7 @@ Better context leads to:
 
 Generated code that never runs is hard to trust. Teams that can verify AI output against live environments tend to retain more of that code long-term.
 
-**Action:** Use [Kilo Deploy](/docs/deploy-secure/deploy) to spin up live URLs for branches, allowing your team to verify changes before merging.
+**Action:** Run your changes in a local or preview environment before merging to verify that AI-generated code works as expected.
 
 ---
 
