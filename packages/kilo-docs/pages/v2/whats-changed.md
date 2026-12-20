@@ -18,6 +18,7 @@ You do not need to rewrite your configuration before trying v2:
 - **File-based definitions stay in place.** `.kilo/agents/` (plus legacy `agent/`, `mode/`, `modes/`), `.kilo/commands/` (and `command/`), `.kilo/skills/` (and `skill/`, `.claude/skills/`, `.agents/skills/`), `AGENTS.md`, and `CLAUDE.md` continue to be discovered.
 - **Project rules and MCP definitions still load.** In the active local directory, `.kilo/rules/` and the supported `rules-<mode>/` folders provide instructions to all agents, even if a folder names just one mode. `.kilo/mcp.json` supplies MCP server defaults. See [config directories](/docs/v2/config#config-directories) for the supported paths and precedence.
 - **Config edits hot-reload.** Saving `kilo.json(c)` reloads server settings and definitions. Saving `cli.json` reloads terminal preferences. Neither requires restarting Kilo.
+- **Kilo-specific config keys apply at runtime.** `web_search`, `subagent_model`, `subagent_variant`, `subagent_variant_overrides`, and `memory_model` are read and applied directly. Global `retention` settings also take effect; see [Kilo-specific settings](/docs/v2/config#kilo-specific-settings).
 - **Todo tracking stays enabled by default.** Unlike upstream OpenCode v2 (which puts todos behind an experimental flag), Kilo v2 keeps `todowrite` enabled by default just like v1.
 
 ## Day-1 behavior and breaking changes
@@ -34,7 +35,7 @@ These changes affect existing v1 setups immediately on first run:
 | Terminal settings (`tui.json`) | Layered global and project `tui.json(c)` files | One global `~/.config/kilo/cli.json` file | Edit `cli.json` for terminal preferences. There is no project-level terminal config. |
 | Plugins | v1 plugin API and single-file local paths | New plugin API; configured local plugin paths must name a directory (for example `./plugin/local`) | Port v1 plugins to the v2 plugin API. Renaming `plugin` to `plugins` is not enough. |
 | Kilo Gateway sign-in | Legacy static API token | Managed account sign-in | If Kilo detects a stored legacy credential, choose **Reconnect to Kilo** and confirm the account if prompted. Kilo Gateway models are not listed while signed out. |
-| Slash commands | `/share`, `/timestamps`, `/summarize` | Removed | Use `/compact` instead of `/summarize`. New Kilo slash commands include `/periodic`, `/sandbox`, `/indexing`, `/usage`, `/marketplace`, `/remote`, `/privacy`, `/caffeinate`, and `/review`. |
+| Slash commands | `/share`, `/timestamps`, `/summarize` | `/share`, `/timestamps`, and `/summarize` remain registered in the TUI; `/summarize` aliases `/compact`. New Kilo slash commands include `/sandbox`, `/indexing`, `/usage`, `/remote`, `/privacy`, `/caffeinate`, and `/review`. | No change needed. `/compact` remains the primary compaction command. |
 | Server API and auth | v1 HTTP/SDK API; `KILO_SERVER_USERNAME` supported | Breaking v2 server API (`@opencode/client`); username is fixed and only password is configurable (`KILO_SERVER_PASSWORD` or `OPENCODE_PASSWORD`) | Update custom scripts or integrations that call the local HTTP server API. |
 | Background service | Per-client process | The interactive CLI uses a background service. The VS Code extension runs its own bundled server. | Use `kilo service status` or `kilo service restart` for the CLI service. Use `kilo --standalone` to launch a private TUI server. |
 | `CLAUDE.md` discovery | Stopped at the first instruction filename found up the tree | Picks per directory (`AGENTS.md` preferred, `CLAUDE.md` fallback) | A root `AGENTS.md` no longer hides a nested `CLAUDE.md`. Set `KILO_DISABLE_CLAUDE_CODE=1` or `KILO_DISABLE_CLAUDE_CODE_PROMPT=1` to skip all `CLAUDE.md` files. |
@@ -49,7 +50,6 @@ Supported v1 and native v2 keys can coexist at the top level of `kilo.json(c)` (
 
 - **Memory:** Postponed for the initial v2 release.
 - **JetBrains plugin:** Remains on v1 for now. See [JetBrains Extension](/docs/code-with-ai/platforms/jetbrains).
-- **Config keys accepted without effect yet:** `web_search`, `subagent_model`, `subagent_variant`, `subagent_variant_overrides`, and `memory_model` are accepted by the schema so existing configs stay valid, but they do not take effect yet in this release. Global `retention` settings do take effect; see [Kilo-specific settings](/docs/v2/config#kilo-specific-settings).
 
 ### Removed or intentionally unsupported
 
