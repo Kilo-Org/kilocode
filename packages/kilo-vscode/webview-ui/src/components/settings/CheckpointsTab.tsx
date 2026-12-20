@@ -12,6 +12,7 @@ import { useVSCode } from "../../context/vscode"
 import type { AutoCleanupStateLoadedMessage, ExtensionMessage } from "../../types/messages"
 import { CleanupPoll } from "./cleanup"
 import SettingsRow from "./SettingsRow"
+import { SettingsNotice } from "./SettingsNotice"
 
 const DAY_FIELDS = [{ key: "maxAgeDays", name: "defaultRetention", fallback: 30 }] as const
 
@@ -187,7 +188,9 @@ const CheckpointsTab: Component = () => {
         <div role="status" aria-live="polite" aria-atomic="true">
           <Show when={running()}>{progressText()}</Show>
           <Show when={state().error}>
-            {(error) => <div>{language.t(`settings.autoCleanup.error.${error()}`)}</div>}
+            {(error) => (
+              <SettingsNotice variant="error">{language.t(`settings.autoCleanup.error.${error()}`)}</SettingsNotice>
+            )}
           </Show>
         </div>
       </Card>

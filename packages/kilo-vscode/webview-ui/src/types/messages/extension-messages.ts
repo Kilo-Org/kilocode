@@ -49,7 +49,7 @@ export interface BackgroundJobInfo {
   }
 }
 import type { QuestionRequest, SuggestionRequest, TodoItem } from "./questions"
-import type { ModelSelection, ModelUsageMap, Provider, ProviderAuthState } from "./providers"
+import type { ManagedPolicySummary, ModelSelection, ModelUsageMap, Provider, ProviderAuthState } from "./providers"
 import type { SpeechToTextModelDef } from "../../../../src/speech-to-text/models"
 import type { AgentInfo, SkillInfo, SlashCommandInfo } from "./agents"
 import type {
@@ -151,6 +151,7 @@ export interface ErrorMessage {
 export interface SendMessageFailedMessage {
   type: "sendMessageFailed"
   error: string
+  reason?: string
   text: string
   sessionID?: string
   draftID?: string
@@ -671,6 +672,8 @@ export interface ProvidersLoadedMessage {
   authMethods: Record<string, ProviderAuthMethod[]>
   authStates: Record<string, ProviderAuthState>
   byokRestricted?: boolean
+  /** Summary of the current permission policy so transient policy errors can clear when resolved. */
+  policy?: ManagedPolicySummary
   /** The organization's Kilo catalog failed to load, so Kilo has no models to pick. */
   kiloUnavailable?: boolean
   /** Typed reasons providers failed to load, so the UI can explain why instead of hiding them. */

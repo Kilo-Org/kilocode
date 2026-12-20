@@ -131,7 +131,7 @@ import * as McpOAuth from "./kilo-provider/mcp-oauth"
 import { mcpAuth } from "./services/mcp-auth"
 import { mcpRemoval } from "./services/mcp-removal"
 import { marketplaceBundles } from "./services/marketplace/bundles"
-import { retryable, backoff, MAX_RETRIES } from "./util/retry"
+import { accountReason, retryableRequest, backoff, MAX_RETRIES } from "./util/retry"
 import { hasGit } from "./kilo-provider/git-status"
 import {
   handleRequestMigrationData,
@@ -3234,8 +3234,17 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           // Read the provider view for the same directory that keys the retained payload, so a
           // panel with an explicit project reads that project.
           const dir = this.settingsDirectory()
-          const { response, authMethods, authStates, storedKeys, organizationId, ready, unavailable, byokRestricted } =
-            await fetchProviderData(client, dir)
+          const {
+            response,
+            authMethods,
+            authStates,
+            storedKeys,
+            organizationId,
+            ready,
+            unavailable,
+            byokRestricted,
+            policy,
+          } = await fetchProviderData(client, dir)
           if (
             generation !== this.providersGeneration ||
             client !== this.client ||
@@ -3264,6 +3273,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
             authStates,
             kiloUnavailable: unavailable,
             byokRestricted,
+            policy,
             failures: response.failures,
           }
           this.cachedProvidersMessage = message
@@ -4800,7 +4810,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         const status = result.response?.status ?? 0
 
         // Non-retryable status codes fail immediately without retry
-        if (!retryable(status)) {
+        if (!retryableRequest(status, result.error)) {
           this.postMessage({ type: "sessionStatus", sessionID: sid, status: "idle" })
           throw result.error
         }
@@ -5280,9 +5290,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       )
     } catch (error) {
       console.error("[Kilo New] KiloProvider: Failed to send message:", error)
+      const reason = accountReason(error)
       this.postMessage({
         type: "sendMessageFailed",
         error: getErrorMessage(error) || "Failed to send message",
+        ...(reason ? { reason } : {}),
         text,
         sessionID: resolved?.sid ?? sessionID,
         draftID,
@@ -5379,9 +5391,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       }
     } catch (error) {
       console.error("[Kilo New] KiloProvider: Failed to send command:", error)
+      const reason = accountReason(error)
       this.postMessage({
         type: "sendMessageFailed",
         error: getErrorMessage(error) || "Failed to send command",
+        ...(reason ? { reason } : {}),
         text: `/${command} ${args}`.trim(),
         sessionID: resolved?.sid ?? sessionID,
         draftID,
