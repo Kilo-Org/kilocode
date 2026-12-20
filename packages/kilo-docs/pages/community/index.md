@@ -13,8 +13,8 @@ These resources are maintained by the community unless explicitly noted otherwis
 
 ## Recommended Starting Points
 
-- **[Kilo Marketplace](https://github.com/Kilo-Org/kilo-marketplace)**  
-  Share and install community-created Modes, Skills, and MCP servers.
+- **[Kilo Marketplace](/docs/customize/marketplace)**  
+  Browse and install community-created agents, skills, MCP servers, and plugins from the in-product Marketplace. To contribute, visit the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace).
 - **[MCP Official Resources](https://github.com/modelcontextprotocol)**  
   Reference implementations and docs for MCP servers used with Kilo.
 
