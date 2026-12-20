@@ -23,13 +23,18 @@ Tools are organized into logical groups based on their functionality:
 | **MCP Group** | External tool integration | MCP server tools (namespaced as `{server}_{tool}`) | Specialized functionality via MCP |
 | **Workflow Group** | Sub-agents and task management | `question`, `task`, `todowrite`, `plan_exit`, `open_plan` (VS Code), `skill`, `agent_manager`, `board_post`, `board_read` | Context switching and task organization |
 
-### Always Available Tools
+### Tool Availability
 
-Certain tools are accessible regardless of the current agent:
+No tool is available to every agent. The tool registry resolves visibility per agent, client, and runtime state, and permission rules can deny tools that are otherwise registered. For example:
 
-- `question`: Ask the user a clarifying question with selectable options
-- `task`: Spawn a sub-agent session
-- `todowrite`: Manage session task lists
+- `explore` and `scout` deny every tool outside their read-only allowlist, including `question`, `task`, and `todowrite`
+- `ask` allows `question` but denies `task` and `todowrite`
+- `plan` allows `question` and `task` except `task` for the `general` subagent, and denies `todowrite`
+- `general` denies `todowrite` and `question` by default
+
+{% callout type="info" %}
+`question` is registered only for clients that support the question UI (`app`, `cli`, `desktop`, and `vscode`). Set `KILO_ENABLE_QUESTION_TOOL` to enable it for other clients. Kilo withholds `question` during active or waiting session goals, and permission rules can deny it for any agent.
+{% /callout %}
 
 ## Available Tools
 
@@ -41,6 +46,13 @@ These tools help Kilo Code understand your code and project:
 - `glob` - Finds files matching a glob pattern
 - `grep` - Searches file contents with regex
 - `semantic_search` - Finds semantically similar code in the indexed workspace root. See [semantic_search](/docs/automate/tools/semantic-search) for setup, providers, scoping, and result behavior.
+
+### Repository Research Tools
+
+Enable these opt-in tools with `KILO_EXPERIMENTAL_SCOUT` or `KILO_EXPERIMENTAL`. They research dependencies and external source code without modifying your workspace.
+
+- `repo_clone` - Clones or refreshes a git repository into Kilo's managed cache and returns the local path for further inspection
+- `repo_overview` - Summarizes a cloned repository or local directory, including detected ecosystems, dependency files, package manager, likely entrypoints, and a compact structure tree
 
 ### Edit Tools
 
@@ -57,10 +69,19 @@ For multiple replacements in one file, Kilo uses repeated `edit` calls or a patc
 These tools help Kilo Code run commands:
 
 - `bash` - Runs shell commands with configurable timeout and working directory
+- `execute` - Runs a confined orchestration script with access to connected MCP tools (Code Mode). Enable it with `KILO_EXPERIMENTAL_CODE_MODE` or `experimental.code_mode: true` in `kilo.jsonc`.
 
 {% callout type="info" %}
 The `interactive_terminal` tool and the in-session terminal controls were removed, along with their API endpoints and SDK types. Run commands that need keyboard input in your own terminal, and use the `bash` tool for non-interactive shell commands. See [Shell Integration](/docs/automate/extending/shell-integration) for details.
 {% /callout %}
+
+### Context and Code Intelligence Tools
+
+These experimental tools are off by default:
+
+- `lsp` - Queries language servers for definitions, references, hover information, document and workspace symbols, implementations, and call hierarchy. Enable it with `KILO_EXPERIMENTAL_LSP_TOOL` or `KILO_EXPERIMENTAL`.
+- `get_context_info` - Reports the current session's context information, including agent, model, message and part counts, token usage, context limit, remaining tokens, and timestamp. Enable it with `KILO_EXPERIMENTAL_CONTEXT_TOOLS` or `KILO_EXPERIMENTAL`.
+- `compact` - Schedules a compaction that summarizes the conversation history after the current turn to free context space. Enable it with `KILO_EXPERIMENTAL_CONTEXT_TOOLS` or `KILO_EXPERIMENTAL`.
 
 ### Web Tools
 
@@ -168,6 +189,42 @@ See [Kilo Swarm communication](/docs/automate/agent-manager#kilo-swarm-communica
 The `agent_manager` tool is available in the VS Code extension. It creates visible Agent Manager sessions in either isolated `worktree` mode or shared `local` mode, and it can inspect and control existing sessions. Use it when you need separate branches, separate terminals, or multiple independent conversations. Use `task` when a child should remain part of the current session's task tree.
 
 For existing sessions, call `action: "list"` to discover exact session, worktree, and section IDs before using `prompt`, `stop`, `move`, or `answer`. A targeted prompt is queued for a busy session and returns when accepted; it does not wait for the session to finish or broadcast to other sessions. See [Starting and orchestrating sessions from chat](/docs/automate/agent-manager#starting-and-orchestrating-sessions-from-chat) for the full workflow.
+
+### Session and Scheduling Tools
+
+These tools manage session recall, project memory, and scheduled work:
+
+- `kilo_local_recall` - Searches and reads past local conversations for the current project and its worktrees. Permission defaults to `ask`.
+- `kilo_memory_recall` - Searches Kilo's local project memory using typed memory, session digests, combined search, or catalog modes. Visible only when project memory is enabled.
+- `kilo_memory_save` - Saves, corrects, or forgets durable project memory. Visible only when project memory is enabled.
+- `agent_manager_models` - Searches models and reasoning variants available to Agent Manager sessions before choosing a model, provider, or variant for `agent_manager`.
+- `background_process` - Starts, monitors, lists, inspects, stops, and restarts long-running background processes. Registered in the CLI and VS Code clients.
+- `schedule_wakeup` - Schedules a future point at which Kilo resumes the session with a prompt. Registered in the CLI and VS Code clients.
+- `cancel_wakeup` - Lists and cancels wakeups scheduled for the current session. Registered in the CLI and VS Code clients.
+- `cron_create` - Schedules a recurring or one-shot task that resumes the session with a prompt. Registered in the CLI and VS Code clients.
+- `cron_list` - Lists scheduled tasks for the current session. Registered in the CLI and VS Code clients.
+- `cron_delete` - Deletes a scheduled task by ID. Registered in the CLI and VS Code clients.
+- `goal` - Starts or resumes a session Goal so Kilo keeps working toward one objective across turns. Registered in the CLI and VS Code clients.
+- `goal_report` - Reports the active session Goal as complete or blocked with a reason.
+
+### Delivery and Review Tools
+
+These tools handle review suggestions and delivering results to the user:
+
+- `suggest` - Suggests a local code review to the user after implementation work. Registered in the CLI and VS Code clients and denied by default unless the active agent allows it.
+- `notify_user` - Sends a push notification to the user's Kilo mobile app. Available only when remote sessions are enabled.
+- `send_file` - Sends one local file (up to 4 MiB) to the user's Kilo app. Available only when the session is connected to Kilo cloud.
+- `link_pr` - Links the session to a pull request or merge request URL. Registered in the CLI client when PR linking is enabled.
+- `chart` - Renders a Chart.js v4 chart. Registered in the VS Code client.
+
+### Media and Notebook Tools
+
+These tools handle image generation and VS Code notebooks:
+
+- `generate_image` - Generates a new image from a text prompt or edits an existing image through the Kilo Gateway or OpenRouter. Enabled with `experimental.image_generation: true`.
+- `notebook_read` - Reads a live, possibly unsaved VS Code notebook and returns a content revision for edits. Enabled in the VS Code extension with `experimental.native_notebook_tools: true`.
+- `notebook_edit` - Creates a VS Code notebook or inserts, replaces, and deletes cells. Enabled in the VS Code extension with `experimental.native_notebook_tools: true`.
+- `notebook_execute` - Executes a cell in a VS Code notebook and returns its outputs. Enabled in the VS Code extension with `experimental.native_notebook_tools: true`.
 
 ## Tool Calling Mechanism
 
