@@ -56,7 +56,7 @@ const result = streamText({
   tools: {
     getWeather: tool({
       description: "Get the current weather for a location",
-      parameters: z.object({
+      inputSchema: z.object({
         location: z.string().describe("City name"),
       }),
       execute: async ({ location }) => {
@@ -90,7 +90,7 @@ export async function POST(request: Request) {
     messages,
   })
 
-  return result.toDataStreamResponse()
+  return result.toUIMessageStreamResponse()
 }
 ```
 
