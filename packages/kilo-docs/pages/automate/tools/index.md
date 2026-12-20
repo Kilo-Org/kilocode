@@ -197,7 +197,7 @@ These tools manage session recall, project memory, and scheduled work:
 - `kilo_local_recall` - Searches and reads past local conversations for the current project and its worktrees. Permission defaults to `ask`.
 - `kilo_memory_recall` - Searches Kilo's local project memory using typed memory, session digests, combined search, or catalog modes. Visible only when project memory is enabled.
 - `kilo_memory_save` - Saves, corrects, or forgets durable project memory. Visible only when project memory is enabled.
-- `agent_manager_models` - Searches models and reasoning variants available to Agent Manager sessions before choosing a model, provider, or variant for `agent_manager`.
+- `agent_manager_models` - Searches models and reasoning variants before choosing a model, provider, or variant for `agent_manager` sessions or a `task` subagent model override. Registered in all clients.
 - `background_process` - Starts, monitors, lists, inspects, stops, and restarts long-running background processes. Registered in the CLI and VS Code clients.
 - `schedule_wakeup` - Schedules a future point at which Kilo resumes the session with a prompt. Registered in the CLI and VS Code clients.
 - `cancel_wakeup` - Lists and cancels wakeups scheduled for the current session. Registered in the CLI and VS Code clients.
