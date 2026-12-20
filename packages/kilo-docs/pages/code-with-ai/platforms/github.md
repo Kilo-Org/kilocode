@@ -80,8 +80,7 @@ For implementation requests, the bot creates a new branch, commits the changes, 
 ## Setup
 
 1. Go to [app.kilo.ai](https://app.kilo.ai) and navigate to the **Integrations** tab
-2. Connect GitHub through the **KiloConnect** GitHub App if you haven't already
-3. Install the **KiloConnect** GitHub App on the repositories you want Kilo to access
+2. Install (or update) the **KiloConnect** GitHub App on the repositories you want Kilo to access
 
 Connecting your personal GitHub identity is optional; `@kilocode-bot` only needs the **KiloConnect** GitHub App installation. Once installed, `@kilocode-bot` is available on any issue or PR in the repositories you've authorized.
 
