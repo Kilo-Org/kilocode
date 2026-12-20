@@ -14,18 +14,45 @@ Bitbucket Cloud Code Reviews are available for **organization accounts only**. P
 - A Kilo organization account at [app.kilo.ai](https://app.kilo.ai)
 - Permission to manage your organization's Bitbucket integration
 - A **Bitbucket Premium** workspace
-- A Bitbucket Cloud **Workspace Access Token** with access to the repositories you want to review and the following permissions: **Account Read**, **Repository Read**, **Repository Write**, **Pull request Read**, **Webhooks Read**, and **Webhooks Write**. Create the token in your Bitbucket workspace settings under **Access tokens**.
+- A Bitbucket Cloud **Workspace Access Token** with access to the repositories you want to review and the following permissions: **Account Read**, **Repository Read**, **Repository Write**, **Pull request Read**, **Webhooks Read**, and **Webhooks Write**. Create the token in your Bitbucket workspace settings under **Access tokens**. A Workspace Access Token connection is required for Code Reviews.
 - Kilo Code credits for AI model usage
+
+## Connection methods
+
+Kilo supports two Bitbucket Cloud connection methods for organizations:
+
+| Method | Use for | Code Reviews |
+|---|---|---|
+| Workspace Access Token (recommended) | Repository access and automated code reviews | Supported (required) |
+| OAuth | Organization repository access when a Workspace Access Token is not available | Not supported |
+
+A Bitbucket workspace accepts one Kilo connection. Connecting a workspace again replaces the stored connection.
+
+### Workspace Access Token
+
+This is the recommended method and the only connection method that can enable Bitbucket Cloud Code Reviews. Create the token in your Bitbucket workspace settings under **Access tokens** with the permissions listed in [Prerequisites](#prerequisites).
+
+### OAuth
+
+Use OAuth for organization repository access when a Workspace Access Token is not available. An OAuth connection cannot enable Bitbucket Cloud Code Reviews.
+
+- Authorize with a dedicated Bitbucket **service bot account**, not a personal account. The connection is shared with everyone in the organization.
+- If the authorizing account has access to multiple workspaces, choose the workspace to connect after authorization.
+- Disconnecting the connection in Kilo removes the stored credential and repository cache, but does not revoke OAuth access in Bitbucket. Revoke access from the service bot account in Bitbucket if you want to remove it there too.
+
+To use Code Reviews with a workspace that is connected through OAuth, reconnect the workspace with a Workspace Access Token in your organization's [Integrations](https://app.kilo.ai/integrations) page.
 
 ## Setup
 
 ### Step 1: Connect Bitbucket Cloud
 
 1. Open your organization's [Integrations](https://app.kilo.ai/integrations) page.
-2. Select the Bitbucket Cloud integration and provide a **Workspace Access Token**.
-3. Save the connection. A Bitbucket workspace accepts one Kilo connection; connecting again replaces the stored token.
+2. Select the Bitbucket Cloud integration and choose a connection method:
+   - **Workspace Access Token** (recommended, required for Code Reviews): paste the token and save.
+   - **OAuth**: authorize with a dedicated Bitbucket service bot account, then select a workspace if multiple workspaces are available.
+3. Save the connection. A Bitbucket workspace accepts one Kilo connection; connecting again replaces the stored connection.
 
-Once connected, return here to configure the Review Agent.
+Once connected with a Workspace Access Token, return here to configure the Review Agent.
 
 ### Step 2: Configure the Review Agent
 
@@ -97,11 +124,19 @@ You don't need to set up webhooks manually.
 
 ### Reviews are not triggering
 
-1. Verify your organization's Bitbucket Cloud integration is connected and the workspace access token is valid
+1. Verify your organization's Bitbucket Cloud integration is connected with a valid Workspace Access Token (an OAuth connection cannot enable Code Reviews)
 2. Check that the Review Agent is **enabled** for your organization
 3. Ensure the repository is in the selected repository list
 4. Confirm the pull request is not a draft
 5. Confirm you are using a Bitbucket Cloud pull request URL in the manual trigger
+
+### Bitbucket Cloud Code Reviews are not available after connecting with OAuth
+
+OAuth connections provide organization repository access only and cannot enable Bitbucket Cloud Code Reviews. To use Code Reviews, switch the workspace to a Workspace Access Token connection:
+
+1. Open your organization's [Integrations](https://app.kilo.ai/integrations) page.
+2. Reconnect the Bitbucket Cloud integration using a **Workspace Access Token** with the required permissions.
+3. Return to your organization's **Code Reviews** page and enable AI Code Review.
 
 ### The workspace access token is rejected
 
