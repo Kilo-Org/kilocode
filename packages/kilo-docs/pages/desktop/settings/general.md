@@ -19,7 +19,7 @@ The **About** section shows the app's version and manages updates:
 - **Support** — help and information to include when you contact support:
   - **Documentation** — select **Open documentation** to read the Kilo Desktop docs in your browser. On macOS, you can also choose **Help → Documentation**.
   - **Application logs** — shows the path to the app's log file. Select **Show in Finder** (macOS), **Show in File Explorer** (Windows), or **Show in File Manager** (Linux) to find it.
-  - **Kilo config** — shows the path to your global Kilo config file (for example `~/.config/kilo/kilo.json`), with the same button. If you haven't created one, it reads *No global config file has been created yet.*
+  - **Kilo config** — shows the path to your global Kilo config file (for example `~/.config/kilo/kilo.jsonc`), with the same button. If you haven't created one, it reads *No global config file has been created yet.*
 - **Legal**:
   - **Third-party notices** — select **View** to read the licenses of the third-party software Kilo Desktop includes.
   - **Terms of service** — select **View** to open Kilo's [terms of service](https://kilo.ai/terms) in your browser.

@@ -70,7 +70,7 @@ Avoid `semantic_search` when you already know an exact symbol or pattern (use `g
 
 This tool is available only when Codebase Indexing is properly configured:
 
-- **Feature enabled**: Codebase Indexing must be enabled globally or for the current project and have project consent in VS Code
+- **Feature enabled**: In VS Code, Codebase Indexing is enabled once you grant project consent for the current project; the `indexing.enabled` config switch is not consulted there. In the CLI, Codebase Indexing must be enabled globally or for the current project via config.
 - **Embedding provider**: Configure one of the supported embedding providers
 - **Vector store**: Use the default embedded LanceDB store, or configure an external Qdrant server. Qdrant is required on Intel Macs.
 - **Index state**: The workspace must have an index to search. Empty results explain whether indexing is disabled, failed, still building, inactive, complete, or unavailable.

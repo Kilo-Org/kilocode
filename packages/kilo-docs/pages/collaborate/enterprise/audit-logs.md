@@ -44,10 +44,11 @@ Here is the list of events included in the Kilo Code audit logs:
 
 - **Organization**: Create, Settings Change (including renames, with the old and new name), Automatic Settings Change (`settings.auto_change`), Purchase Credits, Promotional Credit Granted (`promo_credit_granted`), Distribute Funds to Child Organizations (`funds.distribute_to_children`), Generate Token (`token.generate`)
 - **Billing Details**: Update billing customer and tax IDs
-- **Organization Member**: Remove, Change Role, Admin Add (`member.admin_add`)
+- **Organization Member**: Remove, Change Role, Admin Add (`member.admin_add`), Auto Join (`member.auto_join`)
 - **User & Invitations**: Login, Accept Invite, Send Invite, Revoke Invite, Link Sign-In Method, Unlink Sign-In Method
 - **[Custom Modes](/docs/collaborate/teams/custom-modes-org)**: Create, Update, Delete
-- **Groups & Policies**: Create, Update, Delete groups and named policies
+- **Groups & Policies**: Create, Update, Delete groups and named policies, Set Group Members (`group.members.set`), Set Member Group Memberships (`group.member_groups.set`), Set Group Policy (`group.policy.set`), Remove Group Policy (`group.policy.remove`), Set Default Group Policy (`group.default_policy.set`), Remove Default Group Policy (`group.default_policy.remove`)
 - **Guardrails**: Create, Update, Delete
 - **[SSO & Directory Sync](/docs/collaborate/enterprise/sso)** (Enterprise only): Auto Provision, Set Domain, Remove Domain, Directory Bind, Directory Unbind
+- **Domain Claims**: Create, Verify, Lose Verification, Remove, Cleanup Started, Cleanup Completed, Cleanup Failed
 - **Code Indexing & Webhooks**: Code Index Delete, Webhook Trigger Update

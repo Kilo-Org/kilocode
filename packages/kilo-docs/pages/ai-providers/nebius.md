@@ -38,7 +38,7 @@ Nebius Token Factory provides inference for a wide range of models on Nebius inf
 
 {% image src="/docs/img/nebius/vscode-api-key.jpg" alt="VS Code dialog to enter the Nebius Token Factory API key" width="600" caption="Set your API key for the Nebius Token Factory" /%}
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="JetBrains" %}

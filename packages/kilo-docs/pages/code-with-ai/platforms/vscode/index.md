@@ -38,7 +38,7 @@ Key features include:
 - **[Keep Awake](/docs/getting-started/settings/keep-awake)** - Optionally prevent system sleep while agents work in a local VS Code window
 - **Transcript export:** Save complete local session transcripts as Markdown files
 - **Sub-Agent Viewer** — Read-only panels for viewing child agent sessions
-- **Legacy Migration** — Automatic migration wizard for VSCode extension settings
+- **Roo Code session import** — Import conversation history from a Roo Code installation via **Settings > About Kilo Code > Import Sessions from Roo Code**
 
 ## Background agents
 
@@ -81,7 +81,13 @@ Settings apply across extension surfaces, including the sidebar and Agent Manage
 
 ## Product telemetry
 
-Product telemetry helps us understand feature usage and improve reliability. To disable it, set **Telemetry: Telemetry Level** to **off** in VS Code's user settings. The change applies right away. This editor-wide preference controls the extension and its managed Kilo backend, including the sidebar and Agent Manager. It takes precedence over standalone CLI telemetry settings in `kilo.jsonc` or the environment.
+Product telemetry helps us understand feature usage and improve reliability. Kilo sends product telemetry only when all of the following allow it:
+
+- VS Code's **Telemetry: Telemetry Level** setting is **all**.
+- `experimental.openTelemetry` in global `kilo.jsonc` is not `false`.
+- `KILO_TELEMETRY_LEVEL` is not set to an opt-out level.
+
+Any one opt-out disables product telemetry. Changing VS Code's **Telemetry: Telemetry Level** setting applies right away to the running Kilo backend without restarting VS Code; changes to `experimental.openTelemetry` in global `kilo.jsonc` or `KILO_TELEMETRY_LEVEL` take effect after the Kilo backend or VS Code restarts. VS Code's editor-wide preference covers the extension and its managed Kilo backend, including the sidebar and Agent Manager, but it does not override the Kilo settings. Conversely, enabling Kilo's telemetry does not override VS Code's telemetry level.
 
 See [VS Code product telemetry settings](/docs/getting-started/settings/product-telemetry#vs-code) for the JSON setting and full instructions.
 

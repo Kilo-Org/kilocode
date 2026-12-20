@@ -25,7 +25,7 @@ See Mistral's [API key setup guide](https://docs.mistral.ai/getting-started/quic
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add Mistral and enter your API key.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -63,6 +63,6 @@ Then set your default model:
 
 ## Reasoning Variants
 
-Mistral's adjustable reasoning support is exposed only for reasoning-capable Mistral Small 4 models: `mistral-small-2603` and `mistral-small-latest`. When one of these models is selected, Kilo offers a `high` variant that sends `reasoningEffort: "high"` to the Mistral provider.
+Mistral's adjustable reasoning support is exposed for reasoning-capable Mistral Small 4 and Mistral Medium 3.5 models: `mistral-small-2603`, `mistral-small-latest`, `mistral-medium-3.5`, and `mistral-medium-2604`. When one of these models is selected, Kilo offers a `high` variant that sends `reasoningEffort: "high"` to the Mistral provider.
 
 Other Mistral models do not get automatic reasoning variants, even if they appear in the same provider. See Mistral's [reasoning documentation](https://docs.mistral.ai/inference/conversations/reasoning) for provider-level details.

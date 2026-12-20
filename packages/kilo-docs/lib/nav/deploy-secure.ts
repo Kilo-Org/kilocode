@@ -3,10 +3,7 @@ import { NavSection } from "../types"
 export const DeploySecureNav: NavSection[] = [
   {
     title: "Deployment",
-    links: [
-      { href: "/deploy-secure", children: "Overview" },
-      { href: "/deploy-secure/deploy", children: "Deploy" },
-    ],
+    links: [{ href: "/deploy-secure", children: "Overview" }],
   },
   {
     title: "Security",

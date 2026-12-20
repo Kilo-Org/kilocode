@@ -105,14 +105,15 @@ Agent Manager worktree defaults belong to a repository. Open a project's setting
 
 The **Worktree Setup Script** control opens or creates the setup script for the selected repository. See [Setup Scripts](#setup-scripts) for supported filenames and execution behavior.
 
-### Branch naming
+### Application-wide settings
 
-The same settings tab has two application-wide controls:
+The same settings tab has three application-wide controls:
 
 - **Automatic branch naming** is on by default. Kilo names a branch once the conversation describes a clear task. It does not rename explicitly named or published branches.
 - **Branch prefix** adds a prefix such as `feature/` to automatically named branches. It is empty by default and does not affect explicit names.
+- **Pre-warm worktrees** is on by default. Kilo prepares a ready worktree in the background so new sessions start faster. It uses extra disk space for one checkout per open project. This toggle applies immediately.
 
-Use **Save** to apply these settings.
+Use **Save** to apply **Automatic branch naming** and **Branch prefix**.
 
 ## Providers and Authentication
 
@@ -166,19 +167,17 @@ You can also import a PR directly from the new worktree dialog: click **New Work
 
 #### Badge colors
 
-The badge color reflects the most important signal, evaluated in priority order:
+The badge color reflects the pull request's lifecycle state:
 
 | State | Color | Condition |
 |---|---|---|
 | Draft | Gray | PR is in draft state |
 | Merged | Purple | PR has been merged |
 | Closed | Red | PR was closed without merging |
-| Checks failing | Red | Any CI check has failed |
-| Changes requested | Yellow | A reviewer requested changes |
-| Checks pending | Yellow (pulsing) | CI checks are still running |
-| Open (default) | Green | PR is open, no failing or pending checks, no blocking review |
+| Checks pending | Yellow (pulsing) | PR is open and CI checks are still running |
+| Open (default) | Green | PR is open and CI checks are not pending |
 
-When checks are pending on an open PR, the badge pulses to indicate activity.
+When checks are pending on an open PR, the badge pulses to indicate activity. Failing checks and requested changes do not change the badge color; they appear as a status icon overlaid on the badge (see [Badge icon](#badge-icon)).
 
 #### Badge icon
 
@@ -535,7 +534,7 @@ The project and worktree context owns document tabs, loaded content, and comment
 
 ## Browser previews
 
-Enable **Browser Automation** in **Settings > Experimental** to show the Browser panel. It is off by default. Open the panel with the **Browser** button and enter your local application's URL. Each session has its own browser, with developer tools and console diagnostics beside the preview.
+Enable **Integrated Browser** in **Settings > Experimental** to show the Browser panel. It is off by default. Open the panel with the **Browser** button and enter your local application's URL. Each session has its own browser, with developer tools and console diagnostics beside the preview.
 
 Use **Select element** to attach an element reference to your next message. It includes enough page context for Kilo to identify the element, plus a source file and line when the page provides a verifiable location. Add your instruction before sending it.
 
@@ -726,7 +725,8 @@ Closing a managed worktree removes it from Agent Manager, deletes its `.kilo/wor
 | `Cmd+Shift+M` | `Ctrl+Shift+M` | Open / focus Agent Manager (works from anywhere) |
 | `Cmd+N` | `Ctrl+N` | Configure a new worktree |
 | `Cmd+Shift+N` | `Ctrl+Shift+N` | Create a new worktree immediately |
-| `Cmd+Shift+O` | `Ctrl+Shift+O` | Import/open worktree |
+| `Cmd+Shift+O` | `Ctrl+Shift+O` | Open selected worktree in VS Code |
+| `Cmd+Shift+R` | `Ctrl+Shift+R` | Open pull request panel |
 | `Cmd+Shift+W` | `Ctrl+Shift+W` | Close current worktree |
 | `Cmd+T` | `Ctrl+T` | New agent session tab in worktree |
 | `Cmd+W` | `Ctrl+W` | Close the focused tab or terminal; the last side terminal hides instead of stopping |

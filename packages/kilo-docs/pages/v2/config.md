@@ -8,7 +8,7 @@ noindex: true
 
 Kilo v2 splits configuration into two surfaces:
 
-- **`kilo.json` / `kilo.jsonc`** (server and workspace config): models, agents, commands, skills, permissions, policies, MCP servers, plugins, providers, and Kilo features (`sandbox`, `indexing`, `retention`, and more).
+- **`kilo.json` / `kilo.jsonc`** (server and workspace config): models, agents, commands, skills, permissions, policy rules (`experimental.policies`), MCP servers, plugins, providers, and Kilo features (`sandbox`, `indexing`, `retention`, and more).
 - **`tui.json` / `tui.jsonc`** (terminal client config): themes, keybinds, leader timeout, notifications, diffs, cursor, prompt, and other terminal UI settings. Kilo layers global and project files, and `KILO_TUI_CONFIG` and `KILO_CONFIG_DIR` add overrides.
 
 {% callout type="info" title="Coming from Kilo v1?" %}
@@ -33,9 +33,9 @@ For ordinary settings, later sources override earlier ones. The local sources ar
 
 Within each project pass, a linked git worktree also reads the corresponding directories in the primary checkout as lower-priority defaults.
 
-Connected integrations can supply settings below the global directory. For `policies`, broader authority wins so user and project files cannot relax managed denials. See [policy evaluation order](/docs/v2/enterprise#policy-evaluation-order).
+Connected integrations can supply settings below the global directory. For `experimental.policies`, broader authority wins so user and project files cannot relax managed denials. See [policy evaluation order](/docs/v2/enterprise#policy-evaluation-order).
 
-Strings in `kilo.json(c)` support `{env:NAME}` and `{file:path}` substitution. Kilo reloads changes when you save.
+Strings in `kilo.json(c)` support `{env:NAME}` and `{file:path}` substitution. Trusted config sources, such as global user config and explicitly set paths, resolve both. Project config is untrusted: it rejects `{env:NAME}`, allows `{file:path}` reads only inside the project root, and skips a config file with a rejected reference. Kilo reloads changes when you save.
 
 ## Config directories
 
@@ -48,7 +48,7 @@ Kilo scans the global directory, each discovered project `.kilo/` directory, and
 | Skills | `{skill,skills}/<id>/SKILL.md` (nested up to 6 levels) or flat `{skill,skills}/*.md`; also `.claude/skills/` and `.agents/skills/` |
 | Plugins | `{plugin,plugins}/*.{ts,js}` or a plugin package directory |
 
-Instruction files use a separate search: Kilo reads the global `AGENTS.md` (or `~/.claude/CLAUDE.md` if absent). In the current directory and its ancestors it prefers `AGENTS.md` over `CLAUDE.md` per directory. Use `instructions` to add paths, globs, or URLs.
+Instruction files use a separate search: Kilo reads the global `AGENTS.md` (or `~/.claude/CLAUDE.md` if absent). In the current directory and its ancestors, Kilo searches filename types in order (`AGENTS.md`, then `CLAUDE.md` unless disabled, then `CONTEXT.md`) and stops at the first filename type with any match. An ancestor `AGENTS.md` therefore hides a nearer `CLAUDE.md`. Use `instructions` to add paths, globs, or URLs.
 
 With project config enabled, Kilo also reads these v1 files directly from `.kilo/` in the active local directory:
 
@@ -70,9 +70,11 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
     { "action": "bash", "resource": "rm -rf *", "effect": "deny" },
     { "action": "read", "resource": "secrets/*", "effect": "ask" }
   ],
-  "policies": [
-    { "action": "provider.use", "resource": "openai", "effect": "deny" }
-  ],
+  "experimental": {
+    "policies": [
+      { "action": "provider.use", "resource": "openai", "effect": "deny" }
+    ]
+  },
   "agents": {
     "reviewer": {
       "description": "Reviews changes without editing files",
@@ -108,10 +110,7 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
   "plugins": [
     "@acme/kilo-plugin",
     { "package": "./plugins/local", "options": {} }
-  ],
-  "worktree": {
-    "directory": "worktrees"
-  }
+  ]
 }
 ```
 
@@ -128,7 +127,7 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
 | `skills.{paths,urls}` | `skills` | Single ordered array of paths and URLs. |
 | `compaction.preserve_recent_tokens` | `compaction.keep.tokens` | `compaction.prune` is retained. `compaction.reserved` maps to an integer `compaction.buffer`. `tail_turns` and `threshold_percent` are not converted or retained. |
 | `plugin` | `plugins` | Package-and-options tuple becomes `{ package, options }`. Local paths must be directories. |
-| `enabled_providers` / `disabled_providers` | `policies` | Expressed as `provider.use` allow/deny statements. |
+| `enabled_providers` / `disabled_providers` | `experimental.policies` | Expressed as `provider.use` allow/deny statements. |
 | `snapshot` | `snapshots` | Boolean value unchanged. |
 | `autoupdate` | `autoupdate` | Keeps its boolean or `"notify"` value unchanged. |
 | `attachment` | `media` | Nested `image` fields keep the same names. |

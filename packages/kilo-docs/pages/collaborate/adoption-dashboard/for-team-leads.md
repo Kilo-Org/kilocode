@@ -15,7 +15,7 @@ Use the **Scope** selector to choose your organization and see aggregated metric
 
 - **Overall AI Adoption Score** — Your single benchmark number
 - **Dimension breakdown** — Frequency, Depth, and Coverage contributions
-- **Week-over-week trends** — Direction and magnitude of change
+- **Trend indicators** — Direction and magnitude of change between the first and last active days in the selected range
 - **Historical timeline** — Score progression over days, weeks, or months
 
 ### Dimension Detail Panels
@@ -46,19 +46,19 @@ Switch between time filters to understand different patterns:
 
 ### Low Coverage Signals
 
-A low Coverage score often indicates adoption gaps—pockets of your team that aren't using AI.
+A low Coverage score indicates adoption gaps—team members who are active on the platform aren't using AI broadly or consistently. Coverage is averaged across active users only, so team members who haven't logged in or aren't using the tool don't directly lower the score.
 
 **Questions to investigate:**
 
-- Are all team members logged in and active?
+- Are team members who are using AI doing so consistently throughout the week?
 - Are certain roles or squads under-represented?
 - Is usage concentrated on specific days (spiky pattern)?
 
 **Actions:**
 
-1. Check your Organization Dashboard for inactive seats
+1. Review your Organization Dashboard to see who is active and who has unused seats
 2. Look for patterns in who's not using AI (new hires? certain roles?)
-3. Consider targeted onboarding or pairing sessions
+3. Consider targeted onboarding or pairing sessions to bring inactive members into the active group
 
 ### Low Depth Signals
 
@@ -230,7 +230,7 @@ Additional views for comparing multiple teams within an organization are planned
 | Which dimension needs work | Trend indicators (look for negative trends) |
 | Specific improvement actions | Click dimension → detail panel |
 | Historical patterns | Timeline chart with time filter |
-| Week-over-week change | Metric cards at bottom |
+| Trend change (first vs. last active day) | Metric cards at bottom |
 
 ## Next Steps
 
