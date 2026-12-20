@@ -109,7 +109,7 @@ Combine `policies` with Kilo's built-in workstation and cloud guardrails:
 
 - **OS sandboxing (`sandbox`):** Off by default on macOS and Linux. Setting `sandbox: { enabled: true, network: "deny" }` in managed config enables write and network restrictions for new sessions without a saved preference. Users can still turn the sandbox off for a session, and Kilo remembers that choice for the project. Use managed `policies` for tool denials that must apply regardless of the sandbox setting. See [Sandboxing](/docs/getting-started/settings/sandboxing).
 - **Zero-training model filter (`hide_prompt_training_models: true`):** Hides Kilo Gateway models that may train on prompts and denies provider data collection.
-- **Auto-approve guardrail (`auto_approve: false`):** Project configs can turn auto-approve off, never on. Explicit policy denies always take precedence.
+- **Auto-approve guardrail (`permission` rule):** Saved auto-approve persists a global allow-all permission rule rather than a config key. Project rules can narrow it, managed policies can prevent enabling it, and explicit policy denies always take precedence.
 - **Privacy mode (`privacy_mode: true`):** Blurs account email, balance, and team name in the TUI.
 - **Kilo Cloud Enterprise controls:** Manage organization-wide [SSO](/docs/collaborate/enterprise/sso), [Sub-organizations](/docs/collaborate/enterprise/sub-organizations), [Groups](/docs/collaborate/enterprise/groups), [Model Access Controls](/docs/collaborate/enterprise/model-access-controls), and [Audit Logs](/docs/collaborate/enterprise/audit-logs).
 
