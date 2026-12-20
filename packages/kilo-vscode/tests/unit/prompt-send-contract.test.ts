@@ -305,7 +305,9 @@ describe("sendMessage / sendCommand draft id contract", () => {
     // from ":pending:<id>" to ":session:<newSessionId>". The user loses the
     // typed message and the new session starts empty.
     const body = extractFunctionBody(source, "sendMessage")
-    expect(body).toContain("const effectiveDraftID = mintDraft(sid, draftID, false)")
+    expect(body).toContain("prepareDraft(sid, draftID, preview)")
+    expect(body).toContain("const effectiveDraftID = mintDraft(sid, prepared.draft, false)")
+    expect(extractFunctionBody(source, "prepareDraft")).toContain("mintDraft(sid, undefined, false)")
   })
 
   it("sendCommand mints a draftID when there is no current session and none was supplied", () => {
@@ -321,7 +323,7 @@ describe("sendMessage / sendCommand draft id contract", () => {
     // model with the default agent's system prompt.
     const body = extractFunctionBody(source, "sendMessage")
     expect(body).toMatch(
-      /const effectiveDraftID = mintDraft\(sid, draftID, false\)[\s\S]*const settings = submission\(scope, selection\)/,
+      /const effectiveDraftID = mintDraft\(sid, prepared\.draft, false\)[\s\S]*const settings = submission\(scope, selection\)/,
     )
     expect(extractFunctionBody(source, "mintDraft")).toMatch(/agentDrafts\.seed\(id\)/)
   })
@@ -334,7 +336,9 @@ describe("sendMessage / sendCommand draft id contract", () => {
   })
 
   it("sendMessage and sendCommand post the settings returned by submission", () => {
-    expect(extractFunctionBody(source, "sendMessage")).toContain("const settings = submission(scope, selection)")
+    expect(extractFunctionBody(source, "sendMessage")).toContain(
+      "const settings = submission(prepared.scope, selection)",
+    )
     expect(extractFunctionBody(source, "sendCommand")).toContain(
       "const { model, ...settings } = submission(scope, effectiveSelection)",
     )

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { retryableRequest } from "../../src/util/retry"
+import { accountReason, retryableRequest } from "../../src/util/retry"
 
 describe("retryableRequest", () => {
   it.each([
@@ -45,5 +45,21 @@ describe("retryableRequest", () => {
         message: "Update Kilo to use this organization's permission policy.",
       }),
     ).toBe(true)
+  })
+})
+
+describe("accountReason", () => {
+  it("extracts structured reasons from direct and nested error bodies", () => {
+    expect(accountReason({ reason: "policy_update_required" })).toBe("policy_update_required")
+    expect(accountReason({ data: { reason: "policy_unavailable" } })).toBe("policy_unavailable")
+    expect(accountReason({ error: { reason: "policy_unauthorized" } })).toBe("policy_unauthorized")
+    expect(accountReason({ cause: { reason: "policy_invalid" } })).toBe("policy_invalid")
+  })
+
+  it("ignores errors without a string reason", () => {
+    expect(accountReason(undefined)).toBeUndefined()
+    expect(accountReason("policy_update_required")).toBeUndefined()
+    expect(accountReason({ reason: 1 })).toBeUndefined()
+    expect(accountReason({ message: "no reason" })).toBeUndefined()
   })
 })

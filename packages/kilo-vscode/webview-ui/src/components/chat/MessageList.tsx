@@ -31,6 +31,7 @@ import { createRowHandoff } from "./transcript-row-handoff"
 import { RevertBanner } from "./RevertBanner"
 import { AccountSwitcher } from "../shared/AccountSwitcher"
 import { KiloNotifications } from "./KiloNotifications"
+import { ErrorDisplay, type ErrorDisplayProps } from "./ErrorDisplay"
 import { TurnOutcome } from "../shared/TurnOutcome"
 import { QuestionDock } from "./QuestionDock"
 import { Virtualizer, type VirtualizerHandle } from "virtua/solid"
@@ -993,6 +994,19 @@ export const MessageList: Component<MessageListProps> = (props) => {
               <For each={props.suggestions?.()}>{(req) => <SuggestBar request={req} />}</For>
             </Show>
           </Show>
+          <For each={session.transientErrors()}>
+            {(notice) => (
+              <ErrorDisplay
+                error={
+                  {
+                    name: notice.kind === "policy" ? "KiloAccountContextError" : "KiloModelUnavailableError",
+                    data: { message: notice.message, reason: notice.reason, source: notice.kind },
+                  } as unknown as ErrorDisplayProps["error"]
+                }
+                onLogin={server.goToLogin}
+              />
+            )}
+          </For>
         </div>
       </div>
 

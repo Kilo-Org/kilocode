@@ -28,6 +28,7 @@ import type {
 import type { Activity } from "../utils/session-activity"
 import type { Timing } from "./session-timing"
 import type { MessageMutation } from "./session-utils"
+import type { TransientNotice } from "./session-transient"
 
 export interface SessionContextValue {
   // Current session
@@ -57,6 +58,9 @@ export interface SessionContextValue {
 
   // Messages for current session
   messages: Accessor<Message[]>
+
+  // Transient in-chat notices for the current session (not persisted history)
+  transientErrors: Accessor<TransientNotice[]>
 
   // Messages for current session with soft-reverted turns hidden
   visibleMessages: Accessor<Message[]>
