@@ -109,6 +109,10 @@ A failure fails the job but does not touch the release or the npm packages.
 
 Runs after `publish` in the `release-keys` environment and installs nothing. With a kilo-maintainer app token (the key comes from the STS bundle of `ci-kilocode-release`), `.kilo/skills/release-jetbrains/script/set-pin.ts` opens or updates the pull request that bumps the JetBrains CLI pin to this release. A pull request opened with the job token would start no checks. The pin accepts CLI versions of the form `x.y.z` and `x.y.z-rc.n` only. A failure leaves the release as it is and reports a warning; the job stays green.
 
+### 11. Cloud CLI Pin (`cloud-cli-pin`)
+
+Runs after `publish` in the `release-keys` environment and installs nothing; stable releases only. With a kilo-maintainer app token minted from STS under `ci-kilocode-release`, `script/kilocode/cloud-cli-pin.ts` opens or updates the pull request in `Kilo-Org/cloud` that bumps the `cloud-agent-next` CLI pin (`KILO_CLI_VERSION`, the pinned tarball SHA-256, `@kilocode/sdk` and `pnpm-lock.yaml`) to this release. The STS policy `ci-kilocode-release` must list `Kilo-Org/cloud` in its app-token grant. The commit is created through GitHub so it is signed, as cloud `main` requires. A failure leaves the release as it is and reports a warning; the job stays green.
+
 ### Job Permissions
 
 | Job | Repository token | Other |
@@ -120,7 +124,7 @@ Runs after `publish` in the `release-keys` environment and installs nothing. Wit
 | `publish-build` | `contents: read` | `packages: write` (GHCR) |
 | `release-undraft` | `contents: write` | none |
 | `publish` | `contents: read` | `id-token: write`, environment `release` (npm, VS Code Marketplace and Open VSX trusted publishing) |
-| `package-managers`, `jetbrains-pin` | `contents: read` | `id-token: write`, environment `release-keys` (AUR key and app key from STS) |
+| `package-managers`, `jetbrains-pin`, `cloud-cli-pin` | `contents: read` | `id-token: write`, environment `release-keys` (AUR key and app key from STS) |
 
 ### Refusals at `release-commit` or `release-push`
 
@@ -149,7 +153,7 @@ Immutable releases are turned on for this repository: once a GitHub Release is p
 
 The workflow requires these GitHub token permissions:
 
-- `id-token: write` -- for VS Code Marketplace and Open VSX Trusted Publishing, npm provenance attestation, `ci-kilocode-release-push` (`release-push`), and `ci-kilocode-release` (`package-managers` and `jetbrains-pin`)
+- `id-token: write` -- for VS Code Marketplace and Open VSX Trusted Publishing, npm provenance attestation, `ci-kilocode-release-push` (`release-push`), and `ci-kilocode-release` (`package-managers`, `jetbrains-pin` and `cloud-cli-pin`)
 - `contents: write` -- for the draft release in `release-assets` and `release-undraft` (uploads, checks, publishing); the release commit and tag are pushed with the `kilo-release-committer` app token
 - `packages: write` -- for publishing Docker images to GHCR
 
@@ -179,7 +183,7 @@ The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app i
 |---|---|---|
 | `release` | `publish`, `oidc-check` | npm, VS Code Marketplace and Open VSX trusted publishing |
 | `release-commit-push` | `release-push` | The only environment the STS policy `ci-kilocode-release-push` accepts (`kilo-release-committer` app token for `main` commit and `v*` tag); no job that installs packages may use it |
-| `release-keys` | `package-managers`, `jetbrains-pin` | The only environment the STS policy `ci-kilocode-release` accepts; no job of the workflow that installs packages may use it (see `.github/actions/kilo-credentials/README.md`) |
+| `release-keys` | `package-managers`, `jetbrains-pin`, `cloud-cli-pin` | The only environment the STS policy `ci-kilocode-release` accepts; no job of the workflow that installs packages may use it (see `.github/actions/kilo-credentials/README.md`) |
 
 All three allow only `main`.
 

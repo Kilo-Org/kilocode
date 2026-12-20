@@ -32,6 +32,7 @@ const hosted: Record<string, string> = {
   "publish.yml:publish": "ubuntu-24.04-8core-x64",
   "publish.yml:package-managers": "ubuntu-24.04-8core-x64",
   "publish.yml:jetbrains-pin": "ubuntu-24.04-8core-x64",
+  "publish.yml:cloud-cli-pin": "ubuntu-24.04-8core-x64",
   // VS Code Marketplace OIDC trusted publishing requires GitHub-hosted runners.
   "publish.yml:oidc-check": "ubuntu-24.04",
 }

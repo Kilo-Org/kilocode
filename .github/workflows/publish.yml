@@ -1155,7 +1155,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/slack"
           kind="release"
-          downstream='`publish`, AUR/Homebrew, and `jetbrains-pin`'
+          downstream='`publish`, AUR/Homebrew, `jetbrains-pin`, and `cloud-cli-pin`'
           if [ "$PRE_RELEASE" = "true" ]; then
             kind="pre-release"
             downstream='`publish` and `jetbrains-pin`'
@@ -1179,7 +1179,7 @@ jobs:
   # Creates the release commit on main and its tag, once every gate before publishing passed.
   # `release-commit-push` is the single mandatory two-person environment approval gate
   # (`cloud-codeowners`, `prevent_self_review: true`) for publish.yml: every publishing job in
-  # `release` (`publish`) and `release-keys` (`package-managers`, `jetbrains-pin`) transitively
+  # `release` (`publish`) and `release-keys` (`package-managers`, `jetbrains-pin`, `cloud-cli-pin`) transitively
   # depends on `release-push` in this same workflow_dispatch run on main (only the read-only
   # `oidc-check` diagnostic job declares `release` without depending on `release-push`). It mints a scoped
   # kilo-release-committer app token from STS under ci-kilocode-release-push (environment
@@ -1639,8 +1639,8 @@ jobs:
   # in Kilo-Org/homebrew-tap once the release is public. This job reads the AUR key from the STS
   # bundle and mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release, which
   # needs environment release-keys (main only) and id-token: write. STS tells jobs apart only by
-  # their environment, so only package-managers and jetbrains-pin use release-keys (`release-push`
-  # uses its own `release-commit-push` environment and `kilo-release-committer` app),
+  # their environment, so only package-managers, jetbrains-pin and cloud-cli-pin use release-keys
+  # (`release-push` uses its own `release-commit-push` environment and `kilo-release-committer` app),
   # and each runs only pinned actions from GitHub's actions organisation and this repository's code:
   # none installs packages. Read .github/actions/kilo-credentials/README.md before adding or moving a
   # step.
@@ -1795,6 +1795,70 @@ jobs:
           url="$(printf '%s\n' "$out" | grep -oE 'https://github\.com/[^ ]+/pull/[0-9]+' | head -n 1 || true)"
           if [ -n "$url" ]; then echo "::notice title=JetBrains CLI pin bump PR::$url"; fi
   # kilocode_change end
+  # Opens or updates the pull request that bumps the cloud-agent-next Kilo CLI pin in
+  # Kilo-Org/cloud to this release, once the release and its npm packages are public. Stable
+  # releases only. A pull request opened with the job token starts no checks, and cloud main
+  # requires signed commits, so it mints a scoped Kilo Maintainer app token for Kilo-Org/cloud from
+  # STS under ci-kilocode-release (environment release-keys) and runs only pinned actions from
+  # GitHub's actions organisation and this repository's code: Bun from setup-bun without
+  # installing packages, and cloud-cli-pin.ts, which imports only Bun, Node built-ins and
+  # script/kilocode/jetbrains-version.ts. STS must grant Kilo-Org/cloud in ci-kilocode-release
+  # (Kilo-Org/cloud services/sts/policy/ci-kilocode-release.yaml). Read
+  # .github/actions/kilo-credentials/README.md before adding or moving a step. A failure leaves the
+  # release as it is and reports a warning, as before.
+  cloud-cli-pin:
+    name: Open Cloud CLI pin PR
+    needs: [release-draft, publish]
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != '' && !inputs.pre_release
+    runs-on: ubuntu-24.04-8core-x64 # GitHub-hosted because the job holds release keys; static egress for the org IP allow list.
+    environment: release-keys
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/setup-bun/
+            /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
+            /script/kilocode/bun.json
+            /script/kilocode/bun.ts
+            /script/kilocode/cloud-cli-pin.ts
+            /script/kilocode/jetbrains-version.ts
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - name: Setup Git Committer
+        id: committer
+        uses: ./.github/actions/setup-git-committer
+        with:
+          repositories: cloud
+          permission-contents: write
+          permission-pull-requests: write
+      # A failure only warns: the release is complete at this point.
+      - name: Open the Cloud CLI pin bump PR
+        env:
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
+          GH_REPO: Kilo-Org/cloud
+          VERSION: ${{ needs.release-draft.outputs.version }}
+        run: |
+          rc=0
+          out="$(bun script/kilocode/cloud-cli-pin.ts --version "$VERSION" --pr 2>&1)" || rc=$?
+          printf '%s\n' "$out"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning title=Cloud CLI pin bump PR failed::Release completed, but the Cloud CLI pin bump PR was not created (exit $rc). Check the log above and create it manually if needed."
+            exit 0
+          fi
+          url="$(printf '%s\n' "$out" | grep -oE 'https://github\.com/[^ ]+/pull/[0-9]+' | head -n 1 || true)"
+          if [ -n "$url" ]; then echo "::notice title=Cloud CLI pin bump PR::$url"; fi
   # kilocode_change start - reject non-main oidc_check dispatches loudly instead
   # of succeeding with zero jobs executed (oidc-check itself runs only on main).
   oidc-check-ref-guard:

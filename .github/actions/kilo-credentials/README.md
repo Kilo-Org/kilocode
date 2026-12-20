@@ -17,6 +17,7 @@ token until that policy is split per workflow.
 | Workflow | Job | Workload and environment | Use |
 |---|---|---|---|
 | `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key from bundle; Homebrew formula uses `sts-github-app-token`) |
+| `.github/workflows/publish.yml` | `cloud-cli-pin` | `ci-kilocode-release`, `release-keys` | Opens or updates the pull request that bumps the `cloud-agent-next` Kilo CLI pin in `Kilo-Org/cloud` (uses `setup-git-committer` for a Kilo Maintainer app token scoped to `Kilo-Org/cloud`) |
 | `.github/workflows/publish.yml` | `sign-cli-macos` | `ci-kilocode-release-macos`, `release-macos` | Calls the bundle script directly in file-only mode to keep the signing identity and password in the signing step |
 | `.github/workflows/publish.yml` | `notify-approval` | `ci-kilocode-notify`, `automation` | Posts a Slack alert to `#team-core-agents` when `release-push` is ready for its single `release-commit-push` approval (security alerts webhook) |
 | `.github/workflows/publish-jetbrains.yml` | `publish` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Mints a `members: read` token via `sts-github-app-token` to verify independent `@Kilo-Org/cloud-codeowners` PR approval, then builds, signs and publishes the JetBrains plugin to the Marketplace (Marketplace token, signing key, chain and password); runs only on `workflow_dispatch` from `main` |
