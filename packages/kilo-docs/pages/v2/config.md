@@ -100,8 +100,7 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
         "disabled": false,
         "timeout": {
           "startup": 30000,
-          "catalog": 30000,
-          "execution": 30000
+          "request": 30000
         }
       }
     }
@@ -125,13 +124,13 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
 | `small_model` | `agents.title.model` | Configures the model used for session titles. |
 | `command` | `commands` | `subtask` -> `subagent`. A model-only entry can change an existing command without repeating its template. |
 | `provider` | `providers` | `npm` -> `package` (with `aisdk:` prefix for AI SDK packages), `api` -> `settings.baseURL`, `options` split into `settings`, `headers`, `body`. |
-| `mcp.<name>` | `mcp.servers.<name>` | `enabled: false` -> `disabled: true`; OAuth keys use `snake_case`. A numeric server `timeout` sets `startup`, `catalog`, and `execution` in milliseconds; use an object to set them separately. |
+| `mcp.<name>` | `mcp.servers.<name>` | `enabled: false` -> `disabled: true`; OAuth keys use `snake_case`. A numeric server `timeout` maps to `request` in milliseconds; use an object to set `startup` and `request` separately. |
 | `skills.{paths,urls}` | `skills` | Single ordered array of paths and URLs. |
-| `compaction.preserve_recent_tokens` | `compaction.keep.tokens` | `compaction.reserved` -> `compaction.buffer` (number or percentage string). With neither set, `threshold_percent: 80` becomes `buffer: "20%"`. `prune` and `tail_turns` are removed. |
+| `compaction.preserve_recent_tokens` | `compaction.keep.tokens` | `compaction.prune` is retained. `compaction.reserved` maps to an integer `compaction.buffer`. `tail_turns` and `threshold_percent` are not converted or retained. |
 | `plugin` | `plugins` | Package-and-options tuple becomes `{ package, options }`. Local paths must be directories. |
 | `enabled_providers` / `disabled_providers` | `policies` | Expressed as `provider.use` allow/deny statements. |
 | `snapshot` | `snapshots` | Boolean value unchanged. |
-| `autoupdate` | `update` | `false` -> `"disable"`, `"notify"` -> `"notify"`, `true` -> `"auto"`. |
+| `autoupdate` | `autoupdate` | Keeps its boolean or `"notify"` value unchanged. |
 | `attachment` | `media` | Nested `image` fields keep the same names. |
 | `reference` | `references` | Entry shapes unchanged. |
 
