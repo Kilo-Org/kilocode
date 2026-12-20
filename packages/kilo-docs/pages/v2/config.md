@@ -65,9 +65,9 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
   "model": "kilo/anthropic/claude-sonnet-4.5",
   "default_agent": "code",
   "permissions": [
-    { "action": "shell", "resource": "*", "effect": "ask" },
-    { "action": "shell", "resource": "git status *", "effect": "allow" },
-    { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
+    { "action": "bash", "resource": "*", "effect": "ask" },
+    { "action": "bash", "resource": "git status *", "effect": "allow" },
+    { "action": "bash", "resource": "rm -rf *", "effect": "deny" },
     { "action": "read", "resource": "secrets/*", "effect": "ask" }
   ],
   "policies": [
@@ -120,7 +120,7 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
 
 | v1 key | Native v2 key | Notes |
 |---|---|---|
-| `permission` and `tools` | `permissions` | Ordered array of `{ action, resource, effect }` where the last match wins. Put broad `"*"` rules first. Action renames: `bash` -> `shell`, `task` -> `subagent`, `write`/`patch` -> `edit`. |
+| `permission` and `tools` | `permissions` | Ordered array of `{ action, resource, effect }` where the last match wins. Put broad `"*"` rules first. Only `write` and `patch` are renamed to `edit`; `bash` and `task` keep their action names. |
 | `agent` and `mode` | `agents` | `prompt` -> `system`, `disable` -> `disabled`, `maxSteps` -> `steps`, `model` + `variant` -> `provider/model#variant`. |
 | `small_model` | `agents.title.model` | Configures the model used for session titles. |
 | `command` | `commands` | `subtask` -> `subagent`. A model-only entry can change an existing command without repeating its template. |
