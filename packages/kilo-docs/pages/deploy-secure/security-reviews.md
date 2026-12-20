@@ -221,9 +221,12 @@ Auto Remediation is off by default. When enabled, Security Agent can start remed
 - analysis recommends opening a PR;
 - analysis provides a concrete fix path;
 - severity meets the configured Auto Remediation threshold;
-- there is no active attempt, known PR, or duplicate automatic terminal result.
+- there is no active attempt, known PR, or duplicate automatic terminal result;
+- approval is not required.
 
-Auto Remediation applies to future findings after their analysis completes. If Include existing findings is enabled, it also queues eligible findings that have already been analyzed. Duplicate PRs and duplicate automatic attempts for the same analysis result remain suppressed.
+When Require approval before auto-remediation is enabled, Security Agent rejects automatic remediation for eligible findings because approval is required and does not start a remediation attempt. Starting remediation manually from a finding is the approval action.
+
+Auto Remediation applies to future findings after their analysis completes. If Include existing findings is enabled and approval is not required, it also queues eligible findings that have already been analyzed. While approval is required, enabling Include existing findings does not queue an existing-finding remediation backlog. Turning approval off while Include existing findings is on checks eligible already-analyzed findings. Duplicate PRs and duplicate automatic attempts for the same analysis result remain suppressed.
 
 ### Retry and cancel
 
@@ -297,6 +300,7 @@ Automation settings include:
 | Auto-remediation | Off | Automatically starts remediation for eligible exploitable findings; successful attempts open PRs. |
 | Auto-remediation minimum severity | High and above | Critical only, High and above, Medium and above, or All severities. |
 | Auto-remediation include existing | Off | Queues already-analyzed eligible findings; duplicate PRs stay suppressed. |
+| Require approval before auto-remediation | Off | Shown only when Auto-remediation is on. Automatic remediation does not start; start remediation manually from a finding to approve it. |
 | Auto-dismiss | Off | Automatically dismisses findings that analysis determines are not exploitable and recommends dismissing. |
 | Auto-dismiss confidence threshold | High confidence only | High confidence only, Medium or higher, or Any confidence. |
 
@@ -315,7 +319,9 @@ The selected [analysis mode](#choose-an-analysis-mode) controls the depth of eac
 
 #### Configure auto-remediation
 
-Auto-remediation acts only on eligible findings that meet its minimum severity, using the same cumulative severity bands as Auto-analysis. Include existing findings also applies the policy to eligible findings whose sandbox analysis is already complete. Re-enabling Auto-remediation or lowering its severity threshold while Include existing findings is on checks the existing backlog again. Duplicate PRs and duplicate automatic attempts remain suppressed.
+Auto-remediation acts only on eligible findings that meet its minimum severity, using the same cumulative severity bands as Auto-analysis. Include existing findings also applies the policy to eligible findings whose sandbox analysis is already complete, unless Require approval before auto-remediation is enabled. Re-enabling Auto-remediation or lowering its severity threshold while Include existing findings is on checks the existing backlog again. Duplicate PRs and duplicate automatic attempts remain suppressed.
+
+The Require approval before auto-remediation toggle appears in Automation settings only when Auto-remediation is on, on both web and mobile. While it is on, automatic remediation does not start for eligible findings and the include-existing backlog is not queued. Start remediation manually from a finding to approve it. Turning approval off while Include existing findings is on checks eligible findings that have already been analyzed.
 
 The automatic severity threshold does not restrict manual remediation. See [Auto remediation](#auto-remediation) for the complete eligibility and safety gates, or [Manual remediation](#manual-remediation) for user-triggered fixes.
 
