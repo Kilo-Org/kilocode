@@ -53,7 +53,7 @@ Your central hub for team management and organization overview.
 
 - **Organization name** and creation date
 - **Current seat usage** (e.g., "8 of 10 seats used")
-- **Active members count** with role breakdown
+- **Active members count**
 - **Data collection policy** status
 
 ### Team member list
@@ -62,7 +62,7 @@ View all team members with:
 
 - Name and email address
 - Current role (Owner, Admin, Billing Manager, Member)
-- Last activity timestamp
+- Join date and usage-limit info
 
 ### Management cards
 
