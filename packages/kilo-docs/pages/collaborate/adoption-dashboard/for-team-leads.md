@@ -11,7 +11,7 @@ This guide covers how engineering managers and team leads can use the AI Adoptio
 
 ### The Organization View
 
-Disable the **"Only my usage"** toggle to see aggregated metrics across your entire team. This view shows:
+Use the **Scope** selector to choose your organization and see aggregated metrics across your entire team. This view shows:
 
 - **Overall AI Adoption Score** — Your single benchmark number
 - **Dimension breakdown** — Frequency, Depth, and Coverage contributions
@@ -34,10 +34,11 @@ Switch between time filters to understand different patterns:
 
 | Filter | Best For |
 |---|---|
+| **Today** | Day-level activity and immediate changes |
+| **Yesterday** | Comparing the most recent complete day |
 | **Past Week** | Recent changes, sprint-level trends |
 | **Past Month** | Adoption initiative tracking, onboarding results |
 | **Past Year** | Long-term trends, seasonal patterns |
-| **All** | Historical baseline, major milestones |
 
 ---
 
@@ -65,7 +66,6 @@ Low Depth indicates that developers may be trying AI but not trusting or shippin
 
 **Questions to investigate:**
 
-- Are acceptance rates low? (Developers rejecting suggestions)
 - Is AI-generated code being merged?
 - Are developers using AI across multiple stages (plan → build → review)?
 
@@ -230,7 +230,6 @@ Additional views for comparing multiple teams within an organization are planned
 | Which dimension needs work | Trend indicators (look for negative trends) |
 | Specific improvement actions | Click dimension → detail panel |
 | Historical patterns | Timeline chart with time filter |
-| Your personal usage | Toggle "Only my usage" |
 | Week-over-week change | Metric cards at bottom |
 
 ## Next Steps
