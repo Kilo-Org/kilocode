@@ -35,10 +35,10 @@ This dimension captures trust and dependency—whether AI is a side tool or an i
 
 <!-- <img src="/docs/img/ai-adoption/depth.png" alt="Depth view of the AI Adoption Dashboard" width="600" /> -->
 
-**Signals measured:**
+**Signals used in scoring:**
 
 - Queries per hour worked
-- AI suggestion acceptance baseline (fixed at 70% in scoring)
+- AI suggestion acceptance baseline (fixed at 70% in scoring, not measured)
 - Multi-agent chains using the coding agent, Cloud Agent, and Reviewer Agent
 
 **What it tells you:** High Depth scores indicate that developers trust AI output enough to ship it. Low Depth may mean developers are experimenting with AI but not integrating it into shipped work, which could signal context or quality issues.
