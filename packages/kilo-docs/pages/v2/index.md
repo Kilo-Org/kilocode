@@ -9,7 +9,7 @@ noindex: true
 Kilo v2 runs on the OpenCode v2 runtime with Kilo's native agents, Kilo Gateway, OS sandboxing, codebase indexing, Agent Manager, Marketplace, and scheduled wakeups built on top.
 
 {% callout type="info" title="Coming from Kilo v1?" %}
-The v2 release reads `kilo.json(c)` and supported project `.kilo/` files in place. If it detects v1 data in the session database selected for that build, run `kilo migrate` to review and confirm the move. Normal sessions become available when it finishes. A fresh install skips this step. See [What changed from v1](/docs/v2/whats-changed) for workflow compatibility, terminal settings, and permission changes.
+The v2 release reads `kilo.json(c)` and supported project `.kilo/` files in place. See [What changed from v1](/docs/v2/whats-changed) for workflow compatibility, terminal settings, permission changes, and Day-1 behavior updates.
 {% /callout %}
 
 ## What is in this section
@@ -22,7 +22,7 @@ The v2 release reads `kilo.json(c)` and supported project `.kilo/` files in plac
 
 ## Install and launch
 
-The examples below use the v2 release name `kilo`. The npm preview (`@kilocode/cli@kilo-v2`) and the **Kilo Code (v2 preview)** extension are separate from the default releases. A preview may use a different executable and session database and may not include `kilo migrate` yet.
+The examples below use the v2 release name `kilo`. The npm preview (`@kilocode/cli@kilo-v2`) and the **Kilo Code (v2 preview)** extension are separate from the default releases. A preview may use a different executable and session database.
 
 {% tabs %}
 {% tab label="CLI" %}
@@ -46,7 +46,7 @@ Or run a single prompt non-interactively:
 kilo run "Summarize the test failures in this repository"
 ```
 
-The interactive CLI starts or connects to a background service. Use `kilo service status` to inspect it. The VS Code extension runs its own bundled server.
+The interactive CLI attaches to a running local daemon or otherwise uses an embedded server. Use `kilo daemon status` to inspect the daemon and `kilo daemon start` to start it. The VS Code extension runs its own bundled server.
 
 {% /tab %}
 {% tab label="VS Code" %}
