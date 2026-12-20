@@ -309,9 +309,9 @@ Call Gemini-native `generateContent` and `streamGenerateContent` routes. These r
 
 ```
 POST https://ai-gateway.kilo.ai/api/v1/models/{model}:generateContent
-POST https://ai-gateway.kilo.ai/api/v1/models/{model}:streamGenerateContent
+POST https://ai-gateway.kilo.ai/api/v1/models/{model}:streamGenerateContent?alt=sse
 POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:generateContent
-POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:streamGenerateContent
+POST https://ai-gateway.kilo.ai/api/v1beta/models/{model}:streamGenerateContent?alt=sse
 ```
 
 `{model}` is the model ID. The request body uses Gemini API fields such as `contents`, `systemInstruction`, and `generationConfig`.
@@ -603,9 +603,6 @@ Send the audio as a file upload using OpenAI-compatible form fields:
 | `file` | Yes | Audio file to transcribe. |
 | `model` | Yes | Transcription model ID. |
 | `language` | No | Language hint for transcription. |
-| `prompt` | No | Text to guide transcription. |
-| `response_format` | No | Requested response format. |
-| `temperature` | No | Sampling temperature. |
 
 ### Response
 
@@ -630,7 +627,7 @@ Retrieve the transcription models available to your account or organization.
 GET /transcription-models
 ```
 
-Requires authentication. Organization-scoped catalogs use the `X-KiloCode-OrganizationId` header.
+No authentication required for the shared transcription model catalog. Organization-scoped catalogs use the `X-KiloCode-OrganizationId` header.
 
 ### Response
 
