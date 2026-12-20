@@ -768,6 +768,7 @@ published as a `status` event, which the plugin forwards. `start` (step 10) call
 | `data/kilo-sandbox-policy/`, `kilo-sandbox-preference/` | the same beside v1's fallback state folder, in the data folder (step 21) |
 | `config/` | the global config folder, whole |
 | `desktop/<channel>/` | each Kilo Desktop channel's `plugins/kilo.core/agent/runtime/config/kilo` in Electron's app data folder |
+| `desktop-state/<n>/` | Kilo v1's sandbox settings beside each Kilo Desktop channel's state folder, numbered in `migration.bound.desktop` order (step 25) |
 | `projects/<n>/.kilo/agent-manager.json` | each known project's Agent Manager file, numbered in the store's project order; the README copies each back to where it was (step 13) |
 | `README.txt` | restore steps with this machine's paths, no Kilo app needed |
 | `backup.json` | every file with its size and SHA-256; written last |
@@ -809,9 +810,14 @@ published as a `status` event, which the plugin forwards. `start` (step 10) call
 ## Restore instructions
 
 The v1 message links to <https://kilo.ai/docs/getting-started/restore-v1> and shows the backup folder recorded in
-`v2-install.json`. The page source is in `packages/kilo-docs` on `origin/main`, so lane v1 publishes it from its step 14
-branch, with the text lane v2 provides (step 17). The server's backup folder holds a `README.txt` with the same steps,
-which works offline and without any Kilo app (step 8).
+`v2-install.json` (only when `migration.backup.state` is `passed`). The page source is in `packages/kilo-docs` on
+`origin/main`, published by lane v1 in step 14 (`363e4e1e7e`) and rechecked in step 17. The server's backup folder holds
+a `README.txt` with the same steps and the machine's exact paths, which works offline and without any Kilo app (step 8).
+Step 1 stops Kilo v2's background service (`kilo service stop`, which stops any OS login unit first so `launchd`/`systemd`
+cannot relaunch it) and removes any installed login unit (`kilo service uninstall`) before step 2 moves `kilo.db*` and
+`v2-install.json` aside; `kilo uninstall` is not needed to restore v1. Step 4 restores the plain copies, including
+`state-parent/` and `desktop-state/<n>/` sandbox settings when present, and step 5 restores each project's
+`.kilo/agent-manager.json`.
 
 ## How a stopped move resumes
 

@@ -426,6 +426,7 @@ test("the backup's README restore brings every removed file and the v1 store bac
 
   const readme = await readFile(path.join(report.backup!.path, "README.txt"), "utf8")
   const commands = readme
+    .slice(readme.indexOf("\n2. "))
     .split("\n")
     .filter((line) => line.startsWith("   "))
     .map((line) => line.trim())

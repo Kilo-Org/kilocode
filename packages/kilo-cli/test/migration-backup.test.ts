@@ -8,6 +8,7 @@ import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
 import { MigrationBackup } from "../src/migration/backup"
+import { MigrationBind } from "../src/migration/bind"
 import { MigrationFailure } from "../src/migration/failure"
 import { MigrationTar } from "../src/migration/tar"
 import { cleanup, closeAll, machine, v1Store } from "./lib/v1-machine"
@@ -118,6 +119,9 @@ test("the backup holds the store as one gzip tar and plain copies, and leaves th
   )
   const readme = await readFile(path.join(folder, "README.txt"), "utf8")
   expect(readme).toContain("Kilo v1's sandbox settings")
+  expect(readme).toContain("kilo service stop")
+  expect(readme).toContain("kilo service uninstall")
+  expect(readme).toContain("kilo uninstall is not needed")
   expect(readme).toContain(`tar -xzf "${path.join(folder, "data", "kilo.db.tar.gz")}"`)
   expect(readme).toContain("https://kilo.ai/docs/getting-started/restore-v1")
   expect(MigrationBackup.complete(folder)).toMatchObject({ path: folder })
@@ -152,8 +156,15 @@ test("the README's restore commands bring v1's files back byte for byte after th
     path.join(box.root, "work"),
   ])
   db.close()
+  // A Kilo Desktop state folder with its own sandbox settings beside it.
+  const desktopState = MigrationBind.desktopCandidates({}, box.home)[0]!
+  const desktopPolicy = path.join(path.dirname(desktopState), "kilo-sandbox-policy", "a".repeat(64), `${"d".repeat(64)}.json`)
+  await mkdir(path.dirname(desktopPolicy), { recursive: true })
+  await writeFile(desktopPolicy, '{"enabled":true,"mode":"desktop","allowedHosts":[],"writablePaths":[],"version":1}')
   await confirmed(box.paths.data)
-  const kept = [box.store, `${box.store}-wal`, agentManager, ...Object.keys(box.files)].filter((file) => existsSync(file))
+  const kept = [box.store, `${box.store}-wal`, agentManager, desktopPolicy, ...Object.keys(box.files)].filter((file) =>
+    existsSync(file),
+  )
   const originals = await Promise.all(kept.map(sha))
   const backup = await Migration.make({ ...box.paths, home: box.home }, shared).backup()
   // The move rewrites the store and the files v1 shared with v2.
@@ -169,10 +180,16 @@ test("the README's restore commands bring v1's files back byte for byte after th
   await rm(path.join(path.dirname(box.paths.state), "kilo-sandbox-policy"), { recursive: true })
   await rm(path.join(path.dirname(box.paths.state), "kilo-sandbox-preference"), { recursive: true })
   await rm(path.join(box.paths.data, "kilo-sandbox-preference"), { recursive: true })
+  await rm(path.join(path.dirname(desktopState), "kilo-sandbox-policy"), { recursive: true })
 
   const readme = await readFile(path.join(backup.path, "README.txt"), "utf8")
+  expect(readme).toContain("   kilo service stop")
+  expect(readme).toContain("   kilo service uninstall")
+  expect(readme).toContain(`cp -Rp "${path.join(backup.path, "desktop-state", "1")}/." "${path.dirname(desktopState)}"`)
   expect(readme).toContain(`cp -p "${path.join(backup.path, "projects", "1", ".kilo", "agent-manager.json")}" "${agentManager}"`)
+  // Steps 2 onward are the file-restore commands; step 1 stops the background service before moving files aside.
   const commands = readme
+    .slice(readme.indexOf("\n2. "))
     .split("\n")
     .filter((line) => line.startsWith("   "))
     .map((line) => line.trim())
