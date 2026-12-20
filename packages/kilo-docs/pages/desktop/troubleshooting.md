@@ -61,6 +61,5 @@ Local models appear in the model picker only after the **Local Model Server** is
 
 When the agent searches your workspace for files, it skips anything excluded by your `.gitignore`. If a notebook or other file lives in an ignored folder, the agent won't find it by searching — but it can still open and edit the file once you point it there:
 
-- **Open it from the [Files](/docs/desktop/features/files) tab.** The Files tab shows gitignored files and folders, so you can browse to the file and open it directly.
-- **Mention it with `@`** in the chat and select the file from the list.
+- **Open it from the [Files](/docs/desktop/features/files) tab.** The Files tab shows gitignored files and folders, so you can browse to the file and open it directly. Right-click the file and select **Add to chat** to attach it to the conversation.
 - **Give the agent the path**, for example: "Open `data/scratch/analysis.ipynb`."
