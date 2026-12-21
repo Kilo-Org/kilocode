@@ -139,7 +139,6 @@ describe("commit-message httpapi", () => {
         git: true,
         config: {
           model: "test/small",
-          small_model: "test/small",
           enabled_providers: ["test"],
           provider: {
             test: {

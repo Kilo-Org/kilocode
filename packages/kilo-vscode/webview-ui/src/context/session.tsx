@@ -508,10 +508,6 @@ export const SessionProvider: ParentComponent = (props) => {
     const model = selected()
     if (!model) return
     const key = `${model.providerID}/${model.modelID}`
-    if (!published) {
-      published = key
-      return
-    }
     if (key === published) return
     published = key
     vscode.postMessage({ type: "modelSelected", providerID: model.providerID, modelID: model.modelID })
