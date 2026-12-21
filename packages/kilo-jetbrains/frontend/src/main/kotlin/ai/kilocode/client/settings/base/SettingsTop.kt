@@ -17,11 +17,12 @@ internal data class SettingsAction(
     val run: (JComponent) -> Unit,
 )
 
-internal enum class SettingsBannerKind { WARNING, ERROR }
+internal enum class SettingsBannerKind { INFO, WARNING, ERROR }
 
 internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
     private val slot = JPanel(BorderLayout())
     private var spec: BannerSpec? = null
+    var onVisibilityChanged: (() -> Unit)? = null
 
     init {
         slot.isOpaque = false
@@ -60,7 +61,7 @@ internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
         val error = policy.problem()
         when {
             error != null -> showBanner(error, emptyList(), SettingsBannerKind.ERROR)
-            text != null -> showBanner(text, emptyList())
+            text != null -> showBanner(text, emptyList(), SettingsBannerKind.INFO)
             else -> hideBanner()
         }
     }
@@ -84,11 +85,15 @@ internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
         val visible = slot.isVisible
         val changed = isVisible != visible
         isVisible = visible
+        if (changed) onVisibilityChanged?.invoke()
         if (changed || layout) parent?.revalidate()
         parent?.repaint()
     }
 
+    internal fun bannerKindForTest(): SettingsBannerKind? = spec?.kind
+
     private fun status(kind: SettingsBannerKind) = when (kind) {
+        SettingsBannerKind.INFO -> EditorNotificationPanel.Status.Info
         SettingsBannerKind.WARNING -> EditorNotificationPanel.Status.Warning
         SettingsBannerKind.ERROR -> EditorNotificationPanel.Status.Error
     }

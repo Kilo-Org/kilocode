@@ -394,6 +394,9 @@ async function main(args: string[]) {
         if (page?.loginOnly) await cmd("login")
         for (const id of batch) {
           if (stopped) break
+          await cmd("dismiss").catch((err) => {
+            console.warn(`[headful] dismiss failed before ${id}: ${explain(err)}`)
+          })
           if (!page) fixture.resetCounters()
           const shots: string[] = []
           try {
@@ -416,6 +419,12 @@ async function main(args: string[]) {
               },
               unhover: async () => {
                 await cmd("unhover")
+              },
+              overlaySwitch: async (org) => {
+                await cmd("switchOverlay", org)
+              },
+              reopenProfile: async () => {
+                await cmd("settings", "profile")
               },
             })
             record(id, "PASS", detail, shots)

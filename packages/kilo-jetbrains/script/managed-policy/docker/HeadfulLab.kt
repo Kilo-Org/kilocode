@@ -2,7 +2,6 @@ package ai.kilocode.lab
 
 import ai.kilocode.backend.cli.KiloProps
 import ai.kilocode.client.KILO_TOOL_WINDOW_ID
-import ai.kilocode.client.app.CoreReloadResult
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
@@ -50,8 +49,10 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.util.EnvironmentUtil
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.awt.Component
@@ -297,6 +298,21 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 showChat()
                 return emptyMap()
             }
+            "dismiss" -> {
+                closeSettings()
+                return emptyMap()
+            }
+            "switchOverlay" -> {
+                val org = service<KiloAppService>().state.value.profile?.organizations
+                    ?.firstOrNull { it.name == value }?.id
+                    ?: return mapOf("error" to "unknown organization: $value")
+                CoroutineScope(Dispatchers.Default).launch {
+                    runCatching { service<KiloAppService>().setOrganization(org) }
+                        .onFailure { log.warn("Overlay organization switch failed", it) }
+                }
+                Thread.sleep(200)
+                return emptyMap()
+            }
             "picker" -> {
                 edt {
                     val views = manager()?.component?.visible()?.toList().orEmpty()
@@ -347,9 +363,8 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 return emptyMap()
             }
             "reload" -> {
-                val result = CompletableDeferred<CoreReloadResult>()
-                service<KiloWorkspaceService>().reloadCoreSettings(dir) { result.complete(it) }
-                return mapOf("reload" to result.await().name)
+                val result = service<KiloWorkspaceService>().reloadCoreSettings(dir)
+                return mapOf("reload" to result.name)
             }
             "abort" -> {
                 val id = edt { manager()?.component?.visible()?.filterIsInstance<SessionUi>()?.lastOrNull()?.id }
@@ -398,9 +413,22 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         if (delta != 0) method.invoke(window, delta)
     }
 
+    private fun promptReady(prompt: PromptPanel): Boolean = try {
+        val field = prompt.javaClass.getDeclaredField("ready")
+        field.isAccessible = true
+        field.getBoolean(prompt)
+    } catch (_: ReflectiveOperationException) {
+        true
+    }
+
     private fun settleSession() {
         awaitEdt("active session view", 20_000) {
             manager()?.component?.visible()?.filterIsInstance<SessionUi>()?.any() == true
+        }
+        awaitEdt("session ready", 20_000) {
+            val views = manager()?.component?.visible()?.toList().orEmpty()
+            val prompt = views.filterIsInstance<PromptPanel>().lastOrNull()
+            views.none { it.javaClass.simpleName == "LoadingPanel" } && prompt != null && promptReady(prompt)
         }
         awaitEdt("tool window layout", 10_000) { (toolWindow()?.component?.width ?: 0) > 0 }
         edt {

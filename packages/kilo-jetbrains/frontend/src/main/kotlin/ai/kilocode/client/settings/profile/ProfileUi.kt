@@ -2,6 +2,7 @@ package ai.kilocode.client.settings.profile
 
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.settings.base.SettingsBannerKind
 import ai.kilocode.client.settings.base.SettingsTop
 import ai.kilocode.client.telemetry.Telemetry
 import ai.kilocode.client.ui.UiStyle
@@ -118,7 +119,7 @@ internal class ProfileUi(
     private var shown: Card? = null
 
     init {
-        border = JBUI.Borders.empty(0, UiStyle.Gap.xl(), 0, UiStyle.Gap.xl())
+        border = JBUI.Borders.empty(UiStyle.Gap.pad(), UiStyle.Gap.xl(), UiStyle.Gap.xl(), UiStyle.Gap.xl())
         cards.add(out, Card.LOGGED_OUT.name)
         cards.add(account, Card.LOGGED_IN.name)
         add(top, BorderLayout.NORTH)
@@ -155,9 +156,10 @@ internal class ProfileUi(
         this.eligible = state.managedReconnectEligible
         val fresh = state.profile
         when {
-            fresh?.requiresSelection == true -> top.showBanner(KiloBundle.message("policy.select"), emptyList())
+            fresh?.requiresSelection == true ->
+                top.showBanner(KiloBundle.message("policy.select"), emptyList(), SettingsBannerKind.INFO)
             fresh != null && !fresh.hasPersonalAccount && state.policy.status == "active" ->
-                top.showBanner(KiloBundle.message("policy.organization"), emptyList())
+                top.showBanner(KiloBundle.message("policy.organization"), emptyList(), SettingsBannerKind.INFO)
             else -> top.restriction(state.policy, null)
         }
         if (state.profileSignedOut) clearUnavailable()

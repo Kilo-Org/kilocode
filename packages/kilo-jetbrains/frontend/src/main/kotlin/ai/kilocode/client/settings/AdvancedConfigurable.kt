@@ -25,7 +25,7 @@ class AdvancedConfigurable(
     private val save: (KiloLogSettingsService) -> Unit = { it.apply() },
     private val app: KiloAppService = service(),
     private val newScope: () -> CoroutineScope = { CoroutineScope(SupervisorJob() + Dispatchers.Default) },
-) : SearchableConfigurable, Configurable.NoScroll {
+) : SearchableConfigurable, Configurable.NoMargin, Configurable.NoScroll {
     private var ui: AdvancedSettingsUi? = null
     private var scope: CoroutineScope? = null
 

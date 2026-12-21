@@ -5,9 +5,8 @@ import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.base.SettingsRow
 import ai.kilocode.client.settings.base.SettingsRows
 import ai.kilocode.client.settings.base.SettingsToggle
-import ai.kilocode.client.settings.base.SettingsTop
+import ai.kilocode.client.settings.base.SettingsPanel
 import ai.kilocode.rpc.dto.PolicyDto
-import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.log.LogConfig
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.platform.ide.productMode.IdeProductMode
@@ -15,12 +14,9 @@ import com.intellij.ui.TitledSeparator
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.util.ui.JBUI
-import java.awt.BorderLayout
 import javax.swing.DefaultComboBoxModel
-import javax.swing.JPanel
 
-internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLayout()) {
+internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : SettingsPanel() {
     data class Values(
         val level: LogConfig.LogLevel,
         val mode: LogConfig.ContentMode,
@@ -39,7 +35,6 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
     private var telemetryPending = false
     private val indexWorktrees = SettingsToggle { touched = true }
     private val telemetry = SettingsToggle(telemetryEnabled == true) { telemetryTouched = true }
-    private val top = SettingsTop()
 
     private var saved = current().copy(telemetry = telemetryEnabled == true)
 
@@ -48,8 +43,6 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
         refreshTelemetry(telemetryEnabled)
 
         val rows = SettingsRows().apply {
-            border = JBUI.Borders.empty(UiStyle.Gap.pad(), UiStyle.Gap.lg())
-            row(top)
             row(TitledSeparator(KiloBundle.message("settings.advanced.telemetry.title")))
             row(SettingsRow(
                 KiloBundle.message("settings.advanced.telemetry.enabled.title"),
@@ -80,7 +73,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
                 indexWorktrees,
             ))
         }
-        add(rows, BorderLayout.CENTER)
+        setContent(rows)
     }
 
     fun modified(): Boolean {

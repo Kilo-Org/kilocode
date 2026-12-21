@@ -12,7 +12,7 @@ every matrix case.
 | `Dockerfile` | Debian 13 image with IntelliJ IDEA 2026.1, MCP Steroid 0.102.0, TigerVNC, Openbox, noVNC/websockify, scrot, xdotool, Bun 1.4.4, and the lab sources. |
 | `entrypoint.sh` | Container entrypoint that execs `bun /lab/lab.ts "$@"`. |
 | `lab.ts` | Container orchestrator: `install`, `desktop`, `matrix`, `evidence`. Starts Xvnc/Openbox/dbus/websockify, installs the plugin ZIP and Core cache, and cleans stale IDE locks. |
-| `HeadfulLab.kt` + `plugin.xml` | Test-only IntelliJ plugin compiled at install time against the packaged Kilo modules. It exposes `127.0.0.1:6335` (`/ping`, `/cmd`) and drives the real tool window and non-modal Settings pages. |
+| `HeadfulLab.kt` + `plugin.xml` | Test-only IntelliJ plugin compiled at install time against the packaged Kilo modules. It exposes `127.0.0.1:6335` (`/ping`, `/cmd`) and drives the real tool window and the standard modal Settings dialog. |
 | `matrix.ts` | Matrix driver executed inside the container against `/work`. It starts one headful IDE per session group, runs the same shared scenario logic as the macOS headless runner, captures screenshots with `scrot`, and writes `report.json`. |
 | `run.ts` | Host wrapper for `docker build`/`docker run` with the state volume, worktree mount, plugin ZIP mount and port mapping. |
 | `compose.yaml` | Compose equivalent for CI or manual `docker compose` use. |
@@ -117,9 +117,8 @@ Native `linux/arm64` is used on Apple Silicon and native `linux/amd64` on x64 ho
   `cli.pinned=true`, that the Core child process is the verified cache binary from
   `KILO_LAB_BINARY`, that health reports the pinned CLI version, and that the workspace is ready.
 - The real `Kilo Code` tool window is shown at a fixed 600px width with the Project tool window
-  hidden. The IDE is opened with `-Dide.ui.non.modal.settings.window=true` so the Settings tab sits
-  beside the chat panel and notifications stay visible; this is a 2026.1 platform capture flag and
-  does not change the plugin UI. `-Duser.home=/state/home` keeps Java preferences in the state volume.
+  hidden. Settings screenshots use the standard modal Settings dialog. `-Duser.home=/state/home`
+  keeps Java preferences in the state volume.
 - Each scenario session gets its own temporary `HOME`/`XDG_*`/workspace with the fixture's file
   backend account store and a verified Core cache. An unrelated `gh` stub is placed first in session
   `PATH` only so the IDE's GitHub-worktree integration reports available and does not cover the
@@ -127,8 +126,13 @@ Native `linux/arm64` is used on Apple Silicon and native `linux/amd64` on x64 ho
 - The driver uses the same session grouping as the macOS headless runner (one real IDE per group),
   fullscreens the IDE window, and captures the full display with `scrot -o`. Before `capture` the lab
   flushes layout/repaint on the EDT; shield tooltips are shown with a real `java.awt.Robot` hover.
-  Settings pages are opened by configurable ID with `ShowSettingsUtil` and inspected from the live
-  `SettingsEditor`; the model picker screenshot opens the real `ModelPicker` popup.
+  Settings pages are opened by configurable ID with `ShowSettingsUtil` in the standard modal Settings
+  dialog and inspected from the live `SettingsEditor`; the model picker screenshot opens the real
+  `ModelPicker` popup. Because IntelliJ defers notification balloons while modal Settings is open,
+  the CFG-16/17/18 browser-challenge screenshot is captured on the session surface via the same
+  app-service organization-switch path, then the profile page flow completes in the modal dialog for
+  result screenshots. `reload` calls the workspace service's suspend `reloadCoreSettings` overload so
+  the live Settings page updates while the modal dialog is open.
 - Exit codes: `0` when every selected case is PASS/NOT_APPLICABLE, `1` when any case is FAIL or
   UNAVAILABLE (supported cases still all run), `2` usage error, `3` JetBrains first-run dialog
   detected. Expected baseline on Core 7.10.0: 95 PASS, 1 FAIL (`RL-03`, unreleased fix), 4

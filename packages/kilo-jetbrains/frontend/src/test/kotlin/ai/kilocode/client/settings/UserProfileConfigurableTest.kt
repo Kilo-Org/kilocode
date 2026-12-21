@@ -3,6 +3,8 @@ package ai.kilocode.client.settings
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.settings.base.SettingsBannerKind
+import ai.kilocode.client.settings.base.SettingsTop
 import ai.kilocode.client.settings.profile.ProfileUi
 import ai.kilocode.client.settings.profile.edt as profileEdt
 import ai.kilocode.client.settings.profile.formatResetDate
@@ -326,7 +328,9 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             assertEquals(-1, picker.selectedIndex)
             assertTrue(picker.isEnabled)
             assertTrue(text(panel).contains("Select an organization"))
+            assertEquals(SettingsBannerKind.INFO, settingsTop(panel).bannerKindForTest())
             panel.update(state.copy(profile = prof.copy(currentOrgId = "org"), policy = PolicyDto("active", "org", 0)))
+            assertEquals(SettingsBannerKind.INFO, settingsTop(panel).bannerKindForTest())
             assertSame(picker, combos(panel).single())
             assertEquals(0, picker.selectedIndex)
             assertEquals(1, picker.itemCount)
@@ -2165,6 +2169,17 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             if (comp is JEditorPane) add(comp)
             if (comp is Container) addAll(editorPanes(comp))
         }
+    }
+
+    private fun settingsTop(root: Container): SettingsTop {
+        fun visit(container: Container): SettingsTop? {
+            for (comp in container.components) {
+                if (comp is SettingsTop) return comp
+                if (comp is Container) visit(comp)?.let { return it }
+            }
+            return null
+        }
+        return requireNotNull(visit(root))
     }
 
     private fun text(root: Container): String {

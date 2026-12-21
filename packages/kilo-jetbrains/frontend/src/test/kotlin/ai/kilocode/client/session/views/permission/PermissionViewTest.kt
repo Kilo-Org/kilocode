@@ -24,6 +24,7 @@ import com.intellij.openapi.editor.DefaultLanguageHighlighterColors
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
 import java.awt.Container
 import javax.swing.AbstractButton
@@ -366,7 +367,10 @@ class PermissionViewTest : BasePlatformTestCase() {
 
         val managed = request.copy(managed = ManagedPermissionDto(0))
         view.show(managed)
-        assertTrue(allText(view).contains("Your organization requires a one-time approval"))
+        val note = view.managedNoteForTest()
+        assertTrue(note.isVisible)
+        assertTrue(allText(note).contains("Your organization requires a one-time approval"))
+        assertFalse(textAreas(view).any { it.isVisible && it.text.contains("Your organization requires") })
         assertFalse(rules.isVisible)
         assertFalse(rules.anyDecided())
         assertEquals("Allow once", view.runButtonForTest().text)
@@ -380,6 +384,7 @@ class PermissionViewTest : BasePlatformTestCase() {
         assertNull(replies.last().third)
         view.show(request.copy(id = "next"))
         assertFalse(allText(view).contains("Your organization"))
+        assertFalse(note.isVisible)
         assertTrue(rules.isVisible)
     }
 
@@ -1370,6 +1375,14 @@ class PermissionViewTest : BasePlatformTestCase() {
     private fun buttons(root: Container): List<AbstractButton> = root.components.flatMap { comp ->
         val item = if (comp is AbstractButton) listOf(comp) else emptyList()
         if (comp is Container) item + buttons(comp) else item
+    }
+
+    private fun textAreas(root: Container): List<JBTextArea> = buildList {
+        fun visit(component: java.awt.Component) {
+            if (component is JBTextArea) add(component)
+            if (component is Container) component.components.forEach(::visit)
+        }
+        visit(root)
     }
 
     private fun allText(root: Container): String = buildString {

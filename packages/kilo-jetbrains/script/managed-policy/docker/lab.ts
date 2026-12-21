@@ -105,7 +105,6 @@ function prepareIdeaConfig() {
     "-Djava.awt.headless=false",
     "-Dsun.java2d.uiScale=1.0",
     `-Duser.home=${layout.home}`,
-    "-Dide.ui.non.modal.settings.window=true",
     "-Didea.trust.all.projects=true",
     "-Dide.trust.notification.enabled=false",
     "-Dfile.encoding=UTF-8",

@@ -66,6 +66,8 @@ export type Shots = {
   picker?: (name: string) => Promise<void>
   hover?: () => Promise<void>
   unhover?: () => Promise<void>
+  overlaySwitch?: (org: string) => Promise<void>
+  reopenProfile?: () => Promise<void>
 }
 
 export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command, output: string, shots?: Shots) {
@@ -321,11 +323,20 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
       (ui) =>
         byok.test(ui.settings) === restricted && ui.add === String(!restricted) && ui.visible === String(!restricted),
     )
-    await wait(
-      "matching shield state",
-      (ui) => automatic.test(ui.tooltip) === restricted && ui.enabled === String(!restricted),
-    )
+    const headful = !!shots?.picker
+    if (!headful)
+      await wait(
+        "matching shield state",
+        (ui) => automatic.test(ui.tooltip) === restricted && ui.enabled === String(!restricted),
+      )
     await shot(step === 0 ? `${id}-before` : restricted ? `${id}-restricted` : `${id}-restored`)
+    if (headful) {
+      await cmd("chat")
+      await wait(
+        "matching shield state",
+        (ui) => automatic.test(ui.tooltip) === restricted && ui.enabled === String(!restricted),
+      )
+    }
     // Provider models arrive via workspace SSE independently of the settings reload and app banner.
     const deadline = Date.now() + 12_000
     for (;;) {
@@ -344,7 +355,6 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
       await Bun.sleep(100)
     }
     if (shots?.picker && step < 2) {
-      await cmd("chat")
       await shots.picker(step === 0 ? `${id}-picker-before` : `${id}-picker-restricted`)
       await cmd("settings", "providers")
     }
@@ -387,9 +397,22 @@ async function switchAccount(
 ) {
   await cmd("settings", "profile")
   await wait("second organization", (ui) => ui.options.includes("Managed Policy Second Org"))
+  if (shots?.overlaySwitch && shots.reopenProfile) {
+    await cmd("chat")
+    await shots.overlaySwitch("Managed Policy Second Org")
+    await wait(
+      "overlay browser challenge",
+      (ui) => !!page.expect.text?.test(ui.notification) && existsSync(fixture.browserLog),
+    )
+    await shot(`${page.id}-challenge`)
+    await cmd("cancel")
+    await wait("overlay challenge cleared", (ui) => !ui.notification)
+    await shots.reopenProfile()
+    await wait("second organization", (ui) => ui.options.includes("Managed Policy Second Org"))
+  }
   await cmd("switch", "Managed Policy Second Org")
   await wait("browser challenge", (ui) => !!page.expect.text?.test(ui.notification) && existsSync(fixture.browserLog))
-  await shot(`${page.id}-challenge`)
+  if (!shots?.overlaySwitch) await shot(`${page.id}-challenge`)
   if (page.orgSwitch === "cancel") await cmd("cancel")
   else {
     const location = fixture.authorizeBrowser(await Bun.file(fixture.browserLog).text(), page.orgSwitch!)

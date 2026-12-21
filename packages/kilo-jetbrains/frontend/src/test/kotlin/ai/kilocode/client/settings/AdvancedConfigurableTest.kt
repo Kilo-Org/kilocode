@@ -1,6 +1,8 @@
 package ai.kilocode.client.settings
 
 import ai.kilocode.client.app.KiloAppService
+import ai.kilocode.client.settings.base.SettingsBannerKind
+import ai.kilocode.client.settings.base.SettingsPanel
 import ai.kilocode.client.settings.base.SettingsToggle
 import ai.kilocode.client.testing.FakeAppRpcApi
 import ai.kilocode.client.testing.TestCoroutines
@@ -220,6 +222,9 @@ class AdvancedConfigurableTest : BasePlatformTestCase() {
         val original = app._state.value.copy(config = ConfigDto(telemetry = true))
         app._state.value = original.copy(policy = PolicyDto("active", disableTelemetry = true))
         assertTrue(ui.pumpUntil { edt { !telemetryToggle(root).isEnabled && !telemetryToggle(root).isSelected } })
+        val panel = edt { root as SettingsPanel }
+        assertTrue(edt { panel.top.isVisible })
+        assertEquals(edt { panel.top.bannerKindForTest() }, SettingsBannerKind.INFO)
         edt { cfg.apply() }
         coroutines.drain()
         assertTrue(appRpc.telemetryLevels.isEmpty())
