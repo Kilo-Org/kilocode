@@ -26,7 +26,7 @@ Key features include:
 
 - **SolidJS-based UI** — Rebuilt sidebar with a modern component architecture
 - **[JSONC config files](/docs/getting-started/settings)** — Portable settings in `kilo.jsonc` instead of VS Code settings
-- **[Granular permissions](/docs/getting-started/settings/auto-approving-actions)** — Per-tool permission rules with glob patterns
+- **[Granular permissions](/docs/getting-started/settings/auto-approving-actions)** — Per-tool permission rules with glob patterns. Organization-managed permission policies apply alongside local rules: **deny** rules refuse operations immediately, **ask** rules require interactive approval, and enforcement fails closed when the active policy cannot be verified. Unsupported policy versions require a client update. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
 - **[Agents](/docs/code-with-ai/agents/using-agents)** — Customizable agents (`.kilo/agents/*.md`) replacing the modes system
 - **[Agent Manager](/docs/automate/agent-manager)** — Enhanced with diff panel, multi-model comparison, PR import, and code review annotations
 - **[Workflows](/docs/customize/workflows)** — Repeatable prompt templates as `.md` files
