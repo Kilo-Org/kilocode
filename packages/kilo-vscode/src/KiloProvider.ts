@@ -3330,6 +3330,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       case "requestProviders":
         void this.fetchAndSendProviders().catch((err) => console.error("[Kilo New] fetchAndSendProviders failed:", err))
         return true
+      case "modelSelected":
+        if (msg.providerID && msg.modelID) this.rememberActiveModel(msg.providerID, msg.modelID)
+        return true
       case "fetchCustomProviderModels":
         void this.handleFetchCustomProviderModels(msg).catch((err) =>
           console.error("[Kilo New] fetchCustomProviderModels failed:", err),
@@ -5202,8 +5205,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.costs.removeMessageCost(id)
   }
 
+  private rememberActiveModel(providerID: string, modelID: string): void {
+    this.activeModel = { providerID, modelID }
+    void this.extensionContext?.globalState.update("kilo.activeModel", this.activeModel)
+  }
+
   public getActiveModel(): { providerID: string; modelID: string } | undefined {
-    return this.activeModel
+    return this.activeModel ?? this.extensionContext?.globalState.get<{ providerID: string; modelID: string }>("kilo.activeModel")
   }
 
   private async handleSendMessage(
@@ -5222,7 +5230,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     browserFeedback?: BrowserFeedbackData,
     injectedTitle?: string,
   ): Promise<void> {
-    if (providerID && modelID) this.activeModel = { providerID, modelID }
+    if (providerID && modelID) this.rememberActiveModel(providerID, modelID)
     if (!this.client) {
       this.postMessage({
         type: "sendMessageFailed",

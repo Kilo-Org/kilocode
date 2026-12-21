@@ -589,6 +589,7 @@ export const SessionProvider: ParentComponent = (props) => {
   function selectModel(providerID: string, modelID: string, sessionID?: string) {
     const id = sessionID ?? currentSessionID() ?? COMPOSER
     transient.clear(id, ["model"])
+    vscode.postMessage({ type: "modelSelected", providerID, modelID })
     batch(() => {
       models.select(providerID, modelID, id)
       if (isDraftScope(id)) {
