@@ -762,6 +762,32 @@ test("in-process account store callers acquire the lock in FIFO order without st
     releaseBlocker.resolve()
     await blocker
     expect(await afterTimeout).toBe("survived")
+
+    // If a holder finishes via microtask after a queued waiter's deadline has already elapsed
+    // (before its overdue timer fires), the expired waiter must reject and hand off to the next waiter.
+    const syncBlockerEntered = Promise.withResolvers<void>()
+    const releaseSyncBlocker = Promise.withResolvers<void>()
+    const syncBlocker = withAccountStore(
+      dir,
+      "development",
+      async () => {
+        syncBlockerEntered.resolve()
+        await releaseSyncBlocker.promise
+      },
+      custody,
+    )
+    await syncBlockerEntered.promise
+    const expiredAtHandoff = withAccountStore(dir, "development", async () => "expired", custody, undefined, 10)
+    const freshBehind = withAccountStore(dir, "development", async () => "fresh", custody, undefined, 2_000)
+    // Spin synchronously past the 10ms deadline so the setTimeout cannot fire before releaseSyncBlocker resolves.
+    const until = performance.now() + 25
+    while (performance.now() < until) {
+      // intentional short busy-wait to test microtask handoff before overdue timer firing
+    }
+    releaseSyncBlocker.resolve()
+    await syncBlocker
+    await expect(expiredAtHandoff).rejects.toMatchObject({ reason: "account_busy" })
+    expect(await freshBehind).toBe("fresh")
   } finally {
     await rm(root, { recursive: true, force: true })
   }

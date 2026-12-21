@@ -373,6 +373,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                       when={!props.profileLoading || props.profileStatus !== undefined}
                       fallback={
                         <p
+                          role="status"
                           style={{
                             "font-size": "var(--kilo-font-size-13)",
                             color: "var(--vscode-descriptionForeground)",

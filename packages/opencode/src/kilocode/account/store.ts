@@ -90,6 +90,7 @@ const inProcessLocks = new Map<string, InProcessLock>()
 async function acquireInProcessLock(lockPath: string, deadline: number, busyMessage: string): Promise<() => void> {
   const key = resolve(lockPath)
   let slot = inProcessLocks.get(key)
+  let waited = false
   if (!slot) {
     slot = { held: true, queue: [] }
     inProcessLocks.set(key, slot)
@@ -98,6 +99,7 @@ async function acquireInProcessLock(lockPath: string, deadline: number, busyMess
   } else {
     const remaining = deadline - performance.now()
     if (remaining <= 0) throw new AccountError(busyMessage, "account_busy")
+    waited = true
     const currentSlot = slot
     const { promise, resolve: resolveWait, reject: rejectWait } = Promise.withResolvers<void>()
     const waiter: LockWaiter = {
@@ -119,7 +121,7 @@ async function acquireInProcessLock(lockPath: string, deadline: number, busyMess
   }
   const activeSlot = slot
   let released = false
-  return () => {
+  const release = () => {
     if (released) return
     released = true
     const next = activeSlot.queue.shift()
@@ -131,6 +133,13 @@ async function acquireInProcessLock(lockPath: string, deadline: number, busyMess
       if (inProcessLocks.get(key) === activeSlot) inProcessLocks.delete(key)
     }
   }
+  // If handoff arrived via microtask after the waiter's deadline elapsed (before its overdue timer fired),
+  // pass ownership to the next waiter and report the timeout instead of running past `lockTimeoutMs`.
+  if (waited && performance.now() >= deadline) {
+    release()
+    throw new AccountError(busyMessage, "account_busy")
+  }
+  return release
 }
 
 /**

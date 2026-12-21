@@ -101,9 +101,20 @@ const button = (label: string) =>
 try {
   // Before the initial profile read settles, show loading instead of falsely flashing "Not logged in".
   await settle()
-  assert.equal(text().includes("Loading..."), true, "initial mount renders loading before profile arrives")
+  const loadingNotice = root.querySelector('[role="status"]')
+  assert(loadingNotice?.textContent?.includes("Loading..."), "initial mount renders a status loading region")
   assert.equal(text().includes("Not logged in"), false, "initial mount does not flash signed-out copy")
   assert.equal(button("Login with Kilo Code"), undefined, "initial mount does not show Login button prematurely")
+
+  // Disconnecting or erroring clears loading so the view never stalls, and reconnecting re-arms loading.
+  await push({ type: "connectionState", state: "disconnected" })
+  assert.equal(text().includes("Loading..."), false, "disconnected clears the loading state")
+  await push({ type: "connectionState", state: "connecting" })
+  assert.equal(text().includes("Loading..."), true, "reconnecting re-arms loading when no profile is shown")
+  await push({ type: "connectionState", state: "error", error: "backend crashed" })
+  assert.equal(text().includes("Loading..."), false, "connection error clears the loading state")
+  await push({ type: "connectionState", state: "connecting" })
+  assert.equal(text().includes("Loading..."), true, "reconnecting after error re-arms loading")
 
   // Nobody signed in: the plain signed-out copy with the login button.
   await push({ type: "profileData", data: null })

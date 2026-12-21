@@ -162,6 +162,16 @@ export const ServerProvider: ParentComponent = (props) => {
     }
   }
 
+  const syncProfileLoading = (state: ConnectionState) => {
+    if (state === "error" || state === "disconnected") {
+      setProfileLoading(false)
+      return
+    }
+    if (state === "connecting" && profileData() === null && profileStatus() === undefined) {
+      setProfileLoading(true)
+    }
+  }
+
   const ready = (message: Extract<ExtensionMessage, { type: "ready" }>) => {
     console.log("[Kilo New] Server ready:", message.serverInfo)
     setServerInfo(message.serverInfo)
@@ -200,7 +210,7 @@ export const ServerProvider: ParentComponent = (props) => {
         case "connectionState":
           console.log("[Kilo New] Connection state changed:", message.state)
           setConnectionState(message.state)
-          if (message.state === "error") setProfileLoading(false)
+          syncProfileLoading(message.state)
           if (message.error) {
             setErrorMessage(message.userMessage ?? message.error)
             setErrorDetails(message.userDetails ?? message.error)
