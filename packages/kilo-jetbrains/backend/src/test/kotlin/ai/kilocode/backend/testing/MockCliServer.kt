@@ -281,6 +281,11 @@ class MockCliServer : AutoCloseable {
     @Volatile var sessionCreateStatus = 200
     @Volatile var sessionGetStatus = 200
     @Volatile var sessionDeleteStatus = 200
+    @Volatile var sessionVisibility = """{"status":"visible"}"""
+    @Volatile var sessionVisibilityStatus = 200
+    @Volatile var lastVisibilityPath: String? = null
+    @Volatile var cloudVisibility = """{"status":"unavailable"}"""
+    @Volatile var lastCloudVisibilityPath: String? = null
     @Volatile var sessionStatusesStatus = 200
     @Volatile var cloudSessions = """{"cliSessions":[],"nextCursor":null}"""
     @Volatile var cloudSessionImport = """{"id":"ses_imported","slug":"imported","projectID":"prj_test","directory":"/test","title":"Imported Session","version":"1.0.0","time":{"created":1000,"updated":1000}}"""
@@ -959,6 +964,14 @@ class MockCliServer : AutoCloseable {
                 bare == "/session" && method == "POST" -> respond(output, sessionCreateStatus, sessionCreate)
                 bare.matches(Regex("/session/ses_[^/]+")) && method == "GET" ->
                     respond(output, sessionGetStatus, sessionCreate)
+                bare.matches(Regex("/session/ses_[^/]+/visibility")) && method == "GET" -> {
+                    lastVisibilityPath = path
+                    respond(output, sessionVisibilityStatus, sessionVisibility)
+                }
+                bare.matches(Regex("/kilocode/session-visibility/cloud/[^/]+")) && method == "GET" -> {
+                    lastCloudVisibilityPath = path
+                    respond(output, 200, cloudVisibility)
+                }
                 bare.matches(Regex("/session/ses_[^/]+")) && method == "DELETE" ->
                     respond(output, sessionDeleteStatus, "true")
                 bare.matches(Regex("/session/ses_[^/]+")) && method == "PATCH" -> {

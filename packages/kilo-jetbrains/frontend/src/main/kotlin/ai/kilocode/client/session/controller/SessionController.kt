@@ -70,6 +70,8 @@ import ai.kilocode.rpc.dto.SessionActivityDto
 import ai.kilocode.rpc.dto.SessionActivityKindDto
 import ai.kilocode.rpc.dto.SessionDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -277,6 +279,9 @@ class SessionController(
     private var replay: MutableList<ChatEventDto>? = null
     private var epoch = 0L
     private var hydration: Job? = null
+    // Latest visibility decision fetch; older responses and timers are dropped by sequence.
+    private var visibilitySeq = 0L
+    private var visibilityTimer: UiTimer? = null
 
     val ready: Boolean get() = model.isReady()
     val automatic: Boolean get() = workspace.state.value.automatic(app.state.value)
@@ -541,6 +546,7 @@ class SessionController(
                 hostedStarted = true
                 updateModel { model.setHostedTitle((hosted as? SessionRef.Hosted)?.title) }
                 showSession()
+                refreshVisibility()
             }
             if (disposed) return null
             runEdt {
@@ -559,6 +565,7 @@ class SessionController(
             updateModel {
                 model.setSession(session)
             }
+            refreshVisibility()
         }
         if (disposed) return null
         val meta = if (LOG.isDebugEnabled) ChatLogSummary.dir(directory) else "kind=session"
@@ -1492,6 +1499,7 @@ class SessionController(
                     }
                     syncModelSelection()
                     syncConnectionState(refreshed)
+                    if (refreshed || prevStatus != state.status) refreshVisibility()
                     refreshAccountOverlay()
                 }
             }
@@ -1513,6 +1521,7 @@ class SessionController(
                     val refreshed = model.workspace.policy != state.policy || model.workspace.status != state.status
                     model.workspace = state
                     syncConnectionState(refreshed)
+                    if (refreshed) refreshVisibility()
 
                     if (state.status != KiloWorkspaceStatusDto.READY) return@fire
 
@@ -1617,6 +1626,7 @@ class SessionController(
                         if (session != null) this@SessionController.model.setSession(session)
                         restoreInitial()
                     }
+                    refreshVisibility()
                 }
                 recoverPending(id, revision)
                 seedRevertDiff(id)
@@ -1748,6 +1758,7 @@ class SessionController(
                         syncHistoryAgent(items)
                         this@SessionController.model.setSession(session)
                     }
+                    refreshVisibility()
                 }
                 recoverPending(session.id, revision)
                 seedRevertDiff(session.id)
@@ -2056,10 +2067,52 @@ class SessionController(
     @RequiresEdt
     private fun recoverOnReconnect() {
         val id = sid ?: return
+        refreshVisibility()
         if (sessionLoadState !is SessionLoadState.Idle) return
         val revision = promptRevision
         reconnectRecoveryJob?.cancel()
         reconnectRecoveryJob = cs.launch { recoverPending(id, revision, trigger = "reconnect") }
+    }
+
+    /**
+     * Re-read Core's scoped decision for showing dollar amounts. Amounts stay hidden while the
+     * decision is unknown, restricted, unavailable or expired; a visible decision refreshes at its
+     * expiry instead of trusting it past then.
+     */
+    @RequiresEdt
+    private fun refreshVisibility() {
+        assertEdt()
+        val seq = ++visibilitySeq
+        visibilityTimer?.stop()
+        visibilityTimer = null
+        val id = sid
+        if (id == null) {
+            model.setDollarsVisible(false)
+            return
+        }
+        val dir = directory
+        cs.launch {
+            val result = runCatching { sessions.visibility(id, dir) }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                LOG.warn("${ChatLogSummary.sid(id)} kind=visibility failed message=${e.message}")
+                SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
+            }
+            edt { applyVisibility(seq, id, result) }
+        }
+    }
+
+    @RequiresEdt
+    private fun applyVisibility(seq: Long, id: String, result: SessionVisibilityDto) {
+        if (disposed || visibilitySeq != seq || sid != id) return
+        val now = timers.now()
+        val expires = result.expiresAt?.takeIf { result.status == SessionVisibilityStatusDto.VISIBLE }
+        val visible = result.status == SessionVisibilityStatusDto.VISIBLE && (expires == null || expires > now)
+        model.setDollarsVisible(visible)
+        if (!visible || expires == null) return
+        val wait = (expires - now).coerceIn(1L, Int.MAX_VALUE.toLong())
+        visibilityTimer = timers.timer(wait.toInt(), repeats = false) {
+            if (!disposed && visibilitySeq == seq && sid == id) refreshVisibility()
+        }.also { it.start() }
     }
 
     /**
@@ -3663,6 +3716,8 @@ class SessionController(
             replay = null
             hydration?.cancel()
             hydration = null
+            visibilityTimer?.stop()
+            visibilityTimer = null
             cancelHostedFallback()
             connectionDelay.dispose()
             cancelSubscriptions()

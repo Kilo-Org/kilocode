@@ -24,6 +24,8 @@ import ai.kilocode.rpc.dto.SessionListDto
 import ai.kilocode.rpc.dto.SessionShareDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionTimeDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -218,6 +220,20 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
         finds.add(id to directory)
         findThrows?.let { throw it }
         return session.takeUnless { id in missing }
+    }
+
+    /** Decision returned by [visibility]; defaults to visible so existing header cost expectations hold. */
+    var visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+    var visibilityThrows: Exception? = null
+    var visibilityGate: CompletableDeferred<Unit>? = null
+    val visibilityCalls = mutableListOf<Pair<String, String>>()
+
+    override suspend fun visibility(id: String, directory: String): SessionVisibilityDto {
+        assertNotEdt("visibility")
+        visibilityCalls.add(id to directory)
+        visibilityGate?.await()
+        visibilityThrows?.let { throw it }
+        return visibility
     }
 
     override suspend fun delete(id: String, directory: String) {

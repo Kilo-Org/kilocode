@@ -9,6 +9,7 @@ import ai.kilocode.backend.app.KiloBackendHostedManager
 import ai.kilocode.backend.app.KiloBackendActivityManager
 import ai.kilocode.backend.app.KiloBackendChatManager
 import ai.kilocode.backend.app.KiloBackendSessionManager
+import ai.kilocode.backend.cli.KiloCliDataParser
 import ai.kilocode.backend.workspace.KiloBackendWorkspaceManager
 import ai.kilocode.log.ChatLogSummary
 import ai.kilocode.rpc.KiloSessionRpcApi
@@ -33,6 +34,8 @@ import ai.kilocode.rpc.dto.SessionActivityDto
 import ai.kilocode.rpc.dto.SessionChangeDto
 import ai.kilocode.rpc.dto.SessionListDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import com.intellij.openapi.components.service
 import ai.kilocode.log.KiloLog
 import kotlinx.coroutines.CancellationException
@@ -76,6 +79,7 @@ class KiloSessionRpcApiImpl internal constructor(
 ) : KiloSessionRpcApi {
     companion object {
         private val LOG = KiloLog.create(KiloSessionRpcApiImpl::class.java)
+        private val unavailable = SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
     }
 
     private val workspaces: KiloBackendWorkspaceManager
@@ -125,6 +129,24 @@ class KiloSessionRpcApiImpl internal constructor(
         if (hosted.isHosted(id)) return hosted.get(id, organization())
         val dir = sessions.getDirectory(id, directory)
         return sessions.get(id, dir)
+    }
+
+    override suspend fun visibility(id: String, directory: String): SessionVisibilityDto {
+        app.requireReady()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                if (hosted.isHosted(id)) {
+                    val api = app.api ?: return@runCatching unavailable
+                    KiloCliDataParser.parseSessionVisibility(api.sessionCloudVisibility(sessionID = id))
+                } else {
+                    sessions.visibility(id, sessions.getDirectory(id, directory))
+                }
+            }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                log.warn("Session visibility unavailable: ${e::class.simpleName}")
+                unavailable
+            }
+        }
     }
 
     override suspend fun find(id: String, directory: String): SessionDto? {

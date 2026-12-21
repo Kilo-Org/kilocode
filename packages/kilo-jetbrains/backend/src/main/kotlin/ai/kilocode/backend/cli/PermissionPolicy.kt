@@ -4,7 +4,13 @@ import ai.kilocode.backend.app.await
 import ai.kilocode.jetbrains.api.model.PermissionManagedStateAnyOf1ClientConfiguration
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.PolicyDto
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -59,15 +65,32 @@ internal suspend fun policy(
     val url = "http://127.0.0.1:$port/permission/policy".toHttpUrl().newBuilder()
     if (directory != null) url.addQueryParameter("directory", directory)
     val request = Request.Builder().url(url.build()).build()
+    val call = KiloBackendHttpClients.bounded(http, TIMEOUT).newCall(request)
     try {
-        KiloBackendHttpClients.bounded(http, TIMEOUT).newCall(request).await().use { response ->
-            if (!response.isSuccessful) {
-                log.warn("Permission status failed: HTTP ${response.code}")
-                return@withContext unavailable
+        coroutineScope {
+            // Keep cancellation connected while consuming the response body as well as headers.
+            val guard = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    call.cancel()
+                }
             }
-            json.decodeFromString<Status>(response.body.string()).dto()
+            try {
+                call.await().use { response ->
+                    if (!response.isSuccessful) {
+                        log.warn("Permission status failed: HTTP ${response.code}")
+                        unavailable
+                    } else {
+                        json.decodeFromString<Status>(response.body.string()).dto()
+                    }
+                }
+            } finally {
+                guard.cancel()
+            }
         }
     } catch (e: IOException) {
+        currentCoroutineContext().ensureActive()
         log.warn("Permission status unavailable: ${e::class.simpleName}")
         unavailable
     } catch (e: SerializationException) {

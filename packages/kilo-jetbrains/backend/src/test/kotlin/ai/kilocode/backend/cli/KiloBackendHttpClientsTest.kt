@@ -57,6 +57,50 @@ class KiloBackendHttpClientsTest {
     }
 
     @Test
+    fun `cancelling a policy lookup interrupts a stalled response body`() = runBlocking {
+        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val headers = CompletableDeferred<Unit>()
+        val closed = CompletableDeferred<Unit>()
+        val held = AtomicReference<java.net.Socket?>()
+        thread(isDaemon = true) {
+            runCatching {
+                val socket = server.accept()
+                held.set(socket)
+                val input = socket.getInputStream().bufferedReader()
+                while (true) {
+                    val line = input.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
+                socket.getOutputStream().apply {
+                    write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 64\r\n\r\n{\"status\":".toByteArray())
+                    flush()
+                }
+                headers.complete(Unit)
+                val eof = try {
+                    socket.getInputStream().read()
+                } catch (_: IOException) {
+                    -1
+                }
+                if (eof == -1) closed.complete(Unit)
+            }
+        }
+        val http = KiloBackendHttpClients.api("test")
+        val job = launch(Dispatchers.IO) { policy(http, server.localPort, "/test") }
+        try {
+            withTimeout(10_000) { headers.await() }
+            withTimeout(3_000) { job.cancelAndJoin() }
+            assertTrue(job.isCancelled)
+            withTimeout(10_000) { closed.await() }
+        } finally {
+            job.cancel()
+            KiloBackendHttpClients.shutdown(http)
+            held.get()?.close()
+            server.close()
+        }
+        Unit
+    }
+
+    @Test
     fun `api client sends correct basic auth header`() {
         val pwd = "secret123"
         val server = MockWebServer()

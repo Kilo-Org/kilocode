@@ -25,8 +25,10 @@ import ai.kilocode.rpc.dto.PromptDto
 import ai.kilocode.rpc.dto.PromptPartDto
 import ai.kilocode.rpc.dto.QuestionReplyDto
 import ai.kilocode.rpc.dto.SessionChangeKindDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import ai.kilocode.rpc.dto.SkillsPatchDto
 import ai.kilocode.rpc.dto.WatcherPatchDto
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Nested
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -1777,6 +1779,39 @@ class KiloCliDataParserTest {
             }"""
 
             assertEquals("https://app.kilo.ai/s/tok", KiloCliDataParser.parseSession(raw).share?.url)
+        }
+
+        // ---- parseSessionVisibility ----
+
+        @Test
+        fun `parseSessionVisibility - reads each scoped decision`() {
+            val visible = KiloCliDataParser.parseSessionVisibility(
+                Json.parseToJsonElement("""{"status":"visible","expiresAt":1700000000000}"""),
+            )
+            assertEquals(SessionVisibilityStatusDto.VISIBLE, visible.status)
+            assertEquals(1700000000000L, visible.expiresAt)
+
+            val unrestricted = KiloCliDataParser.parseSessionVisibility(Json.parseToJsonElement("""{"status":"visible"}"""))
+            assertEquals(SessionVisibilityStatusDto.VISIBLE, unrestricted.status)
+            assertNull(unrestricted.expiresAt)
+
+            val restricted = KiloCliDataParser.parseSessionVisibility(Json.parseToJsonElement("""{"status":"restricted"}"""))
+            assertEquals(SessionVisibilityStatusDto.RESTRICTED, restricted.status)
+
+            val unavailable = KiloCliDataParser.parseSessionVisibility(
+                Json.parseToJsonElement("""{"status":"unavailable"}"""),
+            )
+            assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, unavailable.status)
+        }
+
+        @Test
+        fun `parseSessionVisibility - malformed decisions stay unavailable`() {
+            val malformed = listOf("{}", """{"status":"visible","expiresAt":"soon"}""", """{"status":"other"}""", "null")
+            for (raw in malformed) {
+                val result = KiloCliDataParser.parseSessionVisibility(Json.parseToJsonElement(raw))
+                assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, result.status, raw)
+                assertNull(result.expiresAt, raw)
+            }
         }
 
         // ---- parseSessionBoard ----

@@ -19,6 +19,7 @@ import ai.kilocode.rpc.dto.SessionShareDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionSummaryDto
 import ai.kilocode.rpc.dto.SessionTimeDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -521,6 +522,10 @@ class KiloBackendSessionManager(
             ?: throw IllegalArgumentException("Session $id not found")
         return dto(raw)
     }
+
+    /** Core's scoped decision for whether session dollar amounts may be displayed. */
+    fun visibility(id: String, dir: String): SessionVisibilityDto =
+        KiloCliDataParser.parseSessionVisibility(requireClient().sessionVisibility(sessionID = id, directory = dir))
 
     fun find(id: String, dir: String): SessionDto? {
         val raw = try {

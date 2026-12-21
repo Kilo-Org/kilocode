@@ -83,6 +83,8 @@ import ai.kilocode.rpc.dto.SessionShareDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionSummaryDto
 import ai.kilocode.rpc.dto.SessionTimeDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import ai.kilocode.rpc.dto.SkillDto
 import ai.kilocode.rpc.dto.SkillsConfigDto
 import ai.kilocode.rpc.dto.TodoDto
@@ -456,6 +458,28 @@ object KiloCliDataParser {
     fun parseSession(raw: String): SessionDto {
         val obj = json.parseToJsonElement(raw).jsonObject
         return parseSessionObject(obj)
+    }
+
+    /**
+     * Parse Core's scoped visibility decision (`GET /session/{id}/visibility` or its cloud
+     * variant). Anything other than an explicit visible or restricted answer is unavailable, so
+     * amounts stay hidden.
+     */
+    fun parseSessionVisibility(raw: JsonElement): SessionVisibilityDto {
+        val obj = raw as? JsonObject ?: return SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
+        return when (obj.str("status")) {
+            "visible" -> {
+                val expires = obj["expiresAt"]
+                val at = (expires as? JsonPrimitive)?.longOrNull
+                if (expires == null || expires == JsonNull || at != null) {
+                    SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, at)
+                } else {
+                    SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
+                }
+            }
+            "restricted" -> SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+            else -> SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
+        }
     }
 
     /**

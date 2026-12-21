@@ -20,6 +20,7 @@ import ai.kilocode.rpc.dto.SessionActivityDto
 import ai.kilocode.rpc.dto.SessionChangeDto
 import ai.kilocode.rpc.dto.SessionListDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
 import com.intellij.platform.rpc.RemoteApiProviderService
 import fleet.rpc.RemoteApi
 import fleet.rpc.Rpc
@@ -62,6 +63,9 @@ interface KiloSessionRpcApi : RemoteApi<Unit> {
 
     /** Look up a local session; null means HTTP 404, while all other failures throw. */
     suspend fun find(id: String, directory: String): SessionDto?
+
+    /** Core's scoped decision for whether this session's dollar amounts may be displayed. */
+    suspend fun visibility(id: String, directory: String): SessionVisibilityDto
 
     /** Delete a session. */
     suspend fun delete(id: String, directory: String)

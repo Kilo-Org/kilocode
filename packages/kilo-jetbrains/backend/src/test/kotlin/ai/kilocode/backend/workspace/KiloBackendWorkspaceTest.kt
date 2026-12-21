@@ -140,6 +140,27 @@ class KiloBackendWorkspaceTest {
     }
 
     @Test
+    fun `account context change reloads ready workspaces once when the new policy is active`() = runBlocking {
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"old"}"""
+        mock.policy = """{"status":"active","organization":"old","revision":4,"unrestricted":true}"""
+        mock.providers = PROVIDERS_JSON
+        val app = setup()
+        val ws = ready(app)
+        loaded(ws)
+        assertEquals(1, mock.requestCount("/provider"))
+
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"new"}"""
+        mock.policy = """{"status":"active","organization":"new","revision":5,"unrestricted":true}"""
+        app.setOrganization("new")
+        val next = withTimeout(10_000) {
+            ws.state.first { it is KiloWorkspaceState.Ready && it.policy.organization == "new" }
+        }
+        assertIs<KiloWorkspaceState.Ready>(next)
+        delay(250)
+        assertEquals(2, mock.requestCount("/provider"), "an account context change must reload ready workspaces once")
+    }
+
+    @Test
     fun `same directory returns same workspace instance`() = runBlocking {
         val app = setup()
         connect(app)

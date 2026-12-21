@@ -165,6 +165,9 @@ class KiloBackendAppService private constructor(
     private var profileSignedOut = false
     // Guarded by loadLock. A failed projection read cannot change the mode of a live CLI.
     private var managedModeTransport: OkHttpClient? = null
+    // Guarded by loadLock. Placeholder published by an account-context change while its policy
+    // refresh settles; that change already reloaded workspaces, so the policy result must not.
+    private var policyPlaceholder: PolicyDto? = null
 
     private val _appState = MutableStateFlow<KiloAppState>(KiloAppState.Disconnected)
     val appState: StateFlow<KiloAppState> = _appState.asStateFlow()
@@ -932,11 +935,13 @@ class KiloBackendAppService private constructor(
         synchronized(loadLock) {
             val state = _appState.value as? KiloAppState.Ready ?: return
             if (connection.state.value != conn || !accounts.canPublish(revision)) return
+            val placeholder = state.data.policy === policyPlaceholder
+            policyPlaceholder = null
             if (state.data.config.telemetry != level || policy != state.data.policy) {
                 val cfg = state.data.config.copy(telemetry = level)
                 config = cfg
                 setAppReady(state.data.copy(config = cfg, policy = policy))
-                if (policy != state.data.policy) workspaces.reload()
+                if (policy != state.data.policy && !placeholder) workspaces.reload()
             }
         }
     }
@@ -1144,6 +1149,7 @@ class KiloBackendAppService private constructor(
         stopRuntime()
         synchronized(loadLock) {
             accounts.reset()
+            policyPlaceholder = null
             managedLogin = null
             legacyLogin = null
             profileSignedOut = false
@@ -1173,10 +1179,14 @@ class KiloBackendAppService private constructor(
         val current = _appState.value
         if (current is KiloAppState.Ready) {
             val changed = context(fresh) != context(profile)
-            if (changed) workspaces.reload()
+            val policy = if (changed) unavailable else current.data.policy
+            if (changed) {
+                policyPlaceholder = policy
+                workspaces.reload()
+            }
             setAppReady(current.data.copy(
                 profile = fresh,
-                policy = if (changed) unavailable else current.data.policy,
+                policy = policy,
                 profileSignedOut = signedOut,
                 managedAccount = managedAccount,
                 managedReconnectEligible = managedReconnectEligible,

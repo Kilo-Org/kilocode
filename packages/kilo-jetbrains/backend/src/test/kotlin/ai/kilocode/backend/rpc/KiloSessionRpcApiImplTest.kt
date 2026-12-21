@@ -9,6 +9,7 @@ import ai.kilocode.jetbrains.api.infrastructure.ClientException
 import ai.kilocode.jetbrains.api.infrastructure.ServerException
 import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.DiffFileDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -247,6 +248,52 @@ class KiloSessionRpcApiImplTest {
         val api = KiloSessionRpcApiImpl(appOverride = app, log = log)
 
         assertFailsWith<SerializationException> { api.find("ses_live", "/test") }
+    }
+
+    @Test
+    fun `visibility returns Core decision for the resolved session directory`() = runBlocking(Dispatchers.Default) {
+        val log = TestLog()
+        val app = app(log)
+        ready(app)
+        mock.sessionVisibility = """{"status":"restricted"}"""
+        val api = KiloSessionRpcApiImpl(appOverride = app, log = log)
+
+        val result = api.visibility("ses_test", "/test")
+
+        assertEquals(SessionVisibilityStatusDto.RESTRICTED, result.status)
+        assertNull(result.expiresAt)
+        assertTrue(mock.paths.any { URLDecoder.decode(it, "UTF-8").startsWith("/session/ses_test/visibility?directory=/test") })
+    }
+
+    @Test
+    fun `visibility keeps the visible expiry and treats lookup failures as unavailable`() = runBlocking(Dispatchers.Default) {
+        val log = TestLog()
+        val app = app(log)
+        ready(app)
+        val api = KiloSessionRpcApiImpl(appOverride = app, log = log)
+
+        mock.sessionVisibility = """{"status":"visible","expiresAt":1700000000000}"""
+        val visible = api.visibility("ses_test", "/test")
+        assertEquals(SessionVisibilityStatusDto.VISIBLE, visible.status)
+        assertEquals(1700000000000L, visible.expiresAt)
+
+        mock.sessionVisibilityStatus = 500
+        assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, api.visibility("ses_test", "/test").status)
+    }
+
+    @Test
+    fun `visibility uses Cloud visibility for hosted sessions`() = runBlocking(Dispatchers.Default) {
+        val log = TestLog()
+        val app = app(log)
+        ready(app)
+        mock.cloudVisibility = """{"status":"unavailable"}"""
+        val api = KiloSessionRpcApiImpl(appOverride = app, log = log)
+
+        val result = api.visibility("hosted:kilo:ws:sess", "/hosted")
+
+        assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, result.status)
+        assertNotNull(mock.lastCloudVisibilityPath)
+        assertEquals(0, mock.requestCount("/session/hosted:kilo:ws:sess/visibility"))
     }
 
     @Test

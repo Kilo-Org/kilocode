@@ -28,6 +28,7 @@ import ai.kilocode.rpc.dto.SessionChangeDto
 import ai.kilocode.rpc.dto.SessionDto
 import ai.kilocode.rpc.dto.SessionListDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
 import com.intellij.openapi.components.Service
 import ai.kilocode.log.KiloLog
 import com.intellij.openapi.project.Project
@@ -218,6 +219,10 @@ class KiloSessionService internal constructor(
 
     suspend fun find(id: String, dir: String): SessionDto? =
         call { find(id, dir) }
+
+    /** Core's scoped decision for whether this session's dollar amounts may be displayed. */
+    suspend fun visibility(id: String, dir: String): SessionVisibilityDto =
+        call { visibility(id, dir) }
 
     /** Create a new session. Caller awaits the result. */
     suspend fun create(dir: String): SessionDto {
