@@ -57,7 +57,7 @@ With a base URL set:
 Leave the base URL empty to go back to Kilo Gateway.
 
 {% callout type="note" %}
-A custom transcription base URL is a client-local credential endpoint. When your organization policy sets **Disable client BYOK**, custom transcription endpoints are blocked and related local-credential controls are hidden. Enforcement is fail-closed: if the client cannot verify the active policy, custom endpoints remain unavailable. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
+A custom transcription base URL is a client-local credential endpoint. When your organization policy sets **Disable client BYOK**, custom transcription requests are blocked, including both the model catalog and audio upload. Enforcement is fail-closed: if the client cannot verify the active policy, custom endpoints remain unavailable. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
 {% /callout %}
 
 {% callout type="warning" %}

@@ -234,7 +234,7 @@ These rules apply to saved API keys. Eligible requests use a connected ChatGPT s
 
 BYOK keys saved on your Kilo account or organization are stored on Kilo and applied server-side by Kilo Gateway. They remain subject to organization model access policies.
 
-Client-local credentials are configured directly in the client, such as local provider profiles, custom providers, direct provider API keys, and custom voice transcription endpoints. When an organization **Client configuration** policy sets **Disable client BYOK**, VS Code hides local-credential controls, and both the extension and CLI block local provider, custom provider, direct-key, and custom transcription requests. Enforcement is fail-closed: if the client cannot verify the active policy, those credentials stay blocked. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
+Client-local credentials are configured directly in the client, such as local provider profiles, custom providers, direct provider API keys, and custom voice transcription endpoints. When an organization **Client configuration** policy sets **Disable client BYOK**, the extension and CLI block local provider, custom provider, and direct-key requests. In VS Code, custom voice transcription requests are also blocked, although the Speech to Text Base URL and API key fields remain visible in **Settings** > **Models**. Enforcement is fail-closed: if the client cannot verify the active policy, those credentials stay blocked. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
 
 ## Using BYOK in the Extensions and CLI
 
