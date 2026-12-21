@@ -5,6 +5,7 @@ import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { Config } from "@/config/config"
 import { generateCommitMessage, NoChangesError } from "@/kilocode/commit-message"
 import { CommitMessageFailedError, CommitMessageNoChangesError, CommitMessagePayload } from "../groups/commit-message"
+import { trackClientFlowFailure } from "@/kilocode/client-flow-telemetry"
 
 export const commitMessageHandlers = HttpApiBuilder.group(InstanceHttpApi, "commit-message", (handlers) =>
   Effect.gen(function* () {
@@ -31,6 +32,7 @@ export const commitMessageHandlers = HttpApiBuilder.group(InstanceHttpApi, "comm
             return Effect.fail(new CommitMessageNoChangesError({ message: defect.message }))
           }
           if (defect instanceof Error) {
+            trackClientFlowFailure("commit_message", "generation_failed")
             return Effect.fail(new CommitMessageFailedError({ message: defect.message }))
           }
           return Effect.die(defect)
