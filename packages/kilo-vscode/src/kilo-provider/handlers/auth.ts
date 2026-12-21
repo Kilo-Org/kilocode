@@ -631,10 +631,11 @@ async function failLogin(
     return
   }
   const seconds = retryDelay(error)
+  const reason = loginFailureReason(error)
   const failure: DeviceAuthFailedMessage =
     seconds === undefined
-      ? { type: "deviceAuthFailed", error: loginFailureMessage(error) }
-      : { type: "deviceAuthFailed", retryAfterSeconds: seconds }
+      ? { type: "deviceAuthFailed", error: loginFailureMessage(error), ...(reason ? { reason } : {}) }
+      : { type: "deviceAuthFailed", retryAfterSeconds: seconds, ...(reason ? { reason } : {}) }
   ctx.postMessage(failure)
 }
 
@@ -654,6 +655,15 @@ const LOGIN_FAILURE_MESSAGES: Record<string, string> = {
   cancelled: "Kilo sign-in was cancelled.",
   rate_limited: "Kilo sign-in is rate-limited. Wait a moment and try again.",
   unavailable: "Kilo sign-in is temporarily unavailable. Try again.",
+}
+
+function loginFailureReason(error: unknown): string | undefined {
+  const body = errorBody(error)
+  if ((body?.name === "BadRequest" || body?.name === "ProviderAuthOauthCallbackFailed") && record(body.data)) {
+    if (typeof body.data.reason === "string" && body.data.reason.trim()) return body.data.reason.trim()
+  }
+  if (alreadySignedIn(error)) return "already_signed_in"
+  return undefined
 }
 
 function loginFailureMessage(error: unknown): string {
@@ -802,10 +812,17 @@ export async function handleLogout(ctx: AuthContext): Promise<boolean> {
 
   console.log("[Kilo New] KiloProvider: 🚪 Logged out successfully")
   // Every surface drops the account on the confirmed CLI state itself, so no panel keeps showing it when the
-  // cleanup that follows cannot complete.
+  // cleanup that follows cannot complete. Also settle any stale device-auth error/confirmation card so the
+  // user immediately sees the clean Sign In state after signing out from an error card or Command Palette.
   const cleared = { type: "profileData", data: null }
-  if (ctx.broadcastProfile) ctx.broadcastProfile(cleared)
-  else ctx.postMessage(cleared)
+  const settled = { type: "deviceAuthCancelled" }
+  if (ctx.broadcastProfile) {
+    ctx.broadcastProfile(cleared)
+    ctx.broadcastProfile(settled)
+  } else {
+    ctx.postMessage(cleared)
+    ctx.postMessage(settled)
+  }
   await forgetOrganization(ctx)
 
   ctx.invalidateProviderUsage()
@@ -1202,6 +1219,12 @@ export function legacyLogin(status: unknown): boolean {
   return uts.state === "signed_out" || (uts.state === "failed" && uts.version === null)
 }
 
+function expiredLogin(status: unknown): boolean {
+  if (!record(status)) return false
+  if (status.type === "oauth") return true
+  return record(status.uts) && status.uts.state === "failed" && status.uts.reason === "inactive"
+}
+
 /** Publish profile status without overwriting details owned by a newer account transition. */
 export async function sendProfile(
   client: KiloClient,
@@ -1223,6 +1246,6 @@ export async function sendProfile(
   post({ type: "profileData", data: null })
   const auth = await client.kilo.authStatus().catch(() => undefined)
   if (canPublish?.() === false) return
-  if (auth?.data?.type === "oauth") post({ type: "profileStatus", status: "expired" })
+  if (expiredLogin(auth?.data)) post({ type: "profileStatus", status: "expired" })
   if (legacyLogin(auth?.data)) notifyLegacyLogin?.()
 }

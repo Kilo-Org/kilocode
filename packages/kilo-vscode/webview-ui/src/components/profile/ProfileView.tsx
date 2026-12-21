@@ -399,9 +399,11 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     expiresIn={pendingAuth()?.expiresIn}
                     error={failedAuth()?.error}
                     retryAfterSeconds={failedAuth()?.retryAfterSeconds}
+                    reason={failedAuth()?.reason}
                     kind={props.deviceAuth.kind}
                     onCancel={handleCancelLogin}
                     onRetry={props.deviceAuth.kind === "reconnect" ? reconnect : handleLogin}
+                    onLogout={handleLogout}
                   />
                 </Show>
               </div>

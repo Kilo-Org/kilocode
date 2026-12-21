@@ -5806,6 +5806,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     await handleLogout(this.authCtx)
   }
 
+  /** Sign out from a VS Code command even if no Kilo webview has started the shared CLI backend yet. */
+  public async signOut(): Promise<boolean> {
+    if (!this.client) await this.connectionService.connect(this.settingsDirectory())
+    return handleLogout(this.authCtx)
+  }
+
   private profileCurrent(client: KiloClient): () => boolean {
     const generation = accountGeneration()
     const scope = accountScope()

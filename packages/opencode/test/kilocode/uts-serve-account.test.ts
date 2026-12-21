@@ -7,7 +7,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileCredentials } from "../../src/kilocode/account/file"
-import { revokeAccount, selectPolicyOrganization, type LocalAccount } from "../../src/kilocode/account/local"
+import {
+  retireInactiveAccount,
+  revokeAccount,
+  selectPolicyOrganization,
+  type LocalAccount,
+} from "../../src/kilocode/account/local"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -3082,4 +3087,125 @@ test("selecting Personal after an admin lifts an org lock clears organizationReq
   const res = await managed.gateway(afterVer, "http://localhost:3010/api/v1/models", {})
   expect(res.status).toBe(200)
   expect(gatewayCalls).toBe(1)
+})
+
+test("start retires a confirmed-inactive stored grant instead of failing with already_signed_in", async () => {
+  const { account, issuer, issued, events, storeState } = fixture()
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const nextGrant = { sub: "replacement-subject", sid: nextSid, refresh: nextRefresh, key: "next-key" }
+
+  const first = await account.start("device")
+  const firstDone = account.complete(first.attemptID)
+  issued.resolve(grant)
+  await firstDone
+  expect(storeState.record).toMatchObject({ phase: "active", grant })
+
+  // Issuer revokes the stored grant; profile reads fail inactive while disk still holds phase: "active".
+  let live = false
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    return live
+  }
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+
+  // Starting a fresh login introspects outside the lock, revokes/clears the dead record, and opens enrollment.
+  const secondIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (flow, _key, display) => {
+    events.push(flow)
+    display({ kind: "device", url: "http://localhost:8800/device", code: "WXYZ-2345", expiresAt: Date.now() + 60_000 })
+    return secondIssued.promise
+  }
+  const second = await account.start("device")
+  expect(second.instructions).toBe("Open URL and enter code: WXYZ-2345")
+  expect(events).toContain("revoke")
+
+  live = true
+  const secondDone = account.complete(second.attemptID)
+  secondIssued.resolve(nextGrant)
+  await secondDone
+  expect(storeState.record).toMatchObject({ phase: "active", grant: nextGrant })
+})
+
+test("start keeps refusing with already_signed_in when introspection fails transiently", async () => {
+  const { account, issuer, issued, events, storeState } = fixture()
+  const first = await account.start("device")
+  const firstDone = account.complete(first.attemptID)
+  issued.resolve(grant)
+  await firstDone
+
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    throw new AccountError("Issuer HTTP 503", "unavailable")
+  }
+  await expect(account.start("device")).rejects.toMatchObject({ reason: "already_signed_in" })
+  expect(events).not.toContain("revoke")
+  expect(storeState.record).toMatchObject({ phase: "active", grant })
+})
+
+test("retireInactiveAccount does not evict a newer grant written while introspection is in flight", async () => {
+  const { store, storeState, issuer, events } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  const introspecting = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<boolean>()
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    introspecting.resolve()
+    return release.promise
+  }
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+
+  const retiring = retireInactiveAccount(run, new AbortController().signal)
+  await introspecting.promise
+
+  // Another process replaced the record before introspection returned false.
+  const newer = { ...grant, key: "newer-key" }
+  storeState.record = { phase: "active", grant: newer }
+  storeState.version = "v2"
+  release.resolve(false)
+  await retiring
+
+  expect(events).not.toContain("revoke")
+  expect(storeState.record).toMatchObject({ phase: "active", grant: newer })
+})
+
+test("reconnect preserves verifiedSubject enforcement after retiring an inactive grant", async () => {
+  const { account, issuer, issued, storeState } = fixture()
+  const first = await account.start("device")
+  const firstDone = account.complete(first.attemptID)
+  issued.resolve(grant)
+  await firstDone
+  expect(storeState.subject).toBe(sub)
+
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    return false
+  }
+  const mismatch = Promise.withResolvers<typeof grant>()
+  const otherSid = randomUUID()
+  const otherRefresh =
+    "kilo_rt_" +
+    Buffer.from(otherSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "QRST-6789", expiresAt: Date.now() + 60_000 })
+    return mismatch.promise
+  }
+  issuer.revoke = async () => {}
+
+  const challenge = await account.reconnect("device")
+  const completed = account.complete(challenge.attemptID)
+  mismatch.resolve({ sub: "different-subject", sid: otherSid, refresh: otherRefresh, key: "other-key" })
+  await expect(completed).rejects.toMatchObject({ reason: "account_mismatch" })
 })

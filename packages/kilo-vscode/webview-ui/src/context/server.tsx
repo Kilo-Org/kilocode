@@ -242,10 +242,20 @@ export const ServerProvider: ParentComponent = (props) => {
           const kind = deviceAuth().kind
           nextFlow()
           if ("retryAfterSeconds" in message) {
-            setDeviceAuth({ status: "error", kind, retryAfterSeconds: message.retryAfterSeconds })
+            setDeviceAuth({
+              status: "error",
+              kind,
+              retryAfterSeconds: message.retryAfterSeconds,
+              ...(message.reason ? { reason: message.reason } : {}),
+            })
           } else {
             console.log("[Kilo New] Device auth failed:", message.error)
-            setDeviceAuth({ status: "error", kind, error: message.error })
+            setDeviceAuth({
+              status: "error",
+              kind,
+              error: message.error,
+              ...(message.reason ? { reason: message.reason } : {}),
+            })
           }
           break
         }

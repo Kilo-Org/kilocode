@@ -148,6 +148,11 @@
         "icon": "$(account)"
       },
       {
+        "command": "kilo-code.new.signOut",
+        "title": "Sign Out",
+        "category": "Kilo Code"
+      },
+      {
         "command": "kilo-code.new.settingsButtonClicked",
         "title": "Settings",
         "category": "Kilo Code",

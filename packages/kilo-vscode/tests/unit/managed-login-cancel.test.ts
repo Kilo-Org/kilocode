@@ -540,10 +540,30 @@ describe("managed sign-in cancellation races", () => {
       })
       authorize.promise = Promise.reject(err)
       await handleLogin(site.ctx, 1, () => 1)
-      const msg = site.posted.at(-1) as { type: string; error?: string }
+      const msg = site.posted.at(-1) as { type: string; error?: string; reason?: string }
       expect(msg.type).toBe("deviceAuthFailed")
+      expect(msg.reason).toBe(reason)
       expect(msg.error).not.toBe("BadRequest")
       expect(msg.error).toMatch(expected)
     }
+  })
+
+  test("confirmed logout settles any stale device-auth error card", async () => {
+    resetAccountForTests()
+    const posted: unknown[] = []
+    const ctx = loginContext(
+      {
+        auth: { remove: () => Promise.resolve(true) },
+        kilo: {
+          authStatus: () =>
+            Promise.resolve({ data: { authenticated: false, uts: { state: "signed_out", version: null } } }),
+        },
+        global: { dispose: () => Promise.resolve() },
+      },
+      posted,
+    )
+    expect(await handleLogout(ctx)).toBe(true)
+    expect(posted).toContainEqual({ type: "profileData", data: null })
+    expect(posted).toContainEqual({ type: "deviceAuthCancelled" })
   })
 })

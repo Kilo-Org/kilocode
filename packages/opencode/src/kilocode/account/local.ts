@@ -80,6 +80,33 @@ export function accountVersionStamp(version: string) {
   return createHash("sha256").update("kilo-managed-account:v1:").update(version).digest("base64url")
 }
 
+/**
+ * Retires a stored `active` grant that the issuer authoritatively reports inactive before a new
+ * enrollment begins. Introspection runs outside the store lock, and revocation is fenced on the
+ * exact store version read so a concurrent sign-in can never be evicted.
+ */
+export async function retireInactiveAccount(run: LocalAccount, signal: AbortSignal): Promise<void> {
+  const snapshot = await run(async (store, oauth) => {
+    const version = store.version()
+    if (version === null) return undefined
+    const record = await store.read(signal)
+    return record?.phase === "active" ? { grant: record.grant, version, oauth } : undefined
+  })
+  if (!snapshot) return
+  let active: boolean
+  try {
+    active = await snapshot.oauth.status(snapshot.grant, signal)
+  } catch {
+    signal.throwIfAborted()
+    return
+  }
+  if (active) return
+  await run(async (store, oauth) => {
+    if (store.version() !== snapshot.version) return
+    await revokeAccount(store, oauth, signal)
+  })
+}
+
 export async function enroll<T>(
   store: AccountStore,
   oauth: AccountClient,

@@ -689,6 +689,17 @@ export async function activate(context: vscode.ExtensionContext) {
         opts?.login === true ? "login" : undefined,
       )
     }),
+    vscode.commands.registerCommand("kilo-code.new.signOut", async () => {
+      try {
+        const ok = await (activeTabProvider() ?? provider).signOut()
+        if (ok) void vscode.window.showInformationMessage(vscode.l10n.t("Signed out of Kilo."))
+        else void vscode.window.showErrorMessage(vscode.l10n.t("Failed to sign out of Kilo."))
+      } catch (error) {
+        void vscode.window.showErrorMessage(
+          vscode.l10n.t("Failed to sign out of Kilo: {0}", error instanceof Error ? error.message : String(error)),
+        )
+      }
+    }),
     vscode.commands.registerCommand("kilo-code.new.settingsButtonClicked", (tab?: string, projectId?: string) => {
       settingsEditorProvider.openPanel("settings", tab, projectId)
     }),
