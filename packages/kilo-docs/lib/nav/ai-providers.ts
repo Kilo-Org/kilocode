@@ -36,6 +36,7 @@ export const AiProvidersNav: NavSection[] = [
       { href: "/ai-providers/requesty", children: "Requesty" },
       { href: "/ai-providers/daoxe", children: "DaoXE" },
       { href: "/ai-providers/unbound", children: "Unbound" },
+      { href: "/ai-providers/bullmodel", children: "BullModel" },
       { href: "/ai-providers/zenmux", children: "ZenMux" },
       {
         href: "/ai-providers/vercel-ai-gateway",
