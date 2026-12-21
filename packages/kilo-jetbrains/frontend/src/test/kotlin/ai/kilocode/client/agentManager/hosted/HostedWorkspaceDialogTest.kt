@@ -827,6 +827,17 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         assertEmpty(selection.saves)
     }
 
+    fun `test manage profiles opens organization Cloud settings for the active organization`() {
+        val urls = mutableListOf<String>()
+        signIn()
+        open(browse = { urls.add(it) })
+        ready()
+
+        edt { manage().doClick() }
+
+        assertEquals(listOf("https://app.kilo.ai/organizations/org-1/cloud?settings=profiles"), urls)
+    }
+
     fun `test use default returns to the personal default`() {
         open(profiles = profiles.copy(items = profileItems.mapIndexed { index, item ->
             item.copy(isPersonalDefault = index == 0)

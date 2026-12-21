@@ -39,8 +39,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import java.awt.Component
+import java.net.URLEncoder
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JComponent
+
+internal fun hostedProfilesUrl(organizationID: String?): String = if (organizationID.isNullOrBlank()) {
+    "https://app.kilo.ai/cloud?settings=profiles"
+} else {
+    "https://app.kilo.ai/organizations/${URLEncoder.encode(organizationID, Charsets.UTF_8)}/cloud?settings=profiles"
+}
 
 internal data class HostedCreatePlan(
     val prompt: String,
@@ -146,7 +153,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         }
     }
     private val manage = HyperlinkLabel(KiloBundle.message("hosted.workspace.dialog.profile.manage")).apply {
-        addHyperlinkListener { browse("https://app.kilo.ai/cloud?settings=profiles") }
+        addHyperlinkListener {
+            val org = app.state.value.hostedScope()?.organizationID
+            browse(hostedProfilesUrl(org))
+        }
     }
     private val authorization = EditorNotificationPanel(EditorNotificationPanel.Status.Warning).apply {
         isVisible = false

@@ -7,10 +7,10 @@ import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
-import com.intellij.icons.AllIcons
 import com.intellij.ui.CollectionListModel
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.util.ui.JBUI
 import java.awt.Color
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -51,6 +51,9 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
     private fun popup(): PickerPopup<HostedWorkspaceRepositoryDto> {
         val data = CollectionListModel<HostedWorkspaceRepositoryDto>()
         val label = JBLabel()
+        val hint = JBLabel().apply {
+            border = JBUI.Borders.emptyLeft(JBUI.CurrentTheme.ActionsList.elementIconGap())
+        }
         return PickerPopup(
             anchor = component,
             placement = PickerPopup.Placement.BELOW,
@@ -61,6 +64,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
                 checked = { it.id in selected },
                 sectionTitle = { _, _ -> null },
                 content = label,
+                trailing = hint,
             ) {
                 @RequiresEdt
                 override fun update(
@@ -69,7 +73,9 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
                 ) {
                     label.text = value.fullName
                     label.foreground = if (value.id in this@HostedRepositoryPicker.selected || canAdd()) foreground else weak
-                    label.icon = AllIcons.Nodes.Locked.takeIf { value.isPrivate }
+                    hint.text = KiloBundle.message("hosted.workspace.repositories.public").takeUnless { value.isPrivate }.orEmpty()
+                    hint.foreground = weak
+                    hint.isVisible = !value.isPrivate
                 }
             },
             key = { it.id },
