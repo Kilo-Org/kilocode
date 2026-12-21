@@ -605,6 +605,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private cachedProviderUsageMessage: { type: "providerUsageLoaded"; data: ProviderUsage } | null = null
   private providerUsageGeneration = 0
   private pendingKiloModel: { modelID?: string; agent?: string } | null = null
+  private activeModel: { providerID: string; modelID: string } | undefined
   private pendingReviewComments: { comments: unknown[]; autoSend: boolean; sessionID?: string }[] = []
   private reviewCommentsHandler: ReviewCommentsHandler | undefined
   private readyResolvers: (() => void)[] = []
@@ -5201,6 +5202,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.costs.removeMessageCost(id)
   }
 
+  public getActiveModel(): { providerID: string; modelID: string } | undefined {
+    return this.activeModel
+  }
+
   private async handleSendMessage(
     text: string,
     messageID?: string,
@@ -5217,6 +5222,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     browserFeedback?: BrowserFeedbackData,
     injectedTitle?: string,
   ): Promise<void> {
+    if (providerID && modelID) this.activeModel = { providerID, modelID }
     if (!this.client) {
       this.postMessage({
         type: "sendMessageFailed",

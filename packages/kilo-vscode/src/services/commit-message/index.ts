@@ -32,6 +32,7 @@ function findRepository(repositories: GitRepository[], arg?: vscode.SourceContro
 export function registerCommitMessageService(
   context: vscode.ExtensionContext,
   connectionService: KiloConnectionService,
+  getModel?: () => { providerID: string; modelID: string } | undefined,
 ): vscode.Disposable[] {
   const command = vscode.commands.registerCommand(
     "kilo-code.new.generateCommitMessage",
@@ -94,10 +95,17 @@ export function registerCommitMessageService(
             }, timeout)
 
             try {
-              const { data } = await client.commitMessage.generate(
-                { path, selectedFiles: undefined, previousMessage, language: getCommitMessageLanguage(vscode) },
-                { throwOnError: true, signal: controller.signal },
-              )
+            const active = getModel?.()
+            const { data } = await client.commitMessage.generate(
+              {
+                path,
+                selectedFiles: undefined,
+                previousMessage,
+                language: getCommitMessageLanguage(vscode),
+                ...(active ? { providerID: active.providerID, modelID: active.modelID } : {}),
+              },
+              { throwOnError: true, signal: controller.signal },
+            )
               const message = data.message
               repository.inputBox.value = message
               lastGeneratedMessage = message
