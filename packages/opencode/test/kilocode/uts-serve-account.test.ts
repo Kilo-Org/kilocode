@@ -78,6 +78,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async rememberPolicy() { throw new Error("unexpected policy grant") },
     async cachePolicy() { throw new Error("unexpected policy cache") },
     async cachedPolicy() { return undefined },
+    latestCachedOrganization() { return undefined },
     evictPolicy() { throw new Error("unexpected policy eviction") },
     windowOrganization() { return undefined },
     rememberWindowOrganization() {},
