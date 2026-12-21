@@ -42,9 +42,9 @@ jobs:
   validate:
     permissions:
       contents: read
-    uses: Kilo-Org/cloud/.github/workflows/validate-env-vars.yml@90c751765ddf8bb920f82646119e8d2e812a63ff
+    uses: Kilo-Org/cloud/.github/workflows/validate-env-vars.yml@1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
     with:
-      engine_ref: 90c751765ddf8bb920f82646119e8d2e812a63ff
+      engine_ref: 1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
       manifest_path: config/env
       visibility: public
       source_sha: ${{ github.sha }}
@@ -65,7 +65,7 @@ jobs:
     uses: Kilo-Org/cloud/.github/workflows/reconcile-env-vars.yml@main
     with:
       mode: apply
-      engine_ref: 90c751765ddf8bb920f82646119e8d2e812a63ff
+      engine_ref: 1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
       manifest_path: config/env
       visibility: public
       kind: vercel
@@ -90,7 +90,7 @@ jobs:
     uses: Kilo-Org/cloud/.github/workflows/reconcile-env-vars.yml@main
     with:
       mode: plan
-      engine_ref: 90c751765ddf8bb920f82646119e8d2e812a63ff
+      engine_ref: 1a48dbbadce3feee277a9ee6b265b8dab8a9d0b4
       manifest_path: config/env
       visibility: public
       kind: vercel
