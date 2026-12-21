@@ -7,7 +7,7 @@ description: "Connect a third-party app to the Kilo AI Gateway on behalf of a us
 
 This guide is for an external app that acts for a user's Kilo account and calls the Kilo AI Gateway. Instead of asking the user to create and paste an API key, your app sends the user through an OAuth 2.1 authorization flow and receives short-lived access tokens.
 
-For self-service integrations, there is nothing to register: there is no client secret, no dynamic client registration, and no app review step. Your `client_id` is the HTTPS URL of a JSON file you host, called a Client ID Metadata Document (CIMD). Kilo fetches that file when a user starts the flow. (Kilo-assigned partner client IDs use their assigned redirect rules without hosting a metadata document and still show the full browser consent review on reconnect; otherwise they follow the same OAuth 2.1, PKCE, device code, scope, refresh, and revocation contract below.)
+For self-service integrations, there is no client secret and no app review step. Hosted and cross-platform apps publish a Client ID Metadata Document (CIMD) at an HTTPS URL and pass that URL as `client_id`; Kilo fetches that file when a user starts the flow. Local apps and MCP harnesses that do not host a metadata document can instead use loopback-only RFC 7591 dynamic client registration at `POST https://uts.kiloapps.io/register`. (Kilo-assigned partner client IDs use their assigned redirect rules without hosting a metadata document and still show the full browser consent review on reconnect; otherwise they follow the same OAuth 2.1, PKCE, device code, scope, refresh, and revocation contract below.)
 
 ## Flow at a glance
 
@@ -47,6 +47,7 @@ The authorization server metadata reports:
 | `pushed_authorization_request_endpoint` | `https://uts.kiloapps.io/par` |
 | `token_endpoint` | `https://uts.kiloapps.io/token` |
 | `revocation_endpoint` | `https://uts.kiloapps.io/revoke` |
+| `registration_endpoint` | `https://uts.kiloapps.io/register` |
 | `device_authorization_endpoint` | `https://uts.kiloapps.io/device_authorization` |
 | `grant_types_supported` | `["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code", "urn:ietf:params:oauth:grant-type:token-exchange", "urn:ietf:params:oauth:grant-type:jwt-bearer"]` |
 | `response_types_supported` | `["code"]` |
@@ -731,10 +732,19 @@ UTS is an OpenID Connect Core 1.0 provider for third-party public clients using 
 - **UserInfo:** Call `GET` or `POST https://uts.kiloapps.io/userinfo` with `Authorization: Bearer <oidc_access_token>` (CORS-enabled with `Cache-Control: no-store`). The endpoint verifies live account, grant family, and signing-key revocation status on every request and returns `{ "sub": "..." }` (plus `"email"` and `"email_verified"` when `email` was granted). Passing an `id_token` or a gateway access token returns `401`.
 - **Prompt & freshness:** `prompt=none` returns `login_required`, `consent_required`, or `interaction_required` without showing UI (redirecting back only to HTTPS redirects on the `client_id`'s origin for discovered CIMD clients per RFC 9700 §4.11.2). `prompt=login` and `max_age` force a fresh browser authentication; `prompt=consent` forces consent review. Standalone `prompt=create` starts user registration and must not be combined with other `prompt` values.
 
+## Loopback-only dynamic client registration (`POST /register`)
+
+Local OAuth and MCP clients that do not host a Client ID Metadata Document can register dynamically via RFC 7591:
+
+- **Request:** `POST https://uts.kiloapps.io/register` with `Content-Type: application/json` (`<= 8 KiB`). This endpoint is for native and local clients and does not emit wildcard CORS headers.
+- **Loopback redirect URIs only:** `redirect_uris` is required and must list `1` to `8` canonical `http:` loopback URIs on `127.0.0.1`, `[::1]`, or `localhost` (each `<= 512` characters, no fragment or credentials). Any non-loopback redirect URI (including `https:` or custom schemes) fails with `400 invalid_redirect_uri`. Ephemeral loopback ports are matched at `/authorize` per RFC 8252 §7.3.
+- **Public PKCE clients only:** `token_endpoint_auth_method` must be `"none"` (or omitted), and `client_secret` is rejected (`400 invalid_client_metadata`). `response_types` must be `["code"]`. Omitted `grant_types` defaults to `["authorization_code"]` per RFC 7591 §2; include `"refresh_token"` explicitly to receive rotating refresh tokens (`device_code` is not allowed).
+- **Response & lifecycle:** Returns `201 Created` (`Cache-Control: no-store`) with a server-assigned `https://uts.kiloapps.io/oauth/dcr/<uuid>` `client_id`. Registration is rate-limited (`10/min` per IPv4 `/24` or IPv6 `/48` and `60/min` per isolate). Unconsented registrations are pruned after ~24 hours; consented registrations are retained with their consent audit history and labeled as unverified local apps on the consent, confirm, and `/signin/apps` pages.
+
 ## Current limitations
 
 - **OIDC scope subset.** UTS supports `openid` and `email` (`sub`, `email`, `email_verified`, `auth_time`, `amr`, `acr`, `nonce`, `at_hash`), plus RP-Initiated Logout (`end_session_endpoint`). It does not serve the `profile` scope, JWT request objects (`request`), the `claims` request parameter, or back-channel logout push delivery (`backchannel_logout_supported: false`).
-- **Public clients only.** There is no dynamic client registration at `/register`, no developer portal, no confidential client, no `client_secret`, and no `client_credentials` grant.
+- **Public clients only.** Dynamic client registration at `/register` accepts loopback-only public clients; there is no developer portal, no confidential third-party client, no `client_secret`, and no non-loopback DCR.
 - **Third-party scopes.** Third-party clients can request `kilo-gateway:inference`, `kilo-gateway:profile.read`, `openid`, and `email` (with `openid`). Other gateway and account scopes belong to Kilo's own clients and return `invalid_scope`.
 - **No DPoP for third-party clients.** Do not send a `DPoP` header or `dpop_jkt`. The discovery metadata does not advertise `dpop_signing_alg_values_supported` for third-party use.
 - **No implicit or hybrid flow.** `response_type` must be `code`, and PKCE `S256` is mandatory.
