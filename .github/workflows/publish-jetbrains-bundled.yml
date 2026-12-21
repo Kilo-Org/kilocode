@@ -24,19 +24,26 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  validate:
+  # The signing key, its certificate chain and password come from the STS bundle of
+  # ci-kilocode-release-jetbrains, which needs environment release-jetbrains (main only), a
+  # workflow_dispatch run on main and id-token: write. Validation runs first from trusted main with
+  # an STS-minted read-only members token to verify independent @Kilo-Org/cloud-codeowners PR
+  # approval before any signing secret is read. Read .github/actions/kilo-credentials/README.md
+  # before adding or moving a step.
+  bundle:
     if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    environment: release-jetbrains
     permissions:
-      contents: read
+      actions: read
+      artifact-metadata: write
+      attestations: write
+      contents: write
+      id-token: write
       pull-requests: read
     outputs:
       version: ${{ steps.release.outputs.version }}
       kind: ${{ steps.release.outputs.kind }}
-      tag: ${{ steps.release.outputs.tag }}
-      commit: ${{ steps.release.outputs.commit }}
-      channel: ${{ steps.release.outputs.marketplace_channel }}
-      merge: ${{ steps.release.outputs.merge }}
     steps:
       - name: Require main
         run: |
@@ -45,17 +52,18 @@ jobs:
             exit 1
           fi
 
+      # Validation runs from main, never from the commit named in the inputs.
       - name: Checkout trusted validation scripts
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
         env: { BLACKSMITH_VM_ID: "" }
         with:
-          fetch-depth: 0
-          ref: main
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Setup Bun for validation
         uses: ./.github/actions/setup-bun
         with:
-          cache: false # validate's outputs choose what bundle signs
+          cache: false # job holds write scopes, id-token and signing secrets
 
       # Checks the PR with the job token before any of its files are checked out.
       - name: Check the release PR
@@ -87,55 +95,38 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.merge_commit }}
 
+      # GITHUB_TOKEN cannot read private org team membership. STS mints a short-lived
+      # read-only members token under ci-kilocode-release-jetbrains before any signing
+      # secret is read, so jetbrains-release-validate.ts enforces two-person
+      # @Kilo-Org/cloud-codeowners PR approval directly.
+      - name: Mint an org membership token
+        id: member-token
+        uses: ./.github/actions/sts-github-app-token
+        with:
+          repositories: Kilo-Org/kilocode
+          permissions: |
+            members: read
+
       # Runs from the trusted checkout: release/ is only read through git and
       # file reads, so nothing in it (bunfig.toml, scripts) is executed.
+      # Requires a merged, labeled release PR into main with an independent
+      # @Kilo-Org/cloud-codeowners APPROVED review on its final head commit,
+      # whose merge commit and tag commit are both on main. Only that commit is
+      # built and signed below.
       - name: Validate release PR and tag
         id: release
         run: bun script/jetbrains-release-validate.ts --dir release --pr "$PR_NUMBER" --merge "$MERGE_COMMIT"
         env:
           GH_TOKEN: ${{ github.token }}
+          MEMBER_TOKEN: ${{ steps.member-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.pr }}
           MERGE_COMMIT: ${{ inputs.merge_commit }}
 
-  # The signing key, its certificate chain and password come from the STS bundle of
-  # ci-kilocode-release-jetbrains, which needs environment release-jetbrains (main only), a
-  # workflow_dispatch run on main and id-token: write. Read .github/actions/kilo-credentials/README.md
-  # before adding or moving a step.
-  bundle:
-    needs: validate
-    if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    environment: release-jetbrains
-    permissions:
-      actions: read
-      artifact-metadata: write
-      attestations: write
-      contents: write
-      id-token: write
-    outputs:
-      version: ${{ needs.validate.outputs.version }}
-      kind: ${{ needs.validate.outputs.kind }}
-    steps:
-      - name: Require main
-        run: |
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "::error::Run publish-jetbrains-bundled from main (got $GITHUB_REF). Nothing was built."
-            exit 1
-          fi
-
-      - name: Checkout merged release PR metadata
-        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
-        env: { BLACKSMITH_VM_ID: "" }
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          ref: ${{ needs.validate.outputs.merge }}
-
       - name: Save reviewed release metadata
         run: |
-          cp packages/kilo-jetbrains/CHANGELOG.md "$RUNNER_TEMP/jetbrains-CHANGELOG.md"
-          cp packages/kilo-jetbrains/gradle.properties "$RUNNER_TEMP/jetbrains-gradle.properties"
+          cp release/packages/kilo-jetbrains/CHANGELOG.md "$RUNNER_TEMP/jetbrains-CHANGELOG.md"
+          cp release/packages/kilo-jetbrains/gradle.properties "$RUNNER_TEMP/jetbrains-gradle.properties"
 
       # The validated commit, not the tag name: a tag moved after validation
       # is not picked up. The tag name is only used to name the release.
@@ -144,7 +135,7 @@ jobs:
         env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
-          ref: ${{ needs.validate.outputs.commit }}
+          ref: ${{ steps.release.outputs.commit }}
           persist-credentials: false
 
       - name: Restore reviewed release metadata
@@ -216,8 +207,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.validate.outputs.version }}
-          CHANNEL: ${{ needs.validate.outputs.channel }}
+          VERSION: ${{ steps.release.outputs.version }}
+          CHANNEL: ${{ steps.release.outputs.marketplace_channel }}
           JETBRAINS_PRIVATE_KEY_FILE: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_PRIVATE_KEY_FILE }}
           JETBRAINS_CERTIFICATE_CHAIN_FILE: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_CERTIFICATE_CHAIN_FILE }}
           JETBRAINS_PRIVATE_KEY_PASSWORD: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_PRIVATE_KEY_PASSWORD }}
@@ -245,7 +236,7 @@ jobs:
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
           echo "path=$dest" >> "$GITHUB_OUTPUT"
         env:
-          VERSION: ${{ needs.validate.outputs.version }}
+          VERSION: ${{ steps.release.outputs.version }}
 
       # One release publishes two plugin artifacts from two workflows, so the
       # already-published lean manifest is pulled back in and merged. Without it
@@ -275,7 +266,7 @@ jobs:
           done
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.validate.outputs.tag }}
+          TAG: ${{ steps.release.outputs.tag }}
 
       # The bundled ZIP embeds all six CLI builds, so its evidence is generated
       # separately from the lean plugin and merged into the same release manifest.
@@ -294,10 +285,10 @@ jobs:
           echo "name=$(basename "$ARCHIVE")" >> "$GITHUB_OUTPUT"
         env:
           ARCHIVE: ${{ steps.archive.outputs.path }}
-          VERSION: ${{ needs.validate.outputs.version }}
-          CHANNEL: ${{ needs.validate.outputs.channel }}
-          TAG: ${{ needs.validate.outputs.tag }}
-          MERGE_COMMIT: ${{ needs.validate.outputs.merge }}
+          VERSION: ${{ steps.release.outputs.version }}
+          CHANNEL: ${{ steps.release.outputs.marketplace_channel }}
+          TAG: ${{ steps.release.outputs.tag }}
+          MERGE_COMMIT: ${{ steps.release.outputs.merge }}
           SBOM_ENFORCE: ${{ vars.SBOM_ENFORCE }}
 
       - name: Attest bundled plugin SBOM
@@ -320,8 +311,8 @@ jobs:
           gh release upload "$TAG" "$ARCHIVE" $EVIDENCE --clobber --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.validate.outputs.tag }}
-          COMMIT: ${{ needs.validate.outputs.commit }}
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT: ${{ steps.release.outputs.commit }}
           ARCHIVE: ${{ steps.archive.outputs.path }}
           EVIDENCE: ${{ steps.sbom.outputs.sidecar }} packages/kilo-jetbrains/build/release/jetbrains-sbom-evidence.json packages/kilo-jetbrains/build/release/kilo-jetbrains-SHA256SUMS
 
@@ -336,11 +327,11 @@ jobs:
           echo "url=$url" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.validate.outputs.tag }}
+          TAG: ${{ steps.release.outputs.tag }}
           ASSET: ${{ steps.archive.outputs.asset }}
 
       - name: Generate stable plugin repository XML
-        if: needs.validate.outputs.kind == 'stable'
+        if: steps.release.outputs.kind == 'stable'
         run: |
           mkdir -p pages/jetbrains
           python3 <<'PY'
@@ -411,13 +402,13 @@ jobs:
         env:
           ARCHIVE: ${{ steps.archive.outputs.path }}
           ASSET_URL: ${{ steps.asset.outputs.url }}
-          VERSION: ${{ needs.validate.outputs.version }}
+          VERSION: ${{ steps.release.outputs.version }}
 
       - name: Upload stable Pages source
-        if: needs.validate.outputs.kind == 'stable'
+        if: steps.release.outputs.kind == 'stable'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: jetbrains-pages-${{ needs.validate.outputs.version }}
+          name: jetbrains-pages-${{ steps.release.outputs.version }}
           path: pages
           if-no-files-found: error
 
@@ -425,7 +416,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: kilo-jetbrains-bundled-${{ needs.validate.outputs.version }}
+          name: kilo-jetbrains-bundled-${{ steps.release.outputs.version }}
           path: |
             packages/kilo-jetbrains/build/release/*.zip
             packages/kilo-jetbrains/build/release/*.cdx.json

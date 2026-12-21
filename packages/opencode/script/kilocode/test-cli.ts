@@ -6,6 +6,15 @@ import crypto from "crypto"
 
 export namespace TestCli {
   export const ENV = "KILO_TEST_CLI_PATH"
+  export const NATIVE = "KILO_TEST_NATIVE_CLI_PATH"
+
+  export function command(fallback: { bin: string; args: string[] }) {
+    const bin = process.env[NATIVE]
+    if (bin) return { bin, args: [] }
+    const entry = process.env[ENV]
+    if (entry) return { bin: process.execPath, args: ["run", entry] }
+    return fallback
+  }
 
   async function fingerprint(root: string): Promise<string> {
     const hash = crypto.createHash("sha256")

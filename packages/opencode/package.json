@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "version": "7.8.44",
+  "version": "7.10.0",
   "name": "@kilocode/cli",
   "type": "module",
   "license": "MIT",
@@ -178,6 +178,7 @@
     "tree-sitter-bash": "0.25.0",
     "tree-sitter-powershell": "0.25.10",
     "tree-sitter-wasms": "^0.1.12",
+    "tree-sitter-zsh": "0.64.3",
     "turndown": "7.2.0",
     "ulid": "catalog:",
     "venice-ai-sdk-provider": "2.1.1",

@@ -281,6 +281,7 @@ export type KiloManagedAccountError = {
     | "already_signed_in"
     | "account_busy"
     | "account_mismatch"
+    | "browser_unavailable"
     | "cancelled"
     | "denied"
     | "expired"
@@ -293,10 +294,12 @@ export type KiloManagedAccountError = {
     | "unavailable"
     | "sign_in_in_progress"
     | "not_available_in_this_mode"
+    | "organization_access_blocked"
     | "rate_limited"
     | "reconnect_required"
     | "pending"
   retryAfterSeconds?: number
+  message?: string
 }
 
 export type MoveSessionError = {
@@ -3402,6 +3405,7 @@ export type ProviderAuthError1 = {
       | "already_signed_in"
       | "account_busy"
       | "account_mismatch"
+      | "browser_unavailable"
       | "cancelled"
       | "denied"
       | "expired"
@@ -3414,6 +3418,7 @@ export type ProviderAuthError1 = {
       | "unavailable"
       | "sign_in_in_progress"
       | "not_available_in_this_mode"
+      | "organization_access_blocked"
       | "rate_limited"
       | "reconnect_required"
   }
@@ -4375,6 +4380,10 @@ export type KiloWorkDenied = {
 
 export type EffectHttpApiErrorUnauthorized = {
   _tag: "Unauthorized"
+}
+
+export type CloudSessionInvalidResponse = {
+  error: "invalid_cloud_session_response"
 }
 
 export type CloudSessionImportError = {
@@ -9141,6 +9150,11 @@ export type ModelCost = {
   }
 }
 
+export type ModelFact = {
+  label: string
+  value: string
+}
+
 export type ModelV2Info = {
   id: string
   providerID: string
@@ -9177,6 +9191,9 @@ export type ModelV2Info = {
     input?: number
     output: number
   }
+  description?: string
+  subtitle?: string
+  facts?: Array<ModelFact>
 }
 
 export type ProviderAisdk = {
@@ -17628,6 +17645,7 @@ export type KiloProfileResponses = {
     balance: {
       balance: number
     } | null
+    balanceScope?: "personal" | "organization"
     kiloPass: {
       currentPeriodBaseCreditsUsd: number
       currentPeriodUsageUsd: number
@@ -17691,6 +17709,7 @@ export type KiloAuthStatusResponses = {
             | "already_signed_in"
             | "account_busy"
             | "account_mismatch"
+            | "browser_unavailable"
             | "cancelled"
             | "denied"
             | "expired"
@@ -17703,6 +17722,7 @@ export type KiloAuthStatusResponses = {
             | "unavailable"
             | "sign_in_in_progress"
             | "not_available_in_this_mode"
+            | "organization_access_blocked"
             | "rate_limited"
             | "reconnect_required"
           retryAfterSeconds?: number
@@ -17936,6 +17956,44 @@ export type KiloNotificationsResponses = {
 
 export type KiloNotificationsResponse = KiloNotificationsResponses[keyof KiloNotificationsResponses]
 
+export type KiloOrganizationCancelData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    scope?: "policy"
+    attemptID?: string
+  }
+  url: "/kilo/organization"
+}
+
+export type KiloOrganizationCancelErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * Forbidden | KiloAccountUnavailable
+   */
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
+  /**
+   * KiloAccountContextError | KiloManagedAccountError
+   */
+  409: KiloAccountContextError | KiloManagedAccountError
+}
+
+export type KiloOrganizationCancelError = KiloOrganizationCancelErrors[keyof KiloOrganizationCancelErrors]
+
+export type KiloOrganizationCancelResponses = {
+  /**
+   * Whether a pending organization switch was cancelled
+   */
+  200: boolean
+}
+
+export type KiloOrganizationCancelResponse = KiloOrganizationCancelResponses[keyof KiloOrganizationCancelResponses]
+
 export type KiloOrganizationSetData = {
   body?: {
     organizationId: string | null
@@ -17975,6 +18033,104 @@ export type KiloOrganizationSetResponses = {
 
 export type KiloOrganizationSetResponse = KiloOrganizationSetResponses[keyof KiloOrganizationSetResponses]
 
+export type KiloOrganizationStartData = {
+  body?: {
+    organizationId: string | null
+    flow?: "auto" | "browser" | "device"
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    scope?: "policy"
+  }
+  url: "/kilo/organization/start"
+}
+
+export type KiloOrganizationStartErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * Forbidden | KiloAccountUnavailable
+   */
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
+  /**
+   * KiloAccountContextError | KiloManagedAccountError
+   */
+  409: KiloAccountContextError | KiloManagedAccountError
+}
+
+export type KiloOrganizationStartError = KiloOrganizationStartErrors[keyof KiloOrganizationStartErrors]
+
+export type KiloOrganizationStartResponses = {
+  /**
+   * Organization switch completed, or its consent challenge
+   */
+  200:
+    | {
+        status: "completed"
+      }
+    | {
+        status: "pending"
+        attemptID: string
+        kind: "browser"
+        url: string
+      }
+    | {
+        status: "pending"
+        attemptID: string
+        kind: "device"
+        url: string
+        completeUrl?: string
+        code: string
+        expiresAt: number
+      }
+}
+
+export type KiloOrganizationStartResponse = KiloOrganizationStartResponses[keyof KiloOrganizationStartResponses]
+
+export type KiloOrganizationCompleteData = {
+  body?: {
+    attemptID: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    scope?: "policy"
+  }
+  url: "/kilo/organization/complete"
+}
+
+export type KiloOrganizationCompleteErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * Forbidden | KiloAccountUnavailable
+   */
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
+  /**
+   * KiloAccountContextError | KiloManagedAccountError
+   */
+  409: KiloAccountContextError | KiloManagedAccountError
+}
+
+export type KiloOrganizationCompleteError = KiloOrganizationCompleteErrors[keyof KiloOrganizationCompleteErrors]
+
+export type KiloOrganizationCompleteResponses = {
+  /**
+   * Organization updated successfully
+   */
+  200: boolean
+}
+
+export type KiloOrganizationCompleteResponse =
+  KiloOrganizationCompleteResponses[keyof KiloOrganizationCompleteResponses]
+
 export type KiloCloudSessionsData = {
   body?: never
   path?: never
@@ -17994,9 +18150,21 @@ export type KiloCloudSessionsErrors = {
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
-   * KiloAccountUnavailable
+   * Forbidden | KiloAccountUnavailable
    */
-  403: KiloAccountUnavailable
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
+  /**
+   * Not found
+   */
+  404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+  /**
+   * CloudSessionInvalidResponse
+   */
+  422: CloudSessionInvalidResponse
 }
 
 export type KiloCloudSessionsError = KiloCloudSessionsErrors[keyof KiloCloudSessionsErrors]
@@ -18033,17 +18201,25 @@ export type KiloCloudSessionGetData = {
 
 export type KiloCloudSessionGetErrors = {
   /**
-   * Bad request
+   * BadRequest | InvalidRequestError
    */
-  400: BadRequestError
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
-   * KiloAccountUnavailable
+   * Forbidden | KiloAccountUnavailable
    */
-  403: KiloAccountUnavailable
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
   /**
    * Not found
    */
   404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+  /**
+   * CloudSessionInvalidResponse
+   */
+  422: CloudSessionInvalidResponse
 }
 
 export type KiloCloudSessionGetError = KiloCloudSessionGetErrors[keyof KiloCloudSessionGetErrors]
@@ -18101,13 +18277,21 @@ export type KiloCloudSessionImportErrors = {
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
-   * KiloAccountUnavailable
+   * Forbidden | KiloAccountUnavailable
    */
-  403: KiloAccountUnavailable
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
   /**
    * Not found
    */
   404: NotFoundError
+  /**
+   * KiloManagedAccountError
+   */
+  409: KiloManagedAccountError
+  /**
+   * CloudSessionInvalidResponse
+   */
+  422: CloudSessionInvalidResponse
   /**
    * CloudSessionImportError
    */

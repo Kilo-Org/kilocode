@@ -30,10 +30,10 @@ const SCRIPT =
   process.env.KILO_CREDENTIALS_SCRIPT ??
   path.resolve(import.meta.dir, "../../.github/actions/kilo-credentials/kilo-credentials.sh")
 const ACTION_DIR = path.dirname(SCRIPT)
-const STS = "https://sts.kiloapps.io"
+const STS = "https://sts.kilo-sts.dev"
 const STS_STAGING = "https://sts-staging.kiloapps.io"
 const OIDC_HOST = "token.actions.test"
-const HOSTS = ["sts.kiloapps.io", "sts-staging.kiloapps.io", OIDC_HOST]
+const HOSTS = ["sts.kilo-sts.dev", "sts-staging.kiloapps.io", OIDC_HOST]
 const REQUEST_TOKEN = "req-token.synthetic_ABC123"
 const WORKLOAD = "ci-test-release"
 const FETCHED_AT = "2026-11-27T10:00:00.123Z"
@@ -239,7 +239,7 @@ beforeAll(async () => {
     "-days",
     "1",
     "-subj",
-    "/CN=sts.kiloapps.io",
+    "/CN=sts.kilo-sts.dev",
     "-addext",
     `subjectAltName=${HOSTS.map((host) => `DNS:${host}`).join(",")}`,
     "-keyout",
@@ -557,7 +557,7 @@ describe.skipIf(!supported)("kilo-credentials action", () => {
     expect(state.stsRequests).toEqual([true])
     expect(state.oidcRequests).toBe(1)
     expectTokenDiscipline()
-    expect([...new Set(state.proxied)].sort()).toEqual([OIDC_HOST, "sts.kiloapps.io"].sort())
+    expect([...new Set(state.proxied)].sort()).toEqual([OIDC_HOST, "sts.kilo-sts.dev"].sort())
   })
 
   test("value keys only create no key file", async () => {
@@ -833,7 +833,7 @@ describe.skipIf(!supported)("kilo-credentials action", () => {
     ["a bad workload", { INPUT_WORKLOAD: "CI Release" }, "input workload is not an STS workload name"],
     ["another sts-url", { INPUT_STS_URL: "https://evil.example" }, "input sts-url must be"],
     ["an sts-url with a path", { INPUT_STS_URL: `${STS}/` }, "input sts-url must be"],
-    ["an http sts-url", { INPUT_STS_URL: "http://sts.kiloapps.io" }, "input sts-url must be"],
+    ["an http sts-url", { INPUT_STS_URL: "http://sts.kilo-sts.dev" }, "input sts-url must be"],
     ["an sts-url with a port", { INPUT_STS_URL: `${STS}:443` }, "input sts-url must be"],
     ["an undeclared key", { INPUT_SECRETS: `${A}\nOTHER_TOKEN` }, "OTHER_TOKEN is not an output of action.yml"],
     [

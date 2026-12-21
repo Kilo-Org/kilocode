@@ -345,7 +345,11 @@ function harness() {
   return { url: `http://127.0.0.1:${server.port}`, calls, state, stop: () => server.stop(true) }
 }
 
-const client = (url: string) => kiloCloud({ account: testAccount(CONTROL), env: testHostedEnv(url) })
+const client = (url: string, organizationID?: string) =>
+  kiloCloud({
+    account: testAccount(CONTROL, "local-fixture-user", organizationID),
+    env: testHostedEnv(url),
+  })
 
 const id = { providerID: PROVIDER, workspaceID: WORKSPACE }
 
@@ -376,18 +380,16 @@ it.effect("reads committed and uncommitted workspace files without provider data
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 
-it.effect("refuses organization-selected workspace changes before any Cloud request", () => {
+it.effect("propagates the resolved organization through workspace change reads and refreshes", () => {
   const app = harness()
   return Effect.gen(function* () {
-    const cloud = client(app.url)
-    const calls: Effect.Effect<unknown, unknown>[] = [
-      cloud.getWorkspaceChanges({ id, organizationID: ORG }),
-      cloud.refreshWorkspaceChanges({ id, organizationID: ORG }),
-    ]
-    for (const call of calls) {
-      expect(yield* Effect.flip(call)).toMatchObject({ code: "organization_sign_in_required", retryable: false })
-    }
-    expect(app.calls).toEqual([])
+    const cloud = client(app.url, ORG)
+    expect(yield* cloud.getWorkspaceChanges({ id, organizationID: ORG })).toMatchObject({ status: "captured" })
+    expect(yield* cloud.refreshWorkspaceChanges({ id, organizationID: ORG })).toMatchObject({ status: "offline" })
+    expect(app.calls).toHaveLength(2)
+    expect(app.calls.every((call) => call.org === ORG)).toBe(true)
+    expect(new URL(app.calls[0]!.search, app.url).searchParams.get("input")).toContain(ORG)
+    expect(app.calls[1]?.body).toContain(ORG)
   }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
 })
 

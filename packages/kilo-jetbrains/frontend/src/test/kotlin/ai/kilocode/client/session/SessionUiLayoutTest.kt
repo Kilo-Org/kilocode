@@ -1,12 +1,17 @@
 package ai.kilocode.client.session
 
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
+import ai.kilocode.client.app.HostedReadiness
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.diff.KiloDiffComparison
 import ai.kilocode.client.diff.KiloDiffEditorService
 import ai.kilocode.client.diff.openKiloDiff
+import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.ui.active.ActiveItem
+import com.intellij.openapi.actionSystem.impl.ActionButton
+import com.intellij.ui.components.JBList
 import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.ui.ChangesPanel
 import ai.kilocode.client.telemetry.KiloTelemetryService
@@ -14,6 +19,7 @@ import ai.kilocode.client.vfs.KiloVirtualFile
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBLabel
+import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -38,11 +44,14 @@ import ai.kilocode.client.session.ui.SessionMessageListPanel
 import ai.kilocode.client.session.ui.SessionRootPanel
 import ai.kilocode.client.session.ui.SessionView
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
+import ai.kilocode.client.session.background.BackgroundAgent
+import ai.kilocode.client.session.background.BackgroundAgentStatus
 import ai.kilocode.client.session.ui.header.BranchDock
 import ai.kilocode.client.session.ui.header.PrHeaderView
 import ai.kilocode.client.session.ui.header.SessionHeaderPanel
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.testing.FakeWorktreeRpcApi
+import ai.kilocode.client.testing.pumpEdt
 import ai.kilocode.client.ui.layout.Align
 import ai.kilocode.rpc.dto.BranchStatusDto
 import ai.kilocode.rpc.dto.ChatEventDto
@@ -57,6 +66,7 @@ import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.SessionRevertDto
+import ai.kilocode.rpc.dto.TodoDto
 import ai.kilocode.rpc.dto.WorktreePrDto
 import ai.kilocode.rpc.dto.DiffFileDto
 import com.intellij.util.ui.JBUI
@@ -142,18 +152,273 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertTrue(container.getComponentZOrder(dock) < container.getComponentZOrder(prompt.parent))
     }
 
+    fun `test background agent toolbar sits in the dock action row`() {
+        val dock = find<BranchDock>(ui)
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setBackgroundAgents(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.RUNNING,
+                    ),
+                ),
+            )
+        }
+        pumpEdt()
+        layoutAll(ui)
+
+        val toolbar = ui.agentToolbar()
+        assertNotNull(toolbar)
+        assertTrue(toolbar!!.isVisible)
+        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(toolbar, dock))
+        assertSame(toolbar, dock.agentToolbar())
+
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setBackgroundAgents(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.COMPLETED,
+                    ),
+                ),
+            )
+            controller().clearBackgroundAgents(setOf("job1"))
+        }
+        pumpEdt()
+
+        assertFalse(toolbar.isVisible)
+    }
+
+    fun `test todos reveal the dock and leave the header empty`() {
+        val dock = find<BranchDock>(ui)
+        assertFalse(dock.isVisible)
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(
+                listOf(
+                    TodoDto("Assign agent to task", "in_progress", "high"),
+                    TodoDto("Verify output", "pending", "medium"),
+                ),
+            )
+        }
+        pumpEdt()
+        layoutAll(ui)
+
+        val toolbar = ui.todoToolbar()
+        assertTrue(dock.isVisible)
+        assertNotNull(toolbar)
+        assertTrue(toolbar!!.isVisible)
+        assertSame(toolbar, dock.todoToolbar())
+        assertTrue(SwingUtilities.isDescendingFrom(toolbar, dock))
+        assertEquals("0/2", toolbar.countText())
+        assertEquals("Assign agent to task", toolbar.currentText())
+        val header = find<SessionHeaderPanel>(ui)
+        assertNull((header.layout as BorderLayout).getLayoutComponent(BorderLayout.SOUTH))
+    }
+
+    fun `test next prompt hides completed todos until a new todo list arrives`() {
+        showMessages()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(
+                listOf(
+                    TodoDto("Implement", "completed", "high"),
+                    TodoDto("Verify", "completed", "medium"),
+                ),
+            )
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+        assertTrue(toolbar.isVisible)
+
+        ui.submitPrompt("Run another task")
+        assertTrue("send never reached the backend", pumpUntil { rpc.prompts.size >= 2 })
+        assertTrue(toolbar.isVisible)
+        emit(ChatEventDto.MessageUpdated("ses_test", message("accepted_todo_prompt")))
+
+        assertFalse(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("New task", "pending", "medium")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+    }
+
+    fun `test queued prompt hides completed todos only when its assistant turn starts`() {
+        showMessages()
+        rpc.prompts.clear()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Busy("Working"))
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+
+        ui.submitPrompt("Queue the next task")
+        assertTrue("queued send never reached the backend", pumpUntil { rpc.prompts.isNotEmpty() })
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+
+        emit(ChatEventDto.MessageUpdated("ses_test", message("queued_todo_prompt")))
+        assertTrue(toolbar.isVisible)
+
+        emit(ChatEventDto.MessageUpdated(
+            "ses_test",
+            message("queued_todo_assistant").copy(role = "assistant", parentID = "queued_todo_prompt"),
+        ))
+
+        assertFalse(toolbar.isVisible)
+    }
+
+    fun `test hosted queued prompt waits for its authoritative message before hiding completed todos`() {
+        val hosted = "hosted:kilo-cloud:worktree_1:ses_one"
+        val manager = hostedManager()
+        Disposer.dispose(ui)
+        ui = newUi(hosted, manager = manager)
+        ui.setHostedPreparation(HostedReadiness.Ready, null)
+        settle()
+        layout()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setState(SessionState.Busy("Working"))
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        pumpEdt()
+        val toolbar = checkNotNull(ui.todoToolbar())
+        val field = SessionUi::class.java.getDeclaredField("pendingSend").apply { isAccessible = true }
+        field.set(ui, emptySet<String>())
+        val queued = SessionUi::class.java.getDeclaredField("pendingQueued").apply { isAccessible = true }
+        queued.set(ui, true)
+
+        controller().prompt("Continue the task")
+        val id = controller().model.messages().single { controller().model.isOptimistic(it.info.id) }.info.id
+        assertTrue(controller().model.isOptimistic(id))
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(message(id).copy(sessionID = hosted))
+        }
+        pumpEdt()
+
+        assertFalse(controller().model.isOptimistic(id))
+        assertTrue(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(
+                message("current_turn_assistant").copy(
+                    sessionID = hosted,
+                    role = "assistant",
+                    parentID = "current_turn_user",
+                ),
+            )
+        }
+        pumpEdt()
+        assertTrue(toolbar.isVisible)
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(
+                message("hosted_assistant").copy(sessionID = hosted, role = "assistant"),
+            )
+        }
+        pumpEdt()
+        assertFalse(toolbar.isVisible)
+    }
+
+    fun `test blank hosted session uses parentless assistant fallback`() {
+        ui = newUi(manager = hostedManager())
+        settle()
+        layout()
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "in_progress", "high")))
+        }
+        val toolbar = checkNotNull(ui.todoToolbar())
+        val field = SessionUi::class.java.getDeclaredField("pendingSend").apply { isAccessible = true }
+        field.set(ui, emptySet<String>())
+        val queued = SessionUi::class.java.getDeclaredField("pendingQueued").apply { isAccessible = true }
+        queued.set(ui, true)
+
+        ApplicationManager.getApplication().invokeAndWait {
+            controller().model.upsertMessage(message("blank_hosted_user"))
+            controller().model.setTodos(listOf(TodoDto("Finish current turn", "completed", "high")))
+            controller().model.upsertMessage(message("blank_hosted_assistant").copy(role = "assistant"))
+        }
+        pumpEdt()
+
+        assertFalse(toolbar.isVisible)
+    }
+
     fun `test readonly session omits dock`() {
         val owner = object : SessionManager {
             override fun newSession() {}
             override fun showHistory(back: (() -> Unit)?) {}
             override fun openSession(ref: SessionRef) {}
             override val readonly: Boolean get() = true
+            override val hostedInEditorTab: Boolean get() = true
         }
         rpc.history.addAll(history(1))
         ui = newUi(id = "ses_test", manager = owner)
         settle()
 
         assertNull(find(ui, BranchDock::class.java))
+    }
+
+    fun `test readonly session lists agents and todos above the transcript`() {
+        val owner = object : SessionManager {
+            override fun newSession() {}
+            override fun showHistory(back: (() -> Unit)?) {}
+            override fun openSession(ref: SessionRef) {}
+            override val readonly: Boolean get() = true
+            override val hostedInEditorTab: Boolean get() = true
+        }
+        rpc.history.addAll(history(1))
+        ui = newUi(id = "ses_test", manager = owner)
+        settle()
+
+        val toolbar = ui.agentToolbar()
+        val todos = ui.todoToolbar()
+        assertNotNull(toolbar)
+        assertNotNull(todos)
+        assertFalse(toolbar!!.isVisible)
+        assertFalse(todos!!.isVisible)
+
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setBackgroundAgents(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.RUNNING,
+                    ),
+                ),
+            )
+            controller().model.setTodos(listOf(TodoDto("Assign agent to task", "in_progress", "high")))
+        }
+        pumpEdt()
+        layoutAll(ui)
+
+        assertTrue(toolbar.isVisible)
+        assertTrue(todos.isVisible)
+        val root = find<SessionRootPanel>(ui)
+        assertTrue(SwingUtilities.isDescendingFrom(toolbar, root))
+        assertTrue(SwingUtilities.isDescendingFrom(todos, root))
+        assertTrue(
+            SwingUtilities.convertPoint(todos, 0, 0, root).x >
+                SwingUtilities.convertPoint(toolbar, 0, 0, root).x,
+        )
+        assertTrue((root.content.layout as BorderLayout).getLayoutComponent(BorderLayout.SOUTH) is Align)
+        val content = containers(toolbar.popupContent())
+        assertTrue(content.filterIsInstance<JBList<*>>().single().model.getElementAt(0).let { (it as ActiveItem).cells }.isEmpty())
+        assertEquals(
+            listOf(KiloBundle.message("session.header.agents.openAll")),
+            content.filterIsInstance<ActionButton>().map { it.action.templatePresentation.text },
+        )
     }
 
     fun `test dock absent when manager disables branch dock`() {
@@ -167,6 +432,38 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         settle()
 
         assertNull(find(ui, BranchDock::class.java))
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setBackgroundAgents(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.RUNNING,
+                    ),
+                ),
+            )
+            controller().model.setTodos(listOf(TodoDto("Assign agent to task", "in_progress", "high")))
+        }
+        pumpEdt()
+        layoutAll(ui)
+
+        val toolbar = ui.agentToolbar()
+        val todos = ui.todoToolbar()
+        assertNotNull(toolbar)
+        assertNotNull(todos)
+        assertTrue(toolbar!!.isVisible)
+        assertTrue(todos!!.isVisible)
+        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(toolbar, find<PromptPanel>(ui).parent.parent))
+        assertTrue(javax.swing.SwingUtilities.isDescendingFrom(todos, find<PromptPanel>(ui).parent.parent))
+    }
+
+    private fun containers(root: Component): List<Component> = buildList {
+        fun visit(component: Component) {
+            add(component)
+            if (component is Container) component.components.forEach(::visit)
+        }
+        visit(root)
     }
 
     fun `test transcript uses larger standard gap before prompts after first item`() {
@@ -1354,6 +1651,13 @@ class SessionUiLayoutTest : SessionUiTestBase() {
     // newUi(...)` swap in this file: SessionController.dispose() cancels the shared `scope`, which
     // would kill every later coroutine (including the replacement UI's own branch/local refresh)
     // launched on that same scope for the rest of the test.
+    private fun hostedManager() = object : SessionManager {
+        override val hosted = true
+        override fun newSession() = Unit
+        override fun showHistory(back: (() -> Unit)?) = Unit
+        override fun openSession(ref: SessionRef) = Unit
+    }
+
     private fun dock(pr: WorktreePrDto? = null): BranchDock {
         val fake = FakeWorktreeRpcApi().apply {
             branchResult = BranchStatusDto(branch = "feature/topic", availability = GhAvailability.OK, pr = pr)

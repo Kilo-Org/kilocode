@@ -404,10 +404,19 @@ internal class ProfileUi(
                 if (result.superseded) return@launch
                 if (result.error != null) {
                     val state = app.state.value
+                    // A refused switch (the CLI names the organization resource) never happened,
+                    // so show its exact reason; any other error means the switch finished and
+                    // only the follow-up read failed.
+                    val refusal = result.error?.takeIf { it.resource == "organization" }?.detail
                     withContext(edt) {
-                        // The switch itself finished, so the previous account stays: re-applying it
-                        // reverts the combo, and the notice keeps Refresh within reach.
-                        showUnavailable(state.profile, state.status)
+                        if (refusal != null) {
+                            notice = refusal
+                            applyState()
+                        } else {
+                            // The switch itself finished, so the previous account stays: re-applying it
+                            // reverts the combo, and the notice keeps Refresh within reach.
+                            showUnavailable(state.profile, state.status)
+                        }
                     }
                     return@launch
                 }

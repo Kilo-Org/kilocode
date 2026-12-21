@@ -15,6 +15,17 @@ Kilo Desktop runs the agent through a local server (a `kilo serve` process) that
 - Make sure you're signed in to your [Kilo account](/docs/desktop/settings/ai#ai-providers) so hosted models are available.
 - If you see **Kilo isn't running**, select **Restart**. Restarting the app also relaunches the server.
 
+## Kilo Desktop says "You've moved to v2, please update"
+
+When Kilo v2 has taken over this machine, the Kilo v1 local server exits with code 78, so Kilo Desktop v1 can't start and shows a blocking dialog with the message *You've moved to v2, please update*. Kilo v2 writes `v2-install.json` to your Kilo data folder (by default `~/.local/share/kilo/v2-install.json`) when it moves your data or starts for the first time without Kilo v1 data. Kilo Desktop v1 stops whenever that file exists.
+
+Choose one recovery path:
+
+- **Continue on Kilo v2.** Install or open Kilo v2 and keep working there. Your moved data is already in Kilo v2.
+- **Go back to Kilo v1.** Select **Open restore steps** and follow [Go back to Kilo v1](/docs/getting-started/restore-v1). Those steps include moving `v2-install.json` aside so Kilo Desktop v1 can start again.
+
+The dialog shows a backup folder only when Kilo v2 finished making a backup successfully. Use that folder with the restore steps. Without a backup, data that moved to Kilo v2 can't return to Kilo v1.
+
 ## The Changes tab or branch picker isn't available
 
 Git integration needs your system `git`. If the tools are missing or not working:
@@ -38,6 +49,10 @@ One or more of the workspace's folders can't be found — it was moved, renamed,
 
 Conda environments and notebooks require a Kilo account. When the agent needs one of these while you're signed out, it shows a sign-in card in the chat. If you select **Not now**, the agent stops using that feature's tools until you sign in or restart the app. Declining one feature doesn't affect the others.
 
+## A message shows "No model is available"
+
+Kilo has no model to run your message with. Sign in to your [Kilo account](/docs/desktop/settings/general#account), or connect a provider in [AI Providers](/docs/desktop/settings/ai#ai-providers), then send the message again.
+
 ## A local model isn't listed in a chat
 
 Local models appear in the model picker only after the **Local Model Server** is enabled and you've added a model. Check the [Local Model Server](/docs/desktop/settings/ai#local-model-server) settings.
@@ -46,6 +61,5 @@ Local models appear in the model picker only after the **Local Model Server** is
 
 When the agent searches your workspace for files, it skips anything excluded by your `.gitignore`. If a notebook or other file lives in an ignored folder, the agent won't find it by searching — but it can still open and edit the file once you point it there:
 
-- **Open it from the [Files](/docs/desktop/features/files) tab.** The Files tab shows gitignored files and folders, so you can browse to the file and open it directly.
-- **Mention it with `@`** in the chat and select the file from the list.
+- **Open it from the [Files](/docs/desktop/features/files) tab.** The Files tab shows gitignored files and folders, so you can browse to the file and open it directly. Right-click the file and select **Add to chat** to attach it to the conversation.
 - **Give the agent the path**, for example: "Open `data/scratch/analysis.ipynb`."

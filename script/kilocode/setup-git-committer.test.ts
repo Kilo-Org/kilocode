@@ -27,6 +27,45 @@ test("every output the action reads from a local action is declared by that acti
   }
 })
 
+test("app-slug defaults to kilo-maintainer, propagates to output and git user, and rejects empty or malformed values", () => {
+  expect(action.inputs["app-slug"].default).toBe("kilo-maintainer")
+  expect(action.outputs["app-slug"].value).toBe("${{ inputs['app-slug'] }}")
+
+  const userStep = action.runs.steps.find(
+    (step: { name: string }) => step.name === "Configure git user",
+  )
+  expect(userStep?.env?.APP_SLUG).toBe("${{ inputs['app-slug'] }}")
+
+  const scopeScript: unknown = action.runs.steps.find(
+    (step: { name: string }) => step.name === "Resolve token scope",
+  )?.run
+  if (typeof scopeScript !== "string") throw new Error("Missing Resolve token scope step")
+
+  const dir = mkdtempSync(join(tmpdir(), "setup-git-committer-slug-"))
+  try {
+    const runScope = (slug: string) =>
+      Bun.spawnSync(["bash", "-e", "-c", scopeScript], {
+        cwd: dir,
+        env: {
+          PATH: process.env.PATH,
+          GITHUB_OUTPUT: join(dir, "output"),
+          OWNER: "Kilo-Org",
+          REPOSITORIES: "kilocode",
+          PERM_CONTENTS: "write",
+          PERM_PULL_REQUESTS: "",
+          PERM_WORKFLOWS: "",
+          APP_SLUG: slug,
+        },
+      })
+    expect(runScope("kilo-maintainer").exitCode).toBe(0)
+    expect(runScope("kilo-release-committer").exitCode).toBe(0)
+    expect(runScope("").exitCode).not.toBe(0)
+    expect(runScope("Bad Slug!").exitCode).not.toBe(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("Git credentials retain the path for covered repositories without authenticating other repos", () => {
   const script: unknown = action.runs.steps.find(
     (step: { name: string }) => step.name === "Configure git credentials",

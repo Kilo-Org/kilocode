@@ -1,4 +1,5 @@
 import { CloudAuth } from "@/kilocode/cloud/auth"
+import { markPersonal } from "@/kilocode/session-hosting/tenant-binding"
 import type { FailureCode, NativeRequest } from "@/kilocode/session-hosting/types"
 import { isNativePath } from "@/kilocode/session-hosting/native-routes"
 import { errorCode } from "@/kilocode/session-hosting/response"
@@ -45,7 +46,7 @@ export type Failure = "unknown" | "expired" | "disposed" | "unavailable" | "too_
 export type Plan =
   | { readonly type: "local"; readonly directory: string }
   | { readonly type: "route"; readonly entry: Attachments.Entry }
-  | { readonly type: "fail"; readonly reason: Failure | "organization_sign_in_required" }
+  | { readonly type: "fail"; readonly reason: Failure | "organization_sign_in_required" | "organization_mismatch" }
 
 export type Routed = Extract<Plan, { type: "route" | "fail" }>
 
@@ -122,22 +123,32 @@ export function resolve(
     if (found.kind !== "found") return { type: "fail", reason: found.kind } satisfies Plan
     const entry = found.entry
     if (entry.expiresAt <= Date.now()) {
+      const input =
+        entry.organizationID === null
+          ? markPersonal({ id: entry.session })
+          : { id: entry.session, organizationID: entry.organizationID }
       const renewed = yield* entry.provider
-        .attach({
-          id: entry.session,
-          ...(entry.organizationID ? { organizationID: entry.organizationID } : {}),
-        })
+        .attach(input)
         .pipe(
-          Effect.map((attached) => ({ expiresAt: attached.expiresAt })),
+          Effect.map((attached) =>
+            (attached.organizationID ?? null) === entry.organizationID
+              ? { expiresAt: attached.expiresAt }
+              : { reason: "organization_mismatch" as const },
+          ),
           Effect.catch((error) => {
             if (error.code === "not_found") invalidate(entry, store)
-            // The organization refusal keeps its remedy; any other renewal failure is an unavailable session.
+            // Organization failures keep their remedy; any other renewal failure is an unavailable session.
             return Effect.succeed({
-              reason: error.code === "organization_sign_in_required" ? error.code : ("unavailable" as const),
+              reason:
+                error.code === "organization_sign_in_required" || error.code === "organization_mismatch"
+                  ? error.code
+                  : ("unavailable" as const),
             })
           }),
         )
-      if ("reason" in renewed) return { type: "fail", reason: renewed.reason } satisfies Plan
+      if ("reason" in renewed && renewed.reason !== undefined) {
+        return { type: "fail", reason: renewed.reason } satisfies Plan
+      }
       store.renew(entry, renewed)
     } else {
       store.renew(entry, { expiresAt: entry.expiresAt })
@@ -164,7 +175,7 @@ export function respond(plan: Routed, request: ServerRequest): Effect.Effect<Htt
       ...(body.bytes ? { body: body.bytes } : {}),
       ...(plan.entry.organizationID ? { organizationID: plan.entry.organizationID } : {}),
     }
-    return yield* route(native).pipe(
+    return yield* route(plan.entry.organizationID === null ? markPersonal(native) : native).pipe(
       Effect.flatMap((response) => {
         if (response.status !== 404) return forwardResponse(response)
         return Effect.tryPromise({
@@ -318,7 +329,7 @@ const MESSAGE: Record<Failure | FailureCode, string> = {
   session_changed: "A session changed during preparation",
   sync_unavailable: "Session sync is unavailable",
   sync_failed: "Sessions did not finish syncing",
-  organization_mismatch: "Selected sessions belong to different accounts",
+  organization_mismatch: "The requested organization does not match the active account scope",
   insufficient_balance: "Kilo Cloud requires additional balance",
   continuation_incomplete: "Kilo Cloud created part of this workspace",
   creation_in_progress: "Kilo Cloud is still completing this workspace",

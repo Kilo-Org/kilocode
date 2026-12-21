@@ -975,7 +975,24 @@ for (const kind of ["permission", "suggestion"] as const) {
         list.pipe(Effect.map((items) => items.find((item) => item.sessionID === run.session.id))),
         "goal attention did not arrive",
       )
-      const before = yield* run.sessions.messages({ sessionID: run.session.id })
+      const tool = kind === "permission" ? "bash" : "suggest"
+      // The AI SDK starts tool execution concurrently with fullStream delivery,
+      // so the pending request can appear before SessionProcessor persists the
+      // step-start and running tool parts into the transcript.
+      const before = yield* pollWithTimeout(
+        run.sessions
+          .messages({ sessionID: run.session.id })
+          .pipe(
+            Effect.map((messages) =>
+              messages
+                .at(-1)
+                ?.parts.some((part) => part.type === "tool" && part.tool === tool && part.state.status === "running")
+                ? messages
+                : undefined,
+            ),
+          ),
+        "goal tool call did not persist",
+      )
       const base = KiloSessionPromptQueue.active(run.session.id)
       expect(base).toBeDefined()
       for (const args of ["Replace the current objective", "resume"]) {

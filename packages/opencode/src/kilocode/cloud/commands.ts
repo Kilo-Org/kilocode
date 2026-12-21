@@ -171,7 +171,10 @@ export namespace CloudCommands {
           message: { prompt: input.prompt },
           agent: { mode: defaults.mode, model: defaults.model },
           repository,
-          options: { createdOnPlatform: "kilo-cli" },
+          options: {
+            createdOnPlatform: "kilo-cli",
+            ...(hosted.organizationID ? { kilocodeOrganizationId: hosted.organizationID } : {}),
+          },
         } satisfies AgentStartRequest
         const result = yield* agent.start(request)
         yield* print({ ...result, streamUrl: undefined }, deps, "start")

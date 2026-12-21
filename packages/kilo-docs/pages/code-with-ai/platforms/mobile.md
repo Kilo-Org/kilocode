@@ -77,21 +77,21 @@ Sessions, pull requests, and security findings from the app also appear in your 
 
 On first launch, the app asks for your consent before enabling optional telemetry — product analytics, attribution, and performance tracing. Optional telemetry is pre-selected during onboarding; you can turn it off before accepting. No optional analytics starts before you make a choice.
 
-You can review or change your decision at any time in **Settings**. Declining optional telemetry keeps you signed in, and optional telemetry state stored on the device is stopped and discarded when you revoke consent or sign out.
+You can review or change your decision at any time in **Profile > Privacy choices**. Declining optional telemetry keeps you signed in, and optional telemetry state stored on the device is stopped and discarded when you revoke consent or sign out.
 
 ### App lock
 
-Turn on **Unlock with biometrics** in **Settings > Preferences** to protect the app on this device. It asks you to unlock at launch and after five minutes in the background, with your device passcode available as a fallback. Locking hides your sessions and open sheets without discarding drafts or navigation. The switch shows progress while it updates and is disabled during an unlock or a setting change. If device security is unavailable or an unlock fails, the unlock screen offers Retry and explains the problem.
+Turn on **Unlock with biometrics** in **Profile > Preferences > General** to protect the app on this device. It asks you to unlock at launch and after five minutes in the background, with your device passcode available as a fallback. Locking hides your sessions and open sheets without discarding drafts or navigation. The switch shows progress while it updates and is disabled during an unlock or a setting change. If device security is unavailable or an unlock fails, the unlock screen offers Retry and explains the problem.
 
 ### Links and images in chat
 
 Images embedded in model replies stay hidden until you tap **Load**. The app shows the image's host first and only loads HTTPS images.
 
-Web links in model replies ask you to confirm the destination host before opening. Choose **Trust this host** to skip future confirmations for that host. Review or revoke trusted hosts in **Preferences > Trusted hosts**; signing out clears the list. This confirmation applies to HTTP and HTTPS links, not other link types.
+Web links in model replies ask you to confirm the destination host before opening. Choose **Trust this host** to skip future confirmations for that host. Review or revoke trusted hosts in **Profile > Preferences > Account > Trusted hosts**; signing out clears the list. This confirmation applies to HTTP and HTTPS links, not other link types.
 
 ## Language and region
 
-The app follows your device language, with English as the fallback. Choose another language from the login screen or **Preferences**. The picker supports search and shows languages in their own scripts. Dates, times, and currency formatting follow the selected language. Switching between left-to-right and right-to-left layouts restarts the app.
+The app follows your device language, with English as the fallback. Choose another language from the login screen or **Profile > Preferences > Account > Language**. The picker supports search and shows languages in their own scripts. Dates, times, and currency formatting follow the selected language. Switching between left-to-right and right-to-left layouts restarts the app.
 
 ## Kilo Pass and billing
 
@@ -168,11 +168,13 @@ An **Import config** row opens a sheet where you paste a `kilo.json` (or paste i
 
 ## Account settings
 
-The **Profile** tab also provides your account settings:
+Your account settings live under **Profile > Preferences > Account**:
 
 - **Edit profile** — set the LinkedIn and GitHub links shown on your profile. Your display name comes from your sign-in provider and is not editable here.
 - **Sign-in methods** — view the providers linked to your account, unlink one behind a confirmation, or **Link another provider**, which opens the web connected-accounts page. The server refuses to unlink your last remaining method and shows the reason inline.
 - **Sign out of all web sessions** — ends every web session on your account, behind a confirmation.
+- **Language** — choose the app language from a searchable picker. See [Language and region](#language-and-region).
+- **Trusted hosts** — review or revoke hosts you marked as trusted for links in chat.
 - **Provider keys (BYOK)** — list, add, test, enable or disable, and delete provider keys for your account or an organization. See [Provider keys](#provider-keys).
 - **Your data** — request an export of your data, follow each export's status, enter the emailed download code, and download or share the file. This follows the same release toggle as the web, so accounts without it see a not-available state.
 - **Blocked and muted people** — review the people you have blocked or muted and **Unblock** or **Unmute** them.
@@ -181,7 +183,7 @@ After you report a comment from a pull request discussion, a report receipt scre
 
 ### Provider keys
 
-Open **Provider keys (BYOK)** from the **Profile** tab for your account, or from an organization hub for that organization. See [Bring Your Own Key (BYOK)](/docs/getting-started/byok) for what a key does and how requests use it.
+Open **Provider keys (BYOK)** from **Profile > Preferences > Account** for your account, or from an organization hub for that organization. See [Bring Your Own Key (BYOK)](/docs/getting-started/byok) for what a key does and how requests use it.
 
 - Any organization member can view its keys. Only an owner, admin, or billing manager can add, replace, enable or disable, test, or delete one. A member who opens the form sees the permission state instead of an input the server would reject.
 - A key row offers **Test**, **Edit**, and **Remove**. Editing means entering a new value, because the server never returns the stored one.
@@ -213,7 +215,7 @@ Select an organization to open its hub, which mirrors the areas of the web sideb
 - **Billing** — the organization's plan, subscription state (renews, cancels at period end, trial, past due, or ended), seats used and total, any scheduled seat decrease, the auto top-up amount and threshold, and the organization [Kilo Pass](#kilo-pass-and-billing). It follows the web's role rules: billing roles see it, and other roles get an access-denied message. Every money-changing action — buy seats, change plan, or set up auto top-up — opens the web page on Android and shows plain text on iOS.
 - **Settings** — one row for each area that lives on the web: usage details, providers and models, guardrails, SSO and domain, email preferences, request logs, integrations, sub-organizations, distribute funds, and data collection. Rows follow the web sidebar's role and plan rules, and each opens its web page.
 - **Custom modes**, **groups**, and **provider keys (BYOK)** — native screens instead of the web, described in [Organization custom modes and groups](#organization-custom-modes-and-groups) and [Provider keys](#provider-keys).
-- **Audit log** — a native read-only list of organization events with paging, shown to the same roles as the web. See [Audit Logs](/docs/collaborate/enterprise/audit-logs).
+- **Audit log** — a native read-only list of organization events with paging, shown to Owners, Admins, and Billing Managers. See [Audit Logs](/docs/collaborate/enterprise/audit-logs).
 
 You can create an organization from **Profile** or from the no-organization state. Enter a name and the app creates it with the same defaults as the web flow, then switches to the new organization. The company domain stays a web dashboard setting.
 
@@ -333,13 +335,13 @@ Recommended models are pinned at the top of the list. Open a model to see its do
 
 ## Hiding thinking details
 
-Turn on **Hide thinking details** in **Settings → Preferences → General** to remove thinking rows, collapsed thinking items, and thinking text from the session page, including streaming and loaded sessions and the subagent sheet. The setting is off by default and is remembered across app launches.
+Turn on **Hide thinking details** in **Profile > Preferences > General** to remove thinking rows, collapsed thinking items, and thinking text from the session page, including streaming and loaded sessions and the subagent sheet. The setting is off by default and is remembered across app launches.
 
 While a model streams reasoning, the composer and subagent spinners still read **Thinking**. With the setting off, the session page behaves exactly as before.
 
 ## Collapsing tool calls
 
-The app groups consecutive tool calls into a collapsed row by default, so the transcript stays focused on the conversation. Turn this off with the switch under **Preferences**.
+The app groups consecutive tool calls into a collapsed row by default, so the transcript stays focused on the conversation. Turn this off with the switch under **Profile > Preferences > General**.
 
 ## Queueing follow-up messages
 
@@ -352,7 +354,7 @@ A queued message shows a subtle **Queued** badge on its bubble. The badge clears
 Dictate prompts with the microphone in the composer. Voice input uses one of two engines:
 
 - **On-device (default)** — the operating system's speech recognizer.
-- **Kilo Gateway** — turn on **Gateway transcription** in **Preferences** to transcribe through your Kilo account.
+- **Kilo Gateway** — turn on **Gateway transcription** in **Profile > Preferences > Voice input** to transcribe through your Kilo account.
 
 The switch is a two-way choice, not a fallback: the selected engine owns the whole dictation and the other engine is never called. The choice applies to every voice dictation in the app.
 

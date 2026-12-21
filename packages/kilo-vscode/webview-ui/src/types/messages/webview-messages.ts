@@ -140,6 +140,7 @@ export type RequestSessionDollarsMessage = SessionDollarTarget & {
 
 export interface RequestCloudSessionsMessage {
   type: "requestCloudSessions"
+  requestID: string
   cursor?: string
   limit?: number
   gitUrl?: string
@@ -247,6 +248,12 @@ export interface SetOrganizationRequest {
    * supplies one when a caller omits it, so every dispatched request is answered.
    */
   requestID?: string
+}
+
+/** Cancel the organization switch started by the `setOrganization` request `requestID`. */
+export interface CancelOrganizationSwitchRequest {
+  type: "cancelOrganizationSwitch"
+  requestID: string
 }
 
 export interface WebviewReadyRequest {
@@ -1827,6 +1834,7 @@ export type WebviewMessage =
   | ReconnectKiloRequest
   | ConfirmReconnectRequest
   | SetOrganizationRequest
+  | CancelOrganizationSwitchRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest
   | AgentManagerFocusChangedRequest

@@ -590,6 +590,14 @@ export const dict = {
   "session.tab.cloud": "السحابة",
   "session.tab.worktree": "شجرة العمل",
   "session.cloud.repoOnly": "هذا المستودع فقط",
+  "session.cloud.failure.retryable": "الجلسات السحابية غير متاحة مؤقتًا.",
+  "session.cloud.failure.signIn": "سجّل الدخول إلى Kilo لعرض الجلسات السحابية.",
+  "session.cloud.failure.reconnect": "أعد ربط حساب Kilo أو أعد تفويض المؤسسة المحددة.",
+  "session.cloud.failure.organization": "فوّض المؤسسة المحددة لعرض الجلسات السحابية.",
+  "session.cloud.failure.unsupported": "حدّث Kilo إلى إصدار يدعم الجلسات السحابية في هذا الوضع.",
+  "session.cloud.failure.denied": "لا يملك هذا الحساب إذنًا لعرض هذه الجلسات السحابية.",
+  "session.cloud.failure.invalid": "تلقى Kilo بيانات جلسة غير صالحة. حدّث Kilo أو تواصل مع الدعم.",
+  "session.cloud.failure.notFound": "لم تعد هذه الجلسات السحابية متاحة.",
   "session.cloud.import": "استيراد من السحابة",
   "feedback.button": "التغذية الراجعة والدعم",
   "feedback.dialog.message": "يسعدنا سماع تعليقاتك أو مساعدتك في حل أي مشكلات تواجهها.",
@@ -1321,10 +1329,21 @@ export const dict = {
   "profile.policyOrganization.switchFailed": "تعذّر تأكيد تغيير سياسة المؤسسة.",
   "profile.policyOrganization.denied": "لم تتم الموافقة على تغيير سياسة المؤسسة في متصفحك.",
   "profile.policyOrganization.expired": "انتهت مهلة الموافقة في المتصفح. حاول تغيير سياسة المؤسسة مرة أخرى.",
+  "profile.policyOrganization.browserUnavailable":
+    "تعذّر على Kilo فتح متصفح للموافقة على تغيير المؤسسة. حاول مرة أخرى.",
+  "profile.policyOrganization.accountBusy": "يجري تغيير آخر في حساب Kilo. حاول مرة أخرى بعد قليل.",
+  "profile.policyOrganization.revocationPending":
+    "تعذّر على Kilo تأكيد إلغاء تسجيل دخول سابق إلى مؤسسة. سجّل الخروج من Kilo لإكمال العملية.",
+  "profile.policyOrganization.rateLimited": "تغييرات كثيرة جدًا في المؤسسة. حاول مرة أخرى قريبًا.",
+  "profile.policyOrganization.rateLimitedRetry": "تغييرات كثيرة جدًا في المؤسسة. حاول مرة أخرى بعد {{seconds}} ثانية.",
+  "profile.policyOrganization.challenge": "أكّد هذا الرمز في الصفحة التي فُتحت في متصفحك لتغيير المؤسسة.",
+  "profile.policyOrganization.challengeExpires": "تنتهي صلاحية الرمز خلال {{time}}",
+  "profile.policyOrganization.browserChallenge": "أكمل تغيير المؤسسة في متصفحك.",
   "profile.policyOrganization.accountMismatch":
     "وافِق على التغيير في متصفحك باستخدام حساب Kilo نفسه الذي تستخدمه في VS Code.",
   "profile.switchingAccount": "جارٍ تبديل الحساب…",
   "profile.unavailableAccount": "حساب غير متاح",
+  "profile.selectOrganization": "اختر مؤسسة",
   "profile.switchFailed": "تعذّر تأكيد تبديل الحساب.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ar.ts

@@ -5,6 +5,8 @@
 // refusal that needs the user to reconnect.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
+import * as local from "../../../src/kilocode/account/local"
+import { serveAccount } from "../../../src/kilocode/account/serve"
 import { AccountError } from "../../../src/kilocode/account/uts"
 import type { TenantRoster } from "../../../src/kilocode/account/tenant-roster"
 import { Bus } from "../../../src/bus"
@@ -53,33 +55,6 @@ async function createSession(directory: string, body: { parentID?: string } = {}
   return SessionID.make(SessionRow.parse(await request(directory, "/session", body)).id)
 }
 
-void mock.module("@/kilocode/account/serve", () => ({
-  serveAccount: {
-    captureSessionIngestOwner: () => {
-      const owner = ownerOf(account.version)
-      return async () => owner
-    },
-    sessionIngestCredential: async (owner: string) =>
-      owner === ownerOf(account.version)
-        ? { token: "uts-ingest-token", owner, isCurrent: () => owner === ownerOf(account.version) }
-        : undefined,
-    checkLiveConnectBinding: (binding: { accountVersion: string }) => {
-      if (binding.accountVersion !== account.version) throw new AccountError("Inactive account", "inactive")
-    },
-    registerRelaySession: register,
-    liveConnectCredential: async () => {
-      account.mints += 1
-      if (account.signedOut) return undefined
-      if (account.error) throw account.error
-      return {
-        token: account.token,
-        expiresAt: Date.now() + 600_000,
-        binding: { accountVersion: account.version, environment: "production", owner: ownerOf(account.version) },
-      }
-    },
-  },
-}))
-
 describe("KiloSessions.enableRemote managed credential", () => {
   let options: RemoteWS.Options | undefined
   let senderOptions: Parameters<typeof createSender>[0] | undefined
@@ -102,6 +77,31 @@ describe("KiloSessions.enableRemote managed credential", () => {
     senderOptions = undefined
     KiloSessions.resetInstanceAdvertisementForTests()
     posts.length = 0
+    // Relay credentials are synthetic; do not consult the host account store for session scope.
+    spyOn(local, "localAccountVersion").mockReturnValue(null)
+    spyOn(serveAccount, "captureSessionIngestOwner").mockImplementation(() => {
+      const owner = ownerOf(account.version)
+      return async () => owner
+    })
+    spyOn(serveAccount, "sessionIngestCredential").mockImplementation(async (owner) =>
+      owner === ownerOf(account.version)
+        ? { token: "uts-ingest-token", owner, isCurrent: () => owner === ownerOf(account.version) }
+        : undefined,
+    )
+    spyOn(serveAccount, "checkLiveConnectBinding").mockImplementation((binding) => {
+      if (binding.accountVersion !== account.version) throw new AccountError("Inactive account", "inactive")
+    })
+    spyOn(serveAccount, "registerRelaySession").mockImplementation(register)
+    spyOn(serveAccount, "liveConnectCredential").mockImplementation(async () => {
+      account.mints += 1
+      if (account.signedOut) return undefined
+      if (account.error) throw account.error
+      return {
+        token: account.token,
+        expiresAt: Date.now() + 600_000,
+        binding: { accountVersion: account.version, environment: "production", owner: ownerOf(account.version) },
+      }
+    })
     spyOn(globalThis, "fetch").mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : input)
       if (url.pathname !== "/api/session") return Response.json({})

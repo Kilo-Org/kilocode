@@ -6,7 +6,6 @@ import { Git } from "@/git"
 import type { HostedAccount } from "@/kilocode/account/serve"
 import type { Interface as AgentClient } from "@/kilocode/cloud/client"
 import { CloudCommands } from "@/kilocode/cloud/commands"
-import { CloudAuth } from "@/kilocode/cloud/auth"
 import {
   type AgentSendRequest,
   type AgentStartRequest,
@@ -293,15 +292,40 @@ it.instance(
 )
 
 it.instance(
-  "refuses an organization selection instead of falling back to the personal account",
+  "starts with the selected organization instead of falling back to the personal account",
   () =>
     Effect.gen(function* () {
-      const error = yield* CloudCommands.start(
-        { prompt: "Inspect the repository", orgID: ORG },
-        { env, account: load, defaults, make: client({}) },
-      ).pipe(Effect.flip)
+      const requests: AgentStartRequest[] = []
+      const response = {
+        cloudAgentSessionId: SESSION,
+        kiloSessionId: WEB_SESSION,
+        messageId: MESSAGE,
+        delivery: "queued" as const,
+      }
+      const result = yield* CloudCommands.start(
+        {
+          prompt: "Inspect the repository",
+          orgID: ORG,
+          repo: "Kilo-Org/kilocode",
+          mode: "code",
+          model: "anthropic/command-model",
+        },
+        {
+          env,
+          account: async () => ({ ...account, organizationID: ORG }),
+          defaults,
+          make: client({
+            start: (input) => {
+              requests.push(input)
+              return Effect.succeed(response)
+            },
+          }),
+        },
+      )
 
-      expect(error.message).toBe(CloudAuth.ORGANIZATION_SIGN_IN_REQUIRED)
+      expect(result).toEqual(response)
+      expect(requests).toHaveLength(1)
+      expect(requests[0]?.options).toEqual({ createdOnPlatform: "kilo-cli", kilocodeOrganizationId: ORG })
     }),
   { git: true },
 )

@@ -1189,9 +1189,31 @@ export function toPublicInfo(provider: Info): Info {
   )
 }
 
-export function defaultModelIDs<T extends { models: Record<string, { id: string }> }>(providers: Record<string, T>) {
-  return mapValues(providers, (item) => sort(Object.values(item.models))[0].id)
+export function defaultModelIDs<T extends { models: Record<string, { id: string; isFree?: boolean }> }>(
+  providers: Record<string, T>,
+) {
+  // kilocode_change start - advertise kilo-auto/free (or another free model) as default for anonymous Kilo catalogs
+  return mapValues(providers, (item, id) => {
+    const models = Object.values(item.models)
+    if (id === "kilo" && models.some((model) => UtsGateway.isAnonymous(model))) {
+      return (
+        item.models["kilo-auto/free"]?.id ??
+        sort(models.filter((model) => model.isFree === true))[0]?.id ??
+        sort(models)[0].id
+      )
+    }
+    return sort(models)[0].id
+  })
+  // kilocode_change end
 }
+
+// kilocode_change start - bind the Kilo catalog failure to the exact provider-list snapshot
+const listFailures = new WeakMap<Record<ProviderV2.ID, Info>, UtsGateway.CatalogFailure>()
+
+export function kiloFailure(providers: Record<ProviderV2.ID, Info>): UtsGateway.CatalogFailure | undefined {
+  return listFailures.get(providers)
+}
+// kilocode_change end
 
 export class ModelNotFoundError extends Schema.TaggedErrorClass<ModelNotFoundError>()("ProviderModelNotFoundError", {
   providerID: ProviderV2.ID,
@@ -1461,7 +1483,7 @@ const layer = Layer.effect(
       Effect.gen(function* () {
         const bridge = yield* EffectBridge.make()
         const cfg = yield* config.get()
-        const member = yield* modelsDevSvc.member() // kilocode_change
+        const member: ModelsDev.Member = { status: "unavailable" } // kilocode_change - mount Kilo lazily in current() so unrelated lookups never block on Kilo Gateway
         const modelsDev = yield* modelsDevSvc.get(member) // kilocode_change
         const catalog = mapValues(modelsDev, fromModelsDevProvider)
         const database = mapValues(catalog, toPublicInfo)
@@ -1751,9 +1773,6 @@ const layer = Layer.effect(
           if (provider.options) partial.options = provider.options
           mergeProvider(providerID, partial)
         }
-        // kilocode_change start
-        if (member.status === "managed") mergeProvider(ProviderV2.ID.make("kilo"), { source: "custom" })
-        // kilocode_change end
 
         const gitlab = ProviderV2.ID.make("gitlab")
         if (discoveryLoaders[gitlab] && providers[gitlab] && isProviderAllowed(gitlab)) {
@@ -1780,21 +1799,6 @@ const layer = Layer.effect(
 
           for (const [modelID, model] of Object.entries(provider.models)) {
             model.api.id = model.api.id ?? model.id ?? modelID
-            // kilocode_change start - do not let a config model or cached personal fallback widen a member catalog
-            if (providerID === "kilo" && member.status === "managed" && model.mayTrainOnYourPrompts === true &&
-                (cfg.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny")) {
-              delete provider.models[modelID]
-              continue
-            }
-            if (providerID === "kilo" && member.status === "managed") UtsGateway.recordModel(model, member.stamp)
-            if (providerID === "kilo" && member.status !== "personal" && member.status !== "managed") {
-              if (member.status !== "member" || !Object.hasOwn(member.models, model.api.id)) {
-                delete provider.models[modelID]
-                continue
-              }
-              ManagedInference.selected.set(model, member.scope)
-            }
-            // kilocode_change end
 
             if (
               // These chat aliases are invalid for the special handling in the
@@ -1847,28 +1851,126 @@ const layer = Layer.effect(
     )
     yield* ModelsRefresh.watch(state) // kilocode_change
 
-    // kilocode_change start - reload the backend picker when the member catalog or its scope changes
-    const current = Effect.fnUntraced(function* () {
-      const cached = yield* InstanceState.get(state)
-      const member = yield* modelsDevSvc.member()
+    // kilocode_change start - mount Kilo lazily onto base state so non-Kilo lookups stay independent and refreshes stay atomic
+    const sameMember = (a: ModelsDev.Member, b: ModelsDev.Member) => {
+      if (a.status !== b.status) return false
+      if (a.status === "unavailable" && b.status === "unavailable")
+        return (
+          a.message === b.message &&
+          a.failure?.kind === b.failure?.kind &&
+          a.failure?.status === b.failure?.status
+        )
+      if (a.status === "anonymous" && b.status === "anonymous") return a.models === b.models
       if (
-        member.status !== cached.member.status ||
-        (member.status === "unavailable" && cached.member.status === "unavailable" && member.message !== cached.member.message) ||
-        ((member.status === "member" || member.status === "managed") &&
-          (cached.member.status === "member" || cached.member.status === "managed") &&
-          (member.stamp !== cached.member.stamp || member.models !== cached.member.models))
-      ) {
-        yield* InstanceState.invalidate(state)
-        return yield* InstanceState.get(state)
+        (a.status === "member" || a.status === "managed") &&
+        (b.status === "member" || b.status === "managed")
+      )
+        return a.stamp === b.stamp && a.models === b.models
+      return true
+    }
+
+    const mountKilo = (base: State, member: ModelsDev.Member, cfg: Config.Info): State => {
+      if (member.status !== "managed" && member.status !== "anonymous") {
+        return { ...base, member }
       }
-      return cached
+      const disabled = new Set(cfg.disabled_providers ?? [])
+      const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : null
+      if ((enabled && !enabled.has("kilo")) || disabled.has("kilo")) {
+        return { ...base, member: { status: "unavailable" } }
+      }
+      const raw = fromModelsDevProvider({
+        id: "kilo",
+        name: "Kilo Gateway",
+        env: [],
+        api: UtsGateway.gatewayBase(),
+        npm: "@kilocode/kilo-gateway",
+        models: member.models,
+      })
+      const entry: Info = { ...toPublicInfo(raw), source: "custom" }
+      const configProvider = cfg.provider?.kilo
+      for (const [modelID, model] of Object.entries(entry.models)) {
+        model.api.id = model.api.id ?? model.id ?? modelID
+        if (
+          model.mayTrainOnYourPrompts === true &&
+          (cfg.hide_prompt_training_models || process.env.KILO_DATA_COLLECTION === "deny")
+        ) {
+          delete entry.models[modelID]
+          continue
+        }
+        if (member.status === "managed") UtsGateway.recordModel(model, member.stamp)
+        if (member.status === "anonymous") UtsGateway.recordAnonymous(model)
+        if (model.status === "alpha" && !runtimeFlags.enableExperimentalModels) {
+          delete entry.models[modelID]
+          continue
+        }
+        if (model.status === "deprecated") {
+          delete entry.models[modelID]
+          continue
+        }
+        if (
+          (configProvider?.blacklist && configProvider.blacklist.includes(modelID)) ||
+          (configProvider?.whitelist && !configProvider.whitelist.includes(modelID))
+        ) {
+          delete entry.models[modelID]
+          continue
+        }
+        if (model.variants === undefined) {
+          model.variants = mapValues(ProviderTransform.variants(model), (v) => v)
+        }
+        const configVariants = configProvider?.models?.[modelID]?.variants
+        if (configVariants && model.variants) {
+          const merged = mergeDeep(model.variants, configVariants)
+          model.variants = mapValues(
+            pickBy(merged, (v): v is NonNullable<typeof v> => !!v && !v.disabled),
+            (v) => omit(v, ["disabled"]),
+          )
+        }
+      }
+      const catalog = { ...base.catalog, [ProviderV2.ID.kilo]: raw }
+      const providers =
+        Object.keys(entry.models).length > 0 ? { ...base.providers, [ProviderV2.ID.kilo]: entry } : base.providers
+      return { ...base, member, catalog, providers }
+    }
+
+    const mounted = new WeakMap<State, { member: ModelsDev.Member; state: State }>()
+    const current = Effect.fnUntraced(function* () {
+      const base = yield* InstanceState.get(state)
+      const member = yield* modelsDevSvc.member()
+      const hit = mounted.get(base)
+      if (hit && sameMember(hit.member, member)) return hit.state
+      const cfg = yield* config.get()
+      const next = mountKilo(base, member, cfg)
+      mounted.set(base, { member, state: next })
+      return next
     })
     const list = Effect.fn("Provider.list")(function* () {
-      const s = yield* current()
-      if (!(yield* ManagedInference.clientByokDisabled(auth, config))) return s.providers
-      return ManagedInference.withoutClientCredentials(s.providers, yield* env.all(), (npm) =>
-        Object.hasOwn(BUNDLED_PROVIDERS, npm),
-      )
+      let s = yield* current()
+      let restricted = yield* ManagedInference.clientByokDisabled(auth, config)
+      // Revalidate after every async policy lookup so logout/org-switch cannot pair a stale catalog with a newer policy.
+      let coherent = false
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const after = yield* modelsDevSvc.member()
+        if (sameMember(s.member, after)) {
+          coherent = true
+          break
+        }
+        s = yield* current()
+        restricted = yield* ManagedInference.clientByokDisabled(auth, config)
+      }
+      if (!coherent) {
+        const after = yield* modelsDevSvc.member()
+        coherent = sameMember(s.member, after)
+      }
+      const providers = coherent ? s.providers : omit(s.providers, [ProviderV2.ID.kilo])
+      const result =
+        restricted || !coherent
+          ? ManagedInference.withoutClientCredentials(providers, yield* env.all(), (npm) =>
+              Object.hasOwn(BUNDLED_PROVIDERS, npm),
+            )
+          : providers
+      const snapshot = { ...result }
+      if (coherent && s.member.status === "unavailable" && s.member.failure) listFailures.set(snapshot, s.member.failure)
+      return snapshot
     })
     // kilocode_change end
 
@@ -2056,21 +2158,29 @@ const layer = Layer.effect(
       const provider = s.providers[providerID]
       if (!provider) {
         const catalogProvider = s.catalog[providerID]
-        const suggestions = catalogProvider
-          ? modelSuggestions(catalogProvider, modelID, runtimeFlags.enableExperimentalModels)
-          : fuzzysort
-              .go(providerID, Object.keys({ ...s.catalog, ...s.providers }), { limit: 3, threshold: -10000 })
-              .map((m) => m.target)
-        const empty = !!catalogProvider && Object.keys(catalogProvider.models).length === 0 // kilocode_change
-        // kilocode_change start
+        // kilocode_change start - never suggest unrelated providers or filtered-out Kilo models when Kilo has no usable models
+        const suggestions =
+          providerID === "kilo"
+            ? []
+            : catalogProvider
+              ? modelSuggestions(catalogProvider, modelID, runtimeFlags.enableExperimentalModels)
+              : fuzzysort
+                  .go(providerID, Object.keys({ ...s.catalog, ...s.providers }), { limit: 3, threshold: -10000 })
+                  .map((m) => m.target)
+        const empty = !!catalogProvider && Object.keys(catalogProvider.models).length === 0
+        const hidden = providerID === "kilo" && !!catalogProvider?.models[modelID]
         const catalogError =
-          providerID !== "kilo" ? undefined : s.member.status === "unavailable" && s.member.message !== undefined
-            ? s.member.message
-            : empty
-              ? s.member.status === "unavailable"
-                ? "The organization model catalog is unavailable."
-                : failure(yield* modelsDevSvc.getFailure(providerID))
-              : undefined
+          providerID !== "kilo"
+            ? undefined
+            : hidden
+              ? "This model is hidden by your current Kilo data collection or provider settings."
+              : s.member.status === "unavailable" && s.member.message !== undefined
+                ? s.member.message
+                : empty
+                  ? s.member.status === "unavailable"
+                    ? "The organization model catalog is unavailable."
+                    : failure(yield* modelsDevSvc.getFailure(providerID))
+                  : undefined
         return yield* new ModelNotFoundError({ providerID, modelID, suggestions, modelsEmpty: empty, catalogError })
         // kilocode_change end
       }
@@ -2078,25 +2188,39 @@ const layer = Layer.effect(
       const info = provider.models[modelID]
       if (!info) {
         const current = modelSuggestions(provider, modelID, runtimeFlags.enableExperimentalModels)
-        const suggestions = current.length
-          ? current
-          : modelSuggestions(s.catalog[providerID], modelID, runtimeFlags.enableExperimentalModels)
-        const empty = Object.keys(provider.models).length === 0 // kilocode_change
-        return yield* new ModelNotFoundError({ providerID, modelID, suggestions, modelsEmpty: empty }) // kilocode_change
+        // kilocode_change start - never suggest Kilo models filtered out by privacy or provider settings
+        const suggestions =
+          current.length || providerID === "kilo"
+            ? current
+            : modelSuggestions(s.catalog[providerID], modelID, runtimeFlags.enableExperimentalModels)
+        const empty = Object.keys(provider.models).length === 0
+        const hidden = providerID === "kilo" && !!s.catalog[providerID]?.models[modelID]
+        const catalogError = hidden
+          ? "This model is hidden by your current Kilo data collection or provider settings."
+          : undefined
+        return yield* new ModelNotFoundError({ providerID, modelID, suggestions, modelsEmpty: empty, catalogError })
+        // kilocode_change end
       }
       return info
     })
 
     const getLanguage = Effect.fn("Provider.getLanguage")(function* (model: Model) {
-      // kilocode_change start
+      // kilocode_change start - route Kilo through UTS Gateway and enforce ManagedInference on anonymous direct callers
       if (model.providerID === "kilo") {
         const cfg = yield* config.get()
-        // kilocode_change start - managed inference keeps the configured request deadline
-        return UtsGateway.languageModel(model, cfg.hide_prompt_training_models === true, {
-          ...(cfg.provider?.kilo?.options ?? {}),
+        const language = UtsGateway.languageModel(model, cfg.hide_prompt_training_models === true, {
+          ...cfg.provider?.kilo?.options,
           ...model.options,
         })
-        // kilocode_change end
+        if (UtsGateway.modelVersion(model) !== undefined) return language
+        const bridge = yield* EffectBridge.make()
+        return ManagedInference.wrap(language, () =>
+          bridge.promise(
+            checkInference({
+              credential: { local: false, gateway: { bearer: "anonymous", trusted: true } },
+            }),
+          ),
+        )
       }
       // kilocode_change end
       const s = yield* InstanceState.get(state)
@@ -2176,7 +2300,7 @@ const layer = Layer.effect(
         )
       }
 
-      const s = yield* current() // kilocode_change - auxiliary fallbacks also consume the current member catalog
+      const s = yield* providerID === "kilo" ? current() : InstanceState.get(state) // kilocode_change - avoid blocking non-Kilo small-model lookups on Kilo Gateway
       const provider = s.providers[providerID]
       if (!provider) return undefined
 
@@ -2243,17 +2367,16 @@ const layer = Layer.effect(
       }
 
       // kilocode_change start - fall back to kilo's auto small model only when the user actually has
-      // kilo credentials. The kilo provider is always autoloaded (anonymous key), so checking it
-      // unconditionally would route auxiliary tasks (session titles, commit messages, branch names)
-      // to the cloud for users without kilo access and break offline/local-only setups.
-      const kiloFallback = s.providers[ProviderV2.ID.make("kilo")]
-      if (kiloFallback?.models["kilo-auto/small"]) {
-        const hasCreds = hasKiloCredentials(
-          cfg,
-          yield* auth.get(ProviderV2.ID.make("kilo")).pipe(Effect.orDie),
-          yield* env.all(),
-        )
-        if (hasCreds) return kiloFallback.models["kilo-auto/small"]
+      // kilo credentials. Check credentials before loading Kilo lazily so offline/local-only setups
+      // never contact Kilo Gateway on non-Kilo small-model lookups.
+      const hasCreds = hasKiloCredentials(
+        cfg,
+        yield* auth.get(ProviderV2.ID.make("kilo")).pipe(Effect.orDie),
+        yield* env.all(),
+      )
+      if (hasCreds) {
+        const kiloFallback = (yield* current()).providers[ProviderV2.ID.make("kilo")]
+        if (kiloFallback?.models["kilo-auto/small"]) return kiloFallback.models["kilo-auto/small"]
       }
       // kilocode_change end
 
@@ -2280,14 +2403,31 @@ const layer = Layer.effect(
       for (const entry of recent) {
         const provider = s.providers[entry.providerID]
         if (!provider) continue
-        if (!provider.models[entry.modelID]) continue
+        const item = provider.models[entry.modelID] // kilocode_change
+        if (!item) continue // kilocode_change
+        // kilocode_change start - do not auto-select a paid Kilo model from recent history while signed out
+        if (
+          entry.providerID === ProviderV2.ID.kilo &&
+          s.member.status === "anonymous" &&
+          entry.modelID !== "kilo-auto/free" &&
+          item.isFree !== true
+        )
+          continue
+        // kilocode_change end
         return { providerID: entry.providerID, modelID: entry.modelID }
       }
 
       const configured = Object.keys(cfg.provider ?? {})
       const provider = Object.values(s.providers).find((p) => configured.length === 0 || configured.includes(p.id))
       if (!provider) return yield* new NoProvidersError()
-      const [model] = sort(Object.values(provider.models))
+      // kilocode_change start - prefer free anonymous models (kilo-auto/free) when signed out
+      const model =
+        provider.id === ProviderV2.ID.kilo && s.member.status === "anonymous"
+          ? (provider.models["kilo-auto/free"] ??
+            sort(Object.values(provider.models).filter((item) => item.isFree === true))[0] ??
+            sort(Object.values(provider.models))[0])
+          : sort(Object.values(provider.models))[0]
+      // kilocode_change end
       if (!model) return yield* new NoModelsError({ providerID: provider.id })
       return {
         providerID: provider.id,

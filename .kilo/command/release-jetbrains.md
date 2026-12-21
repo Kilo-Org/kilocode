@@ -170,25 +170,28 @@ After the user confirms the draft is ready, strip the `<!-- CONTEXT ... -->` blo
 bun .kilo/skills/release-jetbrains/script/update-changelog.ts --version 7.0.1-rc.7 --file /path/to/clean-section.md
 ```
 
-The script updates `packages/kilo-jetbrains/CHANGELOG.md` on `jetbrains/release/v<version>` through the GitHub contents API and commits with:
+The script updates `packages/kilo-jetbrains/CHANGELOG.md` on `jetbrains/release/v<version>` through GitHub's `createCommitOnBranch` API. GitHub signs the resulting commit, and the expected branch head prevents a concurrent update from being overwritten. It commits with:
 
 ```text
 docs(jetbrains): edit changelog for v<version>
 ```
 
-If `update-changelog.ts` fails with `gh: Not Found (HTTP 404)`, verify the release branch and changelog path with:
+If `update-changelog.ts` reports that it could not read the release branch or changelog, verify the branch head and read the path from that exact commit with:
 
 ```bash
-gh api "repos/Kilo-Org/kilocode/contents/packages/kilo-jetbrains/CHANGELOG.md?ref=jetbrains/release/v<version>"
+gh api "repos/Kilo-Org/kilocode/git/ref/heads/jetbrains/release/v<version>" --jq .object.sha
+gh api "repos/Kilo-Org/kilocode/contents/packages/kilo-jetbrains/CHANGELOG.md?ref=<head-sha>"
 ```
 
-Then either fix and retry the helper, or perform the equivalent contents API update using `ref` in the query string.
+Fix the branch or path issue, then retry the helper. Do not fall back to the REST Contents API because its commit would be unsigned.
 
 After the changelog commit succeeds, show the release PR URL again and tell the user that the PR needs manual approval and merge before publishing can continue.
 
 ## Approve And Publish
 
-Ask the user to approve the release changelog and metadata. Before merging or publishing, verify the PR approval and required checks are green:
+Publishing validates two-person control directly on the merged PR: an active `@Kilo-Org/cloud-codeowners` member distinct from the PR author, commit authors, and (on bot-opened PRs) the merger must submit an `APPROVED` review on the final PR head commit before merge. Every commit on the PR must be cryptographically verified.
+
+Ask another `@Kilo-Org/cloud-codeowners` member to approve the final PR head commit (changelog and metadata). Before merging or publishing, verify the independent approval and required checks are green:
 
 ```bash
 gh pr view <pr> --json mergeStateStatus,reviewDecision,statusCheckRollup

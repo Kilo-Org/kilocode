@@ -829,6 +829,18 @@ module.exports = [
     basePath: false,
     permanent: true,
   },
+  {
+    source: "/docs/automate/auto-triage/overview",
+    destination: "/docs/automate",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/automate/auto-triage",
+    destination: "/docs/automate",
+    basePath: false,
+    permanent: true,
+  },
 
   // ============================================
   // AUTOMATE - CI/CD & Integrations
@@ -907,7 +919,13 @@ module.exports = [
   // ============================================
   {
     source: "/docs/advanced-usage/deploy",
-    destination: "/docs/deploy-secure/deploy",
+    destination: "/docs/deploy-secure",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/deploy-secure/deploy",
+    destination: "/docs/deploy-secure",
     basePath: false,
     permanent: true,
   },

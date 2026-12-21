@@ -45,6 +45,7 @@ import ai.kilocode.rpc.dto.ConfigWarningDto
 import ai.kilocode.rpc.dto.EditorContextDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloCliExit
 import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.MessageDto
@@ -1988,12 +1989,12 @@ class SessionController(
         }
     }
 
-    /** Hide finished background-agent rows [jobs] locally. Never deletes the child session or job record. */
+    /** Hide terminal background-agent rows locally without deleting their sessions or job records. */
     @RequiresEdt
-    fun dismissBackgroundAgents(jobs: Set<String>) {
+    fun clearBackgroundAgents(jobs: Set<String>) {
         assertEdt()
         if (jobs.isEmpty()) return
-        updateModel { model.dismissBackgroundAgents(jobs) }
+        updateModel { model.clearBackgroundAgents(jobs) }
     }
 
     /**
@@ -3268,7 +3269,8 @@ class SessionController(
                         refreshAccountOverlay()
                         // The switch finished, so reverting the picker is right; without this the
                         // overlay would quietly show the previous account with no way to find out why.
-                        reportSwitchFailure()
+                        // A refused switch carries its own reason and shows that instead.
+                        reportSwitchFailure(error.takeIf { it.resource == "organization" }?.detail)
                     }
                     return@launch
                 }
@@ -3293,9 +3295,9 @@ class SessionController(
      * The switch itself finished, so the previous account stays on screen. The balloon names that
      * outcome and its action opens the page that can re-read the details.
      */
-    private fun reportSwitchFailure() {
+    private fun reportSwitchFailure(detail: String? = null) {
         notifyAction(
-            KiloBundle.message("profile.notice.switchUnavailable"),
+            detail ?: KiloBundle.message("profile.notice.switchUnavailable"),
             null,
             KiloBundle.message("profile.action.accountSettings"),
         ) {
@@ -3573,6 +3575,14 @@ class SessionController(
         assertEdt()
         val app = model.app
         val workspace = model.workspace
+
+        if (app.status == KiloAppStatusDto.ERROR && app.errors.any { it.resource == "connection" && it.status == KiloCliExit.MOVED_TO_V2 }) {
+            return SessionControllerEvent.ConnectionChanged.ShowError(
+                KiloBundle.message("session.connection.movedToV2"),
+                app.errors.toErrorText() ?: app.error,
+                restore = true,
+            )
+        }
 
         if (app.status == KiloAppStatusDto.ERROR) {
             return SessionControllerEvent.ConnectionChanged.ShowError(

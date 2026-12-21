@@ -558,6 +558,16 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Worktree",
   "session.cloud.repoOnly": "فقط این مخزن",
+  "session.cloud.failure.retryable": "نشست‌های ابری موقتاً در دسترس نیستند.",
+  "session.cloud.failure.signIn": "برای مشاهدهٔ نشست‌های ابری وارد Kilo شوید.",
+  "session.cloud.failure.reconnect": "حساب Kilo را دوباره متصل کنید یا به سازمان انتخاب‌شده دوباره مجوز بدهید.",
+  "session.cloud.failure.organization": "برای مشاهدهٔ نشست‌های ابری به سازمان انتخاب‌شده مجوز بدهید.",
+  "session.cloud.failure.unsupported":
+    "Kilo را به نسخه‌ای به‌روزرسانی کنید که در این حالت از نشست‌های ابری پشتیبانی کند.",
+  "session.cloud.failure.denied": "این حساب اجازهٔ مشاهدهٔ این نشست‌های ابری را ندارد.",
+  "session.cloud.failure.invalid":
+    "Kilo داده‌های نامعتبر نشست را دریافت کرد. Kilo را به‌روزرسانی کنید یا با پشتیبانی تماس بگیرید.",
+  "session.cloud.failure.notFound": "این نشست‌های ابری دیگر در دسترس نیستند.",
   "session.cloud.import": "وارد کردن جلسه",
   "feedback.button": "بازخورد و پشتیبانی",
   "feedback.dialog.message": "خوشحال می‌شویم نظرات شما را بشنویم یا در رفع مشکلاتتان کمک کنیم.",
@@ -1349,10 +1359,22 @@ export const dict = {
   "profile.policyOrganization.switchFailed": "تغییر سیاست سازمان تأیید نشد.",
   "profile.policyOrganization.denied": "تغییر سیاست سازمان در مرورگر شما تأیید نشد.",
   "profile.policyOrganization.expired": "مهلت تأیید در مرورگر به پایان رسید. دوباره برای تغییر سیاست سازمان تلاش کنید.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo نتوانست مرورگری برای تأیید تغییر سازمان باز کند. دوباره تلاش کنید.",
+  "profile.policyOrganization.accountBusy": "تغییر دیگری در حساب Kilo در حال انجام است. کمی بعد دوباره تلاش کنید.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo نتوانست لغو ورود قبلی به سازمان را تأیید کند. برای تکمیل، از Kilo خارج شوید.",
+  "profile.policyOrganization.rateLimited": "تعداد تغییرات سازمان بیش از حد است. کمی بعد دوباره تلاش کنید.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "تعداد تغییرات سازمان بیش از حد است. {{seconds}} ثانیه دیگر دوباره تلاش کنید.",
+  "profile.policyOrganization.challenge": "برای تغییر سازمان، این کد را در صفحه‌ای که در مرورگر شما باز شد تأیید کنید.",
+  "profile.policyOrganization.challengeExpires": "کد تا {{time}} دیگر منقضی می‌شود",
+  "profile.policyOrganization.browserChallenge": "تغییر سازمان را در مرورگر خود تکمیل کنید.",
   "profile.policyOrganization.accountMismatch":
     "تغییر را در مرورگر با همان حساب Kilo که در VS Code استفاده می‌کنید تأیید کنید.",
   "profile.switchingAccount": "در حال تغییر حساب…",
   "profile.unavailableAccount": "حساب در دسترس نیست",
+  "profile.selectOrganization": "یک سازمان انتخاب کنید",
   "profile.switchFailed": "تغییر حساب تأیید نشد.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts

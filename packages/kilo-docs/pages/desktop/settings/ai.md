@@ -11,7 +11,9 @@ Open Settings with the {% svgIcon src="/docs/img/desktop/settings.svg" /%} gear 
 
 The **Agent Behavior** section is where you review and install the [agents](/docs/code-with-ai/agents/using-agents), [skills](/docs/customize/skills), and [MCP servers](/docs/automate/mcp/what-is-mcp) Kilo can use.
 
-Installed items are grouped by type, and you can search them or filter by **Agents**, **MCPs**, or **Skills**. You can also filter by {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} **Workspace**. Each item shows the workspaces it applies to (such as **All workspaces**) and its author. Expand an item to see its details and to remove it; an MCP also shows whether it's **Connected**. **Refresh** re-checks for changes.
+Installed items are grouped by type, and you can search them or filter by **Agents**, **MCPs**, or **Skills**. The {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} filter menu groups filters under **Show** (**User** and **Built-in**), **Workspaces**, and **Reset filters**. Each item shows the workspaces it applies to (such as **All workspaces**) and its author; remote MCP servers also show a **Remote** badge.
+
+Expand an item to see its details and to remove it. MCP cards and expanded location rows show the server's status: **Connected**, **Disabled**, **Needs sign-in** (or **Sign in**), **Needs attention** (or **Failed**), or **Requires setup**. Use **Refresh** in the section header to re-check all installed items for changes. The **Refresh tools** action appears on an MCP card header when it has a single available location or uses a built-in server, and on each expanded location row, to refresh the tools for that MCP.
 
 Select **+ Add** to open the **Kilo Marketplace**, where you can browse specialized agents, skills, and MCPs by category and install them. See [Marketplace](/docs/customize/marketplace) for the full catalog and how installing works.
 
@@ -79,7 +81,7 @@ The **Anaconda Model Catalog** lists models available through your Anaconda acco
 
 Select a model to see its **Details**: a description, **Parameters**, **Context Window**, **License**, **Purpose**, and **Capabilities**. To download it, go to **Add to model server**, choose a quantization (each one shows its file size), and select **Add model**. Kilo Desktop picks the quantization that best fits your hardware by default, and you can't add one that needs more memory than your machine can safely use.
 
-While the file downloads, the model shows **Downloading** with a percentage; select {% svgIcon src="/docs/img/desktop/x.svg" /%} to cancel. Kilo Desktop checks the finished file before adding it to the server, and the model shows **Added** when it's ready. If a download fails — for example, because there isn't enough disk space — the error appears below the quantization, and you can select **Try again**.
+While the file downloads, the model shows **Downloading** with a percentage; select {% svgIcon src="/docs/img/desktop/x.svg" /%} to cancel. Kilo Desktop retries when the connection drops, and if a download stops, for example because you quit the app, adding the model again continues where it left off. The model shows **Verifying** while Kilo Desktop checks the finished file, and **Added** when it's ready. If a download fails — for example, because there isn't enough disk space — the error appears below the quantization, and you can select **Try again**.
 
 ### Model settings
 
@@ -87,8 +89,8 @@ Select a model to open its settings, grouped into **General**, **Sampling**, and
 
 **General**
 
-- **Coding tools and instructions** — off by default for faster local inference. Turn it on to give the model the full context and tools that Kilo Code uses by default. This is not advised for the smallest of models and should only be used with models that support tool-calling.
-- **Context length** — the maximum number of tokens the model holds at once, including the conversation so far and the response being generated. Larger values use more memory and can slow generation. Ranges from **256** to **1,048,576** tokens.
+- **Coding tools and instructions** — on by default, so the model receives Kilo's coding instructions and tools to edit files and run commands. Turn it off for faster, chat-only replies; workspace instructions (`AGENTS.md`) are still sent, trimmed to fit the context length. For catalog models whose metadata indicates they don't support tool calling, this stays off and locked.
+- **Context length** — the maximum number of tokens the model holds at once, including the conversation so far and the response being generated. Defaults to **64K** (**65,536** tokens), capped by the model's catalog maximum when that's lower, unless a launch recipe or an **Extra Arguments** context flag overrides it. Larger values use more memory and can slow generation. Ranges from **256** to **1,048,576** tokens. If you set a value above a catalog model's known maximum, your value is kept and Desktop warns that replies may degrade past that limit. When coding tools are on, context length drives Kilo's automatic conversation compaction: it reserves 20% of the context for output when **Max tokens** is unlimited and uses Desktop's default 80% compaction threshold unless configured otherwise. With coding tools off, the model compacts only when `llama.cpp` reports a context overflow.
 - **Temperature** — how random the output is. Lower values are more predictable and focused; higher values are more varied and creative. Ranges from **0** to **2**.
 - **Max tokens** — the maximum number of tokens the model generates in a single response. Unlimited by default; ranges from **1** to **1,048,576**.
 

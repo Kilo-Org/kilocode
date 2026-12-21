@@ -6,11 +6,11 @@ set -euo pipefail
 # Mints the gateway key of one CI inference step:
 #   GitHub OIDC -> STS service token (`uts:bot-token.mint`)
 #     -> UTS bot token (`kilo-gateway:inference`, at most an hour; the CI
-#        docs-sync and v2-port workloads get 600 s, which is why callers mint
-#        per `kilo run` and cap a single call at 540 s).
+#        v2-port workload gets 600 s, which is why callers mint per `kilo run`
+#        and cap a single call at 540 s).
 # The token reaches the step as `${{ steps.<id>.outputs.token }}`; it is never
 # written to GITHUB_ENV, printed, or passed in a curl argument.
-readonly sts=https://sts.kiloapps.io
+readonly sts=https://sts.kilo-sts.dev
 readonly uts=https://uts.kiloapps.io
 readonly gateway_audience=kilo-gateway
 readonly gateway_scope=kilo-gateway:inference

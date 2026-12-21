@@ -648,6 +648,14 @@ export const dict = {
   "session.tab.cloud": "Sky",
   "session.tab.worktree": "Arbejdstræ",
   "session.cloud.repoOnly": "Kun dette repository",
+  "session.cloud.failure.retryable": "Skysessioner er midlertidigt utilgængelige.",
+  "session.cloud.failure.signIn": "Log ind på Kilo for at se skysessioner.",
+  "session.cloud.failure.reconnect": "Tilknyt din Kilo-konto igen, eller godkend den valgte organisation igen.",
+  "session.cloud.failure.organization": "Godkend den valgte organisation for at se skysessioner.",
+  "session.cloud.failure.unsupported": "Opdater Kilo til en version, der understøtter skysessioner i denne tilstand.",
+  "session.cloud.failure.denied": "Denne konto har ikke adgang til disse skysessioner.",
+  "session.cloud.failure.invalid": "Kilo modtog ugyldige sessionsdata. Opdater Kilo, eller kontakt support.",
+  "session.cloud.failure.notFound": "Disse skysessioner er ikke længere tilgængelige.",
   "session.cloud.import": "Importér fra skyen",
   "feedback.button": "Feedback & support",
   "feedback.dialog.message": "Vi vil gerne høre din feedback eller hjælpe med eventuelle problemer, du oplever.",
@@ -1355,10 +1363,22 @@ export const dict = {
   "profile.policyOrganization.denied": "Ændringen af organisationspolitikken blev ikke godkendt i din browser.",
   "profile.policyOrganization.expired":
     "Fristen for godkendelse i browseren er udløbet. Prøv at ændre organisationspolitikken igen.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo kunne ikke åbne en browser for at godkende organisationsskiftet. Prøv igen.",
+  "profile.policyOrganization.accountBusy": "En anden ændring af Kilo-kontoen er i gang. Prøv igen om et øjeblik.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo kunne ikke bekræfte, at et tidligere organisationslogin blev tilbagekaldt. Log ud af Kilo for at afslutte.",
+  "profile.policyOrganization.rateLimited": "For mange organisationsskift. Prøv igen om lidt.",
+  "profile.policyOrganization.rateLimitedRetry": "For mange organisationsskift. Prøv igen om {{seconds}} sekunder.",
+  "profile.policyOrganization.challenge":
+    "Bekræft denne kode på siden, der blev åbnet i din browser, for at skifte organisation.",
+  "profile.policyOrganization.challengeExpires": "Koden udløber om {{time}}",
+  "profile.policyOrganization.browserChallenge": "Fuldfør organisationsændringen i din browser.",
   "profile.policyOrganization.accountMismatch":
     "Godkend ændringen i din browser med den samme Kilo-konto som i VS Code.",
   "profile.switchingAccount": "Skifter konto…",
   "profile.unavailableAccount": "Utilgængelig konto",
+  "profile.selectOrganization": "Vælg en organisation",
   "profile.switchFailed": "Kunne ikke bekræfte kontoskiftet.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/da.ts

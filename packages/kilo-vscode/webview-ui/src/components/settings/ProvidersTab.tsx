@@ -1,5 +1,6 @@
 import { Button } from "@kilocode/kilo-ui/button"
 import { Card } from "@kilocode/kilo-ui/card"
+import { SettingsNotice } from "./SettingsNotice"
 import { Collapsible } from "@kilocode/kilo-ui/collapsible"
 import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import { Icon } from "@kilocode/kilo-ui/icon"
@@ -179,7 +180,7 @@ const ProvidersTab: Component = () => {
   return (
     <div>
       <Show when={restricted()}>
-        <Card>{language.t("settings.providers.byokRestricted")}</Card>
+        <SettingsNotice>{language.t("settings.providers.byokRestricted")}</SettingsNotice>
       </Show>
       <Show when={!disabledIds().has(KILO_PROVIDER_ID)}>
         {/* Kilo Gateway — always at the top, not editable */}
@@ -227,17 +228,7 @@ const ProvidersTab: Component = () => {
                   const { key, vars } = providerFailureMessageKey(failure())
                   return language.t(key, vars)
                 })
-                return (
-                  <span
-                    style={{
-                      "font-size": "var(--kilo-font-size-12)",
-                      color: "var(--vscode-errorForeground)",
-                      "padding-left": "32px",
-                    }}
-                  >
-                    {message()}
-                  </span>
-                )
+                return <SettingsNotice variant="error">{message()}</SettingsNotice>
               }}
             </Show>
           </div>
@@ -246,16 +237,9 @@ const ProvidersTab: Component = () => {
 
       {/* Reports the provider read itself, so it stays visible for every provider row. */}
       <Show when={loadFailed()}>
-        <span
-          style={{
-            display: "block",
-            "margin-top": "8px",
-            "font-size": "var(--kilo-font-size-12)",
-            color: "var(--vscode-errorForeground)",
-          }}
-        >
+        <SettingsNotice variant="error" style={{ "margin-top": "8px" }}>
           {language.t("dialog.model.loadFailed")}
-        </span>
+        </SettingsNotice>
       </Show>
 
       {/* Connected providers (excluding Kilo) */}

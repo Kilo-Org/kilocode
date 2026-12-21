@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import { AccountContextError } from "../permission/account-context-wire"
+import { loginFlow } from "./browser"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -24,14 +25,18 @@ export const HostedScopes = {
   repositories: "kilo-api:cloud-agent.repositories.read",
 } as const
 export type HostedScope = (typeof HostedScopes)[keyof typeof HostedScopes]
+export const HostedOrganizationRepositoryScope = "kilo-api:cloud-agent.sessions.read" as const
+export type HostedCredentialScope = HostedScope | typeof HostedOrganizationRepositoryScope
 const CLOUD_AGENT_AUDIENCE = "cloud-agent-next"
 const hostedScopes = Object.values(HostedScopes)
+const hostedWorkerScopes = [HostedScopes.read, HostedScopes.write, HostedScopes.delete]
 const LIVE_SCOPE = "session-ingest:live.connect"
 const INGEST_SCOPE = "session-ingest:sessions.write"
 const INGEST_AUDIENCE = "session-ingest"
 const EVENT_SCOPE = "event-service:events.subscribe"
 const EVENT_AUDIENCE = "event-service"
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE}`
+const SESSION_READ_SCOPE = HostedOrganizationRepositoryScope
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${EVENT_SCOPE} ${SESSION_READ_SCOPE}`
 const RELAY_SCOPE = `${LIVE_SCOPE} ${INGEST_SCOPE}`
 const ROSTER_SCOPE = "session-ingest:live.register"
 const ROSTER_GRANT_SCOPE = `${ROSTER_SCOPE} ${INGEST_SCOPE}`
@@ -60,6 +65,11 @@ const ingestTarget = { scope: INGEST_SCOPE, audience: INGEST_AUDIENCE }
 const liveTarget = { scope: LIVE_SCOPE, audience: INGEST_AUDIENCE }
 const rosterTarget = { scope: ROSTER_SCOPE, audience: INGEST_AUDIENCE }
 const eventTarget = { scope: EVENT_SCOPE, audience: EVENT_AUDIENCE }
+const sessionReadTarget = { scope: SESSION_READ_SCOPE, audience: PROFILE_AUDIENCE }
+
+export type SessionReadRequest =
+  | { procedure: "cliSessionsV2.list"; input: { cursor?: string; limit?: number; gitUrl?: string } }
+  | { procedure: "cliSessionsV2.getSessionMessages" | "cliSessionsV2.getSessionDiff"; input: { session_id: string } }
 const autoRoutingReadTarget = { scope: AUTO_ROUTING_READ_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
 const autoRoutingWriteTarget = { scope: AUTO_ROUTING_WRITE_SCOPE, audience: AUTO_ROUTING_AUDIENCE }
 const autoRoutingDecideTarget = { scope: AUTO_ROUTING_WORKER_SCOPES.decide, audience: AUTO_ROUTING_WORKER_AUDIENCE }
@@ -83,6 +93,7 @@ type Target =
   | typeof liveTarget
   | typeof rosterTarget
   | typeof eventTarget
+  | typeof sessionReadTarget
   | typeof autoRoutingReadTarget
   | typeof autoRoutingWriteTarget
   | typeof autoRoutingDecideTarget
@@ -220,6 +231,13 @@ export class AutoRoutingReauthorizationRequired extends AccountError {
   }
 }
 
+/** An organization balance mint that did not bind to the selected organization; the caller falls back to personal. */
+class OrgBalanceMismatch extends AccountError {
+  constructor() {
+    super("Kilo organization balance token does not match the selected organization")
+  }
+}
+
 const prefix = "kilo_rt_"
 export const RefreshToken = z
   .string()
@@ -254,6 +272,7 @@ const Access = z.object({
     EVENT_SCOPE,
     LIVE_SCOPE,
     ROSTER_SCOPE,
+    SESSION_READ_SCOPE,
     AUTO_ROUTING_READ_SCOPE,
     AUTO_ROUTING_WRITE_SCOPE,
     AUTO_ROUTING_WORKER_SCOPES.decide,
@@ -317,24 +336,32 @@ const Status = z.discriminatedUnion("active", [
     active: z.literal(true),
     iss: z.string(),
     client_id: z.literal(CLIENT),
-    token_type: z.literal("refresh_token"),
+    token_type: z.string().optional(),
     scope: z.string().refine((scope) => scope.split(" ").includes(PROFILE_SCOPE)),
+
     exp: z.number().int().positive(),
   }),
 ])
+// RFC 6749 §5.2 error_description charset, capped so issuer text stays a short sentence.
+const OAuthDescription = z.string().regex(/^[\x20\x21\x23-\x5b\x5d-\x7e]{1,200}$/)
+
 const ErrorResponse = z.object({
   error: z.enum([
     "authorization_pending",
     "slow_down",
     "expired_token",
     "access_denied",
+    "interaction_required",
+    "invalid_request",
     "invalid_grant",
     "invalid_scope",
     "invalid_target",
     "invalid_dpop_proof",
+    "use_dpop_nonce",
     "temporarily_unavailable",
     "rate_limited",
   ]),
+  error_description: OAuthDescription.optional().catch(undefined),
 })
 
 class OAuthError extends AccountError {
@@ -342,6 +369,7 @@ class OAuthError extends AccountError {
     readonly status: number,
     readonly code: string,
     readonly retryAfter: number,
+    readonly description?: string,
   ) {
     super(
       status === 503 && code === "temporarily_unavailable"
@@ -351,6 +379,23 @@ class OAuthError extends AccountError {
       status === 503 && retryAfter > 0 ? Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retryAfter / 1000)) : undefined,
     )
   }
+}
+
+/** The OAuth error code when the issuer refused a request (a 4xx other than throttling), else undefined. */
+export function issuerRefusal(error: unknown) {
+  return error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429
+    ? error.code
+    : undefined
+}
+
+// Silent organization mints the issuer cannot grant without interaction: organization SSO, or an issuer that predates
+// silent mints and refuses the scope or the organization parameter.
+const consentRequired: readonly string[] = ["interaction_required", "invalid_scope", "invalid_request"]
+
+function signInRefusal(flow: "device" | "browser", description?: string): AccountError {
+  if (!description || description === "the user denied the device" || description === "the user denied the request")
+    return new AccountError(`Kilo ${flow} sign-in was denied`, "denied")
+  return new AccountError(`Kilo ${flow} sign-in was refused: ${description}`, "denied")
 }
 
 function checked<S extends z.ZodType>(schema: S, data: unknown): z.output<S> {
@@ -378,9 +423,9 @@ function signer(key: string) {
   const header = encode({ typ: "dpop+jwt", alg: "ES256", jwk })
   return {
     jkt: digest(JSON.stringify(jwk)),
-    proof(url: string) {
-      const input =
-        header + "." + encode({ htu: url, htm: "POST", iat: Math.floor(Date.now() / 1000), jti: randomUUID() })
+    proof(url: string, nonce?: string) {
+      const claims = { htu: url, htm: "POST", iat: Math.floor(Date.now() / 1000), jti: randomUUID(), nonce }
+      const input = header + "." + encode(claims)
       return (
         input +
         "." +
@@ -451,12 +496,23 @@ export type AccountClient = {
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    kind?: "browser" | "device" | "auto",
   ) => Promise<PolicyGrant>
+  /**
+   * Mints the organization policy credential from the account grant itself, with no browser. Returns undefined when
+   * the issuer needs interaction (organization SSO) or predates silent organization mints.
+   */
+  silentPolicy: (org: string, grant: Grant, signal: AbortSignal) => Promise<PolicyGrant | undefined>
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   organizations: (grant: Grant, signal: AbortSignal, refresh?: boolean) => Promise<ClientContextResult>
-  balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
+  balance: (
+    grant: Grant,
+    signal: AbortSignal,
+    check?: () => void,
+    policy?: PolicyGrant,
+  ) => Promise<{ balance: number; isDepleted: boolean; scope: "organization" | "personal" }>
   gateway: (
     grant: Grant,
     url: string,
@@ -466,7 +522,19 @@ export type AccountClient = {
     dispatchSignal?: () => AbortSignal,
   ) => Promise<Response>
   autoRouting: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
-  hostedCredential: (grant: Grant, scope: HostedScope, signal: AbortSignal) => Promise<string>
+  sessionRead: (
+    grant: Grant,
+    policy: PolicyGrant | undefined,
+    query: SessionReadRequest,
+    signal: AbortSignal,
+    check: () => void,
+  ) => Promise<Response>
+  hostedCredential: (
+    grant: Grant,
+    policy: PolicyGrant | undefined,
+    scope: HostedCredentialScope,
+    signal: AbortSignal,
+  ) => Promise<string>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   registerRelaySession: (
     grant: Grant,
@@ -500,6 +568,7 @@ export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
+  authorization: BrowserAuthorization = loopback,
 ): AccountClient {
   const where = location(env)
   const grantScope = [
@@ -512,6 +581,8 @@ export function client(
   type Destination =
     | "profile"
     | "balance"
+    | "org-balance"
+    | "session-read"
     | "gateway"
     | "ingest"
     | "policy"
@@ -526,6 +597,8 @@ export function client(
   const targets: Record<Destination, Target> = {
     profile: profileTarget,
     balance: profileTarget,
+    "org-balance": profileTarget,
+    "session-read": sessionReadTarget,
     gateway: gatewayTarget,
     ingest: ingestTarget,
     policy: policyTarget,
@@ -541,7 +614,8 @@ export function client(
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken } | { state: "ingest-consent-required" }
-  const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
+  // Entries are per destination; a policy entry is also per organization, since a silent policy shares its session.
+  const scoped = new Map<string, { grant: Grant; entries: Map<string, ScopedEntry> }>()
 
   function forget(sid?: string) {
     if (sid !== undefined) {
@@ -559,20 +633,27 @@ export function client(
     }
     scoped.clear()
   }
+  // RFC 9449 §8: the issuer's latest DPoP-Nonce, carried in every proof until the issuer rotates it.
+  let dpopNonce: string | undefined
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
     body.set("client_id", CLIENT)
-    const response = await request(url, {
-      method: "POST",
-      body,
-      redirect: "error",
-      ...utsFetchOptions,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
-      headers: device ? { DPoP: device.proof(url) } : undefined,
-    } satisfies BunFetchRequestInit)
-    if (!response.ok) {
+    for (let attempt = 0; ; attempt++) {
+      const response = await request(url, {
+        method: "POST",
+        body,
+        redirect: "error",
+        ...utsFetchOptions,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
+        headers: device ? { DPoP: device.proof(url, dpopNonce) } : undefined,
+      } satisfies BunFetchRequestInit)
+      const nonce = device ? response.headers.get("DPoP-Nonce") : null
+      if (nonce) dpopNonce = nonce
+      if (response.ok) return response
       const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
       const code = parsed.success ? parsed.data.error : "request_failed"
+      // A nonce challenge is answered once with a fresh proof; a second challenge surfaces as the error.
+      if (nonce && attempt === 0 && response.status === 400 && code === "use_dpop_nonce") continue
       const retry = retryAfter(response.headers.get("Retry-After"))
       if (
         response.status === 429 &&
@@ -587,9 +668,8 @@ export function client(
           seconds,
         )
       }
-      throw new OAuthError(response.status, code, retry)
+      throw new OAuthError(response.status, code, retry, parsed.success ? parsed.data.error_description : undefined)
     }
-    return response
   }
 
   async function tokens(
@@ -651,7 +731,89 @@ export function client(
     const deadline = code.receivedAt + 45_000
     const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
     // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
-    return retryUnavailable(() => tokens(params, device, exchangeSignal, target), deadline, exchangeSignal, wait)
+    return retryUnavailable(
+      () => tokens(params, device, exchangeSignal, target),
+      deadline,
+      exchangeSignal,
+      wait,
+    ).catch((error: unknown) => {
+      throw error instanceof OAuthError && error.status === 400 && error.code === "access_denied"
+        ? signInRefusal("browser", error.description)
+        : error
+    })
+  }
+
+  async function deviceLogin(
+    scope: string,
+    org: string | undefined,
+    device: ReturnType<typeof signer>,
+    display: Display,
+    signal: AbortSignal,
+    target: Target = profileTarget,
+  ): Promise<Issued> {
+    const started = Date.now()
+    const form = new URLSearchParams({ scope })
+    if (org) form.set("org", org)
+    const challenge = checked(Device, await json(await post("/device_authorization", form, signal)))
+    const verify = where.issuer + "/device"
+    if (
+      challenge.verification_uri !== verify ||
+      (challenge.verification_uri_complete !== undefined &&
+        challenge.verification_uri_complete !== verify + "#user_code=" + challenge.user_code)
+    ) {
+      throw new AccountError("Unexpected Kilo device verification URL")
+    }
+    const deadline = started + challenge.expires_in * 1000
+    display({
+      kind: "device",
+      url: verify,
+      ...(challenge.verification_uri_complete === undefined ? {} : { completeUrl: challenge.verification_uri_complete }),
+      code: challenge.user_code,
+      expiresAt: deadline,
+    })
+    const params = tokenParams(
+      { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: challenge.device_code },
+      target,
+    )
+    const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
+    let interval = challenge.interval * 1000
+    let delay = interval
+    for (;;) {
+      try {
+        if (delay >= deadline - Date.now()) throw new AccountError("Kilo device code expired", "expired")
+        await wait(delay, pollSignal)
+        return await tokens(params, device, pollSignal, target)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
+        if (error instanceof OAuthError) {
+          if (error.status === 400 && error.code === "access_denied") {
+            if (org !== undefined && error.description === "the account cannot authorize") {
+              throw new AccountContextError({
+                reason: "organization_access_blocked",
+                message:
+                  "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+              })
+            }
+            throw signInRefusal("device", error.description)
+          }
+          if (error.status === 400 && error.code === "expired_token")
+            throw new AccountError("Kilo device code expired", "expired")
+          if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
+          else if (
+            !(
+              (error.status === 400 && error.code === "authorization_pending") ||
+              (error.status === 503 && error.code === "temporarily_unavailable")
+            )
+          )
+            throw error
+          delay = Math.max(interval, error.retryAfter)
+          if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
+        } else if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
+          delay *= 2
+        } else throw error
+      }
+    }
   }
 
   async function acquirePolicy(
@@ -661,11 +823,28 @@ export function client(
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    kind: "browser" | "device" | "auto" = "browser",
   ) {
     const device = signer(grant.key)
-    const code = await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
-    if (!code) throw new AccountError("Kilo callback listener unavailable")
-    const { answer, sub, sid, org: issuedOrg } = await redeem(code, device, signal, policyTarget)
+    // The organization grant also carries the profile scope, so its holder can read the organization balance.
+    const ask = [POLICY_SCOPE, PROFILE_SCOPE, SESSION_READ_SCOPE, ...(where.ingest ? hostedWorkerScopes : [])].join(" ")
+    // `auto` starts in the browser where this host can show one, and falls back to a device code when it cannot.
+    const flow = kind === "auto" ? loginFlow(false, true) : kind
+    let issued: Issued
+    if (flow === "device") {
+      issued = await deviceLogin(ask, org, device, display, signal, policyTarget)
+    } else {
+      const code = await authorization(where.issuer, ask, device.jkt, display, open, signal, org).catch(
+        (error: unknown) => {
+          if (kind === "auto" && error instanceof AccountError && error.reason === "browser_unavailable") return undefined
+          throw error
+        },
+      )
+      if (code) issued = await redeem(code, device, signal, policyTarget)
+      else if (kind === "auto") issued = await deviceLogin(ask, org, device, display, signal, policyTarget)
+      else throw new AccountError("Kilo callback listener unavailable")
+    }
+    const { answer, sub, sid, org: issuedOrg } = issued
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
     if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
     const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
@@ -685,7 +864,7 @@ export function client(
     display: Display,
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
-    browserFallback = true,
+    browserFallback = false,
   ) {
     const device = signer(key)
     function complete({ answer, sub, sid, org }: Issued) {
@@ -696,59 +875,16 @@ export function client(
       return grant.data
     }
     const code =
-      kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
+      kind === "browser"
+        ? await authorization(where.issuer, grantScope, device.jkt, display, open, signal).catch((error: unknown) => {
+            if (browserFallback && error instanceof AccountError && error.reason === "browser_unavailable")
+              return undefined
+            throw error
+          })
+        : undefined
     if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
     if (code) return complete(await redeem(code, device, signal))
-    const started = Date.now()
-    const challenge = checked(
-      Device,
-      await json(await post("/device_authorization", new URLSearchParams({ scope: grantScope }), signal)),
-    )
-    const verify = where.issuer + "/device"
-    if (
-      challenge.verification_uri !== verify ||
-      (challenge.verification_uri_complete !== undefined &&
-        challenge.verification_uri_complete !== verify + "#user_code=" + challenge.user_code)
-    ) {
-      throw new AccountError("Unexpected Kilo device verification URL")
-    }
-    const deadline = started + challenge.expires_in * 1000
-    display({ kind: "device", url: verify, code: challenge.user_code, expiresAt: deadline })
-    const params = tokenParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      device_code: challenge.device_code,
-    })
-    const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
-    let interval = challenge.interval * 1000
-    let delay = interval
-    for (;;) {
-      try {
-        if (delay >= deadline - Date.now()) throw new AccountError("Kilo device code expired", "expired")
-        await wait(delay, pollSignal)
-        return complete(await tokens(params, device, pollSignal))
-      } catch (error) {
-        signal.throwIfAborted()
-        if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
-        if (error instanceof OAuthError) {
-          if (error.status === 400 && error.code === "access_denied")
-            throw new AccountError("Kilo device sign-in was denied", "denied")
-          if (error.status === 400 && error.code === "expired_token")
-            throw new AccountError("Kilo device code expired", "expired")
-          if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
-          else if (
-            !(
-              (error.status === 400 && error.code === "authorization_pending") ||
-              (error.status === 503 && error.code === "temporarily_unavailable")
-            )
-          )
-            throw error
-          delay = Math.max(interval, error.retryAfter)
-          if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
-        } else if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
-          delay *= 2
-        } else throw error
-      }
-    }
+    return complete(await deviceLogin(grantScope, undefined, device, display, signal))
   }
 
   async function status(grant: Grant, signal: AbortSignal) {
@@ -774,10 +910,12 @@ export function client(
 
   async function mintScopedToken(
     grant: Grant,
-    destination: Destination | "events" | "roster" | HostedScope,
+    destination: Destination | "events" | "roster" | HostedCredentialScope,
     signal: AbortSignal,
+    org?: string,
+    sent = false,
   ): Promise<ScopedToken> {
-    const org = destination === "policy" ? PolicyGrant.parse(grant).org : undefined
+    const bound = destination === "policy" ? PolicyGrant.parse(grant).org : org
     const target =
       destination in targets
         ? targets[destination as Destination]
@@ -787,64 +925,114 @@ export function client(
             ? rosterTarget
             : {
                 scope: destination,
-                audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
+                audience:
+                  destination === HostedScopes.repositories || destination === SESSION_READ_SCOPE
+                    ? PROFILE_AUDIENCE
+                    : CLOUD_AGENT_AUDIENCE,
               }
-    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
-    const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
-      (error: unknown) => {
-        if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
-          throw new GatewayReauthorizationRequired()
-        }
-        if (error instanceof OAuthError && hostedScopes.some((scope) => scope === destination)) {
-          if (error.code === "invalid_scope") {
-            throw new AccountError("Sign out of Kilo and sign in again to authorize hosted sessions", "reconnect_required")
-          }
-          if (error.status === 403 || error.code === "invalid_target") {
-            throw new AccountError("Kilo refused hosted session access", "denied")
-          }
-        }
-        if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
-          throw new SessionIngestReauthorizationRequired()
-        }
-        if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
-          throw new EventsReauthorizationRequired()
-        }
-        if (
-          typeof destination === "string" &&
-          destination.startsWith("auto-routing") &&
-          error instanceof OAuthError
-        ) {
-          if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
-          if (error.status === 403 || error.code === "invalid_target")
-            throw new AccountError("Kilo refused auto-routing access for this account", "denied")
-        }
-        if (error instanceof OAuthError && error.code === "invalid_grant")
-          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
-        if (
-          (destination === "live" || destination === "roster" || destination === "registration") &&
-          error instanceof OAuthError &&
-          error.status >= 400 &&
-          error.status < 500 &&
-          error.status !== 429
-        )
-          throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
-        throw scopedRequestFailure(error)
+    // The account grant names the organization it mints for; an organization grant repeats its own binding.
+    const params = tokenParams(
+      {
+        grant_type: "refresh_token",
+        refresh_token: grant.refresh,
+        ...(bound === undefined || (destination !== "policy" && !sent) ? {} : { org: bound }),
       },
+      target,
     )
+    const {
+      answer,
+      sub,
+      sid,
+      org: issuedOrg,
+      expiresAt,
+    } = await tokens(params, signer(grant.key), signal, target).catch((error: unknown) => {
+      if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
+        throw new GatewayReauthorizationRequired()
+      }
+      if (
+        error instanceof OAuthError &&
+        (hostedScopes.some((scope) => scope === destination) || destination === SESSION_READ_SCOPE)
+      ) {
+          if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
+          throw new AccountError(
+            bound === undefined
+              ? "Sign out of Kilo and sign in again to authorize hosted sessions"
+              : "Authorize the selected organization again to use hosted sessions",
+            "reconnect_required",
+          )
+        }
+        if (error.code === "interaction_required") {
+          throw new AccountError(
+            "Authorize the selected organization to use hosted sessions",
+            "organization_access_blocked",
+          )
+        }
+        if (error.status === 403 || error.code === "invalid_target" || error.code === "access_denied") {
+          throw new AccountError("Kilo refused hosted session access", "denied")
+        }
+      }
+      if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
+        throw new SessionIngestReauthorizationRequired()
+      }
+      if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
+        throw new EventsReauthorizationRequired()
+      }
+      if (
+        typeof destination === "string" &&
+        destination.startsWith("auto-routing") &&
+        error instanceof OAuthError
+      ) {
+        if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
+        if (error.status === 403 || error.code === "invalid_target")
+          throw new AccountError("Kilo refused auto-routing access for this account", "denied")
+      }
+      if (destination === "session-read" && error instanceof OAuthError) {
+        if (error.code === "invalid_scope" || (error.code === "invalid_grant" && bound !== undefined && !sent)) {
+          throw new AccountError(
+            bound !== undefined && !sent
+              ? "Authorize the selected organization again to read cloud sessions."
+              : "Reconnect your Kilo account to read cloud sessions.",
+            "reconnect_required",
+          )
+        }
+        if (error.code === "interaction_required")
+          throw new AccountError("Authorize the selected organization to read cloud sessions.", "organization_access_blocked")
+        if (error.status === 403 || error.code === "invalid_target" || error.code === "access_denied")
+          throw new AccountError("Kilo refused cloud session access", "denied")
+      }
+      if (!(destination === "org-balance" && !sent) && error instanceof OAuthError && error.code === "invalid_grant")
+        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
+      if (
+        (destination === "live" || destination === "roster" || destination === "registration") &&
+        error instanceof OAuthError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 429
+      )
+        throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
+      throw scopedRequestFailure(error)
+    })
     if (
       answer.refresh_token !== undefined ||
       answer.refresh_token_expires_in !== undefined ||
       sub !== grant.sub ||
-      issuedOrg !== org ||
       sid !== grant.sid
     ) {
+      if (destination === "org-balance") throw new OrgBalanceMismatch()
+      throw new AccountError("Unexpected Kilo grant binding")
+    }
+    if (issuedOrg !== bound) {
+      if (hostedScopes.some((scope) => scope === destination) || destination === SESSION_READ_SCOPE) {
+        throw new AccountError("Kilo issued a hosted credential for a different organization", "account_mismatch")
+      }
+      if (destination === "org-balance") throw new OrgBalanceMismatch()
       throw new AccountError("Unexpected Kilo grant binding")
     }
     signal.throwIfAborted()
     return { access: answer.access_token, expiresAt }
   }
 
-  async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal) {
+  async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal, org?: string, sent = false) {
     signal.throwIfAborted()
     let binding = scoped.get(grant.sid)
     if (
@@ -857,26 +1045,32 @@ export function client(
       scoped.set(grant.sid, binding)
     }
     const { entries } = binding
-    const previous = entries.get(destination)
+    const slot =
+      destination === "policy"
+        ? "policy:" + PolicyGrant.parse(grant).org
+        : org !== undefined
+          ? destination + ":" + org
+          : destination
+    const previous = entries.get(slot)
     if (previous?.state === "ingest-consent-required") throw new SessionIngestReauthorizationRequired()
     if (previous?.state === "ready" && previous.token.expiresAt > Date.now() + 1_000) return previous.token
     let mint: Mint
     if (previous?.state === "minting") mint = previous
     else {
       const cancel = new AbortController()
-      const result = mintScopedToken(grant, destination, cancel.signal)
+      const result = mintScopedToken(grant, destination, cancel.signal, org, sent)
       mint = { state: "minting", cancel, result, waiters: 0 }
-      entries.set(destination, mint)
+      entries.set(slot, mint)
       const owner = entries
       void result.then(
         (token) => {
-          if (owner.get(destination) === mint) owner.set(destination, { state: "ready", token })
+          if (owner.get(slot) === mint) owner.set(slot, { state: "ready", token })
         },
         (error: unknown) => {
-          if (owner.get(destination) !== mint) return
+          if (owner.get(slot) !== mint) return
           if (error instanceof SessionIngestReauthorizationRequired) {
-            owner.set(destination, { state: "ingest-consent-required" })
-          } else owner.delete(destination)
+            owner.set(slot, { state: "ingest-consent-required" })
+          } else owner.delete(slot)
         },
       )
     }
@@ -884,8 +1078,8 @@ export function client(
     try {
       return await waitForAccount(mint.result, signal)
     } finally {
-      if (--mint.waiters === 0 && entries.get(destination) === mint) {
-        entries.delete(destination)
+      if (--mint.waiters === 0 && entries.get(slot) === mint) {
+        entries.delete(slot)
         mint.cancel.abort()
       }
     }
@@ -952,8 +1146,57 @@ export function client(
     return { ...result, expiresAt: Math.min(result.expiresAt, expiresAt) }
   }
 
-  async function balance(grant: Grant, signal: AbortSignal, check?: () => void) {
-    return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
+  async function organizationBalance(grant: Grant, policy: PolicyGrant, signal: AbortSignal, check?: () => void) {
+    // A silent policy shares the account refresh and mints per organization; a dedicated policy grant is already
+    // bound to its organization, so its own refresh mints the same scope with no organization parameter.
+    const shared = policy.refresh === grant.refresh
+    const source = shared ? grant : policy
+    check?.()
+    const token = await scopedToken(source, "org-balance", signal, policy.org, shared).catch((error: unknown) => {
+      if (
+        error instanceof OrgBalanceMismatch ||
+        (error instanceof OAuthError &&
+          (error.status === 401 ||
+            error.status === 403 ||
+            error.code === "invalid_scope" ||
+            error.code === "interaction_required" ||
+            error.code === "access_denied" ||
+            error.code === "invalid_request" ||
+            error.code === "invalid_target" ||
+            (!shared && error.code === "invalid_grant"))) ||
+        (error instanceof AccountError && error.message.startsWith("Unexpected Kilo"))
+      )
+        return undefined
+      throw error
+    })
+    if (!token) return undefined
+    signal.throwIfAborted()
+    check?.()
+    const response = await request(where.profile + "/balance?organizationId=" + encodeURIComponent(policy.org), {
+      headers: { Authorization: "Bearer " + token.access },
+      redirect: "error",
+      ...utsFetchOptions,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
+    } satisfies BunFetchRequestInit)
+    if (!response.ok) {
+      const entries = scoped.get(source.sid)?.entries
+      const slot = "org-balance:" + policy.org
+      const current = entries?.get(slot)
+      if (current?.state === "ready" && current.token === token) entries?.delete(slot)
+      await response.body?.cancel().catch(() => undefined)
+    }
+    if (response.status === 401 || response.status === 403) return undefined
+    if (!response.ok) throw new AccountError("Kilo organization balance request failed")
+    return checked(Balance, await json(response))
+  }
+
+  async function balance(grant: Grant, signal: AbortSignal, check?: () => void, policy?: PolicyGrant) {
+    if (policy) {
+      const org = await organizationBalance(grant, policy, signal, check)
+      if (org) return { ...org, scope: "organization" as const }
+    }
+    const personal = checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
+    return { ...personal, scope: "personal" as const }
   }
 
   async function eventTicket(grant: Grant, base: string, signal: AbortSignal, check: () => void) {
@@ -1079,6 +1322,40 @@ export function client(
     }
   }
 
+  async function sessionRead(
+    grant: Grant,
+    policy: PolicyGrant | undefined,
+    query: SessionReadRequest,
+    signal: AbortSignal,
+    check: () => void,
+  ) {
+    const shared = policy?.refresh === grant.refresh
+    const token = await scopedToken(shared ? grant : policy ?? grant, "session-read", signal, policy?.org, shared)
+    signal.throwIfAborted()
+    check()
+    const url = new URL(`/api/trpc/${query.procedure}`, new URL(where.api).origin)
+    url.searchParams.set("input", JSON.stringify(query.input))
+    const response = await request(url.href, {
+      headers: { Authorization: `Bearer ${token.access}` },
+      redirect: "error",
+      signal,
+      ...utsFetchOptions,
+    } satisfies BunFetchRequestInit)
+    if (response.status === 401 || response.status === 403) {
+      const entries = scoped.get((shared ? grant : policy ?? grant).sid)?.entries
+      const slot = policy ? "session-read:" + policy.org : "session-read"
+      const current = entries?.get(slot)
+      if (current?.state === "ready" && current.token === token) entries?.delete(slot)
+    }
+    try {
+      check()
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
+    }
+    return response
+  }
+
   async function autoRouting(
     grant: Grant,
     input: string,
@@ -1158,7 +1435,7 @@ export function client(
   ) {
     if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
     const device = signer(key)
-    const code = await loopback(where.issuer, ROSTER_GRANT_SCOPE, device.jkt, display, open, signal)
+    const code = await authorization(where.issuer, ROSTER_GRANT_SCOPE, device.jkt, display, open, signal)
     if (!code) throw new AccountError("Kilo callback listener unavailable")
     const { answer, sub, sid, org } = await redeem(code, device, signal, rosterTarget)
     if (sub !== accountId || org !== undefined || !answer.refresh_token_expires_in)
@@ -1175,9 +1452,24 @@ export function client(
     return { token: token.access, expiresAt: token.expiresAt }
   }
 
+  async function silentPolicy(org: string, grant: Grant, signal: AbortSignal) {
+    // A silent policy rides the account grant: same session and refresh, bound to the organization per mint.
+    const policy = PolicyGrant.parse({ ...grant, org })
+    try {
+      await scopedToken(policy, "policy", signal)
+      return policy
+    } catch (error) {
+      const code = issuerRefusal(error)
+      if (code === "access_denied") throw new AccountError("Kilo denied access to the selected organization", "denied")
+      if (code !== undefined && consentRequired.includes(code)) return undefined
+      throw error
+    }
+  }
+
   return {
     acquire,
     acquirePolicy,
+    silentPolicy,
     status,
     revoke,
     profile,
@@ -1185,9 +1477,14 @@ export function client(
     balance,
     gateway,
     autoRouting,
+    sessionRead,
     eventTicket,
     ingestCredential,
-    hostedCredential: async (grant, scope, signal) => (await mintScopedToken(grant, scope, signal)).access,
+    hostedCredential: async (grant, policy, scope, signal) => {
+      const shared = policy?.refresh === grant.refresh
+      const source = shared ? grant : (policy ?? grant)
+      return (await mintScopedToken(source, scope, signal, policy?.org.toLowerCase(), shared)).access
+    },
     liveConnectCredential,
     registerRelaySession,
     acquireRoster,
@@ -1200,11 +1497,24 @@ export function client(
 }
 
 export type Display = (
-  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string; expiresAt: number },
+  challenge:
+    | { kind: "browser"; url: string }
+    | { kind: "device"; url: string; completeUrl?: string; code: string; expiresAt: number },
 ) => void
 
-type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
+type Callback =
+  | { kind: "code"; code: string; receivedAt: number }
+  | { kind: "error"; error: string; blocked: boolean; description?: string }
 type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
+type BrowserAuthorization = (
+  issuer: string,
+  scope: string,
+  jkt: string,
+  display: Display,
+  open: (url: string) => Promise<unknown>,
+  signal: AbortSignal,
+  org?: string,
+) => Promise<AuthorizationCode | undefined>
 
 async function loopback(
   issuer: string,
@@ -1214,7 +1524,7 @@ async function loopback(
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
   org?: string,
-) {
+): Promise<AuthorizationCode | undefined> {
   const state = randomBytes(32).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
   const callback = Promise.withResolvers<Callback>()
@@ -1248,14 +1558,14 @@ async function loopback(
     }
     consumed = true
     if (error) {
-      const blocked =
-        org !== undefined && error === "access_denied" && one("error_description") === "the account cannot authorize"
+      const description = one("error_description")
+      const blocked = org !== undefined && error === "access_denied" && description === "the account cannot authorize"
       response.end(
         blocked
           ? "This account could not authorize the organization change. Return to Kilo for details."
           : "Kilo authorization did not complete. Return to Kilo for details.",
       )
-      callback.resolve({ kind: "error", error, blocked })
+      callback.resolve({ kind: "error", error, blocked, description: OAuthDescription.safeParse(description).data })
       return
     }
     response.end(
@@ -1294,7 +1604,14 @@ async function loopback(
       deadline.addEventListener("abort", abort, { once: true })
       void callback.promise.then(ready.resolve)
       void open(url).catch(() =>
-        ready.reject(new AccountError("Could not open the browser; run account login --device instead")),
+        ready.reject(
+          new AccountError(
+            "Could not open the browser; run account " +
+              (org === undefined ? "login --device" : "select-organization " + org + " --device") +
+              " instead",
+            "browser_unavailable",
+          ),
+        ),
       )
     }
     const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
@@ -1308,7 +1625,7 @@ async function loopback(
       }
       if (result.error === "temporarily_unavailable")
         throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
-      if (result.error === "access_denied") throw new AccountError("Kilo browser sign-in was denied", "denied")
+      if (result.error === "access_denied") throw signInRefusal("browser", result.description)
       throw new AccountError("Kilo browser sign-in was refused")
     }
     return { code: result.code, receivedAt: result.receivedAt, redirect, verifier }

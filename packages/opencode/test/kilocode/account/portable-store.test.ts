@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
+import { chmod, link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join, win32 } from "node:path"
 import { loginFlow } from "../../../src/kilocode/account/browser"
@@ -11,7 +11,7 @@ import { fileCredentials } from "../../../src/kilocode/account/file"
 import { accountLocation } from "../../../src/kilocode/account/local"
 import { loadMacAccountBackend, nativeCredentials } from "../../../src/kilocode/account/native"
 import { accountStoreVersion, withAccountStore } from "../../../src/kilocode/account/store"
-import { windowsAccountFile } from "../../../src/kilocode/account/windows-path"
+import { windowsAccountFile, windowsOwnerTrusted } from "../../../src/kilocode/account/windows-path"
 import { openWindowsBrowser } from "../../../src/kilocode/account/windows-shell"
 import { AccountError } from "../../../src/kilocode/account/uts"
 
@@ -65,6 +65,9 @@ test("account data directory follows each supported platform store", () => {
   expect(normalize(accountLocation("darwin", {}, "/Users/u").dir)).toBe(
     "/Users/u/Library/Application Support/kilo-uts",
   )
+  expect(normalize(accountLocation("win32", { KILO_TEST_HOME: "C:\\tests\\home" }, "/ignored").dir)).toBe(
+    "C:/tests/home/kilo-uts",
+  )
   expect(normalize(accountLocation("darwin", { KILO_CLI_UTS_ENVIRONMENT: "staging" }, "/Users/u").env)).toBe("staging")
   expect(() => accountLocation("freebsd", {}, "/home/u")).toThrow("supported system credential store")
   let rejected: unknown
@@ -79,13 +82,15 @@ test("account data directory follows each supported platform store", () => {
 })
 
 test.if(process.platform === "win32")("an inherited LOCALAPPDATA cannot redirect the account store", () => {
-  const trusted = accountLocation().dir
+  const env = { ...process.env }
+  delete env.KILO_TEST_HOME
+  const trusted = accountLocation("win32", env).dir
   const injected = win32.join(homedir(), "kilo-injected-appdata")
   const module = new URL("../../../src/kilocode/account/local.ts", import.meta.url).href
   const result = Bun.spawnSync([
     process.execPath, "--no-env-file", "-e",
     `import { accountLocation } from ${JSON.stringify(module)}; process.stdout.write(accountLocation().dir)`,
-  ], { env: { ...process.env, LOCALAPPDATA: injected } })
+  ], { env: { ...env, LOCALAPPDATA: injected } })
   expect(result.exitCode).toBe(0)
   expect(result.stdout.toString()).toBe(trusted)
   expect(trusted).not.toBe(win32.join(injected, "kilo-uts"))
@@ -221,6 +226,84 @@ for (const platform of ["macOS", "Windows"] as const) {
   })
 }
 
+test.if(process.platform !== "win32")("pre-isolation v2 metadata is quarantined and v1 starts fresh", async () => {
+  // The exact schema a pre-isolation v2 preview wrote into kilo-uts/<env>.keyring.sqlite:
+  // a NOT NULL backend defaulted to 'keyring', a legacy_cleanup column, and mac_keychain_items.
+  const seed = async (dir: string, handle: string | null, revoking: number, backend: string) => {
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const file = join(dir, "development.keyring.sqlite")
+    const db = new Database(file)
+    db.exec(
+      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, legacy_cleanup TEXT, backend TEXT NOT NULL DEFAULT 'keyring') STRICT;" +
+        "CREATE TABLE mac_keychain_items (handle TEXT PRIMARY KEY, item TEXT) STRICT;" +
+        "CREATE TABLE retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
+        "CREATE TABLE policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;",
+    )
+    db.run("INSERT INTO account (id, handle, revoking, verified_sub, legacy_cleanup, backend) VALUES (1, ?, ?, ?, NULL, ?)", [
+      handle,
+      revoking,
+      "foreign-subject",
+      backend,
+    ])
+    db.run("INSERT INTO mac_keychain_items (handle, item) VALUES (?, 'foreign-item')", [randomUUID()])
+    db.run("INSERT INTO retired (handle, confirmed, checked, backend) VALUES (?, 1, 0, 'mac-keychain')", [randomUUID()])
+    db.run("INSERT INTO policy_revocations (handle, backend, stored) VALUES (?, 'keyring', 1)", [randomUUID()])
+    db.close()
+    await chmod(file, 0o600)
+    if (handle) {
+      const secrets = join(dir, "development.secrets")
+      await mkdir(secrets, { recursive: true, mode: 0o700 })
+      await writeFile(join(secrets, handle + ".json"), JSON.stringify({ phase: "active" }), { mode: 0o600 })
+    }
+    return file
+  }
+
+  for (const [handle, revoking, backend] of [
+    [null, 0, "keyring"],
+    [randomUUID(), 2, "mac-keychain"],
+    [randomUUID(), 0, "file"],
+  ] as const) {
+    const { root, dir } = await privateStore("kilo-uts-foreign-")
+    try {
+      const file = await seed(dir, handle, revoking, backend)
+      expect(accountStoreVersion(dir, "development")).toBeNull()
+      await withAccountStore(
+        dir,
+        "development",
+        async (store) => {
+          expect(await store.read()).toBeUndefined()
+          expect(store.version()).toBeNull()
+          await store.write(enrolling)
+          expect(await store.read()).toEqual(enrolling)
+        },
+        fileCredentials(dir),
+      )
+      expect(accountStoreVersion(dir, "development")).not.toBeNull()
+      // The preview database sits untouched under its quarantine name, rows included.
+      const entries = await readdir(dir)
+      const backup = entries.find((name) => name.startsWith("development.keyring.sqlite.v2-quarantine."))
+      expect(backup).toBeDefined()
+      using quarantined = new Database(join(dir, backup!), { readonly: true })
+      const account = quarantined
+        .query<{ backend: string; revoking: number }, []>("SELECT backend, revoking FROM account WHERE id = 1")
+        .get()
+      expect(account).toEqual({ backend, revoking })
+      expect(quarantined.query("SELECT handle FROM mac_keychain_items").all()).toHaveLength(1)
+      expect(quarantined.query("SELECT handle FROM retired").all()).toHaveLength(1)
+      expect(quarantined.query("SELECT handle FROM policy_revocations").all()).toHaveLength(1)
+      if (handle) {
+        expect(await Bun.file(join(dir, "development.secrets", handle + ".json")).exists()).toBe(true)
+      }
+      // The fresh store carries none of the foreign rows.
+      using fresh = new Database(file, { readonly: true })
+      expect(fresh.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mac_keychain_items'").get()).toBeNull()
+      expect(fresh.query("SELECT handle FROM retired").all()).toEqual([])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+})
+
 test("Windows launches the full authorization URL within a balanced STA", () => {
   const url = "https://issuer.example.invalid/authorize?state=a&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcallback"
   let initialized = false
@@ -328,6 +411,20 @@ test.if(process.platform === "win32")("only owner-private store directories and 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("Windows account store owner check accepts TokenUser, TokenOwner, and BUILTIN\\Administrators while rejecting other owners", () => {
+  const user = 100n
+  const admin = 544n
+  const other = 1002n
+  const equal = (left: bigint, right: bigint) => left === right
+  const isAdmin = (sid: bigint) => sid === admin
+
+  expect(windowsOwnerTrusted(user, user, user, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(admin, user, admin, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(admin, user, user, equal, isAdmin)).toBe(true)
+  expect(windowsOwnerTrusted(0n, user, admin, equal, isAdmin)).toBe(false)
+  expect(windowsOwnerTrusted(other, user, admin, equal, isAdmin)).toBe(false)
 })
 
 test("a disappearing SQLite sidecar does not hide access errors or invalidate the database", () => {

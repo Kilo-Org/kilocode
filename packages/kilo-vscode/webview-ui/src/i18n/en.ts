@@ -552,6 +552,15 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Worktree",
   "session.cloud.repoOnly": "Only this repository",
+  "session.cloud.failure.retryable": "Cloud sessions are temporarily unavailable.",
+  "session.cloud.failure.signIn": "Sign in to Kilo to view cloud sessions.",
+  "session.cloud.failure.reconnect":
+    "Reconnect your Kilo account or reauthorize the selected organization to view cloud sessions.",
+  "session.cloud.failure.organization": "Authorize the selected organization to view cloud sessions.",
+  "session.cloud.failure.unsupported": "Update Kilo to a version that supports cloud sessions in this mode.",
+  "session.cloud.failure.denied": "This account does not have permission to view these cloud sessions.",
+  "session.cloud.failure.invalid": "Kilo returned invalid cloud session data. Update Kilo or contact support.",
+  "session.cloud.failure.notFound": "These cloud sessions are no longer available.",
   "session.cloud.import": "Import session",
   "feedback.button": "Feedback & Support",
   "feedback.dialog.message": "We'd love to hear your feedback or help with any issues you're experiencing.",
@@ -1350,10 +1359,22 @@ export const dict = {
   "profile.policyOrganization.switchFailed": "Could not confirm the organization policy change.",
   "profile.policyOrganization.denied": "The organization policy change was not approved in your browser.",
   "profile.policyOrganization.expired": "Browser approval expired. Try changing the organization policy again.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo could not open a browser to approve the organization change. Try again.",
+  "profile.policyOrganization.accountBusy": "Another Kilo account change is in progress. Try again in a moment.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo could not confirm that an earlier organization sign-in was revoked. Sign out of Kilo to finish.",
+  "profile.policyOrganization.rateLimited": "Too many organization changes. Try again shortly.",
+  "profile.policyOrganization.rateLimitedRetry": "Too many organization changes. Try again in {{seconds}} seconds.",
+  "profile.policyOrganization.challenge":
+    "Confirm this code on the page that opened in your browser to change the organization.",
+  "profile.policyOrganization.challengeExpires": "Code expires in {{time}}",
+  "profile.policyOrganization.browserChallenge": "Complete the organization change in your browser.",
   "profile.policyOrganization.accountMismatch":
     "Approve the change in your browser using the same Kilo account as in VS Code.",
   "profile.switchingAccount": "Switching account…",
   "profile.unavailableAccount": "Unavailable account",
+  "profile.selectOrganization": "Select an organization",
   "profile.switchFailed": "Could not confirm the account switch.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts

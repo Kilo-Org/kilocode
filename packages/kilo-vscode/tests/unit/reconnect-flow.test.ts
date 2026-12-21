@@ -573,6 +573,13 @@ describe("a reconnect is refused where the CLI cannot honour it", () => {
     expect(
       reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason: "cancelled" } }),
     ).toBeUndefined()
+    expect(
+      reconnectRefusal({
+        authenticated: false,
+        legacyAccount: true,
+        uts: { state: "failed", reason: "organization_access_blocked" },
+      }),
+    ).toBeUndefined()
     for (const reason of ["account_busy", "sign_in_in_progress", "unavailable"]) {
       expect(
         reconnectRefusal({ authenticated: false, legacyAccount: true, uts: { state: "failed", reason } }),
@@ -599,6 +606,9 @@ describe("the reconnect projection and failure reasons are read from the wire", 
 
   test("a reason under cause.body.data and a direct reason both resolve", () => {
     expect(failureReason(failure("AccountError", { reason: "account_mismatch" }))).toBe("account_mismatch")
+    expect(failureReason(failure("AccountError", { reason: "organization_access_blocked" }))).toBe(
+      "organization_access_blocked",
+    )
     expect(failureReason({ reason: "sign_in_in_progress" })).toBe("sign_in_in_progress")
     expect(failureReason(new Error("plain"))).toBeUndefined()
   })

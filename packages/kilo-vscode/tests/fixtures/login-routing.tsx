@@ -312,8 +312,13 @@ try {
       1,
       "Too many sign-in attempts. Try again in 1 second.",
     ],
-    [{ ...managed, data: { ...managed.data, retryAfterSeconds: 601 } }, 429, 37, "BadRequest"],
-    [managed, 400, 37, "BadRequest"],
+    [
+      { ...managed, data: { ...managed.data, retryAfterSeconds: 601 } },
+      429,
+      37,
+      "Kilo sign-in is rate-limited. Wait a moment and try again.",
+    ],
+    [managed, 400, 37, "Kilo sign-in is rate-limited. Wait a moment and try again."],
     [{ message: "Legacy sign-in refusal" }, 429, 37, "Legacy sign-in refusal"],
   ] as const) {
     const calls: string[] = []

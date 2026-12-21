@@ -5,9 +5,6 @@ import { Provider } from "@/provider/provider"
 
 import { mapValues, pickBy } from "remeda" // kilocode_change
 import { ModelCache } from "@/provider/model-cache" // kilocode_change
-import { Auth } from "@/auth" // kilocode_change
-import { sessionOrganization } from "@/kilocode/permission/managed-context" // kilocode_change
-import { Option } from "effect" // kilocode_change
 import {
   disposeAllInstancesAfterProviderAuthCallback,
   invalidatePresence,
@@ -15,6 +12,7 @@ import {
 import { providerMetadata } from "@/kilocode/provider/metadata" // kilocode_change
 import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" // kilocode_change
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
+import { overlay as overlayTinker } from "@/kilocode/tinker/provider" // kilocode_change
 import { isKiloAuthKey } from "@opencode-ai/core/kilocode/account-key" // kilocode_change
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
@@ -60,26 +58,20 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     const provider = yield* Provider.Service
     const svc = yield* ProviderAuth.Service
     const cache = yield* ModelCache.Service // kilocode_change
-    const access = yield* Auth.Service // kilocode_change
 
     const list = Effect.fn("ProviderHttpApi.list")(function* () {
       const config = yield* cfg.get()
-      const all = overlayAnacondaDesktop(yield* ModelsDev.Service.use((s) => s.get())) // kilocode_change
+      const all = overlayTinker(overlayAnacondaDesktop(yield* ModelsDev.Service.use((s) => s.get()))) // kilocode_change
       const disabled = new Set(config.disabled_providers ?? [])
       const enabled = config.enabled_providers ? new Set(config.enabled_providers) : undefined
+      const allowed = (id: string) => (enabled ? enabled.has(id) : true) && !disabled.has(id) // kilocode_change
       const filtered: Record<string, (typeof all)[string]> = {}
       for (const [key, value] of Object.entries(all)) {
-        if ((enabled ? enabled.has(key) : true) && !disabled.has(key)) filtered[key] = value
+        if (allowed(key)) filtered[key] = value // kilocode_change
       }
       const connected = yield* provider.list()
-      // kilocode_change start
-      const info = yield* access.get("kilo").pipe(Effect.option)
-      const unavailable = Option.isNone(info) && ("kilo" in filtered || "kilo" in connected)
-      const org =
-        Option.isSome(info) && ("kilo" in filtered || "kilo" in connected)
-          ? yield* sessionOrganization(access, cfg)
-          : undefined
-      if (org !== null) delete filtered.kilo
+      // kilocode_change start - Kilo models come exclusively from Provider.Service (managed or anonymous Gateway), never raw models.dev
+      delete filtered.kilo
       const providers = filterPromptTrainingModels(
         Object.assign(
           mapValues(filtered, (item) => Provider.fromModelsDevProvider(item)),
@@ -93,23 +85,24 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       // Note: connected only contains providers with non-empty models after Provider.Service.list(),
       // so failed must be checked explicitly for providers whose fetch returned an error.
       const failedSet = new Set(failed)
-      if (unavailable) failedSet.add("kilo")
+      const kilo = allowed("kilo") && !("kilo" in connected) ? Provider.kiloFailure(connected) : undefined
+      if (kilo) failedSet.add("kilo")
       const validProviders = pickBy(
         providers,
         (item, id) => Object.keys(item.models).length > 0 || id in connected || failedSet.has(id),
       )
-      // A failed provider can be entirely absent from `providers` (e.g. an org-scoped Kilo
-      // catalog is deleted above at `delete filtered.kilo`, and `Provider.Service.list()` drops
-      // zero-model entries). `pickBy` only filters existing keys, so without this, `failedSet`
-      // has no row left to attach a reason to — the client gets `failed: ["kilo"]` but no entry
-      // in `all` to render it against. Synthesize a models-less placeholder instead, only for
-      // providers not excluded by config; it is never sourced from the raw catalog, so the
-      // public models.dev model list cannot leak through it.
+      // A failed provider can be entirely absent from `providers` (e.g. Kilo's raw models.dev
+      // entry is deleted above, and `Provider.Service.list()` drops zero-model entries).
+      // `pickBy` only filters existing keys, so without this, `failedSet` has no row left to
+      // attach a reason to — the client gets `failed: ["kilo"]` but no entry in `all` to render
+      // it against. Synthesize a models-less placeholder instead, only for providers not excluded
+      // by config; it is never sourced from the raw catalog, so the public models.dev model list
+      // cannot leak through it.
       for (const id of failedSet) {
-        if (id in validProviders || !((enabled ? enabled.has(id) : true) && !disabled.has(id))) continue
+        if (id in validProviders || !allowed(id)) continue
         validProviders[id] = {
           id: ProviderV2.ID.make(id),
-          name: all[id]?.name ?? id,
+          name: all[id]?.name ?? (id === "kilo" ? "Kilo Gateway" : id),
           source: "api",
           env: [],
           options: {},
@@ -118,11 +111,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       }
       const failures: Provider.Failure[] = []
       for (const id of failedSet) {
-        const failure = yield* cache.getFailure(id)
-        if (!failure && id === "kilo" && unavailable) {
-          failures.push({ providerID: id, kind: "unauthenticated" })
-          continue
-        }
+        const failure = id === "kilo" && kilo ? kilo : yield* cache.getFailure(id)
         failures.push({
           providerID: id,
           kind: failure?.kind ?? "http",
@@ -237,7 +226,10 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
             (error) =>
               new ProviderAuthApiError({
                 name: "ProviderAuthOauthCallbackFailed",
-                data: { reason: error.error === "pending" ? "unavailable" : error.error },
+                data: {
+                  reason: error.error === "pending" ? "unavailable" : error.error,
+                  ...(error.error === "denied" && error.message ? { message: error.message } : {}),
+                },
               }),
           ),
         )

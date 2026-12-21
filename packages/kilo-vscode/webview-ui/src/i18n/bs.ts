@@ -652,6 +652,14 @@ export const dict = {
   "session.tab.cloud": "Oblak",
   "session.tab.worktree": "Radno stablo",
   "session.cloud.repoOnly": "Samo ovaj repozitorij",
+  "session.cloud.failure.retryable": "Sesije u oblaku privremeno nisu dostupne.",
+  "session.cloud.failure.signIn": "Prijavi se u Kilo da vidiš sesije u oblaku.",
+  "session.cloud.failure.reconnect": "Ponovo poveži svoj Kilo račun ili ponovo autorizuj odabranu organizaciju.",
+  "session.cloud.failure.organization": "Autorizuj odabranu organizaciju da vidiš sesije u oblaku.",
+  "session.cloud.failure.unsupported": "Ažuriraj Kilo na verziju koja podržava sesije u oblaku u ovom načinu rada.",
+  "session.cloud.failure.denied": "Ovaj račun nema dozvolu za pregled ovih sesija u oblaku.",
+  "session.cloud.failure.invalid": "Kilo je primio nevažeće podatke sesije. Ažuriraj Kilo ili kontaktiraj podršku.",
+  "session.cloud.failure.notFound": "Ove sesije u oblaku više nisu dostupne.",
   "session.cloud.import": "Uvezi iz oblaka",
   "feedback.button": "Povratne informacije i podrška",
   "feedback.dialog.message": "Voljeli bismo čuti vaše povratne informacije ili pomoći s problemima koje doživljavate.",
@@ -1362,10 +1370,23 @@ export const dict = {
   "profile.policyOrganization.denied": "Promjena pravila organizacije nije odobrena u vašem pregledniku.",
   "profile.policyOrganization.expired":
     "Istekao je rok za odobrenje u pregledniku. Pokušajte ponovo promijeniti pravila organizacije.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo nije mogao otvoriti preglednik za odobrenje promjene organizacije. Pokušajte ponovo.",
+  "profile.policyOrganization.accountBusy": "U toku je druga promjena Kilo računa. Pokušajte ponovo za trenutak.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo nije mogao potvrditi opoziv ranije prijave u organizaciju. Odjavite se iz Kilo da završite.",
+  "profile.policyOrganization.rateLimited": "Previše promjena organizacije. Pokušajte ponovo uskoro.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "Previše promjena organizacije. Pokušajte ponovo za {{seconds}} sekundi.",
+  "profile.policyOrganization.challenge":
+    "Potvrdite ovaj kod na stranici koja se otvorila u pregledniku da promijenite organizaciju.",
+  "profile.policyOrganization.challengeExpires": "Kod ističe za {{time}}",
+  "profile.policyOrganization.browserChallenge": "Dovršite promjenu organizacije u svom pregledniku.",
   "profile.policyOrganization.accountMismatch":
     "Odobrite promjenu u pregledniku koristeći isti Kilo račun kao u VS Codeu.",
   "profile.switchingAccount": "Prebacivanje računa…",
   "profile.unavailableAccount": "Nedostupan račun",
+  "profile.selectOrganization": "Odaberite organizaciju",
   "profile.switchFailed": "Nije moguće potvrditi promjenu računa.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/bs.ts

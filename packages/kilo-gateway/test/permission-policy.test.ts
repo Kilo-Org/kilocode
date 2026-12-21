@@ -5,16 +5,26 @@ import { match } from "../../core/src/util/wildcard"
 import {
   createPolicyClient,
   decide,
+  detail,
   MemberPolicySchema,
   type MemberPolicy,
   type PolicyEntry,
   type PolicyScope,
+  type PolicyShell,
+  type PolicyTool,
   unrestricted,
 } from "@kilocode/kilo-gateway/permission-policy"
 import fixtures from "./fixtures/permission-policy-v1.json"
+import contract from "./fixtures/permission-policy-v2.json"
 
-const layered = MemberPolicySchema.parse(fixtures.layered)
-const enabled = fixtures.enabled_empty
+function vector(id: string) {
+  const found = contract.responses.find((response) => response.id === id)
+  if (!found) throw new Error(`Missing policy vector: ${id}`)
+  return found.data
+}
+
+const enabled = vector("managed-empty")
+const disabled = vector("unmanaged-v1")
 const tag = fixtures.conditional.etag
 const org = enabled.organization_id
 const other = "5d10f1cc-d595-41ee-8eb6-4a450d7c5ad3"
@@ -22,6 +32,32 @@ const other = "5d10f1cc-d595-41ee-8eb6-4a450d7c5ad3"
 function policy(...layers: unknown[]): MemberPolicy {
   return MemberPolicySchema.parse({ ...enabled, policy: { agent_permissions: { layers } } })
 }
+
+const layered = policy(
+  {
+    schema_version: 2,
+    unrestricted_mode: "deny",
+    tools: {
+      edit: "allow",
+      webfetch: {
+        rules: [
+          { pattern: "*", action: "ask" },
+          { pattern: "docs.example.test/*", action: "allow" },
+        ],
+        fallback: "deny",
+      },
+    },
+  },
+  {
+    schema_version: 2,
+    tools: { websearch: "deny", external_directory: { rules: [{ pattern: "/shared/reference/*", action: "ask" }] } },
+  },
+)
+const linux = policy({ schema_version: 2, tools: { browser_open: "ask" } })
+const windows = policy(
+  { schema_version: 2, tools: { browser_open: "ask" } },
+  { schema_version: 2, tools: { browser_open: "deny" } },
+)
 
 function serve(fetch: (req: Request) => Response | Promise<Response>) {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch })
@@ -47,29 +83,469 @@ function notModified(etag?: string) {
 }
 
 describe("member policy schema and evaluator", () => {
-  test("round-trips the pinned Cloud documents with absent fields preserved", () => {
-    for (const fixture of [fixtures.layered, enabled, fixtures.disabled, ...Object.values(fixtures.responses)]) {
-      expect(MemberPolicySchema.parse(fixture)).toStrictEqual(fixture)
-    }
-    for (const fixture of [enabled, fixtures.disabled]) {
+  test.each(contract.responses)("matches the pinned wire fixture $id", ({ data, accepted }) => {
+    const parsed = MemberPolicySchema.safeParse(data)
+    expect(parsed.success).toBe(accepted)
+    if (parsed.success) expect(parsed.data).toStrictEqual(data)
+  })
+
+  test("keeps managed-empty and neutral policy distinct without adding a restriction", () => {
+    for (const fixture of [enabled, disabled, fixtures.disabled]) {
       const parsed = MemberPolicySchema.parse(fixture)
       expect(decide(parsed, { tool: "bash" }, match)).toBeUndefined()
       expect(unrestricted(parsed)).toBe(true)
     }
   })
 
-  test("matches layered decisions without changing local matcher input", () => {
-    for (const row of fixtures.layered_expectations.shell) {
-      if (row.kind !== "bash" && row.kind !== "powershell") throw new Error("Unknown shell in Cloud fixture")
-      const shell = { kind: row.kind, commands: [row.command], uncertain: false } as const
-      expect(decide(layered, { tool: "bash", shell }, match)).toBe(row.decision)
+  test("applies the shared category vectors only to calls with runtime provenance", () => {
+    const shared = MemberPolicySchema.parse(vector("shared-managed"))
+    const url = "https://mcp.example.com/api/readonly"
+    const mcp = (key: string, url?: string) => ({ kind: "mcp" as const, key, url })
+    const custom = (source?: "plugin" | "project") => ({ kind: "custom" as const, key: "lint_report", source })
+    const call = (origin: PolicyTool, tool = origin.key) => decide(shared, { tool, origins: [origin] }, match)
+    expect(call(mcp("catalog_search", url))).toBe("allow")
+    expect(call(mcp("catalog_search"))).toBe("deny")
+    expect(call(mcp("catalog_search", "https://mcp.example.com/api/other"))).toBe("ask")
+    expect(call(mcp("catalog_private", url))).toBe("deny")
+    expect(call(mcp("catalog_*", url), "list_mcp_resources")).toBe("ask")
+    expect(call(custom("plugin"))).toBe("allow")
+    expect(call(custom("project"))).toBe("ask")
+    expect(call(custom())).toBe("deny")
+    expect(call(mcp("lint_report", url))).toBe("deny")
+    expect(decide(shared, { tool: "lint_report" }, match)).toBeUndefined()
+    expect(decide(shared, { tool: "catalog_search" }, match)).toBeUndefined()
+    expect(decide(layered, { tool: "lint_report", origins: [custom()] }, match)).toBeUndefined()
+    expect(decide(layered, { tool: "catalog_search", origins: [mcp("catalog_search")] }, match)).toBeUndefined()
+    const alias = policy({ schema_version: 2, tools: { edit: "allow", write: "deny" } })
+    expect(decide(alias, { tool: "edit", origins: [{ kind: "custom", key: "write" }] }, match)).toBe("deny")
+  })
+
+  test("matches literal normalized origins and case-sensitive serialized paths without decoding", () => {
+    const parsed = policy({
+      schema_version: 2,
+      mcp_tools: {
+        fallback: "deny",
+        rules: [
+          { pattern: "srv_?et", action: "ask" },
+          { pattern: "srv_get", action: "allow", server: { url: "HTTPS://API.EXAMPLE.TEST:443/A%2FB/*" } },
+          { pattern: "srv_get", action: "deny", server: { url: "https://api.example.test/A%2FB/private" } },
+        ],
+      },
+    })
+    const call = (url: string, key = "srv_get") =>
+      decide(parsed, { tool: key, origins: [{ kind: "mcp", key, url }] }, () => true)
+    const url = "https://api.example.test/A%2FB/public"
+    expect(call(url)).toBe("allow")
+    expect(call(url.replace("public", "private"))).toBe("deny")
+    expect(call(url, "Srv_get")).toBe("deny")
+    expect(call(url, "srv_set")).toBe("ask")
+    expect(call(url, "srv_get_more")).toBe("deny")
+    for (const other of [
+      url.replace("https:", "http:"),
+      url.replace(".test", ".test:444"),
+      url.replace(".test", ".test:"),
+      url.replace(".test", ".test.example.org"),
+      url.replace("A%2FB", "A/B"),
+      url.toLowerCase(),
+      url.replace("//", "//user@"),
+      `${url}?`,
+      `${url}#fragment`,
+      `${url}%zz`,
+      "not an endpoint",
+    ])
+      expect(call(other)).toBe("ask")
+  })
+
+  test("never treats the space before a tool wildcard as optional shell arguments", () => {
+    const parsed = policy({
+      schema_version: 2,
+      custom_tools: { fallback: "deny", rules: [{ pattern: "lint *", action: "allow" }] },
+      mcp_tools: { fallback: "deny", rules: [{ pattern: "* *", action: "allow" }] },
+    })
+    const call = (origin: PolicyTool) => decide(parsed, { tool: origin.key, origins: [origin] }, match)
+    expect(call({ kind: "custom", key: "lint" })).toBe("deny")
+    expect(call({ kind: "custom", key: "lint file" })).toBe("allow")
+    expect(call({ kind: "mcp", key: "catalog_search" })).toBe("deny")
+  })
+
+  test("applies resource rules for both a grouped permission and the registered custom key", () => {
+    const parsed = policy({
+      schema_version: 2,
+      tools: {
+        edit: { rules: [{ pattern: "/review/*", action: "ask" }], fallback: "allow" },
+        write: { rules: [{ pattern: "/secret/*", action: "deny" }], fallback: "allow" },
+      },
+    })
+    const call = (...resources: string[]) =>
+      decide(parsed, { tool: "edit", resources, origins: [{ kind: "custom", key: "write" }] }, match)
+    expect(call("/review/a", "/secret/b")).toBe("deny")
+    expect(call("/review/a")).toBe("ask")
+    expect(call("/other/a")).toBe("allow")
+    expect(call()).toBe("allow")
+  })
+
+  test("keeps the complete server resource key and exact URL origins when applying category rules", () => {
+    const url = "https://catalog.example.test/api"
+    const parsed = policy({
+      schema_version: 2,
+      mcp_tools: {
+        fallback: "allow",
+        rules: [
+          { pattern: "catalog_?", action: "deny" },
+          { pattern: "catalog_*", action: "ask", server: { url } },
+        ],
+      },
+    })
+    const call = (key: string, url?: string) =>
+      decide(parsed, { tool: "read_mcp_resource", origins: [{ kind: "mcp", key, url }] }, match)
+    // The v2 server key is catalog_* (not catalog_). Its final character counts for `?`.
+    expect(call("catalog_*")).toBe("deny")
+    expect(call("catalog_*", url)).toBe("ask")
+    for (const other of [url.replace(".test/", ".test./"), `${url}?a=1`, `${url}#fragment`, `${url}%zz`]) {
+      expect(call("catalog_*", other)).toBe("deny")
+      expect(call("catalog_search", other)).toBe("allow")
     }
+  })
+
+  test("combines category fallbacks, last matches, exact keys, servers and layers by strictness", () => {
+    const parsed = policy(
+      {
+        schema_version: 2,
+        tools: { lookup: "allow", "*": "deny", read_mcp_resource: "ask" },
+        custom_tools: { fallback: "deny", rules: [] },
+        mcp_tools: { fallback: "deny", rules: [{ pattern: "docs_*", action: "allow" }] },
+      },
+      {
+        schema_version: 2,
+        custom_tools: { fallback: "allow", rules: [] },
+        mcp_tools: { fallback: "allow", rules: [{ pattern: "docs_delete", action: "ask" }] },
+      },
+    )
+    const docs = { kind: "mcp", key: "docs_*" } as const
+    expect(decide(parsed, { tool: "lookup", origins: [{ kind: "custom", key: "lookup" }] }, match)).toBe("deny")
+    expect(decide(parsed, { tool: "list_mcp_resources", origins: [docs] }, match)).toBe("allow")
+    expect(decide(parsed, { tool: "read_mcp_resource", origins: [docs] }, match)).toBe("ask")
+    expect(decide(parsed, { tool: "docs_delete", origins: [{ ...docs, key: "docs_delete" }] }, match)).toBe("ask")
+    const origins = [docs, { ...docs, key: "other_*" }]
+    expect(decide(parsed, { tool: "list_mcp_resources", origins }, match)).toBe("deny")
+    const deny = policy({ schema_version: 2, mcp_tools: { fallback: "deny", rules: [] } })
+    expect(decide(deny, { tool: "list_mcp_resources", origins: [docs] }, match)).toBe("deny")
+    expect(decide(deny, { tool: "docs_search", origins: [{ ...docs, key: "docs_search" }] }, match)).toBe("deny")
+  })
+
+  test("evaluates the shared shell block across enabled interpreters and refuses unsupported ones", () => {
+    const shell = (id: string) => MemberPolicySchema.parse(vector(id))
+    const bash = (commands: string[], uncertain = false) => ({
+      kind: "bash" as const,
+      commands,
+      uncertain,
+    })
+    const shared = shell("deny-shell-fallback")
+    expect(decide(shared, { tool: "bash", shell: bash(["git status -s"]) }, match)).toBe("allow")
+    expect(decide(shared, { tool: "bash", shell: bash(["pwd"]) }, match)).toBe("deny")
+    expect(decide(shared, { tool: "bash", shell: bash(["git status -s"], true) }, match)).toBe("deny")
+    expect(decide(shared, { tool: "bash", shell: bash([], true) }, match)).toBe("deny")
+    expect(decide(shared, { tool: "bash" }, match)).toBe("deny")
+    expect(decide(shared, { tool: "bash", shell: { kind: "unsupported", commands: [], uncertain: true } }, match)).toBe(
+      "deny",
+    )
+
+    const ps = (id: string) => shell(id)
+    const psShell = (commands: string[], uncertain = false) => ({
+      kind: "powershell" as const,
+      edition: "unix" as const,
+      commands,
+      uncertain,
+    })
+    expect(decide(ps("deny-shell-fallback"), { tool: "bash", shell: psShell(["git status"]) }, match)).toBe("deny")
+    const allowPs = MemberPolicySchema.parse({
+      ...vector("managed-empty"),
+      policy: {
+        agent_permissions: {
+          layers: [
+            {
+              schema_version: 2,
+              shell: {
+                allowed_shells: ["powershell"],
+                fallback: "allow",
+                rules: [{ pattern: "Get-ChildItem Internal *", action: "deny" }],
+              },
+            },
+          ],
+        },
+      },
+    })
+    expect(decide(allowPs, { tool: "bash", shell: psShell(["Get-ChildItem"]) }, match)).toBe("allow")
+    expect(decide(allowPs, { tool: "bash", shell: psShell(["Get-ChildItem Internal"]) }, match)).toBe("deny")
+    expect(decide(allowPs, { tool: "bash", shell: bash(["Get-ChildItem"]) }, match)).toBe("deny")
+
+    const askFallback = shell("ask-shell-fallback")
+    expect(decide(askFallback, { tool: "bash", shell: bash(["printf hi"]) }, match)).toBe("allow")
+    expect(decide(askFallback, { tool: "bash", shell: bash(["pwd"]) }, match)).toBe("ask")
+    expect(decide(askFallback, { tool: "bash", shell: bash(["printf hi"], true) }, match)).toBe("ask")
+
+    const future = shell("future-wire-shell")
+    expect(decide(future, { tool: "bash", shell: bash(["pwd"]) }, match)).toBe("deny")
+  })
+
+  test.each([
+    ["*Secret*", "Get-Content Secret", "deny"],
+    ["*Secret*", "Get-Content secret", "allow"],
+    ["Get-ChildItem*Internal *", "GET-CHILDITEM Internal", "deny"],
+    ["Get-ChildItem*Internal *", "get-childitem internal", "allow"],
+    ["get-?ontent?Secret", "Get-Content Secret", "deny"],
+    ["*Get-ChildItem*", "Microsoft.PowerShell.Management\\GET-CHILDITEM Internal", "deny"],
+    ["*Get-ChildItem*", ".\\GET-CHILDITEM Internal", "allow"],
+    ["*Get-Widget*", "GET-WIDGET Internal", "deny"],
+    ["Get-Content C:/Data/*", "GET-CONTENT C:\\Data\\Secret", "deny"],
+    ["Get-Content C:/Data/*", "GET-CONTENT C:\\data\\Secret", "allow"],
+    ["Get-ChildItem*Internal *", "GCI Internal", "deny"],
+    ["G?I*Internal *", "Get-ChildItem internal", "allow"],
+    ["G?I*Internal *", "Get-ChildItem Internal", "deny"],
+    ["gci *", "Microsoft.PowerShell.Management\\GET-CHILDITEM", "deny"],
+    ["Microsoft.PowerShell.Management\\Get-ChildItem *", "Get-ChildItem Secret", "deny"],
+    ["Microsoft.PowerShell.Management\\Get-ChildItem *", "GCI Secret", "deny"],
+    ["Microsoft.PowerShell.Management\\gci *", "Get-ChildItem Secret", "allow"],
+    ["Get-Clipboard *", "Microsoft.PowerShell.Management\\GCB", "deny"],
+    ["Microsoft.PowerShell.Management\\GCB *", "Microsoft.PowerShell.Management\\Get-Clipboard", "deny"],
+    ["Get-ChildItem *", "Microsoft.PowerShell.Management\\gci", "allow"],
+    ["gci *", "Other.Module\\Get-ChildItem", "allow"],
+    ["Get-ChildItem *", "gci.exe Internal", "allow"],
+    ["Get-ChildItem *", ".\\gci Internal", "allow"],
+    ["Get-ChildItem *", "bin/gci Internal", "allow"],
+    ["Get-ChildItem *", "C:\\bin\\gci Internal", "allow"],
+    ["Get-ChildItem *", "gci-extra Internal", "allow"],
+    ["mkdir *", "MD Folder", "deny"],
+    ["md *", "mkdir Folder", "allow"],
+  ])("PowerShell rule %s matches by input position in %s", (pattern, command, expected) => {
+    const parsed = policy({
+      schema_version: 2,
+      shell: { allowed_shells: ["powershell"], fallback: "allow", rules: [{ pattern, action: "deny" }] },
+    })
+    const shell: PolicyShell = { kind: "powershell", edition: "unix", commands: [command], uncertain: false }
+    expect(decide(parsed, { tool: "bash", shell }, match)).toBe(expected)
+  })
+
+  test("a qualified cmdlet deny overrides an exported alias allow for every spelling", () => {
+    const rules = [
+      { pattern: "Microsoft.PowerShell.Management\\Get-Clipboard *", action: "deny" },
+      { pattern: "gcb *", action: "allow" },
+    ]
+    const parsed = policy({ schema_version: 2, shell: { allowed_shells: ["powershell"], fallback: "deny", rules } })
+    for (const name of [
+      "gcb",
+      "Get-Clipboard",
+      "Microsoft.PowerShell.Management\\gcb",
+      "Microsoft.PowerShell.Management\\Get-Clipboard",
+    ]) {
+      const shell: PolicyShell = { kind: "powershell", edition: "unix", commands: [name], uncertain: false }
+      expect(decide(parsed, { tool: "bash", shell }, match)).toBe("deny")
+    }
+  })
+
+  test("PowerShell folds aliases but not their native application targets", () => {
+    const run = (edition: "unix" | "desktop", command: string, pattern: string) => {
+      const rules = [{ pattern, action: "allow" }]
+      const parsed = policy({ schema_version: 2, shell: { allowed_shells: ["powershell"], fallback: "deny", rules } })
+      const shell: PolicyShell = { kind: "powershell", edition, commands: [command], uncertain: false }
+      return decide(parsed, { tool: "bash", shell }, match)
+    }
+    expect(run("unix", "mkdir Folder", "MKDIR *")).toBe("deny")
+    expect(run("unix", "md Folder", "MKDIR *")).toBe("deny")
+    expect(run("unix", "Md Folder", "mkdir *")).toBe("allow")
+    expect(run("unix", "mD Folder", "MD *")).toBe("allow")
+    expect(run("desktop", "ise", "POWERSHELL_ISE.EXE")).toBe("deny")
+  })
+
+  test.each(["GCI", "dir", "get-CHILDitem", "Microsoft.PowerShell.Management\\Get-ChildItem"])(
+    "applies last match per spelling and the strictest explicit result before fallback for %s",
+    (name) => {
+      const shell: PolicyShell = {
+        kind: "powershell",
+        edition: "unix",
+        commands: [`${name} Internal`],
+        uncertain: false,
+      }
+      const run = (fallback: string, ...entries: [string, string][]) => {
+        const rules = entries.map(([pattern, action]) => ({ pattern, action }))
+        const parsed = policy({ schema_version: 2, shell: { allowed_shells: ["powershell"], fallback, rules } })
+        return decide(parsed, { tool: "bash", shell }, match)
+      }
+      expect(run("deny", ["dir *", "allow"])).toBe("allow")
+      expect(run("deny", ["Get-ChildItem *", "ask"])).toBe("ask")
+      expect(run("deny", ["gci *", "deny"], ["GCI Internal", "allow"])).toBe("allow")
+      expect(run("allow", ["dir *", "ask"], ["gci *", "allow"])).toBe("ask")
+      expect(run("allow", ["gci *", "deny"], ["Get-ChildItem *", "allow"])).toBe("deny")
+      expect(run("allow", ["Get-ChildItem *", "deny"], ["dir *", "allow"])).toBe("deny")
+      expect(run("deny", ["gci Other", "allow"])).toBe("deny")
+    },
+  )
+
+  test.each([
+    ["ls", "Get-ChildItem", "windows"],
+    ["cat", "Get-Content", "windows"],
+    ["rm", "Remove-Item", "windows"],
+    ["curl", "Invoke-WebRequest", "desktop"],
+    ["wget", "Invoke-WebRequest", "desktop"],
+    ["sc", "Set-Content", "desktop"],
+  ])("only recognizes %s as %s in the corresponding PowerShell runtimes", (alias, cmdlet, profile) => {
+    const run = (shell: PolicyShell, name: string) =>
+      decide(
+        policy({
+          schema_version: 2,
+          shell: {
+            allowed_shells: ["bash", "powershell"],
+            fallback: "deny",
+            rules: [{ pattern: name, action: "allow" }],
+          },
+        }),
+        { tool: "bash", shell },
+        match,
+      )
+    for (const edition of ["desktop", "windows", "unix"] as const) {
+      const ps = (name: string) => ({ kind: "powershell" as const, edition, commands: [name], uncertain: false })
+      const expected = edition === "desktop" || edition === profile ? "allow" : "deny"
+      expect(run(ps(alias.toUpperCase()), cmdlet)).toBe(expected)
+      expect(run(ps(cmdlet), alias)).toBe(expected)
+      expect(run(ps(`${alias}.exe`), cmdlet)).toBe("deny")
+    }
+    expect(run({ kind: "bash", commands: [alias], uncertain: false }, cmdlet)).toBe("deny")
+  })
+
+  test("shell rules preserve native executable and argument case even with a case-insensitive resource matcher", () => {
+    const parsed = policy({
+      schema_version: 2,
+      shell: {
+        allowed_shells: ["bash", "powershell"],
+        fallback: "deny",
+        rules: ["git branch -d *", "head *", "my-tool *", "Get-Content File", "*\\Get-Content File"].map((pattern) => ({
+          pattern,
+          action: "allow",
+        })),
+      },
+    })
+    for (const kind of ["bash", "powershell"] as const) {
+      const run = (command: string) =>
+        decide(
+          parsed,
+          { tool: "bash", shell: { kind, edition: "unix", commands: [command], uncertain: false } },
+          (input, pattern) => match(input, pattern, true),
+        )
+      expect(run("git branch -d feature")).toBe("allow")
+      expect(run("git branch -D feature")).toBe("deny")
+      expect(run("HEAD file")).toBe("deny")
+      expect(run("MY-TOOL file")).toBe("deny")
+      expect(run("GET-CONTENT File")).toBe(kind === "powershell" ? "allow" : "deny")
+      expect(run("Get-Content file")).toBe("deny")
+      expect(run("Microsoft.PowerShell.Management\\GET-CONTENT File")).toBe(kind === "powershell" ? "allow" : "deny")
+      expect(run("bin\\GET-CONTENT File")).toBe("deny")
+    }
+  })
+
+  test("combines shell layers with strictest-wins and keeps explicit tool rules independent", () => {
+    const parsed = policy(
+      {
+        schema_version: 2,
+        shell: { allowed_shells: ["bash"], fallback: "allow", rules: [{ pattern: "git *", action: "allow" }] },
+      },
+      {
+        schema_version: 2,
+        shell: { allowed_shells: ["bash"], fallback: "allow", rules: [{ pattern: "git status *", action: "deny" }] },
+      },
+    )
+    const shell = { kind: "bash" as const, commands: ["git status"], uncertain: false }
+    expect(decide(parsed, { tool: "bash", shell }, match)).toBe("deny")
+    expect(decide(parsed, { tool: "bash", shell: { ...shell, commands: ["git log"] } }, match)).toBe("allow")
+    expect(decide(parsed, { tool: "bash", shell: { kind: "unsupported", commands: [], uncertain: true } }, match)).toBe(
+      "deny",
+    )
+
+    const mixed = policy(
+      { schema_version: 2, tools: { bash: "ask", edit: "allow" } },
+      {
+        schema_version: 2,
+        shell: { allowed_shells: ["bash"], fallback: "allow", rules: [{ pattern: "git *", action: "deny" }] },
+      },
+    )
+    expect(decide(mixed, { tool: "bash", shell }, match)).toBe("deny")
+    expect(decide(mixed, { tool: "bash", shell: { ...shell, commands: ["pwd"] } }, match)).toBe("ask")
+    expect(decide(mixed, { tool: "edit" }, match)).toBe("allow")
+    expect(decide(mixed, { tool: "external_directory" }, match)).toBeUndefined()
+    const veto = policy(
+      { schema_version: 2, tools: { bash: "deny" } },
+      { schema_version: 2, shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
+    )
+    expect(decide(veto, { tool: "bash", shell }, match)).toBe("deny")
+  })
+
+  test("reports safe denial provenance with deterministic shell, rule and fallback precedence", () => {
+    const tool = policy({ schema_version: 2, tools: { websearch: "deny" } })
+    expect(detail(tool, { tool: "websearch" }, match)).toEqual({
+      action: "deny",
+      denial: { reason: "rule", subject: "tool" },
+    })
+
+    const custom = policy({
+      schema_version: 2,
+      custom_tools: { fallback: "deny", rules: [{ pattern: "blocked_*", action: "deny", source: "plugin" }] },
+    })
+    expect(
+      detail(
+        custom,
+        { tool: "blocked_call", origins: [{ kind: "custom", key: "blocked_call", source: "plugin" }] },
+        match,
+      ),
+    ).toEqual({ action: "deny", denial: { reason: "rule", subject: "tool" } })
+    expect(
+      detail(custom, { tool: "other_call", origins: [{ kind: "custom", key: "other_call", source: "plugin" }] }, match),
+    ).toEqual({ action: "deny", denial: { reason: "fallback", subject: "tool" } })
+
+    const shell = policy({
+      schema_version: 2,
+      shell: {
+        allowed_shells: ["bash"],
+        fallback: "deny",
+        rules: [{ pattern: "git diff *", action: "deny" }],
+      },
+    })
+    const bash = (command: string) => ({ kind: "bash" as const, commands: [command], uncertain: false })
+    expect(detail(shell, { tool: "bash", shell: bash("git diff --stat") }, match)).toEqual({
+      action: "deny",
+      denial: { reason: "rule", subject: "command" },
+    })
+    expect(detail(shell, { tool: "bash", shell: bash("pwd") }, match)).toEqual({
+      action: "deny",
+      denial: { reason: "fallback", subject: "command" },
+    })
+    expect(detail(shell, { tool: "bash", shell: { kind: "zsh", commands: ["pwd"], uncertain: false } }, match)).toEqual(
+      { action: "deny", denial: { reason: "shell", subject: "shell" } },
+    )
+
+    const layered = policy(
+      { schema_version: 2, custom_tools: { fallback: "deny", rules: [] } },
+      { schema_version: 2, tools: { bash: "deny" } },
+      { schema_version: 2, shell: { allowed_shells: [], fallback: "allow", rules: [] } },
+    )
+    const input = {
+      tool: "bash",
+      shell: bash("secret-command"),
+      origins: [{ kind: "custom", key: "hidden_tool" }],
+    } as const
+    const result = detail(layered, input, match)
+    expect(result).toEqual({ action: "deny", denial: { reason: "shell", subject: "shell" } })
+    const serialized = JSON.stringify(result)
+    expect(serialized).not.toContain("secret-command")
+    expect(serialized).not.toContain("hidden_tool")
+    expect(serialized).not.toContain("bash")
+  })
+
+  test("matches layered decisions without changing local matcher input", () => {
     for (const row of fixtures.layered_expectations.tools) {
       const decision = decide(layered, { tool: row.tool, resources: row.resource ? [row.resource] : undefined }, match)
       expect(decision).toBe(row.decision === "inherit" ? undefined : row.decision)
     }
-    expect(decide(MemberPolicySchema.parse(fixtures.responses.windows), { tool: "browser_open" }, match)).toBe("deny")
-    expect(decide(MemberPolicySchema.parse(fixtures.responses.linux), { tool: "browser_open" }, match)).toBe("ask")
+    expect(decide(windows, { tool: "browser_open" }, match)).toBe("deny")
+    expect(decide(linux, { tool: "browser_open" }, match)).toBe("ask")
     expect(unrestricted(layered)).toBe(false)
     expect(decide(layered, { tool: "webfetch", resources: ["https://DOCS.example.test/start"] }, match)).toBe("allow")
     expect(decide(layered, { tool: "webfetch", resources: ["https://other.example.test/start"] }, match)).toBe("ask")
@@ -78,7 +554,7 @@ describe("member policy schema and evaluator", () => {
   test("matches exact tool keys and applies unmatched fallbacks independently for each resource and layer", () => {
     const parsed = policy(
       {
-        schema_version: 1,
+        schema_version: 2,
         unrestricted_mode: "allow",
         tools: {
           "*": "deny",
@@ -86,7 +562,7 @@ describe("member policy schema and evaluator", () => {
           external_directory: { rules: [{ pattern: "/shared/*", action: "deny" }] },
         },
       },
-      { schema_version: 1, unrestricted_mode: "deny", tools: { mcp_read: "allow", bash: "ask" } },
+      { schema_version: 2, unrestricted_mode: "deny", tools: { mcp_read: "allow", bash: "ask" } },
     )
     expect(decide(parsed, { tool: "mcp_read", resources: ["/shared/a"] }, match)).toBe("allow")
     expect(decide(parsed, { tool: "mcp_read", resources: ["/shared/a", "/other/b"] }, match)).toBe("ask")
@@ -97,47 +573,28 @@ describe("member policy schema and evaluator", () => {
     expect(unrestricted(parsed)).toBe(false)
   })
 
-  test("combines shell-tool actions, per-command decisions, missing profiles and uncertainty restrictively", () => {
-    const bash = {
-      fallback: "ask",
-      rules: [
-        { pattern: "git status *", action: "allow" },
-        { pattern: "git push *", action: "deny" },
-      ],
+  test("validates URL glob constraints without attempting to use them as endpoints", () => {
+    for (const [url, accepted] of [
+      ["HTTPS://example.invalid:443", true],
+      ["http://[::1]:8888/path/%ab/*", true],
+      ["https://example.invalid/a%2E/b", true],
+      ["ftp://example.invalid/a", false],
+      ["https://*.example.invalid/a", false],
+      ["https://%2a.example.invalid/a", false],
+      ["https://example.invalid:100000/a", false],
+      ["https://user@example.invalid/a", false],
+      ["https://example.invalid/a b", false],
+      ["https://example.invalid/a?b", false],
+      ["https://example.invalid/a#b", false],
+      ["https://example.invalid/a\\b", false],
+      ["https://example.invalid/a/%Q0", false],
+      ["https://example.invalid/a/.%2e/b", false],
+    ] as const) {
+      const rules = [{ pattern: "catalog_*", action: "ask", server: { url } }]
+      const layers = [{ schema_version: 2, mcp_tools: { fallback: "deny", rules } }]
+      const data = { ...enabled, policy: { agent_permissions: { layers } } }
+      expect(MemberPolicySchema.safeParse(data).success).toBe(accepted)
     }
-    const powershell = {
-      fallback: "ask",
-      rules: [
-        { pattern: "Get-Location *", action: "allow" },
-        { pattern: "Set-Location *", action: "deny" },
-      ],
-    }
-    const layer = { schema_version: 1, shell: { bash, powershell } }
-    const parsed = policy(layer, { schema_version: 1, tools: { external_directory: "deny" } })
-    const shell = { kind: "bash", commands: ["git status"], uncertain: false } as const
-    expect(decide(parsed, { tool: "bash", shell }, match)).toBe("allow")
-    expect(decide(parsed, { tool: "bash", shell: { ...shell, uncertain: true } }, match)).toBe("ask")
-    expect(decide(parsed, { tool: "bash", shell: { ...shell, commands: [] } }, match)).toBe("ask")
-    expect(decide(parsed, { tool: "bash", shell: { ...shell, commands: ["git status", "git show"] } }, match)).toBe(
-      "ask",
-    )
-    expect(
-      decide(
-        parsed,
-        { tool: "bash", shell: { ...shell, commands: ["git status", "git push"], uncertain: true } },
-        match,
-      ),
-    ).toBe("deny")
-    expect(decide(parsed, { tool: "bash", shell: { ...shell, kind: "unsupported" } }, match)).toBe("deny")
-    expect(decide(parsed, { tool: "bash" }, match)).toBe("deny")
-    expect(decide(parsed, { tool: "external_directory", resources: ["/shared/a"], shell }, match)).toBe("deny")
-    const ps = { kind: "powershell", commands: ["get-location"], uncertain: false } as const
-    expect(decide(parsed, { tool: "bash", shell: ps }, match)).toBe("allow")
-    expect(decide(parsed, { tool: "bash", shell: { ...ps, commands: ["SET-LOCATION"] } }, match)).toBe("deny")
-    expect(decide(policy(layer, { schema_version: 1, shell: {} }), { tool: "bash", shell }, match)).toBe("deny")
-    expect(decide(policy(layer, { schema_version: 1, tools: { bash: "deny" } }), { tool: "bash", shell }, match)).toBe(
-      "deny",
-    )
   })
 
   test("accepts each true-only Client Configuration flag independently and in combination", () => {
@@ -152,8 +609,7 @@ describe("member policy schema and evaluator", () => {
     }
     const all = document(Object.fromEntries(flags.map((flag) => [flag, true])))
     expect(MemberPolicySchema.parse(all)).toStrictEqual(all)
-    expect(MemberPolicySchema.parse(document({}))).toStrictEqual(document({}))
-    for (const value of [null, [], { auto_approve: true }, { disableClientByok: true }, { layers: [] }]) {
+    for (const value of [{}, null, [], { auto_approve: true }, { disableClientByok: true }, { layers: [] }]) {
       expect(MemberPolicySchema.safeParse(document(value)).success).toBe(false)
     }
     expect(MemberPolicySchema.safeParse({ ...all, managed: false }).success).toBe(false)
@@ -161,16 +617,18 @@ describe("member policy schema and evaluator", () => {
 
   test("rejects unsupported and unbounded documents without dropping rules or layers", () => {
     const agent = (...layers: unknown[]) => ({ ...enabled, policy: { agent_permissions: { layers } } })
-    const tools = (tools: unknown) => agent({ schema_version: 1, tools })
+    const tools = (tools: unknown) => agent({ schema_version: 2, tools })
     const rules = Array.from({ length: 40 }, () => ({ pattern: "\u00e9".repeat(300), action: "allow" }))
-    const bash = { fallback: "ask", rules }
-    const layer = { schema_version: 1, shell: { bash } }
-    const agents = Array.from({ length: 101 }, () => ({ schema_version: 1 }))
+    const shell = { allowed_shells: ["bash"], fallback: "ask", rules }
+    const layer = { schema_version: 2, shell }
+    const agents = Array.from({ length: 202 }, () => ({ schema_version: 2 }))
     expect(MemberPolicySchema.safeParse(agent(...agents)).success).toBe(true)
     expect(MemberPolicySchema.safeParse(agent(layer)).success).toBe(true)
     for (const data of [
-      fixtures.invalid_future_version,
+      fixtures.layered,
       { ...fixtures.layered, managed: false },
+      { ...disabled, policy: { client_configuration: { disable_telemetry: true } } },
+      { ...disabled, policy: undefined },
       { ...enabled, managed: null },
       { ...enabled, max_age_seconds: 0 },
       { ...enabled, max_age_seconds: 301 },
@@ -179,16 +637,29 @@ describe("member policy schema and evaluator", () => {
       { ...enabled, policy: { model_catalog: {} } },
       { ...enabled, revision: 1.5 },
       agent(),
-      agent(...agents, { schema_version: 1 }),
+      agent(...agents, { schema_version: 2 }),
       agent(...Array.from({ length: 12 }, () => layer)),
-      agent({ ...layer, shell: { bash, powershell: bash } }),
-      agent({ schema_version: 1, by_os: { linux: {} } }),
-      agent({ schema_version: 1, id: "policy", name: "Named policy" }),
-      agent({ schema_version: 1, auto_approve: "deny" }),
-      agent({ schema_version: 1, shell: { bash: { fallback: "allow", rules: [] } } }),
-      agent({ schema_version: 1, shell: { bash: { rules: [] } } }),
-      agent({ schema_version: 1, shell: { cmd: bash } }),
+      agent({ ...layer, shell: { ...shell, rules: [...rules, ...rules] } }),
+      agent({ ...layer, shell: { bash: { fallback: "ask", rules: [] } } }),
+      agent({ ...layer, shell: { ...shell, allowed_shells: ["bash", "bash"] } }),
+      agent({ ...layer, shell: { ...shell, allowed_shells: ["PowerShell"] } }),
+      agent({ ...layer, shell: { ...shell, allowed_shells: Array.from({ length: 17 }, (_, i) => `shell-${i}`) } }),
+      agent({ ...layer, shell: { ...shell, fallback: undefined } }),
+      agent({ schema_version: 2, by_os: { linux: {} } }),
+      agent({ schema_version: 2, id: "policy", name: "Named policy" }),
+      agent({ schema_version: 2, auto_approve: "deny" }),
+      agent({ schema_version: 2, mcp_tools: { fallback: "deny" } }),
+      agent({
+        schema_version: 2,
+        mcp_tools: { fallback: "deny", rules: [{ pattern: "*", action: "allow", server: { command: "ignored" } }] },
+      }),
+      agent({
+        schema_version: 2,
+        custom_tools: { fallback: "deny", rules: [{ pattern: "*", action: "allow", source: "unknown" }] },
+      }),
+      agent({ tools: {} }),
       tools({ bash: { rules: [] } }),
+      tools(JSON.parse('{"__proto__":"deny"}')),
       tools({ "tool with space": "allow" }),
       tools(Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`tool${index}`, "allow"]))),
       tools({ edit: { rules: Array.from({ length: 101 }, () => ({ pattern: "*", action: "allow" })) } }),
@@ -202,6 +673,14 @@ describe("member policy schema and evaluator", () => {
 })
 
 describe("member policy fetch and cache", () => {
+  test.each(contract.encoded)(
+    "rejects the raw wire fixture $id before interpreting managed state",
+    async ({ json }) => {
+      using http = serve(() => new Response(json, { headers: { etag: tag } }))
+      expect(await createPolicyClient().get(http.scope)).toEqual({ status: "unavailable", reason: "invalid-response" })
+    },
+  )
+
   test("accepts Brotli-encoded vendor JSON and reuses its exact strong validator", async () => {
     let clock = 1_000
     const hits: Array<string | null> = []
@@ -260,6 +739,38 @@ describe("member policy fetch and cache", () => {
     expect([...disk.values()]).toEqual([renewed.entry])
     expect(await createPolicyClient({ now, storage }).get(http.scope)).toEqual(renewed)
     expect(seen).toEqual([null, tag])
+  })
+
+  test("does not authorize an unexpired managed v1 disk entry or use its validator after upgrading", async () => {
+    const seen: (string | null)[] = []
+    const prior = '"old-v1"'
+    using http = serve((req) => {
+      seen.push(req.headers.get("if-none-match"))
+      if (seen.length === 1) return notModified(prior)
+      if (seen.length === 2) return ok(enabled)
+      return notModified(tag)
+    })
+    const disk = new Map<string, unknown>()
+    const { origin, organization, account, token, os } = http.scope
+    const key = createHash("sha256")
+      .update(JSON.stringify([origin, organization, account, token, os]))
+      .digest("hex")
+    disk.set(key, { policy: fixtures.layered, etag: prior, validatedAt: 100 })
+    let clock = 101
+    const storage = {
+      async read(key: string) {
+        return disk.get(key)
+      },
+      async write(key: string, entry: PolicyEntry) {
+        disk.set(key, entry)
+      },
+    }
+    const create = () => createPolicyClient({ storage, now: () => clock, maxAge: 10 })
+    expect(await create().get(http.scope)).toEqual({ status: "unavailable", reason: "invalid-response" })
+    expect(await create().get(http.scope)).toMatchObject({ status: "ok", entry: { policy: enabled, validatedAt: 101 } })
+    clock = 111
+    expect(await create().get(http.scope)).toMatchObject({ status: "ok", entry: { policy: enabled, validatedAt: 111 } })
+    expect(seen).toEqual([null, null, tag])
   })
 
   test("reload revalidates a fresh policy and does not reuse it after Cloud rejects the refresh", async () => {
@@ -340,8 +851,12 @@ describe("member policy fetch and cache", () => {
       now: () => clock,
       maxAge: 10,
       storage: {
-        async read(key) { return disk.get(key) },
-        async write(key, entry) { disk.set(key, entry) },
+        async read(key) {
+          return disk.get(key)
+        },
+        async write(key, entry) {
+          disk.set(key, entry)
+        },
       },
     })
     const original = { ...http.scope, grantVersion: "account-1" }
@@ -371,7 +886,7 @@ describe("member policy fetch and cache", () => {
       const conditional = req.headers.get("if-none-match")
       seen.push([query, conditional])
       const tag = `"${query}"`
-      const policy = query === "?os=windows" ? fixtures.responses.windows : fixtures.responses.linux
+      const policy = query === "?os=windows" ? windows : linux
       return conditional === tag ? notModified(tag) : ok(policy, tag)
     })
     const { origin, account, organization, token } = http.scope
@@ -404,7 +919,7 @@ describe("member policy fetch and cache", () => {
     expect(seen).toEqual([])
     const results = await Promise.all(variants.map((os) => client.get({ ...http.scope, os })))
     for (const [index, os] of variants.entries()) {
-      const policy = os === "windows" ? fixtures.responses.windows : fixtures.responses.linux
+      const policy = os === "windows" ? windows : linux
       expect(results.at(index)).toEqual({ status: "ok", entry: { policy, etag: `"?os=${os}"`, validatedAt: 0 } })
     }
     expect(seen).toHaveLength(4)
@@ -501,6 +1016,14 @@ describe("member policy fetch and cache", () => {
       () => ok({ ...enabled, organization_id: other }),
       () => ok({ ...enabled, managed: null }),
       () => new Response("{", { headers: { etag: tag } }),
+      () =>
+        new Response(
+          JSON.stringify(enabled).replace(
+            '"policy":{}',
+            '"policy":{"agent_permissions":{"layers":[{"schema_version":2,"tools":{"edit":"deny","\\u0065dit":"allow"}}]}}',
+          ),
+          { headers: { etag: tag } },
+        ),
       () => new Response(Uint8Array.of(0xc3, 0x28), { headers: { etag: tag } }),
       () => new Response(" ".repeat(262145), { headers: { etag: tag } }),
       () =>
@@ -515,10 +1038,7 @@ describe("member policy fetch and cache", () => {
           { headers: { etag: tag } },
         ),
     ]
-    const future = [
-      fixtures.invalid_future_version,
-      { ...enabled, policy: { agent_permissions: { layers: [{ schema_version: 2 }] } } },
-    ]
+    const future = [vector("managed-v1"), vector("managed-future-version"), vector("managed-mixed-layer-version")]
     using http = serve(() => invalid.shift()?.() ?? ok(future.shift()))
     const client = createPolicyClient()
     for (const _ of Array.from(invalid)) {
@@ -543,7 +1063,7 @@ describe("member policy fetch and cache", () => {
       { policy: fixtures.disabled, etag: tag, validatedAt: 101 },
       { policy: fixtures.disabled, etag: "0", validatedAt: 100 },
       { policy: { ...enabled, organization_id: other }, etag: tag, validatedAt: 100 },
-      { policy: fixtures.invalid_future_version, etag: tag, validatedAt: 100 },
+      { policy: vector("managed-future-version"), etag: tag, validatedAt: 100 },
     ]) {
       const client = createPolicyClient({
         now: () => 100,

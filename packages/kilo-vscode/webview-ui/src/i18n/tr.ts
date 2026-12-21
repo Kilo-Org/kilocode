@@ -590,6 +590,15 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Çalışma ağacı",
   "session.cloud.repoOnly": "Yalnızca bu depo",
+  "session.cloud.failure.retryable": "Bulut oturumları geçici olarak kullanılamıyor.",
+  "session.cloud.failure.signIn": "Bulut oturumlarını görüntülemek için Kilo’da oturum açın.",
+  "session.cloud.failure.reconnect": "Kilo hesabınızı yeniden bağlayın veya seçili kuruluşu yeniden yetkilendirin.",
+  "session.cloud.failure.organization": "Bulut oturumlarını görüntülemek için seçili kuruluşu yetkilendirin.",
+  "session.cloud.failure.unsupported": "Kilo’yu bu modda bulut oturumlarını destekleyen bir sürüme güncelleyin.",
+  "session.cloud.failure.denied": "Bu hesabın bu bulut oturumlarını görüntüleme izni yok.",
+  "session.cloud.failure.invalid":
+    "Kilo geçersiz oturum verileri aldı. Kilo’yu güncelleyin veya destek ekibiyle iletişime geçin.",
+  "session.cloud.failure.notFound": "Bu bulut oturumları artık kullanılamıyor.",
   "session.cloud.import": "Buluttan içe aktar",
   "feedback.button": "Geri Bildirim ve Destek",
   "feedback.dialog.message":
@@ -1329,6 +1338,17 @@ export const dict = {
   "profile.policyOrganization.denied": "Kuruluş ilkesi değişikliği tarayıcınızda onaylanmadı.",
   "profile.policyOrganization.expired":
     "Tarayıcıda onay verme süresi doldu. Kuruluş ilkesini değiştirmeyi tekrar deneyin.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo, kuruluş değişikliğini onaylamak için bir tarayıcı açamadı. Tekrar deneyin.",
+  "profile.policyOrganization.accountBusy": "Başka bir Kilo hesabı değişikliği sürüyor. Birazdan tekrar deneyin.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo, önceki bir kuruluş oturumunun iptal edildiğini doğrulayamadı. Tamamlamak için Kilo oturumunu kapatın.",
+  "profile.policyOrganization.rateLimited": "Çok fazla kuruluş değişikliği. Kısa süre sonra tekrar deneyin.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "Çok fazla kuruluş değişikliği. {{seconds}} saniye sonra tekrar deneyin.",
+  "profile.policyOrganization.challenge": "Kuruluşu değiştirmek için tarayıcınızda açılan sayfada bu kodu onaylayın.",
+  "profile.policyOrganization.challengeExpires": "Kodun süresi {{time}} içinde doluyor",
+  "profile.policyOrganization.browserChallenge": "Kuruluş değişikliğini tarayıcınızda tamamlayın.",
   "profile.policyOrganization.accountMismatch":
     "Değişikliği tarayıcınızda VS Code'da kullandığınız Kilo hesabıyla onaylayın.",
 
@@ -1431,6 +1451,7 @@ export const dict = {
   // Missing translations - English fallbacks until translated
   "profile.switchingAccount": "Hesap değiştiriliyor…",
   "profile.unavailableAccount": "Kullanılamayan hesap",
+  "profile.selectOrganization": "Bir kuruluş seçin",
   "profile.switchFailed": "Hesap değişikliği doğrulanamadı.",
   "settings.agentBehaviour.createMode": "Yeni Mod Oluştur",
   "settings.agentBehaviour.createMode.button": "Oluştur",

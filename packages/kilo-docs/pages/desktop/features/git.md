@@ -1,6 +1,6 @@
 ---
 title: "Git integration"
-description: "Review your uncommitted changes, commit and open pull requests, pick a branch, clone a repository into a workspace, and run sessions in a new or existing worktree in Kilo Desktop."
+description: "Review your uncommitted and committed changes, commit and open pull requests, pick a branch, clone a repository into a workspace, and run sessions in a new or existing worktree in Kilo Desktop."
 ---
 
 # Git integration
@@ -9,7 +9,12 @@ Review your changes and manage branches for the chat's workspace without leaving
 
 ## Review changes
 
-The **Changes** tab shows staged, unstaged, and untracked work against the last commit without staging it. Files are labeled with their paths, status icons (added, modified, deleted, or renamed), and added and removed counts. Expand or collapse files with diff lines to review them.
+The **Changes** tab shows your work in one of two modes. Choose the mode from the selector at the top of the tab:
+
+- **Uncommitted** — the default. Shows staged, unstaged, and untracked work against the last commit, without staging it.
+- **Committed** — shows only the commits on the current branch, compared with the branch it was based on, without your uncommitted edits. For a worktree Kilo Desktop created, that's the worktree's base branch; otherwise it's the repository's default branch. On the default branch itself, it compares with the upstream branch, so you can review commits you haven't pushed yet.
+
+Files are labeled with their paths, status icons (added, modified, deleted, or renamed), and added and removed counts. Expand or collapse files with diff lines to review them.
 
 The diff refreshes automatically while the tab is visible, though changes outside watched workspace folders may be missed. Select **Refresh changes** to refresh it manually. In a multi-folder workspace, use the **Workspace folder** picker to choose a folder; you can also search the file tree. Ask the agent to open Changes or select a changed file for you, or press Ctrl+Shift+G to open it yourself.
 
@@ -25,7 +30,7 @@ Hover a file's header for **Copy path**, which copies its path in the repository
 
 The tab also handles the cases where there's nothing to show:
 
-- **No changes** — a clean working tree shows an empty state.
+- **No changes** — a clean working tree shows an empty state. In **Committed** mode, **No committed changes** means the branch has no commits that its base branch doesn't have.
 - **Not a git repository** — offers to [initialize git](#set-up-git-for-a-folder) for the folder.
 - **Diff too large** — Kilo Desktop shows the diff's size and pauses live updates. Select **Show anyway** to load the full diff, or **Reload** to check again.
 

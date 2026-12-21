@@ -888,6 +888,56 @@ class HostedStreamLifecycleTest {
     }
 
     @Test
+    fun `same context rebind reopens owned streams without another frontend subscription`() = runBlocking(Dispatchers.Default) {
+        mock.profile = """{"profile":{"email":"test@test.com","name":"Test"},"balance":null,"currentOrgId":"org_1"}"""
+        ready()
+        val systems = Channel<String>(Channel.UNLIMITED)
+        val received = Channel<ChatEventDto>(Channel.UNLIMITED)
+        val api = KiloSessionRpcApiImpl(appOverride = app, log = TestLog())
+        val systemJob = scope.launch {
+            app.hosted.systemEvents(HostedWorkspaceRefDto("cloud", "wrk_1"), "ses_cloud", "org_1").collect {
+                systems.send(it.sessionID)
+            }
+        }
+        val nativeJob = scope.launch {
+            api.events(session, HostedIDs.workspace("cloud", "wrk_1")).collect { received.send(it) }
+        }
+        try {
+            assertTrue(mock.awaitFeed(path), "initial native stream did not open")
+            assertTrue(mock.awaitFeed(system), "initial system stream did not open")
+            next(received) { it is ChatEventDto.Resnapshot && it.phase == "start" }
+            mock.pushFeed(path, """{"type":"session.status","properties":{"sessionID":"ses_cloud","status":{"type":"busy"}}}""")
+            assertEquals("busy", (next(received) { it is ChatEventDto.SessionStatusChanged } as ChatEventDto.SessionStatusChanged).status.type)
+            withTimeout(TIMEOUT) { app.hosted.statuses.first { it[session]?.type == "busy" } }
+
+            mock.hostedAttach = """{"attachmentID":"wrk_att_next","session":{"providerID":"cloud","sessionID":"ses_cloud"},"expiresAt":1}"""
+            app.hosted.rebindContext()
+
+            assertTrue(mock.awaitFeedClosed(path), "retired native stream stayed open")
+            assertTrue(mock.awaitFeedClosed(system), "retired system stream stayed open")
+            assertTrue(mock.awaitRequestCount("/kilocode/session-host/attachment/wrk_att_test", 1))
+            val native = "/event?workspace=wrk_att_next"
+            val cloud = "/cloud-agent/event?workspace=wrk_att_next"
+            assertTrue(mock.awaitFeed(native), "replacement native stream did not reopen")
+            assertTrue(mock.awaitFeed(cloud), "replacement system stream did not reopen")
+            assertEquals("busy", app.hosted.statuses.value[session]?.type)
+            next(received) { it is ChatEventDto.Resnapshot && it.phase == "start" }
+            mock.pushFeed(native, """{"type":"session.status","properties":{"sessionID":"ses_cloud","status":{"type":"idle"}}}""")
+            assertEquals("idle", (next(received) { it is ChatEventDto.SessionStatusChanged } as ChatEventDto.SessionStatusChanged).status.type)
+            mock.pushFeed(cloud, """{"type":"cloud.status","properties":{"sessionId":"ses_cloud","cloudStatus":{"type":"running"}}}""")
+            assertEquals(session, withTimeout(TIMEOUT) { systems.receive() })
+            assertEquals(2, mock.requestCount(attach))
+            assertTrue(mock.lastHostedAttachPath.orEmpty().contains("organizationID=org_1"))
+        } finally {
+            systemJob.cancel()
+            systemJob.join()
+            nativeJob.cancel()
+            nativeJob.join()
+        }
+        assertTrue(mock.awaitRequestCount("/kilocode/session-host/attachment/wrk_att_next", 1))
+    }
+
+    @Test
     fun `stop then start reopens streams for collectors that survived a CLI restart`() = runBlocking(Dispatchers.Default) {
         mock.profile = """{"profile":{"email":"test@test.com","name":"Test"},"balance":null,"currentOrgId":"org_1"}"""
         ready()

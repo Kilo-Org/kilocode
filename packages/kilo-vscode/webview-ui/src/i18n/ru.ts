@@ -646,6 +646,15 @@ export const dict = {
   "session.tab.cloud": "Облако",
   "session.tab.worktree": "Рабочее дерево",
   "session.cloud.repoOnly": "Только этот репозиторий",
+  "session.cloud.failure.retryable": "Облачные сеансы временно недоступны.",
+  "session.cloud.failure.signIn": "Войдите в Kilo, чтобы просмотреть облачные сеансы.",
+  "session.cloud.failure.reconnect": "Подключите аккаунт Kilo заново или повторно авторизуйте выбранную организацию.",
+  "session.cloud.failure.organization": "Авторизуйте выбранную организацию, чтобы просмотреть облачные сеансы.",
+  "session.cloud.failure.unsupported": "Обновите Kilo до версии, которая поддерживает облачные сеансы в этом режиме.",
+  "session.cloud.failure.denied": "У этого аккаунта нет доступа к этим облачным сеансам.",
+  "session.cloud.failure.invalid":
+    "Kilo получил некорректные данные сеанса. Обновите Kilo или обратитесь в службу поддержки.",
+  "session.cloud.failure.notFound": "Эти облачные сеансы больше недоступны.",
   "session.cloud.import": "Импорт из облака",
   "feedback.button": "Отзывы и поддержка",
   "feedback.dialog.message": "Мы будем рады услышать ваши отзывы или помочь с любыми возникающими проблемами.",
@@ -1357,10 +1366,24 @@ export const dict = {
   "profile.policyOrganization.denied": "Изменение политики организации не было одобрено в браузере.",
   "profile.policyOrganization.expired":
     "Время на одобрение в браузере истекло. Попробуйте изменить политику организации ещё раз.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo не удалось открыть браузер для подтверждения смены организации. Повторите попытку.",
+  "profile.policyOrganization.accountBusy":
+    "Выполняется другое изменение аккаунта Kilo. Повторите попытку через мгновение.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo не удалось подтвердить отзыв предыдущего входа в организацию. Выйдите из Kilo, чтобы завершить.",
+  "profile.policyOrganization.rateLimited": "Слишком много смен организации. Повторите попытку позже.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "Слишком много смен организации. Повторите попытку через {{seconds}} с.",
+  "profile.policyOrganization.challenge":
+    "Подтвердите этот код на странице, открытой в браузере, чтобы сменить организацию.",
+  "profile.policyOrganization.challengeExpires": "Код истекает через {{time}}",
+  "profile.policyOrganization.browserChallenge": "Завершите смену организации в браузере.",
   "profile.policyOrganization.accountMismatch":
     "Одобрите изменение в браузере с тем же аккаунтом Kilo, что и в VS Code.",
   "profile.switchingAccount": "Переключение аккаунта…",
   "profile.unavailableAccount": "Недоступный аккаунт",
+  "profile.selectOrganization": "Выберите организацию",
   "profile.switchFailed": "Не удалось подтвердить переключение аккаунта.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ru.ts
 

@@ -73,6 +73,47 @@ class KiloCliDataParserTest {
         }
 
         @Test
+        fun `event directory reads the wrapper and falls back to properties`() {
+            assertEquals(
+                "/repo/wt",
+                KiloCliDataParser.extractEventDirectory(
+                    """{"directory":"/repo/wt","payload":{"type":"server.instance.disposed","properties":{"directory":"/repo/wt"}}}""",
+                ),
+            )
+            assertEquals(
+                "/repo/wt",
+                KiloCliDataParser.extractEventDirectory(
+                    """{"type":"server.instance.disposed","properties":{"directory":"/repo/wt"}}""",
+                ),
+            )
+            assertEquals(
+                "/wrapper",
+                KiloCliDataParser.extractEventDirectory(
+                    """{"directory":"/wrapper","payload":{"type":"x","properties":{"directory":"/inner"}}}""",
+                ),
+            )
+            assertEquals(
+                "/tmp/repo ",
+                KiloCliDataParser.extractEventDirectory(
+                    """{"directory":"/tmp/repo ","payload":{"type":"x","properties":{}}}""",
+                ),
+            )
+            assertEquals(
+                "/tmp/repo ",
+                KiloCliDataParser.extractEventDirectory(
+                    """{"type":"x","properties":{"directory":"/tmp/repo "}}""",
+                ),
+            )
+            assertNull(KiloCliDataParser.extractEventDirectory("""{"type":"global.disposed"}"""))
+            assertNull(
+                KiloCliDataParser.extractEventDirectory(
+                    """{"directory":"  ","payload":{"type":"x","properties":{"directory":""}}}""",
+                ),
+            )
+            assertNull(KiloCliDataParser.extractEventDirectory("not json"))
+        }
+
+        @Test
         fun `Cloud failed terminal preserves public delivery and acceptance independently`() {
             for (delivery in listOf("queued", "sent")) {
                 for (accepted in listOf(false, true)) {

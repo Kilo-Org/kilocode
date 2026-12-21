@@ -58,7 +58,7 @@ The `publish.yml` workflow starts with `release-draft`, which decides the versio
 ### 4. Release Commit (`release-commit`, then `release-push`)
 
 - `release-commit` runs right after `release-draft`, holds no secret and no OIDC permission, and checks out the dispatch commit with its commit history. It updates the `version` field in the `package.json` files (not the JetBrains CLI pin, and none under `.github/`, `script/`, `bin/` or `nix/`), updates the Zed extension manifest (`extension.toml`), consumes the changesets into the changelogs, updates `bun.lock`, and commits only those changes as `release: v<version>` with the tag `v<version>`. Other changes in the working tree, tracked or new, stay out of the commit, with a warning. It uploads the commit and tag as a git bundle (artifact `release-commit`) and records the bundle's sha256.
-- `release-push` runs once every check before publishing has passed (the validation jobs and `release-assets`' check of the draft), in the `release-keys` environment, and installs nothing. It checks the bundle's sha256 and the bundled commit (see "Release commit check" in `.github/actions/kilo-credentials/README.md`): one parent, the dispatch commit; only version and changelog lines and paths. It then has GitHub create the release commit from the checked tree (`createCommitOnBranch`, with the kilo-maintainer app key from the STS bundle of `ci-kilocode-release`), so the commit carries GitHub's signature, which `main` requires, and creates the tag once on that commit. If `main` moved since the dispatch, the same changes are applied on the current `main`: `git` writes and checks the resulting tree first, and a path `main` changed that the release changes refuses the run. A re-run that finds the tag on origin names a commit with that tree and the subject `release: v<version>` creates nothing; any other tag refuses the run, and a `v*` tag is never moved or deleted.
+- `release-push` runs once every check before publishing has passed (the validation jobs and `release-assets`' check of the draft), in the `release-commit-push` environment, and installs nothing. It checks the bundle's sha256 and the bundled commit (see "Release commit check" in `.github/actions/kilo-credentials/README.md`): one parent, the dispatch commit; only version and changelog lines and paths. It then has GitHub create the release commit from the checked tree (`createCommitOnBranch`, with a `kilo-release-committer` installation token from STS policy `ci-kilocode-release-push`), so the commit carries GitHub's signature, which `main` requires, and creates the tag once on that commit. If `main` moved since the dispatch, the same changes are applied on the current `main`: `git` writes and checks the resulting tree first, and a path `main` changed that the release changes refuses the run. A re-run that finds the tag on origin names a commit with that tree and the subject `release: v<version>` creates nothing; any other tag refuses the run, and a `v*` tag is never moved or deleted.
 
 ### 5. Release Assets (`release-assets`)
 
@@ -115,7 +115,7 @@ Runs after `publish` in the `release-keys` environment and installs nothing. Wit
 |---|---|---|
 | `release-draft` | `contents: write` | none |
 | `release-commit` | `contents: read`, `pull-requests: read` | none |
-| `release-push` | `contents: read` | `id-token: write`, environment `release-keys` (kilo-maintainer app key from STS) |
+| `release-push` | `contents: read` | `id-token: write`, environment `release-commit-push` (`kilo-release-committer` app token from STS) |
 | `release-assets` | `contents: write` | none |
 | `publish-build` | `contents: read` | `packages: write` (GHCR) |
 | `release-undraft` | `contents: write` | none |
@@ -149,8 +149,8 @@ Immutable releases are turned on for this repository: once a GitHub Release is p
 
 The workflow requires these GitHub token permissions:
 
-- `id-token: write` -- for VS Code Marketplace and Open VSX Trusted Publishing, npm provenance attestation, and the STS bundle (`ci-kilocode-release`) that `release-push`, `package-managers` and `jetbrains-pin` read
-- `contents: write` -- for the draft release in `release-assets` and `release-undraft` (uploads, checks, publishing); the release commit and tag are pushed with the kilo-maintainer app token
+- `id-token: write` -- for VS Code Marketplace and Open VSX Trusted Publishing, npm provenance attestation, `ci-kilocode-release-push` (`release-push`), and `ci-kilocode-release` (`package-managers` and `jetbrains-pin`)
+- `contents: write` -- for the draft release in `release-assets` and `release-undraft` (uploads, checks, publishing); the release commit and tag are pushed with the `kilo-release-committer` app token
 - `packages: write` -- for publishing Docker images to GHCR
 
 ### Open VSX Trusted Publishing
@@ -178,9 +178,10 @@ The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app i
 | Environment | Jobs | Purpose |
 |---|---|---|
 | `release` | `publish`, `oidc-check` | npm, VS Code Marketplace and Open VSX trusted publishing |
-| `release-keys` | `release-push`, `package-managers`, `jetbrains-pin` | The only environment the STS policy `ci-kilocode-release` accepts; no job of the workflow that installs packages may use it (see `.github/actions/kilo-credentials/README.md`) |
+| `release-commit-push` | `release-push` | The only environment the STS policy `ci-kilocode-release-push` accepts (`kilo-release-committer` app token for `main` commit and `v*` tag); no job that installs packages may use it |
+| `release-keys` | `package-managers`, `jetbrains-pin` | The only environment the STS policy `ci-kilocode-release` accepts; no job of the workflow that installs packages may use it (see `.github/actions/kilo-credentials/README.md`) |
 
-Both allow only `main`.
+All three allow only `main`.
 
 ### Concurrency
 

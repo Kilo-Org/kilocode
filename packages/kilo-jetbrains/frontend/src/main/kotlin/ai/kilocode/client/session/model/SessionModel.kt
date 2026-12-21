@@ -109,12 +109,12 @@ class SessionModel {
     var todos: List<TodoDto> = emptyList()
         private set
 
-    /** Already dismissal-filtered, already-ordered rows for the background-agents strip. */
+    /** Already-ordered rows for the background-agent toolbar and popup. */
     var backgroundAgents: List<BackgroundAgent> = emptyList()
         private set
 
     private var rawBackgroundAgents: List<BackgroundAgent> = emptyList()
-    private var dismissedBackgroundAgents: Set<String> = emptySet()
+    private val clearedBackgroundAgents = mutableSetOf<String>()
 
     var compactionCount: Int = 0
         private set
@@ -432,27 +432,30 @@ class SessionModel {
     fun setTodos(todos: List<TodoDto>) {
         this.todos = todos
         fire(SessionModelEvent.TodosUpdated(todos))
-        updateHeader()
     }
 
-    /** Replace the raw background-agent rows (already parent-filtered by the caller) and re-derive [backgroundAgents]. */
+    /** Replace background-agent rows (already parent-filtered by the caller) and apply display order. */
     @RequiresEdt
     fun setBackgroundAgents(agents: List<BackgroundAgent>) {
         rawBackgroundAgents = agents
         applyBackgroundAgents()
     }
 
-    /** Hide finished background-agent rows locally. A dismissed job that runs again reappears. */
+    /** Hide terminal agent rows locally until the job resumes or waits for input. */
     @RequiresEdt
-    fun dismissBackgroundAgents(jobs: Set<String>) {
+    fun clearBackgroundAgents(jobs: Set<String>) {
         if (jobs.isEmpty()) return
-        dismissedBackgroundAgents = dismissedBackgroundAgents + jobs
+        clearedBackgroundAgents.addAll(jobs)
         applyBackgroundAgents()
     }
 
     private fun applyBackgroundAgents() {
+        // A resumed job reuses its ID. Clear only applies to the previous completion.
+        for (agent in rawBackgroundAgents) {
+            if (agent.active) clearedBackgroundAgents.remove(agent.job)
+        }
         val visible = BackgroundAgents.order(
-            rawBackgroundAgents.filter { BackgroundAgents.visible(it, dismissedBackgroundAgents) },
+            rawBackgroundAgents.filterNot { it.job in clearedBackgroundAgents },
         )
         if (visible == backgroundAgents) return
         backgroundAgents = visible
@@ -492,7 +495,7 @@ class SessionModel {
         diff = emptyList()
         todos = emptyList()
         rawBackgroundAgents = emptyList()
-        dismissedBackgroundAgents = emptySet()
+        clearedBackgroundAgents.clear()
         backgroundAgents = emptyList()
         compactionCount = 0
         for (msg in history) {
@@ -533,7 +536,7 @@ class SessionModel {
         diff = emptyList()
         todos = emptyList()
         rawBackgroundAgents = emptyList()
-        dismissedBackgroundAgents = emptySet()
+        clearedBackgroundAgents.clear()
         backgroundAgents = emptyList()
         compactionCount = 0
         fire(SessionModelEvent.Cleared)
@@ -830,7 +833,6 @@ class SessionModel {
             .filter { it.info.role == "assistant" }
             .sumOf { it.info.cost ?: 0.0 }
             .takeIf { it > 0.0 }
-        val done = todos.count { it.status == "completed" }
         return SessionHeaderSnapshot(
             visible = items.isNotEmpty(),
             title = (hostedTitle ?: session?.title)?.takeIf { it.isNotBlank() } ?: "New Session",
@@ -838,7 +840,6 @@ class SessionModel {
             context = context,
             tokens = tokens,
             timeline = timeline(items),
-            todos = TodoSummary(todos.size, done, todos),
             canCompact = !state.isBusy() && model?.let(::parseModelKey) != null,
         )
     }
@@ -989,7 +990,6 @@ private fun emptyHeader() = SessionHeaderSnapshot(
     context = null,
     tokens = null,
     timeline = emptyList(),
-    todos = TodoSummary(0, 0, emptyList()),
     canCompact = false,
 )
 

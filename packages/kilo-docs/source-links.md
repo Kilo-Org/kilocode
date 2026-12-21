@@ -139,6 +139,9 @@
 - <https://kilo.ai/docs/customize/marketplace>
   <!-- packages/kilo-vscode/webview-ui/src/components/marketplace/InstallModal.tsx -->
   <!-- packages/kilo-vscode/webview-ui/src/components/marketplace/MarketplaceListView.tsx -->
+- <https://kilo.ai/docs/getting-started/restore-v1>
+  <!-- packages/kilo-vscode/src/services/cli-backend/server-manager.ts -->
+  <!-- packages/opencode/src/kilocode/cli/moved.ts -->
 - <https://kilo.ai/docs/getting-started/settings>
   <!-- packages/opencode/src/kilocode/config/claude-migration.ts -->
   <!-- packages/opencode/src/kilocode/config/config.ts -->

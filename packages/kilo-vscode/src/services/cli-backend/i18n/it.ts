@@ -5,4 +5,6 @@ export const dict = {
   "server.startupTimeout": "Timeout di avvio del server dopo {{seconds}} secondi",
   "remote.connected": "Kilo Remote: Connesso",
   "remote.connecting": "Kilo Remote: Connessione in corso\u2026",
+  "server.movedToV2": "Sei passato alla v2, aggiorna",
+  "server.movedToV2.restore": "Apri i passaggi di ripristino",
 } as const

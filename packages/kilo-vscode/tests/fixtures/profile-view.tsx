@@ -320,9 +320,12 @@ try {
     policyOrganization: true,
     profile: { email: base.profile.email, organizations: base.profile.organizations },
   }
+  // An organization-only account signed in again has no selection yet: it owes a pick, not an unavailable account.
   await push({ type: "profileData", data: managed })
   assert.equal(trigger().getAttribute("aria-label"), "Organization policy")
-  assert.match(trigger().textContent ?? "", /Unavailable account/)
+  assert.match(trigger().textContent ?? "", /Select an organization/)
+  assert.doesNotMatch(trigger().textContent ?? "", /Unavailable account/)
+  assert.equal(trigger().disabled, false, "the organization picker stays usable without a selection")
   const hint = document.getElementById(trigger().getAttribute("aria-describedby") ?? "")
   assert.equal(
     hint?.textContent,
@@ -343,7 +346,11 @@ try {
   const cancelled = switchPost()
   assert.equal(cancelled.organizationId, "org-1")
   assert.equal(trigger().disabled, true)
-  assert.match(trigger().textContent ?? "", /Unavailable account/, "a pending pick must not set the displayed policy")
+  assert.match(
+    trigger().textContent ?? "",
+    /Select an organization/,
+    "a pending pick must not set the displayed policy",
+  )
   await push({
     type: "organizationSwitchResult",
     requestID: cancelled.requestID,
@@ -371,6 +378,76 @@ try {
   assert.match(trigger().textContent ?? "", /Org Two/)
   assert.match(alert()?.textContent ?? "", /Could not confirm the organization policy change/)
   assert.match(root.textContent ?? "", /Kilo Pass/, "selecting an organization does not change the Kilo Pass card")
+
+  // A switch waiting on a device code shows it inline with Open Browser and Cancel, then settles from the result.
+  await push({ type: "profileData", data: managed })
+  await open()
+  await press(option("Org Two"))
+  const coded = switchPost()
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: coded.requestID,
+    organizationId: "org-2",
+    kind: "device",
+    url: "https://kilo.test/device",
+    code: "BCDF-GHJK",
+    expiresAt: Date.now() + 60_000,
+  })
+  assert.equal(root.querySelector(".org-device-challenge-code")?.textContent, "BCDF-GHJK")
+  assert.equal(trigger().disabled, true, "the picker stays locked while the code is pending")
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-open")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "openExternal", url: "https://kilo.test/device" })
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-cancel")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "cancelOrganizationSwitch", requestID: coded.requestID })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: coded.requestID,
+    organizationId: "org-2",
+    ok: false,
+    data: null,
+    reason: "expired",
+  })
+  assert.equal(root.querySelector(".org-device-challenge"), null, "the code leaves once the switch settles")
+  assert.equal(trigger().disabled, false)
+  assert.match(alert()?.textContent ?? "", /approval expired/)
+
+  // A local browser challenge shows status, Open Browser, and Cancel (with no device code or countdown).
+  await open()
+  await press(option("Org Two"))
+  const browserSwitch = switchPost()
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: browserSwitch.requestID,
+    organizationId: "org-2",
+    kind: "browser",
+    url: "https://kilo.test/authorize",
+  })
+  assert.notEqual(root.querySelector(".org-device-challenge"), null)
+  assert.equal(root.querySelector(".org-device-challenge-code"), null, "browser challenge renders no device code")
+  assert.equal(root.querySelector(".org-device-challenge-expiry"), null, "browser challenge renders no countdown")
+  assert.match(root.querySelector('[role="status"]')?.textContent ?? "", /browser/i)
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-open")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "openExternal", url: "https://kilo.test/authorize" })
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-cancel")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "cancelOrganizationSwitch", requestID: browserSwitch.requestID })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: browserSwitch.requestID,
+    organizationId: "org-2",
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(root.querySelector(".org-device-challenge"), null)
+  assert.equal(trigger().disabled, false)
+
+  // A selection the account no longer lists stays an unavailable account rather than a pick prompt.
+  await push({ type: "profileData", data: { ...managed, currentOrgId: "org-gone" } })
+  assert.match(trigger().textContent ?? "", /Unavailable account/)
 } finally {
   dispose()
   root.remove()

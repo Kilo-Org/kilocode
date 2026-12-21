@@ -41,7 +41,6 @@ const active = new Set([
   "dependency-submission.yml",
   "docs-build.yml",
   "docs-check-links.yml",
-  "docs-sync.yml",
   "kilo-auto-close.yml",
   "native-key-custody.yml",
   "nix-eval.yml",

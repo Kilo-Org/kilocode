@@ -115,7 +115,7 @@ The remote server must serve an `index.json` file at the URL path with the follo
 ```
 
 Each skill object contains:
-- `name`: The skill name (must match the directory name)
+- `name`: The skill name. Kilo Code uses it as the cache directory name and the URL path segment for file downloads
 - `version`: Optional version string for refreshing cached skill files
 - `files`: Array of files to fetch for this skill (must include `SKILL.md`)
 
@@ -189,7 +189,7 @@ The remote server must serve an `index.json` file at the URL path with the follo
 ```
 
 Each skill object contains:
-- `name`: The skill name (must match the directory name)
+- `name`: The skill name. Kilo Code uses it as the cache directory name and the URL path segment for file downloads
 - `version`: Optional version string for refreshing cached skill files
 - `files`: Array of files to fetch for this skill (must include `SKILL.md`)
 
@@ -324,21 +324,13 @@ metadata:
 ...
 ```
 
-### Name Matching Rule
+### Naming Rules
 
-In Kilo Code, the `name` field **must match** the parent directory name:
+Kilo Code identifies each skill by the `name` field in its frontmatter, not by its directory name; the `name` field does not need to match the folder.
 
-```
-✅ Correct:
-skills/
-└── frontend-design/
-    └── SKILL.md  # name: frontend-design
-
-❌ Incorrect:
-skills/
-└── frontend-design/
-    └── SKILL.md  # name: my-frontend-skill  (doesn't match!)
-```
+- **Use unique names**: Skill names should be unique across all loaded skills. When two skills share a name, Kilo Code logs a duplicate-name warning and the duplicate overrides the earlier entry, so keep names distinct to avoid ambiguity.
+- **Follow the specification**: Per the Agent Skills specification, use lowercase letters, numbers, and hyphens, keep the name at 64 characters or fewer, and do not start or end with a hyphen.
+- **Directory name does not affect discovery or identity**: Kilo Code finds skills by scanning for `SKILL.md` files under configured skill directories and keys each skill by its frontmatter `name`. Renaming a skill folder changes only the skill's file path, not its name or how it is discovered.
 
 ## Optional Bundled Resources
 
@@ -448,7 +440,9 @@ When designing REST APIs, follow these conventions:
 {% tabs %}
 {% tab label="VSCode" %}
 
-The new platform does not have a marketplace UI yet. You can find and share skills through:
+Open the **Marketplace** from the Kilo sidebar in VS Code to browse and install skills. For details, see [Marketplace](/docs/customize/marketplace).
+
+You can also find and share skills through:
 
 - **[Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace)** — Browse community skills on GitHub and manually download them into your skills directory
 - **[Agent Skills Specification](https://agentskills.io/home)** — The open specification that skills follow, enabling interoperability across different AI agents
@@ -457,7 +451,7 @@ The new platform does not have a marketplace UI yet. You can find and share skil
 {% /tab %}
 {% tab label="CLI" %}
 
-The new platform does not have a marketplace UI yet. You can find and share skills through:
+Install skills from the Marketplace in the VS Code extension, or find and share them manually through:
 
 - **[Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace)** — Browse community skills on GitHub and manually download them into your skills directory
 - **[Agent Skills Specification](https://agentskills.io/home)** — The open specification that skills follow, enabling interoperability across different AI agents
@@ -524,11 +518,13 @@ When the agent uses a skill, it invokes the `skill` tool with the skill's name. 
 
 ### Common Errors
 
-| Error | Cause | Solution |
+| Error or symptom | Cause | Solution |
 |---|---|---|
-| "missing required 'name' field" | No `name` in frontmatter | Add `name: your-skill-name` |
-| "name doesn't match directory" | Mismatch between frontmatter and folder name | Make `name` match exactly |
-| Skill not appearing | Wrong directory structure | Verify path follows `skills/skill-name/SKILL.md` |
+| Skill not appearing (silently skipped) | Missing `name` field, non-string `name`, or non-string `description` in frontmatter | Add a string `name` and `description` to the YAML frontmatter |
+| Skill not appearing in the system prompt | Missing `description` field in frontmatter | Add a string `description` to the YAML frontmatter |
+| "Failed to parse YAML frontmatter" | Invalid YAML frontmatter that cannot be repaired automatically, or a blocked `{file:...}` reference in the skill body (for example, outside the allowed project scope) | Fix the YAML syntax in the `SKILL.md` frontmatter, or move referenced files inside the project |
+| "Failed to parse skill" | The `SKILL.md` file could not be read, or its path is outside the allowed project scope | Check file permissions and paths |
+| Skill not appearing | Wrong directory structure | Verify the file is named `SKILL.md` and sits in a configured skills directory, following `skills/skill-name/SKILL.md` |
 
 ## Contributing to the Marketplace
 
@@ -537,12 +533,12 @@ Have you created a skill that others might find useful? Share it with the commun
 {% tabs %}
 {% tab label="VSCode" %}
 
-While the new platform does not yet have a built-in marketplace UI, skills from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) can be manually downloaded into your `.kilo/skills/` directory or loaded via `skills.urls` in config.
+Skills from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) can be browsed and installed through the [Marketplace](/docs/customize/marketplace) in VS Code, or manually downloaded into your `.kilo/skills/` directory or loaded via `skills.urls` in config.
 
 {% /tab %}
 {% tab label="CLI" %}
 
-While the new platform does not yet have a built-in marketplace UI, skills from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) can be manually downloaded into your `.kilo/skills/` directory or loaded via `skills.urls` in config.
+Skills can be installed from the Marketplace in the VS Code extension, or manually from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) by downloading them into your `.kilo/skills/` directory or loading them via `skills.urls` in config.
 
 {% /tab %}
 {% /tabs %}

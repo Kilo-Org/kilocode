@@ -180,7 +180,15 @@ describe("shell pattern masking", () => {
     expect(await patterns(tmp.path, "cat <<'EOF'\na|b\nEOF")).toEqual(["cat <<'EOF'_a_b_EOF"])
   })
 
-  test("falls back to the raw source for non-bash grammars", async () => {
+  test("keeps zsh literal operators inert without masking real redirects or substitutions", async () => {
+    await using tmp = await tmpdir()
+    expect(await patterns(tmp.path, "grep 'a|b' src", "zsh")).toEqual(["grep 'a_b' src"])
+    expect(await patterns(tmp.path, "cat $'a>b'", "zsh")).toEqual(["cat _'a_b'"])
+    expect(await patterns(tmp.path, "cat f >! out", "zsh")).toEqual(["cat f >! out"])
+    expect(await patterns(tmp.path, "cat =(print hi)", "zsh")).toContain("print hi")
+  })
+
+  test("falls back to the raw source for cmd", async () => {
     await using tmp = await tmpdir()
     // cmd.exe does not treat single quotes as quoting, so the bash masking must not apply.
     const command = "echo 'x&del important.txt '"

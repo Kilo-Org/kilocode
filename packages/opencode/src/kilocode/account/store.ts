@@ -1,17 +1,29 @@
 import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
 import { constants, lstatSync } from "node:fs"
-import { lstat, mkdir, open } from "node:fs/promises"
+import { lstat, mkdir, open, rename } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
+import { privateDirectory } from "./file"
 import { keyring, type AccountBackend, type KeyringFactory } from "./keyring"
 import { windowsAccountDirectory, windowsAccountFile } from "./windows-path"
+
+const OrganizationRequired = z.enum(["organization_locked", "personal_account_disabled"])
+export type OrganizationRequired = z.infer<typeof OrganizationRequired>
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
   z.strictObject({ phase: z.literal("verifying"), grant: Grant }),
-  z.strictObject({ phase: z.literal("active"), grant: Grant, policy: PolicyGrant.optional() }),
+  z
+    .strictObject({
+      phase: z.literal("active"),
+      grant: Grant,
+      policy: PolicyGrant.optional(),
+      organizationRequired: OrganizationRequired.optional(),
+    })
+    .refine((value) => !(value.policy && value.organizationRequired)),
   z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken, policy: PolicyGrant.optional() }),
 ])
 type Record = z.infer<typeof Record>
@@ -25,7 +37,81 @@ const Metadata = z.object({
   backend: z.enum(["native", "file"]).nullable().default(null),
 })
 
+const foreignBackends: string[] = ["keyring", "mac-keychain", "windows-credential-manager"]
+
+/**
+ * A metadata row written by a pre-isolation v2 preview build, which shared this file but wrote
+ * backend names and revoking values v1 never writes. Valid v1 rows (backend null, "native", or
+ * "file", and revoking 0 or 1) never match.
+ */
+function isForeignV2Row(row: unknown): boolean {
+  const parsed = z
+    .looseObject({ id: z.unknown().optional(), backend: z.unknown().optional(), revoking: z.unknown().optional() })
+    .safeParse(row)
+  if (!parsed.success || parsed.data.id !== 1) return false
+  const { backend, revoking } = parsed.data
+  return (typeof backend === "string" && foreignBackends.includes(backend)) || revoking === 2 || revoking === 3
+}
+
+/**
+ * Whether a metadata database was written by a pre-isolation v2 preview build, which shared
+ * this file but with its own schema: a `legacy_cleanup` column, a `mac_keychain_items` table,
+ * or an account row [isForeignV2Row] matches. A real v1 database never matches.
+ */
+function hasForeignV2Schema(db: Database): boolean {
+  if (db.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'legacy_cleanup'").get()) return true
+  if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mac_keychain_items'").get()) return true
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account'").get()) return false
+  const columns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('account')").all()
+  if (!columns.some((column) => column.name === "backend")) return false
+  return isForeignV2Row(db.query("SELECT * FROM account WHERE id = 1").get())
+}
+
+function openDb(path: string, options?: ConstructorParameters<typeof Database>[1]) {
+  return new Database(path, options)
+}
+
+function openReadonly(path: string) {
+  return openDb(path, { readonly: true })
+}
+
+const VAULT_LOCK_WAIT_MS = 10_000
+const ACCOUNT_LOCK_WAIT_MS = 2_000
+const ACCOUNT_LOCK_RETRY_MS = 25
+
+/**
+ * Serializes first-time vault-key creation across processes with an OS-enforced SQLite immediate transaction lock.
+ * The kernel releases the lock automatically if a holder exits or crashes, so there are no stale-lock races.
+ */
+export async function withVaultKeyLock<T>(vault: string, run: () => Promise<T>): Promise<T> {
+  await privateDirectory(vault)
+  const lockPath = join(vault, ".key.lock.sqlite")
+  await protect(lockPath)
+  const db = openDb(lockPath)
+  const deadline = Date.now() + VAULT_LOCK_WAIT_MS
+  try {
+    db.run("PRAGMA journal_mode = DELETE")
+    for (;;) {
+      try {
+        db.run("BEGIN IMMEDIATE")
+        break
+      } catch (error) {
+        if (Date.now() > deadline)
+          throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
+        const message = error instanceof Error ? error.message : String(error)
+        if (!message.includes("SQLITE_BUSY") && !message.includes("database is locked")) throw error
+        await sleep(25)
+      }
+    }
+    return await run()
+  } finally {
+    // This database holds no writes; closing ends the immediate transaction and releases the OS lock without masking run().
+    db.close()
+  }
+}
+
 function accountVersion(row: unknown): string | null {
+  if (isForeignV2Row(row)) return null
   const { handle, revoking } = Metadata.parse(row)
   return handle && revoking ? `revoking:${handle}` : handle
 }
@@ -33,6 +119,10 @@ const Backend = z.enum(["native", "file"])
 const Custody = z.object({ handle: Handle, backend: Backend.nullable() })
 const Retired = z.array(Custody)
 const Revocations = z.array(Custody.extend({ stored: z.literal([0, 1]), publication_version: z.string().nullable() }))
+const CachedPolicy = z.object({ sid: Handle, backend: Backend.nullable() })
+const WindowDefault = z.object({ org: z.uuid().nullable() })
+// Organizations a user moves between; the least recently used grant beyond this is revoked by the next sweep.
+const MAX_CACHED_POLICIES = 16
 type PolicyRecovery = "complete" | "incomplete" | "missing"
 export type PolicyRevocations = {
   grants: { sid: string; refresh: string }[]
@@ -54,6 +144,21 @@ export type AccountStore = {
   read: (signal?: AbortSignal, operation?: "logout") => Promise<Record | undefined>
   write: (record: Record, signal?: AbortSignal) => Promise<void>
   rememberPolicy: (policy: PolicyGrant, publicationVersion?: string) => Promise<void>
+  /**
+   * Keeps an organization grant for reuse when the account returns to its organization, instead of revoking it.
+   * The grant stays journaled, so sign-out still revokes it; a selection sweep skips it.
+   */
+  cachePolicy: (policy: PolicyGrant) => Promise<void>
+  /** The cached grant for an organization of this account, or undefined when none is stored. */
+  cachedPolicy: (org: string, grant: Grant, signal?: AbortSignal) => Promise<PolicyGrant | undefined>
+  /** Stops reusing a grant the issuer no longer honors; the next sweep revokes it. */
+  evictPolicy: (org: string, sid: string) => void
+  /** The last organization a window selected for this account (`null` for Personal), or undefined when unset. */
+  windowOrganization: (sub: string) => { org: string | null } | undefined
+  /** Records the default organization for new windows of this account without moving the shared store version. */
+  rememberWindowOrganization: (sub: string, org: string | null) => void
+  /** Drops the window default so new windows follow a newer global organization selection. */
+  clearWindowOrganization: () => void
   acknowledgePolicy: (sid: string) => Promise<void>
   policyRevocations: (
     signal: AbortSignal,
@@ -91,7 +196,8 @@ export function accountStoreVersion(dir: string, env: Environment): string | nul
       throw new AccountError("Kilo account metadata is not private", "store_unavailable")
     }
   }
-  using metadata = new Database(file, { readonly: true })
+  using metadata = openReadonly(file)
+  if (hasForeignV2Schema(metadata)) return null
   return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
 }
 
@@ -112,12 +218,35 @@ async function privateMetadata(path: string) {
   }
 }
 
+/**
+ * Move a pre-isolation v2 preview metadata database (and its sidecars) aside untouched under a
+ * quarantine name, so v1 can start from a fresh store without discarding the preview's
+ * revocation metadata. Only a foreign schema is quarantined; a v1 database is left exactly
+ * as found. The caller holds the account lock, so no other process can race the rename.
+ */
+async function quarantineForeignMetadata(path: string) {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.size === 0) return
+  const foreign = (() => {
+    using db = openReadonly(path)
+    return hasForeignV2Schema(db)
+  })()
+  if (!foreign) return
+  const target = `${path}.v2-quarantine.${Date.now()}`
+  await rename(path, target)
+  for (const suffix of ["-wal", "-shm"]) {
+    await rename(path + suffix, target + suffix).catch(() => undefined)
+  }
+  await protect(path)
+}
+
 export async function withAccountStore<T>(
   dir: string,
   env: Environment,
   fn: (store: AccountStore) => Promise<T>,
   native = keyring,
   select?: (saved: AccountBackend | null) => Promise<{ name: AccountBackend; factory: KeyringFactory }>,
+  lockTimeoutMs = ACCOUNT_LOCK_WAIT_MS,
 ) {
   if (process.platform === "win32") windowsAccountDirectory(dir, true)
   else {
@@ -129,26 +258,42 @@ export async function withAccountStore<T>(
   }
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
-  using lock = new Database(lockPath)
-  try {
-    lock.run("BEGIN IMMEDIATE")
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") {
+  using lock = openDb(lockPath)
+  // Poll with async yields instead of a synchronous SQLite busy_timeout so lock contention never stalls the event loop.
+  lock.run("PRAGMA busy_timeout = 0")
+  const boundedTimeout = Number.isFinite(lockTimeoutMs) && lockTimeoutMs >= 0 ? lockTimeoutMs : ACCOUNT_LOCK_WAIT_MS
+  const deadline = performance.now() + boundedTimeout
+  let attempts = 0
+  while (true) {
+    if (attempts > 0 && performance.now() >= deadline) {
       throw new AccountError("Another Kilo account operation is running", "account_busy")
     }
-    throw error
+    attempts++
+    try {
+      lock.run("BEGIN IMMEDIATE")
+      break
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")) throw error
+      if (performance.now() >= deadline) {
+        throw new AccountError("Another Kilo account operation is running", "account_busy")
+      }
+      await sleep(ACCOUNT_LOCK_RETRY_MS)
+    }
   }
   try {
     // Keep the lifetime lock separate from metadata so pointer commits never release it.
     const metadataPath = join(dir, env + ".keyring.sqlite")
     await privateMetadata(metadataPath)
+    await quarantineForeignMetadata(metadataPath)
     await protect(metadataPath)
-    using metadata = new Database(metadataPath)
+    using metadata = openDb(metadataPath)
     metadata.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
     metadata.exec(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS window_default (id INTEGER PRIMARY KEY CHECK (id = 1), sub TEXT NOT NULL, org TEXT) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -171,6 +316,11 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'publication_version'").get()) {
       metadata.run("ALTER TABLE policy_revocations ADD COLUMN publication_version TEXT")
     }
+    // A foreign-backend row in an otherwise v1 database cannot be parsed by the custody
+    // schemas below; drop only those rows (a foreign-schema database was quarantined whole
+    // above, with its rows preserved).
+    metadata.run("DELETE FROM retired WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
+    metadata.run("DELETE FROM policy_revocations WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
     let factory = native
     let backendName: AccountBackend | null = null
     let chosenBackend: AccountBackend | undefined
@@ -223,7 +373,13 @@ function credentialStore(
         previousBackend ?? backendName,
       ])
     metadata.run("UPDATE account SET handle = ?, revoking = 0 WHERE id = 1", [next])
-    if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
+    if (verified !== undefined) {
+      metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
+      metadata.run("DELETE FROM policy_cache WHERE sub <> ?", [verified])
+      // Every active publish is either a new sign-in or a global organization switch; clear the window default
+      // atomically with the pointer so fresh windows follow the newly published shared account state.
+      metadata.run("DELETE FROM window_default")
+    }
     if (backend !== undefined) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [backend])
     if (next) metadata.run("DELETE FROM retired WHERE handle = ?", [next])
     return previous
@@ -265,8 +421,29 @@ function credentialStore(
       "INSERT INTO retired (handle, confirmed, backend) SELECT handle, 0, backend FROM policy_revocations WHERE handle = ?",
       [sid],
     )
+    metadata.run("DELETE FROM policy_cache WHERE sid = ?", [sid])
     return metadata.run("DELETE FROM policy_revocations WHERE handle = ?", [sid]).changes !== 0
   })
+
+  async function rememberPolicy({ sid, refresh }: PolicyGrant, publicationVersion?: string) {
+    // The credential journal uses short metadata writes, independent of the lifetime account lock.
+    await privateMetadata(metadataPath)
+    using journal = openDb(metadataPath, { readwrite: true, create: false })
+    journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
+    const inserted = journal.run(
+      "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
+      [sid, backendName, publicationVersion ?? null],
+    ).changes
+    const item = native(env, sid)
+    if (inserted || (await item.read()) !== refresh) await item.write(refresh)
+    journal.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])
+  }
+
+  function usedAt() {
+    // Strictly increasing, so two selections in one millisecond still order by recency.
+    const latest = metadata.query<{ used: number | null }, []>("SELECT MAX(used_at) AS used FROM policy_cache").get()
+    return Math.max(Date.now(), (latest?.used ?? 0) + 1)
+  }
 
   return {
     location: { dir: dirname(metadataPath), env },
@@ -313,18 +490,56 @@ function credentialStore(
       }
       return record
     },
-    async rememberPolicy({ sid, refresh }, publicationVersion) {
-      // The credential journal uses short metadata writes, independent of the lifetime account lock.
-      await privateMetadata(metadataPath)
-      using journal = new Database(metadataPath, { readwrite: true, create: false })
-      journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
-      const inserted = journal.run(
-        "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
-        [sid, backendName, publicationVersion ?? null],
-      ).changes
-      const item = native(env, sid)
-      if (inserted || (await item.read()) !== refresh) await item.write(refresh)
-      journal.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])
+    rememberPolicy,
+    async cachePolicy(policy) {
+      await rememberPolicy(policy)
+      metadata.run(
+        "INSERT INTO policy_cache (org, sid, sub, backend, used_at) VALUES (?, ?, ?, ?, ?) " +
+          "ON CONFLICT(org) DO UPDATE SET sid = excluded.sid, sub = excluded.sub, backend = excluded.backend, used_at = excluded.used_at",
+        [policy.org, policy.sid, policy.sub, backendName ?? "native", usedAt()],
+      )
+      metadata.run(
+        "DELETE FROM policy_cache WHERE sid IN (SELECT sid FROM policy_cache ORDER BY used_at DESC LIMIT -1 OFFSET ?)",
+        [MAX_CACHED_POLICIES],
+      )
+    },
+    async cachedPolicy(org, grant, signal) {
+      // The journal row names the custody that holds the grant; an acknowledged grant has neither row.
+      const row = CachedPolicy.safeParse(
+        metadata
+          .query(
+            "SELECT c.sid AS sid, r.backend AS backend FROM policy_cache c JOIN policy_revocations r ON r.handle = c.sid WHERE c.org = ? AND c.sub = ?",
+          )
+          .get(org, grant.sub),
+      ).data
+      if (!row) return undefined
+      const refresh = await (await resolve(row.backend))(env, row.sid).read(signal)
+      const policy = PolicyGrant.safeParse({ org, sub: grant.sub, sid: row.sid, refresh, key: grant.key })
+      if (!policy.success) {
+        metadata.run("DELETE FROM policy_cache WHERE sid = ?", [row.sid])
+        return undefined
+      }
+      metadata.run("UPDATE policy_cache SET used_at = ? WHERE sid = ?", [usedAt(), row.sid])
+      return policy.data
+    },
+    evictPolicy(org, sid) {
+      metadata.run("DELETE FROM policy_cache WHERE org = ? AND sid = ?", [org, sid])
+    },
+    windowOrganization(sub) {
+      const row = WindowDefault.safeParse(
+        metadata.query("SELECT org FROM window_default WHERE id = 1 AND sub = ?").get(sub),
+      ).data
+      return row ? { org: row.org } : undefined
+    },
+    rememberWindowOrganization(sub, org) {
+      const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      metadata.run(
+        "INSERT INTO window_default (id, sub, org) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET sub = excluded.sub, org = excluded.org",
+        [sub, value],
+      )
+    },
+    clearWindowOrganization() {
+      metadata.run("DELETE FROM window_default")
     },
     async acknowledgePolicy(sid) {
       if (acknowledge(sid)) await cleanup(sid, false).catch(() => undefined)
@@ -336,9 +551,18 @@ function credentialStore(
       let failed = false
       let active = fallback
       const version = retiring ? accountVersion(pointer.get()) : null
+      // A selection sweep keeps grants cached for a return to their organization; sign-out revokes them all.
+      const cached = new Set(
+        retiring
+          ? metadata
+              .query<{ sid: string }, []>("SELECT sid FROM policy_cache")
+              .all()
+              .map((row) => row.sid)
+          : [],
+      )
       for (const { handle, backend, stored, publication_version } of pending) {
         // A grant can still be published only by the account generation that began its acquisition.
-        if (handle === except || (version !== null && publication_version === version)) continue
+        if (handle === except || cached.has(handle) || (version !== null && publication_version === version)) continue
         if (handle === active?.sid) {
           grants.push(active)
           active = undefined
@@ -351,8 +575,10 @@ function credentialStore(
             if (!stored) metadata.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [handle])
             grants.push({ refresh, sid: handle })
           } else if (recovery !== "missing") recovery = stored ? "missing" : "incomplete"
-        } catch {
-          failed = true
+        } catch (error) {
+          // A record no key can open can never be revoked from here; sign-out reports it like a missing one.
+          if (error instanceof AccountError && error.reason === "store_inconsistent") recovery = "missing"
+          else failed = true
         }
       }
       if (active) grants.push(active)
@@ -389,12 +615,19 @@ function credentialStore(
       if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 LIMIT 1").get()) {
         throw new AccountError("Kilo sign-out cleanup is pending; run account logout again")
       }
+      const clearPointer = metadata.transaction(() => {
+        metadata.run("UPDATE account SET handle = NULL, revoking = 0, backend = NULL WHERE id = 1")
+        metadata.run("DELETE FROM policy_cache")
+        metadata.run("DELETE FROM window_default")
+      })
       const { handle } = Metadata.parse(pointer.get())
       if (handle) {
         await native(env, handle).clear(signal)
         // With no active record there is no custody to remember: the next enrollment probes for its backend again.
-        metadata.run("UPDATE account SET handle = NULL, revoking = 0, backend = NULL WHERE id = 1")
+        clearPointer()
         pendingBackend = backendName ?? undefined
+      } else {
+        metadata.run("DELETE FROM window_default")
       }
       await cleanupUncertain(signal)
     },

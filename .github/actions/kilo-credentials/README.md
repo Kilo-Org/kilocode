@@ -18,8 +18,9 @@ token until that policy is split per workflow.
 |---|---|---|---|
 | `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key from bundle; Homebrew formula uses `sts-github-app-token`) |
 | `.github/workflows/publish.yml` | `sign-cli-macos` | `ci-kilocode-release-macos`, `release-macos` | Calls the bundle script directly in file-only mode to keep the signing identity and password in the signing step |
-| `.github/workflows/publish-jetbrains.yml` | `publish` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds, signs and publishes the JetBrains plugin to the Marketplace (Marketplace token, signing key, chain and password); runs only on `workflow_dispatch` from `main` |
-| `.github/workflows/publish-jetbrains-bundled.yml` | `bundle` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds and signs the bundled JetBrains plugin for the GitHub Release (signing key, chain and password); runs only on `workflow_dispatch` from `main` |
+| `.github/workflows/publish.yml` | `notify-approval` | `ci-kilocode-notify`, `automation` | Posts a Slack alert to `#team-core-agents` when `release-push` is ready for its single `release-commit-push` approval (security alerts webhook) |
+| `.github/workflows/publish-jetbrains.yml` | `publish` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Mints a `members: read` token via `sts-github-app-token` to verify independent `@Kilo-Org/cloud-codeowners` PR approval, then builds, signs and publishes the JetBrains plugin to the Marketplace (Marketplace token, signing key, chain and password); runs only on `workflow_dispatch` from `main` |
+| `.github/workflows/publish-jetbrains-bundled.yml` | `bundle` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Mints a `members: read` token via `sts-github-app-token` to verify independent `@Kilo-Org/cloud-codeowners` PR approval, then builds and signs the bundled JetBrains plugin for the GitHub Release (signing key, chain and password); runs only on `workflow_dispatch` from `main` |
 | `.github/workflows/security-findings-notify.yml` | `notify` (one leg per finding) | `ci-kilocode-scan-notify`, `automation` | Posts the finding to Slack (security alerts webhook); a leg reads the bundle only when it posts |
 | `.github/workflows/outdated-kilo-deps.yml` | `report` | `ci-kilocode-notify`, `automation` | Posts the outdated Kilo dependencies to Slack (security alerts webhook); reads the bundle only when there is something to post |
 | `.github/workflows/stale-alerts-report.yml` | `report` | `ci-kilocode-notify`, `automation` | Posts the Dependabot alerts that look stale to Slack (security alerts webhook); reads the bundle only when there is something to post |
@@ -28,14 +29,14 @@ token until that policy is split per workflow.
 | `.github/workflows/community-sweep.yml` | `sweep` | `ci-kilocode-community`, `automation` | Posts the queue to Slack (community triage bot token and webhook; the org-members token uses `sts-github-app-token`) |
 
 The `main` automation and release jobs (`nix-hashes.yml`, `prepare-jetbrains-release.yml`,
-`docs-sync.yml`, `publish.yml`, `security-findings-notify.yml`, and `community-sweep.yml`) and the
+`publish.yml`, `security-findings-notify.yml`, and `community-sweep.yml`) and the
 `progress-commit` job of `kilo-v2.yml` on `v2` mint short-lived Kilo Maintainer installation tokens
 directly via `.github/actions/sts-github-app-token` (or `.github/actions/setup-git-committer`, which
 wraps it) instead of reading `KILOCODE_MAINTAINER_APP_KEY`. No workflow reads that key from a bundle,
 and none reads the GitHub secret `KILO_MAINTAINER_APP_SECRET` any more.
 **Release commit check.** The `release-commit` job of `publish.yml` writes the version commit with
 third-party code (`bun install`, `changeset version`) and holds no secret and no OIDC permission.
-`release-push` pushes a commit with an app token that may bypass the `main` ruleset, so
+`release-push` pushes a commit with a dedicated `kilo-release-committer` app token (`ci-kilocode-release-push`, environment `release-commit-push`) that may bypass the `main` ruleset, so
 `script/kilocode/release-check.ts` compares the full trees of the dispatch commit and the bundled
 commit with git and accepts only these changes:
 
@@ -76,7 +77,7 @@ immutable subject and STS drops the exception (the steps are in the comment on
 
 ## What it does
 
-1. Requests a GitHub OIDC token with the audience `sts-url` (`https://sts.kiloapps.io`).
+1. Requests a GitHub OIDC token with the audience `sts-url` (`https://sts.kilo-sts.dev`).
 2. Sends it as the bearer token in `POST <sts-url>/v1/bundle` with the body `{}`. STS picks the
    policy from the token's claims and returns that policy's bundle.
 3. Masks every value in the bundle with `::add-mask::`, including keys the job did not request:
@@ -129,7 +130,7 @@ so a retry after a transport error can record two delivery audit rows for one ru
 |---|---|---|
 | `workload` | yes | The STS policy name of the job, for example `ci-kilocode-release` |
 | `secrets` | yes | One bundle key per line, spelled as the bundle returns it, for example `KILOCODE_AUR_KEY` or `KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK`. A key missing from the bundle fails the job |
-| `sts-url` | no | `https://sts.kiloapps.io` (default) or `https://sts-staging.kiloapps.io`. Any other value fails the job, because that origin would receive the OIDC token |
+| `sts-url` | no | `https://sts.kilo-sts.dev` (default) or `https://sts-staging.kiloapps.io`. Any other value fails the job, because that origin would receive the OIDC token |
 
 ## Outputs
 
@@ -195,8 +196,8 @@ jobs:
   environment with `id-token: write` can therefore read the bundle, whether or not it uses this
   action. This is why the `publish` job of `publish.yml`, which installs packages and runs in
   `release` for npm, VS Code Marketplace and Open VSX trusted publishing, holds no app token and
-  leaves the release push, the AUR and Homebrew updates and the JetBrains pin pull request to jobs
-  in `release-keys`.
+  leaves the release push to `release-commit-push` and the AUR, Homebrew and JetBrains pin updates
+  to `release-keys`.
 - Known limit, not changed by this split: the `publish` job still runs `bun install` and the npm,
   vsce and ovsx tooling next to `id-token: write`, for npm, VS Code Marketplace and Open VSX
   trusted publishing. It runs in `release`, not `release-keys`, so it cannot read the

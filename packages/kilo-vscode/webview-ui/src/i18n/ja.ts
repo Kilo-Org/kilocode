@@ -643,6 +643,15 @@ export const dict = {
   "session.tab.cloud": "クラウド",
   "session.tab.worktree": "ワークツリー",
   "session.cloud.repoOnly": "このリポジトリのみ",
+  "session.cloud.failure.retryable": "クラウドセッションは一時的に利用できません。",
+  "session.cloud.failure.signIn": "クラウドセッションを表示するには、Kilo にサインインしてください。",
+  "session.cloud.failure.reconnect": "Kilo アカウントを再接続するか、選択した組織を再認証してください。",
+  "session.cloud.failure.organization": "クラウドセッションを表示するには、選択した組織を認証してください。",
+  "session.cloud.failure.unsupported": "このモードでクラウドセッションに対応したバージョンに Kilo を更新してください。",
+  "session.cloud.failure.denied": "このアカウントには、これらのクラウドセッションを表示する権限がありません。",
+  "session.cloud.failure.invalid":
+    "Kilo が無効なセッションデータを受信しました。Kilo を更新するか、サポートにお問い合わせください。",
+  "session.cloud.failure.notFound": "これらのクラウドセッションは利用できなくなりました。",
   "session.cloud.import": "クラウドからインポート",
   "feedback.button": "フィードバック & サポート",
   "feedback.dialog.message": "フィードバックをお聞かせいただくか、問題がある場合はお気軽にご相談ください。",
@@ -1350,10 +1359,23 @@ export const dict = {
   "profile.policyOrganization.denied": "ブラウザーで組織ポリシーの変更が承認されませんでした。",
   "profile.policyOrganization.expired":
     "ブラウザーでの承認期限が切れました。組織ポリシーの変更をもう一度お試しください。",
+  "profile.policyOrganization.browserUnavailable":
+    "組織の変更を承認するためのブラウザーを Kilo が開けませんでした。もう一度お試しください。",
+  "profile.policyOrganization.accountBusy":
+    "Kilo アカウントの別の変更が進行中です。しばらくしてからもう一度お試しください。",
+  "profile.policyOrganization.revocationPending":
+    "以前の組織サインインの取り消しを Kilo が確認できませんでした。完了するには Kilo からサインアウトしてください。",
+  "profile.policyOrganization.rateLimited": "組織の変更が多すぎます。しばらくしてからもう一度お試しください。",
+  "profile.policyOrganization.rateLimitedRetry": "組織の変更が多すぎます。{{seconds}} 秒後にもう一度お試しください。",
+  "profile.policyOrganization.challenge":
+    "組織を変更するには、ブラウザーで開いたページでこのコードを確認してください。",
+  "profile.policyOrganization.challengeExpires": "コードの有効期限まで {{time}}",
+  "profile.policyOrganization.browserChallenge": "ブラウザで組織の変更を完了してください。",
   "profile.policyOrganization.accountMismatch":
     "VS Code と同じ Kilo アカウントを使い、ブラウザーで変更を承認してください。",
   "profile.switchingAccount": "アカウントを切り替え中…",
   "profile.unavailableAccount": "利用できないアカウント",
+  "profile.selectOrganization": "組織を選択",
   "profile.switchFailed": "アカウントの切り替えを確認できませんでした。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ja.ts
 

@@ -1146,7 +1146,7 @@ describe("session host HttpApi", () => {
       expect(last.data?.items.at(0)).toMatchObject({ id: { workspaceID: OTHER_WORKSPACE }, organizationID: null })
       expect(last.data).not.toHaveProperty("cursor")
 
-      // The configured organization needs an organization sign-in, so the unscoped list is refused locally.
+      // The configured organization is not the selected managed-account tenant, so it is refused locally.
       const legacy = yield* Effect.promise(() => client.sessionHost.listWorkspaces())
       expect(legacy.response?.status).toBe(400)
 
@@ -1536,7 +1536,7 @@ describe("session host HttpApi", () => {
     }),
   )
 
-  itScoped.live("refuses an organization-selected PR read or refresh with its remedy without calling Cloud", () =>
+  itScoped.live("refuses a mismatched organization PR read or refresh without calling Cloud", () =>
     Effect.gen(function* () {
       app.state.pr = { summary: summary() }
       const before = app.calls.length
@@ -1548,8 +1548,8 @@ describe("session host HttpApi", () => {
           const response = yield* HttpClient.execute(request)
           expect(response.status).toBe(400)
           expect(yield* response.json).toMatchObject({
-            kind: "organization_sign_in_required",
-            message: expect.stringContaining("Clear the selected organization"),
+            kind: "organization_mismatch",
+            message: expect.stringContaining("does not match Personal"),
           })
         }
       }
@@ -1560,23 +1560,28 @@ describe("session host HttpApi", () => {
   itSignedOut.live("reports signed_out only for absent local credentials without calling the issuer or Worker", () =>
     Effect.gen(function* () {
       const before = app.calls.length
-      for (const request of [HttpClientRequest.get(prPath()), HttpClientRequest.post(refreshPath())]) {
-        const response = yield* HttpClient.execute(request)
-        expect(response.status).toBe(200)
-        const text = yield* response.text
-        expect(parse(text)).toEqual({
-          id: { providerID: "kilo-cloud", workspaceID: WORKSPACE },
-          state: "signed_out",
-          pullRequest: null,
-        })
-        const sdk = wire(text, response.status)
-        const typed = yield* Effect.promise(() =>
-          request.method === "GET"
-            ? sdk.client.sessionHost.getWorkspacePullRequest({ providerID: "kilo-cloud", workspaceID: WORKSPACE })
-            : sdk.client.sessionHost.refreshWorkspacePullRequest({ providerID: "kilo-cloud", workspaceID: WORKSPACE }),
-        )
-        expect(typed.data?.state).toBe("signed_out")
-        expect(typed.data?.pullRequest).toBeNull()
+      for (const suffix of ["", `?organizationID=${ORG}`]) {
+        for (const request of [HttpClientRequest.get(prPath() + suffix), HttpClientRequest.post(refreshPath() + suffix)]) {
+          const response = yield* HttpClient.execute(request)
+          expect(response.status).toBe(200)
+          const text = yield* response.text
+          expect(parse(text)).toEqual({
+            id: { providerID: "kilo-cloud", workspaceID: WORKSPACE },
+            state: "signed_out",
+            pullRequest: null,
+          })
+          const sdk = wire(text, response.status)
+          const typed = yield* Effect.promise(() =>
+            request.method === "GET"
+              ? sdk.client.sessionHost.getWorkspacePullRequest({ providerID: "kilo-cloud", workspaceID: WORKSPACE })
+              : sdk.client.sessionHost.refreshWorkspacePullRequest({
+                  providerID: "kilo-cloud",
+                  workspaceID: WORKSPACE,
+                }),
+          )
+          expect(typed.data?.state).toBe("signed_out")
+          expect(typed.data?.pullRequest).toBeNull()
+        }
       }
       expect(app.calls).toHaveLength(before)
       expect(Attachments.store.count(hosted("kilo-cloud", SESSION))).toBe(0)
@@ -1787,8 +1792,7 @@ describe("session host HttpApi", () => {
     }),
   )
 
-  // Organization repository discovery, catalogs and selected creates need an organization sign-in.
-  itRepositories.live("refuses organization repository reads and selected creates before calling Cloud", () =>
+  itRepositories.live("refuses mismatched organization repository reads and selected creates before Cloud", () =>
     Effect.gen(function* () {
       const client = yield* sdk
       const before = app.calls.length
@@ -1942,7 +1946,7 @@ describe("session host HttpApi", () => {
       )
       expect(created.response?.status).toBe(200)
       expect(created.data?.workspace.workspaceID).toBe(WORKSPACE)
-      // The configured organization needs an organization sign-in, so an unscoped create is refused locally.
+      // The configured organization does not match the selected managed-account tenant.
       const legacy = yield* createWorkspace(create)
       expect(legacy.status).toBe(400)
 

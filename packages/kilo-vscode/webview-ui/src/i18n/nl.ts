@@ -597,6 +597,16 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Werkboom",
   "session.cloud.repoOnly": "Alleen deze repository",
+  "session.cloud.failure.retryable": "Cloudsessies zijn tijdelijk niet beschikbaar.",
+  "session.cloud.failure.signIn": "Meld je aan bij Kilo om cloudsessies te bekijken.",
+  "session.cloud.failure.reconnect":
+    "Koppel je Kilo-account opnieuw of autoriseer de geselecteerde organisatie opnieuw.",
+  "session.cloud.failure.organization": "Autoriseer de geselecteerde organisatie om cloudsessies te bekijken.",
+  "session.cloud.failure.unsupported": "Werk Kilo bij naar een versie die cloudsessies in deze modus ondersteunt.",
+  "session.cloud.failure.denied": "Dit account heeft geen toestemming om deze cloudsessies te bekijken.",
+  "session.cloud.failure.invalid":
+    "Kilo heeft ongeldige sessiegegevens ontvangen. Werk Kilo bij of neem contact op met support.",
+  "session.cloud.failure.notFound": "Deze cloudsessies zijn niet meer beschikbaar.",
   "session.cloud.import": "Importeer uit de cloud",
   "feedback.button": "Feedback & Ondersteuning",
   "feedback.dialog.message": "We horen graag uw feedback of helpen met eventuele problemen die u ervaart.",
@@ -1340,10 +1350,24 @@ export const dict = {
   "profile.policyOrganization.denied": "De wijziging van het organisatiebeleid is niet goedgekeurd in je browser.",
   "profile.policyOrganization.expired":
     "De termijn voor goedkeuring in de browser is verstreken. Probeer het organisatiebeleid opnieuw te wijzigen.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo kon geen browser openen om de organisatiewijziging goed te keuren. Probeer het opnieuw.",
+  "profile.policyOrganization.accountBusy":
+    "Er wordt al een andere wijziging van het Kilo-account uitgevoerd. Probeer het zo opnieuw.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo kon niet bevestigen dat een eerdere organisatie-aanmelding is ingetrokken. Meld je af bij Kilo om dit af te ronden.",
+  "profile.policyOrganization.rateLimited": "Te veel organisatiewijzigingen. Probeer het binnenkort opnieuw.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "Te veel organisatiewijzigingen. Probeer het over {{seconds}} seconden opnieuw.",
+  "profile.policyOrganization.challenge":
+    "Bevestig deze code op de pagina die in je browser is geopend om van organisatie te wisselen.",
+  "profile.policyOrganization.challengeExpires": "Code verloopt over {{time}}",
+  "profile.policyOrganization.browserChallenge": "Voltooi de organisatiewijziging in je browser.",
   "profile.policyOrganization.accountMismatch":
     "Keur de wijziging in je browser goed met hetzelfde Kilo-account als in VS Code.",
   "profile.switchingAccount": "Account wisselen…",
   "profile.unavailableAccount": "Niet-beschikbaar account",
+  "profile.selectOrganization": "Selecteer een organisatie",
   "profile.switchFailed": "Kon de accountwissel niet bevestigen.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts

@@ -10,6 +10,7 @@ const REPARSE_POINT = 0x400
 const OWNER_AND_DACL = 1 | 4 // OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
 const DACL_PROTECTED = 0x1000
 const FILE_ALL_ACCESS = 0x1f01ff
+const BUILTIN_ADMIN_SID = 26 // WinBuiltinAdministratorsSid
 
 function unsafe(detail: string) {
   return new AccountError("Kilo Windows account store " + detail, "store_unavailable")
@@ -26,6 +27,7 @@ function load() {
     GetSystemDirectoryW: { args: ["ptr", "u32"], returns: "u32" },
     GetFileAttributesW: { args: ["ptr"], returns: "u32" },
     CreateDirectoryW: { args: ["ptr", "ptr"], returns: "i32" },
+    LocalAlloc: { args: ["u32", "usize"], returns: "ptr" },
     LocalFree: { args: ["u64"], returns: "u64" },
   })
   try {
@@ -36,17 +38,35 @@ function load() {
       GetNamedSecurityInfoW: { args: ["ptr", "i32", "u32", "ptr", "ptr", "ptr", "ptr", "ptr"], returns: "u32" },
       GetSecurityDescriptorControl: { args: ["u64", "ptr", "ptr"], returns: "i32" },
       EqualSid: { args: ["u64", "u64"], returns: "i32" },
+      IsWellKnownSid: { args: ["u64", "u32"], returns: "i32" },
     })
+    let user = 0n
+    let owner = 0n
     try {
       const { GetTokenInformation } = advapi.symbols
       const token = 0xffff_ffff_ffff_fffcn // GetCurrentProcessToken() pseudo-handle
-      const size = new Uint32Array(1)
-      GetTokenInformation(token, 1, null, 0, size) // TokenUser
-      const user = Buffer.alloc(size[0] ?? 0)
-      if (!GetTokenInformation(token, 1, user, user.length, size)) throw unsafe("could not identify its owner")
-      // The TOKEN_USER allocation owns the pointed-to SID; retain the buffer for every check.
-      return { kernel: kernel.symbols, acl: advapi.symbols, read: ffi.read, user, ptr: ffi.ptr }
+      const readToken = (kind: number) => {
+        const size = new Uint32Array(1)
+        GetTokenInformation(token, kind, null, 0, size)
+        const bytes = size[0] ?? 0
+        if (!bytes) return 0n
+        // Keep TOKEN_USER/TOKEN_OWNER on the Win32 local heap so interior SID pointers never move on GC.
+        const mem = kernel.symbols.LocalAlloc(0x40, bytes) // LPTR = LMEM_FIXED | LMEM_ZEROINIT
+        if (!mem) throw unsafe("could not identify its owner")
+        const addr = BigInt(mem)
+        if (!GetTokenInformation(token, kind, mem, bytes, size)) {
+          kernel.symbols.LocalFree(addr)
+          return 0n
+        }
+        return addr
+      }
+      user = readToken(1) // TokenUser
+      if (!user) throw unsafe("could not identify its owner")
+      owner = readToken(4) // TokenOwner
+      return { kernel: kernel.symbols, acl: advapi.symbols, read: ffi.read, user, owner, ptr: ffi.ptr }
     } catch (error) {
+      if (owner) kernel.symbols.LocalFree(owner)
+      if (user) kernel.symbols.LocalFree(user)
       advapi.close()
       throw error
     }
@@ -77,9 +97,21 @@ function attributes(path: string) {
   return result
 }
 
+export function windowsOwnerTrusted(
+  subject: bigint,
+  user: bigint,
+  defaultOwner: bigint,
+  equal: (left: bigint, right: bigint) => boolean,
+  admin: (sid: bigint) => boolean,
+): boolean {
+  if (!subject) return false
+  return equal(user, subject) || (defaultOwner !== 0n && equal(defaultOwner, subject)) || admin(subject)
+}
+
 function privateAcl(path: string, directory: boolean, allowMissing = false): boolean {
-  const { kernel, acl, read, user, ptr } = api()
-  const sid = BigInt(read.ptr(ptr(user)))
+  const { kernel, acl, read, user, owner: defaultOwnerBuf, ptr } = api()
+  const sid = read.u64(Number(user), 0)
+  const defaultOwner = defaultOwnerBuf ? read.u64(Number(defaultOwnerBuf), 0) : 0n
   const owner = new BigUint64Array(1)
   const dacl = new BigUint64Array(1)
   const descriptor = new BigUint64Array(1)
@@ -92,8 +124,15 @@ function privateAcl(path: string, directory: boolean, allowMissing = false): boo
   try {
     const subject = owner[0] ?? 0n
     const list = read.ptr(ptr(dacl))
+    const trusted = windowsOwnerTrusted(
+      subject,
+      sid,
+      defaultOwner,
+      (left, right) => acl.EqualSid(left, right) !== 0,
+      (candidate) => acl.IsWellKnownSid(candidate, BUILTIN_ADMIN_SID) !== 0,
+    )
     // ACL header (8 bytes), ACCESS_ALLOWED_ACE header and mask (8 bytes), then the SID.
-    if (!subject || !acl.EqualSid(sid, subject) || !list || read.u16(list, 4) !== 1 || read.u8(list, 8) !== 0 ||
+    if (!trusted || !list || read.u16(list, 4) !== 1 || read.u8(list, 8) !== 0 ||
       !acl.EqualSid(sid, BigInt(list) + 16n) || read.u32(list, 12) !== FILE_ALL_ACCESS) {
       throw unsafe("must have owner-only permissions")
     }
@@ -114,7 +153,7 @@ function privateAcl(path: string, directory: boolean, allowMissing = false): boo
 function createDirectory(path: string) {
   const { kernel, acl, read, user, ptr } = api()
   const text = new BigUint64Array(1)
-  if (!acl.ConvertSidToStringSidW(BigInt(read.ptr(ptr(user))), text)) throw unsafe("could not encode its owner")
+  if (!acl.ConvertSidToStringSidW(read.u64(Number(user), 0), text)) throw unsafe("could not encode its owner")
   const owner = read.ptr(ptr(text))
   let sid = ""
   try {

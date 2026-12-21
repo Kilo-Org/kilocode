@@ -124,7 +124,8 @@ internal class HostedConversationProjector {
             }
 
             "assistant", "compaction" -> {
-                events += ChatEventDto.MessageUpdated(session, assistantInfo(session, id, native, created))
+                val parent = props.str("parentID") ?: native.str("parentID")
+                events += ChatEventDto.MessageUpdated(session, assistantInfo(session, id, native, created, parent))
                 if (offset == 1) {
                     // The compaction marker occupies content slot 0, exactly as history projects it.
                     live.parts += LivePart("compaction")
@@ -156,7 +157,7 @@ internal class HostedConversationProjector {
         return events
     }
 
-    private fun assistantInfo(session: String, id: String, native: JsonObject, created: Double): MessageDto {
+    private fun assistantInfo(session: String, id: String, native: JsonObject, created: Double, parent: String?): MessageDto {
         val model = native["model"] as? JsonObject
         val error = native["error"] as? JsonObject
         return MessageDto(
@@ -167,6 +168,7 @@ internal class HostedConversationProjector {
             agent = native.str("agent"),
             providerID = model?.str("providerID"),
             modelID = model?.str("id"),
+            parentID = parent,
             cost = native.num("cost"),
             tokens = KiloCliDataParser.parseTokens(native["tokens"] as? JsonObject ?: JsonObject(emptyMap())),
             finish = native.str("finish"),
@@ -223,7 +225,16 @@ internal class HostedConversationProjector {
         // while preserving the parts already streamed.
         if (!live.announced) {
             live.announced = true
-            events += ChatEventDto.MessageUpdated(session, MessageDto(messageID, session, "assistant", MessageTimeDto(0.0)))
+            events += ChatEventDto.MessageUpdated(
+                session,
+                MessageDto(
+                    id = messageID,
+                    sessionID = session,
+                    role = "assistant",
+                    time = MessageTimeDto(0.0),
+                    parentID = data.str("parentID") ?: event.str("parentID") ?: props.str("parentID"),
+                ),
+            )
         }
         if (delta != null) {
             part.text.append(delta)

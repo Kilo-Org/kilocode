@@ -598,6 +598,14 @@ export const dict = {
   "session.tab.cloud": "클라우드",
   "session.tab.worktree": "작업 트리",
   "session.cloud.repoOnly": "이 저장소만",
+  "session.cloud.failure.retryable": "클라우드 세션을 일시적으로 사용할 수 없습니다.",
+  "session.cloud.failure.signIn": "클라우드 세션을 보려면 Kilo에 로그인하세요.",
+  "session.cloud.failure.reconnect": "Kilo 계정을 다시 연결하거나 선택한 조직을 다시 인증하세요.",
+  "session.cloud.failure.organization": "클라우드 세션을 보려면 선택한 조직을 인증하세요.",
+  "session.cloud.failure.unsupported": "이 모드에서 클라우드 세션을 지원하는 버전으로 Kilo를 업데이트하세요.",
+  "session.cloud.failure.denied": "이 계정에는 이 클라우드 세션을 볼 권한이 없습니다.",
+  "session.cloud.failure.invalid": "Kilo가 잘못된 세션 데이터를 받았습니다. Kilo를 업데이트하거나 지원팀에 문의하세요.",
+  "session.cloud.failure.notFound": "이 클라우드 세션은 더 이상 사용할 수 없습니다.",
   "session.cloud.import": "클라우드에서 가져오기",
   "feedback.button": "피드백 & 지원",
   "feedback.dialog.message": "피드백을 들려주시거나 겪고 계신 문제에 대해 도움을 드리고 싶습니다.",
@@ -1333,9 +1341,20 @@ export const dict = {
   "profile.policyOrganization.denied": "브라우저에서 조직 정책 변경이 승인되지 않았습니다.",
   "profile.policyOrganization.expired":
     "브라우저에서 승인할 수 있는 시간이 지났습니다. 조직 정책을 다시 변경해 보세요.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo가 조직 변경을 승인할 브라우저를 열 수 없습니다. 다시 시도하세요.",
+  "profile.policyOrganization.accountBusy": "다른 Kilo 계정 변경이 진행 중입니다. 잠시 후 다시 시도하세요.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo가 이전 조직 로그인의 취소를 확인할 수 없습니다. 완료하려면 Kilo에서 로그아웃하세요.",
+  "profile.policyOrganization.rateLimited": "조직 변경이 너무 많습니다. 잠시 후 다시 시도하세요.",
+  "profile.policyOrganization.rateLimitedRetry": "조직 변경이 너무 많습니다. {{seconds}}초 후에 다시 시도하세요.",
+  "profile.policyOrganization.challenge": "조직을 변경하려면 브라우저에 열린 페이지에서 이 코드를 확인하세요.",
+  "profile.policyOrganization.challengeExpires": "코드 만료까지 {{time}}",
+  "profile.policyOrganization.browserChallenge": "브라우저에서 조직 변경을 완료하세요.",
   "profile.policyOrganization.accountMismatch": "브라우저에서 VS Code와 동일한 Kilo 계정으로 변경을 승인하세요.",
   "profile.switchingAccount": "계정 전환 중…",
   "profile.unavailableAccount": "사용할 수 없는 계정",
+  "profile.selectOrganization": "조직 선택",
   "profile.switchFailed": "계정 전환을 확인하지 못했습니다.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ko.ts
 

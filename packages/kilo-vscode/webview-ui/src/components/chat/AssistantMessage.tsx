@@ -293,7 +293,9 @@ export const AssistantMessage: Component<AssistantMessageProps> = (props) => {
           // Upstream PART_MAPPING["tool"] returns null for todowrite/todoread,
           // so we detect them here and render via ToolRegistry directly.
           const isUpstreamSuppressed =
-            part.type === "tool" && UPSTREAM_SUPPRESSED_TOOLS.has((part as SDKPart & { tool: string }).tool)
+            part.type === "tool" &&
+            UPSTREAM_SUPPRESSED_TOOLS.has((part as SDKPart & { tool: string }).tool) &&
+            part.state.status !== "error"
 
           // Active question tool parts render the interactive QuestionDock inline.
           // The backend publishes question.replied before the tool part completes,

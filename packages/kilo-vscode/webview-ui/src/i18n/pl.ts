@@ -603,6 +603,15 @@ export const dict = {
   "session.tab.cloud": "Chmura",
   "session.tab.worktree": "Drzewo robocze",
   "session.cloud.repoOnly": "Tylko to repozytorium",
+  "session.cloud.failure.retryable": "Sesje w chmurze są chwilowo niedostępne.",
+  "session.cloud.failure.signIn": "Zaloguj się do Kilo, aby wyświetlić sesje w chmurze.",
+  "session.cloud.failure.reconnect": "Połącz ponownie konto Kilo lub ponownie autoryzuj wybraną organizację.",
+  "session.cloud.failure.organization": "Autoryzuj wybraną organizację, aby wyświetlić sesje w chmurze.",
+  "session.cloud.failure.unsupported": "Zaktualizuj Kilo do wersji obsługującej sesje w chmurze w tym trybie.",
+  "session.cloud.failure.denied": "To konto nie ma uprawnień do wyświetlania tych sesji w chmurze.",
+  "session.cloud.failure.invalid":
+    "Kilo otrzymało nieprawidłowe dane sesji. Zaktualizuj Kilo lub skontaktuj się z pomocą techniczną.",
+  "session.cloud.failure.notFound": "Te sesje w chmurze nie są już dostępne.",
   "session.cloud.import": "Importuj z chmury",
   "feedback.button": "Opinie i wsparcie",
   "feedback.dialog.message": "Chętnie poznamy Twoją opinię lub pomożemy w przypadku problemów.",
@@ -1366,10 +1375,22 @@ export const dict = {
   "profile.policyOrganization.denied": "Zmiana zasad organizacji nie została zatwierdzona w przeglądarce.",
   "profile.policyOrganization.expired":
     "Minął czas na zatwierdzenie zmiany w przeglądarce. Spróbuj ponownie zmienić zasady organizacji.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo nie mógł otworzyć przeglądarki, aby zatwierdzić zmianę organizacji. Spróbuj ponownie.",
+  "profile.policyOrganization.accountBusy": "Trwa inna zmiana konta Kilo. Spróbuj ponownie za chwilę.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo nie mógł potwierdzić odwołania wcześniejszego logowania do organizacji. Wyloguj się z Kilo, aby dokończyć.",
+  "profile.policyOrganization.rateLimited": "Zbyt wiele zmian organizacji. Spróbuj ponownie wkrótce.",
+  "profile.policyOrganization.rateLimitedRetry": "Zbyt wiele zmian organizacji. Spróbuj ponownie za {{seconds}} s.",
+  "profile.policyOrganization.challenge":
+    "Potwierdź ten kod na stronie otwartej w przeglądarce, aby zmienić organizację.",
+  "profile.policyOrganization.challengeExpires": "Kod wygasa za {{time}}",
+  "profile.policyOrganization.browserChallenge": "Dokończ zmianę organizacji w przeglądarce.",
   "profile.policyOrganization.accountMismatch":
     "Zatwierdź zmianę w przeglądarce, używając tego samego konta Kilo co w VS Code.",
   "profile.switchingAccount": "Przełączanie konta…",
   "profile.unavailableAccount": "Konto niedostępne",
+  "profile.selectOrganization": "Wybierz organizację",
   "profile.switchFailed": "Nie udało się potwierdzić przełączenia konta.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/pl.ts
 

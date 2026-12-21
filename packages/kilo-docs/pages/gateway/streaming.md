@@ -167,16 +167,7 @@ Stream cancellation behavior depends on the upstream provider. Some providers st
 
 ### Errors before streaming starts
 
-If an error occurs before any tokens are sent, the gateway returns a standard JSON error response with the appropriate HTTP status code:
-
-```json
-{
-  "error": {
-    "message": "Insufficient balance",
-    "code": 402
-  }
-}
-```
+If the gateway rejects a request before the stream starts, it returns a JSON error instead of an event stream. Check the HTTP status before reading SSE events. See [balance errors](/docs/gateway/usage-and-billing#individual-accounts) and [rate-limit errors](/docs/gateway/usage-and-billing#rate-limiting) for examples.
 
 ### Errors during streaming
 

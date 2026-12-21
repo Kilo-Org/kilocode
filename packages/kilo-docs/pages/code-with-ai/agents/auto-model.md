@@ -41,35 +41,48 @@ The underlying models behind each Auto Model tier are updated server-side as bet
 
 You get lean costs on routine work and stronger models when the work demands it — with no manual switching.
 
-### Custom Efficient pools
-
-You can constrain `kilo-auto/efficient` to the exact models you trust by configuring an **Efficient model pool** on the **Auto routing** card:
-
-- **Personal** — your [profile page](https://app.kilo.ai/profile)
-- **Organization** — your organization's **Providers & Models** page. Owners, admins, and billing managers can edit; members see a read-only view.
-
-A pool holds 1–10 exact model and thinking-variant pairs. Variants stay distinct, so the same model with different thinking variants (for example `max` and `xhigh`) counts as separate entries. Leave the pool empty to inherit: an organization without a pool uses each member's personal pool, and a member without a personal pool uses the platform pool.
-
-New entries are benchmarked on demand before they can serve traffic. Each entry shows a status:
-
-| Status | Meaning |
-|---|---|
-| Benchmarking | The pair is being measured and is not used for routing yet |
-| Ready | Proven accurate enough and eligible for routing |
-| Failed | Benchmarking failed — retry the entry |
-| Unavailable | The model or variant is no longer in your catalog — remove the entry |
-
-Routing decides only among ready entries. If no pool entry can serve a request, the request falls back to a fixed, cost-effective baseline model, so quality never drops below that baseline.
-
-{% callout type="note" %}
-You can benchmark up to 10 new or retried pairs per owner per rolling 24 hours. Entries that are already ready or benchmarking don't count against this limit.
-{% /callout %}
-
 {% callout type="warning" title="Data handling for Auto Free" %}
 Auto Free may route your requests to providers that log prompts and outputs and use them to improve their services. Do not submit personal or confidential data when using Auto Free. In particular, it may route to NVIDIA's free endpoints.
 
 For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit personal or confidential data. Your use is logged for security purposes and to improve NVIDIA products and services. The logged session data for improvement purposes is not linked to your identity or any persistent identifier. For more information about our data processing practices, see our [Privacy Policy](https://www.nvidia.com/en-us/about-nvidia/privacy-policy/). By interacting with this endpoint, you consent to our collection, recording, and use of such information and the [NVIDIA API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf).
 {% /callout %}
+
+## Platform routing mode
+
+**Platform routing mode** controls how Kilo routes requests for the platform Auto Model tiers, `kilo-auto/efficient` and `kilo-auto/frontier`. Configure it on the **Platform routing mode** card in the **Auto routing** tab:
+
+- **Personal** — your [profile page](https://app.kilo.ai/profile)
+- **Organization** — your organization's **Providers & Models** page, on the **Auto routing** tab. Owners, admins, and billing managers can edit; members see a read-only view.
+
+Choose one of these modes:
+
+| Mode | Routing behavior |
+|---|---|
+| **Best accuracy per dollar** | Routes each request to the most cost-effective model that meets the required accuracy for the task |
+| **Best accuracy** | Routes each request to the most accurate model available, regardless of cost |
+| **Cheapest** | Routes each request to the lowest-cost model available |
+
+Settings resolve in this order: an organization's setting overrides each member's personal setting, and a personal setting overrides the default. Platform routing mode does not apply to Custom routers, which use their own routing mode.
+
+## Custom routers
+
+**Custom routers** let you define named pools of models and choose your own routing mode for each pool. Select a router by its model ID:
+
+| Scope | Model ID | Where to configure |
+|---|---|---|
+| Personal | `kilo-auto/custom/<slug>` | Your [profile page](https://app.kilo.ai/profile) |
+| Organization | `kilo-auto/custom/org/<slug>` | Your organization's **Providers & Models** page |
+
+Each router has these settings:
+
+- **Pool entries** — 1–20 exact model and thinking-variant pairs. Variants stay distinct, so the same model with different thinking variants (for example `max` and `xhigh`) counts as separate entries.
+- **Routing mode** — the router's own routing mode, such as **Best accuracy per dollar** or **Best accuracy**.
+- **Benchmark difficulty** — **Efficient** or **Frontier**, which selects the platform benchmark set used to evaluate the router's entries.
+- **Default model** — the pool entry used as a fallback when routing cannot select another entry.
+
+New entries are benchmarked before they serve traffic, and routing only selects among entries with a usable benchmark result. If no entry can serve a request, the request falls back to the router's default model.
+
+For organization routers, owners, admins, and billing managers can edit the router; members see a read-only view. You can also manage client-model entries from the CLI with `kilo auto router list`, `kilo auto router add`, and `kilo auto router remove`, and run missing evaluations with `kilo auto eval`.
 
 ## Benefits
 

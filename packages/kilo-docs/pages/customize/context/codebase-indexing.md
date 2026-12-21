@@ -37,8 +37,8 @@ This enables natural language queries like "user authentication logic" or "datab
 ### Configure indexing
 
 1. Open Kilo Code **Settings** → **Indexing**, or click the indexing indicator at the bottom of the prompt input panel.
-2. Turn on **Global Enable** to index every workspace, or turn on **Enable for This Project** to index only the current workspace. Both toggles are off until explicitly enabled.
-3. Pick an **Embedding Provider** and fill in its required fields.
+2. Choose **Global** under **Configuration scope** and turn on **Enable globally** to index every workspace, or choose **Local** and turn on **Enable for this project** to index only the current workspace. Both toggles are off until explicitly enabled.
+3. Pick an **Embedding Provider**. To use Kilo-hosted embeddings, select **Kilo** (available when signed in to Kilo); no provider-specific fields are prompted. Other providers require their own settings, such as an API key or base URL.
 4. Pick a **Vector Store** (`LanceDB`, `Qdrant`, or `Valkey`) and configure it.
 5. Optionally adjust **Tuning Parameters** (search score, batch size, retries, max results).
 6. Save to start the initial scan.
@@ -59,10 +59,22 @@ You can also edit the `indexing` section in `kilo.jsonc` directly:
 }
 ```
 
+To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticates through your Kilo account and requires no provider-specific credentials:
+
+```json
+{
+  "indexing": {
+    "enabled": true,
+    "provider": "kilo"
+  }
+}
+```
+
 ### Embedding providers
 
 | Provider | How to use | Notes |
 |---|---|---|
+| **Kilo** | Kilo account sign-in | Built-in hosted provider. No provider-specific fields or vector dimension are prompted. Selected by default when signed in to Kilo and no other provider is configured. |
 | **OpenAI** | API key | Default model: `text-embedding-3-small`. `text-embedding-3-large` for higher accuracy. |
 | **Ollama** | Local base URL | No API costs. Runs fully offline. |
 | **OpenAI-Compatible** | Base URL + optional API key | For self-hosted or third-party OpenAI-compatible endpoints, including unauthenticated local servers. |
@@ -113,7 +125,7 @@ Open a Kilo TUI session and run:
 This opens an interactive configuration dialog where you can:
 
 - **Toggle** indexing on/off
-- Choose an **Embedding Provider** and fill in provider settings (API key, base URL, AWS region, etc.)
+- Choose an **Embedding Provider**. **Kilo** uses your Kilo account sign-in and prompts for no provider fields; other providers prompt for their settings (API key, base URL, AWS region, etc.)
 - Set the **Embedding Model** (blank = provider default)
 - Set the **Vector Dimension** (blank = auto-detect from the model)
 - Choose a **Vector Store** (`LanceDB`, `Qdrant`, or `Valkey`) and configure its connection
@@ -144,10 +156,22 @@ You can also edit the `indexing` section directly. This is the full shape of the
 }
 ```
 
+To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticates through your Kilo account and needs no provider-specific credentials:
+
+```json
+{
+  "indexing": {
+    "enabled": true,
+    "provider": "kilo"
+  }
+}
+```
+
 ### Embedding providers
 
 | Provider | Config key | Settings | Notes |
 |---|---|---|---|
+| **Kilo** | `kilo` | Kilo account sign-in | Built-in hosted provider; no provider fields are prompted. Selected by default when signed in to Kilo and no other provider is configured. Authenticates with your Kilo account; `indexing.kilo` config overrides are not used. |
 | **OpenAI** | `openai` | `{ apiKey }` | Default: `text-embedding-3-small`. |
 | **Ollama** | `ollama` | `{ baseUrl }` | No API costs. Runs fully offline. |
 | **OpenAI-Compatible** | `openai-compatible` | `{ baseUrl, apiKey? }` | For self-hosted or third-party endpoints, including unauthenticated local servers. |
@@ -170,7 +194,15 @@ For a fully local, zero-cost setup, combine **Ollama** (embeddings) with **Lance
 
 ### Status indicator
 
-When indexing is enabled, the CLI shows an indexing status badge at the bottom of the TUI in the form `IDX <state>` (for example `IDX In Progress 40% 120/300`, `IDX Complete`, `IDX Standby`, or `IDX Error <message>`).
+When the indexing plugin is active, the TUI session sidebar shows a **Code Indexing** section with a colored dot and a live status label:
+
+- **In Progress**: Shows the percentage and file counts when known, for example `42% (21/50 files)`. Shows only the percentage when the total file count is unknown, or `In progress` when no percentage is available yet.
+- **Complete**: `Complete`
+- **Standby**: `Standby`
+- **Disabled**: `Disabled`
+- **Error**: The backend error message, falling back to `Failed` when no message is provided
+
+If the backend status message adds detail beyond the label, it appears on a separate muted line below the label.
 
 {% /tab %}
 {% /tabs %}

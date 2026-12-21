@@ -52,6 +52,7 @@ interface SelectOption {
 }
 
 import SettingsRow from "./SettingsRow"
+import { SettingsNotice } from "./SettingsNotice"
 
 const builtin = (skill: SkillInfo) => skill.location === "builtin" || skill.location === "<built-in>"
 
@@ -452,15 +453,9 @@ const AgentBehaviourTab: Component<Props> = (props) => {
         </div>
 
         <Show when={importError()}>
-          <div
-            style={{
-              "font-size": "var(--kilo-font-size-12)",
-              color: "var(--vscode-errorForeground)",
-              "margin-bottom": "8px",
-            }}
-          >
+          <SettingsNotice variant="error" style={{ "margin-bottom": "8px" }}>
             {importError()}
-          </div>
+          </SettingsNotice>
         </Show>
 
         {/* Agents list - clickable to edit */}

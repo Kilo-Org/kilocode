@@ -11,6 +11,7 @@ import ai.kilocode.client.app.hostedScope
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
+import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
 import ai.kilocode.rpc.dto.HostedAgentDto
@@ -23,6 +24,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.ValidationInfo
+import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.JBLabel
@@ -30,9 +32,11 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.components.BorderLayoutPanel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import java.awt.Component
 import javax.swing.DefaultComboBoxModel
@@ -122,6 +126,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var profiles = HostedWorkspaceProfileListDto()
     private var loading = true
     private var loadedFor: Pair<String, String?>? = null
+    private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val ready: Boolean get() = super.ready && profilesReady() && !repositories.blocked && hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
         renderer = SimpleListCellRenderer.create("") {
@@ -143,6 +148,12 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private val manage = HyperlinkLabel(KiloBundle.message("hosted.workspace.dialog.profile.manage")).apply {
         addHyperlinkListener { browse("https://app.kilo.ai/cloud?settings=profiles") }
     }
+    private val authorization = EditorNotificationPanel(EditorNotificationPanel.Status.Warning).apply {
+        isVisible = false
+    }
+    private val authorize = authorization.createActionLabel(KiloBundle.message("hosted.workspace.dialog.profile.authorize")) {
+        reauthorize()
+    }
     private var result: HostedCreatePlan? = null
 
     init {
@@ -163,54 +174,103 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             }
         }
         scope.launch {
-            app.state.map { it.profile?.let { profile -> profile.email to profile.currentOrgId } }
-                .distinctUntilChanged().collectLatest { requested ->
-                    ui {
-                        if (requested != identity()) return@ui
-                        loading = true
-                        profiles = HostedWorkspaceProfileListDto()
-                        profile.model = DefaultComboBoxModel(arrayOf(Loading))
-                        profile.isEnabled = false
-                        syncUseDefault()
-                        syncValidation()
-                    }
-                    val loaded = load()
-                    val remembered = if (loaded.error == null && repositoryUrl != null) {
-                        try {
-                            selection.selected(repositoryUrl)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            log.warn("Cloud profile preference load failed", e)
-                            null
-                        }
-                    } else null
-                    ui {
-                        if (requested != identity()) return@ui
-                        profiles = loaded
-                        loading = false
-                        loadedFor = requested
-                        val items = if (loaded.error == null) listOf(None) + loaded.items else listOf(Failed)
-                        profile.model = DefaultComboBoxModel(items.toTypedArray())
-                        val original = draft?.additional?.scope
-                        val own = draft?.scope
-                        profile.selectedItem = when {
-                            loaded.error != null -> Failed
-                            draft != null && (original != null && requested == (original.account to original.organizationID) ||
-                                own != null && requested == (own.account to own.organizationID)) ->
-                                draft.profileID?.let(::profileByID) ?: None
-                            remembered != null -> profileByID(remembered) ?: defaultProfile() ?: None
-                            else -> defaultProfile() ?: None
-                        }
-                        profile.isEnabled = loaded.error == null
-                        syncUseDefault()
-                        syncValidation()
-                    }
+            merge(
+                app.state.map { it.profile?.let { profile -> profile.email to profile.currentOrgId } }.distinctUntilChanged(),
+                reloads.map { identity() },
+            ).collectLatest { requested ->
+                ui {
+                    if (requested != identity()) return@ui
+                    loading = true
+                    profiles = HostedWorkspaceProfileListDto()
+                    profile.model = DefaultComboBoxModel(arrayOf(Loading))
+                    profile.isEnabled = false
+                    syncAuthorization(null)
+                    syncUseDefault()
+                    syncValidation()
                 }
+                val loaded = load()
+                val remembered = if (loaded.error == null && repositoryUrl != null) {
+                    try {
+                        selection.selected(repositoryUrl)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        log.warn("Cloud profile preference load failed", e)
+                        null
+                    }
+                } else null
+                ui {
+                    if (requested != identity()) return@ui
+                    profiles = loaded
+                    loading = false
+                    loadedFor = requested
+                    val items = if (loaded.error == null) listOf(None) + loaded.items else listOf(Failed)
+                    profile.model = DefaultComboBoxModel(items.toTypedArray())
+                    syncAuthorization(loaded.error?.takeIf {
+                        it.code == "organization_sign_in_required" && requested?.second != null
+                    })
+                    val original = draft?.additional?.scope
+                    val own = draft?.scope
+                    profile.selectedItem = when {
+                        loaded.error != null -> Failed
+                        draft != null && (original != null && requested == (original.account to original.organizationID) ||
+                            own != null && requested == (own.account to own.organizationID)) ->
+                            draft.profileID?.let(::profileByID) ?: None
+                        remembered != null -> profileByID(remembered) ?: defaultProfile() ?: None
+                        else -> defaultProfile() ?: None
+                    }
+                    profile.isEnabled = loaded.error == null
+                    syncUseDefault()
+                    syncValidation()
+                }
+            }
         }
     }
 
     private fun identity() = app.state.value.profile?.let { it.email to it.currentOrgId }
+
+    @RequiresEdt
+    private fun reauthorize() {
+        val requested = identity() ?: return
+        val org = requested.second ?: return
+        if (!authorize.isEnabled) return
+        authorize.isEnabled = false
+        scope.launch {
+            val result = try {
+                app.setOrganization(org)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.warn("Cloud organization reauthorization failed", e)
+                null
+            }
+            ui {
+                authorize.isEnabled = true
+                if (identity() != requested) return@ui
+                val refusal = result?.error?.takeIf { it.resource == "organization" }
+                if (refusal != null) {
+                    val message = refusal.detail?.takeIf { it.isNotBlank() }
+                        ?: profiles.error?.message?.takeIf { it.isNotBlank() }
+                        ?: KiloBundle.message("hosted.workspace.profiles.failed")
+                    profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
+                    syncAuthorization(profiles.error)
+                    syncValidation()
+                    return@ui
+                }
+                if (result == null || result.superseded) return@ui
+                repositories.retry()
+                reloads.tryEmit(Unit)
+            }
+        }
+    }
+
+    @RequiresEdt
+    private fun syncAuthorization(failure: HostedFailureDto?) {
+        failure?.message?.takeIf { it.isNotBlank() }?.let(authorization::text)
+        authorization.isVisible = failure != null
+        authorization.revalidate()
+        authorization.repaint()
+    }
 
     @RequiresEdt
     private fun syncScope(): Boolean {
@@ -242,6 +302,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     override fun doValidate(): ValidationInfo? = when {
         prompt.isSpeechActive -> ValidationInfo("")
         loading || loadedFor != identity() -> ValidationInfo("")
+        profiles.error?.code == "organization_sign_in_required" -> ValidationInfo("")
         profiles.error != null -> ValidationInfo(
             profiles.error?.message ?: KiloBundle.message("hosted.workspace.profiles.failed"),
         )
@@ -271,7 +332,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         val prompt = draft?.let {
             PendingPrompt(it.prompt, it.agent, it.model.substringBefore('/'), it.model.substringAfter('/'), it.variant)
         }
-        return content(null, fields, prompt)
+        return content(authorization, fields, prompt)
     }
 
     override fun getPreferredFocusedComponent(): JComponent = prompt.defaultFocusedComponent

@@ -1,0 +1,222 @@
+{
+  "provenance": "Kilo-Org/cloud@c791e5778d2ae7785270b6276838ac4fff356682:packages/web-shared/src/lib/organizations/group-policies/permission-policy/v2-fixtures.json (wire vectors)",
+  "responses": [
+    {
+      "id": "shared-managed",
+      "accepted": true,
+      "data": {
+        "schema_version": 2,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": true,
+        "revision": 14,
+        "max_age_seconds": 300,
+        "policy": {
+          "agent_permissions": {
+            "layers": [
+              {
+                "schema_version": 2,
+                "unrestricted_mode": "deny",
+                "tools": {
+                  "catalog_private": "deny",
+                  "external_directory": { "fallback": "ask", "rules": [] },
+                  "websearch": "deny"
+                },
+                "shell": {
+                  "allowed_shells": ["bash", "powershell", "zsh"],
+                  "fallback": "allow",
+                  "rules": [
+                    { "pattern": "git *", "action": "ask" },
+                    { "pattern": "git status *", "action": "allow" },
+                    { "pattern": "git diff *", "action": "deny" },
+                    { "pattern": "gci *", "action": "allow" },
+                    { "pattern": "Get-ChildItem *", "action": "allow" },
+                    { "pattern": "Get-ChildItem Internal *", "action": "deny" },
+                    { "pattern": "Get-Help *", "action": "ask" },
+                    { "pattern": "printf *", "action": "allow" }
+                  ]
+                },
+                "mcp_tools": {
+                  "fallback": "deny",
+                  "rules": [
+                    { "pattern": "catalog_*", "action": "ask", "server": { "url": "https://mcp.example.com/api/*" } },
+                    {
+                      "pattern": "catalog_search",
+                      "action": "allow",
+                      "server": { "url": "https://mcp.example.com/api/readonly" }
+                    },
+                    {
+                      "pattern": "catalog_private",
+                      "action": "allow",
+                      "server": { "url": "https://mcp.example.com/api/readonly" }
+                    }
+                  ]
+                },
+                "custom_tools": {
+                  "fallback": "deny",
+                  "rules": [
+                    { "pattern": "lint_*", "action": "allow", "source": "plugin" },
+                    { "pattern": "lint_report", "action": "ask", "source": "project" }
+                  ]
+                }
+              },
+              { "schema_version": 2, "tools": { "browser_open": "deny" } },
+              { "schema_version": 2, "tools": { "browser_open": "allow", "websearch": "allow" } }
+            ]
+          },
+          "client_configuration": {
+            "disable_auto_approve": true,
+            "disable_client_byok": true,
+            "hide_session_dollar_values": true
+          }
+        }
+      }
+    },
+    {
+      "id": "future-wire-shell",
+      "accepted": true,
+      "data": {
+        "schema_version": 2,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": true,
+        "revision": 15,
+        "max_age_seconds": 300,
+        "policy": {
+          "agent_permissions": {
+            "layers": [
+              { "schema_version": 2, "shell": { "allowed_shells": ["future-shell"], "fallback": "allow", "rules": [] } }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "deny-shell-fallback",
+      "accepted": true,
+      "data": {
+        "schema_version": 2,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": true,
+        "revision": 16,
+        "max_age_seconds": 300,
+        "policy": {
+          "agent_permissions": {
+            "layers": [
+              {
+                "schema_version": 2,
+                "shell": {
+                  "allowed_shells": ["bash"],
+                  "fallback": "deny",
+                  "rules": [{ "pattern": "git status *", "action": "allow" }]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ask-shell-fallback",
+      "accepted": true,
+      "data": {
+        "schema_version": 2,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": true,
+        "revision": 17,
+        "max_age_seconds": 300,
+        "policy": {
+          "agent_permissions": {
+            "layers": [
+              {
+                "schema_version": 2,
+                "shell": {
+                  "allowed_shells": ["bash", "zsh"],
+                  "fallback": "ask",
+                  "rules": [{ "pattern": "printf *", "action": "allow" }]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "managed-empty",
+      "accepted": true,
+      "data": {
+        "schema_version": 2,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": true,
+        "revision": 14,
+        "max_age_seconds": 300,
+        "policy": {}
+      }
+    },
+    {
+      "id": "unmanaged-v1",
+      "accepted": true,
+      "data": {
+        "schema_version": 1,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": false,
+        "revision": 14,
+        "max_age_seconds": 300,
+        "policy": {}
+      }
+    },
+    {
+      "id": "managed-v1",
+      "accepted": false,
+      "data": {
+        "schema_version": 1,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": true,
+        "revision": 14,
+        "max_age_seconds": 300,
+        "policy": {}
+      }
+    },
+    {
+      "id": "managed-future-version",
+      "accepted": false,
+      "data": {
+        "schema_version": 3,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": true,
+        "revision": 14,
+        "max_age_seconds": 300,
+        "policy": {}
+      }
+    },
+    {
+      "id": "unmanaged-v2",
+      "accepted": false,
+      "data": {
+        "schema_version": 2,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": false,
+        "revision": 14,
+        "max_age_seconds": 300,
+        "policy": {}
+      }
+    },
+    {
+      "id": "managed-mixed-layer-version",
+      "accepted": false,
+      "data": {
+        "schema_version": 2,
+        "organization_id": "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+        "managed": true,
+        "revision": 14,
+        "max_age_seconds": 300,
+        "policy": { "agent_permissions": { "layers": [{ "schema_version": 2 }, { "schema_version": 1 }] } }
+      }
+    }
+  ],
+  "encoded": [
+    {
+      "id": "wire-duplicate-managed",
+      "accepted": false,
+      "json": "{\"schema_version\":1,\"organization_id\":\"9d278969-5453-4ae3-a51f-a8d2274a7b56\",\"managed\":true,\"managed\":false,\"revision\":14,\"max_age_seconds\":300,\"policy\":{}}"
+    }
+  ]
+}

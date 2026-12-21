@@ -4,6 +4,7 @@ import {
   accountGeneration,
   accountPhase,
   accountPhaseSnapshot,
+  accountScope,
   awaitSignOutSettlement,
   beginReconnect,
   endReconnect,
@@ -176,6 +177,39 @@ const rows: Row[] = [
       expect(profiles(site.posted)).toEqual([{ type: "profileData", data: email("a") }])
       expect(has(site.posted, "deviceAuthComplete")).toBe(true)
       expect(accountPhase().kind).toBe("signed-in")
+    },
+  ],
+  [
+    "device sign-in releases accountScope before publishing profileData and suppresses premature disposal broadcasts",
+    async () => {
+      const site = surface()
+      const scopes: Array<number | undefined> = []
+      const disposePublish: Array<boolean | undefined> = []
+      site.ctx.disposeGlobal = async (canPublish) => {
+        disposePublish.push(canPublish?.())
+        await site.dispose.promise
+      }
+      const origPost = site.ctx.postMessage
+      site.ctx.postMessage = (message) => {
+        if (postedType(message) === "profileData" || postedType(message) === "deviceAuthComplete") {
+          scopes.push(accountScope())
+        }
+        origPost(message)
+      }
+      const { flow } = await site.enroll()
+      expect(accountScope()).toBeUndefined()
+      site.callback.resolve({ data: true })
+      await tick()
+      expect(disposePublish).toEqual([false])
+      expect(accountScope()).toBeUndefined()
+      site.dispose.resolve(undefined)
+      await tick()
+      site.reads[0].resolve({ data: email("a") })
+      await flow
+
+      expect(scopes).toHaveLength(2)
+      expect(scopes.every((value) => typeof value === "number")).toBe(true)
+      expect(profiles(site.posted)).toEqual([{ type: "profileData", data: email("a") }])
     },
   ],
   [
@@ -788,6 +822,29 @@ const rows: Row[] = [
       expect(profiles(site.posted)).toEqual([])
       expect(profiles(site.broadcasts)).toEqual([])
       expect(cliAccountVersionIs("grant-a")).toBe(false)
+      expect(accountPhase().kind).toBe("signed-out")
+    },
+  ],
+  [
+    "a confirmed sign-out forgets the workspace organization; a failed one keeps it",
+    async () => {
+      const forgotten: string[] = []
+      const failed = surface()
+      const kept = handleLogout({
+        ...failed.ctx,
+        forgetWorkspaceOrganization: async () => void forgotten.push("failed"),
+      })
+      failed.remove.reject(new Error("offline"))
+      expect(await kept).toBe(false)
+      expect(forgotten).toEqual([])
+
+      const out = surface()
+      const logout = handleLogout({ ...out.ctx, forgetWorkspaceOrganization: async () => void forgotten.push("out") })
+      out.remove.resolve(true)
+      await tick(8)
+      out.dispose.resolve(undefined)
+      expect(await logout).toBe(true)
+      expect(forgotten).toEqual(["out"])
       expect(accountPhase().kind).toBe("signed-out")
     },
   ],

@@ -415,3 +415,30 @@
 [data-component="card"]:has(.settings-search-flash) {
   overflow-clip-margin: 6px;
 }
+
+.settings-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-notice > [data-component="icon"] {
+  flex: none;
+  color: var(--icon-info-active);
+  margin-top: 2px;
+}
+
+.settings-notice[data-variant="error"] > [data-component="icon"] {
+  color: var(--icon-critical-base);
+}
+
+.settings-notice-message {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-base);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-large);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

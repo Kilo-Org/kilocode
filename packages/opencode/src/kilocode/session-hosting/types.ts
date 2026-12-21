@@ -107,7 +107,7 @@ export const FailureCode = Schema.Literals([
   "invalid_response",
   "auth_unavailable",
   "rejected",
-  // An organization was selected, but organization hosted sessions need an organization sign-in.
+  // The issuer could not authorize the selected organization for hosted access.
   "organization_sign_in_required",
   "unavailable",
   "unknown_provider",
@@ -189,6 +189,11 @@ export const HostedTranscriptPage = Schema.Struct({
 }).annotate({ identifier: "SessionHostTranscriptPage" })
 export type HostedTranscriptPage = Schema.Schema.Type<typeof HostedTranscriptPage>
 
+export const OrganizationID = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255)).annotate({
+  identifier: "SessionHostOrganizationID",
+})
+export type OrganizationID = Schema.Schema.Type<typeof OrganizationID>
+
 /**
  * Opaque attachment validity window. Provider routing material (target origin,
  * selector, credential, fence) is deliberately absent: the local attachment
@@ -196,6 +201,7 @@ export type HostedTranscriptPage = Schema.Schema.Type<typeof HostedTranscriptPag
  */
 export const Attachment = Schema.Struct({
   session: HostedSessionID,
+  organizationID: Schema.optional(OrganizationID),
   expiresAt: Schema.Finite,
 }).annotate({ identifier: "SessionHostAttachment" })
 export type Attachment = Schema.Schema.Type<typeof Attachment>
@@ -206,11 +212,6 @@ export const Repository = Schema.Union([
   Schema.Struct({ type: Schema.Literal("git"), url: Schema.String, branch: Schema.optional(Schema.String) }),
 ]).annotate({ identifier: "SessionHostRepository" })
 export type Repository = Schema.Schema.Type<typeof Repository>
-
-export const OrganizationID = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255)).annotate({
-  identifier: "SessionHostOrganizationID",
-})
-export type OrganizationID = Schema.Schema.Type<typeof OrganizationID>
 
 /**
  * Hosted workspace identity. Like a hosted session, a provider workspace id is
@@ -479,14 +480,14 @@ export const WorkspacePullRequestResult = Schema.Struct({
 export type WorkspacePullRequestResult = Schema.Schema.Type<typeof WorkspacePullRequestResult>
 
 /**
- * A failed PR observation becomes a result state, except the organization sign-in refusal: it stays an error so
- * the caller receives its remedy (clear the organization selection) instead of a generic state.
+ * Organization authentication failures stay errors so the caller receives the
+ * actionable authorization or scope-mismatch result instead of a generic state.
  */
 export function pullRequestFailure(
   id: HostedWorkspaceID,
   err: HostedFailure,
 ): Effect.Effect<WorkspacePullRequestResult, HostedFailure> {
-  if (err.code === "organization_sign_in_required") return Effect.fail(err)
+  if (err.code === "organization_sign_in_required" || err.code === "organization_mismatch") return Effect.fail(err)
   const state = ((): WorkspacePullRequestState => {
     if (err.status === 429) return "rate_limited"
     if (err.status === 404 || err.status === 408 || (err.status != null && err.status >= 500)) return "unavailable"

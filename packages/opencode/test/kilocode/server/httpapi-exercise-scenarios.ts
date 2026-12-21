@@ -434,6 +434,18 @@ export const kiloScenarios: Scenario[] = [
     .post("/kilo/organization", "kilo.organization.set")
     .at((ctx) => ({ path: "/kilo/organization", headers: ctx.headers(), body: { organizationId: null } }))
     .status(401),
+  http.protected
+    .post("/kilo/organization/start", "kilo.organization.start")
+    .at((ctx) => ({ path: "/kilo/organization/start", headers: ctx.headers(), body: { organizationId: null } }))
+    .status(401),
+  http.protected
+    .post("/kilo/organization/complete", "kilo.organization.complete")
+    .at((ctx) => ({ path: "/kilo/organization/complete", headers: ctx.headers(), body: { attemptID: "missing" } }))
+    .status(401),
+  http.protected
+    .delete("/kilo/organization", "kilo.organization.cancel")
+    .at((ctx) => ({ path: "/kilo/organization", headers: ctx.headers() }))
+    .status(401),
   http.protected.get("/kilo/cloud-sessions", "kilo.cloudSessions").probe({ path: "/path" }).status(401),
   http.protected
     .get("/kilo/cloud/session/{id}", "kilo.cloud.session.get")
@@ -531,7 +543,7 @@ export const kiloScenarios: Scenario[] = [
       path: "/kilocode/session-host/workspace/repositories?organizationID=22222222-2222-4222-8222-222222222222&primaryRepo=owner%2Frepo&page=1",
       headers: ctx.headers({ "x-kilo-workspace": "wrk_att_0000000000000000000000000Z" }),
     }))
-    .status(400),
+    .status(401),
   http.protected
     .get("/kilocode/session-host/workspace/repositories/catalog", "sessionHost.listWorkspaceRepositoryCatalog")
     .probe({ path: "/kilocode/session-host/workspace/repositories/catalog?personal=false" })

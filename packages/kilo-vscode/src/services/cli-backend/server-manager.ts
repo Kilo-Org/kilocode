@@ -7,6 +7,7 @@ import * as vscode from "vscode"
 import { resolveLocalBwrapEnv, resolveTreeSitterEnv } from "./cli-resources"
 import { t } from "./i18n"
 import { ensureServerCwd, scanServerPort } from "./server-utils"
+import { organizationEnv, WORKSPACE_ORGANIZATION_KEY } from "./workspace-organization"
 
 export interface ServerInstance {
   port: number
@@ -161,6 +162,7 @@ export class ServerManager {
           KILO_ENABLE_QUESTION_TOOL: "true",
           KILOCODE_FEATURE: "vscode-extension",
           ...indexingEnv,
+          ...organizationEnv(this.context.workspaceState.get(WORKSPACE_ORGANIZATION_KEY)),
           KILO_APP_NAME: "kilo-code",
           KILO_EDITOR_NAME: vscode.env.appName,
           KILO_PLATFORM: "vscode",
@@ -232,6 +234,17 @@ export class ServerManager {
           this.onExit?.(code, signal)
         }
         if (!resolved) {
+          if (code === MOVED_EXIT_CODE) {
+            // `exit` can fire before stderr drains; `close` follows once it has, so the CLI's
+            // full message (restore address, backup folder) reaches the details.
+            serverProcess.once("close", () => {
+              const moved = movedError(code, stderrLines, cliPath)
+              if (!moved) return
+              reject(new ServerStartupError(moved.userMessage, moved.userDetails))
+              notifyMoved()
+            })
+            return
+          }
           const msg = signal
             ? t("server.processSignaled", { signal })
             : t("server.processExited", { code: code ?? "unknown" })
@@ -387,6 +400,31 @@ export function buildProxyEnv(): Record<string, string> {
     env.no_proxy = ""
   }
   return env
+}
+
+// The bundled CLI exits with this code when Kilo v2 has taken over this machine
+// (`<XDG data home>/kilo/v2-install.json` exists). Owned by packages/opencode/src/kilocode/cli/moved.ts.
+const MOVED_EXIT_CODE = 78
+const RESTORE_URL = "https://kilo.ai/docs/getting-started/restore-v1"
+
+/**
+ * The startup error for a CLI that stopped because the machine moved to Kilo v2, or undefined for any other exit.
+ * The CLI's own stderr (restore address and backup folder) stays in the details.
+ */
+export function movedError(code: number | null, stderr: string[], cliPath?: string) {
+  if (code !== MOVED_EXIT_CODE) return
+  const msg = t("server.movedToV2")
+  const lines = stderr.some((line) => line.includes(RESTORE_URL)) ? stderr : [...stderr, RESTORE_URL]
+  const result = toErrorMessage(msg, lines, cliPath)
+  return { userMessage: msg, userDetails: result.userDetails }
+}
+
+function notifyMoved() {
+  const open = t("server.movedToV2.restore")
+  void vscode.window.showErrorMessage(t("server.movedToV2"), open).then((choice) => {
+    if (choice !== open) return
+    void vscode.env.openExternal(vscode.Uri.parse(RESTORE_URL))
+  })
 }
 
 export function toErrorMessage(

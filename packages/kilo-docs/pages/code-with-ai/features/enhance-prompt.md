@@ -1,59 +1,50 @@
 ---
 title: "Enhance Prompt"
-description: "Automatically improve your prompts for better results"
+description: "Rewrite your draft prompts for clarity before sending them"
 ---
 
 # Enhance Prompt
 
-The "Enhance Prompt" feature in Kilo Code helps you improve the quality and effectiveness of your prompts before sending them to the AI model. By clicking the {% codicon name="sparkle" /%} icon in the chat input, you can automatically refine your initial request, making it clearer, more specific, and more likely to produce the desired results.
+The Enhance Prompt feature helps you improve a draft prompt before you send it to the model. Click the {% codicon name="sparkle" /%} icon in the chat input, and Kilo Code sends your draft to the backend `/enhance-prompt` endpoint to rewrite it into a clearer, more specific request.
 
-## Why Use Enhance Prompt?
+Enhance Prompt is a standalone rewrite. It does not answer your prompt, execute its instructions, or add workspace context such as file paths or selected code. The model only sees the draft text you enter in the chat input.
 
-- **Improved Clarity:** Kilo Code can rephrase your prompt to make it more understandable for the AI model.
-- **Added Context:** The enhancement process can add relevant context to your prompt, such as the current file path or selected code.
-- **Better Instructions:** Kilo Code can add instructions to guide the AI towards a more helpful response (e.g., requesting specific formatting or a particular level of detail).
-- **Reduced Ambiguity:** Enhance Prompt helps to eliminate ambiguity and ensure that Kilo Code understands your intent.
-- **Consistency**: Kilo will consistently format prompts the same way to the AI.
+## Why use Enhance Prompt?
+
+- **Improved clarity:** Kilo Code rephrases your draft to make it easier for the model to understand.
+- **Better instructions:** The rewrite can make instructions more direct and specific about the response you want.
+- **Reduced ambiguity:** Kilo Code removes vague wording and keeps the intent of your draft.
+- **Consistency:** Kilo Code consistently formats rewritten prompts in a form ready to send.
 
 ### Before and after
 
-{% image src="/docs/img/enhance-prompt/before.png" alt="very primitive prompt" width="300" /%}
-{% image src="/docs/img/enhance-prompt/after.png" alt="enhanced prompt" width="300" /%}
+{% image src="/docs/img/enhance-prompt/before.png" alt="Primitive draft prompt" width="300" /%}
+{% image src="/docs/img/enhance-prompt/after.png" alt="Enhanced prompt" width="300" /%}
 
-## How to Use Enhance Prompt
+## How to use Enhance Prompt
 
-1.  **Type your initial prompt:** Enter your request in the Kilo Code chat input box as you normally would. This can be a simple question, a complex task description, or anything in between.
-2.  **Click the {% codicon name="sparkle" /%} Icon:** Instead of pressing Enter, click the {% codicon name="sparkle" /%} icon located in the bottom right of the chat input box.
-3.  **Review the Enhanced Prompt:** Kilo Code will replace your original prompt with an enhanced version. Review the enhanced prompt to make sure it accurately reflects your intent. You can further refine the enhanced prompt before sending.
-4.  **Send the Enhanced Prompt:** Press Enter or click the Send icon ({% codicon name="send" /%}) to send the enhanced prompt to Kilo Code.
+1. **Type your draft prompt:** Enter your request in the Kilo Code chat input box as you normally would.
+2. **Click the {% codicon name="sparkle" /%} icon:** Click the icon in the chat input instead of pressing Enter.
+3. **Review the enhanced prompt:** Kilo Code replaces your draft with the rewritten version. Review it to make sure it matches your intent, and edit it further if needed.
+4. **Undo if needed:** Press `Ctrl+Z` (`Cmd+Z` on macOS) to restore your original draft and any collapsed pastes.
+5. **Send the enhanced prompt:** Press Enter or click the send icon ({% codicon name="send" /%}).
 
-## Customizing the Enhancement Process
+If the input is empty when you click the {% codicon name="sparkle" /%} icon, Kilo Code does not call the backend. Instead, it fills the input with a short explanation of how Enhance Prompt works so you can try it with a draft prompt.
 
-### Customizing Template
+## Choosing the enhancement model
 
-The "Enhance Prompt" feature uses a customizable prompt template. You can modify this template to tailor the enhancement process to your specific needs.
+Enhance Prompt uses your **Small Model** for fast, low-cost rewrites. Configure it in either place:
 
-1.  **Open the Prompts Tab:** Click the {% codicon name="notebook" /%} icon in the Kilo Code top menu bar.
-2.  **Select "ENHANCE" Tab:** You should see listed out support prompts, including "ENHANCE". Click on this tab.
-3.  **Edit the Prompt Template:** Modify the text in the "Prompt" field.
+- In the VS Code extension, go to **Settings → Models → Small Model**.
+- In `kilo.jsonc`, set the `small_model` key.
 
-The default prompt template includes the placeholder `${userInput}`, which will be replaced with your original prompt. You can modify this to fit the model's prompt format, and instruct it how to enhance your request.
+If you leave **Small Model** unset, Kilo Code picks a lightweight model on your current provider or falls back to your main model. See [Model Routing and Configuration](/docs/code-with-ai/agents/model-selection#model-routing-and-configuration) for the full fallback order and examples.
 
-### Customizing Provider
+Enhance Prompt has no separate prompt template editor. It always uses the built-in rewrite instruction.
 
-Speed up prompt enhancement by switching to a more lightweight LLM model provider (e.g. GPT 4.1 Nano). This delivers faster results at lower cost while maintaining quality.
+## Limitations and best practices
 
-Create a dedicated profile for Enhance Prompt by following the [API configuration profiles guide](/docs/ai-providers).
-
-{% image src="/docs/img/enhance-prompt/custom-enhance-profile.png" alt="Custom profile configuration for Enhance Prompt feature" width="600" /%}
-
-For a detailed walkthrough: https://youtu.be/R1nDnCK-xzw
-
-## Limitations and Best Practices
-
-- **Experimental Feature:** Prompt enhancement is an experimental feature. The quality of the enhanced prompt may vary depending on the complexity of your request and the capabilities of the underlying model.
-- **Review Carefully:** Always review the enhanced prompt before sending it. Kilo Code may make changes that don't align with your intentions.
-- **Iterative Process:** You can use the "Enhance Prompt" feature multiple times to iteratively refine your prompt.
-- **Not a Replacement for Clear Instructions:** While "Enhance Prompt" can help, it's still important to write clear and specific prompts from the start.
-
-By using the "Enhance Prompt" feature, you can improve the quality of your interactions with Kilo Code and get more accurate and helpful responses.
+- **Review carefully:** Always review the rewritten prompt before sending. Enhance Prompt may reword something in a way that changes your intent.
+- **Iterative process:** Click the {% codicon name="sparkle" /%} icon multiple times to refine your prompt further.
+- **Draft-only rewrites:** Enhance Prompt does not read files, selections, or workspace context. Mention any files or details you want included in the draft itself.
+- **Not a replacement for clear instructions:** Enhance Prompt helps, but specific prompts still produce the best results.

@@ -1073,7 +1073,7 @@ describe("indexing startup degradation", () => {
         if (path !== policy || authorization !== `Bearer ${token}`) return new Response(null, { status: 403 })
         return Response.json(
           {
-            schema_version: 1,
+            schema_version: 2,
             organization_id: org,
             revision: 1,
             max_age_seconds: 300,

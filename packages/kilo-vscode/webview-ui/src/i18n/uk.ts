@@ -597,6 +597,16 @@ export const dict = {
   "session.tab.cloud": "Хмарний",
   "session.tab.worktree": "Робоче дерево",
   "session.cloud.repoOnly": "Лише цей репозиторій",
+  "session.cloud.failure.retryable": "Хмарні сеанси тимчасово недоступні.",
+  "session.cloud.failure.signIn": "Увійдіть у Kilo, щоб переглянути хмарні сеанси.",
+  "session.cloud.failure.reconnect":
+    "Під’єднайте обліковий запис Kilo знову або повторно авторизуйте вибрану організацію.",
+  "session.cloud.failure.organization": "Авторизуйте вибрану організацію, щоб переглянути хмарні сеанси.",
+  "session.cloud.failure.unsupported": "Оновіть Kilo до версії, яка підтримує хмарні сеанси в цьому режимі.",
+  "session.cloud.failure.denied": "Цей обліковий запис не має доступу до цих хмарних сеансів.",
+  "session.cloud.failure.invalid":
+    "Kilo отримав некоректні дані сеансу. Оновіть Kilo або зверніться до служби підтримки.",
+  "session.cloud.failure.notFound": "Ці хмарні сеанси більше недоступні.",
   "session.cloud.import": "Імпортувати з хмари",
   "feedback.button": "Зворотний зв'язок і підтримка",
   "feedback.dialog.message": "Ми раді отримати ваш відгук або допомогти з будь-якими проблемами, які у вас виникли.",
@@ -1330,6 +1340,17 @@ export const dict = {
   "profile.policyOrganization.denied": "Зміну політики організації не було схвалено в браузері.",
   "profile.policyOrganization.expired":
     "Час на схвалення в браузері вичерпано. Спробуйте змінити політику організації ще раз.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo не вдалося відкрити браузер для підтвердження зміни організації. Спробуйте ще раз.",
+  "profile.policyOrganization.accountBusy": "Триває інша зміна облікового запису Kilo. Спробуйте ще раз за мить.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo не вдалося підтвердити відкликання попереднього входу в організацію. Вийдіть із Kilo, щоб завершити.",
+  "profile.policyOrganization.rateLimited": "Забагато змін організації. Спробуйте ще раз згодом.",
+  "profile.policyOrganization.rateLimitedRetry": "Забагато змін організації. Спробуйте ще раз через {{seconds}} с.",
+  "profile.policyOrganization.challenge":
+    "Підтвердьте цей код на сторінці, що відкрилася в браузері, щоб змінити організацію.",
+  "profile.policyOrganization.challengeExpires": "Код спливає через {{time}}",
+  "profile.policyOrganization.browserChallenge": "Завершіть зміну організації у своєму браузері.",
   "profile.policyOrganization.accountMismatch":
     "Схваліть зміну в браузері, використовуючи той самий акаунт Kilo, що й у VS Code.",
 
@@ -1432,6 +1453,7 @@ export const dict = {
   // Missing translations - English fallbacks until translated
   "profile.switchingAccount": "Перемикання акаунту…",
   "profile.unavailableAccount": "Недоступний акаунт",
+  "profile.selectOrganization": "Виберіть організацію",
   "profile.switchFailed": "Не вдалося підтвердити перемикання акаунта.",
   "settings.agentBehaviour.createMode": "Створити новий режим",
   "settings.agentBehaviour.createMode.button": "Створити",

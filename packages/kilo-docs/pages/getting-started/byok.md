@@ -28,33 +28,34 @@ Use your provider API key to route matching models through your account:
 
 - Anthropic
 - AWS Bedrock
-- Azure Foundry (experimental)
+- Azure Foundry
+- Cohere
 - DeepSeek
 - Fireworks
 - Google AI Studio
-- Inception
-- Minimax
+- Google Vertex AI
+- MiniMax
 - Mistral AI
-- Moonshot AI (Kimi)
+- Moonshot AI
 - Nebius Token Factory
-- Novita
-- OpenAI
-- Xiaomi
+- Novita AI
+- OpenAI API key
 - SpaceXAI
-- Z.ai
+- Xiaomi (pay as you go)
+- Z.ai (pay as you go)
 
 ### Subscription and direct provider plans
 
 These providers offer coding-focused subscriptions or dedicated endpoints. Bring the API key issued by your plan to use its included models through the Kilo Gateway:
 
+- Alibaba Token Plan (Singapore)
 - BytePlus Coding Plan
 - Chutes BYOK
-- CrofAI
 - Inceptron BYOK
 - Kimi Code
-- Martian
+- Morph BYOK
 - Neuralwatt
-- NVIDIA
+- NVIDIA BYOK
 - Ollama Cloud
 - OpenCode Go
 - OrcaRouter
@@ -62,6 +63,14 @@ These providers offer coding-focused subscriptions or dedicated endpoints. Bring
 - Xiaomi Token Plan (Europe)
 - Xiaomi Token Plan (Singapore)
 - Z.ai Coding Plan
+
+### Multi-provider gateways
+
+Connect another gateway to route its models through the Kilo Gateway:
+
+- Eden AI
+- OpenRouter
+- Vercel AI Gateway
 
 ## Connect a ChatGPT subscription
 
@@ -120,7 +129,7 @@ Your IAM user or role must have the following permissions:
 
 ### Azure Foundry configuration
 
-Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourceName` for the subdomain of your endpoint only, such as `my-resource` from `https://my-resource.openai.azure.com`, not the full URL:
+Select **Azure Foundry** and enter JSON credentials. Use `resourceName` for the subdomain of your endpoint only, such as `my-resource` from `https://my-resource.openai.azure.com`, not the full URL:
 
 ```json
 {
@@ -183,6 +192,34 @@ To list the deployment names on a resource, run:
 ```bash
 az cognitiveservices account deployment list -n <resource> -g <resource-group> --query "[].{deployment:name, model:properties.model.name}" -o table
 ```
+
+### Google Vertex AI configuration
+
+Select **Google Vertex AI** and enter JSON credentials with your Google Cloud project, location, and service account key:
+
+```json
+{
+  "project": "my-gcp-project",
+  "location": "us-central1",
+  "googleCredentials": {
+    "clientEmail": "kilo-byok@my-gcp-project.iam.gserviceaccount.com",
+    "privateKey": "<service-account-private-key>"
+  }
+}
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `project` | Yes | Your Google Cloud project ID |
+| `location` | Yes | The Vertex AI location, such as `us-central1` or `global` |
+| `googleCredentials.clientEmail` | Yes | The service account email from your JSON key |
+| `googleCredentials.privateKey` | Yes | The private key from your JSON key, including the `BEGIN` and `END` lines |
+
+Before you add the key:
+
+- Enable the Vertex AI API on your Google Cloud project.
+- Grant the service account permission to use Vertex AI, such as the Vertex AI User role.
+- Create a JSON key for the service account. See [Google Vertex AI](/docs/ai-providers/vertex) for the GCP setup steps and model access requirements.
 
 ## How Bring Your Own Key works
 

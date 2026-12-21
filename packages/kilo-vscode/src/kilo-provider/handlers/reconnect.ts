@@ -27,6 +27,7 @@ export type ReconnectReason =
   | "store_unavailable"
   | "sign_in_in_progress"
   | "not_available_in_this_mode"
+  | "organization_access_blocked"
   | "rate_limited"
   | "reconnect_required"
   | "unavailable"
@@ -46,6 +47,7 @@ const REASONS: Record<ReconnectReason, true> = {
   store_unavailable: true,
   sign_in_in_progress: true,
   not_available_in_this_mode: true,
+  organization_access_blocked: true,
   rate_limited: true,
   reconnect_required: true,
   unavailable: true,
@@ -224,6 +226,7 @@ export function managedEnrollmentSettled(status: unknown): boolean {
     reason === "inactive" ||
     reason === "account_mismatch" ||
     reason === "invalid_request" ||
+    reason === "organization_access_blocked" ||
     (reason === "unavailable" && version === null) ||
     reason === "rate_limited"
   )

@@ -2,6 +2,7 @@ import * as path from "path"
 import { homedir } from "node:os"
 import { existsSync, readFileSync } from "fs"
 import * as vscode from "vscode"
+import { isWebLink } from "./browser-links"
 import { TRANSIENT as MEMORY_TRANSIENT } from "@kilocode/kilo-memory/schema"
 import type {
   KiloClient,
@@ -78,6 +79,7 @@ import { resolveProjectDirectory } from "./project-directory"
 import { seedSessionStatuses, seedSessionWakeups, clientSessionStatus } from "./session-status"
 import { normalizeEnhancePromptErrorMessage } from "./enhance-prompt-error"
 import { retry } from "./services/cli-backend/retry"
+import { WORKSPACE_ORGANIZATION_KEY } from "./services/cli-backend/workspace-organization"
 import {
   integratedBrowserLinkDestination,
   integratedBrowserUseSystemChrome,
@@ -129,7 +131,7 @@ import * as McpOAuth from "./kilo-provider/mcp-oauth"
 import { mcpAuth } from "./services/mcp-auth"
 import { mcpRemoval } from "./services/mcp-removal"
 import { marketplaceBundles } from "./services/marketplace/bundles"
-import { retryable, backoff, MAX_RETRIES } from "./util/retry"
+import { accountReason, retryableRequest, backoff, MAX_RETRIES } from "./util/retry"
 import { hasGit } from "./kilo-provider/git-status"
 import {
   handleRequestMigrationData,
@@ -647,6 +649,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private readonly confirmations = new MessageConfirmation()
   private costs = new MaxCostNudge()
   private readonly activeAlerts = new Map<string, { id: string; limit: number; route?: string }>()
+  /** In-flight organization switches by `setOrganization` request ID, so the webview can cancel its own. */
+  private readonly organizationSwitches = new Map<string, AbortController>()
   private dollarsRevision = 0
   private localDollarsRevision = 0
   private costRouteRevision = 0
@@ -1679,6 +1683,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           })
           break
         }
+        case "cancelOrganizationSwitch":
+          this.organizationSwitches.get(message.requestID)?.abort()
+          break
         case "openSettingsPanel":
           vscode.commands.executeCommand("kilo-code.new.settingsButtonClicked", message.tab, message.projectId)
           break
@@ -1868,7 +1875,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           )
           break
         case "requestCloudSessions":
-          await handleRequestCloudSessions(this.cloudSessionCtx, message)
+          if (typeof message.requestID === "string") await handleRequestCloudSessions(this.cloudSessionCtx, message)
           break
         case "requestGitRemoteUrl":
           void this.getGitRemoteUrl().then((url) => {
@@ -2226,6 +2233,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.unsubscribeNotificationDismiss?.()
     this.unsubscribeLanguageChange?.()
     this.unsubscribeProfileChange?.()
+    this.unsubscribeProfileChange = null
     this.unsubscribeEnrollmentChange?.()
     this.unsubscribeFavoritesChange?.()
     this.unsubscribeModelSelectorExpanded?.()
@@ -3226,8 +3234,17 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           // Read the provider view for the same directory that keys the retained payload, so a
           // panel with an explicit project reads that project.
           const dir = this.settingsDirectory()
-          const { response, authMethods, authStates, storedKeys, organizationId, ready, unavailable, byokRestricted } =
-            await fetchProviderData(client, dir)
+          const {
+            response,
+            authMethods,
+            authStates,
+            storedKeys,
+            organizationId,
+            ready,
+            unavailable,
+            byokRestricted,
+            policy,
+          } = await fetchProviderData(client, dir)
           if (
             generation !== this.providersGeneration ||
             client !== this.client ||
@@ -3256,6 +3273,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
             authStates,
             kiloUnavailable: unavailable,
             byokRestricted,
+            policy,
             failures: response.failures,
           }
           this.cachedProvidersMessage = message
@@ -4792,7 +4810,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         const status = result.response?.status ?? 0
 
         // Non-retryable status codes fail immediately without retry
-        if (!retryable(status)) {
+        if (!retryableRequest(status, result.error)) {
           this.postMessage({ type: "sessionStatus", sessionID: sid, status: "idle" })
           throw result.error
         }
@@ -5272,9 +5290,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       )
     } catch (error) {
       console.error("[Kilo New] KiloProvider: Failed to send message:", error)
+      const reason = accountReason(error)
       this.postMessage({
         type: "sendMessageFailed",
         error: getErrorMessage(error) || "Failed to send message",
+        ...(reason ? { reason } : {}),
         text,
         sessionID: resolved?.sid ?? sessionID,
         draftID,
@@ -5371,9 +5391,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       }
     } catch (error) {
       console.error("[Kilo New] KiloProvider: Failed to send command:", error)
+      const reason = accountReason(error)
       this.postMessage({
         type: "sendMessageFailed",
         error: getErrorMessage(error) || "Failed to send command",
+        ...(reason ? { reason } : {}),
         text: `/${command} ${args}`.trim(),
         sessionID: resolved?.sid ?? sessionID,
         draftID,
@@ -5608,8 +5630,20 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   private get cloudSessionCtx(): CloudSessionContext {
     const self = this
+    const client = this.client
+    const generation = this.connectionGeneration
+    const account = accountScope()
+    const directory = this.getWorkspaceDirectory()
+    const project = this.opts.projectQualifier?.()?.projectId
     return {
-      client: this.client,
+      client,
+      current: () =>
+        client === this.client &&
+        generation === this.connectionGeneration &&
+        account !== undefined &&
+        account === accountScope() &&
+        directory === this.getWorkspaceDirectory() &&
+        project === this.opts.projectQualifier?.()?.projectId,
       get currentSession() {
         return self.currentSession
       },
@@ -5807,9 +5841,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           const ctrl = new AbortController()
           const cancel = token.onCancellationRequested(() => ctrl.abort())
           if (token.isCancellationRequested) ctrl.abort()
+          // The webview's inline Cancel ends the same switch as the notification's.
+          this.organizationSwitches.set(requestID, ctrl)
           try {
             await handleSetOrganization(ctx, id, requestID, ctrl.signal)
           } finally {
+            this.organizationSwitches.delete(requestID)
             cancel.dispose()
           }
         },
@@ -5837,6 +5874,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       postMessage: (msg) => this.postMessage(msg),
       notifyLegacyLogin: () => this.notifyLegacyLogin(),
       getWorkspaceDirectory: () => this.getWorkspaceDirectory(),
+      openExternal: (url) => (isWebLink(url) ? vscode.env.openExternal(vscode.Uri.parse(url)) : undefined),
+      isRemote: () => Boolean(vscode.env.remoteName),
       disposeGlobal: (canPublishProfile) => this.disposeGlobal(canPublishProfile),
       invalidateProviderUsage: () => this.invalidateProviderUsage(),
       invalidateProviders: () => this.invalidateProviders(),
@@ -5860,6 +5899,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       accountPhaseSnapshot,
       claimFrom,
       broadcastProfile: (msg) => this.connectionService.notifyProfileChanged(msg),
+      rememberWorkspaceOrganization: (id) =>
+        this.extensionContext?.workspaceState.update(WORKSPACE_ORGANIZATION_KEY, id ?? "personal"),
+      forgetWorkspaceOrganization: () =>
+        this.extensionContext?.workspaceState.update(WORKSPACE_ORGANIZATION_KEY, undefined),
     }
   }
 
@@ -5878,6 +5921,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           ...this.authCtx,
           getWorkspaceDirectory: () => owner.directory,
           ownsBackend: () => this.client === owner.client,
+          broadcastProfile: (message) => {
+            if (this.client === owner.client) this.connectionService.notifyProfileChanged(message)
+          },
           postMessage: (message) => {
             // A committed ordinary login is still CLI truth after Cancel. Its card messages are not.
             if (
@@ -5886,7 +5932,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
               "type" in message &&
               message.type === "profileData"
             ) {
-              if (this.client === owner.client) this.postMessage(message)
+              // When connected, `broadcastProfile` already delivers `profileData` to this panel via `onProfileChanged`.
+              if (this.client === owner.client && !this.unsubscribeProfileChange) this.postMessage(message)
             } else {
               this.postEnrollment(owner, message)
             }
@@ -7452,6 +7499,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.unsubscribeNotificationDismiss?.()
     this.unsubscribeLanguageChange?.()
     this.unsubscribeProfileChange?.()
+    this.unsubscribeProfileChange = null
     this.unsubscribeScope()
     this.unsubscribeEnrollmentChange?.()
     this.unsubscribeFavoritesChange?.()
@@ -7493,6 +7541,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.anacondaDesktop.dispose()
     for (const controller of this.retryAbortControllers.values()) controller.abort()
     this.retryAbortControllers.clear()
+    for (const controller of this.organizationSwitches.values()) controller.abort()
+    this.organizationSwitches.clear()
     this.aborts.clear()
     this.requests.clear()
     this.epochs.clear()

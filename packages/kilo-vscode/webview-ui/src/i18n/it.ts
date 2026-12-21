@@ -478,6 +478,16 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Albero di lavoro",
   "session.cloud.repoOnly": "Solo questa repository",
+  "session.cloud.failure.retryable": "Le sessioni cloud sono temporaneamente non disponibili.",
+  "session.cloud.failure.signIn": "Accedi a Kilo per vedere le sessioni cloud.",
+  "session.cloud.failure.reconnect": "Ricollega il tuo account Kilo o autorizza di nuovo l’organizzazione selezionata.",
+  "session.cloud.failure.organization": "Autorizza l’organizzazione selezionata per vedere le sessioni cloud.",
+  "session.cloud.failure.unsupported":
+    "Aggiorna Kilo a una versione che supporta le sessioni cloud in questa modalità.",
+  "session.cloud.failure.denied": "Questo account non può visualizzare queste sessioni cloud.",
+  "session.cloud.failure.invalid":
+    "Kilo ha ricevuto dati di sessione non validi. Aggiorna Kilo o contatta l’assistenza.",
+  "session.cloud.failure.notFound": "Queste sessioni cloud non sono più disponibili.",
   "session.cloud.import": "Importa sessione",
   "feedback.button": "Feedback e supporto",
   "feedback.dialog.message": "Ci piacerebbe ricevere feedback o aiutarti con eventuali problemi.",
@@ -1216,10 +1226,22 @@ export const dict = {
   "profile.policyOrganization.denied": "La modifica dei criteri dell’organizzazione non è stata approvata nel browser.",
   "profile.policyOrganization.expired":
     "Il tempo per l’approvazione nel browser è scaduto. Prova di nuovo a modificare i criteri dell’organizzazione.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo non è riuscito ad aprire un browser per approvare il cambio di organizzazione. Riprova.",
+  "profile.policyOrganization.accountBusy": "È in corso un'altra modifica dell'account Kilo. Riprova tra un momento.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo non è riuscito a confermare la revoca di un accesso precedente all'organizzazione. Esci da Kilo per completare.",
+  "profile.policyOrganization.rateLimited": "Troppi cambi di organizzazione. Riprova a breve.",
+  "profile.policyOrganization.rateLimitedRetry": "Troppi cambi di organizzazione. Riprova tra {{seconds}} secondi.",
+  "profile.policyOrganization.challenge":
+    "Conferma questo codice nella pagina aperta nel browser per cambiare organizzazione.",
+  "profile.policyOrganization.challengeExpires": "Il codice scade tra {{time}}",
+  "profile.policyOrganization.browserChallenge": "Completa il cambio di organizzazione nel tuo browser.",
   "profile.policyOrganization.accountMismatch":
     "Approva la modifica nel browser con lo stesso account Kilo che usi in VS Code.",
   "profile.switchingAccount": "Cambio account...",
   "profile.unavailableAccount": "Account non disponibile",
+  "profile.selectOrganization": "Seleziona un'organizzazione",
   "profile.switchFailed": "Impossibile confermare il cambio di account.",
   "question.summary": "{{n}} di {{total}} domande",
   "common.review": "Revisione",

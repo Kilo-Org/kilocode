@@ -5,7 +5,7 @@ import { Effect, Layer } from "effect"
 import fixtures from "../../../../kilo-gateway/test/fixtures/permission-policy-v1.json"
 import { Auth } from "../../../src/auth"
 import { serveAccount } from "../../../src/kilocode/account/serve"
-import { readCatalog } from "../../../src/kilocode/provider/uts-gateway"
+import { invalidateCatalog } from "../../../src/kilocode/provider/uts-gateway"
 import { ModelCache } from "../../../src/provider/model-cache"
 import { Server } from "../../../src/server/server"
 import { disposeAllInstances, tmpdir } from "../../fixture/fixture"
@@ -165,9 +165,8 @@ it.live("loads only the enabled managed catalog independently of legacy account 
         }),
       })),
       (spies) =>
-        Effect.promise(async () => {
-          spies.read.mockResolvedValue({ state: { state: "signed_out" } })
-          await readCatalog()
+        Effect.sync(() => {
+          invalidateCatalog()
           spies.read.mockRestore()
           spies.gateway.mockRestore()
         }),

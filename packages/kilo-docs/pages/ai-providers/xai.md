@@ -59,7 +59,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "xai/grok-3",
+  "model": "xai/grok-4.3",
 }
 ```
 
@@ -93,7 +93,7 @@ If you prefer pay-as-you-go access or do not have a SuperGrok or X Premium subsc
 
 Open **Settings** (gear icon) and go to the **Providers** tab. Click **Show more providers**, then search for or select **xAI** and enter your API key.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -122,7 +122,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "xai/grok-3",
+  "model": "xai/grok-4.3",
 }
 ```
 
@@ -135,24 +135,23 @@ Then set your default model:
 
 Some models feature specialized reasoning capabilities, allowing them to "think before responding" - particularly useful for complex problem-solving tasks.
 
-### Controlling Reasoning Effort
+### Controlling reasoning effort
 
-When using reasoning-enabled models, you can control how hard the model thinks with the `reasoning_effort` parameter:
+When using reasoning-enabled models, you select a reasoning effort variant. Available efforts are model-dependent: most reasoning models support `low`, `medium`, and `high`, and some models expose additional tiers such as `none` or `xhigh`.
 
-- `low`: Minimal thinking time, using fewer tokens for quick responses
-- `high`: Maximum thinking time, leveraging more tokens for complex problems
+In VS Code, type `/variant` in the prompt input to open the reasoning effort selector, or press `Shift+Tab` to cycle through a model's variants. In the CLI, type `/variants` to open the selector, or press `Ctrl+T` to cycle through a model's variants. See [Model Selection](/docs/code-with-ai/agents/model-selection) for details.
 
-Choose `low` for simple queries that should complete quickly, and `high` for harder problems where response latency is less important.
+Choose a lower effort for simple queries that should complete quickly, and a higher effort for harder problems where response latency is less important.
 
-### Key Features
+### Key features
 
-- **Step-by-Step Problem Solving**: The model thinks through problems methodically before delivering an answer
-- **Math & Quantitative Strength**: Excels at numerical challenges and logic puzzles
-- **Reasoning Trace Access**: The model's thinking process is available via the `reasoning_content` field in the response completion object
+- **Step-by-step problem solving**: The model thinks through problems methodically before delivering an answer
+- **Math and quantitative strength**: Excels at numerical challenges and logic puzzles
+- **Reasoning display**: Kilo Code shows the model's reasoning in Reasoning Blocks. See [Reasoning Blocks](/docs/getting-started/settings#reasoning-blocks) to choose how reasoning is displayed.
 
 ## Tips and Notes
 
-- **Context Window:** Most Grok models feature large context windows (up to 131K tokens), allowing you to include substantial amounts of code and context in your prompts.
-- **Vision Capabilities:** Select vision-enabled models (`grok-2-vision-latest`, `grok-2-vision`, etc.) when you need to process or analyze images.
-- **Pricing:** API key pricing varies by model, with input costs ranging from $0.3 to $5.0 per million tokens and output costs from $0.5 to $25.0 per million tokens. Refer to the xAI documentation for the most current pricing information.
-- **Performance Tradeoffs:** "Fast" variants typically offer quicker response times but may have higher costs, while "mini" variants are more economical but may have reduced capabilities.
+- **Context Window:** Most Grok models feature large context windows (up to 1M tokens), allowing you to include substantial amounts of code and context in your prompts.
+- **Vision Capabilities:** Select image-capable models (`grok-4.3`, `grok-4.5`, etc.) when you need to process or analyze images or PDFs.
+- **Pricing:** API key pricing varies by model, with base input costs ranging from $1.00 to $2.00 per million tokens and base output costs from $2.00 to $6.00 per million tokens. Refer to the xAI documentation for the most current pricing information.
+- **Performance Tradeoffs:** "Fast" variants are priced lower and typically offer quicker response times, but may have reduced capabilities compared to flagship models.

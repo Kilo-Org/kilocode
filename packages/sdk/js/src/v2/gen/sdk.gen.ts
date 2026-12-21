@@ -250,8 +250,14 @@ import type {
   KiloModesResponses,
   KiloNotificationsErrors,
   KiloNotificationsResponses,
+  KiloOrganizationCancelErrors,
+  KiloOrganizationCancelResponses,
+  KiloOrganizationCompleteErrors,
+  KiloOrganizationCompleteResponses,
   KiloOrganizationSetErrors,
   KiloOrganizationSetResponses,
+  KiloOrganizationStartErrors,
+  KiloOrganizationStartResponses,
   KiloProfileErrors,
   KiloProfileResponses,
   LocationRef,
@@ -7259,6 +7265,44 @@ export class Models extends HeyApiClient {
 
 export class Organization extends HeyApiClient {
   /**
+   * Cancel a Kilo policy organization switch
+   *
+   * Cancel the pending policy organization switch, or only attemptID when given.
+   */
+  public cancel<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      scope?: "policy"
+      attemptID?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
+            { in: "query", key: "attemptID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<
+      KiloOrganizationCancelResponses,
+      KiloOrganizationCancelErrors,
+      ThrowOnError
+    >({
+      url: "/kilo/organization",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
    * Update Kilo Gateway organization
    *
    * Switch the Gateway organization in legacy mode, or select a local policy organization with scope=policy in managed mode.
@@ -7297,6 +7341,94 @@ export class Organization extends HeyApiClient {
         },
       },
     )
+  }
+
+  /**
+   * Start a Kilo policy organization switch
+   *
+   * Select a local policy organization with scope=policy. Completes at once when no consent is needed; otherwise returns the browser or device challenge and keeps the switch running for kilo.organization.complete.
+   */
+  public start<ThrowOnError extends boolean = false>(
+    parameters: {
+      directory?: string
+      workspace?: string
+      scope?: "policy"
+      organizationId: string | null
+      flow?: "auto" | "browser" | "device"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
+            { in: "body", key: "organizationId" },
+            { in: "body", key: "flow" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      KiloOrganizationStartResponses,
+      KiloOrganizationStartErrors,
+      ThrowOnError
+    >({
+      url: "/kilo/organization/start",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Complete a Kilo policy organization switch
+   *
+   * Wait for the switch kilo.organization.start returned as pending. Disconnecting cancels the switch.
+   */
+  public complete<ThrowOnError extends boolean = false>(
+    parameters: {
+      directory?: string
+      workspace?: string
+      scope?: "policy"
+      attemptID: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
+            { in: "body", key: "attemptID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      KiloOrganizationCompleteResponses,
+      KiloOrganizationCompleteErrors,
+      ThrowOnError
+    >({
+      url: "/kilo/organization/complete",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
   }
 }
 

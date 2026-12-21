@@ -675,6 +675,26 @@ describe("fetchProviderData", () => {
     })
   }
 
+  it("summarizes the managed policy state for transient chat error resolution", async () => {
+    const client = {
+      provider: {
+        list: async () => ({ data: { all: [], connected: [], default: {} } }),
+        auth: async () => ({ data: {} }),
+      },
+      kilo: {
+        authStatus: async () => ({ data: { authenticated: true, type: "oauth", organizationId: "org" } }),
+      },
+      permission: {
+        policy: async () => ({
+          data: { status: "unavailable", organization: "org", reason: "update-required" },
+        }),
+      },
+    } as unknown as Parameters<typeof fetchProviderData>[0]
+
+    const result = await fetchProviderData(client, "/workspace")
+    expect(result.policy).toEqual({ status: "unavailable", reason: "update-required" })
+  })
+
   it.each([false, true])("removes unverified Kilo data without auth context (failure: %s)", async (fail) => {
     const client = {
       provider: {
