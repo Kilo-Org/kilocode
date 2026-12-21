@@ -12,6 +12,7 @@ vi.mock("vscode", () => {
       withProgress: vi.fn(),
     },
     workspace: {
+      getConfiguration: () => ({ get: () => undefined }),
       workspaceFolders: [
         {
           uri: { fsPath: "/test/workspace" },
