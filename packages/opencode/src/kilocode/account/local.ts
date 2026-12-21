@@ -81,29 +81,31 @@ export function accountVersionStamp(version: string) {
 }
 
 /**
- * Retires a stored `active` grant that the issuer authoritatively reports inactive before a new
- * enrollment begins. Introspection runs outside the store lock, and revocation is fenced on the
- * exact store version read so a concurrent sign-in can never be evicted.
+ * Retires a stored `active` grant that the issuer authoritatively reports inactive (`active: false`)
+ * before a new enrollment begins. Introspection runs outside the store lock without local-clock expiry
+ * heuristics, and revocation is fenced on the exact store version read so a concurrent sign-in can
+ * never be evicted. Returns true only when this call actually retired the matching stored grant.
  */
-export async function retireInactiveAccount(run: LocalAccount, signal: AbortSignal): Promise<void> {
+export async function retireInactiveAccount(run: LocalAccount, signal: AbortSignal): Promise<boolean> {
   const snapshot = await run(async (store, oauth) => {
     const version = store.version()
     if (version === null) return undefined
     const record = await store.read(signal)
     return record?.phase === "active" ? { grant: record.grant, version, oauth } : undefined
   })
-  if (!snapshot) return
+  if (!snapshot) return false
   let active: boolean
   try {
-    active = await snapshot.oauth.status(snapshot.grant, signal)
+    active = await snapshot.oauth.status(snapshot.grant, signal, { checkLocalExpiry: false })
   } catch {
     signal.throwIfAborted()
-    return
+    return false
   }
-  if (active) return
-  await run(async (store, oauth) => {
-    if (store.version() !== snapshot.version) return
+  if (active) return false
+  return run(async (store, oauth) => {
+    if (store.version() !== snapshot.version) return false
     await revokeAccount(store, oauth, signal)
+    return true
   })
 }
 

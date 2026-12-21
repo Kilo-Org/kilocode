@@ -3138,11 +3138,13 @@ test("start keeps refusing with already_signed_in when introspection fails trans
   issued.resolve(grant)
   await firstDone
 
+  let heldDuringStatus: boolean | undefined
   issuer.status = async () => {
-    expect(storeState.held).toBe(false)
+    heldDuringStatus = storeState.held
     throw new AccountError("Issuer HTTP 503", "unavailable")
   }
   await expect(account.start("device")).rejects.toMatchObject({ reason: "already_signed_in" })
+  expect(heldDuringStatus).toBe(false)
   expect(events).not.toContain("revoke")
   expect(storeState.record).toMatchObject({ phase: "active", grant })
 })
@@ -3209,4 +3211,128 @@ test("reconnect preserves verifiedSubject enforcement after retiring an inactive
   const completed = account.complete(challenge.attemptID)
   mismatch.resolve({ sub: "different-subject", sid: otherSid, refresh: otherRefresh, key: "other-key" })
   await expect(completed).rejects.toMatchObject({ reason: "account_mismatch" })
+})
+
+test("retireInactiveAccount with real status parser ignores local clock skew and mismatched binding, revoking only explicit active:false", async () => {
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+    .privateKey.export({ type: "pkcs8", format: "der" })
+    .toString("base64url")
+  const realGrant = { ...grant, key }
+  let introspectReply: Record<string, unknown> = {
+    active: true,
+    sub,
+    sid,
+    iss: "http://localhost:8800",
+    client_id: "kilo-cli",
+    scope: "kilo-api:profile.read",
+    exp: Math.floor(Date.now() / 1000) - 30,
+  }
+  let revoked = 0
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url)
+      if (url.pathname === "/introspect") return Response.json(introspectReply)
+      if (url.pathname === "/revoke") {
+        revoked++
+        return new Response(null, { status: 200 })
+      }
+      return new Response(null, { status: 404 })
+    },
+  })
+  const prevIssuer = process.env.KILO_CLI_UTS_DEV_ISSUER
+  process.env.KILO_CLI_UTS_DEV_ISSUER = server.url.origin
+  try {
+    introspectReply.iss = server.url.origin
+    const oauth = client("development")
+    const { store, storeState } = fixture(undefined, oauth)
+    storeState.record = { phase: "active", grant: realGrant }
+    storeState.version = "v1"
+    const run: LocalAccount = async (fn) => {
+      storeState.held = true
+      try {
+        return await fn(store, oauth)
+      } finally {
+        storeState.held = false
+      }
+    }
+
+    // Fast local clock on an issuer-active grant must NOT retire or revoke.
+    expect(await retireInactiveAccount(run, AbortSignal.timeout(5_000))).toBe(false)
+    expect(revoked).toBe(0)
+    expect(storeState.record).toMatchObject({ phase: "active", grant: realGrant })
+
+    // Mismatched subject with a past exp must fail closed and NOT retire or revoke.
+    introspectReply = { ...introspectReply, sub: "other-subject" }
+    expect(await retireInactiveAccount(run, AbortSignal.timeout(5_000))).toBe(false)
+    expect(revoked).toBe(0)
+    expect(storeState.record).toMatchObject({ phase: "active", grant: realGrant })
+
+    // Authoritative active:false retires and revokes the dead grant.
+    introspectReply = { active: false }
+    expect(await retireInactiveAccount(run, AbortSignal.timeout(5_000))).toBe(true)
+    expect(revoked).toBe(1)
+    expect(storeState.record).toBeUndefined()
+  } finally {
+    if (prevIssuer === undefined) delete process.env.KILO_CLI_UTS_DEV_ISSUER
+    else process.env.KILO_CLI_UTS_DEV_ISSUER = prevIssuer
+    server.stop(true)
+  }
+})
+
+test("start clears an unbound cold-start window preference when retiring an inactive grant", async () => {
+  const staleOrg = "11111111-1111-4111-8111-111111111111"
+  const { store, storeState, issuer, events } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  let active = false
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    return active
+  }
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const nextGrant = { sub: "new-subject", sid: nextSid, refresh: nextRefresh, key: "next-key" }
+  const nextIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (flow, _key, display) => {
+    events.push(flow)
+    display({ kind: "device", url: "http://localhost:8800/device", code: "MNOP-4567", expiresAt: Date.now() + 60_000 })
+    return nextIssued.promise
+  }
+  let silentPolicyCalls = 0
+  issuer.silentPolicy = async () => {
+    silentPolicyCalls++
+    return undefined
+  }
+  const account = managedAccount(
+    async (fn) => {
+      storeState.held = true
+      try {
+        return await fn(store, issuer)
+      } finally {
+        storeState.held = false
+      }
+    },
+    store.version,
+    () => 0,
+    600_000,
+    { window: true, org: staleOrg },
+  )
+
+  // Cold-start read fails inactive before binding preference; starting login retires the dead grant and clears preference.
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "inactive" } })
+  const started = await account.start("device")
+  active = true
+  const done = account.complete(started.attemptID)
+  nextIssued.resolve(nextGrant)
+  await done
+
+  const after = await account.read()
+  expect(after).toMatchObject({ state: { state: "signed_in" } })
+  expect("organization" in after ? after.organization : undefined).toBeUndefined()
+  expect(silentPolicyCalls).toBe(0)
 })

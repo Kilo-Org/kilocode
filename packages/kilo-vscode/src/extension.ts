@@ -691,13 +691,21 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand("kilo-code.new.signOut", async () => {
       try {
-        const ok = await (activeTabProvider() ?? provider).signOut()
-        if (ok) void vscode.window.showInformationMessage(vscode.l10n.t("Signed out of Kilo."))
-        else void vscode.window.showErrorMessage(vscode.l10n.t("Failed to sign out of Kilo."))
+        const outcome = await (activeTabProvider() ?? provider).signOut()
+        if (outcome === "signed_out") {
+          void vscode.window.showInformationMessage(vscode.l10n.t("Signed out of Kilo."))
+        } else if (outcome === "local_reset") {
+          void vscode.window.showWarningMessage(
+            vscode.l10n.t("Removed the local Kilo account. Could not confirm all remote revocations."),
+          )
+        } else if (outcome === "still_signed_in") {
+          void vscode.window.showInformationMessage(vscode.l10n.t("A newer Kilo sign-in is active."))
+        } else {
+          void vscode.window.showErrorMessage(vscode.l10n.t("Failed to sign out of Kilo."))
+        }
       } catch (error) {
-        void vscode.window.showErrorMessage(
-          vscode.l10n.t("Failed to sign out of Kilo: {0}", error instanceof Error ? error.message : String(error)),
-        )
+        console.error("[Kilo New] Sign Out command failed:", error)
+        void vscode.window.showErrorMessage(vscode.l10n.t("Failed to sign out of Kilo."))
       }
     }),
     vscode.commands.registerCommand("kilo-code.new.settingsButtonClicked", (tab?: string, projectId?: string) => {

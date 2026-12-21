@@ -354,7 +354,14 @@ export function managedAccount(
       let result: Completion
       try {
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
-        await retireInactiveAccount(run, signal)
+        if (await retireInactiveAccount(run, signal)) {
+          preference = undefined
+          resolved = undefined
+          startupDefault = undefined
+          published = undefined
+          selection = undefined
+          retirePresence()
+        }
         return await run(async (store, oauth) => {
           // The only identity a reconnect may attach without asking is one this store already published after a
           // verified profile exchange; anything else waits for the user's confirmation below.

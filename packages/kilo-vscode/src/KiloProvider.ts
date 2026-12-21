@@ -152,6 +152,8 @@ import {
   BACKEND_STARTING_ERROR,
   handleLogin,
   handleLogout,
+  handleLogoutResult,
+  type LogoutResult,
   handleSetOrganization,
   handleRefreshProfile,
   legacyLogin,
@@ -5807,9 +5809,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   /** Sign out from a VS Code command even if no Kilo webview has started the shared CLI backend yet. */
-  public async signOut(): Promise<boolean> {
+  public async signOut(): Promise<LogoutResult> {
     if (!this.client) await this.connectionService.connect(this.settingsDirectory())
-    return handleLogout(this.authCtx)
+    return handleLogoutResult(this.authCtx)
   }
 
   private profileCurrent(client: KiloClient): () => boolean {

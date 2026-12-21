@@ -317,6 +317,9 @@ async function commitLogin(
   const current = () => ctx.accountCurrent?.(generation) !== false && ctx.ownsBackend?.() !== false
   console.log("[Kilo New] KiloProvider: 🔐 Login successful")
 
+  // A fresh sign-in may be a different account (including after an inactive grant was auto-retired);
+  // drop any leftover workspace organization choice so it never carries over to the new account.
+  if (current()) await forgetOrganization(ctx)
   ctx.invalidateProviderUsage()
   ctx.invalidateProviders()
   // Disposal refreshes config and providers; the profile read below owns the single publication after the
@@ -762,15 +765,35 @@ async function readCurrentCliAccount(ctx: AuthContext, client: KiloClient): Prom
   }
 }
 
-/** Handle logout: remove auth credentials, then publish the CLI account that actually remains. */
-export async function handleLogout(ctx: AuthContext): Promise<boolean> {
-  if (!ctx.client) return false
+export type LogoutResult = "signed_out" | "local_reset" | "still_signed_in" | "failed"
+
+function reportLogoutFailure(ctx: AuthContext, error: unknown): "failed" {
+  console.error("[Kilo New] KiloProvider: ❌ Logout failed:", error)
+  ctx.postMessage({
+    type: "error",
+    message: getErrorMessage(error) || "Failed to logout",
+  })
+  return "failed"
+}
+
+async function finishLogoutCleanup(ctx: AuthContext): Promise<void> {
+  ctx.invalidateProviderUsage()
+  ctx.invalidateProviders()
+  await ctx.disposeGlobal()
+  await ctx.fetchAndSendProviders()
+}
+
+/** Handle logout and return the exact reconciled outcome so callers can report distinct notifications. */
+export async function handleLogoutResult(ctx: AuthContext): Promise<LogoutResult> {
+  if (!ctx.client) return "failed"
 
   const serial = ctx.beginSignOut?.()
   let removalError: unknown
+  let removalData: unknown
   try {
     console.log("[Kilo New] KiloProvider: 🚪 Logging out...")
-    await ctx.client.auth.remove({ providerID: "kilo" }, { throwOnError: true })
+    const removed = await ctx.client.auth.remove({ providerID: "kilo" }, { throwOnError: true })
+    removalData = record(removed) ? removed.data : undefined
   } catch (error) {
     removalError = error
   }
@@ -782,55 +805,32 @@ export async function handleLogout(ctx: AuthContext): Promise<boolean> {
   if (current.kind === "signed-in") {
     if (current.version !== undefined) ctx.recordCliAccountVersion?.(current.version)
     if (serial !== undefined) ctx.completeSignOut?.(serial, false)
-    if (removalError !== undefined) {
-      console.error("[Kilo New] KiloProvider: ❌ Logout failed:", removalError)
-      ctx.postMessage({
-        type: "error",
-        message: getErrorMessage(removalError) || "Failed to logout",
-      })
-      return false
-    }
+    if (removalError !== undefined) return reportLogoutFailure(ctx, removalError)
     console.log("[Kilo New] KiloProvider: 🚪 Logged out successfully")
-    ctx.invalidateProviderUsage()
-    ctx.invalidateProviders()
-    await ctx.disposeGlobal()
-    await ctx.fetchAndSendProviders()
-    return true
+    await finishLogoutCleanup(ctx)
+    return "still_signed_in"
   }
 
   const gone = current.kind === "signed-out" || removalError === undefined
   if (current.kind === "signed-out" && current.version === null) ctx.recordCliAccountVersion?.(null)
   if (serial !== undefined) ctx.completeSignOut?.(serial, gone)
-  if (!gone) {
-    console.error("[Kilo New] KiloProvider: ❌ Logout failed:", removalError)
-    ctx.postMessage({
-      type: "error",
-      message: getErrorMessage(removalError) || "Failed to logout",
-    })
-    return false
-  }
+  if (!gone) return reportLogoutFailure(ctx, removalError)
 
   console.log("[Kilo New] KiloProvider: 🚪 Logged out successfully")
   // Every surface drops the account on the confirmed CLI state itself, so no panel keeps showing it when the
   // cleanup that follows cannot complete. Also settle any stale device-auth error/confirmation card so the
   // user immediately sees the clean Sign In state after signing out from an error card or Command Palette.
-  const cleared = { type: "profileData", data: null }
-  const settled = { type: "deviceAuthCancelled" }
-  if (ctx.broadcastProfile) {
-    ctx.broadcastProfile(cleared)
-    ctx.broadcastProfile(settled)
-  } else {
-    ctx.postMessage(cleared)
-    ctx.postMessage(settled)
-  }
+  const deliver = (msg: unknown) => (ctx.broadcastProfile ? ctx.broadcastProfile(msg) : ctx.postMessage(msg))
+  deliver({ type: "profileData", data: null })
+  deliver({ type: "deviceAuthCancelled" })
   await forgetOrganization(ctx)
+  await finishLogoutCleanup(ctx)
+  return removalData === "local_reset" ? "local_reset" : "signed_out"
+}
 
-  ctx.invalidateProviderUsage()
-  ctx.invalidateProviders()
-  await ctx.disposeGlobal()
-
-  await ctx.fetchAndSendProviders()
-  return true
+/** Handle logout: remove auth credentials, then publish the CLI account that actually remains. */
+export async function handleLogout(ctx: AuthContext): Promise<boolean> {
+  return (await handleLogoutResult(ctx)) !== "failed"
 }
 
 /**

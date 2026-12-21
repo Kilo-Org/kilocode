@@ -16,7 +16,7 @@ import {
   signOutSerial,
   signedOutCount,
 } from "../../src/kilo-provider/account-generation"
-import { handleLogin, handleLogout, type AuthContext } from "../../src/kilo-provider/handlers/auth"
+import { handleLogin, handleLogout, handleLogoutResult, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
 
@@ -548,12 +548,12 @@ describe("managed sign-in cancellation races", () => {
     }
   })
 
-  test("confirmed logout settles any stale device-auth error card", async () => {
+  test("confirmed logout settles any stale device-auth error card and distinguishes logout outcomes", async () => {
     resetAccountForTests()
     const posted: unknown[] = []
     const ctx = loginContext(
       {
-        auth: { remove: () => Promise.resolve(true) },
+        auth: { remove: () => Promise.resolve({ data: true }) },
         kilo: {
           authStatus: () =>
             Promise.resolve({ data: { authenticated: false, uts: { state: "signed_out", version: null } } }),
@@ -562,8 +562,77 @@ describe("managed sign-in cancellation races", () => {
       },
       posted,
     )
-    expect(await handleLogout(ctx)).toBe(true)
+    expect(await handleLogoutResult(ctx)).toBe("signed_out")
     expect(posted).toContainEqual({ type: "profileData", data: null })
     expect(posted).toContainEqual({ type: "deviceAuthCancelled" })
+
+    const resetPosted: unknown[] = []
+    const resetCtx = loginContext(
+      {
+        auth: { remove: () => Promise.resolve({ data: "local_reset" }) },
+        kilo: {
+          authStatus: () =>
+            Promise.resolve({ data: { authenticated: false, uts: { state: "signed_out", version: null } } }),
+        },
+        global: { dispose: () => Promise.resolve() },
+      },
+      resetPosted,
+    )
+    expect(await handleLogoutResult(resetCtx)).toBe("local_reset")
+
+    const replacedPosted: unknown[] = []
+    const replacedCtx = loginContext(
+      {
+        auth: { remove: () => Promise.resolve({ data: true }) },
+        kilo: {
+          authStatus: () =>
+            Promise.resolve({ data: { authenticated: true, uts: { state: "signed_in", version: "newer" } } }),
+        },
+        global: { dispose: () => Promise.resolve() },
+      },
+      replacedPosted,
+    )
+    expect(await handleLogoutResult(replacedCtx)).toBe("still_signed_in")
+    expect(replacedPosted).toEqual([])
+
+    const failedPosted: unknown[] = []
+    const failedCtx = loginContext(
+      {
+        auth: { remove: () => Promise.reject(new Error("offline")) },
+        kilo: {
+          authStatus: () =>
+            Promise.resolve({ data: { authenticated: true, uts: { state: "signed_in", version: "still-here" } } }),
+        },
+        global: { dispose: () => Promise.resolve() },
+      },
+      failedPosted,
+    )
+    expect(await handleLogoutResult(failedCtx)).toBe("failed")
+  })
+
+  test("fresh login clears any leftover workspace organization choice", async () => {
+    resetAccountForTests()
+    const authorize = deferred<unknown>()
+    const site = context(authorize)
+    let forgotten = 0
+    const flow = handleLogin(
+      {
+        ...site.ctx,
+        forgetWorkspaceOrganization: async () => {
+          forgotten++
+        },
+      },
+      1,
+      () => 1,
+    )
+    authorize.resolve({
+      data: {
+        url: "http://localhost:8800/device",
+        instructions: "Open URL and enter code: ABCD-1234",
+        attemptID: "attempt-forget",
+      },
+    })
+    await flow
+    expect(forgotten).toBe(1)
   })
 })
