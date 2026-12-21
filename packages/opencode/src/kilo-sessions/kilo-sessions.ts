@@ -390,6 +390,10 @@ export namespace KiloSessions {
   // would race with whichever call happens first. A module-level flag flipped
   // by either caller is the only race-free way to advertise the instance.
   let instanceAdvertisement: RemoteProtocol.InstanceAdvertisement | undefined
+  // Retain the latest viewer-reported attached set across remote disable/enable
+  // cycles: `disableRemote()` resets `attachedState`, while `KiloViewers`
+  // deduplicates unchanged snapshots and will not re-push the same open tabs.
+  let lastPresenceIds: readonly string[] = []
   // Separate presence-owned attached session ids from newly-created (pending)
   // session announcements so a concurrent presence update cannot drop a pending
   // id and a heartbeat failure cannot delete a presence-owned id. The heartbeat
@@ -1332,6 +1336,7 @@ export namespace KiloSessions {
       remote = { conn, sender, register }
       if (conn.initialUpgrade) await conn.initialUpgrade
       if (roster && (seq !== remoteSeq || !conn.connected)) throw remoteAccessError(undefined)
+      if (lastPresenceIds.length > 0) attachedState.setPresence(lastPresenceIds)
       log.info("remote connection enabled", { connected: conn.connected })
       Telemetry.trackRemoteConnectionOpened()
       void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: conn.connected })
@@ -1382,6 +1387,7 @@ export namespace KiloSessions {
     }
   }
   export function setAttachedSessions(ids: readonly string[]) {
+    lastPresenceIds = [...ids]
     // Delegate to the two-set state so a concurrent create announcement is not dropped by a presence
     // clear+rebuild.
     attachedState.setPresence(ids)

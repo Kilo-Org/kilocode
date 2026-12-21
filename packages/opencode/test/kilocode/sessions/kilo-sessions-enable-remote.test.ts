@@ -500,4 +500,31 @@ describe("KiloSessions.enableRemote managed credential", () => {
       },
     })
   }, 120_000)
+
+  test("re-enabling remote after disableRemote re-advertises already attached viewer sessions", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        const id = await createSession(tmp.path)
+        KiloSessions.setAttachedSessions([id])
+        await KiloSessions.enableRemote()
+        const first = await options?.getSessions()
+        expect(first?.sessions.map((session) => session.id)).toEqual([id])
+
+        KiloSessions.disableRemote()
+        // Viewer does not re-call setAttachedSessions when open tabs are unchanged.
+        await KiloSessions.enableRemote()
+        const second = await options?.getSessions()
+        expect(second?.sessions.map((session) => session.id)).toEqual([id])
+
+        // Clearing attached sessions while disabled prevents resurrecting closed tabs.
+        KiloSessions.disableRemote()
+        KiloSessions.setAttachedSessions([])
+        await KiloSessions.enableRemote()
+        const third = await options?.getSessions()
+        expect(third?.sessions).toEqual([])
+      },
+    })
+  })
 })
