@@ -52,7 +52,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "fireworks-ai/accounts/fireworks/models/llama4-scout-instruct-basic",
+  "model": "fireworks-ai/accounts/fireworks/models/kimi-k2p7-code",
 }
 ```
 

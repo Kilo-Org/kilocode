@@ -214,7 +214,7 @@ const layer = Layer.effect(
     )
 
     // kilocode_change start
-    const policy = () => resolvePolicy(auth, config)
+    const policy = (mode: "cached" | "reload" = "cached") => resolvePolicy(auth, config, undefined, mode)
     const managedState = () => policy().pipe(Effect.map(Managed.publicState))
     const authorizationScope = () => policy().pipe(Effect.map(Managed.scope))
     const canEnableUnrestricted = () =>
@@ -222,8 +222,8 @@ const layer = Layer.effect(
         Effect.map((state) => state.status !== "unavailable" && (state.status !== "active" || state.unrestricted)),
       )
 
-    const authorize = (request: Managed.Check) =>
-      Managed.authorize(request, policy(), () =>
+    const authorize = (request: Managed.Check, mode: "cached" | "reload" = "cached") =>
+      Managed.authorize(request, policy(mode), () =>
         config.mdmPermissions(request.agent).pipe(Effect.map((layers) => layers.map(fromConfig))),
       )
     // kilocode_change end
@@ -248,12 +248,13 @@ const layer = Layer.effect(
       const combined = (pattern: string, rules: Ruleset, session: Ruleset, policy: typeof initial, hard?: Ruleset) => {
         const base = localRule(request.permission, pattern, rules, session, policy.manual)
         if (!policy.operation || base.action === "deny") return base
-        if (veto(policy.operation, pattern, hard)) return { permission: policy.operation, pattern, action: "deny" as const }
+        if (veto(policy.operation, pattern, hard))
+          return { permission: policy.operation, pattern, action: "deny" as const }
         const exact = localRule(policy.operation, pattern, rules, session, policy.manual)
         return exact.action === "allow" ? base : exact
       }
-      const check = Effect.fnUntraced(function* (approvedOnce?: boolean) {
-        const next = yield* authorize(request)
+      const check = Effect.fnUntraced(function* (approvedOnce?: boolean, mode: "cached" | "reload" = "cached") {
+        const next = yield* authorize(request, mode)
         const stamp = Managed.stamp(next.state)
         if (Managed.scope(next.state) !== pin.scope || (approvedOnce !== undefined && stamp !== pin.stamp)) {
           return yield* Managed.refusal("changed")
@@ -263,13 +264,7 @@ const layer = Layer.effect(
         if (next.state.status !== "active" || (request.managedFallback && !next.enforced)) return result
         const latest = reload ? yield* reload() : { ruleset, hardRuleset }
         for (const pattern of request.patterns) {
-          const rule = combined(
-            pattern,
-            latest.ruleset,
-            s.session[request.sessionID] ?? [],
-            next,
-            latest.hardRuleset,
-          )
+          const rule = combined(pattern, latest.ruleset, s.session[request.sessionID] ?? [], next, latest.hardRuleset)
           if (veto(request.permission, pattern, latest.hardRuleset) || rule.action === "deny")
             return yield* Managed.refusal("changed")
           if (approvedOnce === false && rule.action === "ask" && !request.managedOnly)
@@ -381,7 +376,7 @@ const layer = Layer.effect(
           pending.delete(id)
         }),
       )
-      yield* check(true)
+      yield* check(true, "reload")
       return {
         manual: true,
         ...(initial.enforced ? { enforced: true } : {}),

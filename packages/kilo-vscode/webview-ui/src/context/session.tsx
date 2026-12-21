@@ -81,7 +81,8 @@ import { resolveModelSelection, unavailableModelToast } from "./model-selection"
 import { COMPOSER, getAgentModel, getSelected } from "./session-model-store"
 import { isModelValid } from "./provider-utils"
 import { createSessionRecovery } from "./session-recovery"
-import { errorIDs, preserveSessionErrors, withoutResolvedSessionErrors } from "./session-errors"
+import { errorIDs, isPolicyRefusal, preserveSessionErrors, withoutResolvedSessionErrors } from "./session-errors"
+import { createTransientErrors, type TransientNotice } from "./session-transient"
 import { PartStash } from "./part-stash"
 import { isolate, mergeOptimisticPart, mergeOptimisticParts, mergeParts } from "./session-parts"
 import { mergeMessages, sameReconcileShape } from "./session-merge"
@@ -163,6 +164,7 @@ export const SessionProvider: ParentComponent = (props) => {
 
   // Per-session status map — keyed by sessionID
   const [statusMap, setStatusMap] = createStore<Record<string, SessionStatusInfo>>({})
+  const [notices, setNotices] = createStore<Record<string, TransientNotice[]>>({})
   const [closeMap, setCloseMap] = createStore<Record<string, CloseState | undefined>>({})
   const [timingMap, setTimingMap] = createStore<Record<string, Timing>>({})
   const [submissionMap, setSubmissionMap] = createStore<Record<string, number>>({})
@@ -586,6 +588,7 @@ export const SessionProvider: ParentComponent = (props) => {
   })
   function selectModel(providerID: string, modelID: string, sessionID?: string) {
     const id = sessionID ?? currentSessionID() ?? COMPOSER
+    transient.clear(id, ["model"])
     batch(() => {
       models.select(providerID, modelID, id)
       if (isDraftScope(id)) {
@@ -607,6 +610,7 @@ export const SessionProvider: ParentComponent = (props) => {
   const unsubKiloModel = vscode.onMessage((message: ExtensionMessage) => {
     if (message.type === "providersLoaded") {
       setCatalog((value) => value + 1)
+      transient.applyPolicy(message.policy)
       return
     }
     if (message.type === "selectKiloModel") selectKiloModel(message.modelID, message.agent)
@@ -1403,9 +1407,9 @@ export const SessionProvider: ParentComponent = (props) => {
     // The message.updated SSE event does not include parts, so clearing them
     // here makes a queued prompt render only its status during that gap.
     const pending = pendingOptimistic.get(message.sessionID)
-    pending?.delete(message.id)
-
+    const confirmed = pending?.delete(message.id) === true
     const exists = (store.messages[message.sessionID] ?? []).some((msg) => msg.id === message.id)
+    if (!message.sessionErrorID && (!exists || confirmed)) transient.clear(message.sessionID)
     setStore("messages", message.sessionID, (msgs = []) => {
       if (message.sessionErrorID && msgs.some((msg) => msg.sessionErrorID === message.sessionErrorID)) return msgs
       const current = withoutResolvedSessionErrors(msgs, [message])
@@ -1687,10 +1691,14 @@ export const SessionProvider: ParentComponent = (props) => {
     }
   }
 
+  const transient = createTransientErrors({
+    notices: () => notices,
+    set: (sessionID, list) => setNotices(sessionID, list),
+  })
+
   /**
-   * Handle a failed send: remove the optimistic message from the store
-   * and show a toast. The PromptInput restores the draft text separately
-   * by listening for the same sendMessageFailed event.
+   * Handle a failed send: remove the optimistic message and show policy/model
+   * failures as transient in-chat errors, leaving other failures as toasts.
    */
   function handleSendMessageFailed(message: SendMessageFailedMessage) {
     const sid = message.sessionID ?? message.draftID
@@ -1710,6 +1718,13 @@ export const SessionProvider: ParentComponent = (props) => {
           }),
         )
       })
+    }
+
+    const reason = isPolicyRefusal(message.reason) ? message.reason : undefined
+    if (reason && sid && transient.add(sid, "policy", { message: message.error, reason })) {
+      if (!message.sessionID && message.draftID && draftSessionID() !== message.draftID)
+        agentDrafts.prune(message.draftID)
+      return
     }
 
     showToast({
@@ -1968,6 +1983,8 @@ export const SessionProvider: ParentComponent = (props) => {
       }
       // prettier-ignore
       setStatusMap(produce((map) => { delete map[sessionID] }))
+      // prettier-ignore
+      setNotices(produce((map) => { delete map[sessionID] }))
       clearClose(sessionID)
       // prettier-ignore
       setTimingMap(produce((map) => { delete map[sessionID] }))
@@ -2193,12 +2210,19 @@ export const SessionProvider: ParentComponent = (props) => {
     vscode.postMessage({ ...input, messageID })
   }
 
-  function available(selection: ModelSelection | null): selection is ModelSelection {
+  function available(selection: ModelSelection | null, scope?: string): selection is ModelSelection {
     const env = environment()
     const resolved = resolveModelSelection({ ...env, session: selection })
-    if (selection && resolved?.providerID === selection.providerID && resolved.modelID === selection.modelID)
+    const target = scope ?? currentSessionID() ?? draftSessionID()
+    if (selection && resolved?.providerID === selection.providerID && resolved.modelID === selection.modelID) {
+      if (target) transient.clear(target, ["model"])
       return true
-    showToast(unavailableModelToast(selection, env.providers, provider.kiloUnavailable(), language.t))
+    }
+    const toast = unavailableModelToast(selection, env.providers, provider.kiloUnavailable(), language.t)
+    const notice = [toast.title, toast.description].filter(Boolean).join(": ")
+    if (target && notice && transient.add(target, "model", { message: notice, reason: "model_unavailable" }))
+      return false
+    showToast(toast)
     return false
   }
 
@@ -2223,7 +2247,7 @@ export const SessionProvider: ParentComponent = (props) => {
 
     const sid = origin === undefined ? currentSessionID() : (origin ?? undefined)
     const selection = providerID && modelID ? { providerID, modelID } : selected(draftID ?? sid)
-    if (!available(selection)) return false
+    if (!available(selection, draftID ?? sid ?? draftSessionID())) return false
     recordModelUsage(selection.providerID, selection.modelID)
     const preview = sid?.startsWith("cloud:")
       ? sid.slice("cloud:".length)
@@ -2310,7 +2334,7 @@ export const SessionProvider: ParentComponent = (props) => {
       const model = getSelected(preferences(), environment(), view, target)
       return model ?? (providerID && modelID ? { providerID, modelID } : null)
     })()
-    if (!control && !available(effectiveSelection)) return false
+    if (!control && !available(effectiveSelection, draftID ?? sid ?? draftSessionID())) return false
 
     const effectiveDraftID = mintDraft(sid, draftID, true)
     const scope = effectiveDraftID ?? sid
@@ -2740,6 +2764,11 @@ export const SessionProvider: ParentComponent = (props) => {
     return id ? store.messages[id] || [] : []
   }
 
+  const transientErrors = (sessionID?: string) => {
+    const id = sessionID ?? currentSessionID() ?? draftSessionID()
+    return id ? (notices[id] ?? []) : []
+  }
+
   // Keep off-screen history in the non-reactive stash, but track live parts so
   // newly streamed messages invalidate the transcript.
   const getParts = (messageID: string) => stash.read(messageID, store.parts)
@@ -2935,6 +2964,7 @@ export const SessionProvider: ParentComponent = (props) => {
     hasOlderMessages,
     messageMutation,
     messages,
+    transientErrors,
     visibleMessages,
     userMessages,
     getParts,

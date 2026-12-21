@@ -59,7 +59,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "inception/mercury-coder-small-beta",
+  "model": "inception/mercury-2",
 }
 ```
 

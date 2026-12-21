@@ -2176,12 +2176,12 @@ class KiloBackendAppServiceTest {
     private val hostedAttachPath = "/kilocode/session-host/session/cloud/ses_cloud/attach"
 
     /** Opens both hosted SSE feeds for one retained session, so logout has live state to drop. */
-    private suspend fun hostedLive(svc: KiloBackendAppService) {
+    private suspend fun hostedLive(svc: KiloBackendAppService, organization: String? = null) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            svc.hosted.systemEvents(HostedWorkspaceRefDto("cloud", "wrk_1"), "ses_cloud", null).collect {}
+            svc.hosted.systemEvents(HostedWorkspaceRefDto("cloud", "wrk_1"), "ses_cloud", organization).collect {}
         }
-        svc.hosted.retain(hostedSession, null)
-        svc.hosted.messages(hostedSession, null)
+        svc.hosted.retain(hostedSession, organization)
+        svc.hosted.messages(hostedSession, organization)
         assertTrue(mock.awaitFeed(hostedNativeFeed), "native stream did not open")
         assertTrue(mock.awaitFeed(hostedSystemFeed), "system stream did not open")
         assertTrue(mock.requestCount(hostedAttachPath) >= 1, "no attachment was minted")
@@ -2415,10 +2415,33 @@ class KiloBackendAppServiceTest {
             mock.awaitRequestCount("/kilocode/session-host/attachment/wrk_att_test", 1),
             "attachment was not detached",
         )
+        assertEquals(attaches, mock.requestCount(hostedAttachPath), "old hosted owners survived the scope switch")
 
         svc.hosted.retain(hostedSession, "org_1")
         svc.hosted.messages(hostedSession, "org_1")
 
+        assertEquals(attaches + 1, mock.requestCount(hostedAttachPath))
+        assertTrue(mock.lastHostedAttachPath.orEmpty().contains("organizationID=org_1"))
+    }
+
+    @Test
+    fun `same organization reauthorization rebinds hosted owners`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com","name":"Alice"},"balance":null,"currentOrgId":"org_1"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        hostedLive(svc, "org_1")
+        val attaches = mock.requestCount(hostedAttachPath)
+
+        mock.hostedAttach =
+            """{"attachmentID":"wrk_att_next","session":{"providerID":"cloud","sessionID":"ses_cloud"},"expiresAt":${System.currentTimeMillis() + 600_000}}"""
+        svc.setOrganization("org_1")
+
+        assertTrue(mock.awaitFeedClosed(hostedNativeFeed), "retired native stream stayed open")
+        assertTrue(mock.awaitFeedClosed(hostedSystemFeed), "retired system stream stayed open")
+        assertTrue(mock.awaitRequestCount("/kilocode/session-host/attachment/wrk_att_test", 1))
+        assertTrue(mock.awaitFeed("/event?workspace=wrk_att_next"), "replacement native stream did not reopen")
+        assertTrue(mock.awaitFeed("/cloud-agent/event?workspace=wrk_att_next"), "replacement system stream did not reopen")
         assertEquals(attaches + 1, mock.requestCount(hostedAttachPath))
         assertTrue(mock.lastHostedAttachPath.orEmpty().contains("organizationID=org_1"))
     }

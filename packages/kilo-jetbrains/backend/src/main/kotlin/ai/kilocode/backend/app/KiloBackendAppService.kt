@@ -153,6 +153,8 @@ class KiloBackendAppService private constructor(
     private data class ExactAttempt(val id: String, val directory: String?)
     private data class ManagedLogin(val attempt: ExactAttempt, val intent: AccountPublication.Login, var cancelRequested: Boolean = false)
     private data class LoginRead(val revision: Long, val epoch: Long, val reclaim: AccountPublication.Login?)
+    private data class OrganizationRead(val revision: Long, val context: HostedContext?)
+    private data class HostedContext(val account: String, val organization: String?)
     private var managedLogin: ManagedLogin? = null
     private var legacyLogin: AccountPublication.Login? = null
     private var profileSignedOut = false
@@ -1591,12 +1593,13 @@ class KiloBackendAppService private constructor(
     /**
      * Switch the active account context.
      * Pass null for personal account, an organization ID for org context.
-     * A successful switch starts a fresh hosted context; a refused switch changes nothing.
+     * A changed scope starts a fresh hosted context; reselecting the current organization renews its
+     * retired leases without forgetting live owners. A refused selection changes nothing.
      * Returns the updated profile after the switch; null only when the CLI reports nobody signed in.
      */
     suspend fun setOrganization(organizationId: String?): KiloProfile200Response? {
         val http = connection.apiClient ?: throw IllegalStateException("Not connected")
-        val revision = synchronized(loadLock) { accounts.revision }
+        val read = synchronized(loadLock) { OrganizationRead(accounts.revision, context(profile)) }
         val body = JsonObject(
             mapOf("organizationId" to (organizationId?.let { JsonPrimitive(it) } ?: JsonNull)),
         ).toString()
@@ -1618,10 +1621,16 @@ class KiloBackendAppService private constructor(
                 }
             }
         }
-        checkAccountRead(revision)
-        hosted.resetContext()
-        return refreshProfile(revision, strict = true)
+        val same = synchronized(loadLock) {
+            if (!accounts.canPublish(read.revision)) throw AccountSuperseded()
+            read.context != null && context(profile) == read.context && organizationId == read.context.organization
+        }
+        if (same) hosted.rebindContext() else hosted.resetContext()
+        return refreshProfile(read.revision, strict = true)
     }
+
+    private fun context(profile: KiloProfile200Response?): HostedContext? =
+        profile?.let { HostedContext(it.profile.email, it.currentOrgId) }
 
     override fun dispose() {
         shutdown(fast = false)
