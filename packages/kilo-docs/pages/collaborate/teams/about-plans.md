@@ -40,4 +40,4 @@ No credits are included with a Teams or Enterprise plan purchase.
 - **SLA commitments** for support issues
 - **Dedicated support channels** for private, direct communication
 
-**Cost:** [Contact Sales](https://kilo.ai/contact-sales)
+**Cost:** $60 per user per month billed annually, or $72 per user per month billed monthly. Purchase Enterprise seats self-serve from the **Subscriptions** page in your organization.
