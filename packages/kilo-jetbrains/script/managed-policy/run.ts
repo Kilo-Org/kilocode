@@ -356,9 +356,11 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
       )
       await Bun.sleep(100)
     }
-    if (shots?.picker && step < 2) {
-      await shots.picker(step === 0 ? `${id}-picker-before` : `${id}-picker-restricted`)
-      await cmd("settings", "providers")
+    if (headful) {
+      if (shots?.picker && step < 2) {
+        await shots.picker(step === 0 ? `${id}-picker-before` : `${id}-picker-restricted`)
+      }
+      if (step < 2) await cmd("settings", "providers")
     }
     if (restricted) await refresh(initial)
     step += 1

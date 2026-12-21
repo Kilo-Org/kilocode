@@ -56,6 +56,7 @@ function latestPluginZip() {
 
 function mounts(extra: string[] = []) {
   mkdirSync(artifacts, { recursive: true })
+  mkdirSync(join(root, "packages/kilo-jetbrains/.artifacts"), { recursive: true })
   return [
     "-v",
     `${volume}:/state`,

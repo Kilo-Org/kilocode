@@ -695,6 +695,8 @@ class KiloBackendAppServiceTest {
         mock.policyEntered = entered
         mock.policyRelease = release
         val stale = async(Dispatchers.IO) { svc.refreshPolicy() }
+        val seen = mutableListOf<Pair<String, Long?>>()
+        var watch: Job? = null
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS), "the pre-switch policy refresh never reached the server")
             mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_2"}"""
@@ -702,17 +704,30 @@ class KiloBackendAppServiceTest {
             mock.policyEntered = null
             mock.policyRelease = null
             svc.setOrganization("org_2")
+            watch = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+                svc.appState.collect { state ->
+                    if (state is KiloAppState.Ready) {
+                        synchronized(seen) { seen.add(state.data.policy.organization.orEmpty() to state.data.policy.revision) }
+                    }
+                }
+            }
+            val baseline = synchronized(seen) { seen.size }
             release.countDown()
             withTimeout(5_000) {
                 svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_2" }
             }
+            delay(100)
+            val publishedStale = synchronized(seen) {
+                seen.drop(baseline).any { it.first == "org_1" && it.second == 1L }
+            }
+            assertFalse(publishedStale, "the stale org_1 policy revision was published after the organization switch")
         } finally {
             mock.policyEntered = null
             mock.policyRelease = null
             release.countDown()
+            watch?.cancel()
         }
         stale.await()
-        delay(100)
         val state = assertIs<KiloAppState.Ready>(svc.appState.value)
         assertEquals("org_2", state.data.policy.organization)
         assertEquals(2L, state.data.policy.revision)

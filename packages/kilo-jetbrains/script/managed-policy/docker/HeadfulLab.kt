@@ -151,7 +151,7 @@ private class HeadfulLabServer(private val project: Project) {
             }
             val action = text.substringBefore('\t')
             val value = text.substringAfter('\t', "")
-            val timeout = if (action == "ready") 135_000L else 75_000L
+            val timeout = if (action == "ready") 110_000L else 55_000L
             driver.deadline = System.currentTimeMillis() + timeout
             val data = runCatching {
                 runBlocking { withTimeout(timeout) { driver.command(action, value) } }
@@ -359,6 +359,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                     ?: return mapOf("error" to "unknown organization: $value")
                 overlaySwitchFailure = null
                 overlaySwitchJob?.cancel()
+                challenge = null
                 val job = CoroutineScope(Dispatchers.Default).launch {
                     try {
                         val result = service<KiloAppService>().setOrganization(org)
@@ -375,9 +376,12 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 val end = System.currentTimeMillis() + 15_000
                 while (challenge == null && job.isActive && System.currentTimeMillis() < end) pause(50)
                 if (challenge == null) {
+                    val active = job.isActive
+                    if (active) job.cancel()
+                    if (overlaySwitchJob === job) overlaySwitchJob = null
                     overlaySwitchFailure?.let { throw it }
-                    if (!job.isActive) throw IllegalStateException("Organization switch ended before a browser challenge")
-                    throw IllegalStateException("Timed out waiting for the organization browser challenge")
+                    if (active) throw IllegalStateException("Timed out waiting for the organization browser challenge")
+                    throw IllegalStateException("Organization switch ended before a browser challenge")
                 }
                 return mapOf("pending" to "true")
             }

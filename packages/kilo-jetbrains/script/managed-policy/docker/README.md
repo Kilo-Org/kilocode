@@ -104,11 +104,11 @@ host publication on `127.0.0.1`). The loopback lab channel is internal on `127.0
 worktree is mounted read-only at `/work`; only `packages/kilo-jetbrains/.artifacts` is mounted
 read-write.
 
-Compose equivalent (ensure `packages/kilo-jetbrains/.artifacts` exists first; the repository mount is
+Compose equivalent (run from `packages/kilo-jetbrains/`; create `.artifacts` first; the repository mount is
 read-only and only that directory is writable):
 
 ```sh
-mkdir -p packages/kilo-jetbrains/.artifacts
+mkdir -p .artifacts
 docker compose -f script/managed-policy/docker/compose.yaml run --rm lab install --kilo-zip /work/packages/kilo-jetbrains/build/distributions/kilo.jetbrains-7.2.1-rc.20.zip
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab desktop
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab matrix

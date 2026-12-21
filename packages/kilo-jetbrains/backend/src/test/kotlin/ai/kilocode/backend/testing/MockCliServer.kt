@@ -943,7 +943,7 @@ class MockCliServer : AutoCloseable {
                     val entered = policyEntered
                     val gate = policyRelease
                     entered?.countDown()
-                    gate?.await(5, TimeUnit.SECONDS)
+                    gate?.await()
                     respond(output, code, response)
                 }
                 bare == "/permission" && method == "GET" ->

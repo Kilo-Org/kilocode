@@ -16,6 +16,7 @@ const SIZE = "1440x900"
 const POSIX = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 const log = (message: string) => console.log(`[kilo-policy-lab] ${message}`)
+class UsageError extends Error {}
 const check = (condition: unknown, message: string): asserts condition => {
   if (!condition) throw new Error(message)
 }
@@ -444,11 +445,11 @@ export function parse(argv: string[]) {
       options[key] = "true"
       continue
     }
-    if (!schema.values.includes(key)) throw new Error(`Unknown option --${key} for ${command}`)
+    if (!schema.values.includes(key)) throw new UsageError(`Unknown option --${key} for ${command}`)
     const value = argv[index + 1]
-    if (!value || value.startsWith("--")) throw new Error(`Missing value for --${key}`)
+    if (!value || value.startsWith("--")) throw new UsageError(`Missing value for --${key}`)
     if (key === "timeout" && (!/^\d+$/.test(value) || Number(value) <= 0)) {
-      throw new Error(`Invalid --timeout value: ${value}`)
+      throw new UsageError(`Invalid --timeout value: ${value}`)
     }
     options[key] = value
     index += 1
@@ -529,6 +530,22 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
   process.once("SIGTERM", stop)
   let child: ReturnType<typeof Bun.spawn> | undefined
   const artifacts = options.artifacts ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
+  const releaseLock = () => {
+    const lock = join(artifacts, "policy-headful.lock")
+    if (!child || !existsSync(lock)) return
+    let owner = ""
+    try {
+      owner = readFileSync(lock, "utf8").trim()
+    } catch (err) {
+      log(`Could not read lock owner: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    }
+    if (owner !== String(child.pid)) {
+      log(`Keeping lock owned by ${owner || "unknown"} (driver pid ${child.pid})`)
+      return
+    }
+    rmSync(lock, { force: true })
+  }
   try {
     await desktop.start()
     log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
@@ -560,7 +577,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
           await child.exited.catch(() => 0)
         }
       }
-      rmSync(join(artifacts, "policy-headful.lock"), { force: true })
+      releaseLock()
       return 130
     }
     return code ?? 1
@@ -575,7 +592,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
         await child.exited.catch(() => 0)
       }
     }
-    if (halted) rmSync(join(artifacts, "policy-headful.lock"), { force: true })
+    if (halted) releaseLock()
     await desktop.stop()
   }
 }
@@ -616,6 +633,6 @@ if (import.meta.main) {
     })
     .catch((err) => {
       console.error(`[kilo-policy-lab] ${err instanceof Error ? err.message : String(err)}`)
-      process.exit(1)
+      process.exit(err instanceof UsageError ? 2 : 1)
     })
 }

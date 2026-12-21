@@ -1468,7 +1468,9 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
         rpc.state = restricted
         app._state.value = personal.copy(policy = policy)
         flushUntil { edt { panel.top.isVisible } }
-        late.complete(restricted)
+        late.complete(local)
+        flushUntil { late.isCompleted }
+        edt { UIUtil.dispatchAllInvocationEvents() }
         assertTrue(edt { text(panel.top).contains("local inference credentials") })
         edt {
             assertTrue(content(panel).isVisible)

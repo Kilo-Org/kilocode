@@ -919,8 +919,7 @@ class KiloBackendAppService private constructor(
     internal suspend fun refreshPolicy(initial: PolicyDto? = null) = telemetryLock.withLock {
         val conn = connection.state.value as? ConnectionState.Connected ?: return@withLock
         val http = connection.apiClient ?: return@withLock
-        val revision = synchronized(loadLock) { accounts.revision }
-        val generation = synchronized(loadLock) { policyGeneration }
+        val (revision, generation) = synchronized(loadLock) { accounts.revision to policyGeneration }
         val status = initial?.takeIf { it === (_appState.value as? KiloAppState.Ready)?.data?.policy }
             ?: policy(http, conn.port)
         val level = try {
