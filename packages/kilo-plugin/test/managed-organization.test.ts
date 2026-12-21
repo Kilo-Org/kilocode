@@ -94,6 +94,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean }
     revocationPending: false,
     catalogFailure: false,
     policyOrg: undefined as string | undefined,
+    pendingOrg: undefined as string | undefined,
     expected: undefined as string | undefined,
     detail: undefined as string | undefined,
     refusal: undefined as { reason: string; detail?: string } | undefined,
@@ -152,6 +153,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean }
       signal?.throwIfAborted()
     }
     state.org = org
+    state.pendingOrg = undefined
     state.version = `v-${org ?? "personal"}`
     if (state.holdAfterCommit) {
       state.holdAfterCommit.committed.resolve()
@@ -171,7 +173,12 @@ function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean }
     managedGatewayBase: () => `${origin}/api/v1`,
     status: async () =>
       state.signedIn
-        ? { state: "signed_in", displayName: "Fixture", version: state.version }
+        ? {
+            state: "signed_in",
+            displayName: "Fixture",
+            version: state.version,
+            ...(state.pendingOrg ? { pendingOrganizationID: state.pendingOrg } : {}),
+          }
         : { state: "signed_out", version: null },
     legacyAccountPresent: Effect.succeed(input?.auth === "reconnect"),
     authorize: input ? async () => authorization() : unexpected,
@@ -848,6 +855,24 @@ describe("managed organizations", () => {
           state: "signed_in",
           account: { organizationID: orgB, key: `v-${orgB}` },
         })
+      }),
+    ),
+  )
+
+  it.live("authStatus forwards pendingOrganizationID from the managed driver and drops it after switching", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.pendingOrg = orgA
+        const { rpc } = yield* site.start
+        expect(yield* rpc.authStatus({})).toMatchObject({
+          authenticated: true,
+          organizationID: null,
+          uts: { state: "signed_in", pendingOrganizationID: orgA },
+        })
+        yield* rpc["organization.set"]({ organizationID: orgA })
+        const after = yield* rpc.authStatus({})
+        expect(after).toMatchObject({ authenticated: true, organizationID: orgA })
+        expect(after.uts?.state === "signed_in" ? after.uts.pendingOrganizationID : undefined).toBeUndefined()
       }),
     ),
   )

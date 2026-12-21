@@ -92,3 +92,30 @@ export function confirmationCode(instructions: string | undefined): string {
   if (matched) return matched
   return /\s/.test(trimmed) ? "" : trimmed
 }
+
+/** Validated device challenge from a generated OAuth connect response. */
+export function readChallenge(result: {
+  url: string
+  instructions: string
+  time: { expires: number }
+}): { code?: string; verificationUrl: string; expires: number } | undefined {
+  if (
+    typeof result.url !== "string" ||
+    typeof result.instructions !== "string" ||
+    !Number.isFinite(result.time?.expires)
+  )
+    return
+  const fromURL = URL.canParse(result.url) ? new URL(result.url).searchParams.get("code") : null
+  return {
+    code: fromURL ?? result.instructions.match(/code:\s*(\S+)/i)?.[1],
+    verificationUrl: result.url,
+    expires: result.time.expires,
+  }
+}
+
+export function errorText(error: unknown) {
+  if (error instanceof Error) return error.message
+  if (typeof error === "object" && error && "message" in error && typeof error.message === "string")
+    return error.message
+  return String(error)
+}

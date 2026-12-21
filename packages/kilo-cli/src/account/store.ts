@@ -181,6 +181,8 @@ export async function withAccountStore<T>(
         "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
         "CREATE TABLE IF NOT EXISTS window_default (id INTEGER PRIMARY KEY CHECK (id = 1), sub TEXT NOT NULL, org TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS window_session (window TEXT PRIMARY KEY, sub TEXT NOT NULL, sid TEXT NOT NULL, org TEXT) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS account_organization (sub TEXT PRIMARY KEY, org TEXT) STRICT;" +
+        "INSERT OR IGNORE INTO account_organization (sub, org) SELECT sub, org FROM window_default;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -526,6 +528,19 @@ function credentialStore(
     },
     clearWindowOrganization() {
       metadata.run("DELETE FROM window_default")
+    },
+    rememberedOrganization(sub: string) {
+      const row = WindowDefaultRow.safeParse(
+        metadata.query("SELECT org FROM account_organization WHERE sub = ?").get(sub),
+      ).data
+      return row ? { org: row.org } : undefined
+    },
+    rememberAccountOrganization(sub: string, org: string | null) {
+      const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      metadata.run(
+        "INSERT INTO account_organization (sub, org) VALUES (?, ?) ON CONFLICT(sub) DO UPDATE SET org = excluded.org",
+        [sub, value],
+      )
     },
     windowSessionOrganization(window: string, sub: string, sid: string) {
       const id = z.uuid().safeParse(window).data?.toLowerCase()

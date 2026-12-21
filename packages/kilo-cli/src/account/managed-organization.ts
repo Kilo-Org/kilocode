@@ -58,15 +58,25 @@ export type LoginOutcome = {
   organizations: { id: string; name?: string }[]
 }
 
-// Only a fresh login adopts the issuer default silently. An org needing SSO is reported so an interactive login can
-// ask for it explicitly; background enrollment keeps the personal record.
-export async function loginRecord(oauth: AccountClient, grant: Grant, signal: AbortSignal) {
-  const { policy } = await loginOutcome(oauth, grant, signal)
+// Only a fresh login adopts the remembered or issuer default silently. An org needing SSO is reported so an
+// interactive login can ask for it explicitly; background enrollment keeps the personal record.
+export async function loginRecord(
+  oauth: AccountClient,
+  grant: Grant,
+  signal: AbortSignal,
+  preferred?: string | null,
+) {
+  const { policy } = await loginOutcome(oauth, grant, signal, preferred)
   return { phase: "active" as const, grant, policy }
 }
 
-export async function loginOutcome(oauth: AccountClient, grant: Grant, signal: AbortSignal): Promise<LoginOutcome> {
-  const outcome = await loginPolicy(oauth, grant, signal).catch((error: unknown): LoginOutcome => {
+export async function loginOutcome(
+  oauth: AccountClient,
+  grant: Grant,
+  signal: AbortSignal,
+  preferred?: string | null,
+): Promise<LoginOutcome> {
+  const outcome = await loginPolicy(oauth, grant, signal, preferred).catch((error: unknown): LoginOutcome => {
     signal.throwIfAborted()
     if (error instanceof AccountError || error instanceof ManagedAccountError) return { organizations: [] }
     throw error
@@ -75,7 +85,12 @@ export async function loginOutcome(oauth: AccountClient, grant: Grant, signal: A
   return outcome
 }
 
-async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal): Promise<LoginOutcome> {
+async function loginPolicy(
+  oauth: AccountClient,
+  grant: Grant,
+  signal: AbortSignal,
+  preferred?: string | null,
+): Promise<LoginOutcome> {
   const resolve = oauth.organizations ?? oauth.clientContext
   if (!resolve || !oauth.silentPolicy) return { organizations: [] }
   const context = await resolve(grant, signal, true)
@@ -85,11 +100,14 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
   const org =
     state.lockedOrganizationId ??
     (profile &&
-      KiloProfile.defaultOrganizationID({
-        ...profile,
-        organizations: profile.organizations ?? [],
-        hasPersonalAccount: state.hasPersonalAccount,
-      }))
+      KiloProfile.defaultOrganizationID(
+        {
+          ...profile,
+          organizations,
+          hasPersonalAccount: state.hasPersonalAccount,
+        },
+        preferred,
+      ))
   if (!org) return { organizations }
   const enrollment = verifyContext(context, org, signal)
   const policy = await silentOrganizationPolicy(oauth, grant, org, signal)
@@ -331,6 +349,8 @@ export interface OrganizationDeps {
   windowVersion(handle: string, policy: PolicyGrant | undefined): string
   /** The in-memory window policy bound to this handle, resolving the startup selection on first use. */
   windowPolicy(sig: AbortSignal, handle: string): Promise<PolicyGrant | undefined>
+  /** Clears any post-login pending organization once the user makes an explicit selection. */
+  onOrganizationSelected?(): void
 }
 
 type WindowSwitch = {
@@ -415,6 +435,22 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     if (selected) await store.cachePolicy?.(selected).catch(() => undefined)
   }
 
+  async function journalPublishPolicies(
+    store: AccountStore,
+    grant: Grant,
+    livePolicy: PolicyGrant | undefined,
+    policy: PolicyGrant | undefined,
+  ) {
+    if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
+    // A silent grant shares the primary refresh: journaling or caching it would later revoke the primary
+    // account grant when switching away or retiring orphans, so silent grants never enter either ledger.
+    const previous = livePolicy?.refresh === grant.refresh ? undefined : livePolicy
+    const selected = policy?.refresh === grant.refresh ? undefined : policy
+    if (previous) await store.rememberPolicy(previous)
+    if (selected && selected.sid !== livePolicy?.sid) await store.rememberPolicy(selected)
+    return { previous, selected }
+  }
+
   function publishSelection(
     grant: Grant,
     handleVersion: string,
@@ -431,19 +467,15 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         if (live?.phase !== "active" || live.grant.refresh !== grant.refresh)
           throw new ManagedAccountError("account_busy")
         if (fromCache) await assertCachedCurrent(store, grant, live.policy, policy, sig)
-        if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
-        // A silent grant shares the primary refresh: journaling or caching it would later revoke the primary
-        // account grant when switching away or retiring orphans, so silent grants never enter either ledger.
-        const previous = live.policy?.refresh === grant.refresh ? undefined : live.policy
-        const selected = policy?.refresh === grant.refresh ? undefined : policy
-        if (previous) await store.rememberPolicy(previous)
-        if (selected && selected.sid !== live.policy?.sid) await store.rememberPolicy(selected)
+        const { previous, selected } = await journalPublishPolicies(store, grant, live.policy, policy)
         const handle = await store.write(
           { phase: "active", grant, ...(policy ? { policy } : {}) },
           sig,
           meta.legacyCleanup ?? undefined,
         )
+        store.rememberAccountOrganization?.(grant.sub, policy?.org ?? null)
         await cachePublishedPolicies(store, previous, selected)
+        deps.onOrganizationSelected?.()
         const account = deps.activeAccount(liveOauth, grant, handle, policy)
         deps.setCached({ ...account, session: deps.getCached()?.session })
         return account
@@ -528,6 +560,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
           if (interactive) await store.cachePolicy?.(interactive)
           if (deps.windowID) store.rememberWindowSessionOrganization?.(deps.windowID, grant.sub, grant.sid, org)
           store.rememberWindowOrganization?.(grant.sub, org)
+          store.rememberAccountOrganization?.(grant.sub, org)
         }),
       )
       .catch(() => undefined)
@@ -762,8 +795,10 @@ export function createOrganizationActions(deps: OrganizationDeps) {
           const meta = await store.metadata()
           if (meta.revoking || meta.handle !== input.handleVersion) throw new ManagedAccountError("account_busy")
           store.clearWindowOrganization?.()
+          store.rememberAccountOrganization?.(input.grant.sub, null)
         }),
       )
+      deps.onOrganizationSelected?.()
       return {
         organization: null,
         accountVersion: deps.activeAccount(input.oauth, input.grant, input.handleVersion).accountVersion,

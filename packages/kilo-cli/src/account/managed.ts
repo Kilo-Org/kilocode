@@ -22,7 +22,7 @@ import {
   discardEnrollment,
   organizationRefusal,
   revokePolicyGrants,
-  revokeStoredPolicies,
+  signOutAccount,
   type AccountClient,
   type AccountStore,
   type ActiveAccount,
@@ -40,7 +40,7 @@ import {
   type ProfileSession,
   type StoredAccountRecord,
 } from "./managed-shared"
-import { createOrganizationActions, loginRecord } from "./managed-organization"
+import { createOrganizationActions, loginOutcome } from "./managed-organization"
 import { createOrganizationAttempts } from "./managed-organization-attempt"
 import { createGatewayActions } from "./managed-gateway"
 import { createWindowScope } from "./managed-window"
@@ -82,6 +82,7 @@ export function createManagedAccount(
   let revision = 0
   let generation = 0
   let cached: CachedAccount | undefined
+  let pendingOrg: { handle: string; sub: string; sid: string; org: string } | undefined
   let retryAt = 0
   let tail = Promise.resolve()
   // Window scope: this process's organization is the in-memory window policy (see managed-window.ts), bound to the
@@ -162,8 +163,22 @@ export function createManagedAccount(
   }
 
   function applyWindowPolicy(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined) {
+    pendingOrg = undefined
     scope.apply(ticket, handle, grant, policy)
     if (cached) cached = overlay(cached) ?? cached
+  }
+
+  function pendingOrganizationFor(account: ActiveAccount): string | undefined {
+    if (!pendingOrg) return undefined
+    if (
+      pendingOrg.handle !== account.handle ||
+      pendingOrg.sub !== account.grant.sub ||
+      pendingOrg.sid !== account.grant.sid
+    ) {
+      pendingOrg = undefined
+      return undefined
+    }
+    return account.policy ? undefined : pendingOrg.org
   }
 
   function cachedFor(live: AccountMetadata) {
@@ -305,12 +320,20 @@ export function createManagedAccount(
       if (input.expected !== undefined && acquired.sub !== input.expected)
         throw new ManagedAccountError("account_mismatch")
       if (!input.reconnect && (await legacyPresent?.())) throw new ManagedAccountError("account_mismatch")
-      const login = await loginRecord(oauth, acquired, input.signal)
-      const handle = await store.write(login, input.signal, legacyCleanup)
+      const preferred = store.rememberedOrganization?.(acquired.sub)?.org
+      const login = await loginOutcome(oauth, acquired, input.signal, preferred)
+      const handle = await store.write(
+        { phase: "active", grant: acquired, policy: login.policy },
+        input.signal,
+        legacyCleanup,
+      )
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
-      scope.drop()
+      scope.reset()
+      pendingOrg = login.interactionRequired
+        ? { handle, sub: acquired.sub, sid: acquired.sid, org: login.interactionRequired.org }
+        : undefined
       cached = {
         oauth,
         grant: acquired,
@@ -418,10 +441,18 @@ export function createManagedAccount(
           if (meta.revoking || record?.phase !== "verifying" || record.grant.refresh !== awarded.grant.refresh)
             throw new ManagedAccountError("account_busy")
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
-          const login = await loginRecord(oauth, awarded.grant, signal)
-          const published = await store.write(login, signal, awarded.legacyCleanup)
+          const preferred = store.rememberedOrganization?.(awarded.grant.sub)?.org
+          const login = await loginOutcome(oauth, awarded.grant, signal, preferred)
+          const published = await store.write(
+            { phase: "active", grant: awarded.grant, policy: login.policy },
+            signal,
+            awarded.legacyCleanup,
+          )
           if (attempt === awarded) {
-            scope.drop()
+            scope.reset()
+            pendingOrg = login.interactionRequired
+              ? { handle: published, sub: awarded.grant.sub, sid: awarded.grant.sid, org: login.interactionRequired.org }
+              : undefined
             const accountVersion = scope.version(published, login.policy)
             cached = {
               oauth,
@@ -553,6 +584,7 @@ export function createManagedAccount(
     meta: AccountMetadata,
   ): ManagedStatusSnapshot {
     const organizationID = account.policy?.org ?? null
+    const pendingOrganizationID = pendingOrganizationFor(account)
     return {
       state: "signed_in",
       displayName: session.profile.name ?? session.profile.email,
@@ -566,6 +598,7 @@ export function createManagedAccount(
       ...(meta.legacyCleanup && meta.legacyCleanup.database === legacy?.database
         ? { cleanupPending: true as const }
         : {}),
+      ...(pendingOrganizationID === undefined ? {} : { pendingOrganizationID }),
     }
   }
 
@@ -662,6 +695,7 @@ export function createManagedAccount(
           displayName: snap.displayName,
           version: snap.version,
           ...(snap.cleanupPending ? { cleanupPending: true as const } : {}),
+          ...(snap.pendingOrganizationID === undefined ? {} : { pendingOrganizationID: snap.pendingOrganizationID }),
         }
       case "signed_out":
         return snap.version === null ? { state: "signed_out", version: null } : { state: "signed_out" }
@@ -871,49 +905,12 @@ export function createManagedAccount(
 
 
 
-  function revocationTargets(record: StoredAccountRecord | undefined) {
-    if (!record || record.phase === "enrolling") return { refresh: undefined, policy: undefined, fence: false }
-    if (record.phase === "verifying") return { refresh: record.grant.refresh, policy: undefined, fence: true }
-    const refresh = record.phase === "active" ? record.grant.refresh : record.refresh
-    const policy = record.policy?.refresh !== refresh ? record.policy : undefined
-    return { refresh, policy, fence: record.phase === "active" }
-  }
-
-  // The durable half of sign-out, run under the store lock: fence, revoke the primary grant (and any non-silent
-  // policy grant) at the issuer, then clear. A silent live policy shares the primary refresh, revoked here once.
-  async function signOut(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
-    const record: StoredAccountRecord | undefined = await store.read(signal)
-    const { refresh, policy, fence } = revocationTargets(record)
-    if (fence && refresh) {
-      // Durable metadata fence before the issuer call and before the native write, so a
-      // failed native write still leaves another process reading this grant as revoking.
-      await store.fenceRevocation()
-      try {
-        await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
-      } catch {
-        // The fence is durable; continue to the issuer revocation.
-      }
-    }
-    oauth.forget()
-    if (refresh) {
-      try {
-        await oauth.revoke(refresh, signal)
-      } catch {
-        throw new ManagedAccountError("revocation_pending")
-      }
-    }
-    const recovery = await revokeStoredPolicies(store, oauth, signal, policy, refresh)
-    if (recovery !== "complete") throw new ManagedAccountError("revocation_pending")
-    const completed =
-      record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
-    await store.clear(signal, completed)
-  }
-
   function logout(signal: AbortSignal): Promise<void> {
     if (attempt.kind === "sign_out") return attempt.promise
     revision++
     generation++
     cached = undefined
+    pendingOrg = undefined
     // Re-signing in this window starts from the shared selection, never a stale startup or in-window choice.
     scope.reset()
     if (attempt.kind === "sign_in" || attempt.kind === "confirm") attempt.controller.abort()
@@ -923,7 +920,7 @@ export function createManagedAccount(
       if (signal.aborted) throw new ManagedAccountError("cancelled")
       // Hold the cross-process store lock through issuer revocation and clear. A process that
       // starts a new sign-in cannot acquire the same store until this logout has finished.
-      await local.run((store, oauth) => signOut(store, oauth, signal))
+      await local.run((store, oauth) => signOutAccount(store, oauth, signal))
     })
     promise = work
       .catch((error: unknown) => {
@@ -966,6 +963,9 @@ export function createManagedAccount(
     windowEvictable: (ticket, sid) => scope.evictable(ticket, sid),
     windowVersion: (handle, policy) => scope.version(handle, policy),
     windowPolicy: (sig, handle) => scope.policyFor(sig, handle),
+    onOrganizationSelected: () => {
+      pendingOrg = undefined
+    },
   })
   const { policyToken, autoRoutingToken, autoRoutingFetch, gatewayFetch, authorizeGateway } = createGatewayActions({
     ...sharedDeps,

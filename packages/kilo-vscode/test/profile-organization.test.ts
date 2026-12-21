@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { ProfileData } from "../webview-ui/src/v2/profile-account"
 import {
   createOrganizationSwitch,
+  pendingLoginOrganization,
   PERSONAL_SELECTION,
   type OrganizationSwitchHost,
 } from "../webview-ui/src/v2/profile-organization"
@@ -239,5 +240,35 @@ describe("organization device challenge", () => {
     const phase = switcher.state()
     expect(phase.kind).toBe("failed")
     if (phase.kind === "failed") expect(phase.message).toBe("")
+  })
+})
+
+describe("pendingLoginOrganization", () => {
+  const orgA = "11111111-aaaa-3333-bbbb-555555555555"
+  const orgB = "22222222-cccc-3333-dddd-666666666666"
+  const data = (organizationID: string | null) => ({
+    profile: {
+      email: "a@example.test",
+      organizations: [{ id: orgA, name: "Acme" }],
+      hasPersonalAccount: true,
+      organizationID,
+      accountVersion: "v1",
+    },
+    balance: null,
+    kiloPass: null,
+  })
+  const signedIn = (pendingOrganizationID?: string) => ({
+    authenticated: true,
+    organizationID: null,
+    server: "uts",
+    uts: { state: "signed_in" as const, displayName: "A", version: "v1", ...(pendingOrganizationID ? { pendingOrganizationID } : {}) },
+  })
+
+  test("returns the pending SSO organization only when Personal is active and the profile offers it", () => {
+    expect(pendingLoginOrganization(data(null), signedIn(orgA))).toBe(orgA)
+    expect(pendingLoginOrganization(data(orgA), signedIn(orgA))).toBeUndefined()
+    expect(pendingLoginOrganization(data(null), signedIn(orgB))).toBeUndefined()
+    expect(pendingLoginOrganization(data(null), signedIn())).toBeUndefined()
+    expect(pendingLoginOrganization(data(null), undefined)).toBeUndefined()
   })
 })

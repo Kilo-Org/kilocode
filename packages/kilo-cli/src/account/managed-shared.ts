@@ -44,7 +44,14 @@ export type ManagedFailure =
 export type ManagedStatus =
   | { state: "signed_out"; version?: null }
   | { state: "pending" }
-  | { state: "signed_in"; displayName: string; version: string; cleanupPending?: true }
+  | {
+      state: "signed_in"
+      displayName: string
+      version: string
+      cleanupPending?: true
+      /** Default or remembered organization from login that still needs interactive (SSO) approval. */
+      pendingOrganizationID?: string
+    }
   | { state: "failed"; reason: ManagedFailure; retryAfterSeconds?: number }
 
 /** One coherent snapshot: status, account version, display name, and organization from the same generation. */
@@ -59,6 +66,8 @@ export type ManagedStatusSnapshot =
       /** Who inference bills (`accountIdentityFor`); stable across store rewrites of the same account. */
       identity: string
       cleanupPending?: true
+      /** Default or remembered organization from login that still needs interactive (SSO) approval. */
+      pendingOrganizationID?: string
     }
   | { state: "failed"; reason: ManagedFailure; organizationID: null; retryAfterSeconds?: number }
 
@@ -280,6 +289,9 @@ export interface AccountStore {
   windowOrganization?(sub: string): { org: string | null } | undefined
   rememberWindowOrganization?(sub: string, org: string | null): void
   clearWindowOrganization?(): void
+  /** Last confirmed organization for this subject, kept across sign-out so re-login restores it. */
+  rememberedOrganization?(sub: string): { org: string | null } | undefined
+  rememberAccountOrganization?(sub: string, org: string | null): void
   windowSessionOrganization?(window: string, sub: string, sid: string): { org: string | null } | undefined
   rememberWindowSessionOrganization?(window: string, sub: string, sid: string, org: string | null): void
   policyRevocations?(
@@ -553,4 +565,48 @@ export async function revokeStoredPolicies(
     },
     primary,
   )
+}
+
+function revocationTargets(record: StoredAccountRecord | undefined) {
+  if (!record || record.phase === "enrolling") return { refresh: undefined, policy: undefined, fence: false }
+  if (record.phase === "verifying") return { refresh: record.grant.refresh, policy: undefined, fence: true }
+  const refresh = record.phase === "active" ? record.grant.refresh : record.refresh
+  const policy = record.policy?.refresh !== refresh ? record.policy : undefined
+  return { refresh, policy, fence: record.phase === "active" }
+}
+
+/**
+ * The durable half of sign-out, run under the store lock: preserve any active organization choice for re-login,
+ * fence, revoke the primary grant (and any non-silent policy grant) at the issuer, then clear. A silent live
+ * policy shares the primary refresh, revoked here once.
+ */
+export async function signOutAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
+  const record: StoredAccountRecord | undefined = await store.read(signal)
+  if (record?.phase === "active" && record.policy && store.rememberedOrganization?.(record.grant.sub) === undefined) {
+    store.rememberAccountOrganization?.(record.grant.sub, record.policy.org)
+  }
+  const { refresh, policy, fence } = revocationTargets(record)
+  if (fence && refresh) {
+    // Durable metadata fence before the issuer call and before the native write, so a
+    // failed native write still leaves another process reading this grant as revoking.
+    await store.fenceRevocation()
+    try {
+      await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
+    } catch {
+      // The fence is durable; continue to the issuer revocation.
+    }
+  }
+  oauth.forget()
+  if (refresh) {
+    try {
+      await oauth.revoke(refresh, signal)
+    } catch {
+      throw new ManagedAccountError("revocation_pending")
+    }
+  }
+  const recovery = await revokeStoredPolicies(store, oauth, signal, policy, refresh)
+  if (recovery !== "complete") throw new ManagedAccountError("revocation_pending")
+  const completed =
+    record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
+  await store.clear(signal, completed)
 }

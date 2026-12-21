@@ -245,6 +245,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
           await drainPolicies(undefined)
           await store.clear(signal, "enrollment_abandoned")
         } else {
+          if (record.phase === "active" && record.policy && !store.rememberedOrganization(record.grant.sub))
+            store.rememberAccountOrganization(record.grant.sub, record.policy.org)
           const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
           // A silent live policy shares the primary refresh revoked below; never revoke it twice.
           const livePolicy = record.phase === "active" || record.phase === "revoking" ? record.policy : undefined
@@ -366,7 +368,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
           verifying = true
           cleanup = await verifyReconnect(expected, grant)
           signal.throwIfAborted()
-          login = await loginOutcome(oauth, grant, signal)
+          const preferred = store.rememberedOrganization(grant.sub)?.org
+          login = await loginOutcome(oauth, grant, signal, preferred)
           await store.write({ phase: "active", grant, policy: login.policy }, signal, cleanup)
         } catch (error) {
           if (verifying) await store.fenceRevocation().catch(() => undefined)

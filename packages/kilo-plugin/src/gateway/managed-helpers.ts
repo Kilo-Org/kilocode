@@ -34,6 +34,8 @@ export type ManagedAccountStatus =
       readonly version?: string
       /** D312: a reconnect published the account but the exact legacy row removal has not succeeded yet. */
       readonly cleanupPending?: boolean
+      /** Default or remembered organization from login that still needs interactive (SSO) approval. */
+      readonly pendingOrganizationID?: string
     }
   | { readonly state: "failed"; readonly reason: string; readonly retryAfterSeconds?: number }
 
@@ -52,6 +54,7 @@ export type ManagedStatusSnapshot =
        */
       readonly identity?: string
       readonly cleanupPending?: boolean
+      readonly pendingOrganizationID?: string
     }
   | { readonly state: "failed"; readonly reason: string; readonly organizationID: null; readonly retryAfterSeconds?: number }
 
@@ -209,6 +212,9 @@ export function snapshotStatus(snapshot: ManagedStatusSnapshot): ManagedAccountS
         displayName: snapshot.displayName,
         version: snapshot.version,
         ...(snapshot.cleanupPending === undefined ? {} : { cleanupPending: snapshot.cleanupPending }),
+        ...(snapshot.pendingOrganizationID === undefined
+          ? {}
+          : { pendingOrganizationID: snapshot.pendingOrganizationID }),
       }
     case "failed":
       return {

@@ -1457,6 +1457,25 @@ test("a fresh login reports the SSO organization still needing approval, and the
   state.context = issuerContext({ enrolled: [{ id: sso, managed: true }], hasPersonal: false })
   const orgOnlyOutcome = await loginOutcome(withSilent, grant, signal)
   expect(orgOnlyOutcome.interactionRequired).toMatchObject({ org: sso, required: true })
+  // A remembered preferred organization is restored as interactionRequired even without a backend default.
+  state.context = issuerContext({ enrolled: [{ id: sso, managed: true }, { id: other, managed: false }] })
+  expect((await loginOutcome(withSilent, grant, signal, sso)).interactionRequired).toEqual({
+    org: sso,
+    name: "Organization",
+    required: false,
+  })
+  // A preferred organization that is listed on profile but no longer enrolled falls back cleanly instead of failing.
+  const unenrolled = randomUUID()
+  const partial = issuerContext({
+    enrolled: [{ id: sso, managed: true }],
+    profileOrgs: [unenrolled, sso],
+  })
+  state.context = partial.profile ? { ...partial, profile: { ...partial.profile, selectedOrganizationId: sso } } : partial
+  expect((await loginOutcome(withSilent, grant, signal, unenrolled)).interactionRequired).toEqual({
+    org: sso,
+    name: "Organization",
+    required: false,
+  })
   // Without an issuer context the login still succeeds with nothing to report.
   state.context = undefined
   expect(await loginOutcome(withSilent, grant, signal)).toEqual({ organizations: [] })
