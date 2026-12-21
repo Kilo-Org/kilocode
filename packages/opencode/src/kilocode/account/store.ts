@@ -138,12 +138,12 @@ async function acquireInProcessLock(lockPath: string, deadline: number, busyMess
  * The kernel releases the lock automatically if a holder exits or crashes, so there are no stale-lock races.
  */
 export async function withVaultKeyLock<T>(vault: string, run: () => Promise<T>): Promise<T> {
-  await privateDirectory(vault)
   const lockPath = join(vault, ".key.lock.sqlite")
   const busyMessage = "Another Kilo process is creating the account vault key"
   const deadline = performance.now() + VAULT_LOCK_WAIT_MS
   const releaseInProcess = await acquireInProcessLock(lockPath, deadline, busyMessage)
   try {
+    await privateDirectory(vault)
     await protect(lockPath)
     const db = openDb(lockPath)
     try {
@@ -310,20 +310,20 @@ export async function withAccountStore<T>(
   select?: (saved: AccountBackend | null) => Promise<{ name: AccountBackend; factory: KeyringFactory }>,
   lockTimeoutMs = ACCOUNT_LOCK_WAIT_MS,
 ) {
-  if (process.platform === "win32") windowsAccountDirectory(dir, true)
-  else {
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-    const stat = await lstat(dir)
-    if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-      throw new AccountError("Kilo account directory is not private", "store_unavailable")
-    }
-  }
   const lockPath = join(dir, env + ".lock.sqlite")
   const busyMessage = "Another Kilo account operation is running"
   const boundedTimeout = Number.isFinite(lockTimeoutMs) && lockTimeoutMs >= 0 ? lockTimeoutMs : ACCOUNT_LOCK_WAIT_MS
   const deadline = performance.now() + boundedTimeout
   const releaseInProcess = await acquireInProcessLock(lockPath, deadline, busyMessage)
   try {
+    if (process.platform === "win32") windowsAccountDirectory(dir, true)
+    else {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      const stat = await lstat(dir)
+      if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+        throw new AccountError("Kilo account directory is not private", "store_unavailable")
+      }
+    }
     await protect(lockPath)
     using lock = openDb(lockPath)
     // Poll with async yields instead of a synchronous SQLite busy_timeout so lock contention never stalls the event loop.
