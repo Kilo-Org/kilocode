@@ -125,6 +125,7 @@ class MockCliServer : AutoCloseable {
     @Volatile var telemetryGate: CountDownLatch? = null
     @Volatile var telemetryStatus = 200
     @Volatile var telemetryAllowed = true
+    val captured = CompletableDeferred<String>()
     @Volatile var lastWorkspaceConfigPatchPath: String? = null
     @Volatile var lastWorkspaceConfigPatchBody: String? = null
     @Volatile var lastOrganizationSetBody: String? = null
@@ -323,6 +324,7 @@ class MockCliServer : AutoCloseable {
     @Volatile var permissionRulesStatus = 200
     @Volatile var permissionAccepted = true
     @Volatile var policy = """{"status":"personal"}"""
+    @Volatile var policyStatus = 200
     @Volatile var questionReplyStatus = 200
     @Volatile var questionRejectStatus = 200
     @Volatile var lastPermissionReplyPath: String? = null
@@ -600,6 +602,10 @@ class MockCliServer : AutoCloseable {
                     config = mergeConfig(config, body)
                     respond(output, configStatus, config)
                 }
+                bare == "/telemetry/capture" && method == "POST" -> {
+                    captured.complete(body)
+                    respond(output, 200, "true")
+                }
                 bare == "/telemetry/level" && telemetryStatus != 200 -> respond(output, telemetryStatus, "{}")
                 bare == "/telemetry/level" && method == "GET" -> {
                     val prefs = JSON.parseToJsonElement(config).jsonObject["experimental"] as? JsonObject
@@ -723,7 +729,9 @@ class MockCliServer : AutoCloseable {
                 }
                 bare == "/kilo/organization" && method == "DELETE" -> {
                     lastOrganizationCancel = path
-                    respond(output, 200, "true")
+                    cancelEntered?.countDown()
+                    cancelRelease?.await()
+                    respond(output, cancelStatus, cancelBody)
                 }
                 path == "/global/event" -> handleSse(output, latch)
                 bare in setOf("/event", "/cloud-agent/event") -> {
@@ -922,7 +930,7 @@ class MockCliServer : AutoCloseable {
                     statusGate?.await()
                     respond(output, sessionStatusesStatus, sessionStatuses)
                 }
-                bare == "/permission/policy" && method == "GET" -> respond(output, 200, policy)
+                bare == "/permission/policy" && method == "GET" -> respond(output, policyStatus, policy)
                 bare == "/permission" && method == "GET" ->
                     respond(output, pendingPermissionsStatuses.poll() ?: pendingPermissionsStatus, pendingPermissions)
                 bare == "/question" && method == "GET" ->

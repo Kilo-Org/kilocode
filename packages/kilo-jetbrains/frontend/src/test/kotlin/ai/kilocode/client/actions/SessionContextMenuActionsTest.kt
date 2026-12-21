@@ -260,6 +260,19 @@ class SessionContextMenuActionsTest : SessionUiTestBase() {
         assertTrue(Toggleable.isSelected(event.presentation))
     }
 
+    fun `test auto approve action stays visible but rejects changes when policy disables it`() {
+        val actions = Fake(id = "ses_test", automatic = false)
+        val action = SessionAutoApproveAction()
+        val event = event(action, actions)
+
+        ActionUtil.updateAction(action, event)
+        assertTrue(event.presentation.isVisible)
+        assertFalse(event.presentation.isEnabled)
+
+        action.setSelected(event, true)
+        assertTrue(actions.autos.isEmpty())
+    }
+
     fun `test auto approve action hidden for readonly session`() {
         val action = SessionAutoApproveAction()
         val event = event(action, Fake(id = "ses_test", readonly = true))
@@ -616,8 +629,8 @@ class SessionContextMenuActionsTest : SessionUiTestBase() {
         override val forkable: Boolean = false,
         override val board: Boolean = false,
         auto: Boolean = false,
+        override val automatic: Boolean = true,
     ) : SessionActions {
-        override val automatic = true
         // Backing field rather than `override var auto`: a var would generate setAuto(Z)V and clash
         // with the interface's own setAuto.
         private var state = auto

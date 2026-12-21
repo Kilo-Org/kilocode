@@ -1597,7 +1597,7 @@ object KiloCliDataParser {
         val sid = obj.str("sessionID") ?: return null
         val permission = obj.str("permission") ?: return null
         val patterns = obj["patterns"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
-        val managed = obj["managed"]?.let {
+        val managed = obj["managed"]?.takeUnless { it is JsonNull }?.let {
             ManagedPermissionDto((it.obj()?.get("revision") as? JsonPrimitive)?.longOrNull)
         }
         val metaObj = obj["metadata"].obj()

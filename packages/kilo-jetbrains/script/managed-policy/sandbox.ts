@@ -26,8 +26,9 @@ export function directory() {
 }
 
 // Do not rely on proxy environment variables: the IDE and the signed Core have their own network stacks.
-export function sandbox(root: string, ide: string) {
+export function sandbox(root: string, ide: string, ...tools: string[]) {
   check(process.platform === "darwin", "Local policy lab requires macOS sandbox-exec")
+  const executables = [process.execPath, ...tools].map((file) => `(literal ${JSON.stringify(realpathSync(file))})`)
   return [
     "/usr/bin/sandbox-exec",
     "-p",
@@ -43,8 +44,21 @@ export function sandbox(root: string, ide: string) {
                       (global-name "com.apple.security.agent"))
     (deny file-write*)
     (allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null"))
-    (deny file-read-data (subpath "/Users"))
-    (allow file-read-data (subpath ${JSON.stringify(root)}) (subpath ${JSON.stringify(ide)}) (literal ${JSON.stringify(process.execPath)}))`,
+    (deny file-read-data)
+    (allow file-read-data
+      (subpath ${JSON.stringify(root)}) (subpath ${JSON.stringify(ide)})
+      ${executables.join(" ")}
+      ; macOS libignition opens / for openat(2). This literal grants no descendants.
+      (literal "/") (literal "/System/Library/CoreServices/SystemVersion.plist")
+      ; jspawnhelper enumerates its own open descriptors or falls back to closing every possible fd.
+      (literal "/dev/fd")
+      ; Headless Swing uses the macOS system UI fonts for labels and buttons.
+      (literal "/System/Library/Fonts/SFNS.ttf") (literal "/System/Library/Fonts/LucidaGrande.ttc")
+      (literal "/System/Library/Fonts/Helvetica.ttc") (literal "/System/Library/Fonts/HelveticaNeue.ttc")
+      ; Core uses ICU for Intl.Segmenter and Date. The data versions vary by macOS release.
+      (regex #"^/usr/share/icu/icudt[0-9]+[lb][.]dat$")
+      (regex #"^/private/var/db/timezone/(tz/[^/]+/)?icutz/icutz[0-9]+[lb][.]dat$")
+      (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))`,
   ]
 }
 
@@ -88,7 +102,7 @@ export async function prepare(root: string, shell: "/bin/bash" | "/bin/zsh") {
   const launch = info.launch[0]
   const java = resolve(ide, "Resources", launch.javaExecutablePath)
   const boot = launch.bootClassPathJarNames.map((jar: string) => join(ide, "lib", jar)).join(":")
-  const guard = sandbox(root, ide)
+  const setup = sandbox(root, ide)
   const env = { HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root, PATH: path, LANG: "en_US.UTF-8" }
   const plugins = join(root, "plugins")
   const classes = join(root, "classes")
@@ -119,7 +133,7 @@ export async function prepare(root: string, shell: "/bin/bash" | "/bin/zsh") {
   mkdirSync(target, { recursive: true })
   await unpack(archive, join(target, "bin"))
   writeFileSync(join(target, ".complete"), `sha256:${digest}\n`)
-  const actual = await run([...guard, binary, "--version"], root, env, "release binary")
+  const actual = await run([...setup, binary, "--version"], root, env, "release binary")
   check(actual === version, "Unexpected Core version")
 
   // Compile the test-only starter against the installed archive, never Gradle class directories.
@@ -129,7 +143,7 @@ export async function prepare(root: string, shell: "/bin/bash" | "/bin/zsh") {
   const jars = [...new Bun.Glob("*.jar").scanSync({ cwd: modules, absolute: true })]
   await run(
     [
-      ...guard,
+      ...setup,
       java,
       `-Djava.io.tmpdir=${root}`,
       `-Duser.home=${root}`,
@@ -155,8 +169,9 @@ export async function prepare(root: string, shell: "/bin/bash" | "/bin/zsh") {
   await run(["/usr/bin/zip", "-qr", join(lib, "policy.jar"), "."], classes, env, "starter packaging")
   const args = launch.additionalJvmArguments.map((arg: string) => arg.replaceAll("$APP_PACKAGE/Contents", ide))
   // Resolve the developer tool once. Under sandbox-exec the system git shim can cost 500 ms per call.
-  const git = await run(["/usr/bin/xcrun", "--no-cache", "--find", "git"], root, env, "system Git lookup")
+  const git = realpathSync(await run(["/usr/bin/xcrun", "--no-cache", "--find", "git"], root, env, "system Git lookup"))
   check(/^\/(Applications|Library)\/.+\/usr\/bin\/git$/.test(git), "Expected a local developer Git installation")
+  const guard = sandbox(root, ide, git, shell, "/bin/sh")
   const evidence = {
     plugin,
     zip: await hash(artifact),
@@ -206,6 +221,78 @@ async function* replies(stream: ReadableStream<Uint8Array>) {
 }
 
 export type Command = (action: string, value?: string) => Promise<Record<string, string>>
+
+async function within<T>(task: Promise<T>, ms: number) {
+  const timeout = Promise.withResolvers<undefined>()
+  const timer = setTimeout(() => timeout.resolve(undefined), ms)
+  try {
+    return await Promise.race([task, timeout.promise])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function terminate(child: Bun.PipedSubprocess, grace: number) {
+  if (child.exitCode != null || child.signalCode != null) return
+  child.kill("SIGTERM")
+  if ((await within(child.exited, grace)) != null) return
+  child.kill("SIGKILL")
+  if ((await within(child.exited, grace)) != null) return
+  child.unref()
+  throw new Failure("IDE did not exit after SIGKILL")
+}
+
+export async function control(
+  child: Bun.PipedSubprocess,
+  test: (command: Command) => Promise<void>,
+  limit = { ready: 100_000, command: 40_000, shutdown: 10_000, grace: 2_000 },
+) {
+  // Cancel both reads even if another process inherited a pipe and keeps it open.
+  const controller = new AbortController()
+  const pipe = (stream: ReadableStream<Uint8Array>) =>
+    stream.pipeThrough(new TransformStream<Uint8Array>(), { signal: controller.signal })
+  const diagnostics = new Response(pipe(child.stderr)).text().then(
+    (text) => {
+      const labels = text.match(
+        /[\w.]+(?:Exception|Error)\b|Unknown command|Operation not permitted|Address already in use|Permission denied|No such file or directory/g,
+      )
+      return [...new Set(labels)].slice(0, 6).join(", ")
+    },
+    () => "stderr unavailable",
+  )
+  const responses = replies(pipe(child.stdout))
+  const exchange: Command = async (action, value = "") => {
+    if (action !== "ready") {
+      await child.stdin.write(`${action}\t${value}\n`)
+      await child.stdin.flush()
+    }
+    const next = await responses.next()
+    if (next.done) throw new Failure(`IDE stopped during ${action} (exit ${await child.exited}): ${await diagnostics}`)
+    check(!next.value.error, `IDE ${action}: ${next.value.error}`)
+    return next.value
+  }
+  let stopping: Promise<void> | undefined
+  const command: Command = async (action, value) => {
+    controller.signal.throwIfAborted()
+    const ms = action === "ready" ? limit.ready : limit.command
+    const data = await within(exchange(action, value), ms)
+    if (data) return data
+    const error = new Failure(`IDE ${action} timed out after ${ms}ms`)
+    controller.abort(error)
+    stopping = terminate(child, limit.grace)
+    throw error
+  }
+  try {
+    await test(command)
+  } finally {
+    try {
+      if (!stopping) await within(Promise.all([child.stdin.end(), child.exited]), limit.shutdown)
+    } finally {
+      controller.abort()
+      await (stopping ?? terminate(child, limit.grace))
+    }
+  }
+}
 
 export async function drive(
   build: Awaited<ReturnType<typeof prepare>>,
@@ -307,30 +394,7 @@ export async function drive(
     ],
     { cwd: home, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   )
-  const diagnostics = new Response(child.stderr).text().then((text) => {
-    const labels = text.match(
-      /[\w.]+(?:Exception|Error)\b|Unknown command|Operation not permitted|Address already in use|Permission denied|No such file or directory/g,
-    )
-    return [...new Set(labels)].slice(0, 6).join(", ")
-  })
-  const responses = replies(child.stdout)
-  const command: Command = async (action, value = "") => {
-    if (action !== "ready") {
-      await child.stdin.write(`${action}\t${value}\n`)
-      await child.stdin.flush()
-    }
-    const timer = setTimeout(() => child.kill(), action === "ready" ? 100_000 : 40_000)
-    try {
-      const next = await responses.next()
-      if (next.done)
-        throw new Failure(`IDE stopped during ${action} (exit ${await child.exited}): ${await diagnostics}`)
-      check(!next.value.error, `IDE ${action}: ${next.value.error}`)
-      return next.value
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-  try {
+  await control(child, async (command) => {
     const ready = await command("ready")
     check(
       ready.version === build.evidence.core && ready.org === (page?.loginOnly ? "" : organizationID),
@@ -338,10 +402,5 @@ export async function drive(
     )
     if (page?.loginOnly) await command("login")
     await test(command)
-  } finally {
-    await child.stdin.end()
-    const timer = setTimeout(() => child.kill(), 10_000)
-    await child.exited
-    clearTimeout(timer)
-  }
+  })
 }

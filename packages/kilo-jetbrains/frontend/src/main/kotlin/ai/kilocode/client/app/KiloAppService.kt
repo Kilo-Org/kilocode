@@ -4,6 +4,7 @@ package ai.kilocode.client.app
 
 import ai.kilocode.client.KiloNotifications
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.settings.profile.organizationRefusal
 import ai.kilocode.client.util.webUrl
 import ai.kilocode.rpc.KiloAppRpcApi
 import ai.kilocode.rpc.dto.ConfigPatchDto
@@ -11,6 +12,7 @@ import ai.kilocode.rpc.dto.DeviceAuthDto
 import ai.kilocode.rpc.dto.HealthDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.LogConfigDto
 import ai.kilocode.rpc.dto.LogFileDto
 import ai.kilocode.rpc.dto.ModelFavoriteUpdateDto
@@ -34,6 +36,7 @@ import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.xml.util.XmlStringUtil
 import fleet.rpc.client.durable
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -47,6 +50,7 @@ import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * App-level frontend service for Kilo Core interaction.
@@ -607,51 +611,76 @@ class KiloAppService internal constructor(
      */
     suspend fun setOrganization(organizationId: String?): ProfileSyncDto {
         var notice: Notification? = null
-        try {
+        return try {
             val result = call {
                 setOrganization(organizationId).onEach { step ->
                     val challenge = step.challenge ?: return@onEach
+                    val id = challenge.attemptID
+                    if (id.isNullOrBlank()) throw InvalidConsent(KiloBundle.message("profile.switch.invalid"))
+                    if (challenge.code != null && !webUrl(challenge.verificationUrl)) {
+                        withContext(NonCancellable) { cancelConsent(id) }
+                        throw InvalidConsent(KiloBundle.message("profile.switch.invalidUrl"))
+                    }
                     withContext(Dispatchers.Main) {
                         notice?.expire()
-                        notice = consent(challenge)
+                        notice = consent(challenge, id)
                     }
                 }.last()
             }
-            val error = result.error?.takeIf { it.resource == "organization" } ?: return result
-            val text = when (error.detail) {
-                "cancelled" -> KiloBundle.message("profile.switch.cancelled")
-                "denied" -> KiloBundle.message("profile.switch.denied")
-                "expired" -> KiloBundle.message("profile.switch.expired")
-                else -> error.detail
-            }
-            return result.copy(error = error.copy(detail = text))
+            val error = result.error?.takeIf { it.resource == "organization" }
+            val detail = error?.detail.orEmpty().trim()
+            // Reauthorizing the current organization has its own guidance when Core supplies no detail.
+            val renewal = organizationId != null && organizationId == state.value.profile?.currentOrgId
+            if (error == null || (renewal && detail.isEmpty())) return result
+            result.copy(error = error.copy(detail = organizationRefusal(detail)))
+        } catch (e: InvalidConsent) {
+            ProfileSyncDto(error = LoadErrorDto("organization", detail = e.message))
         } finally {
             notice?.let { withContext(NonCancellable + Dispatchers.Main) { it.expire() } }
         }
     }
 
+    // Stop collection before Core waits for approval, without signalling a second cancellation to the backend.
+    private class InvalidConsent(message: String) : Exception(message)
+
+    private suspend fun cancelConsent(id: String): Boolean = runCatching {
+        // Bound the RPC as well as the backend request: a split-mode reconnect can otherwise wait indefinitely.
+        withTimeoutOrNull(5.seconds) { call { cancelOrganization(id) } } == true
+    }.getOrElse { err ->
+        if (err !is Exception || err is CancellationException) throw err
+        LOG.warn("Organization cancellation failed: ${err::class.simpleName}")
+        false
+    }
+
     @RequiresEdt
-    private fun consent(challenge: DeviceAuthDto): Notification {
-        val id = requireNotNull(challenge.attemptID)
+    private fun consent(challenge: DeviceAuthDto, id: String): Notification {
         val message = challenge.code?.let { code ->
-            if (webUrl(challenge.verificationUrl)) BrowserUtil.browse(challenge.verificationUrl)
+            BrowserUtil.browse(challenge.verificationUrl.trim())
             KiloBundle.message("profile.switch.device", XmlStringUtil.escapeString(code))
         } ?: KiloBundle.message("profile.switch.browser")
-        return KiloNotifications.info(
+        var job: Job? = null
+        var warning: Notification? = null
+        return KiloNotifications.pending(
             null, KiloBundle.message("profile.switchingAccount"), message, KiloBundle.message("session.action.cancel"),
-        ) {
-            cs.launch {
-                try {
-                    call { cancelOrganization(id) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    LOG.warn("Organization cancellation failed: ${e::class.simpleName}")
-                    withContext(Dispatchers.Main) {
-                        KiloNotifications.warning(null, KiloBundle.message("profile.switch.cancelFailed"))
+        ) { prompt ->
+            if (job?.isActive == true) return@pending
+            warning?.expire()
+            job = cs.launch {
+                val cancelled = cancelConsent(id)
+                withContext(Dispatchers.Main) {
+                    if (prompt.isExpired) return@withContext
+                    job = null
+                    if (cancelled) {
+                        prompt.expire()
+                        return@withContext
                     }
+                    warning = KiloNotifications.warning(null, KiloBundle.message("profile.switch.cancelFailed"))
+                        .setRemoveWhenExpired(true)
                 }
             }
+        }.whenExpired {
+            job?.cancel()
+            warning?.expire()
         }
     }
 

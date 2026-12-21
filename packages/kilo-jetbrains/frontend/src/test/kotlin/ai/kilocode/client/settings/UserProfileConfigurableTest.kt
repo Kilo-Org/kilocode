@@ -2,6 +2,7 @@ package ai.kilocode.client.settings
 
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.client.app.KiloAppService
+import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.profile.ProfileUi
 import ai.kilocode.client.settings.profile.edt as profileEdt
 import ai.kilocode.client.settings.profile.formatResetDate
@@ -28,12 +29,16 @@ import ai.kilocode.rpc.dto.ProfileStatusDto
 import ai.kilocode.rpc.dto.ProfileSyncDto
 import ai.kilocode.rpc.dto.PolicyDto
 import com.intellij.notification.Notification
+import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -176,37 +181,137 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test organization challenge uses a cancellable Kilo notification without selecting the target`() {
-        val notifications = mutableListOf<Notification>()
-        ApplicationManager.getApplication().messageBus.connect(testRootDisposable).subscribe(Notifications.TOPIC, object : Notifications {
-            override fun notify(notification: Notification) {
-                if (notification.content.contains("organization change")) notifications += notification
+    fun `test organization refusals show localized reasons or safe server text instead of raw codes and markup`() {
+        val message = "This account is restricted to its required organization."
+        val cases = listOf(
+            "account_busy" to KiloBundle.message("profile.switch.busy"),
+            "rate_limited" to KiloBundle.message("profile.switch.rateLimited"),
+            "revocation_pending" to KiloBundle.message("profile.switch.revocationPending"),
+            "store_unavailable" to KiloBundle.message("profile.switch.storeUnavailable"),
+            "browser_unavailable" to KiloBundle.message("profile.switch.browserUnavailable"),
+            "account_mismatch" to KiloBundle.message("profile.reconnect.mismatch"),
+            "organization_access_blocked" to KiloBundle.message("policy.unauthorized"),
+            null to KiloBundle.message("profile.switch.failed"),
+            "future_account_reason" to KiloBundle.message("profile.switch.failed"),
+            message to message,
+            "<html>Unsafe refusal</html>" to KiloBundle.message("profile.switch.failed"),
+        )
+        member()
+        for ((detail, expected) in cases) {
+            val status = if (detail == "rate_limited") 429 else 409
+            rpc.organizationResult = ProfileSyncDto(error = LoadErrorDto("organization", status, detail))
+            edt { combos(panel).single().selectedIndex = 1 }
+            flush()
+            edt {
+                val label = labelsByName(panel, "kilo.profile.notice").single()
+                assertTrue("Refusal not shown: $detail", visible(label))
+                assertEquals("Refusal: $detail", expected, label.text)
+                assertEquals(0, combos(panel).single().selectedIndex)
             }
-        })
-        val prof = ProfileDto(email = "member@example.test", organizations = listOf(ProfileOrganizationDto("org", "Work", "member")))
-        rpc.fakeProfile = prof
-        rpc.challenge = DeviceAuthDto(code = null, verificationUrl = "https://example.test/approval", attemptID = "consent")
-        rpc.organizationGate = CompletableDeferred()
-        rpc.organizationResult = ProfileSyncDto(error = LoadErrorDto("organization", 409, "cancelled"))
-        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = prof)
-        edt {
-            panel.update(app._state.value)
-            combos(panel).single().selectedIndex = 1
         }
+    }
+
+    fun `test rejected device link cancels only its attempt and fails without waiting for approval`() {
+        rpc.cancelGate = CompletableDeferred(false)
+        val device = DeviceAuthDto("PRIVATE-CODE", "file:///private-link", attemptID = "opaque/1")
+        val notes = challenge(device)
+        val failure = KiloBundle.message("profile.switch.invalidUrl")
+        flushUntil { text(panel).contains(failure) }
+
+        assertEquals(listOf("opaque/1"), rpc.cancelled)
+        rpc.organizationGate!!.complete(Unit)
+        flush()
+        assertTrue("the rejected flow must not resume completion", rpc.orgSelections.isEmpty())
+        edt {
+            assertTrue(notes.isEmpty())
+            assertEquals(failure, labelsByName(panel, "kilo.profile.notice").single().text)
+            assertEquals(0, combos(panel).single().selectedIndex)
+        }
+    }
+
+    fun `test organization challenge uses a cancellable Kilo notification without selecting the target`() {
+        val notifications = challenge()
         flushUntil { notifications.isNotEmpty() }
         edt {
             val prompt = notifications.single()
             assertEquals(0, combos(panel).single().selectedIndex)
-            assertEquals("Cancel", prompt.actions.single().templateText)
-            Notification.fire(prompt, prompt.actions.single(), null)
+            assertEquals(KiloBundle.message("profile.switch.browser"), prompt.content)
+            cancel(prompt)
         }
-        flushUntil { rpc.cancelled == "consent" }
+        flushUntil { notifications.single().isExpired }
+        assertEquals(listOf("consent"), rpc.cancelled)
         rpc.organizationGate!!.complete(Unit)
         flushUntil { text(panel).contains("Organization switch cancelled") }
         edt {
             assertTrue(notifications.single().isExpired)
             assertEquals(0, combos(panel).single().selectedIndex)
         }
+    }
+
+    fun `test false and thrown cancels leave one retryable consent action with no duplicate requests`() {
+        val reply = CompletableDeferred<Boolean>()
+        rpc.cancelGate = reply
+        val notes = challenge()
+        flushUntil { notes.isNotEmpty() }
+        val prompt = edt { notes.single() }
+        edt {
+            cancel(prompt)
+            cancel(prompt)
+        }
+        flushUntil { rpc.cancelled.isNotEmpty() }
+        assertEquals(listOf("consent"), rpc.cancelled)
+        reply.complete(false)
+        flushUntil { notes.size >= 2 }
+        val failure = KiloBundle.message("profile.switch.cancelFailed")
+        edt {
+            assertFalse(prompt.isExpired)
+            assertEquals(NotificationType.WARNING, notes.last().type)
+            assertEquals(failure, notes.last().title)
+        }
+
+        rpc.cancelGate = CompletableDeferred<Boolean>().apply { completeExceptionally(IllegalStateException("offline")) }
+        edt { cancel(prompt) }
+        flushUntil { notes.size >= 3 }
+        edt {
+            assertFalse(prompt.isExpired)
+            assertEquals(failure, notes.last().title)
+            assertEquals(listOf(prompt, notes.last()), notes.filterNot { it.isExpired })
+        }
+
+        rpc.cancelGate = null
+        edt { cancel(prompt) }
+        flushUntil { notes.all { it.isExpired } }
+        assertEquals(listOf("consent", "consent", "consent"), rpc.cancelled)
+        rpc.organizationGate!!.complete(Unit)
+        flushUntil { text(panel).contains(KiloBundle.message("profile.switch.cancelled")) }
+        edt { assertEquals(0, combos(panel).single().selectedIndex) }
+    }
+
+    fun `test finishing a switch retires its prompt even if cancellation has not returned`() {
+        val reply = CompletableDeferred<Boolean>()
+        rpc.cancelGate = reply
+        val notes = challenge()
+        flushUntil { notes.isNotEmpty() }
+        edt { cancel(notes.single()) }
+        flushUntil { rpc.cancelled.isNotEmpty() }
+        rpc.organizationGate!!.complete(Unit)
+        flushUntil { notes.single().isExpired }
+        reply.complete(false)
+        flush()
+        edt { assertEquals("a late failure must not leave a warning", 1, notes.size) }
+    }
+
+    fun `test completing consent clears an outstanding cancellation warning without a retry`() {
+        rpc.cancelGate = CompletableDeferred(false)
+        val notes = challenge()
+        flushUntil { notes.isNotEmpty() }
+        edt { cancel(notes.single()) }
+        flushUntil { notes.size == 2 }
+        edt { assertTrue(notes.none { it.isExpired }) }
+
+        rpc.organizationGate!!.complete(Unit)
+        flushUntil { notes.all { it.isExpired } }
+        assertEquals(listOf("consent"), rpc.cancelled)
     }
 
     fun `test organization only profile distinguishes missing selection from a confirmed single option`() {
@@ -1927,6 +2032,40 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
     }
 
     // -- helpers --
+
+    private fun member() {
+        val profile = ProfileDto(email = "member@example.test", organizations = listOf(ProfileOrganizationDto("org", "Work", "member")))
+        rpc.fakeProfile = profile
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
+        edt { panel.update(app._state.value) }
+    }
+
+    private fun challenge(
+        device: DeviceAuthDto = DeviceAuthDto(null, "https://example.test/approval", attemptID = "consent"),
+    ): List<Notification> {
+        val notes = mutableListOf<Notification>()
+        ApplicationManager.getApplication().messageBus.connect(testRootDisposable).subscribe(Notifications.TOPIC, object : Notifications {
+            override fun notify(notification: Notification) {
+                if (notification.groupId != "Kilo Code") return
+                assertTrue(SwingUtilities.isEventDispatchThread())
+                notes += notification
+            }
+        })
+        rpc.challenge = device
+        rpc.organizationGate = CompletableDeferred()
+        rpc.organizationResult = ProfileSyncDto(error = LoadErrorDto("organization", 409, "cancelled"))
+        member()
+        edt { combos(panel).single().selectedIndex = 1 }
+        return notes
+    }
+
+    @RequiresEdt
+    private fun cancel(prompt: Notification) {
+        val action = prompt.actions.single()
+        assertEquals(KiloBundle.message("session.action.cancel"), action.templateText)
+        val context = SimpleDataContext.getSimpleContext(Notification.KEY, prompt)
+        action.actionPerformed(TestActionEvent.createTestEvent(action, context))
+    }
 
     private fun flushUntil(timeoutMs: Long = TEST_WAIT_MS, condition: () -> Boolean) {
         assertTrue("flushUntil timed out after ${timeoutMs}ms", coroutines.pumpUntil(timeoutMs) { edt(condition) })

@@ -79,7 +79,7 @@ internal class AutoApproveSettingsUi(
         val policy = appState.policy
         // This form edits independent local tool rules, not the chat auto-reply preference.
         top.restriction(policy, when {
-            policy.disableAutoApprove -> KiloBundle.message("policy.automatic")
+            policy.disableAutoApprove -> KiloBundle.message("policy.manual")
             !policy.unrestricted -> KiloBundle.message("policy.unrestricted")
             policy.status == "active" -> KiloBundle.message("policy.permissions")
             else -> null

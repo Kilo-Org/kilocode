@@ -50,7 +50,8 @@ internal class KiloBackendProviderSettingsManager(
         val start = System.currentTimeMillis()
         LOG.debug { "provider settings state: start dir=$directory" }
         app.awaitReady()
-        restricted(directory)?.let { return it }
+        val policy = status(directory)
+        if (!policy.credentials) return ProviderSettingsDto(policy = policy)
         val errors = mutableListOf<LoadErrorDto>()
         val providers = load("providers", errors) {
             KiloCliDataParser.parseProviderSettingsProviders(get("/provider?directory=${enc(directory)}"))
@@ -90,6 +91,7 @@ internal class KiloBackendProviderSettingsManager(
             disabledScopes = disabledScopes,
             enabledScopes = enabledScopes,
             errors = errors,
+            policy = policy,
         )
         result.providers.forEach { provider ->
             val configured = provider.id in result.connected || provider.key != null || provider.source == "config" || provider.id in result.config
@@ -101,10 +103,12 @@ internal class KiloBackendProviderSettingsManager(
         return result
     }
 
+    private suspend fun status(directory: String) = policy(checkNotNull(app.http), app.port, directory)
+
     // Recheck at action time. A custom /models request can carry a key without going through Core.
     private suspend fun restricted(directory: String): ProviderSettingsDto? {
-        val status = policy(checkNotNull(app.http), app.port, directory)
-        return if (status.credentials) null else ProviderSettingsDto(policy = status)
+        val policy = status(directory)
+        return if (policy.credentials) null else ProviderSettingsDto(policy = policy)
     }
 
     private suspend fun mutate(directory: String, update: suspend () -> Unit): ProviderActionResultDto {
@@ -138,7 +142,7 @@ internal class KiloBackendProviderSettingsManager(
 
     suspend fun callback(input: ProviderOAuthCallbackDto): ProviderActionResultDto {
         if (input.providerId != GATEWAY_PROVIDER_ID) {
-            restricted(input.directory)?.let { return ProviderActionResultDto(it) }
+            restricted(input.directory)?.let { return ProviderActionResultDto(it, error = "policy") }
         }
         val body = KiloCliDataParser.buildProviderOAuthJson(input.method, code = input.code, attemptID = input.attemptID)
         post("/provider/${enc(input.providerId)}/oauth/callback?directory=${enc(input.directory)}", body, OAUTH_CALL_TIMEOUT_SECONDS)
@@ -269,7 +273,7 @@ internal class KiloBackendProviderSettingsManager(
     }
 
     suspend fun fetch(input: CustomModelFetchDto, env: Map<String, String> = EnvironmentUtil.getEnvironmentMap()): CustomModelFetchResultDto {
-        if (restricted(input.directory) != null) return CustomModelFetchResultDto(error = "policy")
+        restricted(input.directory)?.let { return CustomModelFetchResultDto(error = "policy", policy = it.policy) }
         val name = input.env?.trim()?.takeIf { it.isNotBlank() }
         val resolved = name?.let { env[it]?.takeIf(String::isNotBlank) }
         val stored = if (input.apiKey.isNullOrBlank() && resolved == null) storedKey(input) else null

@@ -122,9 +122,16 @@ class KiloWorkspaceRpcApiImplTest {
             assertEquals(reason, status().reason)
             assertFalse(status().automatic || status().credentials || status().telemetry)
         }
-        mock.policy = """{"status":"active"}"""
+        mock.policy = """{"status":"unavailable","organization":"org"}"""
         assertTrue(rpc.reloadCoreSettings("/repo"))
-        assertFalse(status().available)
+        assertEquals("unavailable", status().reason)
+        assertEquals("org", status().organization)
+        for (state in listOf("active", "disabled")) {
+            mock.policy = """{"status":"$state","revision":-1}"""
+            assertTrue(rpc.reloadCoreSettings("/repo"))
+            assertFalse(status().available)
+            assertEquals("invalid", status().reason)
+        }
         mock.policy = """{"status":"personal"}"""
         assertTrue(rpc.reloadCoreSettings("/repo"))
         assertTrue(status().automatic && status().credentials && status().telemetry)

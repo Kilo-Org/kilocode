@@ -156,6 +156,8 @@ data class CustomModelFetchResultDto(
     val models: List<String> = emptyList(),
     val error: String? = null,
     val envMissing: Boolean = false,
+    /** The policy that blocked the request, if any. */
+    val policy: PolicyDto? = null,
 )
 
 @Serializable

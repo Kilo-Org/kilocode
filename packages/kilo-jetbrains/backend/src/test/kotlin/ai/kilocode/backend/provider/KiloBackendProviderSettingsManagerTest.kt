@@ -8,10 +8,13 @@ import ai.kilocode.backend.testing.TestLog
 import ai.kilocode.rpc.dto.CustomModelDto
 import ai.kilocode.rpc.dto.CustomModelFetchDto
 import ai.kilocode.rpc.dto.CustomProviderSaveDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.ProviderConnectDto
 import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
+import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import kotlinx.coroutines.async
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -46,6 +49,27 @@ class KiloBackendProviderSettingsManagerTest {
     }
 
     @Test
+    fun `state keeps the allowed organization policy from a single status request`() = runBlocking {
+        val manager = manager()
+        mock.policy = """{"status":"active","organization":"org","revision":7,"unrestricted":false,
+            "client_configuration":{"disable_auto_approve":true,"disable_telemetry":true}}"""
+        mock.resetCounts()
+
+        assertEquals(
+            PolicyDto("active", "org", 7L, unrestricted = false, disableAutoApprove = true, disableTelemetry = true),
+            manager.state("/repo").policy,
+        )
+        assertEquals(1, mock.requestCount("/permission/policy"))
+        assertEquals(1, mock.requestCount("/provider"))
+
+        mock.policy = """{"status":"disabled","organization":"org","revision":8,"unrestricted":true}"""
+        mock.resetCounts()
+        assertEquals(PolicyDto("disabled", "org", 8L), manager.state("/repo").policy)
+        assertEquals(1, mock.requestCount("/permission/policy"))
+        assertEquals(1, mock.requestCount("/provider"))
+    }
+
+    @Test
     fun `restrictions rechecked before local credential writes requests and deletion`() = runBlocking {
         val manager = manager()
         assertTrue(manager.state("/repo").policy.credentials)
@@ -55,7 +79,9 @@ class KiloBackendProviderSettingsManagerTest {
         assertFalse(manager.connect(ProviderConnectDto("/repo", "test", "local")).state.policy.credentials)
         assertFalse(manager.disconnect(ProviderDisconnectDto("/repo", "test")).state.policy.credentials)
         assertEquals("policy", manager.authorize(ProviderOAuthAuthorizeDto("/repo", "test", "auto")).error)
-        assertEquals("policy", manager.fetch(CustomModelFetchDto("http://127.0.0.1:1", "/repo", apiKey = "local")).error)
+        val fetch = manager.fetch(CustomModelFetchDto("http://127.0.0.1:1", "/repo", apiKey = "local"))
+        assertEquals("policy", fetch.error)
+        assertTrue(fetch.policy?.disableClientByok == true)
         assertEquals(0, mock.requestCount("/auth/test"))
         assertEquals(0, mock.requestCount("/provider/test/oauth/authorize"))
         assertNull(mock.lastConfigPatchBody)
@@ -64,6 +90,48 @@ class KiloBackendProviderSettingsManagerTest {
         assertFalse(manager.state("/repo").policy.available)
         mock.policy = """{"status":"disabled","organization":"org","revision":2,"unrestricted":true}"""
         assertTrue(manager.state("/repo").policy.credentials)
+    }
+
+    @Test
+    fun `custom fetch and save retain the unavailable policy and preserve validation errors`() = runBlocking {
+        val app = app()
+        val manager = KiloBackendProviderSettingsManager(app)
+        val url = "http://127.0.0.1:${app.port}/v1"
+        val input = CustomProviderSaveDto("/repo", "test", "Test", url, apiKey = "local", models = listOf(CustomModelDto("model")))
+        mock.policy = """{"status":"unavailable","organization":"org","reason":"update-required"}"""
+        val policy = PolicyDto("unavailable", "org", reason = "update-required", unrestricted = false)
+
+        val fetch = manager.fetch(CustomModelFetchDto(url, "/repo", apiKey = "local"))
+        assertEquals("policy", fetch.error)
+        assertEquals(policy, fetch.policy)
+        assertEquals(0, mock.requestCount("/v1/models"))
+
+        assertEquals(policy, manager.saveCustom(input).state.policy)
+        val invalid = manager.saveCustom(input.copy(baseUrl = "invalid"))
+        assertEquals("Base URL must start with http:// or https://.", invalid.error)
+        assertEquals(policy, invalid.state.policy)
+        assertNull(mock.lastConfigPatchBody)
+        assertNull(mock.lastAuthPutBody)
+    }
+
+    @Test
+    fun `policy change after authorize refuses callback and permits exact cancellation`() = runBlocking {
+        val manager = manager()
+        mock.authorizeResponse = """{"method":"auto","attemptID":"attempt+1"}"""
+        val ready = manager.authorize(ProviderOAuthAuthorizeDto("/repo", "openai", "0"))
+        val attempt = requireNotNull(ready.attemptID)
+        mock.policy = """{"status":"active","organization":"org","revision":2,"unrestricted":true,
+            "client_configuration":{"disable_client_byok":true}}"""
+        mock.resetCounts()
+
+        val result = manager.callback(ProviderOAuthCallbackDto("/repo", "openai", "0", attemptID = attempt))
+
+        assertEquals("policy", result.error)
+        assertTrue(result.state.policy.disableClientByok)
+        assertEquals(0, mock.requestCount("/provider/openai/oauth/callback"))
+        assertEquals(0, mock.requestCount("/global/dispose"))
+        assertTrue(manager.cancelOAuth(ProviderOAuthCancelDto("/repo", attempt)))
+        assertEquals("/provider/kilo/oauth?attemptID=attempt%2B1", mock.lastCancelPath)
     }
 
     @Test

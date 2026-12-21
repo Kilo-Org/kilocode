@@ -425,6 +425,31 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `failed policy refresh rejects an unsaved telemetry opt-out and keeps collection off`() = runBlocking {
+        mock.config = """{"experimental":{"openTelemetry":true}}"""
+        val svc = create()
+        svc.connect()
+        withTimeout(5_000) {
+            svc.appState.first { it is KiloAppState.Ready && it.data.config.telemetry == true }
+        }
+
+        mock.policyStatus = 503
+        val failure = assertFailsWith<LoadFailure> { svc.setTelemetryLevel(false) }
+        assertEquals("telemetry", failure.error.resource)
+        assertEquals("unavailable", failure.error.detail)
+        assertNull(mock.lastTelemetryLevelBody)
+        assertFalse(ready(svc).data.policy.telemetry)
+        assertEquals(false, svc.config?.telemetry)
+
+        mock.policyStatus = 200
+        svc.retry()
+        assertEquals(true, svc.config?.telemetry)
+        svc.setTelemetryLevel(false)
+        assertEquals("""{"enabled":false}""", mock.lastTelemetryLevelBody)
+        assertEquals(false, svc.config?.telemetry)
+    }
+
+    @Test
     fun `core telemetry save updates state even when config reads fail`() = runBlocking {
         mock.config = """{"model":"initial","experimental":{"openTelemetry":true}}"""
         val svc = create()
@@ -679,6 +704,47 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `cancelling a consent flow cannot hang on an unresponsive organization delete`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"exact/1","kind":"browser","url":"https://example.test/confirm"}"""
+        val gate = CountDownLatch(1)
+        mock.cancelRelease = gate
+        val started = CompletableDeferred<Unit>()
+        val switch = launch(Dispatchers.Default) {
+            svc.setOrganization("org") {
+                started.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        try {
+            withTimeout(10_000) {
+                started.await()
+                switch.cancel()
+                switch.join()
+            }
+            assertTrue(switch.isCancelled)
+            assertEquals("/kilo/organization?scope=policy&attemptID=exact%2F1", mock.lastOrganizationCancel)
+            assertNull(mock.lastOrganizationComplete)
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test
+    fun `organization delete honors the Core boolean and rate limiting has a typed reason`() = runBlocking {
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.cancelBody = "false"
+        assertFalse(svc.cancelOrganization("retired"))
+        mock.organizationSetStatus = 429
+        mock.organizationSetResponseBody = "{}"
+        assertEquals("rate_limited", assertFailsWith<LoadFailure> { svc.setOrganization("org") }.error.detail)
+    }
+
+    @Test
     fun `set organization sends explicit null body for personal account`() = runBlocking {
         val svc = create()
         svc.connect()
@@ -751,6 +817,21 @@ class KiloBackendAppServiceTest {
         val err = svc.appState.value as KiloAppState.Error
         assertEquals("Failed to load required data", err.message)
         assertTrue(err.errors.any { it.resource == "config" })
+        val capture = withTimeout(5_000) { mock.captured.await() }
+        assertContains(capture, "Backend Load Failed")
+        assertFalse(capture.contains("internal"))
+    }
+
+    @Test
+    fun `a restricted organization suppresses telemetry even before the app is ready`() = runBlocking {
+        mock.configStatus = 400
+        mock.policy = """{"status":"active","organization":"org","revision":3,"unrestricted":true,
+            "client_configuration":{"disable_telemetry":true}}"""
+        val svc = create()
+        svc.connect()
+        withTimeout(10_000) { svc.appState.first { it is KiloAppState.Error } }
+        assertTrue(log.awaitMessage { it.contains("Skipping Backend Load Failed: telemetry blocked by policy") })
+        assertFalse(mock.captured.isCompleted)
     }
 
     @Test

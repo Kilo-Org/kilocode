@@ -306,16 +306,15 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
     override suspend fun prompt(id: String, directory: String, prompt: PromptDto): MessageErrorDto? {
         assertNotEdt("prompt")
         promptThrows?.let { throw it }
-        refusal?.let { return it }
         prompts.add(Triple(id, directory, prompt))
-        return null
+        return refusal
     }
 
     override suspend fun command(id: String, directory: String, command: String, arguments: String, prompt: PromptDto): MessageErrorDto? {
         assertNotEdt("command")
         commandThrows?.let { throw it }
         commands.add(CommandCall(id, directory, command, arguments, prompt))
-        return null
+        return refusal
     }
 
     override suspend fun abort(id: String, directory: String) {

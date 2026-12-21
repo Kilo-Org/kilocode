@@ -90,6 +90,7 @@ class FakeAppRpcApi : KiloAppRpcApi {
         private set
     var retries = 0
         private set
+    var retryError: Exception? = null
     var restarts = 0
         private set
     var reinstalls = 0
@@ -148,6 +149,7 @@ class FakeAppRpcApi : KiloAppRpcApi {
     override suspend fun retry() {
         assertNotEdt("retry")
         retries += 1
+        retryError?.let { throw it }
     }
 
     override suspend fun restart() {
@@ -545,12 +547,13 @@ class FakeAppRpcApi : KiloAppRpcApi {
     }
 
     var challenge: DeviceAuthDto? = null
-    var cancelled: String? = null
+    val cancelled = CopyOnWriteArrayList<String>()
+    var cancelGate: CompletableDeferred<Boolean>? = null
 
     override suspend fun cancelOrganization(attemptID: String): Boolean {
         assertNotEdt("cancelOrganization")
-        cancelled = attemptID
-        return true
+        cancelled.add(attemptID)
+        return cancelGate?.await() ?: true
     }
 
     override suspend fun setOrganization(organizationId: String?): Flow<ProfileSyncDto> = flow {

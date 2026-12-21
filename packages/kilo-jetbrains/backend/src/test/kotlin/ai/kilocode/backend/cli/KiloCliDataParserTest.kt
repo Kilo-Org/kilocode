@@ -3464,6 +3464,19 @@ class KiloCliDataParserTest {
     // ================================================================
 
     @Test
+    fun `null managed permission is ordinary for live and recovered requests`() {
+        val raw = """{"id":"p","sessionID":"s","permission":"bash","patterns":["git status"],"always":["git *"]}"""
+        val explicit = raw.dropLast(1) + """, "managed":null}"""
+        val event = globalEvent(""""type":"permission.asked","properties":$explicit""")
+        val live = assertIs<ChatEventDto.PermissionAsked>(KiloCliDataParser.parseChatEvent("permission.asked", event))
+        val ordinary = KiloCliDataParser.parsePermissionRequests("[$raw]").single()
+        assertEquals(ordinary, live.request)
+        assertEquals(ordinary, KiloCliDataParser.parsePermissionRequests("[$explicit]").single())
+        assertNull(ordinary.managed)
+        assertEquals("git *", ordinary.ruleDecisions.single().pattern)
+    }
+
+    @Test
     fun `live and recovered managed permissions keep revision zero and strip all rule sources`() {
         val raw = """{
             "id":"perm1", "sessionID":"ses_1", "permission":"bash", "managed":{"revision":0},

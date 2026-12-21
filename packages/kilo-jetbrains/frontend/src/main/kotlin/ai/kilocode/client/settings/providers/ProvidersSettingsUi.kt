@@ -9,6 +9,7 @@ import ai.kilocode.client.settings.auth.DeviceOAuthText
 import ai.kilocode.client.settings.base.BaseContentPanel
 import ai.kilocode.client.settings.base.SettingsPanel
 import ai.kilocode.client.settings.base.SettingsToolbarAction
+import ai.kilocode.client.settings.base.problem
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.client.ui.active.ActiveConfig
@@ -22,6 +23,7 @@ import ai.kilocode.rpc.dto.CustomModelFetchDto
 import ai.kilocode.rpc.dto.CustomModelFetchResultDto
 import ai.kilocode.rpc.dto.CustomProviderSaveDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.ProviderActionResultDto
 import ai.kilocode.rpc.dto.ProviderAuthMethodDto
 import ai.kilocode.rpc.dto.ProviderAuthOptionDto
@@ -95,13 +97,19 @@ private fun oauthCode(text: String?): String? = text?.let { OAUTH_CODE_RE.find(i
 private const val CUSTOM_MODEL_POPUP_WIDTH = 320
 private const val CUSTOM_MODEL_POPUP_MAX_ROWS = 10
 
+private fun customError(error: String?, policy: PolicyDto?): String? = when {
+    error != null && error != "policy" -> error
+    policy?.credentials == false -> policy.problem() ?: KiloBundle.message("policy.credentials")
+    error == "policy" -> KiloBundle.message("policy.unavailable")
+    else -> null
+}
+
 // Inline error text for a custom-provider save. A blank result with the provider missing from the
 // returned list means the CLI dropped it (e.g. no usable models), so surface that instead of closing silently.
 internal fun customSaveError(id: String, result: ProviderActionResultDto): String? {
-    if (!result.state.policy.credentials) return KiloBundle.message("policy.credentials")
-    result.error?.let { return it }
-    if (result.state.providers.none { it.id == id }) return KiloBundle.message("settings.providers.customNotUsable")
-    return null
+    customError(result.error, result.state.policy)?.let { return it }
+    val missing = result.state.providers.none { it.id == id }
+    return if (missing) KiloBundle.message("settings.providers.customNotUsable") else null
 }
 
 private class CustomModelRenderer(
@@ -219,7 +227,7 @@ internal class ProvidersSettingsUi(
         if (!launch("authorize provider=${provider.id}") { id ->
             val ready = service<KiloProviderService>().authorize(ProviderOAuthAuthorizeDto(directory, provider.id, method))
             if (ready.error != null) {
-                apply(id, service<KiloProviderService>().state(directory), ready.error?.takeUnless { it == "policy" })
+                apply(id, service<KiloProviderService>().state(directory), ready.error)
                 return@launch
             }
             val code = withContext(edt) {
@@ -422,12 +430,14 @@ internal class ProvidersSettingsUi(
             if (!active(id)) return@withContext
             LOG.info("provider settings ui apply: start providers=${next.providers.size} errors=${next.errors.size} message=${error != null}")
             state = next
+            oauthCancel = null
             top.restriction(next.policy, KiloBundle.message("policy.credentials").takeIf { next.policy.disableClientByok })
             setBusy(false)
             clearOAuthDevice()
             view.update(next)
             view.isVisible = next.policy.credentials
-            val text = error ?: next.errors.joinToString("; ") { it.detail ?: it.resource }.takeIf { it.isNotBlank() }
+            val text = error?.takeUnless { it == "policy" }
+                ?: next.errors.joinToString("; ") { it.detail ?: it.resource }.takeIf { it.isNotBlank() }
             if (text != null) showError(text) else clearProgress()
             LOG.info("provider settings ui apply: completed providers=${next.providers.size}")
         }
@@ -903,7 +913,7 @@ internal class CustomProviderDialog(
             withContext(edt) {
                 if (!active || token != current) return@withContext
                 finishFetch()
-                val error = if (result.error == "policy") KiloBundle.message("policy.credentials") else result.error
+                val error = customError(result.error, result.policy)
                 if (error != null) {
                     fail(envHint(error, envName, result.envMissing))
                     return@withContext

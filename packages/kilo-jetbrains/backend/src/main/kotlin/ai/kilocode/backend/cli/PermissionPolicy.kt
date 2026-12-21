@@ -1,5 +1,6 @@
 package ai.kilocode.backend.cli
 
+import ai.kilocode.backend.app.await
 import ai.kilocode.jetbrains.api.model.PermissionManagedStateAnyOf1ClientConfiguration
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.PolicyDto
@@ -35,8 +36,9 @@ private fun Status.dto(): PolicyDto = when (status) {
     "personal" -> PolicyDto()
     "active", "disabled" -> {
         val flags = client.takeIf { status == "active" }
-        if (organization.isNullOrBlank() || (revision ?: -1) < 0 || unrestricted == null) unavailable
-        else PolicyDto(
+        if (organization.isNullOrBlank() || (revision ?: -1) < 0 || unrestricted == null) {
+            unavailable.copy(reason = "invalid")
+        } else PolicyDto(
             status = status,
             organization = organization,
             revision = revision,
@@ -46,7 +48,7 @@ private fun Status.dto(): PolicyDto = when (status) {
             disableClientByok = flags?.disableClientByok == true,
         )
     }
-    else -> unavailable.copy(organization = organization, reason = reason)
+    else -> unavailable.copy(organization = organization, reason = reason ?: unavailable.reason)
 }
 
 internal suspend fun policy(
@@ -58,7 +60,7 @@ internal suspend fun policy(
     if (directory != null) url.addQueryParameter("directory", directory)
     val request = Request.Builder().url(url.build()).build()
     try {
-        KiloBackendHttpClients.bounded(http, TIMEOUT).newCall(request).execute().use { response ->
+        KiloBackendHttpClients.bounded(http, TIMEOUT).newCall(request).await().use { response ->
             if (!response.isSuccessful) {
                 log.warn("Permission status failed: HTTP ${response.code}")
                 return@withContext unavailable

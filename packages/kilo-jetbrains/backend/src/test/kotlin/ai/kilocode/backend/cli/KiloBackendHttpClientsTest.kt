@@ -1,7 +1,11 @@
 package ai.kilocode.backend.cli
 
 import ai.kilocode.backend.cli.KiloBackendHttpClients
+import ai.kilocode.backend.testing.MockCliServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -31,6 +35,26 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class KiloBackendHttpClientsTest {
+
+    @Test
+    fun `cancelling a policy lookup cancels the in-flight HTTP call before the server answers`() = runBlocking {
+        val server = MockCliServer()
+        val gate = CountDownLatch(1)
+        server.responseGate = gate
+        val port = server.start()
+        val http = KiloBackendHttpClients.api("test")
+        try {
+            val job = launch(Dispatchers.IO) { policy(http, port, "/test") }
+            assertTrue(server.awaitRequestCount("/permission/policy", 1))
+            val call = http.dispatcher.runningCalls().single()
+            withTimeout(3_000) { job.cancelAndJoin() }
+            assertTrue(call.isCanceled())
+        } finally {
+            gate.countDown()
+            KiloBackendHttpClients.shutdown(http)
+            server.close()
+        }
+    }
 
     @Test
     fun `api client sends correct basic auth header`() {

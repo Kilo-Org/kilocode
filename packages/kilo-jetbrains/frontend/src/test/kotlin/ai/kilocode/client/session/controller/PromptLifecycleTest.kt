@@ -286,6 +286,7 @@ class PromptLifecycleTest : SessionControllerTestBase() {
         rpc.refusal = MessageErrorDto("KiloAccountContextError", "Update required", reason = "policy_update_required")
         edt { m.prompt("blocked") }
         flush()
+        assertEquals(2, rpc.prompts.size)
         assertEquals("Update required", (m.model.state as SessionState.Error).message)
         appRpc.state.value = appRpc.state.value.copy(policy = PolicyDto("active", "org", 4))
         flush()
@@ -293,7 +294,7 @@ class PromptLifecycleTest : SessionControllerTestBase() {
         projectRpc.state.value = workspaceReady().copy(policy = PolicyDto("active", "org", 4))
         flush()
         assertEquals(SessionState.Idle, m.model.state)
-        assertEquals(1, rpc.prompts.size)
+        assertEquals(2, rpc.prompts.size)
         rpc.refusal = rpc.refusal!!.copy(reason = "session_scope_changed")
         edt { m.prompt("cannot continue here") }
         flush()

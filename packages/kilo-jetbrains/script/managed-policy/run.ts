@@ -33,6 +33,7 @@ const scenarios = (fixture?: ManagedPolicyFixture) =>
 const pages = buildUiScenarios()
 const chats = scenarios()
 const ask = chats.find((r) => r.id === "BIN-04-ask")!
+const denied = chats.find((r) => r.id === "BIN-05-deny")!
 const byok = pages.find((r) => r.id === "CFG-01-byok")!.expect.text!
 const automatic = pages.find((r) => r.id === "CFG-05-autoapprove-shield")!.expect.tooltip!
 const unrestricted = pages.find((r) => r.id === "CFG-12-unrestricted")!.expect.tooltip!
@@ -149,23 +150,22 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
       // Kilo JetBrains defaults edit to ask. Local approval is not a managed denial.
       check(id.startsWith("KEYS-") && !ask.expect.match.test(before.card), "Unexpected permission card")
     }
+    // Revoke while the card is open. An explicit reload here would mask stale approval in Core.
     const next = revision
-      ? fixture.setPolicy({ ...initial, layers: [{ schema_version: 2, tools: { read: "allow" } }] })
+      ? fixture.setPolicy({ ...initial, layers: [{ schema_version: 2, tools: { read: "deny" } }] })
       : undefined
     if (before.card) await cmd("once")
     const after = before.card ? await wait("completion after approval", terminal, 45_000) : before
     const text = [before.card, after.text, after.errors, after.tools].join("\n")
     if (next) {
-      const ran = fixture.toolResults().some((result) => result.includes("hello from allowed"))
-      check(!ran, `Read executed after the revision changed to ${next}`)
-      check(fixture.policyFetches().includes(next), `Core did not revalidate the pending approval at revision ${next}`)
-      check(
-        /Organization permission policy changed before execution\. Retry the operation for a new authorization\./i.test(
-          after.errors,
-        ),
-        "No visible stale authorization refusal",
-      )
-      return "pending approval revalidated and refused"
+      const read = fixture.toolResults().some((result) => result.includes("hello from allowed"))
+      const refreshed = fixture.policyFetches().includes(next)
+      const refused =
+        denied.expect.match.test(after.errors) ||
+        /Organization permission policy changed before execution\./i.test(after.errors)
+      const detail = `read ask ${version} -> deny ${next}: refreshed=${refreshed}, read=${read}, visible refusal=${refused}`
+      check(refreshed && !read && refused, detail)
+      return detail
     }
     verify(row, fixture, after, text)
     if (id !== "BIN-04-ask") return `${row.expect.kind} / ${row.expect.attribution}`
@@ -195,7 +195,10 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
       if (page.action === "providers") return !!page.expect.text?.test(ui.settings) && ui.add === "false"
       if (page.action === "about")
         return /disabled optional Kilo telemetry/i.test(ui.settings) && ui.toggle === "false:false"
-      if (page.action === "autoApproveSettings") return automatic.test(ui.settings)
+      if (page.action === "autoApproveSettings")
+        return /Your organization requires manual approvals in chat\. You can still edit and save local tool rules\./i.test(
+          ui.settings,
+        )
       const named = !!page.expect.text?.test(`${ui.settings}\n${ui.account}`)
       if (page.loginOnly) return named && !ui.org && !/Personal Account/.test(ui.options)
       return named && /Managed Policy E2E/.test(ui.account) && ui.org === organizationID

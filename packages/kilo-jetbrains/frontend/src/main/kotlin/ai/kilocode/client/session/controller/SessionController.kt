@@ -1066,29 +1066,36 @@ class SessionController(
         }
     }
 
+    @RequiresEdt
     fun retryConnection() {
         assertEdt()
         LOG.debug {
-            "${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=connection-retry app=${model.app.status} workspace=${model.workspace.status}"
+            "${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=connection-retry " +
+                "app=${model.app.status} workspace=${model.workspace.status}"
         }
         capture("Connection Retry Clicked", connectionProps())
         setConnectionTargetState(SessionControllerEvent.ConnectionChanged.ShowConnecting)
         setVisibleConnectionState(SessionControllerEvent.ConnectionChanged.ShowConnecting)
         // App retry policy is backend-owned and may escalate from lightweight refresh to restart.
-        if (model.app.status != KiloAppStatusDto.READY || model.app.status == KiloAppStatusDto.ERROR) {
+        if (model.app.status != KiloAppStatusDto.READY) {
             app.retryAsync()
             return
         }
         if (!model.app.policy.available) {
-            app.retryAsync()
-            return
-        }
-        if (!model.workspace.policy.available || model.workspace.warnings.isNotEmpty()) {
-            workspace.reload()
+            cs.launch {
+                val result = runCatching { app.retry() }
+                // An unchanged policy doesn't emit another app snapshot, even on a failed refresh.
+                edt { if (!disposed) syncConnectionState() }
+                result.onFailure { err ->
+                    if (err !is Exception || err is CancellationException) throw err
+                    LOG.warn("Policy retry failed", err)
+                }
+            }
             return
         }
         // Pure workspace failures stay scoped to workspace reload.
-        if (model.workspace.status == KiloWorkspaceStatusDto.ERROR) {
+        val state = model.workspace
+        if (!state.policy.available || state.warnings.isNotEmpty() || state.status == KiloWorkspaceStatusDto.ERROR) {
             workspace.reload()
         }
     }

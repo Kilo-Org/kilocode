@@ -120,6 +120,26 @@ class KiloBackendWorkspaceTest {
     }
 
     @Test
+    fun `account change invalidates ready workspaces even if the new policy stays unavailable`() = runBlocking {
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"old"}"""
+        mock.policy = """{"status":"active","organization":"old","revision":4,"unrestricted":true}"""
+        mock.providers = PROVIDERS_JSON
+        val app = setup()
+        val ws = ready(app)
+        loaded(ws)
+        val old = assertIs<KiloWorkspaceState.Ready>(ws.state.value)
+        assertEquals("old", old.policy.organization)
+        assertTrue(old.providers.providers.isNotEmpty())
+
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"new"}"""
+        mock.policy = """{"status":"unavailable"}"""
+        mock.providers = """{"all":[],"default":{},"connected":[]}"""
+        app.setOrganization("new")
+        val next = withTimeout(10_000) { ws.state.first { it is KiloWorkspaceState.Ready && !it.policy.available } }
+        assertTrue(assertIs<KiloWorkspaceState.Ready>(next).providers.providers.isEmpty())
+    }
+
+    @Test
     fun `same directory returns same workspace instance`() = runBlocking {
         val app = setup()
         connect(app)

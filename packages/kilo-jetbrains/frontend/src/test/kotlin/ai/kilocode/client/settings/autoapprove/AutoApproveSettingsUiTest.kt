@@ -75,13 +75,19 @@ class AutoApproveSettingsUiTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test standard policy notice keeps stricter independent tool rules editable`() {
+    fun `test manual approval notice distinguishes chat auto approve from editable local tool rules`() {
         val panel = requireUi()
         app._state.value = app._state.value.copy(policy = PolicyDto("active", disableAutoApprove = true))
         flushUntil { edt { text(panel).contains("manual approval") } }
         assertTrue(rpc.configPatches.isEmpty())
         edt {
-            selectLevel(levelSelectFor(panel, "read"), "deny")
+            val banner = text(panel)
+            assertTrue("Your organization requires manual approvals in chat." in banner)
+            assertTrue("edit and save local tool rules" in banner)
+            assertFalse("Your saved setting is unchanged." in banner)
+            val read = levelSelectFor(panel, "read")
+            assertTrue(read.isEnabled)
+            selectLevel(read, "deny")
             panel.applyDraft()
         }
         flushUntil { rpc.configPatches.isNotEmpty() }
@@ -467,7 +473,7 @@ class AutoApproveSettingsUiTest : BasePlatformTestCase() {
             when (comp) {
                 is AbstractButton -> comp.text?.let { out.add(it) }
                 is JLabel -> comp.text?.let { out.add(it) }
-                is JTextComponent -> comp.text?.let { out.add(it) }
+                is JTextComponent -> out.add(comp.document.getText(0, comp.document.length))
             }
         }
         return out.joinToString("\n")

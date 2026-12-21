@@ -56,13 +56,36 @@ internal class ModelsSettingsUi(
     private var agents: List<AgentDto> = emptyList()
     private var errors: List<LoadErrorDto> = emptyList()
     private var allItems: List<ModelPicker.Item> = emptyList()
+    private var smallItems: List<ModelPicker.Item> = emptyList()
+    private val available
+        get() = appState.policy.credentials || (appState.policy.available && workspaceLoaded && allItems.isNotEmpty())
 
     init {
-        startSettings(ModelsSettingsContent(app, { updateDraft(it) }, ::selectSubagent))
+        startSettings(ModelsSettingsContent(app, ::edit, ::selectSubagent))
     }
 
-    override fun change(from: ModelsDraft, to: ModelsDraft): ConfigPatchDto? = patch(from, to).takeIf {
-        it.values.isNotEmpty() || it.agents.isNotEmpty()
+    @RequiresEdt
+    private fun edit(update: ModelsDraft.() -> ModelsDraft) {
+        val next = draft.update()
+        if (!allowed(draft, next)) return syncContent()
+        updateDraft { next }
+    }
+
+    private fun allowed(from: ModelsDraft, to: ModelsDraft): Boolean {
+        if (appState.policy.credentials) return true
+
+        // Both an open popup and an unsaved draft can outlive a policy change. Only check new selections.
+        fun valid(old: String?, key: String?, items: List<ModelPicker.Item> = allItems) =
+            key == old || key == null || items.any { it.key == key }
+
+        val variant = from.variant == to.variant || to.variant == null || allItems.findModel(to.subagent) != null
+        return available && variant && valid(from.model, to.model) && valid(from.small, to.small, smallItems) &&
+            valid(from.subagent, to.subagent) && to.agents.all { (name, key) -> valid(from.agents[name], key) }
+    }
+
+    override fun change(from: ModelsDraft, to: ModelsDraft): ConfigPatchDto? {
+        if (!allowed(from, to)) return null
+        return patch(from, to).takeIf { it.values.isNotEmpty() || it.agents.isNotEmpty() }
     }
 
     override fun save(change: ConfigPatchDto, done: (KiloAppStateDto?) -> Unit) {
@@ -106,14 +129,14 @@ internal class ModelsSettingsUi(
 
     override fun applyWorkspace(result: ModelsWorkspaceDto) {
         providers = result.providers
+        allItems = modelItems(providers)
+        smallItems = modelItems(providers, includeSmall = true)
         agents = result.agents?.agents ?: emptyList()
         errors = result.errors
     }
 
     @RequiresEdt
     override fun syncContent() {
-        allItems = items(false)
-        val smallItems = items(true)
         val state = modelsStatus(
             ready = appState.status == KiloAppStatusDto.READY && hasProjectDirectory,
             loading = workspaceLoading || (appState.status == KiloAppStatusDto.READY && !workspaceLoaded && hasProjectDirectory),
@@ -123,7 +146,7 @@ internal class ModelsSettingsUi(
             saving = saving,
         )
         val ready = state == ModelsStatus.READY || state == ModelsStatus.MODES_FAILED
-        val editable = !saving && appState.policy.available && (ready || state == ModelsStatus.LOADING)
+        val editable = !saving && available && (ready || state == ModelsStatus.LOADING)
         val bannerVisible = modelsLoginBannerVisible(
             ready = appState.status == KiloAppStatusDto.READY,
             authenticated = appState.profile != null,
@@ -170,14 +193,14 @@ internal class ModelsSettingsUi(
         }
     }
 
-    private fun items(includeSmall: Boolean): List<ModelPicker.Item> = modelItems(providers, includeSmall)
-
     @RequiresEdt
     private fun syncVariant(ready: Boolean): Boolean {
         val item = allItems.findModel(draft.subagent)
         val valid = item?.variants.orEmpty()
-        if (draft.variant != null && draft.variant !in valid) draft = draft.copy(variant = valid.firstOrNull())
-        if (draft.subagent != null && valid.isEmpty() && draft.variant != null) draft = draft.copy(variant = null)
+        val known = workspaceLoaded && item != null
+        if (known && draft.variant != null && draft.variant !in valid) {
+            draft = draft.copy(variant = valid.firstOrNull())
+        }
         variant.setItems(valid.map { ReasoningPicker.Item(it, variantTitle(it)) }, draft.variant)
         variant.isEnabled = ready && valid.isNotEmpty()
         val visible = valid.isNotEmpty()
@@ -198,8 +221,8 @@ internal class ModelsSettingsUi(
                 val picker = ModelSettingPicker()
                 picker.picker.favorites = { app.favorites.value }
                 picker.picker.onFavoriteToggle = { app.toggleModelFavorite(it.provider, it.id) }
-                picker.picker.onSelect = { item -> updateDraft { copy(agents = this.agents + (agent.name to item.key)) } }
-                picker.picker.onClear = { updateDraft { copy(agents = this.agents + (agent.name to null)) } }
+                picker.picker.onSelect = { item -> edit { copy(agents = this.agents + (agent.name to item.key)) } }
+                picker.picker.onClear = { edit { copy(agents = this.agents + (agent.name to null)) } }
                 pickers[agent.name] = picker
                 form.modes.row(agent.name, SettingsRow(
                     agent.displayName ?: title(agent.name),
@@ -220,9 +243,11 @@ internal class ModelsSettingsUi(
         return layout
     }
 
+    @RequiresEdt
     private fun selectSubagent(item: ModelPicker.Item) {
-        val variant = if (draft.subagent == item.key && draft.variant in item.variants) draft.variant else item.variants.firstOrNull()
-        updateDraft { copy(subagent = item.key, variant = variant) }
+        val keep = draft.subagent == item.key && draft.variant in item.variants
+        val variant = if (keep) draft.variant else item.variants.firstOrNull()
+        edit { copy(subagent = item.key, variant = variant) }
     }
 }
 

@@ -1419,19 +1419,26 @@ class PromptPanel(
         if (button.toolTipText != tip) button.toolTipText = tip
     }
 
+    @RequiresEdt
     private fun syncAutoApprove() {
         auto.isSelected = autoApprove
         auto.icon = if (autoApprove) SHIELD_FILLED_ICON else SHIELD_ICON
-        auto.toolTipText = restriction ?: if (autoApprove) {
-            KiloBundle.message("prompt.action.autoApprove.enabled.tooltip")
-        } else {
-            KiloBundle.message("prompt.action.autoApprove.disabled.tooltip")
+        val tip = when {
+            autoApprove -> KiloBundle.message("prompt.action.autoApprove.enabled.tooltip")
+            !auto.isEnabled && restriction != null -> KiloBundle.message("prompt.action.autoApprove.locked.tooltip")
+            else -> KiloBundle.message("prompt.action.autoApprove.disabled.tooltip")
         }
-        auto.accessibleContext.accessibleName = restriction ?: if (autoApprove) {
+        val action = if (autoApprove) {
             KiloBundle.message("prompt.action.autoApprove.disable")
         } else {
             KiloBundle.message("prompt.action.autoApprove.enable")
         }
+        auto.toolTipText = restriction?.let {
+            KiloBundle.message("prompt.action.autoApprove.restricted.tooltip", tip, it)
+        } ?: tip
+        auto.accessibleContext.accessibleName = restriction?.let {
+            KiloBundle.message("prompt.action.autoApprove.restricted.name", action, it)
+        } ?: action
         auto.repaint()
     }
 
