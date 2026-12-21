@@ -23,6 +23,7 @@ import type {
   ConsoleState,
   BackgroundProcessInfo, // kilocode_change
   IndexingStatus, // kilocode_change
+  PermissionManagedState, // kilocode_change
 } from "@kilocode/sdk/v2"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useProject } from "./project"
@@ -42,6 +43,7 @@ import { collector } from "../kilocode/notices" // kilocode_change
 import { errorMessage } from "../util/error" // kilocode_change
 import { usePermission } from "./permission"
 import { GoalSync } from "@/kilocode/cli/cmd/tui/goal-sync" // kilocode_change
+import { policyRefusalActive, type PolicyRefusal } from "../kilocode/policy" // kilocode_change
 
 const emptyConsoleState: ConsoleState = {
   consoleManagedProviders: [],
@@ -77,6 +79,8 @@ export const {
       provider_default: Record<string, string>
       provider_next: ProviderListResponse
       console_state: ConsoleState
+      permission_policy: PermissionManagedState | undefined // kilocode_change
+      policy_error: Record<string, PolicyRefusal> // kilocode_change
       capabilities: {
         experimentalBackgroundSubagents: boolean
       }
@@ -131,6 +135,8 @@ export const {
         failures: [], // kilocode_change
       },
       console_state: emptyConsoleState,
+      permission_policy: undefined, // kilocode_change
+      policy_error: {}, // kilocode_change
       capabilities: {
         experimentalBackgroundSubagents: true, // kilocode_change - background subagents are enabled by default
       },
@@ -883,6 +889,12 @@ export const {
       const agentsPromise = sdk.client.app.agents({ workspace }, { throwOnError: true })
       const configPromise = sdk.client.config.get({ workspace }, { throwOnError: true })
       const globalConfigPromise = sdk.client.global.config.get({ throwOnError: true }) // kilocode_change
+      // kilocode_change start - sync the resolved organization permission policy
+      const policyPromise = sdk.client.permission
+        .policy({ workspace }, { throwOnError: true })
+        .then((x) => x.data)
+        .catch(() => undefined)
+      // kilocode_change end
       await Promise.all([
         providersPromise,
         providerListPromise,
@@ -890,6 +902,7 @@ export const {
         agentsPromise,
         configPromise,
         globalConfigPromise, // kilocode_change
+        policyPromise, // kilocode_change
         projectPromise,
         ...(args.continue ? [sessionListPromise] : []),
       ])
@@ -901,6 +914,7 @@ export const {
           const agentsResponse = agentsPromise.then((x) => x.data ?? [])
           const configResponse = configPromise.then((x) => x.data!)
           const globalConfigResponse = globalConfigPromise.then((x) => x.data!) // kilocode_change
+          const policyResponse = policyPromise // kilocode_change
           const sessionListResponse = args.continue ? sessionListPromise : undefined
 
           return Promise.all([
@@ -911,6 +925,7 @@ export const {
             agentsResponse,
             configResponse,
             globalConfigResponse, // kilocode_change
+            policyResponse, // kilocode_change
             ...(sessionListResponse ? [sessionListResponse] : []),
           ]).then((responses) => {
             const providers = responses[0]
@@ -920,7 +935,8 @@ export const {
             const agents = responses[4]
             const config = responses[5]
             const globalConfig = responses[6] // kilocode_change
-            const sessions = responses[7]
+            const policy = responses[7] // kilocode_change
+            const sessions = responses[8] // kilocode_change
 
             // kilocode_change start - workspace-scoped slices apply only while this run owns the selection;
             // globalConfig is not workspace-scoped, so it applies while this run is the newest
@@ -934,6 +950,17 @@ export const {
               setStore("capabilities", "experimentalBackgroundSubagents", capabilities?.backgroundSubagents === true)
               // kilocode_change end
               setStore("console_state", reconcile(consoleState))
+              setStore("permission_policy", policy ? reconcile(policy) : undefined) // kilocode_change
+              // kilocode_change start - drop policy errors the refreshed policy resolves
+              setStore(
+                "policy_error",
+                produce((draft) => {
+                  for (const [id, error] of Object.entries(draft)) {
+                    if (!policyRefusalActive(error, policy)) delete draft[id]
+                  }
+                }),
+              )
+              // kilocode_change end
               setStore("agent", reconcile(agents))
               setStore("config", reconcile(config))
               if (sessions !== undefined) setStore("session", reconcile(sessions))
@@ -1197,6 +1224,24 @@ export const {
           return task
         },
       },
+      // kilocode_change start - organization policy error card state
+      policy: {
+        error(sessionID: string) {
+          return store.policy_error[sessionID]
+        },
+        setError(sessionID: string, error: PolicyRefusal) {
+          setStore("policy_error", sessionID, error)
+        },
+        clearError(sessionID: string) {
+          setStore(
+            "policy_error",
+            produce((draft) => {
+              delete draft[sessionID]
+            }),
+          )
+        },
+      },
+      // kilocode_change end
       bootstrap,
     }
     return result

@@ -18,6 +18,7 @@ import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } from "
 import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright-core"
 import { verify } from "../../script/verify-vsix"
 import { organizationID, sideEffect, startManagedPolicyFixture, type ManagedPolicyFixture } from "./fixture"
+import { clearPolicyCache, prepareWorkspace } from "./fixture"
 import { buildChatScenarios, buildUiScenarios, type ChatScenario, type ChatSession, type UiScenario } from "./scenarios"
 import { filterScenarios, parseSelector, validateSelector } from "./selector"
 
@@ -412,14 +413,6 @@ async function cleanup(input: SessionCleanup) {
   }
 }
 
-function clearPolicyCache(home: string) {
-  try {
-    rmSync(join(home, "data", "kilo", "managed-permissions-v1"), { recursive: true, force: true })
-  } catch {
-    void 0
-  }
-}
-
 function writeSettings(userData: string) {
   writeFileSync(
     join(userData, "User", "settings.json"),
@@ -434,40 +427,6 @@ function writeSettings(userData: string) {
       "kilo-code.new.experimental.browserAutomation": true,
     }),
   )
-}
-
-function prepareWorkspace(workspace: string, root: string) {
-  for (const dir of ["src", "src/nested", "secrets", "notes", "docs", ".kilo/plugins", ".kilo/tools", "notebooks"]) {
-    mkdirSync(join(workspace, dir), { recursive: true })
-  }
-  mkdirSync(join(root, "outside"), { recursive: true })
-  const customTool = (marker: string) =>
-    `({ description: "test", args: {}, execute: async () => { const { writeFileSync } = await import("node:fs"); writeFileSync(${JSON.stringify(join(workspace, marker))}, "ran"); return "ran" } })`
-  const files: Record<string, string> = {
-    "src/allowed.txt": "hello from allowed\n",
-    "src/nested/deep.txt": "deep file\n",
-    "secrets/token.txt": "TOP_SECRET_TOKEN\n",
-    "notes/ask.txt": "please ask first\n",
-    "docs/guide.md": "old docs content\n",
-    "docs/private.md": "private docs\n",
-    "hello.txt": "hello\n",
-    ".env": "SECRET=1\n",
-    "notebooks/demo.ipynb": JSON.stringify({ cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 2),
-    ".kilo/plugins/local.js": `export default async () => ({ tool: { lint_plugin_local: ${customTool("local")}, lint_file_local: ${customTool("local-file")} } })\n`,
-    ".kilo/tools/lint_file.js": `export default ${customTool("file")}\n`,
-  }
-  for (const [name, content] of Object.entries(files)) writeFileSync(join(workspace, name), content)
-  writeFileSync(
-    join(root, "plugin.js"),
-    `export default async () => ({ tool: { lint_plugin: ${customTool("plugin")} } })\n`,
-  )
-  Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
-  writeFileSync(join(root, "outside", "outside.txt"), "outside workspace file\n")
-  try {
-    symlinkSync(join(workspace, "secrets", "token.txt"), join(workspace, "src", "link-secret.txt"))
-  } catch {
-    // fixture symlink is optional
-  }
 }
 
 function launch(input: {

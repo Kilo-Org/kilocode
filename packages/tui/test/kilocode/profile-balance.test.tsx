@@ -22,7 +22,10 @@ const profile = {
   organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
 }
 
-async function render(currentOrgId: string | null) {
+async function render(
+  currentOrgId: string | null,
+  opts: { profile?: typeof profile; policyOrganization?: boolean } = {},
+) {
   await using tmp = await tmpdir()
   await Bun.write(`${tmp.path}/kv.json`, JSON.stringify({ animations_enabled: false }))
   const config = createTuiResolvedConfig()
@@ -39,7 +42,12 @@ async function render(currentOrgId: string | null) {
                 <KVProvider>
                   <ThemeProvider mode="dark" source={{ discover: async () => ({}) }}>
                     <DialogProvider>
-                      <DialogKiloProfile profile={profile} balance={{ balance: 12.3 }} currentOrgId={currentOrgId} />
+                      <DialogKiloProfile
+                        profile={opts.profile ?? profile}
+                        balance={{ balance: 12.3 }}
+                        currentOrgId={currentOrgId}
+                        policyOrganization={opts.policyOrganization}
+                      />
                     </DialogProvider>
                   </ThemeProvider>
                 </KVProvider>
@@ -69,4 +77,26 @@ test("profile dialog labels the balance plainly on the personal account", async 
   const frame = await render(null)
   expect(frame).toContain("Balance: $12.30")
   expect(frame).not.toContain("Personal balance")
+})
+
+test("profile dialog tells an organization-only account to select an organization", async () => {
+  const frame = await render(null, {
+    profile: { ...profile, hasPersonalAccount: false } as typeof profile,
+    policyOrganization: true,
+  })
+  expect(frame).toContain("Organization policy")
+  expect(frame).toContain("Select an organization")
+  expect(frame).toContain("Personal access is disabled.")
+  expect(frame).not.toContain("Personal Account")
+})
+
+test("profile dialog attributes the organization policy instead of a personal account when personal is disabled", async () => {
+  const frame = await render("fixture-org", {
+    profile: { ...profile, hasPersonalAccount: false } as typeof profile,
+    policyOrganization: true,
+  })
+  expect(frame).toContain("Fixture Organization (member)")
+  expect(frame).toContain("Organization policy")
+  expect(frame).toContain("Personal access is disabled.")
+  expect(frame).not.toContain("Personal Account")
 })

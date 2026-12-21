@@ -26,6 +26,7 @@ import { useProject } from "../../context/project"
 import { useSync } from "../../context/sync"
 import { useNudge } from "@/kilocode/cli/cmd/tui/context/nudge" // kilocode_change
 import { useSessionDollars } from "../../kilocode/session-visibility" // kilocode_change
+import { policyRefusal, canPromptProviderConnect } from "../../kilocode/policy" // kilocode_change
 import { useEvent } from "../../context/event"
 import { editorSelectionKey, useEditorContext, type EditorSelection } from "../../context/editor"
 import { normalizePromptContent, openEditor } from "../../editor"
@@ -262,9 +263,11 @@ export function Prompt(props: PromptProps) {
       message: "Connect a provider to send prompts",
       duration: 3000,
     })
-    if (sync.data.provider.length === 0) {
+    // kilocode_change start - skip connect dialog while policy is unavailable
+    if (sync.data.provider.length === 0 && canPromptProviderConnect(sync.data.permission_policy)) {
       dialog.replace(() => <DialogProviderConnect />)
     }
+    // kilocode_change end
   }
 
   function dismissEditorContext() {
@@ -1253,13 +1256,23 @@ export function Prompt(props: PromptProps) {
           },
           { throwOnError: true },
         )
+        // kilocode_change start - classify organization policy send failures into the policy error card
+        .then(() => {
+          sync.policy.clearError(sessionID)
+        })
         .catch((error) => {
+          const refusal = policyRefusal(error)
+          if (refusal) {
+            sync.policy.setError(sessionID, refusal)
+            return
+          }
           toast.show({
             title: "Failed to send prompt",
             message: errorMessage(error),
             variant: "error",
           })
         })
+      // kilocode_change end
       if (editorParts.length > 0) editor.markSelectionSent()
     }
     toast.dismiss() // kilocode_change - dismiss persistent config warning on first submit
