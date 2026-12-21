@@ -513,6 +513,7 @@ try {
     assert(ids.includes("other-3"), "a transcript load must populate a selected session")
     assert(ids.includes("other-4"), "a transcript load must accept later transcript events again")
   })
+  await emit({ type: "sessionUpdated", session: { ...info("hidden"), parentID: "root" } })
   await emit({ type: "messagesLoaded", sessionID: "hidden", messages: [message("hidden-1", "hidden")] })
   await check("hidden-transcript-not-stored", () => {
     assert.deepEqual(
@@ -566,6 +567,39 @@ try {
         .map((item) => item.id),
       ["ct2"],
       "compact tool removals must update the tool index",
+    )
+  })
+  await emit({
+    type: "sessionError",
+    sessionID: "hidden",
+    eventID: "admission-1",
+    phase: "admission",
+    error: { name: "APIError", data: { message: "admission denied" } },
+  })
+  await check("synthetic-session-error-persisted", () => {
+    const error = (session().allMessages()["hidden"] ?? []).find((item) => item.sessionErrorID === "admission-1")
+    assert(error?.error, "admission errors for tracked unselected sessions must stay persisted")
+  })
+  session().releaseSession("released-tools")
+  await emit({
+    type: "sessionToolPartsLoaded",
+    sessionID: "released-tools",
+    parts: [
+      {
+        id: "rt1",
+        sessionID: "released-tools",
+        messageID: "rm1",
+        type: "tool",
+        tool: "read",
+        state: { status: "completed", input: { filePath: "/a" }, output: "", title: "" },
+      } as never,
+    ],
+  })
+  await check("released-compact-tools-ignored", () => {
+    assert.deepEqual(
+      session().getSessionToolParts("released-tools"),
+      [],
+      "compact tool updates must not repopulate released sessions",
     )
   })
 } finally {

@@ -154,6 +154,11 @@ export class ToolInputStream {
     if (call.part) this.schedule(props.callID, call)
   }
 
+  /** Drop provisional input buffered for a call. */
+  discard(callID: string): void {
+    this.drop(callID)
+  }
+
   dispose() {
     for (const call of this.calls.values()) if (call.timer) clearTimeout(call.timer)
     this.calls.clear()

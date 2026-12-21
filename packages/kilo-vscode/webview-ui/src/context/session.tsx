@@ -59,6 +59,7 @@ import type {
 import { agentProject, isStaleAgentSession } from "./session-project"
 import { createSessionPaging, mergeSessionsLoaded } from "./session-paging"
 import { removeSessionPermissions, upsertPermission } from "./permission-queue"
+import { handleCompactToolsMessage } from "./session-compact-tools"
 import {
   computeStatus,
   calcContextUsage,
@@ -180,7 +181,6 @@ export const SessionProvider: ParentComponent = (props) => {
   // Transcript arrival for a released session stays out of the store until the
   // session is selected: a running child keeps streaming after its panel closes.
   const transcriptDropped = (sessionID: string | undefined) => sessionID != null && releasedTranscripts.has(sessionID)
-  const transcriptWanted = (id?: string) => id != null && (wantedTranscripts.has(id) || id === currentSessionID())
   const terminalPermissions = new Map<string, undefined>()
   const aborts = createAbortState()
 
@@ -335,6 +335,7 @@ export const SessionProvider: ParentComponent = (props) => {
   const freshSessions = new Set<string>()
 
   const startSubmission = (sid: string, messageID: string) => {
+    wantedTranscripts.add(sid)
     pendingSubmissions.set(messageID, sid)
     setSubmissionMap(sid, (count = 0) => count + 1)
     startTiming(sid)
@@ -387,6 +388,8 @@ export const SessionProvider: ParentComponent = (props) => {
     modelUsageHistory: {},
     modelUsage: {},
   })
+  const transcriptWanted = (id?: string) =>
+    id != null && (wantedTranscripts.has(id) || id === currentSessionID() || !store.sessions[id]?.parentID)
   const dollars = createSessionDollars({
     session: currentSessionID,
     cloud: cloudPreviewId,
@@ -937,6 +940,7 @@ export const SessionProvider: ParentComponent = (props) => {
     handleResumeResult(message)
     cah.handleMessage(message)
     handleCloudMessage(message)
+    handleCompactToolsMessage(message, transcriptDropped, removedSessions, setTools, patchToolPart, dropToolPart)
     switch (message.type) {
       case "sessionCreated":
         handleSessionCreated(message.session, message.draftID)
@@ -951,15 +955,6 @@ export const SessionProvider: ParentComponent = (props) => {
         })
         break
 
-      case "sessionToolPartsLoaded":
-        setTools(message.sessionID, message.parts, "replace")
-        break
-      case "sessionToolPartUpdated":
-        patchToolPart(message.sessionID, message.messageID, message.part)
-        break
-      case "sessionToolPartRemoved":
-        dropToolPart(message.sessionID, message.partID)
-        break
       case "messageCreated":
         handleMessageCreated(message.message)
         break
@@ -1412,7 +1407,8 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function handleMessageCreated(message: Message) {
-    if (transcriptDropped(message.sessionID) || !transcriptWanted(message.sessionID)) return
+    if (transcriptDropped(message.sessionID) || (!message.sessionErrorID && !transcriptWanted(message.sessionID)))
+      return
     if (message.role === "assistant") clearSessionDraftDiscarded(message.sessionID)
     // Message confirmed by server — no longer optimistic.
     // Keep placeholder parts until their canonical part.updated events arrive.
@@ -1472,8 +1468,7 @@ export const SessionProvider: ParentComponent = (props) => {
       return
     }
 
-    const owner = sessionID ?? part.sessionID
-    if (transcriptDropped(owner) || !transcriptWanted(owner)) return
+    if (transcriptDropped(sessionID ?? part.sessionID) || !transcriptWanted(sessionID ?? part.sessionID)) return
 
     if (sessionID) patchPage(sessionID, { lastMutation: "update" })
     patchToolPart(sessionID, effectiveMessageID, part)

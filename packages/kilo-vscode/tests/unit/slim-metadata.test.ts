@@ -463,14 +463,29 @@ describe("compactToolPart", () => {
     expect(compact.state.input).toEqual({ description: "nested task", subagent_type: "general" })
   })
 
-  it("keeps apply_patch input bounded to file count", () => {
+  it("drops apply_patch patchText from compact input", () => {
     const compact = compactToolPart(
       part("apply_patch", {
         status: "running",
-        input: { files: [{ patch: "x".repeat(50000) }, { patch: "y" }] },
+        input: { patchText: "x".repeat(50000) },
       }),
     ) as Record<string, any>
 
-    expect(compact.state.input).toEqual({ files: { length: 2 } })
+    expect(compact.state.input).toEqual({})
+    expect(JSON.stringify(compact).length).toBeLessThan(500)
+  })
+
+  it("caps compact tool titles", () => {
+    const compact = compactToolPart(
+      part("apply_patch", {
+        status: "completed",
+        title: "x".repeat(50_000),
+        output: "x".repeat(50_000),
+      }),
+    ) as Record<string, any>
+
+    expect(compact.state.title.length).toBeLessThanOrEqual(200)
+    expect(compact.state.title.endsWith("…")).toBe(true)
+    expect(JSON.stringify(compact).length).toBeLessThan(500)
   })
 })

@@ -123,4 +123,18 @@ describe("ToolInputStream", () => {
     expect((pushed[0]!.part as Part).state.input).toEqual({ filePath: "src/a.ts" })
     stream.dispose()
   })
+
+  test("discard forgets a streamed call without emitting a pending update", async () => {
+    const { pushed, stream } = setup()
+    stream.track(part("write", "pending"))
+    stream.delta({ callID: "call_1", delta: '{"filePath":"src/a.ts","content":"x' })
+    stream.discard("call_1")
+    await wait()
+    expect(pushed).toHaveLength(0)
+
+    stream.delta({ callID: "call_1", delta: '{"filePath":"src/b.ts"' })
+    await wait()
+    expect(pushed).toHaveLength(0)
+    stream.dispose()
+  })
 })
