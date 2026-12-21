@@ -6,6 +6,7 @@ import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.CloudSessionDto
 import ai.kilocode.rpc.dto.CloudSessionListDto
 import ai.kilocode.rpc.dto.DiffFileDto
+import ai.kilocode.rpc.dto.MessageErrorDto
 import ai.kilocode.rpc.dto.MessageWithPartsDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
@@ -23,6 +24,8 @@ import ai.kilocode.rpc.dto.SessionListDto
 import ai.kilocode.rpc.dto.SessionShareDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionTimeDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -219,6 +222,20 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
         return session.takeUnless { id in missing }
     }
 
+    /** Decision returned by [visibility]; defaults to visible so existing header cost expectations hold. */
+    var visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+    var visibilityThrows: Exception? = null
+    var visibilityGate: CompletableDeferred<Unit>? = null
+    val visibilityCalls = mutableListOf<Pair<String, String>>()
+
+    override suspend fun visibility(id: String, directory: String): SessionVisibilityDto {
+        assertNotEdt("visibility")
+        visibilityCalls.add(id to directory)
+        visibilityGate?.await()
+        visibilityThrows?.let { throw it }
+        return visibility
+    }
+
     override suspend fun delete(id: String, directory: String) {
         assertNotEdt("delete")
         deleteThrows?.let { throw it }
@@ -300,16 +317,20 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
         return enhanced
     }
 
-    override suspend fun prompt(id: String, directory: String, prompt: PromptDto) {
+    var refusal: MessageErrorDto? = null
+
+    override suspend fun prompt(id: String, directory: String, prompt: PromptDto): MessageErrorDto? {
         assertNotEdt("prompt")
         promptThrows?.let { throw it }
         prompts.add(Triple(id, directory, prompt))
+        return refusal
     }
 
-    override suspend fun command(id: String, directory: String, command: String, arguments: String, prompt: PromptDto) {
+    override suspend fun command(id: String, directory: String, command: String, arguments: String, prompt: PromptDto): MessageErrorDto? {
         assertNotEdt("command")
         commandThrows?.let { throw it }
         commands.add(CommandCall(id, directory, command, arguments, prompt))
+        return refusal
     }
 
     override suspend fun abort(id: String, directory: String) {
@@ -386,22 +407,25 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
 
     /** Every reply attempt, including the refused ones, in call order. */
     val permissionReplyAttempts = mutableListOf<String>()
+    var acceptPermission = true
 
-    override suspend fun replyPermission(requestId: String, directory: String, reply: PermissionReplyDto) {
+    override suspend fun replyPermission(requestId: String, directory: String, reply: PermissionReplyDto): Boolean {
         assertNotEdt("replyPermission")
         permissionReplyAttempts.add(requestId)
         replyPermissionThrows?.let { failure ->
             if (replyPermissionThrowsFor.isEmpty() || requestId in replyPermissionThrowsFor) throw failure
         }
-        permissionReplies.add(Triple(requestId, directory, reply))
+        if (acceptPermission) permissionReplies.add(Triple(requestId, directory, reply))
+        return acceptPermission
     }
 
     var permissionRulesThrows: Exception? = null
 
-    override suspend fun savePermissionRules(requestId: String, directory: String, rules: PermissionAlwaysRulesDto) {
+    override suspend fun savePermissionRules(requestId: String, directory: String, rules: PermissionAlwaysRulesDto): Boolean {
         assertNotEdt("savePermissionRules")
         permissionRulesThrows?.let { throw it }
         permissionRulesSaved.add(Triple(requestId, directory, rules))
+        return true
     }
 
     var replyQuestionThrows: Exception? = null

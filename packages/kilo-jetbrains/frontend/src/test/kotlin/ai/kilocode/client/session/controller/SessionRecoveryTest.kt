@@ -23,6 +23,8 @@ import ai.kilocode.rpc.dto.QuestionRequestDto
 import ai.kilocode.rpc.dto.SessionActivityDto
 import ai.kilocode.rpc.dto.SessionActivityKindDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import com.intellij.openapi.util.Disposer
 import kotlinx.coroutines.CompletableDeferred
 
@@ -84,6 +86,22 @@ class SessionRecoveryTest : SessionControllerTestBase() {
         rpc.pendingGate!!.complete(Unit)
         flush()
         assertTrue(m.model.state is SessionState.Idle)
+    }
+
+    fun `test hosted resnapshot refreshes the visibility decision`() {
+        val id = "hosted:kilo-cloud:worktree_one:ses_one"
+        projectRpc.state.value = workspaceReady()
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+        val m = controller(id)
+        collect(m)
+        flush()
+        val calls = rpc.visibilityCalls.size
+
+        emit(ChatEventDto.Resnapshot(id, "start"))
+        emit(ChatEventDto.Resnapshot(id, "complete"))
+        flush()
+
+        assertTrue(rpc.visibilityCalls.size > calls)
     }
 
     fun `test hosted permission carries its hosted flag and replies without saved rules`() {

@@ -16,6 +16,8 @@ import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.PartTimeDto
 import ai.kilocode.rpc.dto.ProviderDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import ai.kilocode.rpc.dto.TokensDto
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
@@ -85,6 +87,59 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
         assertSame(AllIcons.General.ChevronRight, panel.expandButton().icon)
         assertEquals(Cursor.HAND_CURSOR, panel.expandButton().cursor.type)
         assertNotSame(panel.compactButton().parent, panel.expandButton().parent)
+    }
+
+    fun `test hides dollar cost when visibility is restricted`() {
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+
+        assertEquals("", panel.costText())
+        assertNull(panel.costTip())
+        assertEquals("13.7K", panel.inputTokenText())
+    }
+
+    fun `test visibility failure hides dollar cost`() {
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+        val calls = rpc.visibilityCalls.size
+        rpc.visibilityThrows = IllegalStateException("offline")
+        appRpc.state.value = appRpc.state.value.copy(policy = appRpc.state.value.policy.copy(revision = 7))
+        flush()
+
+        assertTrue(rpc.visibilityCalls.size > calls)
+        assertEquals("", panel.costText())
+        assertNull(panel.costTip())
+        assertEquals("13.7K", panel.inputTokenText())
+    }
+
+    fun `test policy change hides and restores dollar cost`() {
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        appRpc.state.value = appRpc.state.value.copy(policy = appRpc.state.value.policy.copy(revision = 7))
+        flush()
+        assertEquals("", panel.costText())
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+        appRpc.state.value = appRpc.state.value.copy(policy = appRpc.state.value.policy.copy(revision = 8))
+        flush()
+        assertEquals("$0.07", panel.costText())
+    }
+
+    fun `test expired visibility hides dollar cost until refreshed`() {
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, expiresAt = 1_000)
+        val c = promptedHeader()
+        val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.RESTRICTED)
+        timers.advanceBy(1_000)
+        flush()
+        assertEquals("", panel.costText())
     }
 
     fun `test header has editor tab bottom separator`() {

@@ -1,6 +1,7 @@
 package ai.kilocode.client.settings.base
 
 import ai.kilocode.client.ui.UiStyle
+import ai.kilocode.rpc.dto.PolicyDto
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.SeparatorComponent
 import com.intellij.ui.components.JBLabel
@@ -110,7 +111,32 @@ class SettingsRowsTest : BasePlatformTestCase() {
         assertTrue(top.isVisible)
     }
 
-    fun `test settings panel keeps banner in scroll content and progress in overlay`() {
+    fun `test settings policy restriction uses an info banner at the top`() {
+        val panel = SettingsPanel()
+        val field = javax.swing.JTextField()
+
+        panel.setHeader(field)
+        panel.top.restriction(PolicyDto("active", disableClientByok = true), "Organization restriction")
+
+        assertEquals(SettingsBannerKind.INFO, panel.top.bannerKindForTest())
+        assertTrue(panel.top.isVisible)
+        val north = (panel.content.layout as BorderLayout).getLayoutComponent(BorderLayout.NORTH) as JComponent
+        val head = panel.top.parent as Container
+        val header = field.parent
+        assertSame(north, head)
+        assertSame(head, header.parent)
+        assertTrue(head.components.indexOf(panel.top) < head.components.indexOf(header))
+        val scroll = components(panel.content).filterIsInstance<JScrollPane>().single()
+        assertFalse(components(scroll.viewport.view as JComponent).any { it === panel.top })
+
+        panel.top.restriction(PolicyDto("unavailable", reason = "update-required"), null)
+        assertEquals(SettingsBannerKind.ERROR, panel.top.bannerKindForTest())
+        panel.top.restriction(PolicyDto("unavailable", reason = "unavailable"), null)
+        assertEquals(SettingsBannerKind.ERROR, panel.top.bannerKindForTest())
+        assertTrue(text(panel.top).contains("Could not load the organization's permission policy from Kilo"))
+    }
+
+    fun `test settings panel keeps banner above scroll content and progress in overlay`() {
         val panel = SettingsPanel()
 
         panel.top.showNotLoggedIn {}

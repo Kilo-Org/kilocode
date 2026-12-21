@@ -207,6 +207,7 @@ class PromptPanel(
     private var completionTarget: JComponent? = null
     private var mentionCaret = false
     private var autoApprove = false
+    private var restriction: String? = null
     private var attachment = true
     private var submitting = false
     private var speechBinding: Disposable? = null
@@ -606,9 +607,11 @@ class PromptPanel(
     }
 
     @RequiresEdt
-    fun setAutoApprove(value: Boolean) {
-        if (autoApprove == value) return
+    fun setAutoApprove(value: Boolean, enabled: Boolean = true, reason: String? = null) {
+        if (autoApprove == value && auto.isEnabled == enabled && restriction == reason) return
         autoApprove = value
+        auto.isEnabled = enabled
+        restriction = reason
         syncAutoApprove()
     }
 
@@ -1416,19 +1419,26 @@ class PromptPanel(
         if (button.toolTipText != tip) button.toolTipText = tip
     }
 
+    @RequiresEdt
     private fun syncAutoApprove() {
         auto.isSelected = autoApprove
         auto.icon = if (autoApprove) SHIELD_FILLED_ICON else SHIELD_ICON
-        auto.toolTipText = if (autoApprove) {
-            KiloBundle.message("prompt.action.autoApprove.enabled.tooltip")
-        } else {
-            KiloBundle.message("prompt.action.autoApprove.disabled.tooltip")
+        val tip = when {
+            autoApprove -> KiloBundle.message("prompt.action.autoApprove.enabled.tooltip")
+            !auto.isEnabled && restriction != null -> KiloBundle.message("prompt.action.autoApprove.locked.tooltip")
+            else -> KiloBundle.message("prompt.action.autoApprove.disabled.tooltip")
         }
-        auto.accessibleContext.accessibleName = if (autoApprove) {
+        val action = if (autoApprove) {
             KiloBundle.message("prompt.action.autoApprove.disable")
         } else {
             KiloBundle.message("prompt.action.autoApprove.enable")
         }
+        auto.toolTipText = restriction?.let {
+            KiloBundle.message("prompt.action.autoApprove.restricted.tooltip", tip, it)
+        } ?: tip
+        auto.accessibleContext.accessibleName = restriction?.let {
+            KiloBundle.message("prompt.action.autoApprove.restricted.name", action, it)
+        } ?: action
         auto.repaint()
     }
 

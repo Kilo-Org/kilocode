@@ -19,6 +19,7 @@ import ai.kilocode.rpc.dto.SessionShareDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionSummaryDto
 import ai.kilocode.rpc.dto.SessionTimeDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -277,7 +278,8 @@ class KiloBackendSessionManager(
         h.newCall(request).execute().use { response ->
             val raw = response.body?.string()
             if (!response.isSuccessful) {
-                log.warn("Session create failed: HTTP ${response.code}, body=$raw")
+                log.warn("Session create failed: HTTP ${response.code}")
+                if (response.code == HttpURLConnection.HTTP_CONFLICT) refused(raw)
                 throw RuntimeException("Session create failed: HTTP ${response.code} — $raw")
             }
             val dto = KiloCliDataParser.parseSession(raw!!)
@@ -318,7 +320,8 @@ class KiloBackendSessionManager(
         h.newCall(request).execute().use { response ->
             val raw = response.body?.string()
             if (!response.isSuccessful) {
-                log.warn("Session fork failed: HTTP ${response.code}, body=$raw")
+                log.warn("Session fork failed: HTTP ${response.code}")
+                if (response.code == HttpURLConnection.HTTP_CONFLICT) refused(raw)
                 throw RuntimeException("Session fork failed: HTTP ${response.code} — $raw")
             }
             val dto = KiloCliDataParser.parseSession(raw!!)
@@ -519,6 +522,10 @@ class KiloBackendSessionManager(
             ?: throw IllegalArgumentException("Session $id not found")
         return dto(raw)
     }
+
+    /** Core's scoped decision for whether session dollar amounts may be displayed. */
+    fun visibility(id: String, dir: String): SessionVisibilityDto =
+        KiloCliDataParser.parseSessionVisibility(requireClient().sessionVisibility(sessionID = id, directory = dir))
 
     fun find(id: String, dir: String): SessionDto? {
         val raw = try {

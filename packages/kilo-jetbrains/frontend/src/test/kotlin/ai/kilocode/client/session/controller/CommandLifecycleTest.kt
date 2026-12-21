@@ -5,6 +5,8 @@ import ai.kilocode.rpc.dto.CommandDto
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.MessageErrorDto
+import ai.kilocode.rpc.dto.PolicyDto
 
 class CommandLifecycleTest : SessionControllerTestBase() {
 
@@ -73,6 +75,23 @@ class CommandLifecycleTest : SessionControllerTestBase() {
         assertEquals("command", message.properties["source"])
         assertEquals("true", message.properties["hasSlashCommand"])
         assertEquals("server", message.properties["slashCommandType"])
+    }
+
+    fun `test refused command shows the policy error and is not replayed on recovery`() {
+        val (m, _, _) = prompted()
+        projectRpc.state.value = workspaceReady().copy(policy = PolicyDto("unavailable"))
+        rpc.refusal = MessageErrorDto("KiloAccountContextError", "Not available", reason = "policy_unavailable")
+        flush()
+        edt { m.command("review", "src/") }
+        flush()
+        val error = m.model.state as SessionState.Error
+        assertTrue(error.policy)
+        assertEquals("Not available", error.message)
+        assertEquals("review", rpc.commands.single().command)
+        projectRpc.state.value = workspaceReady()
+        flush()
+        assertEquals(SessionState.Idle, m.model.state)
+        assertEquals(1, rpc.commands.size)
     }
 
     fun `test command errors set state and telemetry`() {
