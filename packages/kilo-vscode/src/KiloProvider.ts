@@ -5211,7 +5211,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   public getActiveModel(): { providerID: string; modelID: string } | undefined {
-    return this.activeModel ?? this.extensionContext?.globalState.get<{ providerID: string; modelID: string }>("kilo.activeModel")
+    return (
+      this.activeModel ??
+      this.extensionContext?.globalState.get<{ providerID: string; modelID: string }>("kilo.activeModel")
+    )
   }
 
   private async handleSendMessage(
