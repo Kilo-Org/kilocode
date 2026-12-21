@@ -180,7 +180,7 @@ describe("commit-message service", () => {
       await commandCallback()
 
       expect(mockClient.commitMessage.generate).toHaveBeenCalledWith(
-        { path: "/repo", selectedFiles: undefined, previousMessage: undefined },
+        { path: "/repo", selectedFiles: undefined, previousMessage: undefined, language: "en" },
         expect.objectContaining({ throwOnError: true }),
       )
     })
