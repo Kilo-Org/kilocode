@@ -1,0 +1,14 @@
+<idea-plugin>
+    <id>ai.kilocode.test.policy.headful</id>
+    <name>Kilo Policy Lab (Headful)</name>
+    <version>1</version>
+    <vendor>Kilo Code</vendor>
+    <dependencies>
+        <module name="kilo.jetbrains.shared"/>
+        <module name="kilo.jetbrains.frontend"/>
+        <module name="kilo.jetbrains.backend"/>
+    </dependencies>
+    <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="ai.kilocode.lab.HeadfulLabStartup"/>
+    </extensions>
+</idea-plugin>

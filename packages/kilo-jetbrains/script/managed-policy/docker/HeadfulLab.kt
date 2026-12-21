@@ -1,0 +1,671 @@
+package ai.kilocode.lab
+
+import ai.kilocode.backend.cli.KiloProps
+import ai.kilocode.client.KILO_TOOL_WINDOW_ID
+import ai.kilocode.client.app.CoreReloadResult
+import ai.kilocode.client.app.KiloAppService
+import ai.kilocode.client.app.KiloSessionService
+import ai.kilocode.client.app.KiloWorkspaceService
+import ai.kilocode.client.app.Workspace
+import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.session.SessionManager
+import ai.kilocode.client.session.SessionSidePanelManager
+import ai.kilocode.client.session.SessionUi
+import ai.kilocode.client.session.ui.SessionMessageListPanel
+import ai.kilocode.client.session.ui.header.SessionHeaderPanel
+import ai.kilocode.client.session.ui.prompt.PromptPanel
+import ai.kilocode.client.session.views.MessageErrorView
+import ai.kilocode.client.session.views.SessionOutcomeView
+import ai.kilocode.client.session.views.permission.PermissionView
+import ai.kilocode.client.session.views.tool.BaseSearchToolView
+import ai.kilocode.client.session.views.tool.ReadToolView
+import ai.kilocode.client.session.views.tool.ShellToolView
+import ai.kilocode.client.session.views.tool.ToolView
+import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
+import ai.kilocode.rpc.dto.PermissionReplyDto
+import ai.kilocode.rpc.dto.SessionDto
+import com.intellij.notification.Notification
+import com.intellij.notification.NotificationAction
+import com.intellij.notification.Notifications
+import com.intellij.openapi.actionSystem.ActionToolbar
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.DataProvider
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.options.Configurable
+import com.intellij.openapi.options.ConfigurableWithId
+import com.intellij.openapi.options.ShowSettingsUtil
+import com.intellij.openapi.options.newEditor.SettingsDialog
+import com.intellij.openapi.options.newEditor.SettingsEditor
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.startup.ProjectActivity
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.util.EnvironmentUtil
+import com.intellij.util.concurrency.annotations.RequiresEdt
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.awt.Component
+import java.awt.Container
+import java.awt.Dialog
+import java.awt.Robot
+import java.awt.Frame
+import java.awt.Window
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.function.Consumer
+import java.util.function.Predicate
+import javax.swing.AbstractButton
+import javax.swing.JComboBox
+import javax.swing.JComponent
+import javax.swing.JLabel
+import javax.swing.text.JTextComponent
+import kotlin.concurrent.thread
+
+/** Project-scoped loopback bridge into a normal headful IDE. Never installed in a user IDE. */
+class HeadfulLabStartup : ProjectActivity {
+    override suspend fun execute(project: Project) {
+        HeadfulLabServer(project).start()
+    }
+}
+
+private class HeadfulLabServer(private val project: Project) {
+    private val log = Logger.getInstance("KiloPolicyLab")
+    private val port = EnvironmentUtil.getValue("KILO_LAB_PORT")?.toIntOrNull() ?: 6335
+    private val driver = HeadfulDriver(project)
+
+    fun start() {
+        val server = try {
+            ServerSocket(port, 32, InetAddress.getLoopbackAddress())
+        } catch (err: Throwable) {
+            log.warn("Kilo policy lab could not bind port $port", err)
+            return
+        }
+        log.info("Kilo policy lab listening on 127.0.0.1:$port")
+        thread(isDaemon = true, name = "kilo-policy-lab") {
+            while (!server.isClosed) {
+                val socket = try {
+                    server.accept()
+                } catch (err: Throwable) {
+                    if (!server.isClosed) log.warn("Kilo policy lab accept failed", err)
+                    break
+                }
+                socket.use { handle(socket) }
+            }
+        }
+    }
+
+    private fun handle(socket: Socket) {
+        val input = BufferedInputStream(socket.getInputStream())
+        val output = socket.getOutputStream()
+        try {
+            val request = requestLine(input) ?: return
+            val headers = headers(input)
+            val length = headers["content-length"]?.toIntOrNull() ?: 0
+            val body = ByteArray(length)
+            var offset = 0
+            while (offset < length) {
+                val read = input.read(body, offset, length - offset)
+                if (read < 0) break
+                offset += read
+            }
+            val text = String(body, 0, offset, Charsets.UTF_8)
+            if (request.startsWith("GET /ping")) {
+                respond(output, "ok")
+                return
+            }
+            if (!request.startsWith("POST /cmd")) {
+                respond(output, "KILO_LAB:error=${b64("unknown path")}")
+                return
+            }
+            val action = text.substringBefore('\t')
+            val value = text.substringAfter('\t', "")
+            val data = runCatching {
+                runBlocking { withTimeout(45_000) { driver.command(action, value) } }
+            }.getOrElse { describe(it) }
+            respond(output, "KILO_LAB:" + data.entries.joinToString(" ") { (key, value) ->
+                "$key=" + b64(value)
+            })
+        } catch (err: Throwable) {
+            log.warn("Kilo policy lab request failed", err)
+            runCatching { respond(output, "KILO_LAB:error=${b64(describe(err).values.firstOrNull().orEmpty())}") }
+        }
+    }
+
+    private fun describe(err: Throwable): Map<String, String> {
+        val cause = generateSequence(err) { it.cause }.last()
+        val frame = cause.stackTrace.firstOrNull { it.className.startsWith("ai.kilocode.") }
+        val message = cause.message?.take(400)
+        val detail = buildString {
+            append(cause.javaClass.simpleName)
+            if (frame != null) append(" at ${frame.fileName}:${frame.lineNumber}")
+            if (!message.isNullOrBlank()) append(": ").append(message)
+        }
+        return mapOf("error" to detail)
+    }
+
+    private fun b64(value: String) = Base64.getEncoder().encodeToString(value.toByteArray())
+
+    private fun requestLine(input: BufferedInputStream): String? {
+        val line = readLine(input) ?: return null
+        return line
+    }
+
+    private fun headers(input: BufferedInputStream): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        while (true) {
+            val line = readLine(input) ?: break
+            if (line.isEmpty()) break
+            val cut = line.indexOf(':')
+            if (cut > 0) result[line.substring(0, cut).trim().lowercase()] = line.substring(cut + 1).trim()
+        }
+        return result
+    }
+
+    private fun readLine(input: BufferedInputStream): String? {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val byte = input.read()
+            if (byte < 0) return if (out.size() == 0) null else out.toString(Charsets.UTF_8)
+            if (byte == '\n'.code) return out.toString(Charsets.UTF_8).trimEnd('\r')
+            out.write(byte)
+            if (out.size() > 64 * 1024) return out.toString(Charsets.UTF_8)
+        }
+    }
+
+    private fun respond(output: OutputStream, body: String) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+        output.write(head.toByteArray(Charsets.UTF_8))
+        output.write(bytes)
+        output.flush()
+    }
+}
+
+private class HeadfulDriver(private val project: Project) : Notifications {
+    private val log = Logger.getInstance("KiloPolicyLab")
+    private val dir = checkNotNull(project.basePath)
+    private lateinit var workspace: Workspace
+    private var connected = false
+    @Volatile private var challenge: Notification? = null
+    @Volatile private var settingsFailure: Throwable? = null
+
+    override fun notify(notification: Notification) {
+        if (notification.title == KiloBundle.message("profile.switchingAccount")) challenge = notification
+    }
+
+    private fun <T> edt(block: () -> T): T {
+        val app = ApplicationManager.getApplication()
+        if (app.isDispatchThread) return block()
+        val future = CompletableFuture<T>()
+        app.invokeLater({
+            try {
+                future.complete(block())
+            } catch (err: Throwable) {
+                future.completeExceptionally(err)
+            }
+        }, ModalityState.any())
+        return try {
+            future.get(30, TimeUnit.SECONDS)
+        } catch (err: ExecutionException) {
+            throw err.cause ?: err
+        }
+    }
+
+    private fun awaitEdt(what: String, timeout: Long = 30_000, test: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeout
+        while (true) {
+            if (edt(test)) return
+            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
+            Thread.sleep(100)
+        }
+    }
+
+    suspend fun connect(): Map<String, String> {
+        check(EnvironmentUtil.getValue("KILO_CLI_UTS_ENVIRONMENT") == "development")
+        check(EnvironmentUtil.getValue("KILO_CLI_UTS_DEV_ISSUER")?.startsWith("http://127.0.0.1:") == true)
+        if (!connected) {
+            ApplicationManager.getApplication().messageBus.connect(project).subscribe(Notifications.TOPIC, this)
+            val app = service<KiloAppService>()
+            app.connect()
+            val state = app.state.first {
+                it.status in setOf(
+                    KiloAppStatusDto.READY,
+                    KiloAppStatusDto.ERROR,
+                    KiloAppStatusDto.MIGRATION_REQUIRED,
+                )
+            }
+            if (state.status != KiloAppStatusDto.READY) {
+                return mapOf("error" to "app ${state.status}: ${state.errors.map { it.resource }}")
+            }
+            val binary = EnvironmentUtil.getValue("KILO_LAB_BINARY")
+                ?: return mapOf("error" to "KILO_LAB_BINARY is not set")
+            check(ProcessHandle.current().children().anyMatch { it.info().command().orElse("") == binary }) {
+                "Core process did not start from $binary"
+            }
+            val health = checkNotNull(app.health())
+            check(health.healthy && health.version == KiloProps.cliVersion()) {
+                "unhealthy Core ${health.version}, expected ${KiloProps.cliVersion()}"
+            }
+            workspace = service<KiloWorkspaceService>().workspace(dir)
+            val loaded = workspace.state.first {
+                it.status !in setOf(KiloWorkspaceStatusDto.PENDING, KiloWorkspaceStatusDto.LOADING)
+            }
+            if (loaded.status != KiloWorkspaceStatusDto.READY) {
+                return mapOf("error" to "workspace ${loaded.status}: ${loaded.errors.map { it.resource }}")
+            }
+            connected = true
+        }
+        val app = service<KiloAppService>()
+        return mapOf(
+            "version" to KiloProps.cliVersion(),
+            "org" to app.state.value.profile?.currentOrgId.orEmpty(),
+        )
+    }
+
+    suspend fun command(action: String, value: String): Map<String, String> {
+        val sessions = project.service<KiloSessionService>()
+        when (action) {
+            "ready" -> return connect()
+            "open" -> {
+                open()
+                return emptyMap()
+            }
+            "settings" -> {
+                openSettings(value)
+                return emptyMap()
+            }
+            "chat" -> {
+                showChat()
+                return emptyMap()
+            }
+            "picker" -> {
+                edt {
+                    val views = manager()?.component?.visible()?.toList().orEmpty()
+                    val prompt = views.filterIsInstance<PromptPanel>().firstOrNull()
+                    checkNotNull(prompt).model.open()
+                }
+                Thread.sleep(250)
+                return emptyMap()
+            }
+            "hover" -> {
+                edt {
+                    val views = manager()?.component?.visible()?.toList().orEmpty()
+                    val prompt = views.filterIsInstance<PromptPanel>().firstOrNull()
+                    val shield = checkNotNull(prompt).visible().filterIsInstance<AbstractButton>()
+                        .single { it.javaClass.simpleName == "AutoApproveButton" }
+                    val point = shield.locationOnScreen
+                    Robot().mouseMove(point.x + shield.width / 2, point.y + shield.height / 2)
+                }
+                Thread.sleep(1_100)
+                return emptyMap()
+            }
+            "unhover" -> {
+                edt { Robot().mouseMove(4, 4) }
+                Thread.sleep(100)
+                return emptyMap()
+            }
+            "capture" -> {
+                check(value.isNotBlank())
+                edt {
+                    toolWindow()?.component?.let {
+                        it.validate()
+                        it.repaint()
+                    }
+                }
+                Thread.sleep(120)
+                edt {
+                    toolWindow()?.component?.let {
+                        it.validate()
+                        it.repaint()
+                    }
+                }
+                return emptyMap()
+            }
+            "login" -> {
+                val app = service<KiloAppService>()
+                val id = checkNotNull(app.startLogin().attemptID)
+                if (app.completeLogin(attemptID = id).confirmationRequired) app.confirmLogin(id)
+                return emptyMap()
+            }
+            "reload" -> {
+                val result = CompletableDeferred<CoreReloadResult>()
+                service<KiloWorkspaceService>().reloadCoreSettings(dir) { result.complete(it) }
+                return mapOf("reload" to result.await().name)
+            }
+            "abort" -> {
+                val id = edt { manager()?.component?.visible()?.filterIsInstance<SessionUi>()?.lastOrNull()?.id }
+                if (id != null) sessions.abort(id, dir)
+                return emptyMap()
+            }
+            "pending" -> return mapOf("count" to sessions.pendingPermissions(dir).size.toString())
+            "recover" -> {
+                val request = sessions.pendingPermissions(dir).single()
+                check(request.managed != null)
+                val refused = runCatching { sessions.replyPermission(request.id, dir, PermissionReplyDto("once")) }
+                check(refused.exceptionOrNull()?.message == KiloBundle.message("session.permission.refused"))
+                check(sessions.pendingPermissions(dir).single().id == request.id)
+                val session = sessions.get(request.sessionID, dir)
+                open(session)
+                return mapOf("revision" to request.managed?.revision.toString())
+            }
+            else -> return edt { ui(action, value) }
+        }
+    }
+
+    private fun toolWindow(): ToolWindow? =
+        ToolWindowManager.getInstance(project).getToolWindow(KILO_TOOL_WINDOW_ID)
+
+    private fun manager(): SessionSidePanelManager? {
+        val window = toolWindow() ?: return null
+        for (content in window.contentManager.contents) {
+            val provider = content.component as? DataProvider ?: continue
+            val data = provider.getData(SessionManager.KEY.name)
+            if (data is SessionSidePanelManager) return data
+        }
+        return null
+    }
+
+    private fun stretch(window: ToolWindow, target: Int = 600) {
+        val method = window.javaClass.methods.firstOrNull {
+            it.name == "stretchWidth" && it.parameterTypes.contentEquals(arrayOf(Int::class.java))
+        }
+        if (method == null) {
+            log.warn("ToolWindow.stretchWidth is not available")
+            return
+        }
+        val current = window.component?.width ?: return
+        if (current <= 0) return
+        val delta = target - current
+        if (delta != 0) method.invoke(window, delta)
+    }
+
+    private fun settleSession() {
+        awaitEdt("active session view", 20_000) {
+            manager()?.component?.visible()?.filterIsInstance<SessionUi>()?.any() == true
+        }
+        awaitEdt("tool window layout", 10_000) { (toolWindow()?.component?.width ?: 0) > 0 }
+        edt {
+            val window = toolWindow() ?: return@edt
+            stretch(window)
+            window.component.validate()
+            window.component.repaint()
+        }
+        Thread.sleep(150)
+    }
+
+    private fun showWindow() {
+        awaitEdt("Kilo tool window", 30_000) { toolWindow() != null }
+        edt {
+            ToolWindowManager.getInstance(project).getToolWindow("Project")?.hide()
+            val window = toolWindow()!!
+            window.show()
+            val active = manager()
+            val chat = if (active == null) null else window.contentManager.contents.firstOrNull { content ->
+                val provider = content.component as? DataProvider ?: return@firstOrNull false
+                provider.getData(SessionManager.KEY.name) === active
+            }
+            if (chat != null && window.contentManager.selectedContent !== chat) {
+                window.contentManager.setSelectedContent(chat, true)
+            }
+            window.component.validate()
+            window.component.repaint()
+        }
+    }
+
+    private fun showChat() {
+        closeSettings()
+        showWindow()
+        settleSession()
+    }
+
+    private fun open(session: SessionDto? = null) {
+        closeSettings()
+        showWindow()
+        awaitEdt("Kilo session manager", 30_000) { manager() != null }
+        edt {
+            val active = manager()!!
+            if (session == null) active.newSession() else active.openSession(session)
+            val window = toolWindow()!!
+            window.component.validate()
+            window.component.repaint()
+        }
+        settleSession()
+    }
+
+    @RequiresEdt
+    private fun findSettingsEditor(root: Component): SettingsEditor? {
+        if (root is SettingsEditor) return root
+        if (root is Container) {
+            for (child in root.components) {
+                val found = findSettingsEditor(child)
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    @RequiresEdt
+    private fun settingsEditor(): SettingsEditor? {
+        for (window in Window.getWindows()) {
+            if (!window.isShowing) continue
+            val found = findSettingsEditor(window)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun settingsRoot(): JComponent? = settingsEditor()?.editor
+
+    private fun closeSettings() {
+        val editor = edt { settingsEditor() } ?: return
+        val component: Component = editor.editor ?: editor
+        edt { ShowSettingsUtil.getInstance().closeSettings(project, component) }
+        awaitEdt("settings dialog to close", 10_000) { settingsEditor() == null }
+    }
+
+    private fun openSettings(value: String) {
+        val id = when (value) {
+            "providers" -> ProvidersPage
+            "autoApproveSettings" -> AutoApprovePage
+            "profile" -> ProfilePage
+            "about" -> AboutPage
+            else -> error("unknown page")
+        }
+        closeSettings()
+        settingsFailure = null
+        log.info("Requesting settings $id")
+        ApplicationManager.getApplication().invokeLater({
+            try {
+                log.info("Opening settings $id")
+                ShowSettingsUtil.getInstance().showSettingsDialog(
+                    project,
+                    Predicate { cfg: Configurable -> cfg is ConfigurableWithId && cfg.getId() == id },
+                    Consumer { _: Configurable -> },
+                )
+                log.info("Settings call returned $id")
+            } catch (err: Throwable) {
+                log.warn("Settings call failed $id", err)
+                settingsFailure = err
+            }
+        }, ModalityState.any())
+        val deadline = System.currentTimeMillis() + 30_000
+        var seen = "no dialog"
+        while (true) {
+            val ready = edt {
+                settingsFailure?.let { throw it }
+                val editor = settingsEditor()
+                if (editor == null) {
+                    val wins = Window.getWindows().filter { it.isShowing }.joinToString("|") {
+                        "${it.javaClass.simpleName}[${(it as? Frame)?.title ?: (it as? Dialog)?.title ?: ""}]"
+                    }
+                    seen = "no settings editor; windows=$wins"
+                    return@edt false
+                }
+                val selected = editor.selectedConfigurableId
+                val root = editor.editor
+                seen = "selected=$selected root=${root?.javaClass?.name}"
+                selected == id && root != null
+            }
+            if (ready) {
+                log.info("Opened settings $id ($seen)")
+                return
+            }
+            check(System.currentTimeMillis() < deadline) { "Timed out waiting for settings dialog $id ($seen)" }
+            Thread.sleep(100)
+        }
+    }
+
+    @RequiresEdt
+    private fun ui(action: String, value: String): Map<String, String> {
+        val root = manager()?.component
+        val views = root?.visible()?.toList().orEmpty()
+        val prompt = views.filterIsInstance<PromptPanel>().firstOrNull()
+        val card = views.filterIsInstance<PermissionView>().firstOrNull()
+        val page = settingsRoot()
+        when (action) {
+            "auto" -> {
+                val shield = checkNotNull(prompt).visible().filterIsInstance<AbstractButton>()
+                    .single { it.javaClass.simpleName == "AutoApproveButton" }
+                check(shield.isEnabled)
+                if (shield.isSelected != value.toBoolean()) shield.doClick(0)
+            }
+            "submit" -> {
+                if (prompt == null) return mapOf("sent" to "false")
+                if (prompt.text() != value) prompt.setText(value)
+                if (!prompt.isSendEnabled) return mapOf("sent" to "false")
+                prompt.send()
+                return mapOf("sent" to "true")
+            }
+            "once", "reject" -> {
+                val key = if (action == "once") "session.permission.allow.once" else "session.permission.reject"
+                checkNotNull(card).visible().filterIsInstance<AbstractButton>().single {
+                    it.text == KiloBundle.message(key) && it.isEnabled
+                }.doClick(0)
+            }
+            "switch" -> {
+                val combo = checkNotNull(page).visible().filterIsInstance<JComboBox<*>>().single()
+                combo.selectedIndex = (0 until combo.itemCount).single { combo.getItemAt(it).toString() == value }
+            }
+            "cancel" -> {
+                val notice = checkNotNull(challenge)
+                val button = notice.actions.single() as NotificationAction
+                button.actionPerformed(event(button), notice)
+            }
+            "model" -> {
+                val picker = checkNotNull(prompt).model
+                val before = picker.selectionKeyForTest()
+                picker.select(value)
+                val found = picker.selectionKeyForTest() == value
+                if (before != null) picker.select(before) else picker.clearSelection()
+                val state = workspace.state.value
+                return mapOf(
+                    "found" to found.toString(),
+                    "enabled" to picker.isEnabled.toString(),
+                    "status" to state.status.name,
+                    "restricted" to state.policy.disableClientByok.toString(),
+                    "connected" to state.providers?.connected?.contains(value.substringBefore('/')).toString(),
+                )
+            }
+            "inspect" -> {
+                val session = views.filterIsInstance<SessionUi>().lastOrNull()
+                val transcript = views.filterIsInstance<SessionMessageListPanel>().firstOrNull()
+                val toggle = page?.visible()?.filterIsInstance<AbstractButton>()
+                    ?.firstOrNull { it.javaClass.simpleName == "SettingsToggle" }
+                val combo = page?.visible()?.filterIsInstance<JComboBox<*>>()?.firstOrNull()
+                val shield = prompt?.visible()?.filterIsInstance<AbstractButton>()
+                    ?.firstOrNull { it.javaClass.simpleName == "AutoApproveButton" }
+                val add = page?.visible()?.filterIsInstance<ActionToolbar>()
+                    ?.flatMap { toolbar ->
+                        val group = toolbar.actionGroup
+                        val actions = (group as? DefaultActionGroup)?.getChildActionsOrStubs()
+                            ?: group.getChildren(event(group))
+                        actions.asSequence()
+                    }
+                    ?.firstOrNull { it.templateText == KiloBundle.message("settings.providers.addCustom") }
+                    ?.let { event(it).also(it::update).presentation }
+                return mapOf(
+                    "org" to service<KiloAppService>().state.value.profile?.currentOrgId.orEmpty(),
+                    "policy" to service<KiloAppService>().state.value.policy.status,
+                    "session" to session?.id.orEmpty(),
+                    "state" to transcript?.stateName().orEmpty(),
+                    "text" to transcript?.messageText("assistant").orEmpty(),
+                    "header" to views.filterIsInstance<SessionHeaderPanel>().firstOrNull()?.text().orEmpty(),
+                    "prompt" to (prompt != null).toString(),
+                    "auto" to session?.auto.toString(),
+                    "card" to card?.text().orEmpty(),
+                    "errors" to views.filterIsInstance<JComponent>()
+                        .filter { it is MessageErrorView || it is SessionOutcomeView }.joinToString("\n") { it.text() },
+                    "tools" to views.mapNotNull {
+                        when (it) {
+                            is ToolView -> it.bodyText()
+                            is ReadToolView -> it.bodyText()
+                            is BaseSearchToolView -> it.bodyText()
+                            is ShellToolView -> it.bodyText()
+                            else -> null
+                        }
+                    }.joinToString("\n"),
+                    "tooltip" to shield?.toolTipText.orEmpty(),
+                    "enabled" to shield?.isEnabled.toString(),
+                    "settings" to page?.text().orEmpty(),
+                    "add" to add?.isEnabled.toString(),
+                    "visible" to add?.isVisible.toString(),
+                    "toggle" to toggle?.let { "${it.isEnabled}:${it.isSelected}" }.orEmpty(),
+                    "options" to combo?.let {
+                        (0 until it.itemCount).joinToString("\n") { index -> it.getItemAt(index).toString() }
+                    }.orEmpty(),
+                    "account" to combo?.selectedItem?.toString().orEmpty(),
+                    "notification" to challenge?.takeUnless { it.isExpired }?.content.orEmpty(),
+                )
+            }
+            else -> error("unknown command $action")
+        }
+        return emptyMap()
+    }
+
+    @RequiresEdt
+    private fun event(action: AnAction) =
+        AnActionEvent.createEvent(action, DataContext.EMPTY_CONTEXT, null, "policy", ActionUiKind.NONE, null)
+
+    @RequiresEdt
+    private fun Component.visible(): Sequence<Component> = sequence {
+        if (!isVisible) return@sequence
+        yield(this@visible)
+        if (this@visible is Container) components.forEach { yieldAll(it.visible()) }
+    }
+
+    @RequiresEdt
+    private fun JComponent.text() = visible().mapNotNull {
+        when (it) {
+            is JLabel -> it.text
+            is JTextComponent -> it.document.getText(0, it.document.length)
+            is AbstractButton -> it.text
+            else -> null
+        }
+    }.joinToString("\n")
+
+    companion object {
+        private const val ProvidersPage = "ai.kilocode.jetbrains.settings.providers"
+        private const val AutoApprovePage = "ai.kilocode.jetbrains.settings.autoApprove"
+        private const val ProfilePage = "ai.kilocode.jetbrains.settings.profile"
+        private const val AboutPage = "ai.kilocode.jetbrains.settings.advanced"
+    }
+}

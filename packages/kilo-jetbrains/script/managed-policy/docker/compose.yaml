@@ -1,0 +1,16 @@
+services:
+  lab:
+    build:
+      context: .
+    image: kilo-policy-lab:local
+    init: true
+    ports:
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - kilo-policy-lab-state:/state
+      - ${KILO_LAB_REPO:-../../../../..}:/work
+    environment:
+      KILO_LAB_STATE: /state
+      KILO_LAB_WORK: /work
+volumes:
+  kilo-policy-lab-state:

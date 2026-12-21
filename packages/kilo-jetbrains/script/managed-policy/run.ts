@@ -30,8 +30,8 @@ const scenarios = (fixture?: ManagedPolicyFixture) =>
     catalogUrl: fixture?.mcpUrl("catalog") ?? "",
     otherUrl: fixture?.mcpUrl("other") ?? "",
   })
-const pages = buildUiScenarios()
-const chats = scenarios()
+export const pages = buildUiScenarios()
+export const chats = scenarios()
 const ask = chats.find((r) => r.id === "BIN-04-ask")!
 const denied = chats.find((r) => r.id === "BIN-05-deny")!
 const byok = pages.find((r) => r.id === "CFG-01-byok")!.expect.text!
@@ -59,15 +59,27 @@ export function select(args: string[]) {
   })
 }
 
-type State = Awaited<ReturnType<Command>>
-class Missing extends Failure {}
+export type State = Awaited<ReturnType<Command>>
+export class Missing extends Failure {}
+export type Shots = {
+  snapshot?: (name: string, output: string) => Promise<void>
+  picker?: (name: string) => Promise<void>
+  hover?: () => Promise<void>
+  unhover?: () => Promise<void>
+}
 
-async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command, output: string) {
+export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command, output: string, shots?: Shots) {
   const chat = scenarios(fixture).find((row) => row.id === id)
   const page = pages.find((row) => row.id === id)
-  const capture = async (name: string) => {
+  const capture = async (name: string, visual = name) => {
     await cmd("capture", name)
-    copyFileSync(join(fixture.workspace, `../${name}.png`), join(output, `${name}.png`))
+    if (shots?.snapshot) await shots.snapshot(visual, output)
+    else copyFileSync(join(fixture.workspace, `../${name}.png`), join(output, `${name}.png`))
+  }
+  const shot = async (name: string) => {
+    if (!shots?.snapshot) return
+    await cmd("capture", name)
+    await shots.snapshot(name, output)
   }
   const wait = async (what: string, test: (ui: State) => boolean, timeout = 12_000) => {
     const deadline = Date.now() + timeout
@@ -128,6 +140,7 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
         fixture.missingTools().every((tool) => !fixture.availableTools().includes(tool)),
         "Inconsistent tool catalog",
       )
+      await shot(row.notApplicableWhenMissing ? `${id}-not-applicable` : id)
       throw new Missing(`Not advertised by Core: ${fixture.missingTools().join(", ")}`)
     }
     if (row.expect.kind === "prompt") {
@@ -144,7 +157,11 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
       if (id === "BIN-04-ask") {
         check(Number((await cmd("recover")).revision) === version, "Pending approval revision changed")
         await wait("restored managed card", (ui) => ask.expect.match.test(ui.card))
-        await capture("permission")
+        await capture("permission", id)
+      } else if (revision) {
+        await shot(`${id}-prompt`)
+      } else {
+        await shot(id)
       }
     } else if (before.card) {
       // Kilo JetBrains defaults edit to ask. Local approval is not a managed denial.
@@ -164,11 +181,17 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
         denied.expect.match.test(after.errors) ||
         /Organization permission policy changed before execution\./i.test(after.errors)
       const detail = `read ask ${version} -> deny ${next}: refreshed=${refreshed}, read=${read}, visible refusal=${refused}`
+      await shot(`${id}-result`)
       check(refreshed && !read && refused, detail)
       return detail
     }
     verify(row, fixture, after, text)
-    if (id !== "BIN-04-ask") return `${row.expect.kind} / ${row.expect.attribution}`
+    if (id !== "BIN-04-ask") {
+      if (row.expect.kind === "prompt") await shot(`${id}-after`)
+      else await shot(id)
+      return `${row.expect.kind} / ${row.expect.attribution}`
+    }
+    await shot(`${id}-after`)
     check(
       fixture.toolResults().some((result) => result.includes("hello from allowed")),
       "Allow once did not run the read",
@@ -181,7 +204,7 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
     return "noninteractive reply refused; restored managed card; Allow once resumed; identical read asked again; rejected"
   }
 
-  if (page?.action === "org-switch") return switchAccount(page, fixture, cmd, wait)
+  if (page?.action === "org-switch") return switchAccount(page, fixture, cmd, wait, shot, shots)
   if (page && page.action !== "turn") {
     if (page.action !== "shield") await cmd("settings", page.action)
     const ui = await wait(page.action, (ui) => {
@@ -205,7 +228,12 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
     })
     check(!page.expect.absent?.test(`${ui.settings}\n${ui.options}`), "Forbidden settings action present")
     if (id === "CFG-19-byok-actions-hidden") check(ui.visible === "false", "Add Custom Provider remains visible")
-    if (id.startsWith("CFG-01-")) await capture("providers")
+    if (id.startsWith("CFG-01-")) await capture("providers", id)
+    else if (page.action === "shield" && shots?.hover) {
+      await shots.hover()
+      await shot(id)
+      await shots.unhover?.()
+    } else await shot(id)
     return `JetBrains ${page.action} controls`
   }
   if (page?.expect.errorCard) {
@@ -213,6 +241,7 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
     await submit()
     const error = page.expect.errorCard
     const before = await wait("update-required chat error", (ui) => !!ui.session && error.test(ui.errors))
+    if (!page.resolvePolicy) await shot(id)
     check(fixture.modelRequests() === 0, "Unverified policy reached inference")
     if (page.resolvePolicy) {
       await refresh(page.resolvePolicy)
@@ -221,6 +250,7 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
         (ui) => ui.session === before.session && ui.prompt === "true" && !error.test(ui.errors),
         20_000,
       )
+      await shot(`${id}-resolved`)
       await submit("recovery probe")
       await wait(
         "recovered response",
@@ -231,6 +261,7 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
           !error.test(ui.errors),
         45_000,
       )
+      await shot(id)
     }
     return page.title
   }
@@ -242,15 +273,21 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
     if (page?.expect.cost === "hidden") {
       check(ui.header, "No session header")
       check(!dollars.test(ui.header), "Session header still shows dollar cost under hide_session_dollar_values")
+      await shot(id)
       await refresh(initial)
       await wait("restored positive control", (ui) => ui.session === session && dollars.test(ui.header))
     } else {
       check(dollars.test(ui.header), "No visible price control")
       if (!page) {
+        await shot(`${id}-before`)
         await refresh({ ...initial, configuration: { hide_session_dollar_values: true } })
         await wait("cost hidden by reload", (ui) => ui.session === session && !!ui.header && !dollars.test(ui.header))
+        await shot(`${id}-hidden`)
         await refresh(initial)
         await wait("cost restored", (ui) => ui.session === session && dollars.test(ui.header))
+        await shot(`${id}-restored`)
+      } else {
+        await shot(id)
       }
     }
     return "session header cost with positive control"
@@ -259,12 +296,23 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
     await wait("enabled auto-approve", (ui) => ui.enabled === "true")
     await refresh({ ...initial, layers: [{ schema_version: 2, unrestricted_mode: "deny" }] })
     await wait("unrestricted denial tooltip", (ui) => unrestricted.test(ui.tooltip))
+    if (shots?.hover) {
+      await shots.hover()
+      await shot(`${id}-restricted`)
+      await shots.unhover?.()
+    } else await shot(`${id}-restricted`)
     await refresh(initial)
     await wait("restored shield", (ui) => ui.enabled === "true" && !unrestricted.test(ui.tooltip))
+    if (shots?.hover) {
+      await shots.hover()
+      await shot(`${id}-restored`)
+      await shots.unhover?.()
+    } else await shot(`${id}-restored`)
     return "unrestricted restriction applied and restored"
   }
   check(id === "RL-01-reload-policy-ui", "Unsupported baseline")
   await cmd("settings", "providers")
+  let step = 0
   for (const restricted of [false, true, false]) {
     if (restricted)
       await refresh({ ...initial, configuration: { disable_auto_approve: true, disable_client_byok: true } })
@@ -277,6 +325,7 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
       "matching shield state",
       (ui) => automatic.test(ui.tooltip) === restricted && ui.enabled === String(!restricted),
     )
+    await shot(step === 0 ? `${id}-before` : restricted ? `${id}-restricted` : `${id}-restored`)
     // Provider models arrive via workspace SSE independently of the settings reload and app banner.
     const deadline = Date.now() + 12_000
     for (;;) {
@@ -294,7 +343,13 @@ async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command,
       )
       await Bun.sleep(100)
     }
+    if (shots?.picker && step < 2) {
+      await cmd("chat")
+      await shots.picker(step === 0 ? `${id}-picker-before` : `${id}-picker-restricted`)
+      await cmd("settings", "providers")
+    }
     if (restricted) await refresh(initial)
+    step += 1
   }
   return "provider actions, BYOK picker and shield restricted and restored"
 }
@@ -327,11 +382,14 @@ async function switchAccount(
   fixture: ManagedPolicyFixture,
   cmd: Command,
   wait: (what: string, test: (ui: State) => boolean) => Promise<State>,
+  shot: (name: string) => Promise<void>,
+  shots?: Shots,
 ) {
   await cmd("settings", "profile")
   await wait("second organization", (ui) => ui.options.includes("Managed Policy Second Org"))
   await cmd("switch", "Managed Policy Second Org")
   await wait("browser challenge", (ui) => !!page.expect.text?.test(ui.notification) && existsSync(fixture.browserLog))
+  await shot(`${page.id}-challenge`)
   if (page.orgSwitch === "cancel") await cmd("cancel")
   else {
     const location = fixture.authorizeBrowser(await Bun.file(fixture.browserLog).text(), page.orgSwitch!)
@@ -357,8 +415,10 @@ async function switchAccount(
       "immediate return to personal",
       (ui) => !ui.org && ui.account === "Personal Account" && ui.policy === "personal" && !ui.notification,
     )
+    await shot(`${page.id}-result`)
     return "approved in browser, then returned to personal without a challenge"
   }
+  await shot(`${page.id}-result`)
   return `browser ${page.orgSwitch}: notification and profile`
 }
 
