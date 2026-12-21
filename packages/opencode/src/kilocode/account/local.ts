@@ -397,6 +397,7 @@ export async function repairRequiredOrganization(
   const requiredKind: OrganizationRequired = locked ? "organization_locked" : "personal_account_disabled"
 
   const candidates: string[] = []
+  let preferredWindowOrg: string | undefined
   const addCandidate = (id: string | null | undefined) => {
     if (id && !candidates.includes(id)) candidates.push(id)
   }
@@ -410,7 +411,10 @@ export async function repairRequiredOrganization(
     const listed = (id: string) =>
       state.organizations.some((item) => item.id === id) &&
       Boolean(profile?.organizations?.some((item) => item.id === id))
-    if (stored.windowOrg && listed(stored.windowOrg)) addCandidate(stored.windowOrg)
+    if (stored.windowOrg && listed(stored.windowOrg)) {
+      preferredWindowOrg = stored.windowOrg
+      addCandidate(stored.windowOrg)
+    }
     if (stored.cached && listed(stored.cached)) addCandidate(stored.cached)
     const fallback = profile ? defaultOrganizationId(profile) : undefined
     if (fallback && state.organizations.some((item) => item.id === fallback)) addCandidate(fallback)
@@ -431,10 +435,17 @@ export async function repairRequiredOrganization(
           policy = silent
           break
         }
-        if (!isOrganizationRefusal(error)) transientError ??= error
+        if (!isOrganizationRefusal(error)) {
+          // Do not overwrite the user's explicit window_default with a lower-priority org on a transient outage.
+          if (candidate === preferredWindowOrg) throw error
+          transientError ??= error
+        }
       }
     } catch (error) {
-      if (!isOrganizationRefusal(error)) transientError ??= error
+      if (!isOrganizationRefusal(error)) {
+        if (candidate === preferredWindowOrg) throw error
+        transientError ??= error
+      }
     }
   }
   if (!policy && transientError !== undefined) throw transientError
@@ -520,19 +531,21 @@ export async function selectPolicyOrganization(
   }
   await verify?.(oauth, record.grant)
   const account = record.grant
-  let promoteShared = Boolean(record.organizationRequired)
-  if (scope === "window" && !promoteShared && !record.policy && org !== null) {
-    const context = await oauth.organizations(account, signal, false).catch(() => undefined)
-    if (
-      context?.state.status === "available" &&
-      (!context.state.hasPersonalAccount || context.state.lockedOrganizationId !== null)
-    ) {
-      promoteShared = true
-    }
-  }
   let fence = version
-  const publish = (policy: PolicyGrant | undefined) =>
-    withPolicyStore(run, async (store) => {
+  const publish = async (policy: PolicyGrant | undefined) => {
+    // Evaluate shared promotion after verify() refreshes account context so an org switch still promotes
+    // record.policy even if Personal was disabled between an earlier cached read and post-consent verification.
+    let promoteShared = Boolean(record.organizationRequired)
+    if (scope === "window" && !promoteShared && !record.policy && policy !== undefined) {
+      const context = await oauth.organizations(account, signal, false).catch(() => undefined)
+      if (
+        context?.state.status === "available" &&
+        (!context.state.hasPersonalAccount || context.state.lockedOrganizationId !== null)
+      ) {
+        promoteShared = true
+      }
+    }
+    return withPolicyStore(run, async (store) => {
       signal.throwIfAborted()
       if (store.version() !== version) {
         throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
@@ -549,6 +562,7 @@ export async function selectPolicyOrganization(
       fence = store.version() ?? fence
       if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy).catch(() => undefined)
     })
+  }
   let issued: PolicyGrant | undefined
   let journaled = false
   let selected: PolicyGrant | undefined

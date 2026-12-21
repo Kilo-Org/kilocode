@@ -1105,13 +1105,25 @@ test("repairRequiredOrganization enforces version/subject fences, handles access
     const fenced = await repairRequiredOrganization(run, oauth, v1, grant, ctx, AbortSignal.timeout(5_000))
     expect(fenced).toEqual({ status: "unchanged" })
 
-    // 3. Locked organization with access_blocked persists organization_locked without calling silentPolicy.
+    // 3. Matching expectedVersion with a different grant sid returns unchanged without writing.
     await run(async (store) => {
       store.verify(sub)
       await store.write({ phase: "active", grant })
     })
     const v2 = version()
     if (!v2) throw new Error("expected active store version")
+    const wrongSid = await repairRequiredOrganization(
+      run,
+      oauth,
+      v2,
+      { ...grant, sid: randomUUID() },
+      ctx,
+      AbortSignal.timeout(5_000),
+    )
+    expect(wrongSid).toEqual({ status: "unchanged" })
+    expect(await run(async (store) => store.read())).toEqual({ phase: "active", grant })
+
+    // 4. Locked organization with access_blocked persists organization_locked without calling silentPolicy.
     const blockedCtx = {
       state: {
         status: "available" as const,
@@ -1131,6 +1143,179 @@ test("repairRequiredOrganization enforces version/subject fences, handles access
       organizationRequired: "organization_locked",
     })
   } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("repair preserves window_default on a transient policy error instead of promoting a lower-priority org", async () => {
+  const windowOrg = randomUUID()
+  const fallbackOrg = randomUUID()
+  const fallbackSid = randomUUID()
+  const fallbackPolicy: PolicyGrant = {
+    org: fallbackOrg,
+    sub,
+    sid: fallbackSid,
+    key,
+    refresh:
+      "kilo_rt_" +
+      Buffer.from(fallbackSid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url"),
+  }
+  const root = await mkdtemp(join(tmpdir(), "kilo-v790-window-default-transient-"))
+  const dir = join(root, "store")
+  const policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      if (new URL(request.url).pathname === `/api/organizations/${fallbackOrg}/policy/permission`) {
+        return Response.json(
+          {
+            schema_version: 2,
+            organization_id: fallbackOrg,
+            revision: 1,
+            max_age_seconds: 60,
+            managed: true,
+            policy: {},
+          },
+          { headers: { etag: '"fb"' } },
+        )
+      }
+      return new Response(null, { status: 503 })
+    },
+  })
+  try {
+    const oauth: AccountClient = {
+      ...client(env, async () => {
+        throw new Error("Unexpected issuer request")
+      }),
+      async silentPolicy(target, account) {
+        return { ...account, org: target }
+      },
+      async status() {
+        return true
+      },
+      async profile() {
+        return { profile: { email: "transient@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
+      },
+      async policy() {
+        return { access: "tok", expiresAt: Date.now() + 60_000, origin: policyServer.url.origin }
+      },
+      async organizations() {
+        return {
+          state: {
+            status: "available",
+            hasPersonalAccount: false,
+            lockedOrganizationId: null,
+            organizations: [
+              { id: windowOrg, managed: true },
+              { id: fallbackOrg, managed: true },
+            ],
+          },
+          profile: {
+            email: "transient@example.invalid",
+            defaultOrganizationId: fallbackOrg,
+            organizations: [
+              { id: windowOrg, name: "Preferred Window Org", role: "member" },
+              { id: fallbackOrg, name: "Fallback Org", role: "member" },
+            ],
+          },
+          account: sub,
+          expiresAt: Date.now() + 60_000,
+        }
+      },
+    }
+    const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+    const version = () => accountStoreVersion(dir, env)
+    await run(async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant })
+      await store.rememberPolicy(fallbackPolicy)
+      await store.cachePolicy(fallbackPolicy)
+      store.rememberWindowOrganization(sub, windowOrg)
+    })
+    const v = version()
+    if (!v) throw new Error("expected active store version")
+    const ctx = await oauth.organizations(grant, AbortSignal.timeout(5_000), true)
+    await expect(repairRequiredOrganization(run, oauth, v, grant, ctx, AbortSignal.timeout(5_000))).rejects.toThrow()
+    // window_default must remain intact and record.policy must stay unset until windowOrg recovers.
+    expect(await run(async (store) => store.read())).toEqual({ phase: "active", grant })
+    expect(await run(async (store) => store.windowOrganization(sub))).toEqual({ org: windowOrg })
+  } finally {
+    void policyServer.stop(true)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("window switch promotes record.policy when Personal becomes disabled between cached read and post-consent verification", async () => {
+  const org = randomUUID()
+  const root = await mkdtemp(join(tmpdir(), "kilo-v790-post-consent-promote-"))
+  const dir = join(root, "store")
+  const policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      return Response.json(
+        { schema_version: 2, organization_id: org, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+        { headers: { etag: '"org"' } },
+      )
+    },
+  })
+  let personalAllowed = true
+  let cachedPersonalAllowed = true
+  try {
+    const oauth: AccountClient = {
+      ...client(env, async () => {
+        throw new Error("Unexpected issuer request")
+      }),
+      async silentPolicy(target, account) {
+        // Simulate Personal being disabled while org selection/consent is in flight.
+        personalAllowed = false
+        return { ...account, org: target }
+      },
+      async status() {
+        return true
+      },
+      async profile() {
+        return { profile: { email: "flip@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
+      },
+      async policy() {
+        return { access: "tok", expiresAt: Date.now() + 60_000, origin: policyServer.url.origin }
+      },
+      async organizations(_grant, _signal, refresh) {
+        // Model real client caching: refresh=true refreshes the cached context; refresh=false returns cached state.
+        if (refresh) cachedPersonalAllowed = personalAllowed
+        return {
+          state: {
+            status: "available",
+            hasPersonalAccount: cachedPersonalAllowed,
+            lockedOrganizationId: null,
+            organizations: [{ id: org, managed: true }],
+          },
+          profile: {
+            email: "flip@example.invalid",
+            organizations: [{ id: org, name: "Org", role: "member" }],
+          },
+          account: sub,
+          expiresAt: Date.now() + 60_000,
+        }
+      },
+    }
+    const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+    const version = () => accountStoreVersion(dir, env)
+    await run(async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant })
+    })
+    const win = managedAccount(run, version, Date.now, 600_000, { window: true })
+    const initial = await win.read(false, true)
+    expect(organizationOf(initial)).toBeNull()
+    const switched = await win.startOrganization(org, "auto", async () => undefined, AbortSignal.timeout(5_000))
+    expect(switched).toEqual({ status: "completed" })
+    // Even though Personal was allowed before silentPolicy/consent ran, post-consent verification saw Personal
+    // disabled and promoted record.policy so other windows inherit the required organization.
+    expect(await run(async (store) => store.read())).toMatchObject({ phase: "active", policy: { org } })
+  } finally {
+    void policyServer.stop(true)
     await rm(root, { recursive: true, force: true })
   }
 })
