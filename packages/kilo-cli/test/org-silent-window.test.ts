@@ -1302,8 +1302,9 @@ test("re-login for the same account restores the remembered company organization
   await (await freshWindow.authorize("device", signal)).complete()
   expect((await freshWindow.statusSnapshot(signal)).organizationID).toBe(orgA)
 
-  // 6. An explicit `serve --org` startup scope (no KILO_ORGANIZATION_WINDOW) stays pinned after login instead of
-  // silently switching to the remembered organization.
+  // 6. An explicit `serve --org` startup scope (no KILO_ORGANIZATION_WINDOW) stays pinned after login and reconnect
+  // for both an organization UUID and explicit `personal`, while a VS Code window's stale `personal` startup override
+  // (with KILO_ORGANIZATION_WINDOW) is dropped on confirmed reconnect so the remembered organization restores.
   await freshWindow.logout(signal)
   fixture.state.context = issuerContext({
     enrolled: [
@@ -1317,6 +1318,28 @@ test("re-login for the same account restores the remembered company organization
   fixture.state.loginSub = "sub-a"
   await (await scopedServe.authorize("device", signal)).complete()
   expect((await scopedServe.statusSnapshot(signal)).organizationID).toBe(orgB)
+
+  await scopedServe.logout(signal)
+  windowEnv("personal")
+  const personalServe = createManagedAccount(fixture.local)
+  await (await personalServe.authorize("device", signal)).complete()
+  expect((await personalServe.statusSnapshot(signal)).organizationID).toBeNull()
+
+  await personalServe.logout(signal)
+  windowEnv("personal", randomUUID())
+  const reconnectingWindow = createManagedAccount(fixture.local)
+  const reconnectAuth = await reconnectingWindow.reconnect({ flow: "device" }, signal)
+  expect(await reconnectAuth.complete()).toMatchObject({ confirmationRequired: true })
+  await reconnectAuth.confirm!()
+  expect((await reconnectingWindow.statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  await reconnectingWindow.logout(signal)
+  windowEnv(orgB)
+  const reconnectingServe = createManagedAccount(fixture.local)
+  const serveReconnect = await reconnectingServe.reconnect({ flow: "device" }, signal)
+  expect(await serveReconnect.complete()).toMatchObject({ confirmationRequired: true })
+  await serveReconnect.confirm!()
+  expect((await reconnectingServe.statusSnapshot(signal)).organizationID).toBe(orgB)
 })
 
 test("re-login preserves active and revoking global policies across logout and clears pendingOrganizationID on explicit selection", async () => {
