@@ -842,6 +842,21 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.20] - 2026-12-20
+
+### Added
+
+- A banner lets you renew organization access directly from a hosted session.
+
+### Fixed
+
+- To-do and background-agent popups now use available IDE space to show longer titles and more items.
+- Completed to-dos now clear when the session accepts your next prompt, including queued prompts.
+
+### Changed
+
+- Updated Kilo Core from 7.9.3 to 7.10.0, with clearer explanations when organization policies block an action.
+
 ## [7.2.1-rc.19] - 2026-12-18
 
 ### Fixed
