@@ -76,6 +76,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
     options = undefined
     senderOptions = undefined
     KiloSessions.resetInstanceAdvertisementForTests()
+    KiloSessions.setAttachedSessions([])
     posts.length = 0
     // Relay credentials are synthetic; do not consult the host account store for session scope.
     spyOn(local, "localAccountVersion").mockReturnValue(null)
@@ -518,7 +519,15 @@ describe("KiloSessions.enableRemote managed credential", () => {
         const second = await options?.getSessions()
         expect(second?.sessions.map((session) => session.id)).toEqual([id])
 
+        // Detaching a session removes it from lastPresenceIds so re-enable does not resurrect it.
+        await KiloSessions.detachRemoteSession(id)
+        KiloSessions.disableRemote()
+        await KiloSessions.enableRemote()
+        const afterDetach = await options?.getSessions()
+        expect(afterDetach?.sessions).toEqual([])
+
         // Clearing attached sessions while disabled prevents resurrecting closed tabs.
+        KiloSessions.setAttachedSessions([id])
         KiloSessions.disableRemote()
         KiloSessions.setAttachedSessions([])
         await KiloSessions.enableRemote()

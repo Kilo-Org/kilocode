@@ -1472,6 +1472,7 @@ export namespace KiloSessions {
     const { AppRuntime } = await import("@/effect/app-runtime")
     await AppRuntime.runPromise(SessionStatus.Service.use((svc) => svc.set(SessionID.make(id), { type: "idle" })))
     await attachedState.detach(id)
+    lastPresenceIds = lastPresenceIds.filter((existing) => existing !== id)
     statuses.delete(id)
   }
 
