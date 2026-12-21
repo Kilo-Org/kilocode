@@ -395,6 +395,7 @@ const chatServer = {
   isConnected: () => true,
   profileData: () => null,
   profileStatus: () => undefined,
+  profileLoading: () => false,
   providerUsage: () => undefined,
   providerUsageLoading: () => false,
   providerUsageError: () => undefined,
