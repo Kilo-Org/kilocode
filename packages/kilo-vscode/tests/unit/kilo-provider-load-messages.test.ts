@@ -83,8 +83,10 @@ function createClient(options?: {
   sandboxDeferred?: Deferred<{ data: unknown }>
   sandboxStarted?: Deferred<void>
   createSession?: (params: Record<string, unknown>, index: number) => Promise<{ data: unknown }>
+  messagesBySession?: Record<string, unknown[]>
 }) {
   const calls: { before?: string; limit?: number }[] = []
+  const messageRequests: { sessionID?: string; before?: string; limit?: number }[] = []
   const stopped: { sessionID: string; directory?: string }[] = []
   const aborted: { sessionID: string; directory?: string; scope?: "session" | "tree" }[] = []
   const deleted: { sessionID: string; directory?: string }[] = []
@@ -103,6 +105,7 @@ function createClient(options?: {
   const switched: Array<Record<string, unknown>> = []
   return {
     calls,
+    messageRequests,
     stopped,
     aborted,
     deleted,
@@ -142,8 +145,12 @@ function createClient(options?: {
         await options?.abortDeferred?.promise
         return { data: true }
       },
-      messages: async (params: { before?: string; limit?: number }) => {
+      messages: async (params: { sessionID?: string; before?: string; limit?: number }) => {
         calls.push({ before: params.before, limit: params.limit })
+        messageRequests.push({ sessionID: params.sessionID, before: params.before, limit: params.limit })
+        if (options?.messagesBySession && params.sessionID) {
+          return mkResult(options.messagesBySession[params.sessionID] ?? [])
+        }
         if (options?.messagesDeferred) return options.messagesDeferred.promise
         return mkResult(options?.messagesData ?? [])
       },
@@ -262,6 +269,13 @@ type ProviderInternals = {
   owners: Map<string, { dir: string; project: string }>
   trackedSessionIds: Set<string>
   syncedChildSessions: Set<string>
+  adoptedChildSessions: Set<string>
+  taskToolSessions: Set<string>
+  taskToolRequests: Map<string, number>
+  taskToolPending: Map<string, unknown[]>
+  syncTaskTools: (sid: string, parent?: string) => Promise<void>
+  adoptChildSession: (sid: string, parent?: string) => Promise<void>
+  handleChildSyncMessage: (message: Record<string, unknown>) => boolean
   removedSessionIds: Set<string>
   openSessionIds: Set<string>
   draftSessions: Map<string, { sid: string; dir: string; expires: number }>
@@ -2109,6 +2123,184 @@ describe("KiloProvider.handleLoadMessages / prepend into deleted session", () =>
       (msg) => typeof msg === "object" && msg && (msg as { type?: unknown }).type === "messagesLoaded",
     )
     expect(loaded).toEqual([])
+  })
+})
+
+describe("KiloProvider subagent task tool summaries", () => {
+  it("adopts task children without transcripts and streams only compact tool summaries", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({
+      sessionGet: async () => ({ data: child }),
+      messagesBySession: {
+        child: [
+          {
+            info: { id: "m1", sessionID: "child", role: "assistant", time: { created: 1 } },
+            parts: [
+              {
+                id: "p1",
+                sessionID: "child",
+                messageID: "m1",
+                type: "tool",
+                tool: "read",
+                callID: "call-1",
+                metadata: { sessionId: "nested", huge: "x".repeat(5000) },
+                state: {
+                  status: "completed",
+                  input: { filePath: "/repo/big.ts", offset: 10, huge: "x".repeat(50000) },
+                  output: "huge output ".repeat(1000),
+                  title: "Read big.ts",
+                  metadata: { diff: "x".repeat(5000) },
+                },
+              },
+              {
+                id: "p2",
+                sessionID: "child",
+                messageID: "m2",
+                type: "tool",
+                tool: "task",
+                metadata: { sessionId: "grand", background: false },
+                state: {
+                  status: "running",
+                  input: { description: "nested task", subagent_type: "general", prompt: "x".repeat(5000) },
+                  metadata: { sessionId: "grand" },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "s1",
+          part: {
+            id: "parent-task",
+            sessionID: "s1",
+            messageID: "parent-m1",
+            type: "tool",
+            tool: "task",
+            metadata: { sessionId: "child" },
+            state: { status: "running", input: { description: "work", subagent_type: "general" } },
+          },
+        },
+      },
+      "/repo",
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(internal.adoptedChildSessions.has("child")).toBe(true)
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(client.messageRequests).toEqual([])
+    expect(sent.some((msg) => (msg as { type?: string }).type === "messagesLoaded")).toBe(false)
+    expect(sent).toContainEqual(
+      expect.objectContaining({ type: "sessionUpdated", session: expect.objectContaining({ id: "child" }) }),
+    )
+
+    await internal.syncTaskTools("child", "s1")
+    expect(client.messageRequests.filter((item) => item.sessionID === "child")).toHaveLength(1)
+    expect(sent.some((msg) => (msg as { type?: string }).type === "messagesLoaded")).toBe(false)
+    const loaded = sent.find(
+      (msg): msg is { type: string; sessionID: string; parts: Array<Record<string, any>> } =>
+        (msg as { type?: string }).type === "sessionToolPartsLoaded" &&
+        (msg as { sessionID?: string }).sessionID === "child",
+    )
+    expect(loaded).toBeTruthy()
+    expect(loaded!.parts.map((part) => part.id)).toEqual(["p1", "p2"])
+    expect(loaded!.parts[0]!.state.input).toEqual({ filePath: "/repo/big.ts" })
+    expect(loaded!.parts[0]!.state.output).toBe("")
+    expect(loaded!.parts[0]!.metadata).toBeUndefined()
+    expect(loaded!.parts[1]!.metadata).toEqual({ sessionId: "grand", background: false })
+    expect(loaded!.parts[1]!.state.input).toEqual({ description: "nested task", subagent_type: "general" })
+    expect(JSON.stringify(loaded)).not.toContain("huge output")
+    expect(JSON.stringify(loaded)).not.toContain("x".repeat(1000))
+
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "child",
+          part: {
+            id: "p3",
+            sessionID: "child",
+            messageID: "m3",
+            type: "tool",
+            tool: "bash",
+            state: {
+              status: "running",
+              input: { command: "secret-command", description: "run tests" },
+              output: "big output",
+            },
+          },
+        },
+      },
+      "/repo",
+    )
+    expect(sent.some((msg) => (msg as { type?: string }).type === "partUpdated")).toBe(false)
+    expect(sent).toContainEqual({
+      type: "sessionToolPartUpdated",
+      sessionID: "child",
+      messageID: "m3",
+      part: expect.objectContaining({
+        id: "p3",
+        tool: "bash",
+        state: expect.objectContaining({
+          status: "running",
+          input: { description: "run tests" },
+        }),
+      }),
+    })
+
+    internal.handleEvent(
+      {
+        type: "message.part.removed",
+        properties: { sessionID: "child", messageID: "m3", partID: "p3" },
+      },
+      "/repo",
+    )
+    expect(sent).toContainEqual({
+      type: "sessionToolPartRemoved",
+      sessionID: "child",
+      messageID: "m3",
+      partID: "p3",
+    })
+
+    expect(internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "task" })).toBe(true)
+    expect(internal.adoptedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+    expect(internal.taskToolSessions.has("child")).toBe(false)
+  })
+
+  it("drops transcript events for hidden adopted children until a task card subscribes", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({ sessionGet: async () => ({ data: child }) })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+    internal.trackedSessionIds.add("child")
+    internal.adoptedChildSessions.add("child")
+
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "child",
+          part: {
+            id: "p1",
+            sessionID: "child",
+            messageID: "m1",
+            type: "tool",
+            tool: "read",
+            state: { status: "running", input: { filePath: "/a" }, output: "hidden" },
+          },
+        },
+      },
+      "/repo",
+    )
+    expect(sent).toEqual([])
   })
 })
 

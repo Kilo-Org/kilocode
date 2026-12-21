@@ -86,7 +86,7 @@ import {
 } from "./services/browser-automation/chrome-setting"
 import { removeAgent } from "./services/agent-removal"
 import { normalize, type SSEPayload, type SyncPayload, type WirePayload } from "./services/cli-backend/sdk-sse-adapter"
-import { slimInfo, slimPart, slimParts } from "./kilo-provider/slim-metadata"
+import { compactToolPart, slimInfo, slimPart, slimParts } from "./kilo-provider/slim-metadata"
 import { ToolInputStream } from "./kilo-provider/tool-input-stream"
 import { handleSidebarWorktreeMessage } from "./kilo-provider/sidebar-worktree"
 import { parseMessageFiles, type MessageFile } from "./kilo-provider/message-files"
@@ -616,6 +616,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private readonly openSessionIds = new Set<string>()
   private modelUsageSessionIds: Set<string> = new Set()
   private syncedChildSessions: Set<string> = new Set()
+  private adoptedChildSessions: Set<string> = new Set()
+  private readonly taskToolSessions = new Set<string>()
+  private readonly taskToolRequests = new Map<string, number>()
+  private readonly taskToolPending = new Map<string, unknown[]>()
   private readonly inspectorSessionIds = new Set<string>()
   private readonly checkpoints = new Map<string, Promise<void>>()
   private readonly sessionCreations = new Map<string, Promise<{ sid: string; dir: string } | undefined>>()
@@ -2057,15 +2061,25 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   ): boolean {
     if (message.type !== "syncSession" && message.type !== "unsyncSession") return false
     if (typeof message.sessionID !== "string") return true
+    const parent = typeof message.parentSessionID === "string" ? message.parentSessionID : undefined
     if (message.type === "syncSession") {
-      if (message.scope === "inspector") this.inspectorSessionIds.add(message.sessionID)
-      const parent = typeof message.parentSessionID === "string" ? message.parentSessionID : undefined
-      this.handleSyncSession(message.sessionID, parent).catch((e) =>
-        console.error("[Kilo New] handleSyncSession failed:", e),
-      )
+      if (message.scope === "inspector") {
+        this.inspectorSessionIds.add(message.sessionID)
+        this.handleSyncSession(message.sessionID, parent).catch((e) =>
+          console.error("[Kilo New] handleSyncSession failed:", e),
+        )
+      } else {
+        this.syncTaskTools(message.sessionID, parent).catch((e) => console.error("[Kilo New] syncTaskTools failed:", e))
+      }
       return true
     }
-    if (message.scope === "inspector") this.inspectorSessionIds.delete(message.sessionID)
+    if (message.scope === "inspector") {
+      this.inspectorSessionIds.delete(message.sessionID)
+    } else {
+      this.taskToolSessions.delete(message.sessionID)
+      this.taskToolPending.delete(message.sessionID)
+      this.taskToolRequests.delete(message.sessionID)
+    }
     this.releaseChildSession(message.sessionID)
     return true
   }
@@ -2775,8 +2789,128 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   /**
+   * Track a child session discovered from a task tool part without fetching its
+   * transcript. Hidden/background subagents still emit permission, question and
+   * status events through this provider; task cards request lightweight tool
+   * summaries, and full history is fetched only by explicit viewers.
+   */
+  private async adoptChildSession(sessionID: string, parentSessionID?: string): Promise<void> {
+    if (!this.client) return
+    if (this.trackedSessionIds.has(sessionID)) return
+
+    this.adoptedChildSessions.add(sessionID)
+    this.trackedSessionIds.add(sessionID)
+
+    if (!this.sessionDirectories.has(sessionID) && parentSessionID) {
+      const dir = this.sessionDirectories.get(parentSessionID)
+      if (dir) {
+        this.trackDirectory(sessionID, dir)
+      }
+      const git = this.sessionGitDirectories.get(parentSessionID)
+      if (git) this.sessionGitDirectories.set(sessionID, git)
+    }
+
+    try {
+      const workspaceDir = this.getWorkspaceDirectory(sessionID)
+      const project = this.opts.projectQualifier?.()
+      if (project && this.opts.routeService) {
+        this.owners.set(sessionID, { dir: workspaceDir, project: project.projectId })
+      }
+      const info = await retry(() =>
+        this.client!.session.get({ sessionID, directory: workspaceDir }, { throwOnError: true }),
+      )
+      this.postMessage({ type: "sessionUpdated", session: this.sessionToWebview(info.data) })
+      this.recoverPendingPrompts()
+    } catch (err) {
+      this.adoptedChildSessions.delete(sessionID)
+      if (!this.syncedChildSessions.has(sessionID)) this.trackedSessionIds.delete(sessionID)
+      console.error("[Kilo New] KiloProvider: Failed to adopt child session:", err)
+    }
+  }
+
+  private enqueueTaskToolEvent(sessionID: string, event: unknown): void {
+    const pending = this.taskToolPending.get(sessionID)
+    if (pending) {
+      pending.push(event)
+      return
+    }
+    this.postMessage(event)
+  }
+
+  /**
+   * Task cards only render a compact child-tool list. Load that list directly
+   * and stream lightweight tool updates while the card is visible, keeping the
+   * child's full transcript out of every webview provider.
+   */
+  private async syncTaskTools(sessionID: string, parentSessionID?: string): Promise<void> {
+    if (!this.client) return
+    this.taskToolSessions.add(sessionID)
+    const request = (this.taskToolRequests.get(sessionID) ?? 0) + 1
+    this.taskToolRequests.set(sessionID, request)
+    this.taskToolPending.set(sessionID, [])
+    const active = () => this.taskToolSessions.has(sessionID) && this.taskToolRequests.get(sessionID) === request
+
+    try {
+      await this.adoptChildSession(sessionID, parentSessionID)
+      if (!this.client || !active()) return
+      const workspaceDir = this.getWorkspaceDirectory(sessionID)
+      const history = await retry(() =>
+        this.client!.session.messages({ sessionID, directory: workspaceDir }, { throwOnError: true }),
+      )
+      if (!active()) return
+      const parts = history.data.flatMap((m) =>
+        (m.parts ?? [])
+          .filter((part) => part.type === "tool")
+          .map((part) =>
+            compactToolPart({
+              ...part,
+              sessionID: part.sessionID ?? m.info.sessionID ?? sessionID,
+              messageID: part.messageID ?? m.info.id,
+            }),
+          ),
+      )
+      this.postMessage({ type: "sessionToolPartsLoaded", sessionID, parts })
+      const pending = this.taskToolPending.get(sessionID) ?? []
+      this.taskToolPending.delete(sessionID)
+      for (const event of pending) this.postMessage(event)
+    } catch (err) {
+      if (this.taskToolRequests.get(sessionID) === request) this.taskToolPending.delete(sessionID)
+      console.error("[Kilo New] KiloProvider: Failed to load child task tools:", err)
+    }
+  }
+
+  private toolSummaryEvent(
+    sessionID: string,
+    msg: { type: string; messageID?: string; partID?: string; part?: unknown },
+  ): unknown {
+    if (msg.type === "partUpdated") {
+      const part = msg.part as Record<string, unknown> | undefined
+      if (!part || part.type !== "tool") return
+      const messageID = msg.messageID ?? (typeof part.messageID === "string" ? part.messageID : "")
+      if (!messageID) return
+      return {
+        type: "sessionToolPartUpdated",
+        sessionID,
+        messageID,
+        part: compactToolPart({ ...part, sessionID, messageID }),
+      }
+    }
+    if (msg.type === "partRemoved") {
+      if (!msg.messageID || !msg.partID) return
+      return {
+        type: "sessionToolPartRemoved",
+        sessionID,
+        messageID: msg.messageID,
+        partID: msg.partID,
+      }
+    }
+    return undefined
+  }
+
+  /**
    * Handle syncing a child session (e.g. spawned by the task tool).
-   * Tracks the session for SSE events and fetches its messages.
+   * Tracks the session for SSE events and fetches its messages for the
+   * explicit inspector/sub-agent viewer.
    */
   private async handleSyncSession(sessionID: string, parentSessionID?: string): Promise<void> {
     if (!this.client) return
@@ -2851,7 +2985,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     ) {
       return
     }
-    if (!this.syncedChildSessions.delete(sessionID)) return
+    const synced = this.syncedChildSessions.delete(sessionID)
+    const adopted = this.adoptedChildSessions.delete(sessionID)
+    if (!synced && !adopted) return
+    this.taskToolSessions.delete(sessionID)
+    this.taskToolPending.delete(sessionID)
+    this.taskToolRequests.delete(sessionID)
     const status = this.sessionStatusMap.get(sessionID)
     // Offline is not the end of a turn: the session reconnects and continues. Keep the owner so a
     // later status can clear the offline state on the row.
@@ -3011,6 +3150,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.streams.drop(sessionID)
     this.visibleTaskStreams.delete(sessionID)
     this.syncedChildSessions.delete(sessionID)
+    this.adoptedChildSessions.delete(sessionID)
+    this.taskToolSessions.delete(sessionID)
+    this.taskToolPending.delete(sessionID)
+    this.taskToolRequests.delete(sessionID)
     this.inspectorSessionIds.delete(sessionID)
     this.sessionDirectories.delete(sessionID)
     this.owners.delete(sessionID)
@@ -6779,7 +6922,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       const childId = childID(part)
       if (childId && !this.trackedSessionIds.has(childId)) {
         console.log("[Kilo New] KiloProvider: 🔗 Auto-adopting child session from task tool", { childId })
-        void this.handleSyncSession(childId, part.sessionID ?? sessionID)
+        void this.adoptChildSession(childId, part.sessionID ?? sessionID)
       }
     }
 
@@ -6810,6 +6953,26 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       ? this.mapSyncEventToWebviewMessage(event)
       : mapSSEEventToWebviewMessage(event, sessionID)
     if (!msg) return
+    // Visible task cards receive compact tool summaries; hidden adopted
+    // children never forward transcript events to the webview.
+    if (sessionID && this.taskToolSessions.has(sessionID)) {
+      const summary = this.toolSummaryEvent(
+        sessionID,
+        msg as { type: string; messageID?: string; partID?: string; part?: unknown },
+      )
+      if (summary) this.enqueueTaskToolEvent(sessionID, summary)
+    }
+    if (sessionID && this.adoptedChildSessions.has(sessionID) && !this.syncedChildSessions.has(sessionID)) {
+      if (
+        msg.type === "partUpdated" ||
+        msg.type === "partsUpdated" ||
+        msg.type === "partRemoved" ||
+        msg.type === "messageCreated" ||
+        msg.type === "messageRemoved"
+      ) {
+        return
+      }
+    }
     if (msg.type === "partUpdated") {
       this.streams.push({ ...msg, part: this.inputs.track(this.slimPart(msg.part)) })
       return
@@ -7534,6 +7697,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.removedSessionIds.clear()
     this.openSessionIds.clear()
     this.syncedChildSessions.clear()
+    this.adoptedChildSessions.clear()
+    this.taskToolSessions.clear()
+    this.taskToolRequests.clear()
+    this.taskToolPending.clear()
     this.inspectorSessionIds.clear()
     this.draftSessions.clear()
     this.sessionDirectories.clear()

@@ -208,6 +208,82 @@ function slimBash(state: Record<string, unknown>): Record<string, unknown> {
 // ---------------------------------------------------------------------------
 
 /** Strip patches used only by the explicit turn-diff fetch from message summaries. */
+const COMPACT_TOOL_INPUT_KEYS: Record<string, readonly string[]> = {
+  read: ["filePath"],
+  list: ["path"],
+  glob: ["pattern"],
+  grep: ["pattern"],
+  webfetch: ["url"],
+  websearch: ["query"],
+  codesearch: ["query"],
+  task: ["subagent_type", "description"],
+  bash: ["description"],
+  edit: ["filePath"],
+  write: ["filePath"],
+  skill: ["name"],
+}
+
+function compactToolInput(tool: string, input: unknown): Record<string, unknown> {
+  if (!isObj(input)) return {}
+  if (tool === "apply_patch") {
+    const files = input.files
+    return Array.isArray(files) ? { files: { length: files.length } } : {}
+  }
+  const keys = COMPACT_TOOL_INPUT_KEYS[tool]
+  const out: Record<string, unknown> = {}
+  if (!keys) return out
+  for (const key of keys) {
+    if (input[key] !== undefined) out[key] = input[key]
+  }
+  return out
+}
+
+function compactTaskMetadata(
+  part: Record<string, unknown>,
+  state: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (part.tool !== "task") return undefined
+  const out: Record<string, unknown> = {}
+  const sources = [isObj(part.metadata) ? part.metadata : undefined, isObj(state.metadata) ? state.metadata : undefined]
+  for (const source of sources) {
+    if (!source) continue
+    if (typeof source.sessionId === "string") out.sessionId = source.sessionId
+    if (typeof source.background === "boolean") out.background = source.background
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+// Task cards only render a compact child-tool list (icon, title, subtitle and
+// status). Drop outputs, errors and large inputs before sending summaries so
+// foreground subagents never move their full transcripts into the webview.
+export function compactToolPart<T>(part: T): T {
+  if (!isObj(part) || part.type !== "tool" || typeof part.tool !== "string") return part
+  const state = isObj(part.state) ? part.state : {}
+  const status = typeof state.status === "string" ? state.status : "running"
+  const compactState: Record<string, unknown> = {
+    status,
+    input: compactToolInput(part.tool, state.input),
+  }
+  if (typeof state.title === "string") compactState.title = state.title
+  if (status === "completed") {
+    compactState.output = ""
+    if (typeof compactState.title !== "string") compactState.title = ""
+  }
+  if (status === "error") compactState.error = ""
+  const next: Record<string, unknown> = {
+    id: part.id,
+    type: "tool",
+    tool: part.tool,
+    state: compactState,
+  }
+  if (typeof part.sessionID === "string") next.sessionID = part.sessionID
+  if (typeof part.messageID === "string") next.messageID = part.messageID
+  if (typeof part.callID === "string") next.callID = part.callID
+  const metadata = compactTaskMetadata(part, state)
+  if (metadata) next.metadata = metadata
+  return next as T
+}
+
 export function slimInfo<T>(info: T): T {
   if (!info || typeof info !== "object") return info
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test"
-import { slimInfo, slimPart } from "../../src/kilo-provider/slim-metadata"
+import { compactToolPart, slimInfo, slimPart } from "../../src/kilo-provider/slim-metadata"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -415,5 +415,62 @@ describe("slimPart", () => {
       expect(read.state.output).not.toContain("line-499-")
       expect(read.state.output).toContain("chars omitted")
     })
+  })
+})
+
+describe("compactToolPart", () => {
+  it("drops outputs, errors and heavy inputs from task-card summaries", () => {
+    const compact = compactToolPart({
+      type: "tool",
+      id: "p1",
+      sessionID: "child",
+      messageID: "m1",
+      tool: "read",
+      callID: "c1",
+      metadata: { sessionId: "nested", huge: "x".repeat(5000) },
+      state: {
+        status: "completed",
+        input: { filePath: "/repo/a.ts", offset: 10, huge: "x".repeat(50000) },
+        output: "x".repeat(50000),
+        title: "Read a.ts",
+        metadata: { diff: "x".repeat(5000) },
+      },
+    }) as Record<string, any>
+
+    expect(compact.messageID).toBe("m1")
+    expect(compact.state.input).toEqual({ filePath: "/repo/a.ts" })
+    expect(compact.state.output).toBe("")
+    expect(compact.state.title).toBe("Read a.ts")
+    expect(compact.metadata).toBeUndefined()
+    expect(JSON.stringify(compact).length).toBeLessThan(500)
+  })
+
+  it("keeps task child metadata and compact task inputs", () => {
+    const compact = compactToolPart({
+      type: "tool",
+      id: "p2",
+      sessionID: "child",
+      messageID: "m2",
+      tool: "task",
+      state: {
+        status: "running",
+        input: { description: "nested task", subagent_type: "general", prompt: "x".repeat(50000) },
+        metadata: { sessionId: "grand", background: true },
+      },
+    }) as Record<string, any>
+
+    expect(compact.metadata).toEqual({ sessionId: "grand", background: true })
+    expect(compact.state.input).toEqual({ description: "nested task", subagent_type: "general" })
+  })
+
+  it("keeps apply_patch input bounded to file count", () => {
+    const compact = compactToolPart(
+      part("apply_patch", {
+        status: "running",
+        input: { files: [{ patch: "x".repeat(50000) }, { patch: "y" }] },
+      }),
+    ) as Record<string, any>
+
+    expect(compact.state.input).toEqual({ files: { length: 2 } })
   })
 })
