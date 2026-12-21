@@ -474,7 +474,6 @@ class KiloHostedService internal constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log.warn("hosted profiles load failed", e)
         HostedWorkspaceProfileListDto(error = failure(e, "Cloud profiles unavailable"))
     }
 
@@ -492,7 +491,6 @@ class KiloHostedService internal constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log.warn("hosted repository catalog unavailable", e)
         HostedWorkspaceRepositoryPageDto(failure = failure(e, "Cloud repository catalog unavailable"))
     }
 
@@ -1025,7 +1023,9 @@ class KiloHostedService internal constructor(
     }
 
     private fun failure(e: Exception, message: String) =
-        HostedFailureDto("unavailable", e.message ?: message, retryable = true)
+        HostedFailureDto("unavailable", message, retryable = true).also {
+            log.warn("hosted request failed: $message", e)
+        }
 
     private fun scopeFailure() = HostedFailureDto("scope_changed", KiloBundle.message("hosted.workspace.create.scopeChanged"))
 

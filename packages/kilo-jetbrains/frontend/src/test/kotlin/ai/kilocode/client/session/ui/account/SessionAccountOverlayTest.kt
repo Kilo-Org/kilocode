@@ -10,6 +10,7 @@ import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileOrganizationDto
 import com.intellij.icons.AllIcons
+import com.intellij.ui.awt.AnchoredPoint
 
 @Suppress("UnstableApiUsage")
 class SessionAccountOverlayTest : SessionControllerTestBase() {
@@ -384,6 +385,18 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         edt { p.activate(AccountChoice(null, "Personal Account")) }
 
         assertEquals(listOf<String?>(null), selected)
+    }
+
+    fun `test account popup grows left from the right aligned account control`() {
+        edt {
+            assertEquals(
+                SessionAccountOverlay.PopupPlacement(
+                    AnchoredPoint.Anchor.BOTTOM_RIGHT,
+                    AnchoredPoint.Anchor.TOP_RIGHT,
+                ),
+                panel.popupPlacement(),
+            )
+        }
     }
 
     fun `test activate same account does not call select callback`() {

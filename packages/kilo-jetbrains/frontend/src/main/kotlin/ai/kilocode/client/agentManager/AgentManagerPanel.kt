@@ -1199,7 +1199,7 @@ class AgentManagerPanel(
                 .filterNot { it.ref.key in removedHosted }
             val keys = visible.mapTo(mutableSetOf()) { it.ref.key }
             val pending = if (hostedState.signedOut) emptyList() else pendingHosted.values.map {
-                HostedWorkspaceRowData(it, progress = KiloBundle.message("hosted.workspace.progress.creating.short"))
+                HostedWorkspaceRowData(it, activity = KiloBundle.message("hosted.workspace.progress.creating.short"))
             }
             val created = if (hostedState.signedOut) emptyList() else createdHosted.values
                 .filterNot { it.ref.key in keys || management?.excluded(it.ref) == true }
@@ -1210,10 +1210,11 @@ class AgentManagerPanel(
                     } == true
                 }.values
                 val status = hostedState.presentation(dto.ref)
+                val state = HostedWorkspaceStatus.of(status)
                 val known = dto.sessionCursor == null && dto.sessions.isNotEmpty() &&
                     dto.sessions.all { it.id in observed }
                 val kind = aggregateSessionActivity(kinds) ?: SessionActivityKind.RUNNING.takeIf {
-                    HostedWorkspaceStatus.of(status).starting || (!known && status?.hasActiveTurn == true)
+                    state.starting || (!known && status?.hasActiveTurn == true)
                 }
                 val progress = if (dto.ref.key in deletingHosted) KiloBundle.message("common.deleting") else null
                 HostedWorkspaceRowData(dto, status, kind, progress)

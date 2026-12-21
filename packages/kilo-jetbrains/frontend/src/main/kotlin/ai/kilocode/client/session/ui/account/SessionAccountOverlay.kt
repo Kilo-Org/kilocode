@@ -11,10 +11,14 @@ import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.PopupRelativePosition
+import com.intellij.openapi.ui.popup.PopupShowOptions
+import com.intellij.openapi.ui.popup.PopupShowOptionsBuilder
 import com.intellij.ui.CollectionListModel
 import com.intellij.ui.ListUtil
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.ScrollingUtil
+import com.intellij.ui.awt.AnchoredPoint
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import ai.kilocode.client.settings.profile.formatBalance
@@ -265,8 +269,28 @@ internal class SessionAccountOverlay(
             .setMovable(false)
             .createPopup()
 
-        popup.showUnderneathOf(picker)
+        popup.show(options(picker))
     }
+
+    private fun options(anchor: JComponent): PopupShowOptions {
+        val placement = popupPlacement()
+        return PopupShowOptionsBuilder()
+            .withComponentPoint(AnchoredPoint(placement.owner, anchor))
+            .withRelativePosition(PopupRelativePosition.BOTTOM)
+            .withDefaultPopupAnchor(placement.popup)
+            .withDefaultPopupComponentUnscaledGap(UiStyle.Gap.SM)
+            .withPopupComponentUnscaledGap(UiStyle.Gap.SM)
+    }
+
+    internal fun popupPlacement() = PopupPlacement(
+        AnchoredPoint.Anchor.BOTTOM_RIGHT,
+        AnchoredPoint.Anchor.TOP_RIGHT,
+    )
+
+    internal data class PopupPlacement(
+        val owner: AnchoredPoint.Anchor,
+        val popup: AnchoredPoint.Anchor,
+    )
 
     /**
      * Activate an account choice without showing the popup.

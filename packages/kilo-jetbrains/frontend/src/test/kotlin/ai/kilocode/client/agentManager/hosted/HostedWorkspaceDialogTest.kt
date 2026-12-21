@@ -8,10 +8,12 @@ import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.model.PromptAttachment
+import ai.kilocode.client.session.ui.account.SessionAccountOverlay
 import ai.kilocode.client.session.ui.prompt.PromptPanel
 import ai.kilocode.client.testing.FakeAppRpcApi
 import ai.kilocode.client.testing.FakeWorkspaceRpcApi
 import ai.kilocode.client.testing.TestCoroutines
+import ai.kilocode.client.ui.HoverIcon
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.client.util.edtWait
@@ -65,10 +67,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
+import java.awt.Dimension
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JButton
+import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JList
 import javax.swing.ListCellRenderer
@@ -334,17 +338,18 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test failed profile loading stays visible and prevents creation`() {
+    fun `test failed profile loading shows a retryable banner without exceptions`() {
         val gate = CompletableDeferred<HostedWorkspaceProfileListDto>()
         open(load = { gate.await() })
         edt { prompt().setText("Create cloud workspace") }
         assertTrue(coroutines.pumpUntil { edt { prompt().model.text.contains("GPT-5") } })
 
+        val detail = "Remote call has failed: Failure[java.lang.IllegalStateException: Kilo backend is not ready at ai.kilocode.backend]"
         edt {
             modal {
-                gate.complete(HostedWorkspaceProfileListDto(error = HostedFailureDto("unavailable", "Profiles failed")))
+                gate.complete(HostedWorkspaceProfileListDto(error = HostedFailureDto("unavailable", detail, retryable = true)))
                 assertTrue("Profile load failures must be visible while modal", coroutines.pumpUntil(pump = ::pump) {
-                    requireNotNull(dialog).validationForTest()?.message == "Profiles failed"
+                    visible(failureBanner())
                 })
                 assertFalse(profile().isEnabled)
                 assertEquals(
@@ -352,12 +357,181 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
                     cell(requireNotNull(profile().selectedItem), -1),
                 )
                 prompt().setText("Another prompt")
-                assertEquals("Profiles failed", requireNotNull(dialog).validationForTest()?.message)
-                assertTrue(controls().filterIsInstance<JLabel>().any { it.text?.contains("Profiles failed") == true })
+                assertEquals("", requireNotNull(dialog).validationForTest()?.message)
+                assertEquals(KiloBundle.message("hosted.workspace.profiles.failed"), failureBanner().text)
+                assertTrue(visible(retry()))
+                assertTrue(controls().none { component ->
+                    val text = (component as? JLabel)?.text ?: return@none false
+                    text.contains("Remote call") || text.contains("IllegalStateException")
+                })
                 assertFalse(okButton().isEnabled)
                 prompt().send()
                 rejected()
             }
+        }
+    }
+
+    fun `test profile load failure retries and recovers the profile picker`() {
+        val calls = AtomicInteger()
+        open(
+            load = {
+                if (calls.incrementAndGet() == 1) {
+                    throw IllegalStateException("Remote call has failed: Failure[Kilo backend is not ready]")
+                }
+                profiles
+            },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+        waitFor("The profile failure banner did not appear") { visible(failureBanner()) }
+        edt {
+            assertEquals(KiloBundle.message("hosted.workspace.profiles.failed"), failureBanner().text)
+            assertEquals("", requireNotNull(dialog).validationForTest()?.message)
+            assertFalse(profile().isEnabled)
+            prompt().setText("Create cloud workspace")
+            retry().doClick()
+        }
+        waitFor("Profiles did not load after retry") { edt { profile().isEnabled && prompt().isSendEnabled } }
+        edt {
+            assertFalse(failureBanner().isVisible)
+            assertNull(requireNotNull(dialog).validationForTest())
+            assertTrue(okButton().isEnabled)
+        }
+        assertEquals(2, calls.get())
+    }
+
+    fun `test connection banner shows the account selection when Kilo becomes ready`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        app._state.value = app.state.value.copy(status = KiloAppStatusDto.LOADING)
+        val calls = AtomicInteger()
+        open(
+            load = {
+                calls.incrementAndGet()
+                profiles
+            },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+        waitFor("The connection loading banner did not appear") { edt {
+            visible(progressBanner()) && progressBanner().text == KiloBundle.message("session.connection.connecting")
+        } }
+        edt {
+            assertFalse(failureBanner().isVisible)
+            assertEquals(UiStyle.Gap.pad(), bannerRow().insets.bottom)
+            assertFalse(okButton().isEnabled)
+        }
+        app._state.value = app.state.value.copy(status = KiloAppStatusDto.READY)
+        waitFor("The connection banner did not show the account selection") { edt {
+            profile().isEnabled && calls.get() == 2 && visible(account()) &&
+                progressBanner().isVisible &&
+                progressBanner().text == KiloBundle.message("hosted.workspace.connection.connected")
+        } }
+        edt {
+            assertTrue(account().parent.parent.isVisible)
+            assertTrue(profile().isVisible && profile().isEnabled)
+            assertNull(requireNotNull(dialog).validationForTest())
+            assertBannerLayout(progressBanner())
+        }
+    }
+
+    fun `test saved additional repositories keep the dialog loading until applied`() {
+        val gate = CompletableDeferred<Unit>()
+        val extra = repo(1, "extra")
+        selection.additional = HostedRepositorySelection(scope, "installation", listOf(extra))
+        selection.additionalGate = gate
+        signIn()
+        open(
+            load = { profiles },
+            list = { HostedWorkspaceRepositoryPageDto(listOf(extra), "installation") },
+        )
+        edt { prompt().setText("Create cloud workspace") }
+        waitFor("The banner and creation should stay loading while saved preferences load") { edt {
+            visible(progressBanner()) &&
+                progressBanner().text == KiloBundle.message("session.connection.connecting") &&
+                !profile().isEnabled && !okButton().isEnabled
+        } }
+        gate.complete(Unit)
+        waitFor("Saved additional repositories should apply before creation") { edt {
+            profile().isEnabled && checked() == listOf(extra) && okButton().isEnabled && visible(account())
+        } }
+        edt {
+            assertTrue(visible(account()))
+            assertEquals(KiloBundle.message("hosted.workspace.connection.connected"), progressBanner().text)
+            assertTrue(progressBanner().isVisible)
+        }
+    }
+
+    fun `test saved additional repositories keep loading while the catalog verifies`() {
+        val gate = CompletableDeferred<HostedWorkspaceRepositoryPageDto>()
+        val extra = repo(1, "extra")
+        selection.additional = HostedRepositorySelection(scope, "installation", listOf(extra))
+        signIn()
+        open(
+            load = { profiles },
+            list = { gate.await() },
+        )
+        edt { prompt().setText("Create cloud workspace") }
+        waitFor("The dialog should stay loading while the saved catalog verifies") { edt {
+            profile().isEnabled && selection.additionalReads.isNotEmpty() &&
+                visible(progressBanner()) &&
+                progressBanner().text == KiloBundle.message("session.connection.connecting") &&
+                !okButton().isEnabled
+        } }
+        gate.complete(HostedWorkspaceRepositoryPageDto(listOf(extra), "installation"))
+        waitFor("The saved additional repositories should apply after verification") { edt {
+            checked() == listOf(extra) && okButton().isEnabled && visible(account())
+        } }
+    }
+
+    fun `test connection banner retries and reloads Cloud data once connected`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        app._state.value = app.state.value.copy(status = KiloAppStatusDto.ERROR)
+        rpc.modelsError = IllegalStateException("Kilo backend is not ready")
+        val calls = AtomicInteger()
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceRepositoryRequestDto>()
+        val fresh = repo(7, "fresh")
+        open(
+            load = {
+                calls.incrementAndGet()
+                if (app.state.value.status == KiloAppStatusDto.READY) profiles
+                else HostedWorkspaceProfileListDto(error = HostedFailureDto("unavailable", "Kilo backend is not ready", retryable = true))
+            },
+            list = { request ->
+                requests.add(request)
+                if (app.state.value.status == KiloAppStatusDto.READY) {
+                    HostedWorkspaceRepositoryPageDto(listOf(fresh), "installation")
+                } else {
+                    HostedWorkspaceRepositoryPageDto(failure = HostedFailureDto("unavailable", "Kilo backend is not ready", retryable = true))
+                }
+            },
+        )
+        waitFor("The connection failure banner did not appear") { edt {
+            visible(failureBanner()) &&
+                failureBanner().text == KiloBundle.message("session.connection.error.app") &&
+                rpc.modelsCalls.get() == 1
+        } }
+        edt {
+            assertEquals("", requireNotNull(dialog).validationForTest()?.message)
+            assertTrue(visible(retry()))
+            assertTrue(visible(account()))
+            assertBannerLayout(failureBanner(), retry())
+            assertFalse(okButton().isEnabled)
+            prompt().setText("Create cloud workspace")
+            retry().doClick()
+        }
+        assertTrue("Retry must ask the app to reconnect", coroutines.pumpUntil { appRpc.retries > 0 })
+        rpc.modelsError = null
+        rpc.models = catalog()
+        app._state.value = app.state.value.copy(status = KiloAppStatusDto.READY)
+        waitFor("Cloud data did not reload after the connection settled") { edt {
+            profile().isEnabled && prompt().isSendEnabled && options() == listOf(fresh) && rpc.modelsCalls.get() == 2
+        } }
+        assertEquals(2, calls.get())
+        assertEquals(1, requests.size)
+        edt {
+            assertFalse(failureBanner().isVisible)
+            assertNull(requireNotNull(dialog).validationForTest())
+            assertTrue(okButton().isEnabled)
         }
     }
 
@@ -495,6 +669,8 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         assertEquals(1, repos.get())
         edt {
             assertTrue(banner().isVisible)
+            assertTrue(visible(account()))
+            assertBannerLayout(banner(), authorize())
             assertEquals("", requireNotNull(dialog).validationForTest()?.message)
             assertFalse(okButton().isEnabled)
         }
@@ -1308,6 +1484,10 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             assertEquals(listOf(scope), requests.toList())
             val more = button("hosted.workspace.repositories.more")
             assertTrue(visible(more))
+            assertTrue(more is HoverIcon)
+            assertFalse(more.isContentAreaFilled)
+            assertFalse(more.isBorderPainted)
+            assertEquals(JBUI.CurrentTheme.Toolbar.toolbarButtonInsets(), more.insets)
             more.doClick(0)
             assertTrue(status("loading"))
         }
@@ -1344,6 +1524,107 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         assertEquals(listOf(one.id, four.id, two.id, three.id, six.id), request.additionalRepositoryIDs)
         assertEquals("installation", request.integrationID)
         assertEquals("", request.prompt)
+    }
+
+    fun `test Reset clears all additional repositories with toolbar text button styling`() {
+        val one = repo(1, "one")
+        val two = repo(2, "two")
+        signIn()
+        open(list = { HostedWorkspaceRepositoryPageDto(listOf(one, two), "installation") })
+        ready()
+        waitFor("The additional repositories did not load") { options() == listOf(one, two) }
+
+        edt {
+            assertFalse(hasButton("hosted.workspace.repositories.reset"))
+            toggle(one)
+            toggle(two)
+            assertEquals(listOf(one, two), checked())
+            assertTrue(hasButton("hosted.workspace.repositories.reset"))
+            val buttons = descendants(popup().content).filterIsInstance<JButton>()
+            val resetIndex = buttons.indexOfFirst { it.text == KiloBundle.message("hosted.workspace.repositories.reset") }
+            val moreIndex = buttons.indexOfFirst { it.text == KiloBundle.message("hosted.workspace.repositories.more") }
+            assertTrue(resetIndex >= 0 && moreIndex > resetIndex)
+            val reset = button("hosted.workspace.repositories.reset")
+            assertTrue(reset is HoverIcon)
+            assertFalse(reset.isContentAreaFilled)
+            assertFalse(reset.isBorderPainted)
+            assertEquals(JBUI.CurrentTheme.Toolbar.toolbarButtonInsets(), reset.insets)
+            reset.doClick(0)
+            assertEmpty(checked())
+            assertEquals(badge(), summary())
+            assertFalse(hasButton("hosted.workspace.repositories.reset"))
+        }
+    }
+
+    fun `test creating a workspace saves the profile and additional repositories for next time`() {
+        val one = repo(1, "one")
+        val two = repo(2, "two")
+        signIn()
+        val list: suspend (HostedWorkspaceRepositoryRequestDto) -> HostedWorkspaceRepositoryPageDto = {
+            HostedWorkspaceRepositoryPageDto(listOf(one, two), "installation")
+        }
+        open(list = list)
+        ready()
+        waitFor("The additional repositories did not load") { options() == listOf(one, two) }
+
+        edt {
+            profile().selectedIndex = 1
+            toggle(one)
+            toggle(two)
+            assertTrue("Toggling repositories must not save preferences", selection.saves.isEmpty())
+            submit()
+        }
+        val plan = created()
+        assertEquals("profile-dev", plan.profileID)
+        assertEquals(HostedRepositorySelection(scope, "installation", listOf(one, two)), plan.additional)
+        assertEquals(
+            listOf(FakeHostedProfileSelectionStore.Save(
+                remote,
+                "profile-dev",
+                null,
+                HostedRepositorySelection(scope, "installation", listOf(one, two)),
+            )),
+            selection.saves,
+        )
+
+        edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+        dialog = null
+        open(list = list)
+        ready()
+        edt { assertEquals("profile-dev", (profile().selectedItem as HostedWorkspaceProfileDto).id) }
+        waitFor("The saved additional repositories were not prefilled") {
+            badge(one.fullName, two.fullName) == summary() && checked() == listOf(one, two)
+        }
+    }
+
+    fun `test saved additional repositories are not restored for another organization`() {
+        val one = repo(1, "one")
+        selection.additional = HostedRepositorySelection(scope, "installation", listOf(one))
+        signIn(org = "org-2")
+        open(list = { HostedWorkspaceRepositoryPageDto(listOf(one), "installation") })
+        ready()
+        waitFor("The additional repository page did not load") { options() == listOf(one) }
+
+        edt {
+            assertEquals(badge(), summary())
+            assertEmpty(checked())
+        }
+    }
+
+    fun `test changing profile and additional repositories does not save until creation`() {
+        val one = repo(1, "one")
+        signIn()
+        open(list = { HostedWorkspaceRepositoryPageDto(listOf(one), "installation") })
+        ready()
+        waitFor("The additional repository did not load") { options() == listOf(one) }
+
+        edt {
+            profile().selectedIndex = 1
+            toggle(one)
+            assertTrue(selection.saves.isEmpty())
+            requireNotNull(dialog).doCancelAction()
+        }
+        assertTrue(selection.saves.isEmpty())
     }
 
     fun `test changing to Personal clears additional selections before returning to the same organization`() {
@@ -1688,6 +1969,8 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
     private fun prompt(): PromptPanel = controls().filterIsInstance<PromptPanel>().single()
 
+    private fun account(): SessionAccountOverlay = controls().filterIsInstance<SessionAccountOverlay>().single()
+
     private fun branch(): JBTextField = controls().filterIsInstance<JBTextField>()
         .single { it.emptyText.text == KiloBundle.message("hosted.workspace.dialog.branch.placeholder") }
 
@@ -1724,11 +2007,31 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.useDefault") }
 
     @RequiresEdt
-    private fun banner(): EditorNotificationPanel = controls().filterIsInstance<EditorNotificationPanel>().single()
+    private fun banners() = controls().filterIsInstance<EditorNotificationPanel>()
+
+    @RequiresEdt
+    private fun banner(): EditorNotificationPanel = banners()
+        .single { it.findLabelByName(KiloBundle.message("hosted.workspace.dialog.profile.authorize")) != null }
+
+    @RequiresEdt
+    private fun failureBanner(): EditorNotificationPanel = banners()
+        .single { it.findLabelByName(KiloBundle.message("session.connection.retry")) != null }
+
+    @RequiresEdt
+    private fun progressBanner(): EditorNotificationPanel = banners()
+        .single {
+            it.findLabelByName(KiloBundle.message("hosted.workspace.dialog.profile.authorize")) == null &&
+                it.findLabelByName(KiloBundle.message("session.connection.retry")) == null
+        }
 
     @RequiresEdt
     private fun authorize(): HyperlinkLabel = requireNotNull(
         banner().findLabelByName(KiloBundle.message("hosted.workspace.dialog.profile.authorize")),
+    )
+
+    @RequiresEdt
+    private fun retry(): HyperlinkLabel = requireNotNull(
+        failureBanner().findLabelByName(KiloBundle.message("session.connection.retry")),
     )
 
     @RequiresEdt
@@ -1743,6 +2046,38 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
     @RequiresEdt
     private fun checked() = picker().checked()
+
+    @RequiresEdt
+    private fun bannerRow() = progressBanner().parent.parent as JComponent
+
+    @RequiresEdt
+    private fun assertBannerLayout(panel: EditorNotificationPanel, action: HyperlinkLabel? = null) {
+        val row = panel.parent.parent as JComponent
+        row.size = Dimension(maxOf(720, row.preferredSize.width), row.preferredSize.height)
+        layout(row)
+        val message = descendants(panel).filterIsInstance<JLabel>().single { it.text == panel.text }
+        val messageX = javax.swing.SwingUtilities.convertPoint(message, 0, 0, row).x
+        val panelLeft = javax.swing.SwingUtilities.convertPoint(panel, 0, 0, row).x
+        val panelRight = javax.swing.SwingUtilities.convertPoint(panel, panel.width, 0, row).x
+        assertTrue("The banner message must sit at the left", messageX >= panelLeft && messageX < row.width / 2)
+        action?.let {
+            val actionRight = javax.swing.SwingUtilities.convertPoint(it, it.width, 0, row).x
+            assertTrue("The banner action must sit right of the message", messageX < actionRight)
+            assertTrue("The banner action must stay inside its banner", actionRight <= panelRight)
+        }
+        val switcher = account()
+        val left = javax.swing.SwingUtilities.convertPoint(switcher, 0, 0, row).x
+        val right = javax.swing.SwingUtilities.convertPoint(switcher, switcher.width, 0, row).x
+        assertEquals("The account switcher must be right aligned", row.width - row.insets.right, right)
+        assertEquals("The account switcher must use the standard gap", UiStyle.Gap.md(), left - panelRight)
+        assertTrue("The account switcher must sit right of the message", left > messageX)
+    }
+
+    @RequiresEdt
+    private fun layout(root: Container) {
+        root.doLayout()
+        root.components.filterIsInstance<Container>().forEach(::layout)
+    }
 
     @RequiresEdt
     private fun visible(component: Component) = generateSequence(component) { it.parent }.all { it.isVisible }

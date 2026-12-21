@@ -37,6 +37,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.components.BorderLayoutPanel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -89,6 +90,7 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
     private var model: String? = null
     private var items: List<ModelPicker.Item> = emptyList()
     private var workspace: ModelsWorkspaceDto? = null
+    private var fetch: Job? = null
     private var variant: String? = null
     private var restored: PendingPrompt? = null
     @Volatile private var disposed = false
@@ -150,17 +152,7 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
         scope.launch {
             combine(app.state, app.models) { _, _ -> Unit }.collect { ui(::syncSelection) }
         }
-        scope.launch {
-            val ws = workspaces.models(directory)
-            ui {
-                workspace = ws
-                items = modelItems(ws.providers).filter { local || it.provider == "kilo" }
-                agent = resolveSessionAgent(ws.agents, restored?.agent ?: KiloPluginSettings.getAgent())
-                prompt.mode.setItems(modeItems(ws.agents?.agents), agent)
-                syncSelection()
-                prompt.setReady(ready)
-            }
-        }
+        reloadModels()
         return BorderLayoutPanel().apply {
             border = JBUI.Borders.empty(UiStyle.Gap.sm())
             above?.let(::addToTop)
@@ -176,6 +168,22 @@ internal abstract class AgentManagerDialog @RequiresEdt constructor(
 
     @RequiresEdt
     protected abstract fun submitCreate(text: String)
+
+    @RequiresEdt
+    protected fun reloadModels() {
+        fetch?.cancel()
+        fetch = scope.launch {
+            val ws = workspaces.models(directory)
+            ui {
+                workspace = ws
+                items = modelItems(ws.providers).filter { local || it.provider == "kilo" }
+                agent = resolveSessionAgent(ws.agents, agent ?: restored?.agent ?: KiloPluginSettings.getAgent())
+                prompt.mode.setItems(modeItems(ws.agents?.agents), agent)
+                syncSelection()
+                prompt.setReady(ready)
+            }
+        }
+    }
 
     @RequiresEdt
     protected fun pending(text: String = prompt.text()): PendingPrompt? {

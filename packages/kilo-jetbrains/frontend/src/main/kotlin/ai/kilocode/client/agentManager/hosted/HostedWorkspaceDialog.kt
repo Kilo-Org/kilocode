@@ -9,8 +9,14 @@ import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.app.HostedScope
 import ai.kilocode.client.app.hostedScope
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.session.controller.SessionControllerEvent
+import ai.kilocode.client.session.ui.account.SessionAccountOverlay
+import ai.kilocode.client.settings.profile.UserProfileConfigurable
 import ai.kilocode.client.ui.UiStyle
+import ai.kilocode.client.ui.layout.Align
+import ai.kilocode.client.ui.layout.HAlign
 import ai.kilocode.client.ui.layout.Stack
+import ai.kilocode.client.ui.layout.VAlign
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
@@ -18,9 +24,15 @@ import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
+import ai.kilocode.rpc.dto.KiloAppStateDto
+import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloCliExit
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.options.Configurable
+import com.intellij.openapi.options.ConfigurableWithId
+import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.ValidationInfo
@@ -30,6 +42,7 @@ import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.components.BorderLayoutPanel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,6 +54,7 @@ import kotlinx.coroutines.launch
 import java.awt.Component
 import java.net.URLEncoder
 import javax.swing.DefaultComboBoxModel
+import java.util.function.Predicate
 import javax.swing.JComponent
 
 internal fun hostedProfilesUrl(organizationID: String?): String = if (organizationID.isNullOrBlank()) {
@@ -99,6 +113,16 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private object Loading
     private object Failed
 
+    private data class Link(
+        val status: KiloAppStatusDto,
+        val percent: Int? = null,
+        val version: String? = null,
+        val platform: String? = null,
+        val moved: Boolean = false,
+    )
+
+    private data class AccountTarget(val org: String?)
+
     // An empty prompt creates an empty workspace; sessions are created from the editor instead.
     override val allowEmptyPrompt: Boolean get() = true
 
@@ -123,7 +147,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         load = list,
         jobs = scope,
         ui = ::ui,
-        changed = ::syncValidation,
+        changed = {
+            syncBanners()
+            syncValidation()
+        },
         draft = draft?.additional,
     )
     private val additional = JBLabel(KiloBundle.message("hosted.workspace.repositories.title")).apply {
@@ -133,8 +160,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var profiles = HostedWorkspaceProfileListDto()
     private var loading = true
     private var loadedFor: Pair<String, String?>? = null
+    private var live = link(app.state.value)
+    private var accountTarget: AccountTarget? = null
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    override val ready: Boolean get() = super.ready && profilesReady() && !repositories.blocked && hasRepository()
+    override val ready: Boolean get() = super.ready && connected() && profilesReady() && !repositories.restoring() && !repositories.blocked && hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
         renderer = SimpleListCellRenderer.create("") {
             when (it) {
@@ -158,7 +187,28 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             browse(hostedProfilesUrl(org))
         }
     }
+    private val failure = EditorNotificationPanel(EditorNotificationPanel.Status.Error).apply {
+        isVisible = false
+        createActionLabel(KiloBundle.message("session.connection.retry")) { retryConnection() }
+    }
+    private val progress = EditorNotificationPanel(EditorNotificationPanel.Status.Info).apply {
+        isVisible = false
+    }
     private val authorization = EditorNotificationPanel(EditorNotificationPanel.Status.Warning).apply {
+        isVisible = false
+    }
+    private val account = SessionAccountOverlay(
+        select = ::selectAccount,
+        profile = ::openProfile,
+    )
+    private val accountSlot = Align(account, HAlign.FIT, VAlign.CENTER).apply {
+        border = JBUI.Borders.emptyLeft(UiStyle.Gap.md())
+        isVisible = false
+    }
+    private val banners = BorderLayoutPanel().andTransparent().apply {
+        addToCenter(Stack.vertical().next(authorization).next(failure).next(progress))
+        addToRight(accountSlot)
+        border = JBUI.Borders.emptyBottom(UiStyle.Gap.pad())
         isVisible = false
     }
     private val authorize = authorization.createActionLabel(KiloBundle.message("hosted.workspace.dialog.profile.authorize")) {
@@ -175,12 +225,31 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             syncUseDefault()
         }
         syncUseDefault()
+        syncBanners()
         syncValidation()
         setOKButtonText(KiloBundle.message("hosted.workspace.dialog.create"))
         syncScope()
         scope.launch {
             app.state.map { it.hostedScope() }.distinctUntilChanged().collect {
                 ui { syncScope() }
+            }
+        }
+        scope.launch {
+            app.state.map(::link).distinctUntilChanged().collect { next ->
+                ui {
+                    val previous = live
+                    live = next
+                    if (next.status == KiloAppStatusDto.READY && previous.status != KiloAppStatusDto.READY) {
+                        recover()
+                    }
+                    syncBanners()
+                    syncValidation()
+                }
+            }
+        }
+        scope.launch {
+            app.state.map { it.profile }.distinctUntilChanged().collect {
+                ui { syncBanners() }
             }
         }
         scope.launch {
@@ -194,11 +263,24 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                     profiles = HostedWorkspaceProfileListDto()
                     profile.model = DefaultComboBoxModel(arrayOf(Loading))
                     profile.isEnabled = false
-                    syncAuthorization(null)
+                    syncBanners()
                     syncUseDefault()
                     syncValidation()
                 }
-                val loaded = load()
+                val loaded = try {
+                    load()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.warn("Cloud profile load failed", e)
+                    HostedWorkspaceProfileListDto(
+                        error = HostedFailureDto(
+                            "unavailable",
+                            KiloBundle.message("hosted.workspace.profiles.failed"),
+                            retryable = true,
+                        ),
+                    )
+                }
                 val remembered = if (loaded.error == null && repositoryUrl != null) {
                     try {
                         selection.selected(repositoryUrl)
@@ -209,27 +291,38 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                         null
                     }
                 } else null
+                val saved = if (loaded.error == null && repositoryUrl != null) {
+                    try {
+                        selection.additional(repositoryUrl)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        log.warn("Cloud repository preference load failed", e)
+                        null
+                    }
+                } else null
                 ui {
                     if (requested != identity()) return@ui
+                    val original = draft?.additional?.scope
+                    val own = draft?.scope
+                    val ownsDraft = draft != null && (
+                        original != null && requested == (original.account to original.organizationID) ||
+                            own != null && requested == (own.account to own.organizationID)
+                    )
                     profiles = loaded
                     loading = false
                     loadedFor = requested
                     val items = if (loaded.error == null) listOf(None) + loaded.items else listOf(Failed)
                     profile.model = DefaultComboBoxModel(items.toTypedArray())
-                    syncAuthorization(loaded.error?.takeIf {
-                        it.code == "organization_sign_in_required" && requested?.second != null
-                    })
-                    val original = draft?.additional?.scope
-                    val own = draft?.scope
                     profile.selectedItem = when {
                         loaded.error != null -> Failed
-                        draft != null && (original != null && requested == (original.account to original.organizationID) ||
-                            own != null && requested == (own.account to own.organizationID)) ->
-                            draft.profileID?.let(::profileByID) ?: None
+                        ownsDraft -> draft.profileID?.let(::profileByID) ?: None
                         remembered != null -> profileByID(remembered) ?: defaultProfile() ?: None
                         else -> defaultProfile() ?: None
                     }
                     profile.isEnabled = loaded.error == null
+                    if (loaded.error == null && !ownsDraft) repositories.restore(saved)
+                    syncBanners()
                     syncUseDefault()
                     syncValidation()
                 }
@@ -238,6 +331,76 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     }
 
     private fun identity() = app.state.value.profile?.let { it.email to it.currentOrgId }
+
+    @RequiresEdt
+    private fun selectAccount(org: String?) {
+        val next = AccountTarget(org)
+        if (accountTarget == next) return
+        accountTarget = next
+        syncBanners()
+        scope.launch {
+            val result = try {
+                app.setOrganization(org)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.warn("Cloud account switch failed", e)
+                null
+            }
+            ui {
+                val settled = result != null && !result.superseded && result.error == null &&
+                    result.profile?.currentOrgId == next.org
+                if ((settled || result == null || result.superseded || result.error != null) && accountTarget == next) {
+                    accountTarget = null
+                }
+                val refusal = result?.error?.takeIf { it.resource == "organization" }
+                if (refusal != null) {
+                    val message = refusal.detail?.takeIf { it.isNotBlank() }
+                        ?: KiloBundle.message("profile.notice.switchUnavailable")
+                    profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
+                }
+                syncBanners()
+                syncValidation()
+            }
+        }
+    }
+
+    @RequiresEdt
+    private fun openProfile() {
+        ShowSettingsUtil.getInstance().showSettingsDialog(
+            project,
+            Predicate { cfg: Configurable ->
+                cfg is ConfigurableWithId && cfg.getId() == UserProfileConfigurable.ID
+            },
+            { cfg: Configurable -> cfg.focusOn(UserProfileConfigurable.FOCUS_ACCOUNT_COMBO) },
+        )
+    }
+
+    private fun link(state: KiloAppStateDto) = Link(
+        status = state.status,
+        percent = state.downloadPercent,
+        version = state.downloadVersion,
+        platform = state.downloadPlatform,
+        moved = state.errors.any { it.resource == "connection" && it.status == KiloCliExit.MOVED_TO_V2 },
+    )
+
+    private fun connected() = live.status == KiloAppStatusDto.READY
+
+    @RequiresEdt
+    private fun recover() {
+        repositories.retryIfFailed()
+        reloadModels()
+        reloads.tryEmit(Unit)
+    }
+
+    @RequiresEdt
+    private fun retryConnection() {
+        if (!connected()) {
+            app.retryAsync()
+            return
+        }
+        recover()
+    }
 
     @RequiresEdt
     private fun reauthorize() {
@@ -263,7 +426,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                         ?: profiles.error?.message?.takeIf { it.isNotBlank() }
                         ?: KiloBundle.message("hosted.workspace.profiles.failed")
                     profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
-                    syncAuthorization(profiles.error)
+                    syncBanners()
                     syncValidation()
                     return@ui
                 }
@@ -275,11 +438,103 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     }
 
     @RequiresEdt
-    private fun syncAuthorization(failure: HostedFailureDto?) {
-        failure?.message?.takeIf { it.isNotBlank() }?.let(authorization::text)
-        authorization.isVisible = failure != null
-        authorization.revalidate()
-        authorization.repaint()
+    private fun syncBanners() {
+        val active = live
+        val ready = connected()
+        val error = when {
+            active.status == KiloAppStatusDto.ERROR -> KiloBundle.message(
+                if (active.moved) "session.connection.movedToV2" else "session.connection.error.app",
+            )
+            ready && !loading && loadedFor == identity() && profiles.error != null &&
+                profiles.error?.code != "organization_sign_in_required" ->
+                KiloBundle.message("hosted.workspace.profiles.failed")
+            else -> null
+        }
+        val auth = profiles.error?.takeIf {
+            it.code == "organization_sign_in_required" && ready && !loading &&
+                loadedFor == identity() && identity()?.second != null
+        }
+        val profile = app.state.value.profile
+        if (accountTarget != null && profile?.currentOrgId == accountTarget?.org) accountTarget = null
+        val accountShown = profile != null
+        if (accountShown) {
+            account.onEvent(
+                SessionControllerEvent.AccountOverlayChanged.Show(
+                    SessionControllerEvent.AccountOverlaySnapshot(
+                        status = active.status,
+                        profile = profile,
+                        switching = accountTarget != null,
+                        targetOrgId = accountTarget?.org,
+                    ),
+                ),
+            )
+        } else {
+            account.onEvent(SessionControllerEvent.AccountOverlayChanged.Hide)
+        }
+        if (accountSlot.isVisible != account.isVisible) {
+            accountSlot.isVisible = account.isVisible
+            accountSlot.revalidate()
+            accountSlot.repaint()
+            banners.revalidate()
+            banners.repaint()
+        }
+        val busy = when {
+            error != null || auth != null -> null
+            active.status == KiloAppStatusDto.DOWNLOADING -> {
+                val percent = (active.percent ?: 0).coerceIn(0, 100)
+                if (active.version != null && active.platform != null) {
+                    KiloBundle.message(
+                        "session.connection.downloading.version",
+                        active.version,
+                        active.platform,
+                        percent,
+                    )
+                } else {
+                    KiloBundle.message("session.connection.downloading", percent)
+                }
+            }
+            !ready && active.status != KiloAppStatusDto.ERROR ->
+                KiloBundle.message("session.connection.connecting")
+            ready && (loading || repositories.restoring()) ->
+                KiloBundle.message("session.connection.connecting")
+            ready -> KiloBundle.message("hosted.workspace.connection.connected")
+            else -> null
+        }
+        setBanner(failure, error)
+        setBanner(progress, busy)
+        syncAuthorization(auth)
+        val shown = authorization.isVisible || failure.isVisible || progress.isVisible || accountSlot.isVisible
+        if (banners.isVisible != shown) {
+            banners.isVisible = shown
+            banners.parent?.revalidate()
+            banners.parent?.repaint()
+        }
+    }
+
+    @RequiresEdt
+    private fun setBanner(panel: EditorNotificationPanel, message: String?) {
+        if (message != null && panel.text != message) panel.text = message
+        val shown = message != null
+        if (panel.isVisible != shown) {
+            panel.isVisible = shown
+            panel.revalidate()
+            panel.repaint()
+            panel.parent?.revalidate()
+            panel.parent?.repaint()
+        }
+    }
+
+    @RequiresEdt
+    private fun syncAuthorization(info: HostedFailureDto?) {
+        info?.message?.takeIf { it.isNotBlank() }?.let(authorization::text)
+        val shown = info != null
+        if (authorization.isVisible != shown) {
+            authorization.isVisible = shown
+            authorization.revalidate()
+            authorization.repaint()
+            authorization.parent?.revalidate()
+            authorization.parent?.repaint()
+        }
     }
 
     @RequiresEdt
@@ -311,11 +566,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     @RequiresEdt
     override fun doValidate(): ValidationInfo? = when {
         prompt.isSpeechActive -> ValidationInfo("")
-        loading || loadedFor != identity() -> ValidationInfo("")
-        profiles.error?.code == "organization_sign_in_required" -> ValidationInfo("")
-        profiles.error != null -> ValidationInfo(
-            profiles.error?.message ?: KiloBundle.message("hosted.workspace.profiles.failed"),
-        )
+        loading || loadedFor != identity() || !connected() || repositories.restoring() -> ValidationInfo("")
+        profiles.error != null -> ValidationInfo("")
         !hasRepository() -> ValidationInfo(KiloBundle.message("hosted.workspace.repository.required"), repository)
         repositories.blocked -> ValidationInfo(KiloBundle.message("hosted.workspace.repositories.unverified"))
         pending()?.let { it.agent == null || it.model == null || it.provider != "kilo" } ?: true ->
@@ -342,7 +594,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         val prompt = draft?.let {
             PendingPrompt(it.prompt, it.agent, it.model.substringBefore('/'), it.model.substringAfter('/'), it.variant)
         }
-        return content(authorization, fields, prompt)
+        return content(banners, fields, prompt)
     }
 
     override fun getPreferredFocusedComponent(): JComponent = prompt.defaultFocusedComponent
@@ -359,8 +611,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     @RequiresEdt
     override fun submitCreate(text: String) {
-        if (!syncScope() || !repositories.checkScope() || repositories.blocked || prompt.isSpeechActive ||
-            !profilesReady() || !hasRepository()
+        if (!syncScope() || !repositories.checkScope() || repositories.blocked || repositories.restoring() ||
+            prompt.isSpeechActive || !connected() || !profilesReady() || !hasRepository()
         ) {
             syncValidation()
             return
@@ -382,6 +634,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             setErrorText(KiloBundle.message("hosted.workspace.dialog.profile.invalid"), profile)
             return
         }
+        val additional = repositories.selection()
         result = HostedCreatePlan(
             prompt = picked.text,
             branch = branch.text.trim().takeIf { it.isNotBlank() },
@@ -390,10 +643,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             model = "${picked.provider}/$model",
             variant = picked.variant,
             section = selectedSection,
-            additional = repositories.selection(),
+            additional = additional,
             scope = active,
         )
-        repositoryUrl?.let { selection.remember(it, selected?.id, defaultProfile()?.id) }
+        repositoryUrl?.let { selection.remember(it, selected?.id, defaultProfile()?.id, additional) }
         close(OK_EXIT_CODE)
     }
 

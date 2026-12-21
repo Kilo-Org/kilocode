@@ -560,9 +560,10 @@ internal class HostedWorkspaceEditorPanel @RequiresEdt constructor(
         val action = ::openBrowser.takeIf { canBrowse() }
         val tooltip = if (action == null) KiloBundle.message("hosted.workspace.status.tooltip")
         else KiloBundle.message("action.Kilo.HostedWorkspace.OpenInBrowser.description")
-        compute.update(status.badge())
+        val badge = status.badge()
+        compute.update(badge, animated = true)
         this.status.action = action
-        this.status.tooltip(tooltip, status.badge().text)
+        this.status.tooltip(tooltip, badge.text)
     }
 
     @RequiresEdt
