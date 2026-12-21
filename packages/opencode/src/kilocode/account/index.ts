@@ -6,6 +6,7 @@ import {
   enroll,
   localAccount,
   localAccountVersion,
+  retireInactiveAccount,
   revokeAccount,
   selectPolicyOrganization,
   verifyOrganizationSelection,
@@ -73,6 +74,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         if (challenge.kind === "browser") console.log("Open " + challenge.url)
         else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
       }
+      await retireInactiveAccount(localAccount, signal)
       const { policy, pendingOrganization, organizations } = await localAccount((store, oauth) =>
         enroll(
           store,

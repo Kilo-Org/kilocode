@@ -11,6 +11,7 @@ import {
   localAccount,
   localAccountVersion,
   repairRequiredOrganization,
+  retireInactiveAccount,
   revokeAccount,
   selectPolicyOrganization,
   silentOrganizationPolicy,
@@ -353,6 +354,18 @@ export function managedAccount(
       let result: Completion
       try {
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
+        if (await retireInactiveAccount(run, signal)) {
+          // Preserve an unbound env/workspace preference for reconnect or explicit non-window overrides;
+          // drop any preference bound to the retired session or an unbound window preference on ordinary login.
+          if (preference?.sub !== undefined || (scope.window && !reconnect)) {
+            preference = undefined
+            resolved = undefined
+          }
+          startupDefault = undefined
+          published = undefined
+          selection = undefined
+          retirePresence()
+        }
         return await run(async (store, oauth) => {
           // The only identity a reconnect may attach without asking is one this store already published after a
           // verified profile exchange; anything else waits for the user's confirmation below.
@@ -430,6 +443,18 @@ export function managedAccount(
           const version = store.version()
           const organization = policy?.org
           const projection = project(profile, projectedVersion(version, organization), organization)
+          // Drop any preference bound to an earlier session (e.g. after external sign-out) and any unbound
+          // window preference left behind across a restart on an ordinary sign-in; preserve explicit
+          // non-window overrides and unbound reconnect workspace preferences.
+          if (
+            preference &&
+            (preference.sub !== undefined
+              ? preference.sub !== grant.sub || preference.sid !== grant.sid
+              : scope.window && !reconnect)
+          ) {
+            preference = undefined
+            resolved = undefined
+          }
           // A window preference is resolved by the next read, so this sign-in never serves the stored selection instead.
           if (scope.window && !preference) startupDefault = { sub: grant.sub, sid: grant.sid }
           cached = preference
