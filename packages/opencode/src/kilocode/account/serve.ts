@@ -439,6 +439,9 @@ export function managedAccount(
           const version = store.version()
           const organization = policy?.org
           const projection = project(profile, projectedVersion(version, organization), organization)
+          // An ordinary window sign-in starts on the new account's own default, never an unbound workspace
+          // preference left behind by an earlier retired or externally signed-out account across a restart.
+          if (scope.window && !reconnect && preference?.sub === undefined) preference = undefined
           // A window preference is resolved by the next read, so this sign-in never serves the stored selection instead.
           if (scope.window && !preference) startupDefault = { sub: grant.sub, sid: grant.sid }
           cached = preference

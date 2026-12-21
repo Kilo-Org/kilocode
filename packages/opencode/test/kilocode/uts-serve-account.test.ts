@@ -3336,3 +3336,73 @@ test("start clears an unbound cold-start window preference when retiring an inac
   expect("organization" in after ? after.organization : undefined).toBeUndefined()
   expect(silentPolicyCalls).toBe(0)
 })
+
+test("ordinary window sign-in after retire, cancel, and process restart drops an unbound workspace preference", async () => {
+  const staleOrg = "11111111-1111-4111-8111-111111111111"
+  const { store, storeState, issuer } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  let active = false
+  issuer.status = async () => active
+  let silentPolicyCalls = 0
+  issuer.silentPolicy = async (_org, accountGrant) => {
+    silentPolicyCalls++
+    return { ...accountGrant, org: staleOrg }
+  }
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+
+  // First process retires the dead grant, then the user cancels enrollment before authorization.
+  const firstPending = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display, _open, signal) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "ABCD-1234", expiresAt: Date.now() + 60_000 })
+    signal.addEventListener("abort", () => firstPending.reject(signal.reason), { once: true })
+    return firstPending.promise
+  }
+  const firstProcess = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: staleOrg })
+  const started = await firstProcess.start("device")
+  await firstProcess.cancelEnrollment(started.attemptID)
+  expect(storeState.record).toBeUndefined()
+
+  // New process restarts with the old workspace preference still passed in env, now with an empty store.
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const userB = { sub: "user-b-subject", sid: nextSid, refresh: nextRefresh, key: "user-b-key" }
+  const secondIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "EFGH-5678", expiresAt: Date.now() + 60_000 })
+    return secondIssued.promise
+  }
+  issuer.organizations = async () => ({
+    account: userB.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: "b@example.invalid", organizations: [{ id: staleOrg, name: "Shared Org", role: "member" }] },
+    state: {
+      status: "available",
+      hasPersonalAccount: true,
+      lockedOrganizationId: null,
+      organizations: [{ id: staleOrg, managed: false }],
+    },
+  })
+
+  const restarted = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: staleOrg })
+  const login = await restarted.start("device")
+  active = true
+  const done = restarted.complete(login.attemptID)
+  secondIssued.resolve(userB)
+  await done
+
+  const after = await restarted.read()
+  expect(after).toMatchObject({ state: { state: "signed_in" } })
+  expect("organization" in after ? after.organization : undefined).toBeUndefined()
+  expect(silentPolicyCalls).toBe(0)
+})
