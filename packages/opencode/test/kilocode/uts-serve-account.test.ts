@@ -3406,3 +3406,147 @@ test("ordinary window sign-in after retire, cancel, and process restart drops an
   expect("organization" in after ? after.organization : undefined).toBeUndefined()
   expect(silentPolicyCalls).toBe(0)
 })
+
+test("ordinary sign-in clears a bound preference from an externally signed-out session at commit time", async () => {
+  const oldOrg = "11111111-1111-4111-8111-111111111111"
+  using policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      return Response.json(
+        { schema_version: 1, organization_id: oldOrg, revision: 1, max_age_seconds: 60, managed: false, policy: {} },
+        { headers: { etag: '"p1"' } },
+      )
+    },
+  })
+  const { store, storeState, issuer } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  issuer.silentPolicy = async (_org, accountGrant) => ({ ...accountGrant, org: oldOrg })
+  issuer.policy = async () => ({
+    access: "policy-token",
+    expiresAt: Date.now() + 60_000,
+    origin: policyServer.url.origin,
+  })
+  issuer.organizations = async (accountGrant) => ({
+    account: accountGrant.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: "user@example.invalid", organizations: [{ id: oldOrg, name: "Shared Org", role: "member" }] },
+    state: {
+      status: "available",
+      hasPersonalAccount: true,
+      lockedOrganizationId: null,
+      organizations: [{ id: oldOrg, managed: false }],
+    },
+  })
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+  const account = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: oldOrg })
+  // Initial read binds `preference` to `grant.sub` / `grant.sid`.
+  expect(await account.read()).toMatchObject({ state: { state: "signed_in" }, organization: oldOrg })
+  expect(account.windowOrganization()).toBe(oldOrg)
+
+  // External process signs out (store now empty), then a new account signs in through this process.
+  storeState.record = undefined
+  storeState.version = null
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const userB = { sub: "user-b-subject", sid: nextSid, refresh: nextRefresh, key: "user-b-key" }
+  const secondIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "WXYZ-9876", expiresAt: Date.now() + 60_000 })
+    return secondIssued.promise
+  }
+  const login = await account.start("device")
+  const done = account.complete(login.attemptID)
+  secondIssued.resolve(userB)
+  await done
+
+  // Immediately after commit (before any follow-up read), the old bound preference must already be gone.
+  expect(account.windowOrganization()).toBeUndefined()
+  const after = await account.read()
+  expect(after).toMatchObject({ state: { state: "signed_in" } })
+  expect("organization" in after ? after.organization : undefined).toBeUndefined()
+})
+
+test("reconnect preserves an unbound workspace preference when retiring an inactive grant for the same account", async () => {
+  const workspaceOrg = "11111111-1111-4111-8111-111111111111"
+  using policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      return Response.json(
+        {
+          schema_version: 1,
+          organization_id: workspaceOrg,
+          revision: 1,
+          max_age_seconds: 60,
+          managed: false,
+          policy: {},
+        },
+        { headers: { etag: '"p2"' } },
+      )
+    },
+  })
+  const { store, storeState, issuer } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  storeState.subject = grant.sub
+  let active = false
+  issuer.status = async () => active
+  issuer.revoke = async () => {}
+  issuer.silentPolicy = async (_org, accountGrant) => ({ ...accountGrant, org: workspaceOrg })
+  issuer.policy = async () => ({
+    access: "policy-token",
+    expiresAt: Date.now() + 60_000,
+    origin: policyServer.url.origin,
+  })
+  issuer.organizations = async () => ({
+    account: grant.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: profile.email, organizations: [{ id: workspaceOrg, name: "Team", role: "member" }] },
+    state: {
+      status: "available",
+      hasPersonalAccount: true,
+      lockedOrganizationId: null,
+      organizations: [{ id: workspaceOrg, managed: false }],
+    },
+  })
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const reconnected = { sub: grant.sub, sid: nextSid, refresh: nextRefresh, key: "reconnected-key" }
+  const nextIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "LMNO-1234", expiresAt: Date.now() + 60_000 })
+    return nextIssued.promise
+  }
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+  const account = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: workspaceOrg })
+  const started = await account.reconnect("device")
+  active = true
+  const done = account.complete(started.attemptID)
+  nextIssued.resolve(reconnected)
+  await done
+
+  expect(account.windowOrganization()).toBe(workspaceOrg)
+  expect(await account.read()).toMatchObject({ state: { state: "signed_in" }, organization: workspaceOrg })
+})

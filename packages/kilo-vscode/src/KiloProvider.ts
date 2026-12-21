@@ -151,7 +151,6 @@ import {
 import {
   BACKEND_STARTING_ERROR,
   handleLogin,
-  handleLogout,
   handleLogoutResult,
   type LogoutResult,
   handleSetOrganization,
@@ -5805,7 +5804,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * so the shared account phase never depends on how late this host's cleanup finishes.
    */
   private async handleSignOut(): Promise<void> {
-    await handleLogout(this.authCtx)
+    const outcome = await handleLogoutResult(this.authCtx)
+    if (outcome === "local_reset") {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("Removed the local Kilo account. Could not confirm all remote revocations."),
+      )
+    } else if (outcome === "still_signed_in") {
+      void vscode.window.showInformationMessage(vscode.l10n.t("A newer Kilo sign-in is active."))
+    }
   }
 
   /** Sign out from a VS Code command even if no Kilo webview has started the shared CLI backend yet. */

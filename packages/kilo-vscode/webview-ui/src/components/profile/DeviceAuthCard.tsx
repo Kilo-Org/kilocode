@@ -29,6 +29,7 @@ interface DeviceAuthCardProps {
 const ERROR_LIMIT = 180
 const SIGN_OUT_REASONS: Readonly<Record<string, true>> = {
   already_signed_in: true,
+  account_mismatch: true,
   store_inconsistent: true,
   revocation_pending: true,
 }

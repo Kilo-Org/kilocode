@@ -149,6 +149,15 @@ try {
   assert.equal(text().includes("Already signed in to Kilo."), false, "confirmed logout clears the stale error card")
   assert(button("Login with Kilo Code"), "confirmed logout returns to the Login button")
 
+  // Reconnect account mismatch also offers Log Out so the user can switch accounts.
+  await push({
+    type: "deviceAuthFailed",
+    reason: "account_mismatch",
+    error:
+      "That Kilo account does not match the account saved on this device. Reconnect with the same account, or sign out first.",
+  })
+  assert(button("Log Out"), "account_mismatch offers Log Out")
+
   // Ordinary transient sign-in failures do not show a spurious Log Out button.
   await push({
     type: "deviceAuthFailed",
