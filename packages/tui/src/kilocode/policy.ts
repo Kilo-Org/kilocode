@@ -40,12 +40,20 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function policyRefusal(error: unknown): PolicyRefusal | undefined {
-  const cause = record(error) && record(error.cause) ? error.cause : undefined
+function payload(error: unknown): Record<string, unknown> | undefined {
+  if (!record(error)) return undefined
+  const cause = record(error.cause) ? error.cause : undefined
   const body = cause && record(cause.body) ? cause.body : undefined
-  const data = body && record(body.data) ? body.data : body
+  if (body && record(body.data)) return body.data
+  if (body) return body
+  if (record(error.data)) return error.data
+  return error
+}
+
+export function policyRefusal(error: unknown): PolicyRefusal | undefined {
+  const data = payload(error)
   const reason = data && typeof data.reason === "string" ? data.reason : undefined
-  if (!reason || !(reason in stateReasons)) return undefined
+  if (!reason || !Object.hasOwn(stateReasons, reason)) return undefined
   const message = data && typeof data.message === "string" && data.message.length ? data.message : undefined
   return {
     reason,

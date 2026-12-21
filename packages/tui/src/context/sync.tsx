@@ -190,6 +190,7 @@ export const {
           // eviction keeps them and permission.replied/question.replied remove them
           delete draft.suggestion[sessionID]
           delete draft.network[sessionID]
+          delete draft.policy_error[sessionID]
         }),
       )
       fullSyncedSessions.delete(sessionID)
@@ -353,6 +354,7 @@ export const {
           deleted.clear()
           terminal.clear()
           setStore("background_process", {})
+          setStore("policy_error", {})
           // kilocode_change end
           // kilocode_change start - a resync after an instance disposal must never exit the TUI
           void bootstrap({ fatal: false }).catch((error) =>

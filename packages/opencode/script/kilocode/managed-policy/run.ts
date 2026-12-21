@@ -73,7 +73,7 @@ async function main() {
     console.log(`[policy-tui] building ${targetSlug} CLI for the terminal lab`)
     const proc = Bun.spawn(["bun", "run", "script/build.ts", `--target=${targetSlug}`], {
       cwd: packageRoot,
-      env: process.env,
+      env: { ...process.env, KILO_SKIP_BUNDLED_BWRAP: "1" },
       stdout: "inherit",
       stderr: "inherit",
     })
@@ -131,10 +131,14 @@ async function main() {
 
   const sha = await sha256(binary)
   const containerName = `kilo-tui-policy-${id}`
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined
+  const gid = typeof process.getgid === "function" ? process.getgid() : undefined
+  const userArgs = uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []
   const args = [
     "run",
     "--rm",
     "--init",
+    ...userArgs,
     "--name",
     containerName,
     "--platform",
@@ -143,6 +147,8 @@ async function main() {
     `${targetDir}:/opt/kilo/bin:ro`,
     "-v",
     `${artifactDir}:/artifacts`,
+    "-e",
+    "HOME=/tmp/kilo-home",
     "-e",
     "KILO_BIN=/opt/kilo/bin/kilo",
     "-e",

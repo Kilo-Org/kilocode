@@ -27,6 +27,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xz-utils \
     zsh \
   && fc-cache -f \
+  && mkdir -p /tmp/kilo-home \
+  && chmod 1777 /tmp/kilo-home \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/kilo

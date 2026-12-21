@@ -135,6 +135,39 @@ describe("account context policy refusals", () => {
     })
   })
 
+  test("parses flat account-context wire bodies and raw SDK error results", () => {
+    const flat = new Error("refused", {
+      cause: {
+        body: {
+          _tag: "KiloPromptAccountContextError",
+          reason: "policy_update_required",
+          message: "Update Kilo to use this organization's permission policy.",
+        },
+      },
+    })
+    expect(policyRefusal(flat)).toEqual({
+      reason: "policy_update_required",
+      stateReason: "update-required",
+      message: policyUpdateRequired,
+    })
+    expect(
+      policyRefusal({
+        _tag: "KiloAccountContextError",
+        reason: "policy_unavailable",
+        message: "",
+      }),
+    ).toMatchObject({ reason: "policy_unavailable", stateReason: "unavailable" })
+    expect(
+      policyRefusal({
+        data: {
+          reason: "policy_invalid",
+          message: "Bad policy body",
+        },
+      }),
+    ).toEqual({ reason: "policy_invalid", stateReason: "invalid", message: "Bad policy body" })
+    expect(policyRefusal({ _tag: "KiloAccountContextError", reason: "toString" })).toBeUndefined()
+  })
+
   test("detects organization-attributed tool errors", () => {
     expect(organizationError('Tool "read" is blocked by your organization\'s policy.')).toBe(true)
     expect(organizationError("Organization permission policy changed before execution.")).toBe(true)

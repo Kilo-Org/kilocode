@@ -39,7 +39,9 @@ export function DialogKiloProfile(props: DialogKiloProfileProps) {
     props.policyOrganization === true
       ? props.profile.hasPersonalAccount === true
       : props.profile.hasPersonalAccount !== false
+  const unavailable = () => Boolean(props.currentOrgId && !currentOrg)
   const needsOrganization = () =>
+    !unavailable() &&
     props.policyOrganization === true &&
     !props.currentOrgId &&
     !allowsPersonal() &&
@@ -47,11 +49,13 @@ export function DialogKiloProfile(props: DialogKiloProfileProps) {
   const teamDisplay = () =>
     currentOrg
       ? `${currentOrg.name} (${currentOrg.role})`
-      : needsOrganization()
-        ? selectOrganization
-        : allowsPersonal()
-          ? "Personal"
-          : "No organization selected"
+      : unavailable()
+        ? "Unavailable account"
+        : needsOrganization()
+          ? selectOrganization
+          : allowsPersonal()
+            ? "Personal"
+            : "No organization selected"
 
   const balanceDisplay =
     props.balance && props.balance.balance !== undefined && props.balance.balance !== null

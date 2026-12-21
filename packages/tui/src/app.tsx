@@ -990,7 +990,8 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
         category: "System",
         // kilocode_change start - block or warn when organization policy restricts local auto-approve
         run: async () => {
-          if (local.permission.mode !== "auto") {
+          const enabling = local.permission.mode !== "auto"
+          if (enabling) {
             const blocked = localAutoApproveBlock(sync.data.permission_policy)
             if (blocked) {
               await DialogAlert.show(dialog, "Auto-approve unavailable", blocked)
@@ -999,8 +1000,10 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
           }
           local.permission.toggle()
           dialog.clear()
-          const warning = localAutoApproveWarning(sync.data.permission_policy)
-          if (warning) toast.show({ variant: "warning", message: warning })
+          if (enabling) {
+            const warning = localAutoApproveWarning(sync.data.permission_policy)
+            if (warning) toast.show({ variant: "warning", message: warning })
+          }
         },
         // kilocode_change end
       },

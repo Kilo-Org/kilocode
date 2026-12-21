@@ -140,23 +140,36 @@ function run(command: string[], options: { cwd?: string; env?: Record<string, st
 async function command(
   executable: string,
   args: string[],
-  options: { cwd?: string; env?: Record<string, string | undefined> } = {},
+  options: { cwd?: string; env?: Record<string, string | undefined>; timeout?: number } = {},
 ) {
+  const timeout = options.timeout ?? 30000
   const proc = Bun.spawn([executable, ...args], {
     cwd: options.cwd,
     env: { ...process.env, ...options.env } as Record<string, string>,
     stdout: "pipe",
     stderr: "pipe",
   })
-  const [exit, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ])
-  if (exit !== 0) {
-    throw new Error(`${executable} ${args.join(" ")} exited ${exit}\n${stdout}\n${stderr}`)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    proc.kill()
+  }, timeout)
+  try {
+    const [exit, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ])
+    if (timedOut) {
+      throw new Error(`${executable} ${args.join(" ")} timed out after ${timeout}ms`)
+    }
+    if (exit !== 0) {
+      throw new Error(`${executable} ${args.join(" ")} exited ${exit}\n${stdout}\n${stderr}`)
+    }
+    return { stdout, stderr }
+  } finally {
+    clearTimeout(timer)
   }
-  return { stdout, stderr }
 }
 
 async function waitFor<T>(
@@ -229,51 +242,9 @@ async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, string>
     DISPLAY: display,
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
+    SHELL: extra.SHELL ?? (mode === "zsh" ? "/bin/zsh" : "/bin/bash"),
   }
   const conf = join(outputRoot, `tmux-${socket}.conf`)
-  writeFileSync(
-    conf,
-    [
-      'set -g default-terminal "xterm-256color"',
-      "set -g status off",
-      "set -g mouse off",
-      "set -g history-limit 5000",
-      "set -s escape-time 10",
-      "",
-    ].join("\n"),
-  )
-  const create = run(
-    ["tmux", "-L", socket, "-f", conf, "new-session", "-d", "-s", "kilo", "-x", "159", "-y", "46", binary],
-    { cwd: fx.workspace, env },
-  )
-  if (create.exit !== 0) {
-    throw new Error(`tmux new-session failed: ${create.stderr || create.stdout}`)
-  }
-  const xterm = Bun.spawn(
-    [
-      "xterm",
-      "-fa",
-      "DejaVu Sans Mono",
-      "-fs",
-      "11",
-      "-fullscreen",
-      "-bg",
-      "#0b0d12",
-      "-fg",
-      "#d7dae0",
-      "-title",
-      "Kilo TUI",
-      "-e",
-      "tmux",
-      "-L",
-      socket,
-      "attach",
-      "-t",
-      "kilo",
-    ],
-    { cwd: fx.workspace, env, stdout: "ignore", stderr: "ignore" },
-  )
-
   const capture = () => {
     const proc = run(["tmux", "-L", socket, "capture-pane", "-p", "-J", "-t", "kilo"], { env })
     return { ok: proc.exit === 0, text: proc.stdout }
@@ -303,7 +274,68 @@ async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, string>
     if (proc.exit !== 0) throw new Error(`tmux send-keys ${name} failed: ${proc.stderr}`)
   }
 
+  let xterm: ReturnType<typeof Bun.spawn> | undefined
+  const stop = async (debug = false) => {
+    if (debug) {
+      try {
+        const debugCapture = capture()
+        writeFileSync(join(logsDir, `launch-${socket}.txt`), debugCapture.text)
+        run(["scrot", "-o", join(shotsDir, `launch-${socket}.png`)], { env })
+      } catch {
+        // launch debug capture is best effort
+      }
+    }
+    run(["tmux", "-L", socket, "kill-server"], { env })
+    if (xterm) {
+      xterm.kill()
+      await Promise.race([xterm.exited, Bun.sleep(500)])
+    }
+    if (existsSync(conf)) rmSync(conf, { force: true })
+  }
+
   try {
+    writeFileSync(
+      conf,
+      [
+        'set -g default-terminal "xterm-256color"',
+        "set -g status off",
+        "set -g mouse off",
+        "set -g history-limit 5000",
+        "set -s escape-time 10",
+        "",
+      ].join("\n"),
+    )
+    const create = run(
+      ["tmux", "-L", socket, "-f", conf, "new-session", "-d", "-s", "kilo", "-x", "159", "-y", "46", binary],
+      { cwd: fx.workspace, env },
+    )
+    if (create.exit !== 0) {
+      throw new Error(`tmux new-session failed: ${create.stderr || create.stdout}`)
+    }
+    xterm = Bun.spawn(
+      [
+        "xterm",
+        "-fa",
+        "DejaVu Sans Mono",
+        "-fs",
+        "11",
+        "-fullscreen",
+        "-bg",
+        "#0b0d12",
+        "-fg",
+        "#d7dae0",
+        "-title",
+        "Kilo TUI",
+        "-e",
+        "tmux",
+        "-L",
+        socket,
+        "attach",
+        "-t",
+        "kilo",
+      ],
+      { cwd: fx.workspace, env, stdout: "ignore", stderr: "ignore" },
+    )
     await waitFor(
       () => {
         const now = capture()
@@ -314,58 +346,48 @@ async function launchTui(fx: ManagedPolicyFixture, extra: Record<string, string>
       45000,
       "TUI home screen",
     )
+    await Bun.sleep(250)
+
+    const handle: Tui = {
+      socket,
+      env,
+      raw,
+      screen,
+      dialog,
+      toast,
+      send,
+      key,
+      enter: () => key("Enter"),
+      escape: () => key("Escape"),
+      async click(name) {
+        const file = join(shotsDir, `${name}.png`)
+        rmSync(file, { force: true })
+        await Bun.sleep(180)
+        const proc = run(["scrot", "-o", file], { env })
+        if (proc.exit !== 0) throw new Error(`scrot failed: ${proc.stderr}`)
+        if (!existsSync(file)) throw new Error(`Screenshot missing: ${file}`)
+        return `screenshots/${name}.png`
+      },
+      shot(name) {
+        const file = join(shotsDir, `${name}.png`)
+        rmSync(file, { force: true })
+        const proc = run(["scrot", "-o", file], { env })
+        return proc.exit === 0 && existsSync(file) ? `screenshots/${name}.png` : undefined
+      },
+      log(name, text) {
+        writeFileSync(join(logsDir, `${name}.txt`), text)
+      },
+      stop: () => stop(),
+    }
+    if (/Connect a provider/i.test(handle.dialog())) {
+      handle.escape()
+      await Bun.sleep(250)
+    }
+    return handle
   } catch (error) {
-    const debug = capture()
-    writeFileSync(join(logsDir, `launch-${socket}.txt`), debug.text)
-    run(["scrot", "-o", join(shotsDir, `launch-${socket}.png`)], { env })
-    if (existsSync(conf)) rmSync(conf, { force: true })
-    xterm.kill()
-    run(["tmux", "-L", socket, "kill-server"], { env })
+    await stop(true)
     throw error
   }
-  await Bun.sleep(250)
-
-  const handle: Tui = {
-    socket,
-    env,
-    raw,
-    screen,
-    dialog,
-    toast,
-    send,
-    key,
-    enter: () => key("Enter"),
-    escape: () => key("Escape"),
-    async click(name) {
-      const file = join(shotsDir, `${name}.png`)
-      rmSync(file, { force: true })
-      await Bun.sleep(180)
-      const proc = run(["scrot", "-o", file], { env })
-      if (proc.exit !== 0) throw new Error(`scrot failed: ${proc.stderr}`)
-      if (!existsSync(file)) throw new Error(`Screenshot missing: ${file}`)
-      return `screenshots/${name}.png`
-    },
-    shot(name) {
-      const file = join(shotsDir, `${name}.png`)
-      rmSync(file, { force: true })
-      const proc = run(["scrot", "-o", file], { env })
-      return proc.exit === 0 && existsSync(file) ? `screenshots/${name}.png` : undefined
-    },
-    log(name, text) {
-      writeFileSync(join(logsDir, `${name}.txt`), text)
-    },
-    async stop() {
-      run(["tmux", "-L", socket, "kill-server"], { env })
-      xterm.kill()
-      await Promise.race([xterm.exited, Bun.sleep(500)])
-      if (existsSync(conf)) rmSync(conf, { force: true })
-    },
-  }
-  if (/Connect a provider/i.test(handle.dialog())) {
-    handle.escape()
-    await Bun.sleep(250)
-  }
-  return handle
 }
 
 async function waitScreen(
@@ -475,18 +497,33 @@ async function setupFixture(input: {
   }
   prepareWorkspace(workspace, root)
   Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
-  const fixture = startManagedPolicyFixture({ home, workspace, options: input.options })
-  fixture.setProfile(input.profile ?? { hasPersonalAccount: true })
-  fixture.setPolicy({ kind: "document" })
-  fixture.setScript([{ kind: "text", text: "Ready." }])
-  if (input.loginOnly) {
-    await command("bun", [seedBundle], { cwd: workspace, env: { ...process.env, ...fixture.env } })
-  } else {
-    await enroll(fixture)
+  let fixture: ManagedPolicyFixture | undefined
+  try {
+    fixture = startManagedPolicyFixture({ home, workspace, options: input.options })
+    fixture.setProfile(input.profile ?? { hasPersonalAccount: true })
+    fixture.setPolicy({ kind: "document" })
+    fixture.setScript([{ kind: "text", text: "Ready." }])
+    if (input.loginOnly) {
+      await command("bun", [seedBundle], { cwd: workspace, env: { ...process.env, ...fixture.env } })
+    } else {
+      await enroll(fixture)
+    }
+    fixture.setPolicy(input.policy ?? { kind: "document" })
+    clearPolicyCache(home)
+    return { root, home, workspace, fixture }
+  } catch (error) {
+    try {
+      fixture?.stop()
+    } catch {
+      // fixture cleanup is best effort
+    }
+    try {
+      rmSync(root, { recursive: true, force: true })
+    } catch {
+      // temp cleanup is best effort
+    }
+    throw error
   }
-  fixture.setPolicy(input.policy ?? { kind: "document" })
-  clearPolicyCache(home)
-  return { root, home, workspace, fixture }
 }
 
 function cleanupFixture(ctx: FixtureContext | undefined) {
@@ -617,10 +654,10 @@ async function runUiCase(scenario: UiScenario, cases: CaseResult[]) {
     } else if (scenario.action === "org-switch") {
       const teams = await openSlash(tui, "/teams", /Select Team/i, "team selector")
       observed.push(teams.slice(0, 800))
+      rmSync(fx.browserLog, { force: true })
       tui.send("Managed Policy Second Org")
       await Bun.sleep(250)
       tui.enter()
-      rmSync(fx.browserLog, { force: true })
       const browserUrl = await waitFor(
         () => (existsSync(fx.browserLog) ? readFileSync(fx.browserLog, "utf8").trim() : ""),
         (value) => value.length > 0,
@@ -654,7 +691,7 @@ async function runUiCase(scenario: UiScenario, cases: CaseResult[]) {
         await closeDialog(tui)
       } else {
         const callback = fx.authorizeBrowser(browserUrl, scenario.orgSwitch ?? "approve")
-        const response = await fetch(callback)
+        const response = await fetch(callback, { signal: AbortSignal.timeout(15000) })
         if (!response.ok) throw new Error(`Organization callback returned HTTP ${response.status}`)
         if (scenario.orgSwitch === "deny") {
           const result = await waitFor(
@@ -745,7 +782,7 @@ async function runUiCase(scenario: UiScenario, cases: CaseResult[]) {
           const visible = scenario.expect.cost === "visible"
           const line = await waitFor(
             () => footer(tui!.raw()),
-            (value) => hasDollar(value) === visible,
+            (value) => /3500%/.test(value) && hasDollar(value) === visible,
             15000,
             `session cost ${scenario.expect.cost} in TUI footer`,
           )
@@ -816,31 +853,98 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
         : session === "custom-tools"
           ? { customTools: true }
           : { stdioMcp: session === "default" }
-    ctx = await setupFixture({ options, policy: { kind: "document" } })
-    const fx = ctx.fixture
-    const extra: Record<string, string> =
-      session === "apply-patch"
-        ? { KILO_E2E_LLM_URL: `${fx.serverBase}/api/v1` }
-        : session === "code-mode"
-          ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
-          : session === "custom-tools"
-            ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
-            : {}
-    if (mode === "zsh") extra.SHELL = "/bin/zsh"
-    if (indexing) {
-      const config = JSON.parse(fx.env.KILO_CONFIG_CONTENT)
-      config.indexing = { ...config.indexing, enabled: true }
-      extra.KILO_CONFIG_CONTENT = JSON.stringify(config)
+    let fx: ManagedPolicyFixture
+    let extra: Record<string, string>
+    try {
+      ctx = await setupFixture({ options, policy: { kind: "document" } })
+      fx = ctx.fixture
+      extra =
+        session === "apply-patch"
+          ? { KILO_E2E_LLM_URL: `${fx.serverBase}/api/v1` }
+          : session === "code-mode"
+            ? { KILO_EXPERIMENTAL_CODE_MODE: "1" }
+            : session === "custom-tools"
+              ? { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }
+              : {}
+      if (mode === "zsh") extra.SHELL = "/bin/zsh"
+      if (indexing) {
+        const config = JSON.parse(fx.env.KILO_CONFIG_CONTENT)
+        config.indexing = { ...config.indexing, enabled: true }
+        extra.KILO_CONFIG_CONTENT = JSON.stringify(config)
+      }
+      clearPolicyCache(ctx.home)
+      tui = await launchTui(fx, extra)
+    } catch (error) {
+      const message = error instanceof Error ? (error.stack ?? error.message) : String(error)
+      for (const meta of scenarios) {
+        recordCase(cases, {
+          id: meta.id,
+          title: meta.title,
+          group: meta.group,
+          result: "failed",
+          attribution: meta.expect.attribution,
+          expected: meta.expect.match.source,
+          screenshots: [],
+          observed: "",
+          error: `Session setup failed: ${message}`,
+        })
+      }
+      return
     }
-    clearPolicyCache(ctx.home)
-    tui = await launchTui(fx, extra)
+
+    const restart = async () => {
+      await tui?.stop()
+      tui = undefined
+      tui = await launchTui(fx, extra)
+      await waitFor(
+        () => tui!.screen(),
+        (value) => /Ask anything|ctrl\+p commands|tab agents/i.test(value),
+        20000,
+        "prompt ready after restart",
+      )
+    }
+
+    const check = (scenario: ChatScenario, finalText: string) => {
+      if (scenario.checks?.mcpCalls !== undefined && fx.mcpCalls().length !== scenario.checks.mcpCalls) {
+        throw new Error(`Expected early mcp call count ${scenario.checks.mcpCalls}, saw ${fx.mcpCalls().length}`)
+      }
+      if (scenario.checks?.sideEffectAbsent && existsSync(join(fx.workspace, sideEffect))) {
+        throw new Error("Denied shell command created side-effect marker")
+      }
+      if (scenario.checks?.fileExists) {
+        const absent = scenario.checks.fileExists.filter((file) => !existsSync(join(fx.workspace, file)))
+        if (absent.length) throw new Error(`Expected file(s) not created: ${absent.join(", ")}`)
+      }
+      if (scenario.checks?.absent && scenario.checks.absent.test(finalText)) {
+        throw new Error(`Unexpected text ${scenario.checks.absent}`)
+      }
+      if (scenario.checks?.present && !scenario.checks.present.test(finalText)) {
+        throw new Error(`Expected text ${scenario.checks.present} missing`)
+      }
+      if (scenario.checks?.toolResultPresent && !scenario.checks.toolResultPresent.test(fx.toolResults().join("\n"))) {
+        throw new Error(`Expected tool result ${scenario.checks.toolResultPresent} missing`)
+      }
+    }
+
     const context = { base: fx.serverBase, catalogUrl: fx.mcpUrl("catalog"), otherUrl: fx.mcpUrl("other") }
     const real = buildChatScenarios(context)
     const byId = new Map(real.map((item) => [item.id, item]))
 
-    for (const meta of scenarios) {
+    for (const [index, meta] of scenarios.entries()) {
       const scenario = byId.get(meta.id)
-      if (!scenario) continue
+      if (!scenario) {
+        recordCase(cases, {
+          id: meta.id,
+          title: meta.title,
+          group: meta.group,
+          result: "failed",
+          attribution: meta.expect.attribution,
+          expected: meta.expect.match.source,
+          screenshots: [],
+          error: "Scenario missing from rebuilt catalog",
+        })
+        continue
+      }
       const shots: string[] = []
       const observed: string[] = []
       const expected = scenario.expect.match.source
@@ -853,7 +957,7 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
         fx.resetCounters()
         const revision = fx.setPolicy(scenario.policy)
         fx.setScript([...scenario.steps, { kind: "text", text: `Finished ${scenario.id}.` }])
-        await reloadPolicy(tui, fx, revision)
+        await reloadPolicy(tui!, fx, revision)
         await waitFor(
           () => tui!.screen(),
           (value) => /Ask anything|ctrl\+p commands|tab agents/i.test(value),
@@ -861,17 +965,17 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
           "prompt ready after reload",
         )
         const prompt = `E2E ${scenario.id}: ${scenario.prompt ?? scenario.title}`
-        await submit(tui, prompt)
+        await submit(tui!, prompt)
 
         if (scenario.expect.kind === "prompt") {
           const before = await waitScreen(
-            tui,
+            tui!,
             scenario.expect.match,
             30000,
             `${scenario.id} permission prompt`,
             (value) => relevant(value, prompt),
           )
-          const promptText = relevant(tui.screen(), prompt)
+          const promptText = relevant(tui!.screen(), prompt)
           if (!/Allow once/i.test(promptText)) {
             throw new Error(`Managed prompt did not offer Allow once; text:\n${promptText.slice(-1200)}`)
           }
@@ -880,9 +984,9 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
           }
           observed.push(before.slice(0, 1200))
           await safeShoot(scenario.id)
-          tui.enter()
+          tui!.enter()
           const after = await waitScreen(
-            tui,
+            tui!,
             new RegExp(`Finished ${scenario.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`),
             40000,
             `${scenario.id} completion after Allow once`,
@@ -890,6 +994,7 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
           )
           observed.push(after.slice(0, 1200))
           await safeShoot(`${scenario.id}-after`)
+          check(scenario, after)
           recordCase(cases, {
             id: scenario.id,
             title: scenario.title,
@@ -912,7 +1017,7 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
         let matched = false
         let text = ""
         while (Date.now() < deadline) {
-          text = relevant(tui.screen(), prompt)
+          text = relevant(tui!.screen(), prompt)
           if (fx.missingTools().length > 0) {
             missing = true
             break
@@ -926,7 +1031,7 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
         }
         if (missing) {
           await Bun.sleep(250)
-          const missingText = relevant(tui.screen(), prompt)
+          const missingText = relevant(tui!.screen(), prompt)
           const notApplicable = scenario.notApplicableWhenMissing === true
           await safeShoot(`${scenario.id}-${notApplicable ? "not-applicable" : "missing-tool"}`)
           recordCase(cases, {
@@ -949,12 +1054,12 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
         const finalPattern = new RegExp(`Finished ${scenario.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`)
         let final = text
         try {
-          final = await waitScreen(tui, finalPattern, 30000, `${scenario.id} completion`, (value) =>
+          final = await waitScreen(tui!, finalPattern, 30000, `${scenario.id} completion`, (value) =>
             relevant(value, prompt),
           )
         } catch {
           // error scenarios may finish with the refusal line only; capture what is on screen
-          final = relevant(tui.screen(), prompt)
+          final = relevant(tui!.screen(), prompt)
         }
         const visibleNow = scenario.expect.match.test(final)
         const finalText = final
@@ -965,28 +1070,7 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
             `Expected policy error was not rendered in the TUI transcript; text:\n${finalText.slice(-1200)}`,
           )
         }
-        if (scenario.checks?.mcpCalls !== undefined && fx.mcpCalls().length !== scenario.checks.mcpCalls) {
-          throw new Error(`Expected early mcp call count ${scenario.checks.mcpCalls}, saw ${fx.mcpCalls().length}`)
-        }
-        if (scenario.checks?.sideEffectAbsent && existsSync(join(fx.workspace, sideEffect))) {
-          throw new Error("Denied shell command created side-effect marker")
-        }
-        if (scenario.checks?.fileExists) {
-          const absent = scenario.checks.fileExists.filter((file) => !existsSync(join(fx.workspace, file)))
-          if (absent.length) throw new Error(`Expected file(s) not created: ${absent.join(", ")}`)
-        }
-        if (scenario.checks?.absent && scenario.checks.absent.test(finalText)) {
-          throw new Error(`Unexpected text ${scenario.checks.absent}`)
-        }
-        if (scenario.checks?.present && !scenario.checks.present.test(finalText)) {
-          throw new Error(`Expected text ${scenario.checks.present} missing`)
-        }
-        if (
-          scenario.checks?.toolResultPresent &&
-          !scenario.checks.toolResultPresent.test(fx.toolResults().join("\n"))
-        ) {
-          throw new Error(`Expected tool result ${scenario.checks.toolResultPresent} missing`)
-        }
+        check(scenario, finalText)
         await safeShoot(scenario.id)
         recordCase(cases, {
           id: scenario.id,
@@ -1018,6 +1102,26 @@ async function runChatSession(session: ChatSession, scenarios: ChatScenario[], c
           missingTools: fx.missingTools(),
           error: error instanceof Error ? (error.stack ?? error.message) : String(error),
         })
+        try {
+          await restart()
+        } catch (restartError) {
+          const message =
+            restartError instanceof Error ? (restartError.stack ?? restartError.message) : String(restartError)
+          for (const rest of scenarios.slice(index + 1)) {
+            recordCase(cases, {
+              id: rest.id,
+              title: rest.title,
+              group: rest.group,
+              result: "failed",
+              attribution: rest.expect.attribution,
+              expected: rest.expect.match.source,
+              screenshots: [],
+              observed: "",
+              error: `TUI restart failed after ${scenario.id}: ${message}`,
+            })
+          }
+          break
+        }
       }
     }
   } finally {
@@ -1046,6 +1150,9 @@ async function runReloadCase(scenario: ReloadScenario, cases: CaseResult[]) {
     const dollarsProbe = id === "RL-02-reload-dollars"
     const revisionProbe = id === "RL-03-policy-revision-mid-prompt"
     const unrestrictedProbe = id === "RL-04-reload-unrestricted"
+    if (!uiProbe && !dollarsProbe && !revisionProbe && !unrestrictedProbe) {
+      throw new Error(`Unsupported reload scenario: ${id}`)
+    }
 
     ctx = await setupFixture({ options: { byok: uiProbe }, profile: { hasPersonalAccount: true } })
     const fx = ctx.fixture
@@ -1320,19 +1427,24 @@ async function startDisplay() {
     stderr: "ignore",
   })
   xvfb = xserver
-  await waitFor(
-    () => run(["xdpyinfo", "-display", `:${number}`]).exit === 0,
-    (ok) => ok,
-    10000,
-    "Xvfb display",
-  )
-  const wm = Bun.spawn(["openbox"], {
-    env: { ...(process.env as Record<string, string>), DISPLAY: display },
-    stdout: "ignore",
-    stderr: "ignore",
-  })
-  openbox = wm
-  await Bun.sleep(400)
+  try {
+    await waitFor(
+      () => run(["xdpyinfo", "-display", `:${number}`]).exit === 0,
+      (ok) => ok,
+      10000,
+      "Xvfb display",
+    )
+    const wm = Bun.spawn(["openbox"], {
+      env: { ...(process.env as Record<string, string>), DISPLAY: display },
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    openbox = wm
+    await Bun.sleep(400)
+  } catch (error) {
+    await stopDisplay()
+    throw error
+  }
 }
 
 async function stopDisplay() {
@@ -1371,9 +1483,9 @@ async function main() {
   console.log(
     `[policy-tui] mode=${mode} target=${target || "unknown"} cases=${selected.length} binary=${version || "unknown"} sha=${binarySha || "unknown"}`,
   )
-  await startDisplay()
   const cases: CaseResult[] = []
   try {
+    await startDisplay()
     for (const scenario of uiSelected) {
       console.log(`[policy-tui] UI ${scenario.id}: run`)
       await runUiCase(scenario, cases)

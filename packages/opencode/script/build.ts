@@ -32,7 +32,13 @@ if (Bun.revision !== KiloBun.pin.revision) {
 // kilocode_change end
 
 const singleFlag = process.argv.includes("--single")
-const targetFlag = process.argv.find((arg) => arg.startsWith("--target="))?.slice("--target=".length) // kilocode_change
+// kilocode_change start - reject missing/empty/duplicate --target values
+const targetArgs = process.argv.filter((arg) => arg === "--target" || arg.startsWith("--target="))
+if (targetArgs.length > 1) throw new Error("--target may only be passed once")
+const targetArg = targetArgs[0]
+const targetFlag = targetArg?.startsWith("--target=") ? targetArg.slice("--target=".length).trim() : undefined
+if (targetArg !== undefined && !targetFlag) throw new Error("Missing value for --target=<target>")
+// kilocode_change end
 const baselineFlag = process.argv.includes("--baseline")
 const skipInstall = process.argv.includes("--skip-install")
 const sourcemapsFlag = process.argv.includes("--sourcemaps")

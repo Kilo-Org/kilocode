@@ -100,3 +100,13 @@ test("profile dialog attributes the organization policy instead of a personal ac
   expect(frame).toContain("Personal access is disabled.")
   expect(frame).not.toContain("Personal Account")
 })
+
+test("profile dialog shows an unavailable account when the selected organization is absent", async () => {
+  const frame = await render("missing-org", {
+    profile: { ...profile, hasPersonalAccount: false } as typeof profile,
+    policyOrganization: true,
+  })
+  expect(frame).toContain("Team: Unavailable account")
+  expect(frame).not.toContain("Select an organization")
+  expect(frame).not.toContain("Personal Account")
+})
