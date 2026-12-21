@@ -618,7 +618,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private modelUsageSessionIds: Set<string> = new Set()
   private syncedChildSessions: Set<string> = new Set()
   private adoptedChildSessions: Set<string> = new Set()
-  private readonly taskToolSessions = new Set<string>()
+  private readonly adoptions = new Map<string, Promise<void>>()
+  private readonly adoptionRequests = new Map<string, number>()
+  private readonly taskToolSessions = new Map<string, number>()
   private readonly taskToolRequests = new Map<string, number>()
   private readonly taskToolPending = new Map<string, unknown[]>()
   private readonly inspectorSessionIds = new Set<string>()
@@ -865,6 +867,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     })
   }
   private focusSession(id?: string): void {
+    if (id) this.adoptedChildSessions.delete(id)
     this.streams.focus(id)
     this.registerPresence()
   }
@@ -2070,16 +2073,26 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           console.error("[Kilo New] handleSyncSession failed:", e),
         )
       } else {
-        this.syncTaskTools(message.sessionID, parent).catch((e) => console.error("[Kilo New] syncTaskTools failed:", e))
+        const count = this.taskToolSessions.get(message.sessionID) ?? 0
+        this.taskToolSessions.set(message.sessionID, count + 1)
+        if (count === 0) {
+          this.syncTaskTools(message.sessionID, parent).catch((e) =>
+            console.error("[Kilo New] syncTaskTools failed:", e),
+          )
+        }
       }
       return true
     }
     if (message.scope === "inspector") {
       this.inspectorSessionIds.delete(message.sessionID)
+      this.syncedChildSessions.delete(message.sessionID)
     } else {
-      this.taskToolSessions.delete(message.sessionID)
-      this.taskToolPending.delete(message.sessionID)
-      this.taskToolRequests.delete(message.sessionID)
+      const count = this.taskToolSessions.get(message.sessionID) ?? 0
+      if (count > 1) {
+        this.taskToolSessions.set(message.sessionID, count - 1)
+        return true
+      }
+      if (count === 1) this.cancelTaskTools(message.sessionID)
     }
     this.releaseChildSession(message.sessionID)
     return true
@@ -2789,43 +2802,106 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     }
   }
 
+  private isHiddenAdoptedChild(sessionID: string): boolean {
+    return this.adoptedChildSessions.has(sessionID) && !this.syncedChildSessions.has(sessionID)
+  }
+
+  private bumpTaskToolRequest(sessionID: string): number {
+    const request = (this.taskToolRequests.get(sessionID) ?? 0) + 1
+    this.taskToolRequests.set(sessionID, request)
+    return request
+  }
+
+  private hasTaskToolSession(sessionID: string): boolean {
+    return (this.taskToolSessions.get(sessionID) ?? 0) > 0
+  }
+
+  private cancelTaskTools(sessionID: string): void {
+    this.taskToolSessions.delete(sessionID)
+    this.taskToolPending.delete(sessionID)
+    this.bumpTaskToolRequest(sessionID)
+  }
+
+  private bumpAdoptionRequest(sessionID: string): number {
+    const request = (this.adoptionRequests.get(sessionID) ?? 0) + 1
+    this.adoptionRequests.set(sessionID, request)
+    return request
+  }
+
   /**
    * Track a child session discovered from a task tool part without fetching its
    * transcript. Hidden/background subagents still emit permission, question and
    * status events through this provider; task cards request lightweight tool
    * summaries, and full history is fetched only by explicit viewers.
    */
-  private async adoptChildSession(sessionID: string, parentSessionID?: string): Promise<void> {
-    if (!this.client) return
-    if (this.trackedSessionIds.has(sessionID)) return
+  private adoptChildSession(sessionID: string, parentSessionID?: string): Promise<void> {
+    if (!this.client) return Promise.resolve()
+    const pending = this.adoptions.get(sessionID)
+    if (pending) return pending
+    if (this.trackedSessionIds.has(sessionID)) return Promise.resolve()
 
+    const request = this.bumpAdoptionRequest(sessionID)
+    const adoption = this.doAdoptChildSession(sessionID, parentSessionID, request).finally(() => {
+      if (this.adoptions.get(sessionID) === adoption) this.adoptions.delete(sessionID)
+    })
+    this.adoptions.set(sessionID, adoption)
+    return adoption
+  }
+
+  private async doAdoptChildSession(
+    sessionID: string,
+    parentSessionID: string | undefined,
+    request: number,
+  ): Promise<void> {
+    if (!this.client) return
     this.adoptedChildSessions.add(sessionID)
     this.trackedSessionIds.add(sessionID)
-
-    if (!this.sessionDirectories.has(sessionID) && parentSessionID) {
-      const dir = this.sessionDirectories.get(parentSessionID)
-      if (dir) {
-        this.trackDirectory(sessionID, dir)
-      }
-      const git = this.sessionGitDirectories.get(parentSessionID)
-      if (git) this.sessionGitDirectories.set(sessionID, git)
-    }
+    let addedDirectory = false
+    let addedGitDirectory = false
+    let addedOwner = false
 
     try {
+      if (!this.sessionDirectories.has(sessionID) && parentSessionID) {
+        const dir = this.sessionDirectories.get(parentSessionID)
+        if (dir) {
+          this.trackDirectory(sessionID, dir)
+          addedDirectory = true
+        }
+        const git = this.sessionGitDirectories.get(parentSessionID)
+        if (git) {
+          this.sessionGitDirectories.set(sessionID, git)
+          addedGitDirectory = true
+        }
+      }
       const workspaceDir = this.getWorkspaceDirectory(sessionID)
       const project = this.opts.projectQualifier?.()
       if (project && this.opts.routeService) {
         this.owners.set(sessionID, { dir: workspaceDir, project: project.projectId })
+        addedOwner = true
       }
       const info = await retry(() =>
         this.client!.session.get({ sessionID, directory: workspaceDir }, { throwOnError: true }),
       )
+      if (
+        this.adoptionRequests.get(sessionID) !== request ||
+        !this.trackedSessionIds.has(sessionID) ||
+        !this.adoptedChildSessions.has(sessionID)
+      ) {
+        return
+      }
       this.postMessage({ type: "sessionUpdated", session: this.sessionToWebview(info.data) })
       this.recoverPendingPrompts()
     } catch (err) {
-      this.adoptedChildSessions.delete(sessionID)
-      if (!this.syncedChildSessions.has(sessionID)) this.trackedSessionIds.delete(sessionID)
-      console.error("[Kilo New] KiloProvider: Failed to adopt child session:", err)
+      if (this.adoptionRequests.get(sessionID) === request) {
+        this.adoptedChildSessions.delete(sessionID)
+        if (!this.syncedChildSessions.has(sessionID)) {
+          this.trackedSessionIds.delete(sessionID)
+          if (addedDirectory) this.sessionDirectories.delete(sessionID)
+          if (addedGitDirectory) this.sessionGitDirectories.delete(sessionID)
+          if (addedOwner) this.owners.delete(sessionID)
+        }
+      }
+      throw err
     }
   }
 
@@ -2845,11 +2921,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    */
   private async syncTaskTools(sessionID: string, parentSessionID?: string): Promise<void> {
     if (!this.client) return
-    this.taskToolSessions.add(sessionID)
-    const request = (this.taskToolRequests.get(sessionID) ?? 0) + 1
-    this.taskToolRequests.set(sessionID, request)
+    if (!this.hasTaskToolSession(sessionID)) this.taskToolSessions.set(sessionID, 1)
+    const request = this.bumpTaskToolRequest(sessionID)
     this.taskToolPending.set(sessionID, [])
-    const active = () => this.taskToolSessions.has(sessionID) && this.taskToolRequests.get(sessionID) === request
+    const active = () => this.hasTaskToolSession(sessionID) && this.taskToolRequests.get(sessionID) === request
 
     try {
       await this.adoptChildSession(sessionID, parentSessionID)
@@ -2960,6 +3035,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
       // Snapshot supersedes any queued deltas (see handleLoadMessages for the
       // snapshot-freshness assumption that governs drop() here).
+      if (!this.syncedChildSessions.has(sessionID) || !this.trackedSessionIds.has(sessionID)) return
       this.streams.drop(sessionID)
       this.postMessage({
         type: "messagesLoaded",
@@ -2982,16 +3058,17 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.inspectorSessionIds.has(sessionID) ||
       this.visibleTaskStreams.has(sessionID) ||
       this.currentSession?.id === sessionID ||
-      this.openSessionIds.has(sessionID)
+      this.openSessionIds.has(sessionID) ||
+      this.hasTaskToolSession(sessionID)
     ) {
       return
     }
     const synced = this.syncedChildSessions.delete(sessionID)
     const adopted = this.adoptedChildSessions.delete(sessionID)
     if (!synced && !adopted) return
-    this.taskToolSessions.delete(sessionID)
-    this.taskToolPending.delete(sessionID)
-    this.taskToolRequests.delete(sessionID)
+    this.cancelTaskTools(sessionID)
+    this.bumpAdoptionRequest(sessionID)
+    this.adoptions.delete(sessionID)
     const status = this.sessionStatusMap.get(sessionID)
     // Offline is not the end of a turn: the session reconnects and continues. Keep the owner so a
     // later status can clear the offline state on the row.
@@ -3155,6 +3232,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.taskToolSessions.delete(sessionID)
     this.taskToolPending.delete(sessionID)
     this.taskToolRequests.delete(sessionID)
+    this.adoptions.delete(sessionID)
+    this.adoptionRequests.delete(sessionID)
     this.inspectorSessionIds.delete(sessionID)
     this.sessionDirectories.delete(sessionID)
     this.owners.delete(sessionID)
@@ -6851,7 +6930,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     // Streamed tool input becomes pending part updates, so a tool row shows its
     // arguments while the model still generates them.
     if (event.type === "session.next.tool.input.delta") {
-      if (sessionID) this.inputs.delta(event.properties)
+      if (sessionID) {
+        if (this.isHiddenAdoptedChild(sessionID)) this.inputs.discard(event.properties.callID)
+        else this.inputs.delta(event.properties)
+      }
       return
     }
 
@@ -6957,7 +7039,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       const childId = childID(part)
       if (childId && !this.trackedSessionIds.has(childId)) {
         console.log("[Kilo New] KiloProvider: 🔗 Auto-adopting child session from task tool", { childId })
-        void this.adoptChildSession(childId, part.sessionID ?? sessionID)
+        void this.adoptChildSession(childId, part.sessionID ?? sessionID).catch((err) =>
+          console.error("[Kilo New] KiloProvider: Failed to adopt child session:", err),
+        )
       }
     }
 
@@ -6990,14 +7074,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     if (!msg) return
     // Visible task cards receive compact tool summaries; hidden adopted
     // children never forward transcript events to the webview.
-    if (sessionID && this.taskToolSessions.has(sessionID)) {
+    if (sessionID && this.hasTaskToolSession(sessionID)) {
       const summary = this.toolSummaryEvent(
         sessionID,
         msg as { type: string; messageID?: string; partID?: string; part?: unknown },
       )
       if (summary) this.enqueueTaskToolEvent(sessionID, summary)
     }
-    if (sessionID && this.adoptedChildSessions.has(sessionID) && !this.syncedChildSessions.has(sessionID)) {
+    if (sessionID && this.isHiddenAdoptedChild(sessionID)) {
       if (
         msg.type === "partUpdated" ||
         msg.type === "partsUpdated" ||
@@ -7733,6 +7817,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.openSessionIds.clear()
     this.syncedChildSessions.clear()
     this.adoptedChildSessions.clear()
+    this.adoptions.clear()
+    this.adoptionRequests.clear()
     this.taskToolSessions.clear()
     this.taskToolRequests.clear()
     this.taskToolPending.clear()

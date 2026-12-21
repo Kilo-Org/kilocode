@@ -208,6 +208,8 @@ function slimBash(state: Record<string, unknown>): Record<string, unknown> {
 // ---------------------------------------------------------------------------
 
 /** Strip patches used only by the explicit turn-diff fetch from message summaries. */
+const COMPACT_TITLE_CAP = 200
+
 const COMPACT_TOOL_INPUT_KEYS: Record<string, readonly string[]> = {
   read: ["filePath"],
   list: ["path"],
@@ -223,12 +225,12 @@ const COMPACT_TOOL_INPUT_KEYS: Record<string, readonly string[]> = {
   skill: ["name"],
 }
 
+function compactTitle(title: string): string {
+  return title.length > COMPACT_TITLE_CAP ? `${title.slice(0, COMPACT_TITLE_CAP - 1)}…` : title
+}
+
 function compactToolInput(tool: string, input: unknown): Record<string, unknown> {
   if (!isObj(input)) return {}
-  if (tool === "apply_patch") {
-    const files = input.files
-    return Array.isArray(files) ? { files: { length: files.length } } : {}
-  }
   const keys = COMPACT_TOOL_INPUT_KEYS[tool]
   const out: Record<string, unknown> = {}
   if (!keys) return out
@@ -264,7 +266,7 @@ export function compactToolPart<T>(part: T): T {
     status,
     input: compactToolInput(part.tool, state.input),
   }
-  if (typeof state.title === "string") compactState.title = state.title
+  if (typeof state.title === "string") compactState.title = compactTitle(state.title)
   if (status === "completed") {
     compactState.output = ""
     if (typeof compactState.title !== "string") compactState.title = ""
