@@ -9,6 +9,7 @@ import { getWorkspaceRouteSessionID, isLocalWorkspaceRoute, workspaceProxyURL } 
 import { forkTargetDirectory } from "@/kilocode/server/routes/fork-routing" // kilocode_change - fork honors explicit target directory
 import { HostedRouting, type Routed } from "@/kilocode/server/routes/hosted-routing" // kilocode_change - opaque hosted attachments
 import { isLocalAccountRoute } from "@/kilocode/account/local-routing" // kilocode_change - managed account lifecycle stays local
+import { KiloCloseStream } from "@/kilocode/session/close-stream" // kilocode_change
 import { NotFoundError } from "@/storage/storage"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Context, Data, Effect, Layer, Option, Schema } from "effect"
@@ -150,6 +151,10 @@ function proxyRemote(
       )
       if (syncFailure) return syncFailure
     }
+    // kilocode_change start - closes on the direct event stream get the relay normalizer
+    if (request.method === "GET" && url.pathname === "/event")
+      return KiloCloseStream.response(response, "legacy", request.source)
+    // kilocode_change end
     return response
   })
 }

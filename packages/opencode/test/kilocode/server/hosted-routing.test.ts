@@ -537,4 +537,121 @@ describe("hosted attachment routing", () => {
     expect(seen[0]?.path).toBe("/event")
     expect(seen[0]?.headers.get("last-event-id")).toBe("5")
   })
+
+  test("normalizes native closes on the hosted event source frame by frame and forwards other frames unchanged", async () => {
+    const api = app()
+    const encoder = new TextEncoder()
+    const frame = (data: unknown) => `data: ${JSON.stringify(data)}\n\n`
+    // Cloud's native projection: `{ type, properties }` with the public directory and no event ID, bare on a
+    // session feed or inside the global envelope's `payload`.
+    const directory = `/cloud-agent/sessions/${SESSION}`
+    const close = (properties: Record<string, unknown>) => ({
+      type: "session.turn.close",
+      properties: { ...properties, sessionID: SESSION, directory },
+    })
+    const other = frame({ type: "session.updated", properties: { sessionID: SESSION, directory } })
+    const loose = frame(close({ reason: "completed", isAuto: "yes", turnId: 42 }))
+    const valid = frame({ directory, payload: close({ reason: "completed", turnId: "msg_start", isAuto: true }) })
+    const invalid = frame(close({ reason: "finished" }))
+    const tail = ": keep-alive\r\n\r\n"
+    const frames = [other, loose, valid, invalid, tail]
+    const body = () =>
+      new ReadableStream({
+        start(controller) {
+          // Split frames across writes so the normalizer has to join them.
+          const all = encoder.encode(frames.join(""))
+          for (let index = 0; index < all.length; index += 5) controller.enqueue(all.subarray(index, index + 5))
+          controller.close()
+        },
+      })
+    const fake = provider("alpha", {
+      route: () =>
+        Effect.succeed(new Response(body(), { status: 200, headers: { "content-type": "text/event-stream" } })),
+    })
+    const entry = attach(fake)
+
+    const events = await api.request(`/event?workspace=${entry.id}`, { headers: { accept: "text/event-stream" } })
+    expect(events.status).toBe(200)
+    expect(await events.text()).toBe(other + frame(close({ reason: "completed" })) + valid + tail)
+
+    const feed = await api.request(`/cloud-agent/event?workspace=${entry.id}`)
+    expect(await feed.text()).toBe(frames.join(""))
+  })
+
+  test("treats only a text/event-stream media type essence as an event stream, case-insensitively", async () => {
+    const close = `data: ${JSON.stringify({ type: "session.turn.close", properties: { sessionID: SESSION, reason: "x" } })}\n\n`
+    const read = async (type: string) => {
+      const api = app()
+      const fake = provider("alpha", {
+        route: () => Effect.succeed(new Response(close, { status: 200, headers: { "content-type": type } })),
+      })
+      const entry = attach(fake)
+      const response = await api.request(`/event?workspace=${entry.id}`, { headers: { accept: "text/event-stream" } })
+      return { type: response.headers.get("content-type"), text: await response.text() }
+    }
+    expect(await read("text/event-stream; charset=utf-8")).toEqual({ type: "text/event-stream", text: "" })
+    expect(await read("Text/Event-Stream")).toEqual({ type: "text/event-stream", text: "" })
+    expect(await read("text/event-streamx")).toEqual({ type: "text/event-streamx", text: close })
+  })
+
+  test("streams a 404 SSE response without waiting for a complete body", async () => {
+    const api = app()
+    // Start the handler before timing the open stream.
+    await api.request("/cloud-agent/event")
+    const frame = 'data: {"type":"server.heartbeat"}\n\n'
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(frame))
+      },
+    })
+    const entry = attach(
+      provider("alpha", {
+        route: () =>
+          Effect.succeed(
+            new Response(body, {
+              status: 404,
+              headers: { "content-type": "Text/Event-Stream; charset=utf-8", "retry-after": "9" },
+            }),
+          ),
+      }),
+    )
+    const response = await Promise.race([
+      api.request(`/event?workspace=${entry.id}`),
+      Bun.sleep(100).then(() => {
+        throw new Error("404 SSE headers delayed")
+      }),
+    ])
+    expect(response.status).toBe(404)
+    expect(response.headers.get("retry-after")).toBe("9")
+    expect(response.headers.get("content-type")).toBe("text/event-stream")
+    const reader = response.body!.getReader()
+    expect((await reader.read()).value).toEqual(new TextEncoder().encode(frame))
+    await reader.cancel()
+  })
+
+  test("keeps the upstream status and headers of a streamed event response", async () => {
+    const close = `data: ${JSON.stringify({ type: "session.turn.close", properties: { sessionID: SESSION, reason: "x" } })}\n\n`
+    const read = async (status: number) => {
+      const api = app()
+      const fake = provider("alpha", {
+        route: () =>
+          Effect.succeed(
+            new Response(close, {
+              status,
+              headers: { "content-type": "Text/Event-Stream; charset=utf-8", "retry-after": "9" },
+            }),
+          ),
+      })
+      const entry = attach(fake)
+      return api.request(`/event?workspace=${entry.id}`, { headers: { accept: "text/event-stream" } })
+    }
+    const limited = await read(429)
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get("retry-after")).toBe("9")
+    expect(limited.headers.get("content-type")).toBe("text/event-stream")
+    const ok = await read(200)
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("retry-after")).toBe("9")
+    expect(await ok.text()).toBe("")
+  })
 })

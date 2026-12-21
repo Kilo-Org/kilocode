@@ -3,6 +3,7 @@ import type { FailureCode, NativeRequest } from "@/kilocode/session-hosting/type
 import { isNativePath } from "@/kilocode/session-hosting/native-routes"
 import { errorCode } from "@/kilocode/session-hosting/response"
 import { readBoundedJson } from "@/kilocode/cloud/response-json"
+import { KiloCloseStream } from "@/kilocode/session/close-stream"
 import { Effect, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import * as Attachments from "../hosted-attachments"
@@ -52,6 +53,7 @@ export type Routed = Extract<Plan, { type: "route" | "fail" }>
 type Headers = Record<string, string | undefined>
 
 interface ServerRequest {
+  readonly source?: unknown
   readonly method: string
   readonly url: string
   readonly headers: Headers
@@ -150,6 +152,8 @@ export function respond(plan: Routed, request: ServerRequest): Effect.Effect<Htt
   if (plan.type === "fail") return Effect.succeed(failure(plan.reason))
   const route = plan.entry.provider.route
   if (!route) return Effect.succeed(failure("unavailable"))
+  // The direct event stream gets the workspace relay's close normalizer; every other route is forwarded as is.
+  const events = request.method === "GET" && new URL(request.url, "http://localhost").pathname === "/event"
 
   return Effect.gen(function* () {
     const body = yield* payload(request)
@@ -166,7 +170,8 @@ export function respond(plan: Routed, request: ServerRequest): Effect.Effect<Htt
     }
     return yield* route(native).pipe(
       Effect.flatMap((response) => {
-        if (response.status !== 404) return forwardResponse(response)
+        if (response.status !== 404 || KiloCloseStream.sse(response.headers.get("content-type")))
+          return forwardResponse(response)
         return Effect.tryPromise({
           try: () => readBoundedJson(response.clone(), MAX_BODY_BYTES),
           catch: () => undefined,
@@ -183,7 +188,7 @@ export function respond(plan: Routed, request: ServerRequest): Effect.Effect<Htt
         return Effect.succeed(failure(error.code, error.status))
       }),
     )
-  })
+  }).pipe(Effect.map((response) => (events ? KiloCloseStream.response(response, "native", request.source) : response)))
 }
 
 function invalidate(entry: Attachments.Entry, store: Attachments.Store = Attachments.store) {
@@ -240,9 +245,10 @@ function forwardResponse(response: Response): Effect.Effect<HttpServerResponse.H
     ...(contentType ? { contentType } : {}),
   }
   if (!response.body) return Effect.succeed(HttpServerResponse.raw(null, options))
-  if (contentType?.startsWith("text/event-stream")) {
+  if (KiloCloseStream.sse(contentType)) {
     return Effect.succeed(
       HttpServerResponse.stream(Stream.fromReadableStream({ evaluate: () => response.body!, onError: (err) => err }), {
+        status: response.status,
         contentType: "text/event-stream",
         headers,
       }),

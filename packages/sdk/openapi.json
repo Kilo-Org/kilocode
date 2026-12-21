@@ -51271,6 +51271,40 @@
               "reason": {
                 "type": "string",
                 "enum": ["completed", "error", "interrupted", "superseded"]
+              },
+              "turnId": {
+                "type": "string",
+                "pattern": "^msg",
+                "description": "Client-reported starting user message ID. A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data."
+              },
+              "requestedModel": {
+                "type": "object",
+                "properties": {
+                  "providerID": {
+                    "type": "string"
+                  },
+                  "modelID": {
+                    "type": "string"
+                  },
+                  "variant": {
+                    "type": "string"
+                  }
+                },
+                "required": ["providerID", "modelID"],
+                "additionalProperties": false,
+                "description": "Client-reported model selection of the starting user message, before routing. An invalid variant is omitted on its own. A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data."
+              },
+              "isAuto": {
+                "type": "boolean",
+                "description": "Client-reported flag for a Kilo Auto selection. A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data."
+              },
+              "continuationIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^msg"
+                },
+                "description": "Client-reported later user message IDs within this loop. Omitted when any ID is invalid or more than 64 are observed. A hint for attribution only, omitted independently when absent or invalid; billing, quota or authorization consumers must use server-verified data."
               }
             },
             "required": ["sessionID", "reason"],

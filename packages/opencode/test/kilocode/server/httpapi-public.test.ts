@@ -734,3 +734,18 @@ test("types the continuation route with the 409 and 402 continuation errors", ()
     "retryable",
   ])
 })
+
+test("documents turn close attribution as client-reported hints", () => {
+  const spec = OpenApi.fromApi(PublicApi)
+  const schemas = (spec.components?.schemas ?? {}) as Record<
+    string,
+    { properties?: Record<string, { properties?: Record<string, { description?: string }> }> }
+  >
+  const fields = schemas["EventSessionTurnClose"]?.properties?.properties?.properties ?? {}
+  for (const name of ["turnId", "requestedModel", "isAuto", "continuationIds"]) {
+    expect(fields[name]?.description).toContain("Client-reported")
+    expect(fields[name]?.description).toContain("omitted independently when absent or invalid")
+    expect(fields[name]?.description).toContain("must use server-verified data")
+  }
+  expect(fields.reason?.description).toBeUndefined()
+}, 20_000)
