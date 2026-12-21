@@ -11,6 +11,9 @@ vi.mock("vscode", () => {
       showErrorMessage: vi.fn(),
       withProgress: vi.fn(),
     },
+    env: {
+      language: "en",
+    },
     workspace: {
       getConfiguration: () => ({ get: () => undefined }),
       workspaceFolders: [
