@@ -81,7 +81,7 @@ const model = {
   supported_parameters: ["tools"],
 }
 
-function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean }) {
+function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean; snapshot?: boolean }) {
   const state = {
     version: "v-personal",
     org: null as string | null,
@@ -180,6 +180,21 @@ function fixture(input?: { auth?: "authorize" | "reconnect"; stepped?: boolean }
             ...(state.pendingOrg ? { pendingOrganizationID: state.pendingOrg } : {}),
           }
         : { state: "signed_out", version: null },
+    ...(input?.snapshot
+      ? {
+          statusSnapshot: async () =>
+            state.signedIn
+              ? {
+                  state: "signed_in" as const,
+                  displayName: "Fixture",
+                  version: state.version,
+                  organizationID: state.org,
+                  identity: state.version,
+                  ...(state.pendingOrg ? { pendingOrganizationID: state.pendingOrg } : {}),
+                }
+              : { state: "signed_out" as const, version: null, organizationID: null },
+        }
+      : {}),
     legacyAccountPresent: Effect.succeed(input?.auth === "reconnect"),
     authorize: input ? async () => authorization() : unexpected,
     reconnect: input === undefined ? unexpected : async () => authorization(),
@@ -859,21 +874,23 @@ describe("managed organizations", () => {
     ),
   )
 
-  it.live("authStatus forwards pendingOrganizationID from the managed driver and drops it after switching", () =>
-    withSite(fixture, (site) =>
-      Effect.gen(function* () {
-        site.state.pendingOrg = orgA
-        const { rpc } = yield* site.start
-        expect(yield* rpc.authStatus({})).toMatchObject({
-          authenticated: true,
-          organizationID: null,
-          uts: { state: "signed_in", pendingOrganizationID: orgA },
-        })
-        yield* rpc["organization.set"]({ organizationID: orgA })
-        const after = yield* rpc.authStatus({})
-        expect(after).toMatchObject({ authenticated: true, organizationID: orgA })
-        expect(after.uts?.state === "signed_in" ? after.uts.pendingOrganizationID : undefined).toBeUndefined()
-      }),
+  it.live("authStatus forwards pendingOrganizationID through statusSnapshot and drops it after switching", () =>
+    withSite(
+      () => fixture({ snapshot: true }),
+      (site) =>
+        Effect.gen(function* () {
+          site.state.pendingOrg = orgA
+          const { rpc } = yield* site.start
+          expect(yield* rpc.authStatus({})).toMatchObject({
+            authenticated: true,
+            organizationID: null,
+            uts: { state: "signed_in", pendingOrganizationID: orgA },
+          })
+          yield* rpc["organization.set"]({ organizationID: orgA })
+          const after = yield* rpc.authStatus({})
+          expect(after).toMatchObject({ authenticated: true, organizationID: orgA })
+          expect(after.uts?.state === "signed_in" ? after.uts.pendingOrganizationID : undefined).toBeUndefined()
+        }),
     ),
   )
 })

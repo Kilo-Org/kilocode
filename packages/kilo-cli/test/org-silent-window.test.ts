@@ -1301,21 +1301,44 @@ test("re-login for the same account restores the remembered company organization
   })
   await (await freshWindow.authorize("device", signal)).complete()
   expect((await freshWindow.statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  // 6. An explicit `serve --org` startup scope (no KILO_ORGANIZATION_WINDOW) stays pinned after login instead of
+  // silently switching to the remembered organization.
+  await freshWindow.logout(signal)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: false },
+      { id: orgB, managed: false },
+    ],
+  })
+  fixture.store.rememberAccountOrganization("sub-a", orgA)
+  windowEnv(orgB)
+  const scopedServe = createManagedAccount(fixture.local)
+  fixture.state.loginSub = "sub-a"
+  await (await scopedServe.authorize("device", signal)).complete()
+  expect((await scopedServe.statusSnapshot(signal)).organizationID).toBe(orgB)
 })
 
-test("re-login preserves an existing global policy across logout and surfaces pendingOrganizationID for SSO orgs", async () => {
+test("re-login preserves active and revoking global policies across logout and clears pendingOrganizationID on explicit selection", async () => {
   const fixture = setup()
   const org = randomUUID()
   fixture.state.members.add(org)
   fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: true }] })
 
-  // Upgrade path: an existing active record with policy and no account_organization row preserves its org on logout.
+  // Upgrade path 1: an existing active record with policy and no account_organization row preserves its org on logout.
   const prior = grantFor("sub-a")
   fixture.store.seed({ phase: "active", grant: prior, policy: { ...prior, org } })
   clearWindowEnv()
   const global = createManagedAccount(fixture.local)
   await global.logout(signal)
   expect(fixture.store.rememberedOrganization("sub-a")).toEqual({ org })
+
+  // Upgrade path 2: retrying logout on a revoking record carrying policy also preserves its org for re-login.
+  const revokingSub = "sub-revoking"
+  const revokingGrant = grantFor(revokingSub)
+  fixture.store.seed({ phase: "revoking", refresh: revokingGrant.refresh, policy: { ...revokingGrant, org } })
+  await global.logout(signal)
+  expect(fixture.store.rememberedOrganization(revokingSub)).toEqual({ org })
 
   // Re-login when the remembered org requires SSO keeps Personal active and reports pendingOrganizationID.
   fixture.state.silent = "required"
@@ -1332,9 +1355,25 @@ test("re-login preserves an existing global policy across logout and surfaces pe
   const status = await win.status(signal)
   expect(status.state === "signed_in" ? status.pendingOrganizationID : undefined).toBe(org)
 
-  // Completing the interactive switch clears pendingOrganizationID and restores the SSO org.
+  // Completing the interactive switch clears pendingOrganizationID even after switching back to Personal.
   await win.setOrganization(org, signal)
   const after = await win.statusSnapshot(signal)
   expect(after.state === "signed_in" ? after.organizationID : undefined).toBe(org)
   expect(after.state === "signed_in" ? after.pendingOrganizationID : undefined).toBeUndefined()
+  await win.setOrganization(null, signal)
+  const backToPersonal = await win.statusSnapshot(signal)
+  expect(backToPersonal.state === "signed_in" ? backToPersonal.organizationID : undefined).toBeNull()
+  expect(backToPersonal.state === "signed_in" ? backToPersonal.pendingOrganizationID : undefined).toBeUndefined()
+
+  // Global-scope explicit Personal selection (when already on Personal) also clears pendingOrganizationID via onOrganizationSelected.
+  await win.logout(signal)
+  fixture.store.rememberAccountOrganization("sub-a", org)
+  clearWindowEnv()
+  const globalAfter = createManagedAccount(fixture.local)
+  await (await globalAfter.authorize("device", signal)).complete()
+  const pendingGlobal = await globalAfter.statusSnapshot(signal)
+  expect(pendingGlobal.state === "signed_in" ? pendingGlobal.pendingOrganizationID : undefined).toBe(org)
+  await globalAfter.setOrganization(null, signal)
+  const clearedGlobal = await globalAfter.statusSnapshot(signal)
+  expect(clearedGlobal.state === "signed_in" ? clearedGlobal.pendingOrganizationID : undefined).toBeUndefined()
 })

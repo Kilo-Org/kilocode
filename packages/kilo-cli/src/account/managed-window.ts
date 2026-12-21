@@ -300,5 +300,19 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     switches++
   }
 
-  return { enabled, windowID, version, bound, ensure, policyFor, begin, evictable, apply, drop, reset }
+  /**
+   * Fresh sign-in: drops any prior window state and any VS Code workspace startup override, while preserving an
+   * explicit `serve --org` startup scope (a startup org with no `KILO_ORGANIZATION_WINDOW`).
+   */
+  function resetForLogin() {
+    drop()
+    adopted = undefined
+    desired =
+      startup !== undefined && windowID === undefined
+        ? { org: startup === "personal" ? null : startup, startup: true }
+        : undefined
+    switches++
+  }
+
+  return { enabled, windowID, version, bound, ensure, policyFor, begin, evictable, apply, drop, reset, resetForLogin }
 }

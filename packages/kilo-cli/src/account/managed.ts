@@ -163,8 +163,8 @@ export function createManagedAccount(
   }
 
   function applyWindowPolicy(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined) {
-    pendingOrg = undefined
     scope.apply(ticket, handle, grant, policy)
+    pendingOrg = undefined
     if (cached) cached = overlay(cached) ?? cached
   }
 
@@ -330,7 +330,7 @@ export function createManagedAccount(
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
-      scope.reset()
+      scope.resetForLogin()
       pendingOrg = login.interactionRequired
         ? { handle, sub: acquired.sub, sid: acquired.sid, org: login.interactionRequired.org }
         : undefined
@@ -449,7 +449,7 @@ export function createManagedAccount(
             awarded.legacyCleanup,
           )
           if (attempt === awarded) {
-            scope.reset()
+            scope.resetForLogin()
             pendingOrg = login.interactionRequired
               ? { handle: published, sub: awarded.grant.sub, sid: awarded.grant.sid, org: login.interactionRequired.org }
               : undefined

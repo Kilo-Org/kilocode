@@ -60,16 +60,6 @@ export type LoginOutcome = {
 
 // Only a fresh login adopts the remembered or issuer default silently. An org needing SSO is reported so an
 // interactive login can ask for it explicitly; background enrollment keeps the personal record.
-export async function loginRecord(
-  oauth: AccountClient,
-  grant: Grant,
-  signal: AbortSignal,
-  preferred?: string | null,
-) {
-  const { policy } = await loginOutcome(oauth, grant, signal, preferred)
-  return { phase: "active" as const, grant, policy }
-}
-
 export async function loginOutcome(
   oauth: AccountClient,
   grant: Grant,

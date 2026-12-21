@@ -1440,13 +1440,23 @@ describe("profile managed cleanup", () => {
     run(async (profile, site) => {
       const ssoOrg = "11111111-aaaa-3333-bbbb-555555555555"
       site.account.organizations = [{ id: ssoOrg, name: "Acme Corp" }]
-      site.account.managed = { state: "signed_out", version: null }
-      // Opening the panel while already signed in never auto-chains an SSO switch.
+      // Opening the panel while already signed in (even with pendingOrganizationID) never auto-chains an SSO switch.
+      site.account.signedIn = true
+      site.account.version = "v-existing"
+      site.account.pendingOrganizationID = ssoOrg
       profile.refresh()
       await flush()
+      expect(profile.data()?.profile.organizationID).toBeNull()
       expect(site.orgStarts).toEqual([])
 
-      // Complete device login where the server reports a remembered SSO organization still needing approval.
+      // Sign out, then complete device login where the server reports a remembered SSO org still needing approval.
+      site.account.signedIn = false
+      site.account.version = undefined
+      site.account.pendingOrganizationID = undefined
+      site.account.managed = { state: "signed_out", version: null }
+      profile.refresh()
+      await flush()
+
       site.statuses.set("attempt-1", { status: "complete", time })
       site.account.signedIn = true
       site.account.managed = undefined

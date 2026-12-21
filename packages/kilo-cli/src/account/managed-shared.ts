@@ -582,8 +582,9 @@ function revocationTargets(record: StoredAccountRecord | undefined) {
  */
 export async function signOutAccount(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
   const record: StoredAccountRecord | undefined = await store.read(signal)
-  if (record?.phase === "active" && record.policy && store.rememberedOrganization?.(record.grant.sub) === undefined) {
-    store.rememberAccountOrganization?.(record.grant.sub, record.policy.org)
+  const livePolicy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
+  if (livePolicy && store.rememberedOrganization?.(livePolicy.sub) === undefined) {
+    store.rememberAccountOrganization?.(livePolicy.sub, livePolicy.org)
   }
   const { refresh, policy, fence } = revocationTargets(record)
   if (fence && refresh) {
