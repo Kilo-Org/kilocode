@@ -124,14 +124,26 @@ describe("Telemetry.trackClientFailure", () => {
     }
   })
 
-  test("KILO_TELEMETRY_LEVEL=off closes the level gate trackClientFailure relies on", () => {
+  test("KILO_TELEMETRY_LEVEL=off keeps trackClientFailure from capturing anything", () => {
     const before = process.env.KILO_TELEMETRY_LEVEL
+    const capture = spyOn(Client, "capture").mockReturnValue(true)
     process.env.KILO_TELEMETRY_LEVEL = "off"
     try {
       expect(Telemetry.level(true)).toBe(false)
+      expect(Telemetry.setEnabled(true)).toBe(false)
+      const sent = Telemetry.trackClientFailure({
+        surface: "cli",
+        flow: "sign_in",
+        reason: "already_signed_in",
+        http_status: 409,
+      })
+      expect(sent).toBe(false)
+      expect(capture).not.toHaveBeenCalled()
     } finally {
+      capture.mockRestore()
       if (before === undefined) delete process.env.KILO_TELEMETRY_LEVEL
       else process.env.KILO_TELEMETRY_LEVEL = before
+      Telemetry.setEnabled(false)
     }
   })
 

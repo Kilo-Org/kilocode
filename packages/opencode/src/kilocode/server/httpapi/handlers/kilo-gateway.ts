@@ -27,7 +27,12 @@ import { legacyKiloPresent } from "@/kilocode/account/legacy-presence"
 import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
 import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { gatewayBase } from "@/kilocode/provider/uts-gateway"
-import { trackClientFlowFailure } from "@/kilocode/client-flow-telemetry"
+import {
+  accountContextFailureReason,
+  catalogFailureReason,
+  failureReasonForError,
+  trackClientFlowFailure,
+} from "@/kilocode/client-flow-telemetry"
 import { disconnect } from "@/kilocode/server/sse"
 import z from "zod"
 
@@ -47,13 +52,12 @@ function readSessions(queries: readonly SessionReadRequest[]) {
 }
 
 function organizationFailure(error: unknown) {
-  if (error instanceof AccountContextError) return error
+  if (error instanceof AccountContextError) {
+    trackClientFlowFailure("org_switch", accountContextFailureReason(error.reason), 409)
+    return error
+  }
   const failure = accountFailure(error)
-  trackClientFlowFailure(
-    failure.reason === "already_signed_in" ? "sign_in" : "org_switch",
-    failure.reason,
-    failure.reason === "inactive" ? 401 : 409,
-  )
+  trackClientFlowFailure("org_switch", failure.reason, failure.reason === "inactive" ? 401 : 409)
   if (failure.reason === "inactive") return new HttpApiError.Unauthorized({})
   return new ManagedAccountApiError({ error: failure.reason, retryAfterSeconds: failure.retryAfterSeconds })
 }
@@ -94,9 +98,16 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           organization: undefined,
         }
       }).pipe(
-        Effect.mapError((error) =>
-          error.error === "not_available_in_this_mode" ? new AccountUnavailable({ error: error.error }) : error,
-        ),
+        Effect.mapError((error) => {
+          trackClientFlowFailure(
+            "profile_load",
+            failureReasonForError(error.error),
+            error.error === "not_available_in_this_mode" ? 403 : 409,
+          )
+          return error.error === "not_available_in_this_mode"
+            ? new AccountUnavailable({ error: error.error })
+            : error
+        }),
       )
       if (!("profile" in result)) {
         if (
@@ -110,10 +121,13 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
           )
           return yield* new HttpApiError.Unauthorized({})
         }
-        if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode")
+        if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode") {
+          trackClientFlowFailure("profile_load", result.state.reason, 403)
           return yield* new AccountUnavailable({ error: result.state.reason })
+        }
         const state = result.state
         if (state.state === "failed") trackClientFlowFailure("profile_load", state.reason, 409)
+        if (state.state === "pending") trackClientFlowFailure("profile_load", "sign_in_in_progress", 409)
         return yield* new ManagedAccountApiError(
           state.state === "pending"
             ? { error: "pending" }
@@ -195,7 +209,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     ) {
       const { state } = yield* Effect.promise(() => serveAccount.read())
       if (state.state !== "signed_in" || state.version === undefined) {
-        trackClientFlowFailure("model_catalog", state.state === "failed" ? state.reason : "signed_out", 401)
+        trackClientFlowFailure("model_catalog", catalogFailureReason(state), 401)
         return yield* Effect.fail(new HttpApiError.Unauthorized({}))
       }
       const version = state.version
