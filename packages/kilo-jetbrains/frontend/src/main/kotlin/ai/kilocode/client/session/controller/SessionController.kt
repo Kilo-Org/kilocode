@@ -2090,6 +2090,7 @@ class SessionController(
             model.setDollarsVisible(false)
             return
         }
+        model.setDollarsVisible(false)
         val dir = directory
         cs.launch {
             val result = runCatching { sessions.visibility(id, dir) }.getOrElse { e ->
@@ -2537,6 +2538,7 @@ class SessionController(
             events.filterIsInstance<ChatEventDto.SessionUpdated>().lastOrNull()?.let { model.setSession(it.session) }
             if (sessionLoadState is SessionLoadState.Loading) setSessionLoadState(SessionLoadState.Idle)
             showSession()
+            refreshVisibility()
             promptRevision++
             val revision = promptRevision
             cs.launch { recoverPending(id, revision, "hosted-fence", resolved) }
@@ -2564,6 +2566,7 @@ class SessionController(
                         tail.forEach(::handle)
                     }
                     showSession()
+                    refreshVisibility()
                 }
                 recoverPending(id, revision, "hosted-reconnect")
             } catch (e: Exception) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 const dir = import.meta.dir
@@ -8,6 +8,9 @@ const image = process.env.KILO_LAB_IMAGE ?? "kilo-policy-lab:local"
 const volume = process.env.KILO_LAB_STATE_VOLUME ?? "kilo-policy-lab-state"
 const platform = process.env.KILO_LAB_PLATFORM
 const distributions = join(root, "packages/kilo-jetbrains/build/distributions")
+const artifacts = process.env.KILO_LAB_ARTIFACTS_DIR
+  ? resolve(process.cwd(), process.env.KILO_LAB_ARTIFACTS_DIR)
+  : join(root, "packages/kilo-jetbrains/.artifacts")
 
 function fail(message: string): never {
   console.error(`[kilo-policy-lab] ${message}`)
@@ -16,7 +19,7 @@ function fail(message: string): never {
 
 async function docker(args: string[], opts: { tty?: boolean; capture?: boolean } = {}) {
   const cmd = ["docker", ...args]
-  if (opts.tty && process.stdin.isTTY && process.stdout.isTTY) cmd.splice(1, 0, "-it")
+  if (opts.tty && process.stdin.isTTY && process.stdout.isTTY) cmd.splice(2, 0, "-it")
   if (opts.capture) {
     const child = Bun.spawn(cmd, { cwd: root, stdout: "pipe", stderr: "pipe" })
     const [code, out, err] = await Promise.all([
@@ -52,7 +55,16 @@ function latestPluginZip() {
 }
 
 function mounts(extra: string[] = []) {
-  return ["-v", `${volume}:/state`, "-v", `${root}:/work`, ...extra]
+  mkdirSync(artifacts, { recursive: true })
+  return [
+    "-v",
+    `${volume}:/state`,
+    "-v",
+    `${root}:/work:ro`,
+    "-v",
+    `${artifacts}:/work/packages/kilo-jetbrains/.artifacts`,
+    ...extra,
+  ]
 }
 
 function runArgs() {

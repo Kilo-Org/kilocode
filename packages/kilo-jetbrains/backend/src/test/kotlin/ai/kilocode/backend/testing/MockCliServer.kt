@@ -330,6 +330,8 @@ class MockCliServer : AutoCloseable {
     @Volatile var permissionAccepted = true
     @Volatile var policy = """{"status":"personal"}"""
     @Volatile var policyStatus = 200
+    @Volatile var policyEntered: CountDownLatch? = null
+    @Volatile var policyRelease: CountDownLatch? = null
     @Volatile var questionReplyStatus = 200
     @Volatile var questionRejectStatus = 200
     @Volatile var lastPermissionReplyPath: String? = null
@@ -935,7 +937,15 @@ class MockCliServer : AutoCloseable {
                     statusGate?.await()
                     respond(output, sessionStatusesStatus, sessionStatuses)
                 }
-                bare == "/permission/policy" && method == "GET" -> respond(output, policyStatus, policy)
+                bare == "/permission/policy" && method == "GET" -> {
+                    val response = policy
+                    val code = policyStatus
+                    val entered = policyEntered
+                    val gate = policyRelease
+                    entered?.countDown()
+                    gate?.await(5, TimeUnit.SECONDS)
+                    respond(output, code, response)
+                }
                 bare == "/permission" && method == "GET" ->
                     respond(output, pendingPermissionsStatuses.poll() ?: pendingPermissionsStatus, pendingPermissions)
                 bare == "/question" && method == "GET" ->

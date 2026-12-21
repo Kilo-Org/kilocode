@@ -680,6 +680,45 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `stale policy refresh from previous organization context is discarded`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        mock.policy = """{"status":"active","organization":"org_1","revision":1,"unrestricted":false}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        withTimeout(5_000) {
+            svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_1" }
+        }
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mock.policyEntered = entered
+        mock.policyRelease = release
+        val stale = async(Dispatchers.IO) { svc.refreshPolicy() }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the pre-switch policy refresh never reached the server")
+            mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_2"}"""
+            mock.policy = """{"status":"active","organization":"org_2","revision":2,"unrestricted":false}"""
+            mock.policyEntered = null
+            mock.policyRelease = null
+            svc.setOrganization("org_2")
+            release.countDown()
+            withTimeout(5_000) {
+                svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_2" }
+            }
+        } finally {
+            mock.policyEntered = null
+            mock.policyRelease = null
+            release.countDown()
+        }
+        stale.await()
+        delay(100)
+        val state = assertIs<KiloAppState.Ready>(svc.appState.value)
+        assertEquals("org_2", state.data.policy.organization)
+        assertEquals(2L, state.data.policy.revision)
+    }
+
+    @Test
     fun `declined and cancelled organization challenges preserve the confirmed account`() = runBlocking {
         mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
         val svc = create()

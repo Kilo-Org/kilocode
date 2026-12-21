@@ -292,7 +292,7 @@ class KiloSessionRpcApiImplTest {
         val result = api.visibility("hosted:kilo:ws:sess", "/hosted")
 
         assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, result.status)
-        assertNotNull(mock.lastCloudVisibilityPath)
+        assertEquals("/kilocode/session-visibility/cloud/sess", mock.lastCloudVisibilityPath?.substringBefore("?"))
         assertEquals(0, mock.requestCount("/session/hosted:kilo:ws:sess/visibility"))
     }
 

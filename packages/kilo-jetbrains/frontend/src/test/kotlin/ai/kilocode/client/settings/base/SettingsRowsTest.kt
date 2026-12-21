@@ -131,6 +131,9 @@ class SettingsRowsTest : BasePlatformTestCase() {
 
         panel.top.restriction(PolicyDto("unavailable", reason = "update-required"), null)
         assertEquals(SettingsBannerKind.ERROR, panel.top.bannerKindForTest())
+        panel.top.restriction(PolicyDto("unavailable", reason = "unavailable"), null)
+        assertEquals(SettingsBannerKind.ERROR, panel.top.bannerKindForTest())
+        assertTrue(text(panel.top).contains("Could not load the organization's permission policy from Kilo"))
     }
 
     fun `test settings panel keeps banner above scroll content and progress in overlay`() {

@@ -137,7 +137,8 @@ class KiloSessionRpcApiImpl internal constructor(
             runCatching {
                 if (hosted.isHosted(id)) {
                     val api = app.api ?: return@runCatching unavailable
-                    KiloCliDataParser.parseSessionVisibility(api.sessionCloudVisibility(sessionID = id))
+                    val native = HostedIDs.parseSession(id)?.third ?: id
+                    KiloCliDataParser.parseSessionVisibility(api.sessionCloudVisibility(sessionID = native))
                 } else {
                     sessions.visibility(id, sessions.getDirectory(id, directory))
                 }

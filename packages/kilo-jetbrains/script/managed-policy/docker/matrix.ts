@@ -32,6 +32,7 @@ const PORT = process.env.KILO_LAB_PORT ?? "6335"
 const DISPLAY = process.env.DISPLAY ?? ":99"
 const ARTIFACTS = process.env.KILO_LAB_ARTIFACTS ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
 const EVIDENCE_FILE = process.env.KILO_LAB_EVIDENCE ?? join(STATE, "evidence.json")
+const CORE_CWD = join(STATE, "system/kilo/cwd")
 const FIRST_RUN =
   /(User Agreement|Data Sharing|Privacy Policy|License Activation|Activate License|Import Settings|Welcome to IntelliJ IDEA)/i
 
@@ -118,7 +119,7 @@ function client(): Command {
     const response = await fetch(url, {
       method: "POST",
       body: `${action}\t${value}`,
-      signal: AbortSignal.timeout(action === "ready" ? 90_000 : 45_000),
+      signal: AbortSignal.timeout(action === "ready" ? 120_000 : 60_000),
     })
     const text = await response.text()
     const line = text.split(/\r?\n/).find((entry) => entry.startsWith("KILO_LAB:"))
@@ -134,10 +135,17 @@ function client(): Command {
   }
 }
 
-async function waitIdea(output: string) {
+async function waitIdea(output: string, child: ReturnType<typeof Bun.spawn>, logPath: string, stopped: () => boolean) {
   const deadline = Date.now() + 180_000
   let checkedWindows = 0
   while (Date.now() < deadline) {
+    if (stopped()) throw new Stopped("Interrupted")
+    if (child.exitCode != null || child.signalCode != null) {
+      const tail = existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").slice(-20).join("\n") : ""
+      throw new Failure(
+        `IntelliJ exited before the lab channel was ready (code=${child.exitCode ?? child.signalCode})${tail ? `: ${tail}` : ""}`,
+      )
+    }
     const ping = await fetch(`http://127.0.0.1:${PORT}/ping`, { signal: AbortSignal.timeout(1_000) })
       .then((response) => response.ok)
       .catch(() => false)
@@ -222,7 +230,7 @@ async function sessionEnv(fixture: ManagedPolicyFixture, session: string, shell:
     npm_config_cache: join(home, "npm"),
     npm_config_userconfig: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CEILING_DIRECTORIES: `${dirname(home)}:${dirname(home)}`,
+    GIT_CEILING_DIRECTORIES: `${dirname(CORE_CWD)}:${dirname(home)}`,
     ...(session === "apply-patch" && { KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` }),
     ...(session === "code-mode" && { KILO_EXPERIMENTAL_CODE_MODE: "1" }),
     ...(session === "custom-tools" && { KILO_DISABLE_PROJECT_CONFIG: "0", KILO_PURE: "0" }),
@@ -297,8 +305,8 @@ async function main(args: string[]) {
       if (!batch) continue
       const dir = mkdtempSync(join(tmpdir(), "kilo-policy-"))
       const project = join(dir, "workspace")
-      const cwd = join(dir, "cwd")
-      mkdirSync(cwd, { recursive: true })
+      rmSync(CORE_CWD, { recursive: true, force: true })
+      mkdirSync(CORE_CWD, { recursive: true })
       prepareWorkspace(project, dir)
       const page = pages.find((row) => row.id === session)
       const fixture = startManagedPolicyFixture({
@@ -342,7 +350,7 @@ async function main(args: string[]) {
       const init = (target: string) =>
         must(["git", "init", "--template=", "-q", target], { cwd: project, env, timeout: 30_000 })
       await init(project)
-      if (session === "custom-tools") await init(cwd)
+      if (session === "custom-tools") await init(CORE_CWD)
       if (!page?.loginOnly) {
         await must([BINARY, "account", "login", "--device"], { cwd: project, env, timeout: 60_000 })
         await must([BINARY, "account", "select-organization", organizationID, "--device"], {
@@ -375,13 +383,13 @@ async function main(args: string[]) {
           rmSync(lock, { force: true })
         }
         child = Bun.spawn(["bash", "-c", 'exec "$0" "$1" >> "$KILO_LAB_LOG" 2>&1', join(IDEA, "bin/idea"), project], {
-          cwd,
+          cwd: project,
           env,
           stdin: "ignore",
           stdout: "ignore",
           stderr: "ignore",
         })
-        await waitIdea(output)
+        await waitIdea(output, child, env.KILO_LAB_LOG ?? "", () => stopped)
         await Bun.sleep(400)
         const expanded = await fullscreen(project)
         if (!expanded) console.warn(`[headful] could not fullscreen the IDE window for ${session}`)
@@ -401,6 +409,7 @@ async function main(args: string[]) {
           const shots: string[] = []
           try {
             const detail = await exercise(id, fixture, cmd, output, {
+              headful: true,
               snapshot: async (name, target) => {
                 await Bun.sleep(180)
                 await captureDisplay(join(target, "img", `${name}.png`))
@@ -409,10 +418,20 @@ async function main(args: string[]) {
               picker: async (name) => {
                 await cmd("picker")
                 await Bun.sleep(300)
-                await captureDisplay(join(output, "img", `${name}.png`))
-                shots.push(name)
-                await run(["xdotool", "key", "Escape"], { env: { DISPLAY }, timeout: 5_000 })
-                await Bun.sleep(150)
+                try {
+                  await captureDisplay(join(output, "img", `${name}.png`))
+                  shots.push(name)
+                } finally {
+                  await must(["xdotool", "key", "Escape"], { env: { DISPLAY }, timeout: 5_000 })
+                  const end = Date.now() + 5_000
+                  while (true) {
+                    const state = await cmd("pickerOpen")
+                    if (state.open !== "true") break
+                    check(Date.now() < end, `Model picker popup did not close for ${name}`)
+                    await Bun.sleep(100)
+                  }
+                  await Bun.sleep(100)
+                }
               },
               hover: async () => {
                 await cmd("hover")

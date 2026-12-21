@@ -4,6 +4,7 @@ import ai.kilocode.client.util.edtWait
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.base.SettingsBannerKind
+import ai.kilocode.client.settings.base.SettingsPanel
 import ai.kilocode.client.settings.base.SettingsTop
 import ai.kilocode.client.settings.profile.ProfileUi
 import ai.kilocode.client.settings.profile.edt as profileEdt
@@ -68,6 +69,7 @@ import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.ListDataEvent
 import javax.swing.event.ListDataListener
+import javax.swing.JScrollPane
 
 @Suppress("UnstableApiUsage")
 class UserProfileConfigurableTest : BasePlatformTestCase() {
@@ -131,8 +133,9 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
     fun `test profile page has standard horizontal content padding`() {
         edt {
-            assertEquals(UiStyle.Gap.xl(), panel.insets.left)
-            assertEquals(UiStyle.Gap.xl(), panel.insets.right)
+            assertEquals(UiStyle.Gap.xl(), panel.content.insets.left)
+            val scroll = components(panel.content).filterIsInstance<JScrollPane>().single()
+            assertEquals(UiStyle.Gap.xl(), (scroll.viewport.view as JComponent).insets.right)
         }
     }
 
@@ -2094,6 +2097,14 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             if (comp is JPanel && comp.name == name) add(comp)
             if (comp is Container) addAll(panelsByName(comp, name))
         }
+    }
+
+    private fun components(root: Container): List<java.awt.Component> = buildList {
+        fun visit(component: java.awt.Component) {
+            add(component)
+            if (component is Container) component.components.forEach(::visit)
+        }
+        visit(root)
     }
 
     private fun componentsByName(root: Container, name: String): List<JComponent> = buildList {

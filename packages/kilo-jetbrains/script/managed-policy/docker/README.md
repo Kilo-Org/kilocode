@@ -61,8 +61,10 @@ Matrix sessions copy the persisted `consentOptions` into their isolated session 
 each session keeps a clean Core/account home while reusing the user's prior consent. If the volume is
 fresh (for example in CI), the matrix stops at the first-run dialog with exit code `3`.
 
-To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state` and repeat the
-desktop step.
+To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state`, then rerun
+`bun script/managed-policy/docker/run.ts install` (this recreates `/state/evidence.json`, the
+installed plugin/lab JARs and the Core cache) and `bun script/managed-policy/docker/run.ts desktop`
+for the one-time first-run setup.
 
 ## Commands
 
@@ -95,13 +97,18 @@ bun script/managed-policy/docker/run.ts matrix --list
 bun script/managed-policy/docker/run.ts evidence
 ```
 
-`matrix`, `desktop` and `shell` publish noVNC on `127.0.0.1:6080`. MCP Steroid listens inside the
-container on `127.0.0.1:6315`; add `-p 127.0.0.1:6315:6315` to a manual `docker run` if you want to
-drive the IDE with MCP from the host. The loopback lab channel is internal on `127.0.0.1:6335`.
+`matrix`, `desktop` and `shell` publish noVNC on `127.0.0.1:6080`. MCP Steroid binds container
+loopback `127.0.0.1:6315`, so publishing `-p 127.0.0.1:6315:6315` from Docker cannot reach it; use
+`docker exec` inside the container, or run the container with host networking on Linux (and keep any
+host publication on `127.0.0.1`). The loopback lab channel is internal on `127.0.0.1:6335`. The
+worktree is mounted read-only at `/work`; only `packages/kilo-jetbrains/.artifacts` is mounted
+read-write.
 
-Compose equivalent:
+Compose equivalent (ensure `packages/kilo-jetbrains/.artifacts` exists first; the repository mount is
+read-only and only that directory is writable):
 
 ```sh
+mkdir -p packages/kilo-jetbrains/.artifacts
 docker compose -f script/managed-policy/docker/compose.yaml run --rm lab install --kilo-zip /work/packages/kilo-jetbrains/build/distributions/kilo.jetbrains-7.2.1-rc.20.zip
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab desktop
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab matrix

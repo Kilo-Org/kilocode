@@ -435,7 +435,7 @@ internal class ProvidersSettingsUi(
             setBusy(false)
             clearOAuthDevice()
             view.update(next)
-            view.isVisible = next.policy.credentials
+            view.isVisible = true
             val text = error?.takeUnless { it == "policy" }
                 ?: next.errors.joinToString("; ") { it.detail ?: it.resource }.takeIf { it.isNotBlank() }
             if (text != null) showError(text) else clearProgress()
@@ -536,7 +536,7 @@ internal class ProvidersSettingsUi(
         if (busy == next) return
         busy = next
         if (!next) stopTimer()
-        search.isEnabled = !next && state.policy.credentials
+        search.isEnabled = !next
         search.textEditor.isEnabled = search.isEnabled
         view.setBusy(next)
     }

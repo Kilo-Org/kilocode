@@ -8,9 +8,11 @@ services:
       - "127.0.0.1:6080:6080"
     volumes:
       - kilo-policy-lab-state:/state
-      - ${KILO_LAB_REPO:-../../../../..}:/work
+      - ${KILO_LAB_REPO:-../../../../..}:/work:ro
+      - ${KILO_LAB_ARTIFACTS:-../../../../../packages/kilo-jetbrains/.artifacts}:/work/packages/kilo-jetbrains/.artifacts
     environment:
       KILO_LAB_STATE: /state
       KILO_LAB_WORK: /work
 volumes:
   kilo-policy-lab-state:
+    name: kilo-policy-lab-state

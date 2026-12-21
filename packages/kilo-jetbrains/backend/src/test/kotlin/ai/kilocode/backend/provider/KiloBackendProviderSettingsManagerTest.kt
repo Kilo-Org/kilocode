@@ -70,6 +70,25 @@ class KiloBackendProviderSettingsManagerTest {
     }
 
     @Test
+    fun `restricted state keeps connected providers and skips credential endpoints`() = runBlocking {
+        mock.policy = """{"status":"active","organization":"org","revision":7,"unrestricted":false,
+            "client_configuration":{"disable_client_byok":true}}"""
+        mock.providers = """{"all":[{"id":"kilo","name":"Kilo Gateway","source":"custom","models":{}},{"id":"openai","name":"OpenAI","source":"custom","models":{}}],"default":{},"connected":["kilo"]}"""
+        val manager = manager()
+        mock.resetCounts()
+
+        val state = manager.state("/repo")
+
+        assertFalse(state.policy.credentials)
+        assertEquals(listOf("kilo"), state.connected)
+        assertEquals(listOf("kilo", "openai"), state.providers.map { it.id })
+        assertEquals(1, mock.requestCount("/provider"))
+        assertEquals(0, mock.requestCount("/provider/auth"))
+        assertEquals(0, mock.requestCount("/global/config"))
+        assertEquals(0, mock.requestCount("/config"))
+    }
+
+    @Test
     fun `restrictions rechecked before local credential writes requests and deletion`() = runBlocking {
         val manager = manager()
         assertTrue(manager.state("/repo").policy.credentials)

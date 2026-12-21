@@ -66,6 +66,7 @@ export type Shots = {
   picker?: (name: string) => Promise<void>
   hover?: () => Promise<void>
   unhover?: () => Promise<void>
+  headful?: boolean
   overlaySwitch?: (org: string) => Promise<void>
   reopenProfile?: () => Promise<void>
 }
@@ -142,7 +143,7 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
         fixture.missingTools().every((tool) => !fixture.availableTools().includes(tool)),
         "Inconsistent tool catalog",
       )
-      await shot(row.notApplicableWhenMissing ? `${id}-not-applicable` : id)
+      await shot(row.notApplicableWhenMissing ? `${id}-not-applicable` : `${id}-missing-tool`)
       throw new Missing(`Not advertised by Core: ${fixture.missingTools().join(", ")}`)
     }
     if (row.expect.kind === "prompt") {
@@ -211,7 +212,8 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
     if (page.action !== "shield") await cmd("settings", page.action)
     const ui = await wait(page.action, (ui) => {
       if (page.action === "shield") {
-        const unavailable = page.policy.kind === "unavailable" && /organization policy is unavailable/i.test(ui.tooltip)
+        const unavailable =
+          page.policy.kind === "unavailable" && /could not load the organization's permission policy/i.test(ui.tooltip)
         return (
           (unavailable || !!page.expect.tooltip?.test(ui.tooltip)) &&
           (id.startsWith("CFG-12-") || ui.enabled === "false")
@@ -323,7 +325,7 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
       (ui) =>
         byok.test(ui.settings) === restricted && ui.add === String(!restricted) && ui.visible === String(!restricted),
     )
-    const headful = !!shots?.picker
+    const headful = shots?.headful === true
     if (!headful)
       await wait(
         "matching shield state",
@@ -412,7 +414,7 @@ async function switchAccount(
   }
   await cmd("switch", "Managed Policy Second Org")
   await wait("browser challenge", (ui) => !!page.expect.text?.test(ui.notification) && existsSync(fixture.browserLog))
-  if (!shots?.overlaySwitch) await shot(`${page.id}-challenge`)
+  if (!(shots?.overlaySwitch && shots.reopenProfile)) await shot(`${page.id}-challenge`)
   if (page.orgSwitch === "cancel") await cmd("cancel")
   else {
     const location = fixture.authorizeBrowser(await Bun.file(fixture.browserLog).text(), page.orgSwitch!)

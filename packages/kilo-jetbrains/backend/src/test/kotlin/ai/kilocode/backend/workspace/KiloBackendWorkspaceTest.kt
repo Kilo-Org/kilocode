@@ -156,6 +156,10 @@ class KiloBackendWorkspaceTest {
             ws.state.first { it is KiloWorkspaceState.Ready && it.policy.organization == "new" }
         }
         assertIs<KiloWorkspaceState.Ready>(next)
+        val settled = withTimeout(10_000) {
+            app.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "new" }
+        }
+        assertIs<KiloAppState.Ready>(settled)
         delay(250)
         assertEquals(2, mock.requestCount("/provider"), "an account context change must reload ready workspaces once")
     }

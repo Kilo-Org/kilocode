@@ -1806,7 +1806,17 @@ class KiloCliDataParserTest {
 
         @Test
         fun `parseSessionVisibility - malformed decisions stay unavailable`() {
-            val malformed = listOf("{}", """{"status":"visible","expiresAt":"soon"}""", """{"status":"other"}""", "null")
+            val malformed = listOf(
+                "{}",
+                """{"status":"visible","expiresAt":"soon"}""",
+                """{"status":"visible","expiresAt":null}""",
+                """{"status":"visible","expiresAt":"1700000000000"}""",
+                """{"status":"visible","expiresAt":-1}""",
+                """{"status":{}}""",
+                """{"status":["visible"]}""",
+                """{"status":"other"}""",
+                "null",
+            )
             for (raw in malformed) {
                 val result = KiloCliDataParser.parseSessionVisibility(Json.parseToJsonElement(raw))
                 assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, result.status, raw)

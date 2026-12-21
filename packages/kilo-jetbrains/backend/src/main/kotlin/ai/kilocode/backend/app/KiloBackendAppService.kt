@@ -165,9 +165,11 @@ class KiloBackendAppService private constructor(
     private var profileSignedOut = false
     // Guarded by loadLock. A failed projection read cannot change the mode of a live CLI.
     private var managedModeTransport: OkHttpClient? = null
-    // Guarded by loadLock. Placeholder published by an account-context change while its policy
-    // refresh settles; that change already reloaded workspaces, so the policy result must not.
-    private var policyPlaceholder: PolicyDto? = null
+    // Guarded by loadLock. Bumped on every account-context change so stale policy reads are
+    // discarded; policyReloadGeneration records the context change that already reloaded
+    // workspaces, so that context's first policy publication must not reload them again.
+    private var policyGeneration = 0L
+    private var policyReloadGeneration: Long? = null
 
     private val _appState = MutableStateFlow<KiloAppState>(KiloAppState.Disconnected)
     val appState: StateFlow<KiloAppState> = _appState.asStateFlow()
@@ -370,11 +372,11 @@ class KiloBackendAppService private constructor(
         val connected = connection.state.value as? ConnectionState.Connected ?: throw IllegalStateException("Not connected")
         val http = checkNotNull(connection.apiClient) { "Not connected" }
         requireReady()
-        val revision = synchronized(loadLock) { accounts.revision }
+        val (revision, generation) = synchronized(loadLock) { accounts.revision to policyGeneration }
         val status = policy(http, connected.port)
         checkAccountRead(revision)
         val level = status.telemetry && KiloBackendTelemetry(log).setLevel(http, connected.port, enabled)
-        publishTelemetry(connected, level, status, revision)
+        publishTelemetry(connected, level, status, revision, generation)
         // An effective off state is not a receipt for a persisted opt-out.
         if (!status.available) throw LoadFailure(LoadError("telemetry", detail = status.reason))
         _appState.value
@@ -918,6 +920,7 @@ class KiloBackendAppService private constructor(
         val conn = connection.state.value as? ConnectionState.Connected ?: return@withLock
         val http = connection.apiClient ?: return@withLock
         val revision = synchronized(loadLock) { accounts.revision }
+        val generation = synchronized(loadLock) { policyGeneration }
         val status = initial?.takeIf { it === (_appState.value as? KiloAppState.Ready)?.data?.policy }
             ?: policy(http, conn.port)
         val level = try {
@@ -928,15 +931,25 @@ class KiloBackendAppService private constructor(
             log.warn("Could not read effective telemetry level: ${e.message}", e)
             null
         }
-        publishTelemetry(conn, level, status, revision)
+        publishTelemetry(conn, level, status, revision, generation)
     }
 
-    private fun publishTelemetry(conn: ConnectionState.Connected, level: Boolean?, policy: PolicyDto, revision: Long) {
+    private fun publishTelemetry(
+        conn: ConnectionState.Connected,
+        level: Boolean?,
+        policy: PolicyDto,
+        revision: Long,
+        generation: Long,
+    ) {
         synchronized(loadLock) {
-            val state = _appState.value as? KiloAppState.Ready ?: return
-            if (connection.state.value != conn || !accounts.canPublish(revision)) return
-            val placeholder = state.data.policy === policyPlaceholder
-            policyPlaceholder = null
+            if (generation != policyGeneration) return
+            val state = _appState.value as? KiloAppState.Ready
+            val placeholder = policyReloadGeneration == generation
+            if (state == null || connection.state.value != conn || !accounts.canPublish(revision)) {
+                if (placeholder) policyReloadGeneration = null
+                return
+            }
+            if (placeholder) policyReloadGeneration = null
             if (state.data.config.telemetry != level || policy != state.data.policy) {
                 val cfg = state.data.config.copy(telemetry = level)
                 config = cfg
@@ -1149,7 +1162,8 @@ class KiloBackendAppService private constructor(
         stopRuntime()
         synchronized(loadLock) {
             accounts.reset()
-            policyPlaceholder = null
+            policyGeneration++
+            policyReloadGeneration = null
             managedLogin = null
             legacyLogin = null
             profileSignedOut = false
@@ -1181,7 +1195,9 @@ class KiloBackendAppService private constructor(
             val changed = context(fresh) != context(profile)
             val policy = if (changed) unavailable else current.data.policy
             if (changed) {
-                policyPlaceholder = policy
+                synchronized(loadLock) {
+                    policyReloadGeneration = ++policyGeneration
+                }
                 workspaces.reload()
             }
             setAppReady(current.data.copy(

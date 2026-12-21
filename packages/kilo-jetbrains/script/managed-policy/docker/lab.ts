@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 const STATE = process.env.KILO_LAB_STATE ?? "/state"
@@ -45,6 +45,23 @@ async function must(cmd: string[], options: { cwd?: string; env?: Record<string,
   const result = await exec(cmd, options)
   check(result.code === 0, `${cmd[0]} exited ${result.code}: ${(result.err || result.out).trim().slice(0, 600)}`)
   return result.out
+}
+
+async function bytes(cmd: string[], options: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}) {
+  const child = Bun.spawn(cmd, {
+    cwd: options.cwd ?? STATE,
+    env: { ...process.env, ...options.env },
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: options.timeout ?? 120_000,
+  })
+  const [code, out, err] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).text(),
+  ])
+  check(code === 0, `${cmd[0]} exited ${code}: ${err.trim().slice(0, 600)}`)
+  return new Uint8Array(out)
 }
 
 function paths() {
@@ -164,42 +181,61 @@ async function installPlugin(zipPath: string, coreArchive?: string) {
   check(rootJar, "Missing packaged plugin jar")
   const backendJar = "kilo.jetbrains/lib/modules/kilo.jetbrains.backend.jar"
   check(entries.includes(backendJar), "Missing backend module jar")
-  const rootXml = await must([
-    "bash",
-    "-c",
-    `unzip -p ${JSON.stringify(zipPath)} ${JSON.stringify(rootJar)} > /tmp/lab-root.jar && unzip -p /tmp/lab-root.jar META-INF/plugin.xml`,
-  ])
+  const rootTmp = join(STATE, "lab-root.jar")
+  const backendTmp = join(STATE, "lab-backend.jar")
+  writeFileSync(rootTmp, await bytes(["unzip", "-p", zipPath, rootJar]))
+  const rootXml = await must(["unzip", "-p", rootTmp, "META-INF/plugin.xml"])
   const pluginID = rootXml.match(/<id>([^<]+)<\/id>/)?.[1]
   const pluginVersion = rootXml.match(/<version>([^<]+)<\/version>/)?.[1]
   check(pluginID === "ai.kilocode.jetbrains", `Unexpected plugin id: ${pluginID}`)
   check(pluginVersion, "Missing plugin version")
-  const backendList = await must([
-    "bash",
-    "-c",
-    `unzip -p ${JSON.stringify(zipPath)} ${JSON.stringify(backendJar)} > /tmp/lab-backend.jar && unzip -Z1 /tmp/lab-backend.jar`,
-  ])
+  writeFileSync(backendTmp, await bytes(["unzip", "-p", zipPath, backendJar]))
+  const backendList = await must(["unzip", "-Z1", backendTmp])
   check(!backendList.split("\n").includes("kilo-cli.zip"), "Expected the unbundled pinned plugin package")
-  const props = extractProperties(await must(["bash", "-c", `unzip -p /tmp/lab-backend.jar kilo.properties`]))
+  const props = extractProperties(await must(["unzip", "-p", backendTmp, "kilo.properties"]))
   check(props["cli.pinned"] === "true", "Refusing an unpinned Kilo plugin")
   const version = props["cli.version"]
-  check(version, "Plugin does not declare a CLI version")
-  const platform = `linux-${process.arch === "arm64" ? "arm64" : "x64"}`
-  const checksums = extractProperties(
-    await must(["bash", "-c", `unzip -p /tmp/lab-backend.jar kilo-cli-checksums.properties`]),
+  check(
+    version && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(version),
+    `Invalid plugin CLI version: ${version}`,
   )
+  const platform = `linux-${process.arch === "arm64" ? "arm64" : "x64"}`
+  const checksums = extractProperties(await must(["unzip", "-p", backendTmp, "kilo-cli-checksums.properties"]))
   const expected = checksums[platform]?.replace(/^sha256:/, "")
   check(expected, `Plugin has no packaged checksum for ${platform}`)
 
-  const archive = coreArchive ?? join(layout.downloads, `kilo-${platform}.tar.gz`)
-  if (!coreArchive && !existsSync(archive)) {
-    const url = `https://github.com/Kilo-Org/kilocode/releases/download/v${version}/kilo-${platform}.tar.gz`
-    log(`Downloading Core ${version} from ${url}`)
-    await must(["curl", "-fL", "--retry", "5", "--retry-delay", "2", "-o", archive, url], { timeout: 600_000 })
+  const archive = coreArchive ?? join(layout.downloads, `kilo-${version}-${platform}.tar.gz`)
+  if (coreArchive) {
+    check(existsSync(archive), `Missing Core archive: ${archive}`)
+  } else {
+    if (existsSync(archive) && (await sha256(archive)) !== expected) {
+      log(`Discarding cached Core archive with unexpected checksum: ${archive}`)
+      rmSync(archive, { force: true })
+    }
+    if (!existsSync(archive)) {
+      const part = `${archive}.part`
+      rmSync(part, { force: true })
+      const url = `https://github.com/Kilo-Org/kilocode/releases/download/v${version}/kilo-${platform}.tar.gz`
+      log(`Downloading Core ${version} from ${url}`)
+      try {
+        await must(["curl", "-fL", "--retry", "5", "--retry-delay", "2", "-o", part, url], { timeout: 600_000 })
+        const downloaded = await sha256(part)
+        check(downloaded === expected, `Core archive checksum mismatch: ${downloaded}`)
+        renameSync(part, archive)
+      } catch (err) {
+        rmSync(part, { force: true })
+        throw err
+      }
+    }
   }
-  check(existsSync(archive), `Missing Core archive: ${archive}`)
   const archiveSha = await sha256(archive)
   check(archiveSha === expected, `Core archive checksum mismatch: ${archiveSha}`)
-  const target = join(layout.system, "kilo/cli", version, platform)
+  const cliRoot = resolve(layout.system, "kilo/cli")
+  const target = resolve(cliRoot, version, platform)
+  check(
+    target === join(cliRoot, version, platform) && target.startsWith(cliRoot + "/"),
+    `Core cache target escapes state: ${target}`,
+  )
   rmSync(target, { recursive: true, force: true })
   mkdirSync(join(target, "bin"), { recursive: true })
   await must(["tar", "-xzf", archive, "-C", join(target, "bin")])
@@ -217,7 +253,10 @@ async function installPlugin(zipPath: string, coreArchive?: string) {
   writeFileSync(join(STATE, "kilo-plugin.sha256"), `${zipSha}\n`)
 
   const modules = join(targetPlugin, "lib/modules")
-  const jars = (await must(["bash", "-c", `ls ${JSON.stringify(modules)}/*.jar`])).trim().split("\n").filter(Boolean)
+  const jars = readdirSync(modules)
+    .filter((name) => name.endsWith(".jar"))
+    .sort()
+    .map((name) => join(modules, name))
   check(jars.length > 0, "Missing packaged module jars")
   const product = (await Bun.file(join(IDEA, "product-info.json")).json()) as {
     version: string
@@ -257,7 +296,9 @@ async function installPlugin(zipPath: string, coreArchive?: string) {
   const policy = join(layout.plugins, "policy/lib")
   rmSync(join(layout.plugins, "policy"), { recursive: true, force: true })
   mkdirSync(policy, { recursive: true })
-  await must(["bash", "-c", `cd ${JSON.stringify(classes)} && zip -qr ${JSON.stringify(join(policy, "policy.jar"))} .`])
+  await must(["zip", "-qr", join(policy, "policy.jar"), "."], { cwd: classes })
+  rmSync(rootTmp, { force: true })
+  rmSync(backendTmp, { force: true })
 
   rmSync(join(layout.plugins, "mcp-steroid"), { recursive: true, force: true })
   check(existsSync(STEROID), "Missing MCP Steroid in image")
@@ -374,25 +415,43 @@ class Desktop {
   }
 }
 
+const commandOptions: Record<string, { values: string[]; flags: string[] }> = {
+  install: { values: ["kilo-zip", "core-archive"], flags: [] },
+  desktop: { values: ["timeout"], flags: [] },
+  matrix: { values: ["artifacts"], flags: ["zsh", "list"] },
+  evidence: { values: [], flags: [] },
+  help: { values: [], flags: [] },
+}
+
 export function parse(argv: string[]) {
   const command = argv[0] ?? "help"
+  const schema = commandOptions[command]
   const options: Record<string, string> = {}
   const rest: string[] = []
-  const flags = new Set(["zsh"])
+  if (!schema) return { command, options, rest: argv.slice(1) }
   for (let index = 1; index < argv.length; index += 1) {
     const arg = argv[index]!
     if (arg === "--") {
       rest.push(...argv.slice(index + 1))
       break
     }
-    if (arg.startsWith("--")) {
-      const key = arg.slice(2)
-      const next = argv[index + 1]
-      if (!flags.has(key) && next && !next.startsWith("--")) {
-        options[key] = next
-        index += 1
-      } else options[key] = "true"
-    } else rest.push(arg)
+    if (!arg.startsWith("--")) {
+      rest.push(arg)
+      continue
+    }
+    const key = arg.slice(2)
+    if (schema.flags.includes(key)) {
+      options[key] = "true"
+      continue
+    }
+    if (!schema.values.includes(key)) throw new Error(`Unknown option --${key} for ${command}`)
+    const value = argv[index + 1]
+    if (!value || value.startsWith("--")) throw new Error(`Missing value for --${key}`)
+    if (key === "timeout" && (!/^\d+$/.test(value) || Number(value) <= 0)) {
+      throw new Error(`Invalid --timeout value: ${value}`)
+    }
+    options[key] = value
+    index += 1
   }
   return { command, options, rest }
 }
@@ -429,7 +488,11 @@ async function desktopCommand(options: Record<string, string>) {
     ])
     if (outcome !== "ide") {
       ide.kill("SIGTERM")
-      await ide.exited.catch(() => 0)
+      const stopped = await Promise.race([ide.exited.then(() => true), Bun.sleep(8_000).then(() => false)])
+      if (!stopped) {
+        ide.kill("SIGKILL")
+        await ide.exited.catch(() => 0)
+      }
     }
   } finally {
     process.off("SIGINT", stop)
@@ -457,15 +520,21 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
   const { layout, evidence } = requireEvidence()
   const desktop = new Desktop()
   const halt = Promise.withResolvers<void>()
-  const stop = () => halt.resolve()
+  let halted = false
+  const stop = () => {
+    halted = true
+    halt.resolve()
+  }
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)
+  let child: ReturnType<typeof Bun.spawn> | undefined
+  const artifacts = options.artifacts ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
   try {
     await desktop.start()
     log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
     const platform = `linux-${process.arch === "arm64" ? "arm64" : "x64"}`
     const binary = join(layout.system, "kilo/cli", evidence.cliVersion, platform, "bin/kilo")
-    const child = Bun.spawn(["bun", driver, ...(options.zsh ? ["--zsh"] : []), ...rest], {
+    child = Bun.spawn(["bun", driver, ...(options.zsh ? ["--zsh"] : []), ...rest], {
       env: desktop.env(layout.home, {
         KILO_LAB_PORT: String(PORT),
         KILO_LAB_STATE: STATE,
@@ -473,7 +542,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
         KILO_LAB_IDEA: IDEA,
         KILO_LAB_BINARY: binary,
         KILO_LAB_EVIDENCE: layout.evidence,
-        KILO_LAB_ARTIFACTS: options.artifacts ?? join(WORK, "packages/kilo-jetbrains/.artifacts"),
+        KILO_LAB_ARTIFACTS: artifacts,
         KILO_LAB_MCP_PORT: String(MCP),
         KILO_LAB_VNC_PORT: String(WEB),
       }),
@@ -481,12 +550,32 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
       stdout: "inherit",
       stderr: "inherit",
     })
-    const code = await Promise.race([child.exited, halt.promise.then(() => 130)])
-    if (halt.promise && code === 130) child.kill("SIGTERM")
+    const code = await Promise.race([child.exited, halt.promise.then(() => 130 as const)])
+    if (halted || code === 130) {
+      if (child.exitCode == null && child.signalCode == null) {
+        child.kill("SIGTERM")
+        const exited = await Promise.race([child.exited.then(() => true), Bun.sleep(8_000).then(() => false)])
+        if (!exited) {
+          child.kill("SIGKILL")
+          await child.exited.catch(() => 0)
+        }
+      }
+      rmSync(join(artifacts, "policy-headful.lock"), { force: true })
+      return 130
+    }
     return code ?? 1
   } finally {
     process.off("SIGINT", stop)
     process.off("SIGTERM", stop)
+    if (child && child.exitCode == null && child.signalCode == null) {
+      child.kill("SIGTERM")
+      const exited = await Promise.race([child.exited.then(() => true), Bun.sleep(8_000).then(() => false)])
+      if (!exited) {
+        child.kill("SIGKILL")
+        await child.exited.catch(() => 0)
+      }
+    }
+    if (halted) rmSync(join(artifacts, "policy-headful.lock"), { force: true })
     await desktop.stop()
   }
 }

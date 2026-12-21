@@ -467,11 +467,13 @@ object KiloCliDataParser {
      */
     fun parseSessionVisibility(raw: JsonElement): SessionVisibilityDto {
         val obj = raw as? JsonObject ?: return SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
-        return when (obj.str("status")) {
+        val status = (obj["status"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        return when (status) {
             "visible" -> {
                 val expires = obj["expiresAt"]
-                val at = (expires as? JsonPrimitive)?.longOrNull
-                if (expires == null || expires == JsonNull || at != null) {
+                if (expires == null) return SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+                val at = (expires as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+                if (at != null && at >= 0) {
                     SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE, at)
                 } else {
                     SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)

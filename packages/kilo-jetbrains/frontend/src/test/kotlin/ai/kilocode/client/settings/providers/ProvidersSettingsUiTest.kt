@@ -1346,20 +1346,23 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
             ),
         )
         rpc.ready = ProviderOAuthReadyDto(attemptID = "attempt+1")
-        val blocked = ProviderSettingsDto(policy = PolicyDto("active", disableClientByok = true))
+        val blocked = ProviderSettingsDto(
+            providers = listOf(provider("openai", "OpenAI")),
+            policy = PolicyDto("active", disableClientByok = true),
+        )
         rpc.callbacksReady.add(CompletableDeferred(ProviderActionResultDto(blocked, error = "policy")))
         val panel = edt { createUi() }
 
         flushUntil { edt { rows(panel).isNotEmpty() } }
         edt { triggerPrimary(panel) }
-        flushUntil { edt { panel.top.isVisible } }
+        flushUntil { edt { panel.top.isVisible && rows(panel).isEmpty() } }
 
         assertEquals("attempt+1", rpc.callbacks.single().attemptID)
         assertEquals(listOf(ProviderOAuthCancelDto("/test", "attempt+1")), rpc.cancels)
         edt {
             assertTrue(text(panel.top).contains("local inference credentials"))
             assertFalse(panel.progress.isVisible)
-            assertFalse(content(panel).isVisible)
+            assertTrue(content(panel).isVisible)
         }
     }
 
@@ -1443,26 +1446,39 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
     fun `test provider restrictions use the existing banner and restore the provider list after refresh`() {
         val policy = PolicyDto("active", disableClientByok = true)
         val personal = KiloAppStateDto(KiloAppStatusDto.READY)
-        val local = providerState(provider("local", "Local"))
+        val local = ProviderSettingsDto(
+            providers = listOf(
+                provider("kilo", "Kilo Gateway"),
+                provider("local", "Local"),
+                provider("openai", "OpenAI"),
+            ),
+            connected = listOf("kilo", "local"),
+        )
         val rpc = installProvider(local)
         val app = KiloAppService(checkNotNull(scope))
         ApplicationManager.getApplication().replaceService(KiloAppService::class.java, app, testRootDisposable)
         app._state.value = personal
         val panel = edt { createUi() }
-        flushUntil { edt { rows(panel).any { it.provider.id == "local" } } }
+        flushUntil { edt { rows(panel).any { it.provider.id == "local" } && rows(panel).any { it.provider.id == "openai" } } }
         val late = CompletableDeferred<ProviderSettingsDto>()
         rpc.states.add(late)
         edt { panel.reload() }
         flushUntil { rpc.stateCalls.size == 2 }
-        rpc.state = ProviderSettingsDto(policy = policy)
+        val restricted = ProviderSettingsDto(providers = local.providers, connected = local.connected, policy = policy)
+        rpc.state = restricted
         app._state.value = personal.copy(policy = policy)
         flushUntil { edt { panel.top.isVisible } }
-        late.complete(local)
+        late.complete(restricted)
         assertTrue(edt { text(panel.top).contains("local inference credentials") })
-        assertFalse(edt { content(panel).isVisible })
+        edt {
+            assertTrue(content(panel).isVisible)
+            assertEquals(setOf("kilo", "local"), rows(panel).map { it.key }.toSet())
+            assertTrue(rows(panel).all { it.section == KiloBundle.message("settings.providers.connected") })
+            assertTrue(rows(panel).all { it.actions.isEmpty() })
+        }
         rpc.state = local
         app._state.value = personal
-        flushUntil { edt { content(panel).isVisible && rows(panel).any { it.provider.id == "local" } } }
+        flushUntil { edt { content(panel).isVisible && rows(panel).any { it.provider.id == "openai" } } }
         assertFalse(edt { panel.top.isVisible })
     }
 

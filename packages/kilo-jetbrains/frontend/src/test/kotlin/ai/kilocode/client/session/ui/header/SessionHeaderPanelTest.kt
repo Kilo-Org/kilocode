@@ -100,10 +100,15 @@ class SessionHeaderPanelTest : SessionControllerTestBase() {
     }
 
     fun `test visibility failure hides dollar cost`() {
-        rpc.visibilityThrows = IllegalStateException("offline")
         val c = promptedHeader()
         val panel = SessionHeaderPanel(c, parent)
+        assertEquals("$0.07", panel.costText())
+        val calls = rpc.visibilityCalls.size
+        rpc.visibilityThrows = IllegalStateException("offline")
+        appRpc.state.value = appRpc.state.value.copy(policy = appRpc.state.value.policy.copy(revision = 7))
+        flush()
 
+        assertTrue(rpc.visibilityCalls.size > calls)
         assertEquals("", panel.costText())
         assertNull(panel.costTip())
         assertEquals("13.7K", panel.inputTokenText())

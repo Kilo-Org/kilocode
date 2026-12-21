@@ -51,10 +51,18 @@ internal class KiloBackendProviderSettingsManager(
         LOG.debug { "provider settings state: start dir=$directory" }
         app.awaitReady()
         val policy = status(directory)
-        if (!policy.credentials) return ProviderSettingsDto(policy = policy)
         val errors = mutableListOf<LoadErrorDto>()
         val providers = load("providers", errors) {
             KiloCliDataParser.parseProviderSettingsProviders(get("/provider?directory=${enc(directory)}"))
+        }
+        if (!policy.credentials) {
+            return ProviderSettingsDto(
+                providers = providers?.first ?: emptyList(),
+                connected = providers?.second ?: emptyList(),
+                defaults = providers?.third ?: emptyMap(),
+                errors = errors,
+                policy = policy,
+            )
         }
         val auth = load("provider_auth", errors) {
             KiloCliDataParser.parseProviderAuth(get("/provider/auth?directory=${enc(directory)}"))
@@ -108,7 +116,18 @@ internal class KiloBackendProviderSettingsManager(
     // Recheck at action time. A custom /models request can carry a key without going through Core.
     private suspend fun restricted(directory: String): ProviderSettingsDto? {
         val policy = status(directory)
-        return if (policy.credentials) null else ProviderSettingsDto(policy = policy)
+        if (policy.credentials) return null
+        val errors = mutableListOf<LoadErrorDto>()
+        val providers = load("providers", errors) {
+            KiloCliDataParser.parseProviderSettingsProviders(get("/provider?directory=${enc(directory)}"))
+        }
+        return ProviderSettingsDto(
+            providers = providers?.first ?: emptyList(),
+            connected = providers?.second ?: emptyList(),
+            defaults = providers?.third ?: emptyMap(),
+            errors = errors,
+            policy = policy,
+        )
     }
 
     private suspend fun mutate(directory: String, update: suspend () -> Unit): ProviderActionResultDto {

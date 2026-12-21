@@ -85,13 +85,17 @@ class KiloBackendHttpClientsTest {
             }
         }
         val http = KiloBackendHttpClients.api("test")
+        val reading = CompletableDeferred<Unit>()
+        KiloBackendHttpClients.beforeBodyRead = { reading.complete(Unit) }
         val job = launch(Dispatchers.IO) { policy(http, server.localPort, "/test") }
         try {
             withTimeout(10_000) { headers.await() }
+            withTimeout(10_000) { reading.await() }
             withTimeout(3_000) { job.cancelAndJoin() }
             assertTrue(job.isCancelled)
             withTimeout(10_000) { closed.await() }
         } finally {
+            KiloBackendHttpClients.beforeBodyRead = null
             job.cancel()
             KiloBackendHttpClients.shutdown(http)
             held.get()?.close()

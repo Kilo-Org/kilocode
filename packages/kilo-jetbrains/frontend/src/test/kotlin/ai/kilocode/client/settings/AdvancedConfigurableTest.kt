@@ -224,7 +224,7 @@ class AdvancedConfigurableTest : BasePlatformTestCase() {
         assertTrue(ui.pumpUntil { edt { !telemetryToggle(root).isEnabled && !telemetryToggle(root).isSelected } })
         val panel = edt { root as SettingsPanel }
         assertTrue(edt { panel.top.isVisible })
-        assertEquals(edt { panel.top.bannerKindForTest() }, SettingsBannerKind.INFO)
+        assertEquals(SettingsBannerKind.INFO, edt { panel.top.bannerKindForTest() })
         edt { cfg.apply() }
         coroutines.drain()
         assertTrue(appRpc.telemetryLevels.isEmpty())

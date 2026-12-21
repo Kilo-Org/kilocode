@@ -10,6 +10,7 @@ import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.session.SessionManager
 import ai.kilocode.client.session.SessionSidePanelManager
 import ai.kilocode.client.session.SessionUi
+import ai.kilocode.client.session.ui.LoadingPanel
 import ai.kilocode.client.session.ui.SessionMessageListPanel
 import ai.kilocode.client.session.ui.header.SessionHeaderPanel
 import ai.kilocode.client.session.ui.prompt.PromptPanel
@@ -33,6 +34,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.DataProvider
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -45,12 +47,15 @@ import com.intellij.openapi.options.newEditor.SettingsDialog
 import com.intellij.openapi.options.newEditor.SettingsEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.util.EnvironmentUtil
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -71,6 +76,7 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.function.Consumer
 import java.util.function.Predicate
 import javax.swing.AbstractButton
@@ -91,24 +97,31 @@ private class HeadfulLabServer(private val project: Project) {
     private val log = Logger.getInstance("KiloPolicyLab")
     private val port = EnvironmentUtil.getValue("KILO_LAB_PORT")?.toIntOrNull() ?: 6335
     private val driver = HeadfulDriver(project)
+    private var server: ServerSocket? = null
 
     fun start() {
-        val server = try {
+        if (server != null) return
+        val socket = try {
             ServerSocket(port, 32, InetAddress.getLoopbackAddress())
         } catch (err: Throwable) {
             log.warn("Kilo policy lab could not bind port $port", err)
             return
         }
+        server = socket
+        Disposer.register(project, Disposable {
+            driver.dispose()
+            runCatching { socket.close() }.onFailure { log.warn("Kilo policy lab close failed", it) }
+        })
         log.info("Kilo policy lab listening on 127.0.0.1:$port")
         thread(isDaemon = true, name = "kilo-policy-lab") {
-            while (!server.isClosed) {
-                val socket = try {
-                    server.accept()
+            while (!socket.isClosed) {
+                val client = try {
+                    socket.accept()
                 } catch (err: Throwable) {
-                    if (!server.isClosed) log.warn("Kilo policy lab accept failed", err)
+                    if (!socket.isClosed) log.warn("Kilo policy lab accept failed", err)
                     break
                 }
-                socket.use { handle(socket) }
+                client.use { handle(it) }
             }
         }
     }
@@ -138,8 +151,10 @@ private class HeadfulLabServer(private val project: Project) {
             }
             val action = text.substringBefore('\t')
             val value = text.substringAfter('\t', "")
+            val timeout = if (action == "ready") 135_000L else 75_000L
+            driver.deadline = System.currentTimeMillis() + timeout
             val data = runCatching {
-                runBlocking { withTimeout(45_000) { driver.command(action, value) } }
+                runBlocking { withTimeout(timeout) { driver.command(action, value) } }
             }.getOrElse { describe(it) }
             respond(output, "KILO_LAB:" + data.entries.joinToString(" ") { (key, value) ->
                 "$key=" + b64(value)
@@ -206,11 +221,36 @@ private class HeadfulDriver(private val project: Project) : Notifications {
     private val dir = checkNotNull(project.basePath)
     private lateinit var workspace: Workspace
     private var connected = false
+    private var subscribed = false
+    @Volatile var deadline: Long = Long.MAX_VALUE
     @Volatile private var challenge: Notification? = null
     @Volatile private var settingsFailure: Throwable? = null
+    @Volatile private var overlaySwitchFailure: Throwable? = null
+    @Volatile private var overlaySwitchJob: Job? = null
+
+    fun dispose() {
+        overlaySwitchJob?.cancel()
+        overlaySwitchJob = null
+    }
 
     override fun notify(notification: Notification) {
         if (notification.title == KiloBundle.message("profile.switchingAccount")) challenge = notification
+    }
+
+    private fun remaining(): Long {
+        if (deadline == Long.MAX_VALUE) return Long.MAX_VALUE
+        return (deadline - System.currentTimeMillis()).coerceAtLeast(0)
+    }
+
+    private fun checkAlive() {
+        check(remaining() > 0) { "IDE command timed out" }
+    }
+
+    private fun pause(millis: Long) {
+        checkAlive()
+        val wait = if (deadline == Long.MAX_VALUE) millis else minOf(millis, remaining())
+        if (wait > 0) Thread.sleep(wait)
+        checkAlive()
     }
 
     private fun <T> edt(block: () -> T): T {
@@ -225,26 +265,34 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             }
         }, ModalityState.any())
         return try {
-            future.get(30, TimeUnit.SECONDS)
+            val wait = if (deadline == Long.MAX_VALUE) 30_000L else minOf(30_000L, remaining().coerceAtLeast(1L))
+            future.get(wait, TimeUnit.MILLISECONDS)
         } catch (err: ExecutionException) {
             throw err.cause ?: err
+        } catch (err: TimeoutException) {
+            throw IllegalStateException("IDE command timed out", err)
         }
     }
 
     private fun awaitEdt(what: String, timeout: Long = 30_000, test: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeout
+        val end = System.currentTimeMillis() + if (deadline == Long.MAX_VALUE) timeout else minOf(timeout, remaining())
         while (true) {
             if (edt(test)) return
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
-            Thread.sleep(100)
+            checkAlive()
+            check(System.currentTimeMillis() < end) { "Timed out waiting for $what" }
+            pause(100)
         }
     }
 
     suspend fun connect(): Map<String, String> {
         check(EnvironmentUtil.getValue("KILO_CLI_UTS_ENVIRONMENT") == "development")
         check(EnvironmentUtil.getValue("KILO_CLI_UTS_DEV_ISSUER")?.startsWith("http://127.0.0.1:") == true)
-        if (!connected) {
+        check(KiloProps.pinned()) { "Kilo plugin CLI must be pinned" }
+        if (!subscribed) {
             ApplicationManager.getApplication().messageBus.connect(project).subscribe(Notifications.TOPIC, this)
+            subscribed = true
+        }
+        if (!connected) {
             val app = service<KiloAppService>()
             app.connect()
             val state = app.state.first {
@@ -299,6 +347,9 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 return emptyMap()
             }
             "dismiss" -> {
+                overlaySwitchJob?.cancel()
+                overlaySwitchJob = null
+                overlaySwitchFailure = null
                 closeSettings()
                 return emptyMap()
             }
@@ -306,12 +357,29 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 val org = service<KiloAppService>().state.value.profile?.organizations
                     ?.firstOrNull { it.name == value }?.id
                     ?: return mapOf("error" to "unknown organization: $value")
-                CoroutineScope(Dispatchers.Default).launch {
-                    runCatching { service<KiloAppService>().setOrganization(org) }
-                        .onFailure { log.warn("Overlay organization switch failed", it) }
+                overlaySwitchFailure = null
+                overlaySwitchJob?.cancel()
+                val job = CoroutineScope(Dispatchers.Default).launch {
+                    try {
+                        val result = service<KiloAppService>().setOrganization(org)
+                        val detail = result.error?.detail?.takeIf { it.isNotBlank() }
+                        if (detail != null) overlaySwitchFailure = IllegalStateException(detail)
+                    } catch (err: CancellationException) {
+                        throw err
+                    } catch (err: Throwable) {
+                        overlaySwitchFailure = err
+                        log.warn("Overlay organization switch failed", err)
+                    }
                 }
-                Thread.sleep(200)
-                return emptyMap()
+                overlaySwitchJob = job
+                val end = System.currentTimeMillis() + 15_000
+                while (challenge == null && job.isActive && System.currentTimeMillis() < end) pause(50)
+                if (challenge == null) {
+                    overlaySwitchFailure?.let { throw it }
+                    if (!job.isActive) throw IllegalStateException("Organization switch ended before a browser challenge")
+                    throw IllegalStateException("Timed out waiting for the organization browser challenge")
+                }
+                return mapOf("pending" to "true")
             }
             "picker" -> {
                 edt {
@@ -319,8 +387,16 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                     val prompt = views.filterIsInstance<PromptPanel>().firstOrNull()
                     checkNotNull(prompt).model.open()
                 }
-                Thread.sleep(250)
+                pause(250)
                 return emptyMap()
+            }
+            "pickerOpen" -> {
+                val open = edt {
+                    val views = manager()?.component?.visible()?.toList().orEmpty()
+                    val prompt = views.filterIsInstance<PromptPanel>().firstOrNull()
+                    prompt?.model?.popupOpenForTest() == true
+                }
+                return mapOf("open" to open.toString())
             }
             "hover" -> {
                 edt {
@@ -331,12 +407,12 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                     val point = shield.locationOnScreen
                     Robot().mouseMove(point.x + shield.width / 2, point.y + shield.height / 2)
                 }
-                Thread.sleep(1_100)
+                pause(1_100)
                 return emptyMap()
             }
             "unhover" -> {
                 edt { Robot().mouseMove(4, 4) }
-                Thread.sleep(100)
+                pause(100)
                 return emptyMap()
             }
             "capture" -> {
@@ -347,7 +423,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                         it.repaint()
                     }
                 }
-                Thread.sleep(120)
+                pause(120)
                 edt {
                     toolWindow()?.component?.let {
                         it.validate()
@@ -425,10 +501,13 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         awaitEdt("active session view", 20_000) {
             manager()?.component?.visible()?.filterIsInstance<SessionUi>()?.any() == true
         }
-        awaitEdt("session ready", 20_000) {
+        awaitEdt("session rendered", 20_000) {
             val views = manager()?.component?.visible()?.toList().orEmpty()
             val prompt = views.filterIsInstance<PromptPanel>().lastOrNull()
-            views.none { it.javaClass.simpleName == "LoadingPanel" } && prompt != null && promptReady(prompt)
+            val ready = prompt == null || promptReady(prompt)
+            val rendered = views.any { it is SessionMessageListPanel } ||
+                views.any { it.javaClass.name.contains("SessionAccountOverlay") }
+            views.none { it is LoadingPanel } && ready && rendered
         }
         awaitEdt("tool window layout", 10_000) { (toolWindow()?.component?.width ?: 0) > 0 }
         edt {
@@ -437,7 +516,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             window.component.validate()
             window.component.repaint()
         }
-        Thread.sleep(150)
+        pause(150)
     }
 
     private fun showWindow() {
@@ -504,8 +583,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
     private fun settingsRoot(): JComponent? = settingsEditor()?.editor
 
     private fun closeSettings() {
-        val editor = edt { settingsEditor() } ?: return
-        val component: Component = editor.editor ?: editor
+        val component = edt { settingsEditor()?.let { it.editor ?: it } } ?: return
         edt { ShowSettingsUtil.getInstance().closeSettings(project, component) }
         awaitEdt("settings dialog to close", 10_000) { settingsEditor() == null }
     }
@@ -557,8 +635,9 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 log.info("Opened settings $id ($seen)")
                 return
             }
+            checkAlive()
             check(System.currentTimeMillis() < deadline) { "Timed out waiting for settings dialog $id ($seen)" }
-            Thread.sleep(100)
+            pause(100)
         }
     }
 

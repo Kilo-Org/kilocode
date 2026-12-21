@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Reusable headful IntelliJ IDEA lab for the JetBrains managed-policy matrix.
 # Pins mirror .kilo/skills/jetbrains-sandbox/script/setup.ts and support native arm64 and x64.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS bun
+FROM oven/bun:1.4.4 AS bun
 
 FROM debian:trixie-slim
 

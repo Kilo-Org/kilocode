@@ -370,6 +370,7 @@ class PermissionViewTest : BasePlatformTestCase() {
         val note = view.managedNoteForTest()
         assertTrue(note.isVisible)
         assertTrue(allText(note).contains("Your organization requires a one-time approval"))
+        assertTrue(allText(view).contains("Your organization requires a one-time approval"))
         assertFalse(textAreas(view).any { it.isVisible && it.text.contains("Your organization requires") })
         assertFalse(rules.isVisible)
         assertFalse(rules.anyDecided())
@@ -385,6 +386,7 @@ class PermissionViewTest : BasePlatformTestCase() {
         view.show(request.copy(id = "next"))
         assertFalse(allText(view).contains("Your organization"))
         assertFalse(note.isVisible)
+        assertNull(note.parent)
         assertTrue(rules.isVisible)
     }
 
