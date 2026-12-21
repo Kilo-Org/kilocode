@@ -32,11 +32,30 @@ export function catalogFailureReason(state: { state: string; reason?: string }):
   return "signed_out"
 }
 
+const accountContextReasons: Record<string, string> = {
+  // Mirrors `blockedContextReasons` in account/serve.ts: the account context exists but work is blocked.
+  organization_access_blocked: "organization_access_blocked",
+  organization_locked: "organization_access_blocked",
+  locked_organization_access_blocked: "organization_access_blocked",
+  personal_account_disabled: "organization_access_blocked",
+  lock_conflict: "organization_access_blocked",
+  locked_elsewhere: "organization_access_blocked",
+  credential_rejected: "unauthorized",
+  policy_unauthorized: "unauthorized",
+  context_unavailable: "unavailable",
+  policy_unavailable: "unavailable",
+  execution_unavailable: "unavailable",
+  credential_scope_mismatch: "account_mismatch",
+  session_scope_changed: "account_mismatch",
+  session_scope_unknown: "account_mismatch",
+  context_changed: "account_mismatch",
+  organization_unknown: "account_mismatch",
+  context_invalid: "invalid_response",
+  policy_invalid: "invalid_response",
+  policy_update_required: "invalid_response",
+}
+
 /** Account-context denial reasons, reduced to the telemetry allowlist without the denial message. */
 export function accountContextFailureReason(reason: string): string {
-  if (reason === "locked_organization_access_blocked") return "organization_access_blocked"
-  if (reason === "credential_rejected" || reason === "policy_unauthorized") return "unauthorized"
-  if (reason === "context_unavailable" || reason === "policy_unavailable" || reason === "execution_unavailable")
-    return "unavailable"
-  return reason
+  return accountContextReasons[reason] ?? reason
 }

@@ -66,8 +66,17 @@ describe("catalogFailureReason", () => {
 
 describe("accountContextFailureReason", () => {
   test("reduces context denial reasons to allowlisted slugs", () => {
+    expect(accountContextFailureReason("organization_locked")).toBe("organization_access_blocked")
+    expect(accountContextFailureReason("personal_account_disabled")).toBe("organization_access_blocked")
+    expect(accountContextFailureReason("lock_conflict")).toBe("organization_access_blocked")
+    expect(accountContextFailureReason("locked_elsewhere")).toBe("organization_access_blocked")
     expect(accountContextFailureReason("locked_organization_access_blocked")).toBe("organization_access_blocked")
     expect(accountContextFailureReason("organization_access_blocked")).toBe("organization_access_blocked")
+    expect(accountContextFailureReason("credential_scope_mismatch")).toBe("account_mismatch")
+    expect(accountContextFailureReason("organization_unknown")).toBe("account_mismatch")
+    expect(accountContextFailureReason("context_changed")).toBe("account_mismatch")
+    expect(accountContextFailureReason("policy_invalid")).toBe("invalid_response")
+    expect(accountContextFailureReason("policy_update_required")).toBe("invalid_response")
     expect(accountContextFailureReason("credential_rejected")).toBe("unauthorized")
     expect(accountContextFailureReason("policy_unauthorized")).toBe("unauthorized")
     expect(accountContextFailureReason("context_unavailable")).toBe("unavailable")
