@@ -801,3 +801,34 @@ test("system utility agents deny tools after configured name override", async ()
     },
   })
 })
+
+for (const [label, config, rules, fallback] of [
+  ["global Allow", { permission: { task: "allow" } }, { "*": "deny" }, "deny"],
+  ["global Deny", { permission: { task: "deny" } }, { "*": "deny" }, "deny"],
+  ["Default", {}, { "*": "deny" }, "deny"],
+  ["agent Allow", { agent: { test: { permission: { task: "allow" } } } }, { "*": "deny" }, "deny"],
+  ["agent Deny", { agent: { test: { permission: { task: "deny" } } } }, { "*": "deny" }, "deny"],
+  ["agent Ask without a wildcard", { agent: { test: { permission: { task: "ask" } } } }, {}, "ask"],
+] as const) {
+  test(`markdown task rules take precedence over ${label}`, async () => {
+    await using tmp = await tmpdir({ config })
+    const task = { ...rules, "allowed-agent": "allow" }
+    await Bun.write(
+      `${tmp.path}/.kilo/agent/test.md`,
+      `---
+mode: primary
+permission:
+  task: ${JSON.stringify(task)}
+---
+Delegate selectively.
+`,
+    )
+    const item = await provideTestInstance({
+      directory: tmp.path,
+      fn: () => load(tmp.path, (svc) => svc.get("test")),
+    })
+    expect(Permission.evaluate("task", "other-agent", item!.permission).action).toBe(fallback)
+    expect(Permission.evaluate("task", "allowed-agent", item!.permission).action).toBe("allow")
+    expect(Permission.disabled(["task"], item!.permission).has("task")).toBe(false)
+  })
+}

@@ -207,12 +207,20 @@ export namespace KilocodeConfig {
       }
 
       const config = configured[name]
-      if (agent.mode === "primary" && config && config.mode !== "primary") {
-        result[name] = mergeDeep(mergeDeep(current, agent), { ...config, mode: config.mode ?? "all" })
-        continue
-      }
+      const merged = mergeDeep(current, agent)
+      const entry =
+        agent.mode === "primary" && config && config.mode !== "primary"
+          ? mergeDeep(merged, { ...config, mode: config.mode ?? "all" })
+          : merged
 
-      result[name] = mergeDeep(current, agent)
+      // The Task dropdown supplies a fallback. Keep Markdown rules in their original match order.
+      const level = config?.permission?.task
+      const task = agent.permission?.task
+      result[name] = entry
+      if (typeof level === "string" && task != null && typeof task === "object") {
+        const rules = Object.hasOwn(task, "*") ? task : { "*": level, ...task }
+        result[name] = { ...entry, permission: { ...entry.permission, task: rules } }
+      }
     }
     return result
   }
