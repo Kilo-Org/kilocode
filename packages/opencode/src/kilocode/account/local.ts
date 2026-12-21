@@ -396,44 +396,48 @@ export async function repairRequiredOrganization(
   const locked = state.lockedOrganizationId !== null
   const requiredKind: OrganizationRequired = locked ? "organization_locked" : "personal_account_disabled"
 
-  let candidate: string | undefined
+  const candidates: string[] = []
+  const addCandidate = (id: string | null | undefined) => {
+    if (id && !candidates.includes(id)) candidates.push(id)
+  }
   if (state.lockedOrganizationId) {
-    if (state.lockedOrganization.status === "available") candidate = state.lockedOrganizationId
+    if (state.lockedOrganization.status === "available") addCandidate(state.lockedOrganizationId)
   } else {
-    const preferred =
-      cachedOrg ??
-      (await withPolicyStore(run, async (store) => store.latestCachedOrganization(grant.sub)).catch(() => undefined))
+    const stored = await withPolicyStore(run, async (store) => ({
+      windowOrg: store.windowOrganization(grant.sub)?.org ?? undefined,
+      cached: cachedOrg ?? store.latestCachedOrganization(grant.sub),
+    })).catch(() => ({ windowOrg: undefined, cached: cachedOrg }))
     const listed = (id: string) =>
       state.organizations.some((item) => item.id === id) &&
       Boolean(profile?.organizations?.some((item) => item.id === id))
-    if (preferred && listed(preferred)) {
-      candidate = preferred
-    } else {
-      const fallback = profile ? defaultOrganizationId(profile) : undefined
-      if (fallback && state.organizations.some((item) => item.id === fallback)) candidate = fallback
-    }
+    if (stored.windowOrg && listed(stored.windowOrg)) addCandidate(stored.windowOrg)
+    if (stored.cached && listed(stored.cached)) addCandidate(stored.cached)
+    const fallback = profile ? defaultOrganizationId(profile) : undefined
+    if (fallback && state.organizations.some((item) => item.id === fallback)) addCandidate(fallback)
   }
 
   let policy: PolicyGrant | undefined
-  if (candidate) {
+  let transientError: unknown
+  for (const candidate of candidates) {
     try {
       const silent = await silentOrganizationPolicy(run, oauth, grant, candidate, signal)
-      if (silent) {
-        try {
-          await verifyOrganizationSelection(candidate, signal)(oauth, grant, silent)
+      if (!silent) continue
+      try {
+        await verifyOrganizationSelection(candidate, signal)(oauth, grant, silent)
+        policy = silent
+        break
+      } catch (error) {
+        if (error instanceof AccountContextError && error.reason === "policy_update_required") {
           policy = silent
-        } catch (error) {
-          if (error instanceof AccountContextError && error.reason === "policy_update_required") {
-            policy = silent
-          } else if (!isOrganizationRefusal(error)) {
-            throw error
-          }
+          break
         }
+        if (!isOrganizationRefusal(error)) transientError ??= error
       }
     } catch (error) {
-      if (!isOrganizationRefusal(error)) throw error
+      if (!isOrganizationRefusal(error)) transientError ??= error
     }
   }
+  if (!policy && transientError !== undefined) throw transientError
 
   return withPolicyStore(run, async (store) => {
     signal.throwIfAborted()

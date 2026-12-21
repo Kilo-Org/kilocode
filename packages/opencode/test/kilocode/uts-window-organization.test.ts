@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
 import { fileCredentials } from "../../src/kilocode/account/file"
-import { accountLocation, type LocalAccount } from "../../src/kilocode/account/local"
+import { accountLocation, repairRequiredOrganization, type LocalAccount } from "../../src/kilocode/account/local"
 import {
   managedAccount,
   organizationScope,
@@ -839,6 +839,297 @@ test("a Personal-allowed account with a cached organization stays on Personal wh
     expect(organizationOf(await win.read())).toBeNull()
     expect(version()).toBe(initial)
     expect(await run(async (store) => store.read())).toEqual({ phase: "active", grant })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a window with its own resolved organization is not blocked by an unhealthy cached organization during load()", async () => {
+  const brokenOrg = randomUUID()
+  const liveOrg = randomUUID()
+  const brokenSid = randomUUID()
+  const brokenPolicy: PolicyGrant = {
+    org: brokenOrg,
+    sub,
+    sid: brokenSid,
+    key,
+    refresh:
+      "kilo_rt_" +
+      Buffer.from(brokenSid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url"),
+  }
+  const root = await mkdtemp(join(tmpdir(), "kilo-v790-healthy-window-"))
+  const dir = join(root, "store")
+  const routed: (string | null)[] = []
+  const policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname
+      if (path === `/api/organizations/${liveOrg}/policy/permission`) {
+        return Response.json(
+          { schema_version: 2, organization_id: liveOrg, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+          { headers: { etag: '"live"' } },
+        )
+      }
+      return new Response(null, { status: 503 })
+    },
+  })
+  try {
+    const oauth: AccountClient = {
+      ...client(env, async () => {
+        throw new Error("Unexpected issuer request")
+      }),
+      async silentPolicy(target, account) {
+        return target === liveOrg ? { ...account, org: target } : undefined
+      },
+      async status() {
+        return true
+      },
+      async profile() {
+        return { profile: { email: "healthy@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
+      },
+      async organizations() {
+        return {
+          state: {
+            status: "available",
+            hasPersonalAccount: false,
+            lockedOrganizationId: null,
+            organizations: [
+              { id: brokenOrg, managed: true },
+              { id: liveOrg, managed: true },
+            ],
+          },
+          profile: {
+            email: "healthy@example.invalid",
+            organizations: [
+              { id: brokenOrg, name: "Broken", role: "member" },
+              { id: liveOrg, name: "Live", role: "member" },
+            ],
+          },
+          account: sub,
+          expiresAt: Date.now() + 60_000,
+        }
+      },
+      async policy(requested) {
+        if (requested.org === brokenOrg) throw new AccountError("Temporary policy outage", "unavailable")
+        return { access: "live-token", expiresAt: Date.now() + 60_000, origin: policyServer.url.origin }
+      },
+      async gateway(_grant, _url, init) {
+        routed.push(new Headers(init.headers).get(HEADER_ORGANIZATIONID))
+        return new Response(null, { status: 204 })
+      },
+    }
+    const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+    const version = () => accountStoreVersion(dir, env)
+    await run(async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant })
+      await store.rememberPolicy(brokenPolicy)
+      await store.cachePolicy(brokenPolicy)
+    })
+
+    const liveWindow = managedAccount(run, version, Date.now, 600_000, { window: true, org: liveOrg })
+    const read = await liveWindow.read(false, true)
+    expect(organizationOf(read)).toBe(liveOrg)
+    await liveWindow.gateway(versionOf(read), "https://gateway.invalid/api/v1/models", {})
+    expect(routed).toEqual([liveOrg])
+  } finally {
+    policyServer.stop(true)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("repair prefers window_default over a stale cached SSO org instead of blocking with organizationRequired", async () => {
+  const staleOrg = randomUUID()
+  const windowOrg = randomUUID()
+  const staleSid = randomUUID()
+  const stalePolicy: PolicyGrant = {
+    org: staleOrg,
+    sub,
+    sid: staleSid,
+    key,
+    refresh:
+      "kilo_rt_" +
+      Buffer.from(staleSid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url"),
+  }
+  const root = await mkdtemp(join(tmpdir(), "kilo-v790-window-default-pref-"))
+  const dir = join(root, "store")
+  const policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      if (new URL(request.url).pathname === `/api/organizations/${windowOrg}/policy/permission`) {
+        return Response.json(
+          {
+            schema_version: 2,
+            organization_id: windowOrg,
+            revision: 1,
+            max_age_seconds: 60,
+            managed: true,
+            policy: {},
+          },
+          { headers: { etag: '"win-org"' } },
+        )
+      }
+      return new Response(null, { status: 403 })
+    },
+  })
+  try {
+    const oauth: AccountClient = {
+      ...client(env, async () => {
+        throw new Error("Unexpected issuer request")
+      }),
+      async silentPolicy(target, account) {
+        return target === windowOrg ? { ...account, org: target } : undefined
+      },
+      async status() {
+        return true
+      },
+      async profile() {
+        return { profile: { email: "multi@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
+      },
+      async organizations() {
+        return {
+          state: {
+            status: "available",
+            hasPersonalAccount: false,
+            lockedOrganizationId: null,
+            organizations: [
+              { id: staleOrg, managed: true },
+              { id: windowOrg, managed: true },
+            ],
+          },
+          profile: {
+            email: "multi@example.invalid",
+            organizations: [
+              { id: staleOrg, name: "Stale SSO", role: "member" },
+              { id: windowOrg, name: "Silent Team", role: "member" },
+            ],
+          },
+          account: sub,
+          expiresAt: Date.now() + 60_000,
+        }
+      },
+      async policy(requested) {
+        if (requested.sid === staleSid) throw new AccountError("Grant inactive", "inactive")
+        return { access: "win-token", expiresAt: Date.now() + 60_000, origin: policyServer.url.origin }
+      },
+    }
+    const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+    const version = () => accountStoreVersion(dir, env)
+    await run(async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant })
+      await store.rememberPolicy(stalePolicy)
+      await store.cachePolicy(stalePolicy)
+      store.rememberWindowOrganization(sub, windowOrg)
+    })
+
+    // Standalone CLI (not window-scoped) repairs via load() and must promote window_default (windowOrg),
+    // not fall into organizationRequired because staleOrg needed SSO consent.
+    const cli = managedAccount(run, version, Date.now, 600_000, { window: false })
+    expect(organizationOf(await cli.read(false, true))).toBe(windowOrg)
+    expect(await run(async (store) => store.read())).toMatchObject({ phase: "active", policy: { org: windowOrg } })
+  } finally {
+    policyServer.stop(true)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("repairRequiredOrganization enforces version/subject fences, handles access_blocked locks, and falls through stale cached grants", async () => {
+  const org = randomUUID()
+  const staleSid = randomUUID()
+  const stalePolicy: PolicyGrant = {
+    org,
+    sub,
+    sid: staleSid,
+    key,
+    refresh:
+      "kilo_rt_" +
+      Buffer.from(staleSid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url"),
+  }
+  const root = await mkdtemp(join(tmpdir(), "kilo-v790-repair-guards-"))
+  const dir = join(root, "store")
+  try {
+    const oauth: AccountClient = {
+      ...client(env, async () => {
+        throw new Error("Unexpected issuer request")
+      }),
+      async silentPolicy() {
+        return undefined
+      },
+      async status() {
+        return true
+      },
+      async profile() {
+        return { profile: { email: "guards@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
+      },
+      async policy() {
+        throw new AccountError("Grant inactive", "inactive")
+      },
+      async organizations() {
+        return {
+          state: {
+            status: "available",
+            hasPersonalAccount: false,
+            lockedOrganizationId: null,
+            organizations: [{ id: org, managed: true }],
+          },
+          profile: { email: "guards@example.invalid", organizations: [{ id: org, name: "SSO", role: "member" }] },
+          account: sub,
+          expiresAt: Date.now() + 60_000,
+        }
+      },
+    }
+    const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+    const version = () => accountStoreVersion(dir, env)
+
+    // 1. Stale cached grant is evicted and repair falls through to organizationRequired.
+    await run(async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant })
+      await store.rememberPolicy(stalePolicy)
+      await store.cachePolicy(stalePolicy)
+    })
+    const v1 = version()
+    if (!v1) throw new Error("expected active store version")
+    const ctx = await oauth.organizations(grant, AbortSignal.timeout(5_000), true)
+    const staleResult = await repairRequiredOrganization(run, oauth, v1, grant, ctx, AbortSignal.timeout(5_000), org)
+    expect(staleResult).toMatchObject({ status: "repaired", organizationRequired: "personal_account_disabled" })
+    expect(await run(async (store) => store.cachedPolicy(org, grant))).toBeUndefined()
+
+    // 2. Stale expectedVersion fence returns unchanged without overwriting a newer store state (e.g. logout/switch).
+    const fenced = await repairRequiredOrganization(run, oauth, v1, grant, ctx, AbortSignal.timeout(5_000))
+    expect(fenced).toEqual({ status: "unchanged" })
+
+    // 3. Locked organization with access_blocked persists organization_locked without calling silentPolicy.
+    await run(async (store) => {
+      store.verify(sub)
+      await store.write({ phase: "active", grant })
+    })
+    const v2 = version()
+    if (!v2) throw new Error("expected active store version")
+    const blockedCtx = {
+      state: {
+        status: "available" as const,
+        hasPersonalAccount: false,
+        lockedOrganizationId: org,
+        lockedOrganization: { name: "Blocked", status: "access_blocked" as const },
+        organizations: [{ id: org, managed: true }],
+      },
+      profile: { email: "guards@example.invalid", organizations: [] },
+      account: sub,
+      expiresAt: Date.now() + 60_000,
+    }
+    const blocked = await repairRequiredOrganization(run, oauth, v2, grant, blockedCtx, AbortSignal.timeout(5_000))
+    expect(blocked).toMatchObject({ status: "repaired", organizationRequired: "organization_locked" })
+    expect(await run(async (store) => store.read())).toMatchObject({
+      phase: "active",
+      organizationRequired: "organization_locked",
+    })
   } finally {
     await rm(root, { recursive: true, force: true })
   }

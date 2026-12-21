@@ -535,7 +535,17 @@ export function managedAccount(
     check()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     check()
-    if (local.version !== null && !local.record.policy && !local.record.organizationRequired && local.cachedOrg) {
+    const selected = await effectiveOrganization(local.record, oauth, signal, check, local.windowDefault)
+    check()
+    // Only repair in load() when this process would otherwise serve an unadmitted Personal selection; a window
+    // running its own resolved organization must never fail on an unrelated cached organization's policy path.
+    if (
+      !selected.policy &&
+      local.version !== null &&
+      !local.record.policy &&
+      !local.record.organizationRequired &&
+      local.cachedOrg
+    ) {
       const context = await oauth.organizations(grant, signal, false)
       check()
       if (!admitted(context.state, null)) {
@@ -551,8 +561,6 @@ export function managedAccount(
         if (repaired.status === "repaired") throw staleRead
       }
     }
-    const selected = await effectiveOrganization(local.record, oauth, signal, check, local.windowDefault)
-    check()
     const organizationRequired = selected.policy ? undefined : local.record.organizationRequired
     return {
       lease: {
@@ -626,7 +634,7 @@ export function managedAccount(
   }
 
   async function read(includeBalance = false, refresh = false): Promise<AccountRead> {
-    for (let retry = 0; retry < 2; retry++) {
+    for (let retry = 0; retry < 3; retry++) {
       const owner = state
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
       // A cancellation whose DELETE reply was lost still holds the attempt: report it as in progress, not as a
