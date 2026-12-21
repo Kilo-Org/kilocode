@@ -513,6 +513,61 @@ try {
     assert(ids.includes("other-3"), "a transcript load must populate a selected session")
     assert(ids.includes("other-4"), "a transcript load must accept later transcript events again")
   })
+  await emit({ type: "messagesLoaded", sessionID: "hidden", messages: [message("hidden-1", "hidden")] })
+  await check("hidden-transcript-not-stored", () => {
+    assert.deepEqual(
+      session().allMessages()["hidden"] ?? [],
+      [],
+      "a provider must drop transcripts for sessions it did not open",
+    )
+  })
+  await emit({
+    type: "sessionToolPartsLoaded",
+    sessionID: "hidden",
+    parts: [
+      {
+        id: "ct1",
+        sessionID: "hidden",
+        messageID: "hm1",
+        type: "tool",
+        tool: "read",
+        state: { status: "completed", input: { filePath: "/a" }, output: "", title: "" },
+      } as never,
+    ],
+  })
+  await emit({
+    type: "sessionToolPartUpdated",
+    sessionID: "hidden",
+    messageID: "hm1",
+    part: {
+      id: "ct2",
+      sessionID: "hidden",
+      messageID: "hm1",
+      type: "tool",
+      tool: "task",
+      metadata: { sessionId: "grand", background: false },
+      state: { status: "running", input: { description: "nested", subagent_type: "general" } },
+    } as never,
+  })
+  await check("compact-tools-visible-without-transcript", () => {
+    const parts = session().getSessionToolParts("hidden")
+    assert.deepEqual(
+      parts.map((item) => item.id),
+      ["ct1", "ct2"],
+      "compact tool summaries must load without a transcript",
+    )
+    assert.deepEqual(session().allMessages()["hidden"] ?? [], [], "compact tools must not load the transcript")
+  })
+  await emit({ type: "sessionToolPartRemoved", sessionID: "hidden", messageID: "hm1", partID: "ct1" })
+  await check("compact-tool-removed", () => {
+    assert.deepEqual(
+      session()
+        .getSessionToolParts("hidden")
+        .map((item) => item.id),
+      ["ct2"],
+      "compact tool removals must update the tool index",
+    )
+  })
 } finally {
   dispose()
   await window.happyDOM.cancelAsync()

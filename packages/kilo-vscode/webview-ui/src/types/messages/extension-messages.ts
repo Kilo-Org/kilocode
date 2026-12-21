@@ -4,7 +4,7 @@ import type { PRComment, PRReactionContent } from "../../../agent-manager/pr/pr-
 import type { PartBatch, PartRemove, PartUpdate } from "../../../../src/shared/stream-messages"
 import type { MarketplaceItem, MarketplaceInstalledMetadata, MarketplaceRelevanceMetadata } from "../marketplace"
 import type { ConnectionState, ServerInfo, SessionStatus } from "./connection"
-import type { FileAttachment, Part } from "./parts"
+import type { FileAttachment, Part, ToolPart } from "./parts"
 import type {
   CloudSessionInfo,
   Message,
@@ -282,6 +282,26 @@ export interface MessagesLoadedMessage {
   cursor?: string
   hasMore?: boolean
   since?: number
+}
+
+export interface SessionToolPartsLoadedMessage {
+  type: "sessionToolPartsLoaded"
+  sessionID: string
+  parts: ToolPart[]
+}
+
+export interface SessionToolPartUpdatedMessage {
+  type: "sessionToolPartUpdated"
+  sessionID: string
+  messageID: string
+  part: ToolPart
+}
+
+export interface SessionToolPartRemovedMessage {
+  type: "sessionToolPartRemoved"
+  sessionID: string
+  messageID: string
+  partID: string
 }
 
 export interface SessionModelUsageLoadedMessage {
@@ -1989,6 +2009,9 @@ export type ExtensionMessage =
   | MessageRemovedMessage
   | DeleteMessageResultMessage
   | MessagesLoadedMessage
+  | SessionToolPartsLoadedMessage
+  | SessionToolPartUpdatedMessage
+  | SessionToolPartRemovedMessage
   | SessionModelUsageLoadedMessage
   | SessionModelUsageChangedMessage
   | SessionDollarsLoadedMessage
