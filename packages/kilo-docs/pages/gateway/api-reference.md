@@ -269,9 +269,14 @@ type ResponsesRequest = {
   instructions?: string
   tools?: object[]
   stream?: boolean
-  // Additional OpenAI Responses API fields are passed through
+  // Additional OpenAI Responses API fields are passed through, except
+  // `store: true` and `previous_response_id`, which are rejected
 }
 ```
+
+{% callout type="warning" %}
+The Responses API is stateless. Requests that include `store: true` or `previous_response_id` are rejected with HTTP `400` (`error_type: "unsupported_field"`). Other additional OpenAI Responses API fields pass through.
+{% /callout %}
 
 ### Response
 
@@ -679,7 +684,7 @@ Retrieve the authenticated account's profile, organization, and balance.
 GET /profile
 ```
 
-Requires authentication. You can authenticate with an API key or with an OAuth access token carrying the `kilo-gateway:profile.read` scope. Calling this endpoint with an inference-only OAuth token returns `403` with `insufficient_scope`. See [OAuth 2.1 for third-party apps](/docs/gateway/oauth) for the profile scope and organization binding rules.
+Requires authentication with a direct interactive-user OAuth 2.1 access token carrying the `kilo-gateway:profile.read` scope. API keys, such as Personal Access Tokens and organization bot keys, are not accepted and return `401` with `invalid_token`. Calling this endpoint with an inference-only OAuth token returns `403` with `insufficient_scope`. See [OAuth 2.1 for third-party apps](/docs/gateway/oauth) for the profile scope and organization binding rules.
 
 ### Response
 
