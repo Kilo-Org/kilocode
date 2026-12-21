@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
 import { constants, lstatSync } from "node:fs"
 import { lstat, mkdir, open, rename } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
@@ -79,34 +79,102 @@ const VAULT_LOCK_WAIT_MS = 10_000
 const ACCOUNT_LOCK_WAIT_MS = 2_000
 const ACCOUNT_LOCK_RETRY_MS = 25
 
+type LockWaiter = { wake: () => void }
+type InProcessLock = { held: boolean; queue: LockWaiter[] }
+const inProcessLocks = new Map<string, InProcessLock>()
+
+/**
+ * Strict FIFO in-process mutex keyed by normalized lock-file path. Prevents concurrent callers inside one
+ * process from starving queued operations while polling SQLite's cross-process lock.
+ */
+async function acquireInProcessLock(lockPath: string, deadline: number, busyMessage: string): Promise<() => void> {
+  const key = resolve(lockPath)
+  let slot = inProcessLocks.get(key)
+  let waited = false
+  if (!slot) {
+    slot = { held: true, queue: [] }
+    inProcessLocks.set(key, slot)
+  } else if (!slot.held) {
+    slot.held = true
+  } else {
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) throw new AccountError(busyMessage, "account_busy")
+    waited = true
+    const currentSlot = slot
+    const { promise, resolve: resolveWait, reject: rejectWait } = Promise.withResolvers<void>()
+    const waiter: LockWaiter = {
+      wake: () => {
+        clearTimeout(timer)
+        resolveWait()
+      },
+    }
+    const timer = setTimeout(() => {
+      const idx = currentSlot.queue.indexOf(waiter)
+      if (idx !== -1) currentSlot.queue.splice(idx, 1)
+      if (!currentSlot.held && currentSlot.queue.length === 0 && inProcessLocks.get(key) === currentSlot) {
+        inProcessLocks.delete(key)
+      }
+      rejectWait(new AccountError(busyMessage, "account_busy"))
+    }, remaining)
+    currentSlot.queue.push(waiter)
+    await promise
+  }
+  const activeSlot = slot
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    const next = activeSlot.queue.shift()
+    if (next) {
+      // Hand off ownership directly while keeping `held = true` so newcomers cannot barge ahead of queued waiters.
+      next.wake()
+    } else {
+      activeSlot.held = false
+      if (inProcessLocks.get(key) === activeSlot) inProcessLocks.delete(key)
+    }
+  }
+  // If handoff arrived via microtask after the waiter's deadline elapsed (before its overdue timer fired),
+  // pass ownership to the next waiter and report the timeout instead of running past `lockTimeoutMs`.
+  if (waited && performance.now() >= deadline) {
+    release()
+    throw new AccountError(busyMessage, "account_busy")
+  }
+  return release
+}
+
 /**
  * Serializes first-time vault-key creation across processes with an OS-enforced SQLite immediate transaction lock.
  * The kernel releases the lock automatically if a holder exits or crashes, so there are no stale-lock races.
  */
 export async function withVaultKeyLock<T>(vault: string, run: () => Promise<T>): Promise<T> {
-  await privateDirectory(vault)
   const lockPath = join(vault, ".key.lock.sqlite")
-  await protect(lockPath)
-  const db = openDb(lockPath)
-  const deadline = Date.now() + VAULT_LOCK_WAIT_MS
+  const busyMessage = "Another Kilo process is creating the account vault key"
+  const deadline = performance.now() + VAULT_LOCK_WAIT_MS
+  const releaseInProcess = await acquireInProcessLock(lockPath, deadline, busyMessage)
   try {
-    db.run("PRAGMA journal_mode = DELETE")
-    for (;;) {
-      try {
-        db.run("BEGIN IMMEDIATE")
-        break
-      } catch (error) {
-        if (Date.now() > deadline)
-          throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
-        const message = error instanceof Error ? error.message : String(error)
-        if (!message.includes("SQLITE_BUSY") && !message.includes("database is locked")) throw error
-        await sleep(25)
+    await privateDirectory(vault)
+    await protect(lockPath)
+    const db = openDb(lockPath)
+    try {
+      db.run("PRAGMA journal_mode = DELETE")
+      for (;;) {
+        try {
+          db.run("BEGIN IMMEDIATE")
+          break
+        } catch (error) {
+          if (performance.now() >= deadline) throw new AccountError(busyMessage, "account_busy")
+          const message = error instanceof Error ? error.message : String(error)
+          if (!message.includes("SQLITE_BUSY") && !message.includes("database is locked")) throw error
+          await sleep(ACCOUNT_LOCK_RETRY_MS)
+        }
       }
+      return await run()
+    } finally {
+      // This database holds no writes; closing ends the immediate transaction and releases the OS lock without masking run().
+      db.close()
     }
-    return await run()
   } finally {
-    // This database holds no writes; closing ends the immediate transaction and releases the OS lock without masking run().
-    db.close()
+    releaseInProcess()
   }
 }
 
@@ -251,105 +319,113 @@ export async function withAccountStore<T>(
   select?: (saved: AccountBackend | null) => Promise<{ name: AccountBackend; factory: KeyringFactory }>,
   lockTimeoutMs = ACCOUNT_LOCK_WAIT_MS,
 ) {
-  if (process.platform === "win32") windowsAccountDirectory(dir, true)
-  else {
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-    const stat = await lstat(dir)
-    if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-      throw new AccountError("Kilo account directory is not private", "store_unavailable")
-    }
-  }
   const lockPath = join(dir, env + ".lock.sqlite")
-  await protect(lockPath)
-  using lock = openDb(lockPath)
-  // Poll with async yields instead of a synchronous SQLite busy_timeout so lock contention never stalls the event loop.
-  lock.run("PRAGMA busy_timeout = 0")
+  const busyMessage = "Another Kilo account operation is running"
   const boundedTimeout = Number.isFinite(lockTimeoutMs) && lockTimeoutMs >= 0 ? lockTimeoutMs : ACCOUNT_LOCK_WAIT_MS
   const deadline = performance.now() + boundedTimeout
-  let attempts = 0
-  while (true) {
-    if (attempts > 0 && performance.now() >= deadline) {
-      throw new AccountError("Another Kilo account operation is running", "account_busy")
-    }
-    attempts++
-    try {
-      lock.run("BEGIN IMMEDIATE")
-      break
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")) throw error
-      if (performance.now() >= deadline) {
-        throw new AccountError("Another Kilo account operation is running", "account_busy")
-      }
-      await sleep(ACCOUNT_LOCK_RETRY_MS)
-    }
-  }
+  const releaseInProcess = await acquireInProcessLock(lockPath, deadline, busyMessage)
   try {
-    // Keep the lifetime lock separate from metadata so pointer commits never release it.
-    const metadataPath = join(dir, env + ".keyring.sqlite")
-    await privateMetadata(metadataPath)
-    await quarantineForeignMetadata(metadataPath)
-    await protect(metadataPath)
-    using metadata = openDb(metadataPath)
-    metadata.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
-    metadata.exec(
-      "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
-        "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
-        "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
-        "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
-        "CREATE TABLE IF NOT EXISTS window_default (id INTEGER PRIMARY KEY CHECK (id = 1), sub TEXT NOT NULL, org TEXT) STRICT;" +
-        "INSERT OR IGNORE INTO account (id) VALUES (1);",
-    )
-    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
-      metadata.run("ALTER TABLE account ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0")
-    }
-    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()) {
-      metadata.run("ALTER TABLE account ADD COLUMN verified_sub TEXT")
-    }
-    if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'backend'").get()) {
-      metadata.run("ALTER TABLE account ADD COLUMN backend TEXT")
-    }
-    if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
-      // One statement: an interrupted upgrade cannot add the column and then skip the backfill. The shipping base
-      // wrote every retired handle to native custody before rows recorded their backend.
-      metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT DEFAULT 'native'")
-    }
-    if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'stored'").get()) {
-      metadata.run("ALTER TABLE policy_revocations ADD COLUMN stored INTEGER NOT NULL DEFAULT 0")
-    }
-    if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'publication_version'").get()) {
-      metadata.run("ALTER TABLE policy_revocations ADD COLUMN publication_version TEXT")
-    }
-    // A foreign-backend row in an otherwise v1 database cannot be parsed by the custody
-    // schemas below; drop only those rows (a foreign-schema database was quarantined whole
-    // above, with its rows preserved).
-    metadata.run("DELETE FROM retired WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
-    metadata.run("DELETE FROM policy_revocations WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
-    let factory = native
-    let backendName: AccountBackend | null = null
-    let chosenBackend: AccountBackend | undefined
-    let resolve = async (_backend: AccountBackend | null): Promise<KeyringFactory> => native
-    if (select) {
-      const row = Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get())
-      // Pre-upgrade handles were written to the native store; never infer that from a probe.
-      let saved = row.backend
-      if (row.handle && saved === null) {
-        saved = "native"
-        metadata.run("UPDATE account SET backend = ? WHERE id = 1", [saved])
+    if (process.platform === "win32") windowsAccountDirectory(dir, true)
+    else {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      const stat = await lstat(dir)
+      if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+        throw new AccountError("Kilo account directory is not private", "store_unavailable")
       }
-      const chosen = await select(saved)
-      factory = chosen.factory
-      backendName = chosen.name
-      resolve = async (backend) =>
-        backend === null || backend === chosen.name ? chosen.factory : (await select(backend)).factory
-      // A read of an empty store must not pin custody: a keyring that exists now may be gone at first sign-in.
-      // Choose the backend when a new enrollment writes its record, and keep an existing record's backend exactly.
-      if (row.handle) {
-        if (row.backend === null) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [chosen.name])
-      } else if (row.backend === null) chosenBackend = chosen.name
     }
-    return await fn(credentialStore(metadata, metadataPath, env, factory, backendName, chosenBackend, resolve))
+    await protect(lockPath)
+    using lock = openDb(lockPath)
+    // Poll with async yields instead of a synchronous SQLite busy_timeout so lock contention never stalls the event loop.
+    lock.run("PRAGMA busy_timeout = 0")
+    let attempts = 0
+    while (true) {
+      if (attempts > 0 && performance.now() >= deadline) {
+        throw new AccountError(busyMessage, "account_busy")
+      }
+      attempts++
+      try {
+        lock.run("BEGIN IMMEDIATE")
+        break
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")) throw error
+        if (performance.now() >= deadline) {
+          throw new AccountError(busyMessage, "account_busy")
+        }
+        await sleep(ACCOUNT_LOCK_RETRY_MS)
+      }
+    }
+    try {
+      // Keep the lifetime lock separate from metadata so pointer commits never release it.
+      const metadataPath = join(dir, env + ".keyring.sqlite")
+      await privateMetadata(metadataPath)
+      await quarantineForeignMetadata(metadataPath)
+      await protect(metadataPath)
+      using metadata = openDb(metadataPath)
+      metadata.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
+      metadata.exec(
+        "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
+          "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
+          "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
+          "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
+          "CREATE TABLE IF NOT EXISTS window_default (id INTEGER PRIMARY KEY CHECK (id = 1), sub TEXT NOT NULL, org TEXT) STRICT;" +
+          "INSERT OR IGNORE INTO account (id) VALUES (1);",
+      )
+      if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
+        metadata.run("ALTER TABLE account ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0")
+      }
+      if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'verified_sub'").get()) {
+        metadata.run("ALTER TABLE account ADD COLUMN verified_sub TEXT")
+      }
+      if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'backend'").get()) {
+        metadata.run("ALTER TABLE account ADD COLUMN backend TEXT")
+      }
+      if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
+        // One statement: an interrupted upgrade cannot add the column and then skip the backfill. The shipping base
+        // wrote every retired handle to native custody before rows recorded their backend.
+        metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT DEFAULT 'native'")
+      }
+      if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'stored'").get()) {
+        metadata.run("ALTER TABLE policy_revocations ADD COLUMN stored INTEGER NOT NULL DEFAULT 0")
+      }
+      if (
+        !metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'publication_version'").get()
+      ) {
+        metadata.run("ALTER TABLE policy_revocations ADD COLUMN publication_version TEXT")
+      }
+      // A foreign-backend row in an otherwise v1 database cannot be parsed by the custody
+      // schemas below; drop only those rows (a foreign-schema database was quarantined whole
+      // above, with its rows preserved).
+      metadata.run("DELETE FROM retired WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
+      metadata.run("DELETE FROM policy_revocations WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
+      let factory = native
+      let backendName: AccountBackend | null = null
+      let chosenBackend: AccountBackend | undefined
+      let resolve = async (_backend: AccountBackend | null): Promise<KeyringFactory> => native
+      if (select) {
+        const row = Metadata.parse(metadata.query("SELECT * FROM account WHERE id = 1").get())
+        // Pre-upgrade handles were written to the native store; never infer that from a probe.
+        let saved = row.backend
+        if (row.handle && saved === null) {
+          saved = "native"
+          metadata.run("UPDATE account SET backend = ? WHERE id = 1", [saved])
+        }
+        const chosen = await select(saved)
+        factory = chosen.factory
+        backendName = chosen.name
+        resolve = async (backend) =>
+          backend === null || backend === chosen.name ? chosen.factory : (await select(backend)).factory
+        // A read of an empty store must not pin custody: a keyring that exists now may be gone at first sign-in.
+        // Choose the backend when a new enrollment writes its record, and keep an existing record's backend exactly.
+        if (row.handle) {
+          if (row.backend === null) metadata.run("UPDATE account SET backend = ? WHERE id = 1", [chosen.name])
+        } else if (row.backend === null) chosenBackend = chosen.name
+      }
+      return await fn(credentialStore(metadata, metadataPath, env, factory, backendName, chosenBackend, resolve))
+    } finally {
+      lock.run("ROLLBACK")
+    }
   } finally {
-    lock.run("ROLLBACK")
+    releaseInProcess()
   }
 }
 

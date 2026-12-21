@@ -31,7 +31,12 @@ data class KiloWorkspaceStateDto(
     val error: String? = null,
     val errors: List<LoadErrorDto> = emptyList(),
     val warnings: List<ConfigWarningDto> = emptyList(),
-)
+    val policy: PolicyDto = PolicyDto(),
+) {
+    // During reconnect the pending list can arrive before the new scope's status.
+    fun automatic(app: KiloAppStateDto): Boolean = status == KiloWorkspaceStatusDto.READY &&
+        app.status == KiloAppStatusDto.READY && policy.automatic && app.policy.automatic
+}
 
 @Serializable
 data class ModelsWorkspaceDto(

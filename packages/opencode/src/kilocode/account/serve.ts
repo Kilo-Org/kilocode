@@ -444,13 +444,13 @@ export function managedAccount(
           const organization = policy?.org
           const projection = project(profile, projectedVersion(version, organization), organization)
           // Drop any preference bound to an earlier session (e.g. after external sign-out) and any unbound
-          // window preference left behind across a restart on an ordinary sign-in; preserve explicit
-          // non-window overrides and unbound reconnect workspace preferences.
+          // window preference unless reconnect verified the same prior subject; preserve explicit non-window
+          // overrides and verified same-account reconnect workspace preferences.
           if (
             preference &&
             (preference.sub !== undefined
               ? preference.sub !== grant.sub || preference.sid !== grant.sid
-              : scope.window && !reconnect)
+              : scope.window && (!reconnect || prior === null))
           ) {
             preference = undefined
             resolved = undefined

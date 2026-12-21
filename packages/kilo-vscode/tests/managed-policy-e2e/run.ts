@@ -8,7 +8,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { createServer } from "node:net"
@@ -17,9 +16,22 @@ import { dirname, join, resolve } from "node:path"
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } from "@vscode/test-electron"
 import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright-core"
 import { verify } from "../../script/verify-vsix"
-import { organizationID, sideEffect, startManagedPolicyFixture, type ManagedPolicyFixture } from "./fixture"
-import { clearPolicyCache, prepareWorkspace } from "./fixture"
-import { buildChatScenarios, buildUiScenarios, type ChatScenario, type ChatSession, type UiScenario } from "./scenarios"
+import {
+  clearPolicyCache,
+  organizationID,
+  prepareWorkspace,
+  sideEffect,
+  startManagedPolicyFixture,
+  type ManagedPolicyFixture,
+} from "./fixture"
+import {
+  buildChatScenarios,
+  buildUiScenarios,
+  reload,
+  type ChatScenario,
+  type ChatSession,
+  type UiScenario,
+} from "./scenarios"
 import { filterScenarios, parseSelector, validateSelector } from "./selector"
 
 const packageRoot = resolve(import.meta.dir, "../..")
@@ -429,6 +441,10 @@ function writeSettings(userData: string) {
   )
 }
 
+function initialize(workspace: string, root: string) {
+  prepareWorkspace(workspace, root)
+  Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
+}
 function launch(input: {
   executable: string
   workspace: string
@@ -669,7 +685,7 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
     ]) {
       mkdirSync(path, { recursive: true })
     }
-    prepareWorkspace(workspace, root)
+    initialize(workspace, root)
     writeSettings(userData)
     const fixture = startManagedPolicyFixture({ home, workspace, options: scenario.fixture })
     fixtureRef = fixture
@@ -751,7 +767,7 @@ async function runUiScenario(scenario: UiScenario, executable: string, extension
         }
         const matched = text.match(scenario.expect.tooltip)?.[0]
         observed.push(`tooltip: ${matched ?? text.slice(-400)}`)
-        if (!matched && !scenario.expect.tooltip.test(label)) {
+        if (!matched && !scenario.expect.tooltip.test(label ?? "")) {
           throw new Error(`Tooltip ${scenario.expect.tooltip} not found; aria-label=${label}; body=${text.slice(-600)}`)
         }
       }
@@ -1211,7 +1227,7 @@ async function runChatScenarios(
     ]) {
       mkdirSync(path, { recursive: true })
     }
-    prepareWorkspace(workspace, root)
+    initialize(workspace, root)
     writeSettings(userData)
     const fixture =
       session === "local-permissions"
@@ -1238,7 +1254,7 @@ async function runChatScenarios(
     await enroll(fixture, workspace)
     loggedIn = true
     clearPolicyCache(home)
-    const sessionEnv =
+    const sessionEnv: Record<string, string> =
       session === "apply-patch"
         ? { KILO_E2E_LLM_URL: `${fixture.serverBase}/api/v1` }
         : session === "code-mode"
@@ -1500,39 +1516,31 @@ async function runChatScenarios(
   }
 }
 
-const RELOAD_SCENARIOS = [
-  { id: "RL-01-reload-policy-ui", group: "RELOAD" },
-  { id: "RL-02-reload-dollars", group: "RELOAD" },
-  { id: "RL-03-policy-revision-mid-prompt", group: "RELOAD" },
-  { id: "RL-04-reload-unrestricted", group: "RELOAD" },
-] as const
-
 async function runReloadScenarios(
   selectedIds: Set<string>,
   executable: string,
   extensions: string,
 ): Promise<CaseResult[]> {
   const results: CaseResult[] = []
-  for (const scenario of RELOAD_SCENARIOS) {
+  for (const scenario of reload) {
     if (!selectedIds.has(scenario.id)) continue
-    results.push(await runReloadScenario(scenario.id, executable, extensions))
+    results.push(await runReloadScenario(scenario, executable, extensions))
   }
   return results
 }
 
 // eslint-disable-next-line complexity
-async function runReloadScenario(id: string, executable: string, extensions: string): Promise<CaseResult> {
+async function runReloadScenario(
+  scenario: (typeof reload)[number],
+  executable: string,
+  extensions: string,
+): Promise<CaseResult> {
+  const id = scenario.id
+  const title = scenario.title
   const uiProbe = id === "RL-01-reload-policy-ui"
   const dollarsProbe = id === "RL-02-reload-dollars"
   const revisionProbe = id === "RL-03-policy-revision-mid-prompt"
   const unrestrictedProbe = id === "RL-04-reload-unrestricted"
-  const title = uiProbe
-    ? "/reload refreshes provider settings, auto-approve state, and model picker"
-    : dollarsProbe
-      ? "/reload refreshes session dollar visibility from policy"
-      : revisionProbe
-        ? "Pending permission approval is rejected after a policy revision"
-        : "/reload refreshes the unrestricted-mode tooltip"
   const expected = uiProbe
     ? "settings notice, auto-approve shield state, and model picker refresh in both directions"
     : dollarsProbe
@@ -1583,7 +1591,7 @@ async function runReloadScenario(id: string, executable: string, extensions: str
     ]) {
       mkdirSync(path, { recursive: true })
     }
-    prepareWorkspace(workspace, root)
+    initialize(workspace, root)
     writeSettings(userData)
     const fixture = startManagedPolicyFixture({ home, workspace, options: { byok: uiProbe } })
     fixtureRef = fixture
@@ -1979,7 +1987,7 @@ const placeholder = {
 }
 const uiAll = buildUiScenarios().map((scenario) => ({ id: scenario.id, group: "CFG", scenario }))
 const chatAll = buildChatScenarios(placeholder)
-const reloadAll = RELOAD_SCENARIOS.map((scenario) => ({ id: scenario.id, group: scenario.group }))
+const reloadAll = reload.map((scenario) => ({ id: scenario.id, group: "RELOAD" as const }))
 validateSelector(tokens, [...uiAll, ...chatAll, ...reloadAll])
 const uiScenarios = filterScenarios(uiAll, tokens).map((entry) => entry.scenario)
 const selectedChatScenarios = filterScenarios(chatAll, tokens)

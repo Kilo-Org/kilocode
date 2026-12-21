@@ -474,6 +474,7 @@ async function setupFixture(input: {
     mkdirSync(dir, { recursive: true })
   }
   prepareWorkspace(workspace, root)
+  Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
   const fixture = startManagedPolicyFixture({ home, workspace, options: input.options })
   fixture.setProfile(input.profile ?? { hasPersonalAccount: true })
   fixture.setPolicy({ kind: "document" })

@@ -245,7 +245,8 @@ class ManualRetentionRealCliTest {
         override suspend fun confirmLogin(attemptID: String?): ProfileSyncDto = unused()
         override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto = unused()
         override suspend fun logout(): Boolean = unused()
-        override suspend fun setOrganization(organizationId: String?): ProfileSyncDto = unused()
+        override suspend fun setOrganization(organizationId: String?): Flow<ProfileSyncDto> = unused()
+        override suspend fun cancelOrganization(attemptID: String): Boolean = unused()
         override suspend fun refreshAccount(): ProfileSyncDto = unused()
         override suspend fun captureTelemetry(capture: TelemetryCaptureDto): Unit = unused()
 

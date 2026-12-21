@@ -202,6 +202,13 @@ internal class LoggedInProfileUi(
             // currentOrgId reflects the last profile applied by applyOrganizations.
             // applying=true during model/selection changes prevents re-entry here.
             if (orgId == currentOrgId) return@addActionListener
+            // Leave the confirmed scope selected while Core is waiting for consent.
+            applying = true
+            try {
+                combo.selectedIndex = comboKeys.indexOfFirst { it.first == currentOrgId }
+            } finally {
+                applying = false
+            }
             organization(orgId)
         }
         addToTop(content)
@@ -376,7 +383,7 @@ internal class LoggedInProfileUi(
 
         // An unavailable context can carry neither organizations nor a personal account: the
         // model is then empty, and deselecting (-1) is the only legal index left.
-        val target = if (keys.isEmpty()) -1 else keys.indexOfFirst { it.first == profile.currentOrgId }.takeIf { it >= 0 } ?: 0
+        val target = keys.indexOfFirst { it.first == profile.currentOrgId }
 
         currentOrgId = profile.currentOrgId
 
@@ -391,6 +398,7 @@ internal class LoggedInProfileUi(
             applying = false
         }
 
+        combo.isEnabled = keys.any { it.first != profile.currentOrgId }
         val show = orgs.isNotEmpty()
         if (combo.isVisible != show) {
             combo.isVisible = show

@@ -88,6 +88,7 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.io.IOException
+import java.net.HttpURLConnection.HTTP_CONFLICT
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -961,18 +962,17 @@ class KiloBackendHostedManager(
         directory: String,
         organizationID: String?,
         reply: PermissionReplyDto,
-    ) {
+    ): Boolean {
         val session = permissionOwner[requestId] ?: findOwner(requestId, directory, question = false)
         // The hosted transport accepts the decision and its message only; the human-answered flag is
         // a local CLI field with no hosted equivalent, and sending it would be rejected.
         val body = KiloCliDataParser.buildPermissionReplyJson(reply.copy(interactive = false))
         if (session != null) {
-            attached(session, organizationID) { attachment ->
+            return attached(session, organizationID) { attachment ->
                 post("/permission/$requestId/reply?workspace=${encode(attachment.id)}", body, "replyPermission")
             }
-            return
         }
-        postToWorkspace(directory, "/permission/$requestId/reply", body, "replyPermission", organizationID)
+        return postToWorkspace(directory, "/permission/$requestId/reply", body, "replyPermission", organizationID)
     }
 
     suspend fun replyQuestion(
@@ -1638,14 +1638,13 @@ class KiloBackendHostedManager(
         body: String,
         op: String,
         organizationID: String?,
-    ) {
+    ): Boolean {
         val ref = HostedWorkspaceRefDto.parse(directory) ?: throw IllegalArgumentException("Not a hosted workspace")
         val candidate = attachments.values.firstOrNull { it.ref == ref }?.session
         if (candidate != null) {
-            attached(candidate, organizationID) { attachment ->
+            return attached(candidate, organizationID) { attachment ->
                 post("$path?workspace=${encode(attachment.id)}", body, op)
             }
-            return
         }
         throw IllegalStateException("No hosted session attachment for $op")
     }
@@ -1665,7 +1664,7 @@ class KiloBackendHostedManager(
         }
     }
 
-    private fun post(path: String, body: String, op: String) {
+    private fun post(path: String, body: String, op: String): Boolean {
         val client = http ?: throw IllegalStateException("Hosted session manager not started")
         val url = base ?: throw IllegalStateException("Hosted session manager not started")
         val request = Request.Builder()
@@ -1679,8 +1678,10 @@ class KiloBackendHostedManager(
                     throw HostedHttpException(response.code, "$op failed: HTTP ${response.code}")
                 }
                 log.warn("hosted $op failed: HTTP ${response.code}")
+                if (response.code == HTTP_CONFLICT) refused(raw)
                 throw RuntimeException("$op failed: HTTP ${response.code}${raw?.let { ": ${it.take(200)}" }.orEmpty()}")
             }
+            return !path.startsWith("/permission/") || response.body.string().trim() == "true"
         }
     }
 

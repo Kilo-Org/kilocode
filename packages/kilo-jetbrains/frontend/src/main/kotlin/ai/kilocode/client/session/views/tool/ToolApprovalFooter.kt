@@ -17,7 +17,7 @@ interface ApprovalReasonTarget {
     fun syncApprovalReason(visible: Boolean): Boolean
 }
 
-class ToolApprovalFooter : Stack(StackAxis.HORIZONTAL, UiStyle.Gap.sm()) {
+open class ApprovalFooterNote : Stack(StackAxis.HORIZONTAL, UiStyle.Gap.sm()) {
     private val glyph = JBLabel(SessionViewIcons.shield)
     private val label = PlainLabel()
 
@@ -28,13 +28,12 @@ class ToolApprovalFooter : Stack(StackAxis.HORIZONTAL, UiStyle.Gap.sm()) {
     }
 
     @RequiresEdt
-    fun update(tool: Tool, visible: Boolean): Boolean {
-        val note = if (visible) describeToolApproval(tool.approval) else null
+    fun updateNote(note: String?): Boolean {
         var changed = false
         changed = setVisible(this, note != null) || changed
         changed = setVisible(glyph, note != null) || changed
         changed = setVisible(label, note != null) || changed
-        changed = setText(label, note?.text.orEmpty()) || changed
+        changed = setText(label, note.orEmpty()) || changed
         return changed
     }
 
@@ -46,6 +45,14 @@ class ToolApprovalFooter : Stack(StackAxis.HORIZONTAL, UiStyle.Gap.sm()) {
         changed = setForeground(label, SessionUiStyle.Text.Secondary.foreground()) || changed
         changed = setForeground(glyph, SessionUiStyle.Text.Secondary.foreground()) || changed
         return changed
+    }
+}
+
+class ToolApprovalFooter : ApprovalFooterNote() {
+    @RequiresEdt
+    fun update(tool: Tool, visible: Boolean): Boolean {
+        val note = if (visible) describeToolApproval(tool.approval) else null
+        return updateNote(note?.text)
     }
 }
 

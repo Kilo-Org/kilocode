@@ -4,6 +4,8 @@ import ai.kilocode.backend.cli.CliServer
 import ai.kilocode.backend.cli.KiloBackendCliManager
 import ai.kilocode.backend.cli.KiloBackendHttpClients
 import ai.kilocode.backend.cli.KiloCliDataParser
+import ai.kilocode.backend.cli.policy
+import ai.kilocode.backend.cli.unavailable
 import ai.kilocode.backend.cli.ResponseFailure
 import ai.kilocode.backend.cli.bodyName
 import ai.kilocode.backend.cli.bodySummary
@@ -30,10 +32,10 @@ import ai.kilocode.rpc.dto.DeviceAuthDto
 import ai.kilocode.rpc.dto.ConfigPatchDto
 import ai.kilocode.rpc.dto.HealthDto
 import ai.kilocode.rpc.dto.ManagedAccountStateDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.ManagedAccountWire
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
-import com.intellij.openapi.components.service
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -49,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -120,6 +123,8 @@ class KiloBackendAppService private constructor(
         private const val READY_TIMEOUT_MS = 120_000L
         /** Sign-out must not wait on a stalled CLI; matches the provider-settings call bound. */
         private const val DISPOSE_TIMEOUT_SECONDS = 15L
+        private const val CANCEL_TIMEOUT_SECONDS = 5L
+        private const val HTTP_RATE_LIMITED = 429
 
         /** Sign-out waits at most this long for the lifecycle mutex before dropping state alone. */
         private const val CLOSE_TIMEOUT_MS = 5_000L
@@ -160,6 +165,11 @@ class KiloBackendAppService private constructor(
     private var profileSignedOut = false
     // Guarded by loadLock. A failed projection read cannot change the mode of a live CLI.
     private var managedModeTransport: OkHttpClient? = null
+    // Guarded by loadLock. Bumped on every account-context change so stale policy reads are
+    // discarded; policyReloadGeneration records the context change that already reloaded
+    // workspaces, so that context's first policy publication must not reload them again.
+    private var policyGeneration = 0L
+    private var policyReloadGeneration: Long? = null
 
     private val _appState = MutableStateFlow<KiloAppState>(KiloAppState.Disconnected)
     val appState: StateFlow<KiloAppState> = _appState.asStateFlow()
@@ -274,7 +284,7 @@ class KiloBackendAppService private constructor(
                     log.info("retry: rerunning migration detection")
                     load()
                 }
-                is KiloAppState.Ready -> Unit
+                is KiloAppState.Ready -> if (!current.data.policy.available) refreshPolicy()
                 is KiloAppState.Error -> {
                     val load = current.errors.none { it.resource == "connection" }
                     if (load && connection.api != null) {
@@ -360,11 +370,15 @@ class KiloBackendAppService private constructor(
 
     suspend fun setTelemetryLevel(enabled: Boolean): KiloAppState = telemetryLock.withLock {
         val connected = connection.state.value as? ConnectionState.Connected ?: throw IllegalStateException("Not connected")
-        val http = connection.apiClient ?: throw IllegalStateException("Not connected")
+        val http = checkNotNull(connection.apiClient) { "Not connected" }
         requireReady()
-        val level = KiloBackendTelemetry(log).setLevel(http, connected.port, enabled)
-        log.info("Telemetry level saved: requested=$enabled effective=$level")
-        publishTelemetry(connected, level)
+        val (revision, generation) = synchronized(loadLock) { accounts.revision to policyGeneration }
+        val status = policy(http, connected.port)
+        checkAccountRead(revision)
+        val level = status.telemetry && KiloBackendTelemetry(log).setLevel(http, connected.port, enabled)
+        publishTelemetry(connected, level, status, revision, generation)
+        // An effective off state is not a receipt for a persisted opt-out.
+        if (!status.available) throw LoadFailure(LoadError("telemetry", detail = status.reason))
         _appState.value
     }
 
@@ -540,6 +554,8 @@ class KiloBackendAppService private constructor(
                     }
 
                     ensureActive()
+                    val status = policy(checkNotNull(accountTransport), connection.port)
+                    ensureActive()
                     val loadedConfig = checkNotNull(cfg)
                     config = loadedConfig
                     notifications = notifs
@@ -550,13 +566,10 @@ class KiloBackendAppService private constructor(
                     activity.start(sessions.statuses, { id -> hosted.directory(id) ?: sessions.sessionDirectory(id) }, chat.events)
                     workspaces.start(connection.api!!, connection.apiClient!!, connection.port, connection.events)
                     startWatchingGlobalSseEvents()
-                    captureBackend("Backend Connected", mapOf("portKnown" to "true"))
-                    captureLoad("Backend Load Completed", start, mapOf(
-                        "profileStatus" to if (prof != null) "loaded" else "not_logged_in",
-                        "migrationRequired" to "false",
-                    ))
                     synchronized(loadLock) {
-                        if (connection.apiClient === accountTransport && accounts.canPublish(accountRead)) {
+                        // Publishing the profile itself may advance the account revision.
+                        val current = connection.apiClient === accountTransport && accounts.canPublish(accountRead)
+                        if (current) {
                             profileAuthority?.let(::updateManagedAccount)
                             if (matchesProfile(profileVersion, signedOut, profileAuthority)) {
                                 profile = prof
@@ -571,8 +584,14 @@ class KiloBackendAppService private constructor(
                             managedAccount = managedAccount,
                             managedReconnectEligible = managedReconnectEligible,
                             profileSignedOut = profileSignedOut,
+                            policy = if (current) status else unavailable,
                         ))
                     }
+                    captureBackend("Backend Connected", mapOf("portKnown" to "true"))
+                    captureLoad("Backend Load Completed", start, mapOf(
+                        "profileStatus" to if (prof != null) "loaded" else "not_logged_in",
+                        "migrationRequired" to "false",
+                    ))
                     log.info(
                         "Application snapshot: profile=${if (prof != null) "loaded" else "not_logged_in"} " +
                             "notifications=${notifs.size} ${configSummary(loadedConfig)}",
@@ -584,7 +603,7 @@ class KiloBackendAppService private constructor(
                     // socket and fail an otherwise-successful load. Ready therefore starts with the
                     // capability off and flips once the probe answers.
                     cs.launch { refreshCapabilities() }
-                    cs.launch { refreshTelemetry() }
+                    cs.launch { refreshPolicy(status) }
                     // Unversioned positive profiles need no authority read. In that case fetch the
                     // managed projection for the reconnect affordance after publishing Ready.
                     if (profileAuthority == null) cs.launch { refreshManagedAccount() }
@@ -622,28 +641,23 @@ class KiloBackendAppService private constructor(
         }
     }
 
-    private fun captureLoad(event: String, start: Long, props: Map<String, String>) {
-        val http = connection.apiClient
-        val port = connection.port
-        cs.launch {
-            runCatching {
-                service<KiloBackendTelemetry>().capture(
-                    http,
-                    port,
-                    event,
-                    props + mapOf("durationMs" to (System.currentTimeMillis() - start).toString()),
-                )
-            }.onFailure { log.info("Skipping backend load telemetry: ${it.message}") }
-        }
-    }
+    private fun captureLoad(event: String, start: Long, props: Map<String, String>) =
+        captureBackend(event, props + ("durationMs" to (System.currentTimeMillis() - start).toString()))
 
     private fun captureBackend(event: String, props: Map<String, String>) {
-        val http = connection.apiClient
+        val http = connection.apiClient ?: return
         val port = connection.port
+        val revision = synchronized(loadLock) { accounts.revision }
         cs.launch {
-            runCatching {
-                service<KiloBackendTelemetry>().capture(http, port, event, props)
-            }.onFailure { log.info("Skipping backend telemetry: ${it.message}") }
+            // Migration and failed loads never reach Ready. Ask the same Core rather than assuming
+            // a personal account or inheriting consent from a previous account/connection.
+            val status = (_appState.value as? KiloAppState.Ready)?.data?.policy ?: policy(http, port)
+            if (!status.telemetry) {
+                log.debug { "Skipping $event: telemetry blocked by policy" }
+                return@launch
+            }
+            val current = synchronized(loadLock) { connection.apiClient === http && accounts.canPublish(revision) }
+            if (current) KiloBackendTelemetry(log).capture(http, port, event, props)
         }
     }
 
@@ -902,27 +916,45 @@ class KiloBackendAppService private constructor(
         _capabilities.value = enabled
     }
 
-    private suspend fun refreshTelemetry() = telemetryLock.withLock {
+    internal suspend fun refreshPolicy(initial: PolicyDto? = null) = telemetryLock.withLock {
         val conn = connection.state.value as? ConnectionState.Connected ?: return@withLock
         val http = connection.apiClient ?: return@withLock
+        val (revision, generation) = synchronized(loadLock) { accounts.revision to policyGeneration }
+        val status = initial?.takeIf { it === (_appState.value as? KiloAppState.Ready)?.data?.policy }
+            ?: policy(http, conn.port)
         val level = try {
-            KiloBackendTelemetry(log).level(http, conn.port)
+            if (status.telemetry) KiloBackendTelemetry(log).level(http, conn.port) else false
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             log.warn("Could not read effective telemetry level: ${e.message}", e)
             null
         }
-        publishTelemetry(conn, level)
+        publishTelemetry(conn, level, status, revision, generation)
     }
 
-    private fun publishTelemetry(conn: ConnectionState.Connected, level: Boolean?) {
+    private fun publishTelemetry(
+        conn: ConnectionState.Connected,
+        level: Boolean?,
+        policy: PolicyDto,
+        revision: Long,
+        generation: Long,
+    ) {
         synchronized(loadLock) {
-            val state = _appState.value as? KiloAppState.Ready ?: return
-            if (connection.state.value != conn || state.data.config.telemetry == level) return
-            val cfg = state.data.config.copy(telemetry = level)
-            config = cfg
-            setAppReady(state.data.copy(config = cfg))
+            if (generation != policyGeneration) return
+            val state = _appState.value as? KiloAppState.Ready
+            val placeholder = policyReloadGeneration == generation
+            if (state == null || connection.state.value != conn || !accounts.canPublish(revision)) {
+                if (placeholder) policyReloadGeneration = null
+                return
+            }
+            if (placeholder) policyReloadGeneration = null
+            if (state.data.config.telemetry != level || policy != state.data.policy) {
+                val cfg = state.data.config.copy(telemetry = level)
+                config = cfg
+                setAppReady(state.data.copy(config = cfg, policy = policy))
+                if (policy != state.data.policy && !placeholder) workspaces.reload()
+            }
         }
     }
 
@@ -1045,7 +1077,7 @@ class KiloBackendAppService private constructor(
                             launch {
                                 refreshConfigState()
                                 log.info("Config reloaded successfully")
-                                refreshTelemetry()
+                                refreshPolicy()
                             }
                         }
                         "global.disposed" -> {
@@ -1129,6 +1161,8 @@ class KiloBackendAppService private constructor(
         stopRuntime()
         synchronized(loadLock) {
             accounts.reset()
+            policyGeneration++
+            policyReloadGeneration = null
             managedLogin = null
             legacyLogin = null
             profileSignedOut = false
@@ -1157,12 +1191,22 @@ class KiloBackendAppService private constructor(
         profileSignedOut = signedOut
         val current = _appState.value
         if (current is KiloAppState.Ready) {
+            val changed = context(fresh) != context(profile)
+            val policy = if (changed) unavailable else current.data.policy
+            if (changed) {
+                synchronized(loadLock) {
+                    policyReloadGeneration = ++policyGeneration
+                }
+                workspaces.reload()
+            }
             setAppReady(current.data.copy(
                 profile = fresh,
+                policy = policy,
                 profileSignedOut = signedOut,
                 managedAccount = managedAccount,
                 managedReconnectEligible = managedReconnectEligible,
             ))
+            cs.launch { refreshPolicy() }
         }
         profile = fresh
     }
@@ -1432,27 +1476,30 @@ class KiloBackendAppService private constructor(
         )
 
     private suspend fun loopbackAccountRequest(request: Request, timeoutSeconds: Long?): String {
-        val http = connection.apiClient ?: throw IllegalStateException("Not connected")
+        val http = checkNotNull(connection.apiClient) { "Not connected" }
         return withContext(Dispatchers.IO) {
             val client = timeoutSeconds?.let { KiloBackendHttpClients.bounded(http, it) } ?: http
-            client.newCall(request).execute().use { response ->
+            client.newCall(request).await().use { response ->
                 val text = response.body?.string().orEmpty()
-                if (response.code == 429) {
-                    throw ManagedAccountWire.rateLimited(retryAfterSeconds(response.header("Retry-After")))
-                }
                 if (!response.isSuccessful) {
-                    // Surface only a typed reason, never the body: it can carry account material.
+                    // Only forward a typed reason or a structured organization message, never the response body.
                     val reason = runCatching {
                         val obj = Json.parseToJsonElement(text).jsonObject
-                        obj["error"]?.jsonPrimitive?.contentOrNull
-                            ?: obj["reason"]?.jsonPrimitive?.contentOrNull
-                            ?: obj["data"]?.jsonObject?.get("reason")?.jsonPrimitive?.contentOrNull
-                    }.getOrNull()
+                        obj["error"]?.jsonPrimitive?.contentOrNull ?: KiloCliDataParser.parseError(obj).reason
+                    }.getOrNull()?.takeIf { MANAGED_REASON.matches(it) }
+                    if (request.url.encodedPath.startsWith("/kilo/organization/")) {
+                        val detail = organizationRefusalMessage(text) ?: reason
+                            ?: "rate_limited".takeIf { response.code == HTTP_RATE_LIMITED }
+                        throw LoadFailure(LoadError("organization", response.code, detail))
+                    }
+                    if (response.code == HTTP_RATE_LIMITED) {
+                        throw ManagedAccountWire.rateLimited(retryAfterSeconds(response.header("Retry-After")))
+                    }
                     // The managed wire types its failures as `reason` on 400/403/409 alike.
-                    if (reason != null && MANAGED_REASON.matches(reason)) {
+                    if (reason != null) {
                         throw ManagedAccountWire.terminal(reason, retryAfterSecondsOrNull(response.header("Retry-After")))
                     }
-                    throw IllegalStateException("Kilo account request failed: HTTP ${response.code}" + (reason?.let { " ($it)" } ?: ""))
+                    error("Kilo account request failed: HTTP ${response.code}")
                 }
                 text
             }
@@ -1466,11 +1513,13 @@ class KiloBackendAppService private constructor(
     private fun retryAfterSecondsOrNull(value: String?): Int? =
         value?.trim()?.toIntOrNull()?.coerceIn(1, 600)
 
-    private suspend fun loopbackDelete(path: String): Boolean {
-        val http = connection.apiClient ?: throw IllegalStateException("Not connected")
+    private suspend fun loopbackDelete(path: String, confirm: Boolean = false): Boolean {
+        val http = connection.apiClient ?: return false
         return withContext(Dispatchers.IO) {
             val request = Request.Builder().url("http://127.0.0.1:$port$path").delete().build()
-            KiloBackendHttpClients.bounded(http, 5).newCall(request).execute().use { it.isSuccessful }
+            KiloBackendHttpClients.bounded(http, CANCEL_TIMEOUT_SECONDS).newCall(request).await().use {
+                it.isSuccessful && (!confirm || it.body.string().trim() == "true")
+            }
         }
     }
 
@@ -1597,36 +1646,63 @@ class KiloBackendAppService private constructor(
      * retired leases without forgetting live owners. A refused selection changes nothing.
      * Returns the updated profile after the switch; null only when the CLI reports nobody signed in.
      */
-    suspend fun setOrganization(organizationId: String?): KiloProfile200Response? {
-        val http = connection.apiClient ?: throw IllegalStateException("Not connected")
+    suspend fun setOrganization(
+        organizationId: String?,
+        device: Boolean = false,
+        challenge: suspend (DeviceAuthDto) -> Unit = {},
+    ): KiloProfile200Response? {
+        val http = checkNotNull(connection.apiClient) { "Not connected" }
         val read = synchronized(loadLock) { OrganizationRead(accounts.revision, context(profile)) }
-        val body = JsonObject(
-            mapOf("organizationId" to (organizationId?.let { JsonPrimitive(it) } ?: JsonNull)),
-        ).toString()
-        val request = Request.Builder()
-            .url("http://127.0.0.1:$port/kilo/organization?scope=policy")
-            .header("Accept", "application/json")
-            .post(body.toRequestBody("application/json".toMediaType()))
-            .build()
-        withContext(Dispatchers.IO) {
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val text = response.body.string()
-                    val failure = responseFailure(response.code, response.message, text)
-                    logFailure("Organization switch failed", failure)
-                    // A managed refusal (409) carries its human-readable reason in the body's
-                    // `message` member; surface that instead of the bare status line.
-                    val detail = organizationRefusalMessage(text) ?: failure.message
-                    throw LoadFailure(LoadError("organization", response.code, detail))
-                }
-            }
+        val body = buildJsonObject {
+            put("organizationId", organizationId?.let(::JsonPrimitive) ?: JsonNull)
+            if (device) put("flow", JsonPrimitive("device"))
         }
+        val start = loopbackPost("/kilo/organization/start?scope=policy", body.toString())
+        consent(Json.parseToJsonElement(start).jsonObject, challenge)
         val same = synchronized(loadLock) {
-            if (!accounts.canPublish(read.revision)) throw AccountSuperseded()
+            if (connection.apiClient !== http || !accounts.canPublish(read.revision)) throw AccountSuperseded()
             read.context != null && context(profile) == read.context && organizationId == read.context.organization
         }
         if (same) hosted.rebindContext() else hosted.resetContext()
-        return refreshProfile(read.revision, strict = true)
+        return try {
+            refreshProfile(read.revision, strict = true)
+        } catch (e: LoadFailure) {
+            // Selection already succeeded even if the follow-up profile request could not complete.
+            refreshPolicy()
+            workspaces.reload()
+            throw e
+        }
+    }
+
+    // The generated start union only decodes device challenges, not browser or immediate completion.
+    private suspend fun consent(start: JsonObject, challenge: suspend (DeviceAuthDto) -> Unit) {
+        when (start["status"]?.jsonPrimitive?.content) {
+            "completed" -> return
+            "pending" -> Unit
+            else -> throw LoadFailure(LoadError("organization", detail = "invalid_request"))
+        }
+        val id = start.getValue("attemptID").jsonPrimitive.content
+        try {
+            val code = start["code"]?.jsonPrimitive?.contentOrNull
+            val url = start["completeUrl"]?.jsonPrimitive?.contentOrNull ?: start.getValue("url").jsonPrimitive.content
+            challenge(DeviceAuthDto(code, url, attemptID = id))
+            val body = buildJsonObject { put("attemptID", JsonPrimitive(id)) }
+            val path = "/kilo/organization/complete?scope=policy"
+            val result = loopbackPost(path, body.toString(), timeoutSeconds = null)
+            if (result.trim() != "true") throw LoadFailure(LoadError("organization", detail = "denied"))
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching { cancelOrganization(id) }
+                    .onFailure { log.warn("Could not cancel organization switch", it) }
+            }
+            throw e
+        }
+    }
+
+    suspend fun cancelOrganization(attemptID: String): Boolean {
+        if (attemptID.isBlank()) return false
+        val id = URLEncoder.encode(attemptID, "UTF-8")
+        return loopbackDelete("/kilo/organization?scope=policy&attemptID=$id", confirm = true)
     }
 
     private fun context(profile: KiloProfile200Response?): HostedContext? =
@@ -1650,8 +1726,9 @@ class KiloBackendAppService private constructor(
 
 /** The `message` member of a structured CLI refusal body, or null when the body carries none. */
 internal fun organizationRefusalMessage(body: String): String? = runCatching {
-    val member = (Json.parseToJsonElement(body) as? JsonObject)?.get("message") as? JsonPrimitive
-    member?.contentOrNull?.takeIf { it.isNotBlank() }
+    val obj = Json.parseToJsonElement(body) as? JsonObject ?: return null
+    val member = (obj["message"] ?: (obj["data"] as? JsonObject)?.get("message")) as? JsonPrimitive
+    member?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
 }.getOrNull()
 
 private fun summary(patch: ConfigPatchDto): String {

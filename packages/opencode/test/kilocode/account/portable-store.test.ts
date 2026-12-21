@@ -694,3 +694,101 @@ test("an upgrade retires an untagged legacy handle through native custody", asyn
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("in-process account store callers acquire the lock in FIFO order without starving", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-fifo-"))
+  const dir = join(root, "store")
+  const vault = new Map<string, string>()
+  const custody = (_env: string, name: string) => ({
+    async read() {
+      return vault.get(name)
+    },
+    async write(value: string) {
+      vault.set(name, value)
+    },
+    async clear() {
+      return vault.delete(name)
+    },
+  })
+  try {
+    const order: number[] = []
+    const firstEntered = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+    const first = withAccountStore(
+      dir,
+      "development",
+      async () => {
+        order.push(1)
+        firstEntered.resolve()
+        await releaseFirst.promise
+      },
+      custody,
+    )
+    await firstEntered.promise
+
+    // Queue 8 concurrent callers behind holder #1 and verify strict FIFO acquisition order with zero barging.
+    const rest = Array.from({ length: 8 }, (_, idx) =>
+      withAccountStore(
+        dir,
+        "development",
+        async () => {
+          order.push(idx + 2)
+          await Promise.resolve()
+        },
+        custody,
+      ),
+    )
+    releaseFirst.resolve()
+    await Promise.all([first, ...rest])
+    expect(order).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+
+    // Exercise the real wall-clock lock deadline (performance.now() + setTimeout) to prove a timed-out
+    // waiter leaves the FIFO queue cleanly without stalling the waiter queued behind it.
+    const blockerEntered = Promise.withResolvers<void>()
+    const releaseBlocker = Promise.withResolvers<void>()
+    const blocker = withAccountStore(
+      dir,
+      "development",
+      async () => {
+        blockerEntered.resolve()
+        await releaseBlocker.promise
+      },
+      custody,
+    )
+    await blockerEntered.promise
+    const timedOut = withAccountStore(dir, "development", async () => "never", custody, undefined, 30)
+    const afterTimeout = withAccountStore(dir, "development", async () => "survived", custody, undefined, 2_000)
+    await expect(timedOut).rejects.toMatchObject({ reason: "account_busy" })
+    releaseBlocker.resolve()
+    await blocker
+    expect(await afterTimeout).toBe("survived")
+
+    // If a holder finishes via microtask after a queued waiter's deadline has already elapsed
+    // (before its overdue timer fires), the expired waiter must reject and hand off to the next waiter.
+    const syncBlockerEntered = Promise.withResolvers<void>()
+    const releaseSyncBlocker = Promise.withResolvers<void>()
+    const syncBlocker = withAccountStore(
+      dir,
+      "development",
+      async () => {
+        syncBlockerEntered.resolve()
+        await releaseSyncBlocker.promise
+      },
+      custody,
+    )
+    await syncBlockerEntered.promise
+    const expiredAtHandoff = withAccountStore(dir, "development", async () => "expired", custody, undefined, 10)
+    const freshBehind = withAccountStore(dir, "development", async () => "fresh", custody, undefined, 2_000)
+    // Spin synchronously past the 10ms deadline so the setTimeout cannot fire before releaseSyncBlocker resolves.
+    const until = performance.now() + 25
+    while (performance.now() < until) {
+      // intentional short busy-wait to test microtask handoff before overdue timer firing
+    }
+    releaseSyncBlocker.resolve()
+    await syncBlocker
+    await expect(expiredAtHandoff).rejects.toMatchObject({ reason: "account_busy" })
+    expect(await freshBehind).toBe("fresh")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

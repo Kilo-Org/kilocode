@@ -97,3 +97,18 @@ data class SessionChangeDto(
     val directory: String,
     val kind: SessionChangeKindDto,
 )
+
+/** Core's scoped decision for rendering this session's dollar amounts. */
+@Serializable
+data class SessionVisibilityDto(
+    val status: SessionVisibilityStatusDto,
+    /** Epoch milliseconds after which a visible decision expires; null stays visible until refreshed. */
+    val expiresAt: Long? = null,
+)
+
+@Serializable
+enum class SessionVisibilityStatusDto {
+    VISIBLE,
+    RESTRICTED,
+    UNAVAILABLE,
+}

@@ -3550,3 +3550,46 @@ test("reconnect preserves an unbound workspace preference when retiring an inact
   expect(account.windowOrganization()).toBe(workspaceOrg)
   expect(await account.read()).toMatchObject({ state: { state: "signed_in" }, organization: workspaceOrg })
 })
+
+test("reconnect on a store without verified_sub drops an unbound workspace preference when confirming a different account", async () => {
+  const workspaceOrg = "11111111-1111-4111-8111-111111111111"
+  const { store, storeState, issuer } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  storeState.subject = null
+  let active = false
+  issuer.status = async () => active
+  issuer.revoke = async () => {}
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const userB = { sub: "user-b-subject", sid: nextSid, refresh: nextRefresh, key: "user-b-key" }
+  const nextIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "QRST-5678", expiresAt: Date.now() + 60_000 })
+    return nextIssued.promise
+  }
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+  const account = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: workspaceOrg })
+  const started = await account.reconnect("device")
+  active = true
+  const done = account.complete(started.attemptID)
+  nextIssued.resolve(userB)
+  const pending = await done
+  expect(pending).toMatchObject({ confirmationRequired: true })
+  await account.confirm(started.attemptID)
+
+  expect(account.windowOrganization()).toBeUndefined()
+  const after = await account.read()
+  expect(after).toMatchObject({ state: { state: "signed_in" } })
+  expect("organization" in after ? after.organization : undefined).toBeUndefined()
+})

@@ -15,6 +15,10 @@ export function clearPolicyCache(home: string) {
   }
 }
 
+type Grant = { sub: string; sid: string; org?: string }
+type Server = { stop(closeActiveConnections?: boolean): void }
+
+// Clients initialize Git separately so a sandboxed IDE never consults the developer's Git configuration.
 export function prepareWorkspace(workspace: string, root: string) {
   for (const dir of ["src", "src/nested", "secrets", "notes", "docs", ".kilo/plugins", ".kilo/tools", "notebooks"]) {
     mkdirSync(join(workspace, dir), { recursive: true })
@@ -40,17 +44,14 @@ export function prepareWorkspace(workspace: string, root: string) {
     join(root, "plugin.js"),
     `export default async () => ({ tool: { lint_plugin: ${customTool("plugin")} } })\n`,
   )
-  Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
   writeFileSync(join(root, "outside", "outside.txt"), "outside workspace file\n")
   try {
     symlinkSync(join(workspace, "secrets", "token.txt"), join(workspace, "src", "link-secret.txt"))
-  } catch {
-    // fixture symlink is optional
+  } catch (err) {
+    // Windows hosts without Developer Mode may not grant symlink creation to the test account.
+    if (process.platform !== "win32" || !(err instanceof Error) || !("code" in err) || err.code !== "EPERM") throw err
   }
 }
-
-type Grant = { sub: string; sid: string; org?: string }
-type Server = { port: number | undefined; stop(closeActiveConnections?: boolean): void }
 
 export type PolicyMode =
   | {
