@@ -103,4 +103,41 @@ describe("KiloProvider local notifications", () => {
     expect(messages).toEqual([{ type: "notificationsLoaded", notifications: [], dismissedIds: [] }])
     expect(sent).toEqual([{ type: "notificationsLoaded", notifications: [], dismissedIds: [] }])
   })
+
+  it("still logs unexpected 403 errors without not_available_in_this_mode", async () => {
+    const errors: unknown[] = []
+    const orig = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    const sent: unknown[] = []
+    const ctx = {
+      context: {
+        globalState: {
+          get: <T>(_key: string, fallback: T) => fallback,
+          update: async () => {},
+        },
+      },
+      client: {
+        kilo: {
+          notifications: async () => {
+            throw new Error("GET http://127.0.0.1:4096/kilo/notifications -> 403 Forbidden", {
+              cause: { status: 403, body: { error: "forbidden" } },
+            })
+          },
+        },
+      },
+      cached: () => null,
+      set: () => {},
+      post: (message: unknown) => sent.push(message),
+      notify: () => {},
+    }
+
+    try {
+      await fetchAndSendNotifications(ctx as never)
+    } finally {
+      console.error = orig
+    }
+
+    expect(errors).toHaveLength(1)
+    expect(sent).toEqual([])
+  })
 })

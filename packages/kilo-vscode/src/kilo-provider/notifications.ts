@@ -36,10 +36,9 @@ export interface NotificationsContext {
 function unavailable(error: unknown): boolean {
   const cause = error instanceof Error ? error.cause : error
   if (!cause || typeof cause !== "object") return false
-  const status = "status" in cause ? cause.status : undefined
   const body = "body" in cause ? cause.body : cause
   const code = body && typeof body === "object" && "error" in body ? body.error : undefined
-  return code === "not_available_in_this_mode" || status === 403
+  return code === "not_available_in_this_mode"
 }
 
 export async function fetchAndSendNotifications(ctx: NotificationsContext): Promise<void> {

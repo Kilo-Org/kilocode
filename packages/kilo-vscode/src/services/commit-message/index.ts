@@ -95,17 +95,17 @@ export function registerCommitMessageService(
             }, timeout)
 
             try {
-            const active = getModel?.()
-            const { data } = await client.commitMessage.generate(
-              {
-                path,
-                selectedFiles: undefined,
-                previousMessage,
-                language: getCommitMessageLanguage(vscode),
-                ...(active ? { providerID: active.providerID, modelID: active.modelID } : {}),
-              },
-              { throwOnError: true, signal: controller.signal },
-            )
+              const active = getModel?.()
+              const { data } = await client.commitMessage.generate(
+                {
+                  path,
+                  selectedFiles: undefined,
+                  previousMessage,
+                  language: getCommitMessageLanguage(vscode),
+                  ...(active ? { providerID: active.providerID, modelID: active.modelID } : {}),
+                },
+                { throwOnError: true, signal: controller.signal },
+              )
               const message = data.message
               repository.inputBox.value = message
               lastGeneratedMessage = message
