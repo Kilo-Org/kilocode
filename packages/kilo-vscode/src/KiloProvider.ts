@@ -5212,9 +5212,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   private rememberActiveModel(providerID: string, modelID: string): void {
-    void Promise.resolve(
-      this.extensionContext?.globalState.update("kilo.activeModel", { providerID, modelID }),
-    ).catch((err) => console.warn("[Kilo New] Failed to persist active model:", err))
+    void Promise.resolve(this.extensionContext?.globalState.update("kilo.activeModel", { providerID, modelID })).catch(
+      (err) => console.warn("[Kilo New] Failed to persist active model:", err),
+    )
   }
 
   public getActiveModel(): { providerID: string; modelID: string } | undefined {
