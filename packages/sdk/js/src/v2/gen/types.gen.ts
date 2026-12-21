@@ -16976,6 +16976,8 @@ export type CommitMessageGenerateData = {
     selectedFiles?: Array<string>
     previousMessage?: string
     language?: string
+    providerID?: string
+    modelID?: string
   }
   path?: never
   query?: {

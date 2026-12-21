@@ -912,7 +912,7 @@ export async function activate(context: vscode.ExtensionContext) {
   )
 
   // Register commit message generation
-  registerCommitMessageService(context, connectionService)
+  registerCommitMessageService(context, connectionService, () => provider.getActiveModel())
 
   registerHeapSnapshot(context, connectionService)
 

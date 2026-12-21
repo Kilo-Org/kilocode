@@ -6900,6 +6900,8 @@ export class CommitMessage extends HeyApiClient {
       selectedFiles?: Array<string>
       previousMessage?: string
       language?: string
+      providerID?: string
+      modelID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -6914,6 +6916,8 @@ export class CommitMessage extends HeyApiClient {
             { in: "body", key: "selectedFiles" },
             { in: "body", key: "previousMessage" },
             { in: "body", key: "language" },
+            { in: "body", key: "providerID" },
+            { in: "body", key: "modelID" },
           ],
         },
       ],

@@ -33,6 +33,14 @@ export interface NotificationsContext {
   notify: (id: string) => void
 }
 
+function unavailable(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : error
+  if (!cause || typeof cause !== "object") return false
+  const body = "body" in cause ? cause.body : cause
+  const code = body && typeof body === "object" && "error" in body ? body.error : undefined
+  return code === "not_available_in_this_mode"
+}
+
 export async function fetchAndSendNotifications(ctx: NotificationsContext): Promise<void> {
   if (!ctx.client) {
     const cached = ctx.cached()
@@ -58,6 +66,16 @@ export async function fetchAndSendNotifications(ctx: NotificationsContext): Prom
     ctx.set(message)
     ctx.post(message)
   } catch (error) {
+    if (unavailable(error)) {
+      const payload: NotificationsMessage = {
+        type: "notificationsLoaded",
+        notifications: [],
+        dismissedIds: ctx.context?.globalState.get<string[]>(KEY, []) ?? [],
+      }
+      ctx.set(payload)
+      ctx.post(payload)
+      return
+    }
     console.error("[Kilo New] KiloProvider: Failed to fetch notifications:", error)
   }
 }
