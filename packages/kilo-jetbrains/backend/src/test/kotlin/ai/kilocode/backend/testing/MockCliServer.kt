@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
@@ -109,7 +110,11 @@ class MockCliServer : AutoCloseable {
     @Volatile var authPutStatus = 200
     @Volatile var disposeStatus = 200
     @Volatile var organizationSetStatus = 200
-    @Volatile var organizationSetResponseBody = "true"
+    @Volatile var organizationSetResponseBody = """{"status":"completed"}"""
+    @Volatile var organizationCompleteStatus = 200
+    @Volatile var organizationCompleteResponse = "true"
+    @Volatile var lastOrganizationComplete: String? = null
+    @Volatile var lastOrganizationCancel: String? = null
     @Volatile var lastAuthorizeBody: String? = null
     @Volatile var lastCallbackBody: String? = null
     @Volatile var lastAuthPutBody: String? = null
@@ -316,6 +321,8 @@ class MockCliServer : AutoCloseable {
     val pendingQuestionsStatuses = ConcurrentLinkedQueue<Int>()
     @Volatile var permissionReplyStatus = 200
     @Volatile var permissionRulesStatus = 200
+    @Volatile var permissionAccepted = true
+    @Volatile var policy = """{"status":"personal"}"""
     @Volatile var questionReplyStatus = 200
     @Volatile var questionRejectStatus = 200
     @Volatile var lastPermissionReplyPath: String? = null
@@ -469,7 +476,8 @@ class MockCliServer : AutoCloseable {
         sseConnected = CountDownLatch(1)
         sseWriter = null
 
-        val srv = ServerSocket(0)
+        // A wildcard ephemeral port on macOS can overlap a service bound to 127.0.0.1.
+        val srv = ServerSocket(0, 0, InetAddress.getByName("127.0.0.1"))
         server = srv
         port = srv.localPort
         val ready = CountDownLatch(1)
@@ -699,7 +707,7 @@ class MockCliServer : AutoCloseable {
                     providersAfterAuthPut?.let { providers = it }
                     respond(output, authPutStatus, "true")
                 }
-                bare == "/kilo/organization" && method == "POST" -> {
+                bare == "/kilo/organization/start" && method == "POST" -> {
                     lastOrganizationSetPath = path
                     lastOrganizationSetBody = body
                     // Mirror the real CLI: a scopeless organization switch is refused in managed mode.
@@ -708,6 +716,14 @@ class MockCliServer : AutoCloseable {
                     } else {
                         respond(output, organizationSetStatus, organizationSetResponseBody)
                     }
+                }
+                path == "/kilo/organization/complete?scope=policy" && method == "POST" -> {
+                    lastOrganizationComplete = body
+                    respond(output, organizationCompleteStatus, organizationCompleteResponse)
+                }
+                bare == "/kilo/organization" && method == "DELETE" -> {
+                    lastOrganizationCancel = path
+                    respond(output, 200, "true")
                 }
                 path == "/global/event" -> handleSse(output, latch)
                 bare in setOf("/event", "/cloud-agent/event") -> {
@@ -906,6 +922,7 @@ class MockCliServer : AutoCloseable {
                     statusGate?.await()
                     respond(output, sessionStatusesStatus, sessionStatuses)
                 }
+                bare == "/permission/policy" && method == "GET" -> respond(output, 200, policy)
                 bare == "/permission" && method == "GET" ->
                     respond(output, pendingPermissionsStatuses.poll() ?: pendingPermissionsStatus, pendingPermissions)
                 bare == "/question" && method == "GET" ->
@@ -913,12 +930,12 @@ class MockCliServer : AutoCloseable {
                 bare.matches(Regex("/permission/[^/]+/reply")) && method == "POST" -> {
                     lastPermissionReplyPath = path
                     lastPermissionReplyBody = body
-                    respond(output, permissionReplyStatus, if (permissionReplyStatus in 200..299) "true" else """{"error":"refused"}""")
+                    respond(output, permissionReplyStatus, if (permissionReplyStatus in 200..299) permissionAccepted.toString() else """{"error":"refused"}""")
                 }
                 bare.matches(Regex("/permission/[^/]+/always-rules")) && method == "POST" -> {
                     lastPermissionRulesPath = path
                     lastPermissionRulesBody = body
-                    respond(output, permissionRulesStatus, if (permissionRulesStatus in 200..299) "true" else """{"error":"refused"}""")
+                    respond(output, permissionRulesStatus, if (permissionRulesStatus in 200..299) permissionAccepted.toString() else """{"error":"refused"}""")
                 }
                 bare.matches(Regex("/question/[^/]+/reply")) && method == "POST" -> {
                     lastQuestionReplyPath = path

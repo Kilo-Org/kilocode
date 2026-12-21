@@ -2,6 +2,7 @@
 
 package ai.kilocode.client.app
 
+import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.log.ChatLogSummary
 import ai.kilocode.rpc.KiloSessionRpcApi
 import ai.kilocode.client.session.SessionActivityKind
@@ -10,6 +11,7 @@ import ai.kilocode.rpc.dto.BackgroundJobDto
 import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.CloudSessionListDto
 import ai.kilocode.rpc.dto.DiffFileDto
+import ai.kilocode.rpc.dto.MessageErrorDto
 import ai.kilocode.rpc.dto.MessageWithPartsDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
@@ -314,13 +316,13 @@ class KiloSessionService internal constructor(
             "kind=prompt parts=${dto.parts.size}"
         }
         log.info("${ChatLogSummary.sid(id)} $meta")
-        call { prompt(id, dir, dto) }
+        call { prompt(id, dir, dto) }?.let { throw MessageErrorDto.Refusal(it) }
         log.info("${ChatLogSummary.sid(id)} kind=prompt ok=true")
     }
 
     suspend fun command(id: String, dir: String, command: String, args: String, dto: PromptDto) {
         log.info("${ChatLogSummary.sid(id)} kind=command command=$command parts=${dto.parts.size}")
-        call { command(id, dir, command, args, dto) }
+        call { command(id, dir, command, args, dto) }?.let { throw MessageErrorDto.Refusal(it) }
         log.info("${ChatLogSummary.sid(id)} kind=command ok=true")
     }
 
@@ -439,12 +441,12 @@ class KiloSessionService internal constructor(
 
     /** Reply to a pending permission request. */
     suspend fun replyPermission(requestId: String, dir: String, reply: PermissionReplyDto) {
-        call { replyPermission(requestId, dir, reply) }
+        check(call { replyPermission(requestId, dir, reply) }) { KiloBundle.message("session.permission.refused") }
     }
 
     /** Save always-rules for a pending permission request. */
     suspend fun savePermissionRules(requestId: String, dir: String, rules: PermissionAlwaysRulesDto) {
-        call { savePermissionRules(requestId, dir, rules) }
+        check(call { savePermissionRules(requestId, dir, rules) }) { KiloBundle.message("session.permission.refused") }
     }
 
     /** Reply to a pending question with user answers. */

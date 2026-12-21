@@ -1,5 +1,6 @@
 package ai.kilocode.client.settings.providers
 
+import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloProviderService
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.auth.DeviceOAuthInfo
@@ -20,6 +21,7 @@ import ai.kilocode.rpc.dto.CustomModelDto
 import ai.kilocode.rpc.dto.CustomModelFetchDto
 import ai.kilocode.rpc.dto.CustomModelFetchResultDto
 import ai.kilocode.rpc.dto.CustomProviderSaveDto
+import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ProviderActionResultDto
 import ai.kilocode.rpc.dto.ProviderAuthMethodDto
 import ai.kilocode.rpc.dto.ProviderAuthOptionDto
@@ -72,10 +74,15 @@ import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -91,6 +98,7 @@ private const val CUSTOM_MODEL_POPUP_MAX_ROWS = 10
 // Inline error text for a custom-provider save. A blank result with the provider missing from the
 // returned list means the CLI dropped it (e.g. no usable models), so surface that instead of closing silently.
 internal fun customSaveError(id: String, result: ProviderActionResultDto): String? {
+    if (!result.state.policy.credentials) return KiloBundle.message("policy.credentials")
     result.error?.let { return it }
     if (result.state.providers.none { it.id == id }) return KiloBundle.message("settings.providers.customNotUsable")
     return null
@@ -133,6 +141,7 @@ internal class ProvidersSettingsUi(
         KiloBundle.message("settings.providers.addCustom.description"),
         AllIcons.General.Add,
         { !busy },
+        visible = { state.policy.credentials },
     ) { custom() }
     private val refresh = SettingsToolbarAction(
         KiloBundle.message("settings.providers.refresh"),
@@ -156,6 +165,17 @@ internal class ProvidersSettingsUi(
     init {
         setHeader(header())
         setContent(view)
+        cs.launch(start = CoroutineStart.UNDISPATCHED) {
+            service<KiloAppService>().state.filter { it.status == KiloAppStatusDto.READY }
+                .map { it.policy to it.profile?.currentOrgId }.distinctUntilChanged().drop(1).collect {
+                    withContext(edt) {
+                        if (disposed) return@withContext
+                        // Supersede a pending load or consent operation from the previous scope.
+                        if (busy) cancelOAuth(request)
+                        reload()
+                    }
+                }
+        }
         reload()
     }
 
@@ -198,6 +218,10 @@ internal class ProvidersSettingsUi(
         val method = providerOAuthMethodIndex(state.auth[provider.id].orEmpty()) ?: return
         if (!launch("authorize provider=${provider.id}") { id ->
             val ready = service<KiloProviderService>().authorize(ProviderOAuthAuthorizeDto(directory, provider.id, method))
+            if (ready.error != null) {
+                apply(id, service<KiloProviderService>().state(directory), ready.error?.takeUnless { it == "policy" })
+                return@launch
+            }
             val code = withContext(edt) {
                 if (!active(id)) {
                     // The authorize finished after cancel/supersede: end exactly the attempt it
@@ -398,9 +422,11 @@ internal class ProvidersSettingsUi(
             if (!active(id)) return@withContext
             LOG.info("provider settings ui apply: start providers=${next.providers.size} errors=${next.errors.size} message=${error != null}")
             state = next
+            top.restriction(next.policy, KiloBundle.message("policy.credentials").takeIf { next.policy.disableClientByok })
             setBusy(false)
             clearOAuthDevice()
             view.update(next)
+            view.isVisible = next.policy.credentials
             val text = error ?: next.errors.joinToString("; ") { it.detail ?: it.resource }.takeIf { it.isNotBlank() }
             if (text != null) showError(text) else clearProgress()
             LOG.info("provider settings ui apply: completed providers=${next.providers.size}")
@@ -500,8 +526,8 @@ internal class ProvidersSettingsUi(
         if (busy == next) return
         busy = next
         if (!next) stopTimer()
-        search.isEnabled = !next
-        search.textEditor.isEnabled = !next
+        search.isEnabled = !next && state.policy.credentials
+        search.textEditor.isEnabled = search.isEnabled
         view.setBusy(next)
     }
 
@@ -877,7 +903,7 @@ internal class CustomProviderDialog(
             withContext(edt) {
                 if (!active || token != current) return@withContext
                 finishFetch()
-                val error = result.error
+                val error = if (result.error == "policy") KiloBundle.message("policy.credentials") else result.error
                 if (error != null) {
                     fail(envHint(error, envName, result.envMissing))
                     return@withContext

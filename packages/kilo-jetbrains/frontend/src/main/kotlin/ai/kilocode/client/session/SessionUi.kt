@@ -370,6 +370,7 @@ class SessionUi(
     override val git: Boolean get() = !hosted && branch.let { it != null && it.availability != GhAvailability.GIT_MISSING }
 
     override val auto: Boolean get() = controller.autoApprove
+    override val automatic: Boolean get() = controller.automatic
 
     /**
      * Whether this surface offers forking at all. Decided per surface rather than per session, so the
@@ -409,7 +410,14 @@ class SessionUi(
     @RequiresEdt
     override fun setAuto(value: Boolean) {
         controller.setAutoApprove(value)
-        prompt.setAutoApprove(controller.autoApprove)
+        syncApproval()
+    }
+
+    @RequiresEdt
+    private fun syncApproval() {
+        prompt.setAutoApprove(auto, automatic, controller.restriction)
+        val state = controller.model.state as? SessionState.AwaitingPermission ?: return
+        if (permission.isVisible) permission.show(state.permission, automatic)
     }
 
     @RequiresEdt
@@ -1051,7 +1059,7 @@ class SessionUi(
             }
             prompt.onChange = { scroll.refresh() }
             prompt.onAutoApproveToggle = ::setAuto
-            prompt.setAutoApprove(controller.autoApprove)
+            syncApproval()
             if (!hosted && !hostedRef) startMcpAuthTracking()
             prompt.model.favorites = { app.favorites.value }
             prompt.model.onFavoriteToggle = { item ->
@@ -1134,6 +1142,7 @@ class SessionUi(
 
                 is SessionControllerEvent.AppChanged -> {
                     if (readonly) return@addListener
+                    syncApproval()
                     prompt.setReady(controller.model.isReady())
                     syncHandoff()
                     // Config carries the Swarm toggle, so the entry points follow it without a restart.
@@ -1142,6 +1151,7 @@ class SessionUi(
 
                 is SessionControllerEvent.WorkspaceChanged -> {
                     if (readonly) return@addListener
+                    syncApproval()
                     prompt.setReady(controller.model.isReady())
                     syncHandoff()
                 }

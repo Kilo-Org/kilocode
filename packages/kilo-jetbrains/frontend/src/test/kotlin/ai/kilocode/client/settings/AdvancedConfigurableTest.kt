@@ -9,6 +9,7 @@ import ai.kilocode.log.LogConfig
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.PolicyDto
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -211,6 +212,20 @@ class AdvancedConfigurableTest : BasePlatformTestCase() {
 
         assertFalse(edt { telemetryToggle(root).isSelected })
         assertFalse(edt { cfg.isModified })
+    }
+
+    fun `test organization telemetry restriction does not write consent and releases on personal switch`() {
+        val cfg = configurable()
+        val root = edt { cfg.createComponent() as Container }
+        val original = app._state.value.copy(config = ConfigDto(telemetry = true))
+        app._state.value = original.copy(policy = PolicyDto("active", disableTelemetry = true))
+        assertTrue(ui.pumpUntil { edt { !telemetryToggle(root).isEnabled && !telemetryToggle(root).isSelected } })
+        edt { cfg.apply() }
+        coroutines.drain()
+        assertTrue(appRpc.telemetryLevels.isEmpty())
+        assertFalse(edt { cfg.isModified })
+        app._state.value = original
+        assertTrue(ui.pumpUntil { edt { telemetryToggle(root).isEnabled && telemetryToggle(root).isSelected } })
     }
 
     fun `test telemetry toggle is disabled until a supported CLI reports its level`() {

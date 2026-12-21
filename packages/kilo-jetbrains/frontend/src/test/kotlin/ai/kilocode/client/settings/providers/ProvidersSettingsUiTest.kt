@@ -1,6 +1,7 @@
 package ai.kilocode.client.settings.providers
 
 import ai.kilocode.client.util.edtWait
+import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloProviderService
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.testing.FakeProviderRpcApi
@@ -19,6 +20,8 @@ import ai.kilocode.rpc.dto.CustomModelFetchDto
 import ai.kilocode.rpc.dto.CustomModelFetchResultDto
 import ai.kilocode.rpc.dto.CustomProviderConfigDto
 import ai.kilocode.rpc.dto.CustomProviderSaveDto
+import ai.kilocode.rpc.dto.KiloAppStateDto
+import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.ProviderActionResultDto
 import ai.kilocode.rpc.dto.ProviderAuthMethodDto
@@ -26,6 +29,7 @@ import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderMetadataDto
 import ai.kilocode.rpc.dto.ProviderOAuthReadyDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.ProviderSettingsProviderDto
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.ApplicationManager
@@ -1359,6 +1363,32 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
         assertEquals(listOf("/test"), rpc.stateCalls)
     }
 
+    fun `test provider restrictions use the existing banner and restore the provider list after refresh`() {
+        val policy = PolicyDto("active", disableClientByok = true)
+        val personal = KiloAppStateDto(KiloAppStatusDto.READY)
+        val local = providerState(provider("local", "Local"))
+        val rpc = installProvider(local)
+        val app = KiloAppService(checkNotNull(scope))
+        ApplicationManager.getApplication().replaceService(KiloAppService::class.java, app, testRootDisposable)
+        app._state.value = personal
+        val panel = edt { createUi() }
+        flushUntil { edt { rows(panel).any { it.provider.id == "local" } } }
+        val late = CompletableDeferred<ProviderSettingsDto>()
+        rpc.states.add(late)
+        edt { panel.reload() }
+        flushUntil { rpc.stateCalls.size == 2 }
+        rpc.state = ProviderSettingsDto(policy = policy)
+        app._state.value = personal.copy(policy = policy)
+        flushUntil { edt { panel.top.isVisible } }
+        late.complete(local)
+        assertTrue(edt { text(panel.top).contains("local inference credentials") })
+        assertFalse(edt { content(panel).isVisible })
+        rpc.state = local
+        app._state.value = personal
+        flushUntil { edt { content(panel).isVisible && rows(panel).any { it.provider.id == "local" } } }
+        assertFalse(edt { panel.top.isVisible })
+    }
+
     fun `test reload is ignored while existing reload is pending`() {
         val first = CompletableDeferred<ProviderSettingsDto>()
         val rpc = installProvider(ProviderSettingsDto())
@@ -1539,7 +1569,7 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
             when (comp) {
                 is JButton -> comp.text?.let { out.add(it) }
                 is JBLabel -> comp.text?.let { out.add(it) }
-                is JTextField -> comp.text?.let { out.add(it) }
+                is javax.swing.text.JTextComponent -> comp.text?.let { out.add(it) }
                 is SimpleColoredComponent -> comp.toString().takeIf { it.isNotBlank() }?.let { out.add(it) }
             }
         }

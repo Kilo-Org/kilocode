@@ -26,6 +26,9 @@ import ai.kilocode.rpc.dto.ProfileKiloPassDto
 import ai.kilocode.rpc.dto.ProfileOrganizationDto
 import ai.kilocode.rpc.dto.ProfileStatusDto
 import ai.kilocode.rpc.dto.ProfileSyncDto
+import ai.kilocode.rpc.dto.PolicyDto
+import com.intellij.notification.Notification
+import com.intellij.notification.Notifications
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
@@ -171,6 +174,62 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
             assertFalse("the notice must go with it", t.contains(notice))
             assertTrue("the sign-in must be offered", buttons(panel).any { it.text == "Login with Kilo Code" })
         }
+    }
+
+    fun `test organization challenge uses a cancellable Kilo notification without selecting the target`() {
+        val notifications = mutableListOf<Notification>()
+        ApplicationManager.getApplication().messageBus.connect(testRootDisposable).subscribe(Notifications.TOPIC, object : Notifications {
+            override fun notify(notification: Notification) {
+                if (notification.content.contains("organization change")) notifications += notification
+            }
+        })
+        val prof = ProfileDto(email = "member@example.test", organizations = listOf(ProfileOrganizationDto("org", "Work", "member")))
+        rpc.fakeProfile = prof
+        rpc.challenge = DeviceAuthDto(code = null, verificationUrl = "https://example.test/approval", attemptID = "consent")
+        rpc.organizationGate = CompletableDeferred()
+        rpc.organizationResult = ProfileSyncDto(error = LoadErrorDto("organization", 409, "cancelled"))
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = prof)
+        edt {
+            panel.update(app._state.value)
+            combos(panel).single().selectedIndex = 1
+        }
+        flushUntil { notifications.isNotEmpty() }
+        edt {
+            val prompt = notifications.single()
+            assertEquals(0, combos(panel).single().selectedIndex)
+            assertEquals("Cancel", prompt.actions.single().templateText)
+            Notification.fire(prompt, prompt.actions.single(), null)
+        }
+        flushUntil { rpc.cancelled == "consent" }
+        rpc.organizationGate!!.complete(Unit)
+        flushUntil { text(panel).contains("Organization switch cancelled") }
+        edt {
+            assertTrue(notifications.single().isExpired)
+            assertEquals(0, combos(panel).single().selectedIndex)
+        }
+    }
+
+    fun `test organization only profile distinguishes missing selection from a confirmed single option`() {
+        val prof = ProfileDto(
+            email = "member@example.test", hasPersonalAccount = false,
+            organizations = listOf(ProfileOrganizationDto("org", "Work", "member")),
+        )
+        val state = KiloAppStateDto(KiloAppStatusDto.READY, profile = prof, policy = PolicyDto("unavailable"))
+        edt {
+            panel.update(state)
+            val picker = combos(panel).single()
+            assertEquals(-1, picker.selectedIndex)
+            assertTrue(picker.isEnabled)
+            assertTrue(text(panel).contains("Select an organization"))
+            panel.update(state.copy(profile = prof.copy(currentOrgId = "org"), policy = PolicyDto("active", "org", 0)))
+            assertSame(picker, combos(panel).single())
+            assertEquals(0, picker.selectedIndex)
+            assertEquals(1, picker.itemCount)
+            assertFalse(picker.isEnabled)
+            assertTrue(text(panel).contains("Organization policy"))
+            assertFalse(text(panel).contains("Personal Account"))
+        }
+        assertTrue(rpc.orgSelections.isEmpty())
     }
 
     fun `test organization switch updates balance UI`() {
@@ -578,16 +637,16 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
 
         edt {
             panel.update(personal, KiloAppStatusDto.READY)
-            // Simulate user switching org — sets selectedIndex to 1
+            // A choice is not a confirmed switch until Core completes the attempt.
             combos(panel).single().selectedIndex = 1
+            assertEquals(0, combos(panel).single().selectedIndex)
             // State-collector fires a transient null before RPC completes
             panel.update(transientState)
 
             val t = text(panel)
             assertTrue(t, t.contains("Alice"))
             assertFalse(t, t.contains("Not logged in"))
-            // Combo selection must not be reset by the transient update
-            assertEquals(1, combos(panel).single().selectedIndex)
+            assertEquals(0, combos(panel).single().selectedIndex)
         }
     }
 
@@ -1982,7 +2041,7 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
                 is AbstractButton -> comp.text?.let { acc.add(it) }
                 is JEditorPane -> comp.text?.let { acc.add(it) }
                 is JLabel -> comp.text?.let { acc.add(it) }
-                is JTextField -> comp.text?.let { acc.add(it) }
+                is javax.swing.text.JTextComponent -> comp.text?.let { acc.add(it) }
                 is SimpleColoredComponent -> {
                     val t = comp.toString()
                     if (t.isNotEmpty()) acc.add(t)

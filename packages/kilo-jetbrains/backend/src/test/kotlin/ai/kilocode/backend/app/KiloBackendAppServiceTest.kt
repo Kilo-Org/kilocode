@@ -631,6 +631,54 @@ class KiloBackendAppServiceTest {
     }
 
     @Test
+    fun `organization challenge uses the exact pending attempt before publishing the fresh profile`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"attempt_2","kind":"device",
+            "url":"https://example.test/device","completeUrl":"https://example.test/confirm","code":"SAFE"}"""
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_2"}"""
+        mock.policy = """{"status":"active","organization":"org_2","revision":0,"unrestricted":false}"""
+        val result = svc.setOrganization("org_2", device = true) { challenge ->
+            assertEquals("org_1", svc.profile?.currentOrgId)
+            assertEquals("https://example.test/confirm", challenge.verificationUrl)
+            assertEquals("SAFE", challenge.code)
+            assertEquals("attempt_2", challenge.attemptID)
+            assertNull(mock.lastOrganizationComplete)
+        }
+        assertEquals("""{"organizationId":"org_2","flow":"device"}""", mock.lastOrganizationSetBody)
+        assertEquals("""{"attemptID":"attempt_2"}""", mock.lastOrganizationComplete)
+        assertEquals("org_2", result?.currentOrgId)
+        withTimeout(5_000) { svc.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "org_2" } }
+        assertEquals(0L, appStateDto(svc.appState.value).policy.revision)
+    }
+
+    @Test
+    fun `declined and cancelled organization challenges preserve the confirmed account`() = runBlocking {
+        mock.profile = """{"profile":{"email":"alice@test.com"},"currentOrgId":"org_1"}"""
+        val svc = create()
+        svc.connect()
+        ready(svc)
+        val before = mock.requestCount("/kilo/profile")
+        mock.organizationSetResponseBody = """{"status":"pending","attemptID":"opaque/1","kind":"browser","url":"https://example.test/confirm"}"""
+        mock.organizationCompleteStatus = 409
+        for (reason in listOf("denied", "cancelled")) {
+            mock.organizationCompleteResponse = """{"error":"$reason"}"""
+            val failure = assertFailsWith<LoadFailure> {
+                svc.setOrganization("org_2") { challenge ->
+                    assertNull(challenge.code)
+                    if (reason == "cancelled") assertTrue(svc.cancelOrganization(requireNotNull(challenge.attemptID)))
+                }
+            }
+            assertEquals(reason, failure.error.detail)
+            assertEquals("org_1", svc.profile?.currentOrgId)
+        }
+        assertEquals("/kilo/organization?scope=policy&attemptID=opaque%2F1", mock.lastOrganizationCancel)
+        assertEquals(before, mock.requestCount("/kilo/profile"))
+    }
+
+    @Test
     fun `set organization sends explicit null body for personal account`() = runBlocking {
         val svc = create()
         svc.connect()

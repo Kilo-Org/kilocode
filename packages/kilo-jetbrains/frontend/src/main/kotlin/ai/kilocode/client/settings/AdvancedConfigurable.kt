@@ -45,7 +45,7 @@ class AdvancedConfigurable(
         }
         cs.launch {
             app.state.collect { state ->
-                withContext(edt) { panel.refreshTelemetry(state.config?.telemetry) }
+                withContext(edt) { panel.refreshTelemetry(state.config?.telemetry, state.policy) }
             }
         }
         return panel
@@ -61,7 +61,7 @@ class AdvancedConfigurable(
         settings.update(value.level, value.mode, value.preview)
         save(settings)
         val indexWorktreesChanged = value.indexWorktrees != panel.savedIndexWorktrees()
-        val telemetryChanged = value.telemetry != panel.savedTelemetry()
+        val telemetryChanged = app.state.value.policy.telemetry && value.telemetry != panel.savedTelemetry()
         val previousTelemetry = panel.savedTelemetry()
         if (telemetryChanged) panel.markTelemetryPending()
         panel.sync()
@@ -78,7 +78,7 @@ class AdvancedConfigurable(
                         )
                     }
                     if (ui === panel) {
-                        panel.finishTelemetry(app.telemetryConfig(), previousTelemetry)
+                        panel.finishTelemetry(app.telemetryConfig(), previousTelemetry, app.state.value.policy)
                     }
                 }, ModalityState.any())
             }

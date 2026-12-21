@@ -360,10 +360,8 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         val sending = CompletableDeferred<Unit>()
         rpc.historyGate = gate
         val api = object : KiloSessionRpcApi by rpc {
-            override suspend fun prompt(id: String, directory: String, prompt: PromptDto) {
-                rpc.prompt(id, directory, prompt)
-                sending.complete(Unit)
-            }
+            override suspend fun prompt(id: String, directory: String, prompt: PromptDto) =
+                rpc.prompt(id, directory, prompt).also { sending.complete(Unit) }
         }
         sessions = KiloSessionService(project, coroutines.scope, api)
         rpc.listed += rpc.session
@@ -1970,10 +1968,8 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
     private fun missing(gone: String, sent: CompletableDeferred<Unit>? = null) {
         rpc.missing += gone
         val api = object : KiloSessionRpcApi by rpc {
-            override suspend fun prompt(id: String, directory: String, prompt: PromptDto) {
-                rpc.prompt(id, directory, prompt)
-                sent?.complete(Unit)
-            }
+            override suspend fun prompt(id: String, directory: String, prompt: PromptDto) =
+                rpc.prompt(id, directory, prompt).also { sent?.complete(Unit) }
         }
         sessions = KiloSessionService(project, coroutines.scope, api)
     }

@@ -46,6 +46,27 @@ class KiloBackendProviderSettingsManagerTest {
     }
 
     @Test
+    fun `restrictions rechecked before local credential writes requests and deletion`() = runBlocking {
+        val manager = manager()
+        assertTrue(manager.state("/repo").policy.credentials)
+        mock.policy = """{"status":"active","organization":"org","revision":1,"unrestricted":true,
+            "client_configuration":{"disable_client_byok":true}}"""
+        mock.resetCounts()
+        assertFalse(manager.connect(ProviderConnectDto("/repo", "test", "local")).state.policy.credentials)
+        assertFalse(manager.disconnect(ProviderDisconnectDto("/repo", "test")).state.policy.credentials)
+        assertEquals("policy", manager.authorize(ProviderOAuthAuthorizeDto("/repo", "test", "auto")).error)
+        assertEquals("policy", manager.fetch(CustomModelFetchDto("http://127.0.0.1:1", "/repo", apiKey = "local")).error)
+        assertEquals(0, mock.requestCount("/auth/test"))
+        assertEquals(0, mock.requestCount("/provider/test/oauth/authorize"))
+        assertNull(mock.lastConfigPatchBody)
+        assertNull(mock.lastAuthDeletePath)
+        mock.policy = "not a policy"
+        assertFalse(manager.state("/repo").policy.available)
+        mock.policy = """{"status":"disabled","organization":"org","revision":2,"unrestricted":true}"""
+        assertTrue(manager.state("/repo").policy.credentials)
+    }
+
+    @Test
     fun `a failed oauth call never echoes the response body`() = runBlocking {
         mock.authorizeStatus = 400
         mock.authorizeResponse = """{"error":"invalid_grant","access_token":"eyJleak"}"""

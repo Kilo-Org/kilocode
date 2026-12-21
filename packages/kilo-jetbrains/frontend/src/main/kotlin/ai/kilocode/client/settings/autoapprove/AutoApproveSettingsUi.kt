@@ -76,7 +76,14 @@ internal class AutoApproveSettingsUi(
         val ready = appState.status == KiloAppStatusDto.READY
         val editable = ready && !saving
         form.sync(draft, editable)
-        top.hideBanner()
+        val policy = appState.policy
+        // This form edits independent local tool rules, not the chat auto-reply preference.
+        top.restriction(policy, when {
+            policy.disableAutoApprove -> KiloBundle.message("policy.automatic")
+            !policy.unrestricted -> KiloBundle.message("policy.unrestricted")
+            policy.status == "active" -> KiloBundle.message("policy.permissions")
+            else -> null
+        })
         val err = saveError
         if (saving) {
             showProgress(KiloBundle.message("settings.autoApprove.save.pending"))

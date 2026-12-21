@@ -12,6 +12,7 @@ import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.PermissionRuleDto
+import ai.kilocode.rpc.dto.PolicyDto
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBList
@@ -72,6 +73,19 @@ class AutoApproveSettingsUiTest : BasePlatformTestCase() {
         } finally {
             super.tearDown()
         }
+    }
+
+    fun `test standard policy notice keeps stricter independent tool rules editable`() {
+        val panel = requireUi()
+        app._state.value = app._state.value.copy(policy = PolicyDto("active", disableAutoApprove = true))
+        flushUntil { edt { text(panel).contains("manual approval") } }
+        assertTrue(rpc.configPatches.isEmpty())
+        edt {
+            selectLevel(levelSelectFor(panel, "read"), "deny")
+            panel.applyDraft()
+        }
+        flushUntil { rpc.configPatches.isNotEmpty() }
+        assertEquals(mapOf("read" to PermissionRuleDto.Level("deny")), rpc.configPatches.single().permission)
     }
 
     fun `test page is not editable before app is ready`() {

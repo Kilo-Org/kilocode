@@ -2,6 +2,9 @@
 
 package ai.kilocode.client.app
 
+import ai.kilocode.client.KiloNotifications
+import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.util.webUrl
 import ai.kilocode.rpc.KiloAppRpcApi
 import ai.kilocode.rpc.dto.ConfigPatchDto
 import ai.kilocode.rpc.dto.DeviceAuthDto
@@ -23,18 +26,25 @@ import ai.kilocode.rpc.dto.SpeechModelDto
 import ai.kilocode.rpc.dto.SpeechRequestDto
 import ai.kilocode.log.KiloLog
 import ai.kilocode.client.settings.KiloLogSettingsService
+import com.intellij.ide.BrowserUtil
+import com.intellij.notification.Notification
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.xml.util.XmlStringUtil
 import fleet.rpc.client.durable
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -595,7 +605,55 @@ class KiloAppService internal constructor(
      * The result carries the account, a definitive signed-out answer, or the reason the follow-up
      * profile read did not complete. A thrown failure is the account step itself failing.
      */
-    suspend fun setOrganization(organizationId: String?): ProfileSyncDto = call { setOrganization(organizationId) }
+    suspend fun setOrganization(organizationId: String?): ProfileSyncDto {
+        var notice: Notification? = null
+        try {
+            val result = call {
+                setOrganization(organizationId).onEach { step ->
+                    val challenge = step.challenge ?: return@onEach
+                    withContext(Dispatchers.Main) {
+                        notice?.expire()
+                        notice = consent(challenge)
+                    }
+                }.last()
+            }
+            val error = result.error?.takeIf { it.resource == "organization" } ?: return result
+            val text = when (error.detail) {
+                "cancelled" -> KiloBundle.message("profile.switch.cancelled")
+                "denied" -> KiloBundle.message("profile.switch.denied")
+                "expired" -> KiloBundle.message("profile.switch.expired")
+                else -> error.detail
+            }
+            return result.copy(error = error.copy(detail = text))
+        } finally {
+            notice?.let { withContext(NonCancellable + Dispatchers.Main) { it.expire() } }
+        }
+    }
+
+    @RequiresEdt
+    private fun consent(challenge: DeviceAuthDto): Notification {
+        val id = requireNotNull(challenge.attemptID)
+        val message = challenge.code?.let { code ->
+            if (webUrl(challenge.verificationUrl)) BrowserUtil.browse(challenge.verificationUrl)
+            KiloBundle.message("profile.switch.device", XmlStringUtil.escapeString(code))
+        } ?: KiloBundle.message("profile.switch.browser")
+        return KiloNotifications.info(
+            null, KiloBundle.message("profile.switchingAccount"), message, KiloBundle.message("session.action.cancel"),
+        ) {
+            cs.launch {
+                try {
+                    call { cancelOrganization(id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOG.warn("Organization cancellation failed: ${e::class.simpleName}")
+                    withContext(Dispatchers.Main) {
+                        KiloNotifications.warning(null, KiloBundle.message("profile.switch.cancelFailed"))
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * Collect app state changes and invoke [fn] for each update.

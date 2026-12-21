@@ -123,12 +123,13 @@ internal class ModelsSettingsUi(
             saving = saving,
         )
         val ready = state == ModelsStatus.READY || state == ModelsStatus.MODES_FAILED
-        val editable = !saving && (ready || state == ModelsStatus.LOADING)
+        val editable = !saving && appState.policy.available && (ready || state == ModelsStatus.LOADING)
         val bannerVisible = modelsLoginBannerVisible(
             ready = appState.status == KiloAppStatusDto.READY,
             authenticated = appState.profile != null,
         )
-        syncModelBanner(state, bannerVisible)
+        if (appState.policy.credentials) syncModelBanner(state, bannerVisible)
+        else top.restriction(appState.policy, KiloBundle.message("policy.credentials"))
         val err = saveError
         if (saving || state == ModelsStatus.SAVING) {
             showProgress(KiloBundle.message("settings.models.save.pending"))

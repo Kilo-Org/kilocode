@@ -617,6 +617,7 @@ class SessionContextMenuActionsTest : SessionUiTestBase() {
         override val board: Boolean = false,
         auto: Boolean = false,
     ) : SessionActions {
+        override val automatic = true
         // Backing field rather than `override var auto`: a var would generate setAuto(Z)V and clash
         // with the interface's own setAuto.
         private var state = auto

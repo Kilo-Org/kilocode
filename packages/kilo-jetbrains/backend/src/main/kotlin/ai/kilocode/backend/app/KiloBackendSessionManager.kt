@@ -277,7 +277,8 @@ class KiloBackendSessionManager(
         h.newCall(request).execute().use { response ->
             val raw = response.body?.string()
             if (!response.isSuccessful) {
-                log.warn("Session create failed: HTTP ${response.code}, body=$raw")
+                log.warn("Session create failed: HTTP ${response.code}")
+                if (response.code == HttpURLConnection.HTTP_CONFLICT) refused(raw)
                 throw RuntimeException("Session create failed: HTTP ${response.code} — $raw")
             }
             val dto = KiloCliDataParser.parseSession(raw!!)
@@ -318,7 +319,8 @@ class KiloBackendSessionManager(
         h.newCall(request).execute().use { response ->
             val raw = response.body?.string()
             if (!response.isSuccessful) {
-                log.warn("Session fork failed: HTTP ${response.code}, body=$raw")
+                log.warn("Session fork failed: HTTP ${response.code}")
+                if (response.code == HttpURLConnection.HTTP_CONFLICT) refused(raw)
                 throw RuntimeException("Session fork failed: HTTP ${response.code} — $raw")
             }
             val dto = KiloCliDataParser.parseSession(raw!!)

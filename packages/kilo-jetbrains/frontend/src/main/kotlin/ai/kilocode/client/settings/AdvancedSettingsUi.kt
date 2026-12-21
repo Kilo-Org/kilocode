@@ -5,6 +5,8 @@ import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.base.SettingsRow
 import ai.kilocode.client.settings.base.SettingsRows
 import ai.kilocode.client.settings.base.SettingsToggle
+import ai.kilocode.client.settings.base.SettingsTop
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.log.LogConfig
 import com.intellij.openapi.ui.ComboBox
@@ -37,6 +39,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
     private var telemetryPending = false
     private val indexWorktrees = SettingsToggle { touched = true }
     private val telemetry = SettingsToggle(telemetryEnabled == true) { telemetryTouched = true }
+    private val top = SettingsTop()
 
     private var saved = current().copy(telemetry = telemetryEnabled == true)
 
@@ -46,6 +49,7 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
 
         val rows = SettingsRows().apply {
             border = JBUI.Borders.empty(UiStyle.Gap.pad(), UiStyle.Gap.lg())
+            row(top)
             row(TitledSeparator(KiloBundle.message("settings.advanced.telemetry.title")))
             row(SettingsRow(
                 KiloBundle.message("settings.advanced.telemetry.enabled.title"),
@@ -145,8 +149,16 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
 
     /** Refresh consent from the backend without discarding a choice or an in-flight write. */
     @RequiresEdt
-    fun refreshTelemetry(value: Boolean?) {
+    fun refreshTelemetry(value: Boolean?, policy: PolicyDto = PolicyDto()) {
+        top.restriction(policy, KiloBundle.message("policy.telemetry").takeIf { policy.disableTelemetry })
         if (telemetryPending) return
+        if (!policy.telemetry) {
+            telemetry.isEnabled = false
+            telemetry.isSelected = false
+            telemetryTouched = false
+            saved = saved.copy(telemetry = false)
+            return
+        }
         telemetry.isEnabled = value != null
         if (value == null) {
             telemetry.isSelected = saved.telemetry
@@ -160,12 +172,12 @@ internal class AdvancedSettingsUi(telemetryEnabled: Boolean?) : JPanel(BorderLay
 
     /** Reconcile the switch even when the effective level differs from the requested preference. */
     @RequiresEdt
-    fun finishTelemetry(value: Boolean?, previous: Boolean) {
+    fun finishTelemetry(value: Boolean?, previous: Boolean, policy: PolicyDto) {
         telemetryPending = false
         saved = saved.copy(telemetry = value ?: previous)
         telemetryTouched = false
         telemetry.isSelected = saved.telemetry
-        refreshTelemetry(value)
+        refreshTelemetry(value, policy)
     }
 
     private fun current(): Values = Values(

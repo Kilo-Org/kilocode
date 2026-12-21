@@ -622,6 +622,45 @@ class KiloCliDataParserTest {
         }
 
         @Test
+        fun `live and historical tool denials keep the Core error and only the managed reason code`() {
+            val message = """Command "pwd" is blocked by your organization's fallback policy."""
+            val part = """{
+                "id":"p1", "sessionID":"s1", "messageID":"m1", "type":"tool", "tool":"bash", "callID":"c1",
+                "metadata":{"source":"cli", "managedPermission":{"reason":"invalid"}},
+                "state":{
+                    "status":"error", "input":{"command":"pwd"}, "error":${escape(message)},
+                    "metadata":{"managedPermission":{
+                        "reason":"denied", "denial":{"reason":"fallback", "subject":"command"}, "rule":"private"
+                    }}
+                }
+            }"""
+            val event = globalEvent("""
+                "type":"message.part.updated", "properties":{"sessionID":"s1", "part":$part}
+            """)
+            val live = KiloCliDataParser.ChatEventNormalizer().parse("message.part.updated", event)?.single()
+            val history = KiloCliDataParser.parseMessages("""[{
+                "info":{"id":"m1", "sessionID":"s1", "role":"assistant"}, "parts":[$part]
+            }]""").single().parts.single()
+
+            assertEquals(history, assertIs<ChatEventDto.PartUpdated>(live).part)
+            assertEquals(message, history.error)
+            assertEquals(mapOf("source" to "cli", "managedPermission" to "denied"), history.metadata)
+        }
+
+        @Test
+        fun `tool errors ignore top level and malformed managed markers`() {
+            for (marker in listOf("null", "\"denied\"", "{}", """{"reason":{}}""", """{"reason":" "}""")) {
+                val data = """{"properties":{"sessionID":"s1", "part":{
+                    "type":"tool", "tool":"read", "metadata":{"managedPermission":{"reason":"denied"}},
+                    "state":{"status":"error", "error":"not found", "metadata":{"managedPermission":$marker}}
+                }}}"""
+                val event = assertIs<ChatEventDto.PartUpdated>(KiloCliDataParser.parseChatEvent("message.part.updated", data))
+                assertFalse("managedPermission" in event.part.metadata, marker)
+                assertEquals("not found", event.part.error)
+            }
+        }
+
+        @Test
         fun `parseChatEvent - bash tool part preserves command output and error`() {
             val data = globalEvent("""
                 "type": "message.part.updated",
@@ -3423,6 +3462,26 @@ class KiloCliDataParserTest {
     // ================================================================
     // parsePermissionRequest — rich metadata
     // ================================================================
+
+    @Test
+    fun `live and recovered managed permissions keep revision zero and strip all rule sources`() {
+        val raw = """{
+            "id":"perm1", "sessionID":"ses_1", "permission":"bash", "managed":{"revision":0},
+            "patterns":["git status"], "always":["git *"],
+            "metadata":{"command":"git status", "rules":["git status"]}
+        }"""
+        val event = globalEvent(""""type":"permission.asked", "properties":$raw""")
+        val live = assertIs<ChatEventDto.PermissionAsked>(KiloCliDataParser.parseChatEvent("permission.asked", event))
+        val request = KiloCliDataParser.parsePermissionRequests("[$raw]").single()
+        assertEquals(request, live.request)
+        assertEquals(0L, request.managed?.revision)
+        assertEquals("git status", request.command)
+        assertEquals(listOf("git status"), request.patterns)
+        assertTrue(request.always.isEmpty() && request.rules.isEmpty() && request.ruleDecisions.isEmpty())
+        val incomplete = KiloCliDataParser.parsePermissionRequests("[${raw.replace("\"revision\":0", "")}]").single()
+        assertNotNull(incomplete.managed)
+        assertTrue(incomplete.ruleDecisions.isEmpty())
+    }
 
     @Test
     fun `parsePermissionRequest - command metadata extracted`() {

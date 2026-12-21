@@ -15,6 +15,7 @@ import ai.kilocode.client.session.views.base.PartView
 import ai.kilocode.client.session.views.tool.FileLinkLabel
 import ai.kilocode.client.ui.md.MdCommon
 import ai.kilocode.rpc.dto.DiffFileDto
+import ai.kilocode.rpc.dto.ManagedPermissionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 import com.intellij.icons.AllIcons
@@ -353,6 +354,33 @@ class PermissionViewTest : BasePlatformTestCase() {
         assertFalse("Should not contain rules title, got: $text", text.contains("Auto-approve Rules"))
         assertFalse(view.rulesForTest().isVisible)
         assertEquals("Allow once", view.runButtonForTest().text)
+    }
+
+    fun `test managed promotion clears retained rule decisions and allows only manual once or reject`() {
+        val request = permissionWithRules("perm1", listOf("git *"))
+        view.show(request)
+        val rules = view.rulesForTest()
+        rules.toggle()
+        rules.approveButtonsForTest().single().doClick()
+        assertTrue(rules.anyDecided())
+
+        val managed = request.copy(managed = ManagedPermissionDto(0))
+        view.show(managed)
+        assertTrue(allText(view).contains("Your organization requires a one-time approval"))
+        assertFalse(rules.isVisible)
+        assertFalse(rules.anyDecided())
+        assertEquals("Allow once", view.runButtonForTest().text)
+        view.runButtonForTest().doClick()
+        assertEquals(PermissionReplyDto("once", interactive = true), replies.single().second)
+        assertNull(replies.single().third)
+
+        view.show(managed.copy(state = PermissionRequestState.ERROR, message = "Still pending"))
+        view.denyButtonForTest().doClick()
+        assertEquals(PermissionReplyDto("reject"), replies.last().second)
+        assertNull(replies.last().third)
+        view.show(request.copy(id = "next"))
+        assertFalse(allText(view).contains("Your organization"))
+        assertTrue(rules.isVisible)
     }
 
     fun `test hosted permission card offers no always rules`() {

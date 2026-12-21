@@ -94,6 +94,45 @@ class KiloWorkspaceRpcApiImplTest {
     }
 
     @Test
+    fun `reload replaces scoped restrictions without changing stored telemetry or granting unknown status`() = runBlocking {
+        mock.config = """{"experimental":{"openTelemetry":false}}"""
+        val app = app()
+        val rpc = KiloWorkspaceRpcApiImpl(app)
+        fun status() = appStateDto(app.appState.value).policy
+        assertTrue(status().automatic && status().credentials)
+        mock.policy = """{"status":"active","organization":"org","revision":0,"unrestricted":false,
+            "client_configuration":{"disable_auto_approve":true,"disable_client_byok":true,"disable_telemetry":true}}"""
+        assertTrue(rpc.reloadCoreSettings("/repo"))
+        assertEquals("org", status().organization)
+        assertEquals(0L, status().revision)
+        assertFalse(status().automatic || status().credentials || status().telemetry || status().unrestricted)
+        app.setTelemetryLevel(true)
+        assertEquals(null, mock.lastTelemetryLevelBody)
+        assertEquals(false, app.config?.telemetry)
+
+        mock.policy = """{"status":"active","organization":"org","revision":1,"unrestricted":false,"client_configuration":{}}"""
+        assertTrue(rpc.reloadCoreSettings("/repo"))
+        assertTrue(status().automatic && status().credentials && status().telemetry)
+        assertFalse(status().unrestricted)
+        assertEquals(false, app.config?.telemetry)
+
+        for (reason in listOf("update-required", "invalid", "unauthorized", "unavailable")) {
+            mock.policy = """{"status":"unavailable","reason":"$reason","organization":"org"}"""
+            assertTrue(rpc.reloadCoreSettings("/repo"))
+            assertEquals(reason, status().reason)
+            assertFalse(status().automatic || status().credentials || status().telemetry)
+        }
+        mock.policy = """{"status":"active"}"""
+        assertTrue(rpc.reloadCoreSettings("/repo"))
+        assertFalse(status().available)
+        mock.policy = """{"status":"personal"}"""
+        assertTrue(rpc.reloadCoreSettings("/repo"))
+        assertTrue(status().automatic && status().credentials && status().telemetry)
+        assertEquals(null, status().organization)
+        assertEquals(false, app.config?.telemetry)
+    }
+
+    @Test
     fun `reload core settings calls instance reload for the workspace`() = runBlocking {
         val app = app()
 

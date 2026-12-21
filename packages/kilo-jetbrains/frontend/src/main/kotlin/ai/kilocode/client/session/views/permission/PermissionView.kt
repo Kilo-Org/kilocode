@@ -83,7 +83,6 @@ class PermissionView(
 
     private var requestId: String? = null
     private var responding = false
-    private var hosted = false
     private var style = SessionEditorStyle.current()
     private var openDiff: SessionDiffOpener = { _, _, _ -> }
     private var sessionId: String? = null
@@ -122,7 +121,7 @@ class PermissionView(
 
     /** Populate the view for [permission] and make it visible. */
     @RequiresEdt
-    fun show(permission: Permission) {
+    fun show(permission: Permission, automatic: Boolean = true) {
         val prev = requestId
         requestId = permission.id
 
@@ -149,10 +148,8 @@ class PermissionView(
         syncCode(tool, target)
         syncDiffs(permission.meta.fileDiffs)
         responding = permission.state == PermissionRequestState.RESPONDING || permission.state == PermissionRequestState.RESOLVED
-        hosted = permission.hosted
-        // A skill-shell batch is never persisted, and a hosted workspace stores no always-rules, so
-        // neither offers auto-approve toggles even if a future backend change starts sending candidates.
-        rules.update(if (skillShell || hosted) emptyList() else permission.meta.ruleDecisions, reset = prev != permission.id)
+        val candidates = if (automatic && permission.persistent) permission.meta.ruleDecisions else emptyList()
+        rules.update(candidates, reset = prev != permission.id)
         syncState(permission)
         syncPrimaryText()
 
@@ -181,7 +178,6 @@ class PermissionView(
     fun hideView() {
         requestId = null
         responding = false
-        hosted = false
         disposeMd()
         disposeDiffs()
         rules.update(emptyList(), reset = true)
@@ -369,10 +365,10 @@ class PermissionView(
             code in 0x1d173..0x1d17a ||
             code in 0xe0000..0xe0fff
 
-    private fun description(permission: Permission): String = if (permission.name == "bash") {
-        permission.meta.raw["description"] ?: toolLabel(permission.name)
-    } else {
-        toolLabel(permission.name)
+    private fun description(permission: Permission): String {
+        val text = permission.meta.raw["description"]?.takeIf { permission.name == "bash" } ?: toolLabel(permission.name)
+        if (permission.managed == null) return text
+        return KiloBundle.message("session.permission.managed") + "\n" + text
     }
 
     private fun makeDescription(): JBTextArea {
@@ -431,7 +427,7 @@ class PermissionView(
 
     @RequiresEdt
     private fun rulePayload(): PermissionAlwaysRulesDto? {
-        if (hosted || !rules.anyDecided()) return null
+        if (!rules.anyDecided()) return null
         return PermissionAlwaysRulesDto(approvedAlways = rules.approved(), deniedAlways = rules.denied())
     }
 

@@ -2,6 +2,7 @@ package ai.kilocode.client.settings.profile
 
 import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.settings.base.SettingsTop
 import ai.kilocode.client.telemetry.Telemetry
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.util.UiTimerSource
@@ -62,6 +63,7 @@ internal class ProfileUi(
     }
 
     private val cards = JPanel(CardLayout())
+    private val top = SettingsTop()
     private val cardLayout = cards.layout as CardLayout
 
     private val out = LoggedOutProfileUi(
@@ -119,7 +121,8 @@ internal class ProfileUi(
         border = JBUI.Borders.empty(0, UiStyle.Gap.xl(), 0, UiStyle.Gap.xl())
         cards.add(out, Card.LOGGED_OUT.name)
         cards.add(account, Card.LOGGED_IN.name)
-        add(cards, BorderLayout.NORTH)
+        add(top, BorderLayout.NORTH)
+        add(cards, BorderLayout.CENTER)
         sync()
     }
 
@@ -151,6 +154,12 @@ internal class ProfileUi(
         this.managed = state.managedAccount
         this.eligible = state.managedReconnectEligible
         val fresh = state.profile
+        when {
+            fresh?.requiresSelection == true -> top.showBanner(KiloBundle.message("policy.select"), emptyList())
+            fresh != null && !fresh.hasPersonalAccount && state.policy.status == "active" ->
+                top.showBanner(KiloBundle.message("policy.organization"), emptyList())
+            else -> top.restriction(state.policy, null)
+        }
         if (state.profileSignedOut) clearUnavailable()
         if (fresh != null && prof != null && fresh != prof) notice = null
         if (fresh != null && unavailable && fresh != held) clearUnavailable()

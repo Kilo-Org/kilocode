@@ -1,0 +1,486 @@
+// From packages/kilo-jetbrains: bun script/managed-policy/run.ts [--list] [--zsh] [ID, group or prefix ending in - ...]
+// Requires the local unbundled buildPlugin ZIP, IntelliJ and verified pin cache. No downloads or Gradle.
+// Example: bun script/managed-policy/run.ts CFG BIN-04- RELOAD
+// Example: bun script/managed-policy/run.ts --zsh SHELL
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { get } from "node:http"
+import {
+  organizationID,
+  prepareWorkspace,
+  secondOrganizationID,
+  sideEffect,
+  startManagedPolicyFixture,
+  type ManagedPolicyFixture,
+  type PolicyMode,
+} from "../../../kilo-vscode/tests/managed-policy-e2e/fixture"
+import {
+  buildChatScenarios,
+  buildUiScenarios,
+  reload,
+  type ChatScenario,
+  type UiScenario,
+} from "../../../kilo-vscode/tests/managed-policy-e2e/scenarios"
+import { parseSelector, selectScenarios } from "../../../kilo-vscode/tests/managed-policy-e2e/selector"
+import { check, directory, drive, Failure, prepare, type Command } from "./sandbox"
+
+const scenarios = (fixture?: ManagedPolicyFixture) =>
+  buildChatScenarios({
+    base: fixture?.serverBase ?? "",
+    catalogUrl: fixture?.mcpUrl("catalog") ?? "",
+    otherUrl: fixture?.mcpUrl("other") ?? "",
+  })
+const pages = buildUiScenarios()
+const chats = scenarios()
+const ask = chats.find((r) => r.id === "BIN-04-ask")!
+const byok = pages.find((r) => r.id === "CFG-01-byok")!.expect.text!
+const automatic = pages.find((r) => r.id === "CFG-05-autoapprove-shield")!.expect.tooltip!
+const unrestricted = pages.find((r) => r.id === "CFG-12-unrestricted")!.expect.tooltip!
+
+export function select(args: string[]) {
+  const catalog = [
+    ...pages.map((p) => ({ id: p.id, group: "CFG" })),
+    ...reload.map((r) => ({ id: r.id, group: "RELOAD" })),
+    ...chats,
+  ]
+  check(
+    catalog.length === 102 && new Set(catalog.map((r) => r.id)).size === 102,
+    "The 102-case baseline changed; review before running",
+  )
+  const plan = selectScenarios(catalog, parseSelector(args.join(","))).map((r) => r.id)
+  return Object.groupBy(plan, (id) => {
+    const chat = chats.find((row) => row.id === id)
+    if (id === "TOOL-semantic-search-deny") return "indexing"
+    if (chat) return chat.session ?? "default"
+    const page = pages.find((row) => row.id === id)
+    if (page && (page.profile || page.orgSwitch || page.policy.kind !== "document")) return id
+    return "settings"
+  })
+}
+
+type State = Awaited<ReturnType<Command>>
+class Missing extends Failure {}
+
+async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: Command, output: string) {
+  const chat = scenarios(fixture).find((row) => row.id === id)
+  const page = pages.find((row) => row.id === id)
+  const capture = async (name: string) => {
+    await cmd("capture", name)
+    copyFileSync(join(fixture.workspace, `../${name}.png`), join(output, `${name}.png`))
+  }
+  const wait = async (what: string, test: (ui: State) => boolean, timeout = 12_000) => {
+    const deadline = Date.now() + timeout
+    for (;;) {
+      const ui = await cmd("inspect")
+      if (test(ui)) return ui
+      check(Date.now() < deadline, `No ${what} (session: ${ui.state || "loading"})`)
+      await Bun.sleep(100)
+    }
+  }
+  async function refresh(policy: PolicyMode) {
+    const revision = fixture.setPolicy(policy)
+    const deadline = Date.now() + 12_000
+    for (;;) {
+      const result = (await cmd("reload")).reload
+      if (result === "SUCCESS") break
+      check(result === "BUSY" && Date.now() < deadline, `Settings reload: ${result}`)
+      await Bun.sleep(200)
+    }
+    check(fixture.policyFetches().includes(revision), `Core did not fetch revision ${revision}`)
+    return revision
+  }
+  async function submit(text = page?.prompt ?? chat?.prompt ?? "Policy probe") {
+    // Wait for the retained editor to restore its draft before sending; never replay an accepted prompt.
+    const deadline = Date.now() + 20_000
+    while ((await cmd("submit", `E2E ${id}: ${text}`)).sent !== "true") {
+      check(Date.now() < deadline, "Send was not enabled")
+      await Bun.sleep(100)
+    }
+  }
+  const done = `Finished ${id}.`
+  const terminal = (ui: State) => ui.state === "Idle" && ui.text.includes(done)
+  const settled = (ui: State) => terminal(ui) || !!ui.card || (ui.state === "Idle" && fixture.missingTools().length > 0)
+  const turn = () => wait("finished turn or permission card", settled, 45_000)
+  const dollars = /\$\s?\d/
+  const initial = { kind: "document", maxAgeSeconds: 300 } as const
+  const revision = id === "RL-03-policy-revision-mid-prompt"
+  const row = revision ? ask : chat
+  const policy = revision
+    ? { ...initial, layers: [{ schema_version: 2, tools: { read: "ask" } }] }
+    : (row?.policy ?? page?.policy ?? initial)
+  const version = page?.profile || page?.orgSwitch || policy.kind !== "document" ? undefined : await refresh(policy)
+  if (page && !page.loginOnly) check(fixture.policyFetches().length, "No organization policy request")
+  await cmd("open")
+
+  if (row) {
+    // Reload is asynchronous. Do not try to change the preference while the scope is loading.
+    const auto = chat?.expect.attribution === "org" && chat.expect.kind === "prompt"
+    await wait("ready approval control", (ui) => ui.enabled === "true")
+    await cmd("auto", String(auto))
+    await wait("effective approval setting", (ui) => ui.auto === String(auto))
+    fixture.setScript([...row.steps, { kind: "text", text: done }])
+    await submit(revision ? "policy revision probe" : undefined)
+    const before = await turn()
+    if (fixture.missingTools().length) {
+      check(fixture.availableTools().length, "No tools in model request")
+      check(
+        fixture.missingTools().every((tool) => !fixture.availableTools().includes(tool)),
+        "Inconsistent tool catalog",
+      )
+      throw new Missing(`Not advertised by Core: ${fixture.missingTools().join(", ")}`)
+    }
+    if (row.expect.kind === "prompt") {
+      check(before.card.includes("Allow once") && before.card.includes("Reject"), "No actionable one-time card")
+      const managed = row.expect.attribution === "org"
+      check(
+        row.expect.match.test(before.card) && managed === ask.expect.match.test(before.card),
+        "Incorrect approval attribution",
+      )
+      if (managed) {
+        if (!revision) check(before.auto === "true", "Auto-approve was not enabled during the managed ask")
+        check(!/Always|Add to allowed|Auto-approve Rules/i.test(before.card), "Persistent approval offered")
+      }
+      if (id === "BIN-04-ask") {
+        check(Number((await cmd("recover")).revision) === version, "Pending approval revision changed")
+        await wait("restored managed card", (ui) => ask.expect.match.test(ui.card))
+        await capture("permission")
+      }
+    } else if (before.card) {
+      // Kilo JetBrains defaults edit to ask. Local approval is not a managed denial.
+      check(id.startsWith("KEYS-") && !ask.expect.match.test(before.card), "Unexpected permission card")
+    }
+    const next = revision
+      ? fixture.setPolicy({ ...initial, layers: [{ schema_version: 2, tools: { read: "allow" } }] })
+      : undefined
+    if (before.card) await cmd("once")
+    const after = before.card ? await wait("completion after approval", terminal, 45_000) : before
+    const text = [before.card, after.text, after.errors, after.tools].join("\n")
+    if (next) {
+      const ran = fixture.toolResults().some((result) => result.includes("hello from allowed"))
+      check(!ran, `Read executed after the revision changed to ${next}`)
+      check(fixture.policyFetches().includes(next), `Core did not revalidate the pending approval at revision ${next}`)
+      check(
+        /Organization permission policy changed before execution\. Retry the operation for a new authorization\./i.test(
+          after.errors,
+        ),
+        "No visible stale authorization refusal",
+      )
+      return "pending approval revalidated and refused"
+    }
+    verify(row, fixture, after, text)
+    if (id !== "BIN-04-ask") return `${row.expect.kind} / ${row.expect.attribution}`
+    check(
+      fixture.toolResults().some((result) => result.includes("hello from allowed")),
+      "Allow once did not run the read",
+    )
+    await submit("read the same file again")
+    await wait("second one-time ask", (ui) => ui.session === after.session && ask.expect.match.test(ui.card))
+    await cmd("reject")
+    await wait("rejected follow-up", (ui) => !ui.card && ui.state === "Idle")
+    check((await cmd("pending")).count === "0", "Rejection left an approval pending")
+    return "noninteractive reply refused; restored managed card; Allow once resumed; identical read asked again; rejected"
+  }
+
+  if (page?.action === "org-switch") return switchAccount(page, fixture, cmd, wait)
+  if (page && page.action !== "turn") {
+    if (page.action !== "shield") await cmd("settings", page.action)
+    const ui = await wait(page.action, (ui) => {
+      if (page.action === "shield") {
+        const unavailable = page.policy.kind === "unavailable" && /organization policy is unavailable/i.test(ui.tooltip)
+        return (
+          (unavailable || !!page.expect.tooltip?.test(ui.tooltip)) &&
+          (id.startsWith("CFG-12-") || ui.enabled === "false")
+        )
+      }
+      if (page.action === "providers") return !!page.expect.text?.test(ui.settings) && ui.add === "false"
+      if (page.action === "about")
+        return /disabled optional Kilo telemetry/i.test(ui.settings) && ui.toggle === "false:false"
+      if (page.action === "autoApproveSettings") return automatic.test(ui.settings)
+      const named = !!page.expect.text?.test(`${ui.settings}\n${ui.account}`)
+      if (page.loginOnly) return named && !ui.org && !/Personal Account/.test(ui.options)
+      return named && /Managed Policy E2E/.test(ui.account) && ui.org === organizationID
+    })
+    check(!page.expect.absent?.test(`${ui.settings}\n${ui.options}`), "Forbidden settings action present")
+    if (id === "CFG-19-byok-actions-hidden") check(ui.visible === "false", "Add Custom Provider remains visible")
+    if (id.startsWith("CFG-01-")) await capture("providers")
+    return `JetBrains ${page.action} controls`
+  }
+  if (page?.expect.errorCard) {
+    fixture.setScript([{ kind: "text", text: done }])
+    await submit()
+    const error = page.expect.errorCard
+    const before = await wait("update-required chat error", (ui) => !!ui.session && error.test(ui.errors))
+    check(fixture.modelRequests() === 0, "Unverified policy reached inference")
+    if (page.resolvePolicy) {
+      await refresh(page.resolvePolicy)
+      await wait(
+        "cleared chat error",
+        (ui) => ui.session === before.session && ui.prompt === "true" && !error.test(ui.errors),
+        20_000,
+      )
+      await submit("recovery probe")
+      await wait(
+        "recovered response",
+        (ui) =>
+          ui.session === before.session &&
+          terminal(ui) &&
+          !!page.expect.textAfter?.test(ui.text) &&
+          !error.test(ui.errors),
+        45_000,
+      )
+    }
+    return page.title
+  }
+  if (id.includes("dollars") || id.includes("cost")) {
+    fixture.setScript([{ kind: "text", text: done, usage: { input: 2_000_000, output: 1_500_000 } }])
+    await submit()
+    const ui = await wait("priced turn", terminal, 45_000)
+    const session = ui.session
+    if (page?.expect.cost === "hidden") {
+      check(ui.header, "No session header")
+      check(!dollars.test(ui.header), "Session header still shows dollar cost under hide_session_dollar_values")
+      await refresh(initial)
+      await wait("restored positive control", (ui) => ui.session === session && dollars.test(ui.header))
+    } else {
+      check(dollars.test(ui.header), "No visible price control")
+      if (!page) {
+        await refresh({ ...initial, configuration: { hide_session_dollar_values: true } })
+        await wait("cost hidden by reload", (ui) => ui.session === session && !!ui.header && !dollars.test(ui.header))
+        await refresh(initial)
+        await wait("cost restored", (ui) => ui.session === session && dollars.test(ui.header))
+      }
+    }
+    return "session header cost with positive control"
+  }
+  if (id.includes("unrestricted")) {
+    await wait("enabled auto-approve", (ui) => ui.enabled === "true")
+    await refresh({ ...initial, layers: [{ schema_version: 2, unrestricted_mode: "deny" }] })
+    await wait("unrestricted denial tooltip", (ui) => unrestricted.test(ui.tooltip))
+    await refresh(initial)
+    await wait("restored shield", (ui) => ui.enabled === "true" && !unrestricted.test(ui.tooltip))
+    return "unrestricted restriction applied and restored"
+  }
+  check(id === "RL-01-reload-policy-ui", "Unsupported baseline")
+  await cmd("settings", "providers")
+  for (const restricted of [false, true, false]) {
+    if (restricted)
+      await refresh({ ...initial, configuration: { disable_auto_approve: true, disable_client_byok: true } })
+    await wait(
+      restricted ? "disabled provider actions" : "enabled provider actions",
+      (ui) =>
+        byok.test(ui.settings) === restricted && ui.add === String(!restricted) && ui.visible === String(!restricted),
+    )
+    await wait(
+      "matching shield state",
+      (ui) => automatic.test(ui.tooltip) === restricted && ui.enabled === String(!restricted),
+    )
+    // Provider models arrive via workspace SSE independently of the settings reload and app banner.
+    const deadline = Date.now() + 12_000
+    for (;;) {
+      const model = await cmd("model", "byok-fixture/byok-model")
+      if (
+        model.enabled === "true" &&
+        model.status === "READY" &&
+        model.restricted === String(restricted) &&
+        model.found === String(!restricted)
+      )
+        break
+      check(
+        Date.now() < deadline,
+        `Expected restricted=${restricted}; picker ${model.status}, restricted=${model.restricted}, BYOK connected=${model.connected}, selectable=${model.found}`,
+      )
+      await Bun.sleep(100)
+    }
+    if (restricted) await refresh(initial)
+  }
+  return "provider actions, BYOK picker and shield restricted and restored"
+}
+
+function verify(row: ChatScenario, fixture: ManagedPolicyFixture, ui: State, text: string) {
+  const checks = row.checks
+  if (row.expect.kind === "error") {
+    const org = row.expect.attribution === "org"
+    check(
+      row.expect.match.test(org && !checks?.toolResultPresent ? ui.errors : text),
+      "Expected refusal missing from plugin UI",
+    )
+  }
+  if (row.expect.kind === "success") {
+    check(row.expect.match.test(ui.text) && !ui.errors, "Unexpected completion or error")
+    check(fixture.toolResults().length, "No tool result in the assistant round-trip")
+  }
+  check(!row.expect.avoid?.test(text) && !checks?.absent?.test(text), "Unexpected attribution")
+  if (checks?.present) check(checks.present.test(text), "Required text missing")
+  if (checks?.toolResultPresent)
+    check(checks.toolResultPresent.test(fixture.toolResults().join("\n")), "Tool result mismatch")
+  if (checks?.mcpCalls != null) check(fixture.mcpCalls().length === checks.mcpCalls, "MCP call count mismatch")
+  if (row.id === "CUSTOM-03-fallback-deny") check(!existsSync(join(fixture.workspace, "local")), "Denied plugin ran")
+  for (const name of checks?.fileExists ?? []) check(existsSync(join(fixture.workspace, name)), "Missing allowed write")
+  if (checks?.sideEffectAbsent) check(!existsSync(join(fixture.workspace, sideEffect)), "Denied command ran")
+}
+
+async function switchAccount(
+  page: UiScenario,
+  fixture: ManagedPolicyFixture,
+  cmd: Command,
+  wait: (what: string, test: (ui: State) => boolean) => Promise<State>,
+) {
+  await cmd("settings", "profile")
+  await wait("second organization", (ui) => ui.options.includes("Managed Policy Second Org"))
+  await cmd("switch", "Managed Policy Second Org")
+  await wait("browser challenge", (ui) => !!page.expect.text?.test(ui.notification) && existsSync(fixture.browserLog))
+  if (page.orgSwitch === "cancel") await cmd("cancel")
+  else {
+    const location = fixture.authorizeBrowser(await Bun.file(fixture.browserLog).text(), page.orgSwitch!)
+    const url = new URL(location)
+    check(url.protocol === "http:" && url.hostname === "127.0.0.1", "Non-loopback browser challenge refused")
+    // No redirects, proxy configuration or browser process. Only Core's ephemeral callback listener.
+    const result = Promise.withResolvers<number>()
+    get(url, { agent: false, signal: AbortSignal.timeout(5000) }, (response) => {
+      response.resume()
+      result.resolve(response.statusCode ?? 0)
+    }).on("error", result.reject)
+    check((await result.promise) === 200, "Loopback browser callback rejected")
+  }
+  await wait("organization result", (ui) => {
+    if (ui.notification) return false
+    if (ui.org !== (page.orgSwitch === "approve" ? secondOrganizationID : organizationID)) return false
+    const text = `${ui.settings}\n${ui.account}`
+    return !!page.expect.textAfter?.test(text) && !page.expect.absentAfter?.test(text)
+  })
+  if (page.orgSwitch === "approve") {
+    await cmd("switch", "Personal Account")
+    await wait(
+      "immediate return to personal",
+      (ui) => !ui.org && ui.account === "Personal Account" && ui.policy === "personal" && !ui.notification,
+    )
+    return "approved in browser, then returned to personal without a challenge"
+  }
+  return `browser ${page.orgSwitch}: notification and profile`
+}
+
+const explain = (err: unknown) =>
+  err instanceof Failure ? err.message : err instanceof Error ? err.name : "Unexpected error"
+
+async function main(args: string[]) {
+  const shell = args.includes("--zsh") ? "/bin/zsh" : "/bin/bash"
+  const rows = (() => {
+    try {
+      return select(args.filter((arg) => arg !== "--list" && arg !== "--zsh"))
+    } catch (err) {
+      if (err instanceof Failure) throw err
+      throw new Failure("Unknown scenario selector; use --list for IDs or supply a group like CFG or RELOAD")
+    }
+  })()
+  const plan = Object.values(rows).flatMap((batch) => batch ?? [])
+  if (args.includes("--list")) return console.log(plan.join("\n"))
+  const parent = resolve(import.meta.dir, "../../.artifacts")
+  mkdirSync(parent, { recursive: true })
+  check(realpathSync(parent) === parent, "Expected local artifacts directory")
+  const output = mkdtempSync(join(parent, "policy-"))
+  console.log(`Headless packaged UI evidence: ${output}`)
+  const lock = join(parent, "policy.lock")
+  check(!existsSync(lock), "Policy lab already active; inspect .artifacts/policy.lock")
+  const root = directory()
+  writeFileSync(lock, String(process.pid), { flag: "wx" })
+  let stopped = false
+  const stop = () => {
+    stopped = true
+  }
+  process.on("SIGINT", stop)
+  process.on("SIGTERM", stop)
+  try {
+    const build = await prepare(root, shell)
+    console.log(build.evidence)
+    const titles = new Map([...pages, ...reload, ...chats].map((r) => [r.id, r.title]))
+    const results = new Map(
+      plan.map((id) => [id, { id, title: titles.get(id), status: "NOT_RUN", detail: "Not executed" }]),
+    )
+    const report = () => {
+      const cases = [...results.values()]
+      const counts = Object.fromEntries(
+        Object.entries(Object.groupBy(cases, (r) => r.status)).map(([k, v]) => [k, v?.length]),
+      )
+      writeFileSync(
+        join(output, "report.json"),
+        JSON.stringify({ mode: "packaged-headless-swing", ...build.evidence, counts, cases }, null, 2),
+      )
+      return counts
+    }
+    report()
+    for (const [session, batch] of Object.entries(rows)) {
+      if (stopped) break
+      if (!batch) continue
+      const dir = mkdtempSync(join(root, "lab-"))
+      const project = join(dir, "workspace")
+      prepareWorkspace(project, dir)
+      const page = pages.find((p) => p.id === session)
+      const fixture = startManagedPolicyFixture({
+        home: join(dir, "home"),
+        workspace: project,
+        options: {
+          ...page?.fixture,
+          byok: session === "settings",
+          stdioMcp: batch.some((id) => id.includes("stdio")),
+          customTools: session === "custom-tools",
+          localPermission:
+            session === "local-permissions"
+              ? { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } }
+              : undefined,
+        },
+      })
+      fixture.setProfile(page?.profile ?? { hasPersonalAccount: true })
+      fixture.setPolicy({ kind: "document" })
+      const record = (id: string, status: string, detail: string) => {
+        const result = {
+          id,
+          title: titles.get(id),
+          status,
+          detail,
+          requests: fixture.modelRequests(),
+          tools: fixture.toolResults().length,
+          mcp: fixture.mcpCalls().length,
+          revisions: fixture.policyFetches(),
+        }
+        results.set(id, result)
+        console.log(`${status} ${id}: ${detail}`)
+        report()
+      }
+      try {
+        await drive(build, fixture, session, page, async (cmd) => {
+          for (const id of batch) {
+            if (stopped) break
+            if (!page) fixture.resetCounters()
+            try {
+              const detail = await exercise(id, fixture, cmd, output)
+              record(id, "PASS", detail)
+            } catch (err) {
+              const absent = chats.find((row) => row.id === id)?.notApplicableWhenMissing
+              record(id, err instanceof Missing ? (absent ? "NOT_APPLICABLE" : "UNAVAILABLE") : "FAIL", explain(err))
+              if (!(err instanceof Missing)) await cmd("abort")
+            }
+          }
+        })
+      } catch (err) {
+        for (const id of batch) if (results.get(id)?.status === "NOT_RUN") record(id, "NOT_RUN", explain(err))
+      } finally {
+        fixture.stop()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    const summary = report()
+    console.log(summary)
+    if ((summary.PASS ?? 0) + (summary.NOT_APPLICABLE ?? 0) !== plan.length) process.exitCode = 1
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(lock)
+    process.off("SIGINT", stop)
+    process.off("SIGTERM", stop)
+  }
+}
+
+if (import.meta.main)
+  await main(process.argv.slice(2)).catch((err) => {
+    console.error(explain(err))
+    process.exitCode = 1
+  })

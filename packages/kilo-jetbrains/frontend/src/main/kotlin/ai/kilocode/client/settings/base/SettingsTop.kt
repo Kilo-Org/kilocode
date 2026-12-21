@@ -4,6 +4,8 @@ import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.client.ui.layout.StackAxis
+import ai.kilocode.rpc.dto.PolicyDto
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.InlineBanner
 import java.awt.BorderLayout
@@ -53,6 +55,16 @@ internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
         )
     }
 
+    @RequiresEdt
+    fun restriction(policy: PolicyDto, text: String?) {
+        val error = policy.problem()
+        when {
+            error != null -> showBanner(error, emptyList(), SettingsBannerKind.ERROR)
+            text != null -> showBanner(text, emptyList())
+            else -> hideBanner()
+        }
+    }
+
     fun hideBanner() {
         if (!slot.isVisible) return
         slot.isVisible = false
@@ -86,4 +98,12 @@ internal class SettingsTop : Stack(StackAxis.VERTICAL, UiStyle.Gap.md()) {
         val actions: List<String>,
         val kind: SettingsBannerKind,
     )
+}
+
+internal fun PolicyDto.problem(): String? = when {
+    available -> null
+    reason == "unauthorized" -> KiloBundle.message("policy.unauthorized")
+    reason == "update-required" -> KiloBundle.message("policy.updateRequired")
+    reason == "invalid" -> KiloBundle.message("policy.invalid")
+    else -> KiloBundle.message("policy.unavailable")
 }

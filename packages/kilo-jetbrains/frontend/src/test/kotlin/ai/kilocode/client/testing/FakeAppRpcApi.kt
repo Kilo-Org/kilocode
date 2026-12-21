@@ -30,6 +30,7 @@ import ai.kilocode.rpc.dto.TelemetryCaptureDto
 import ai.kilocode.rpc.dto.WatcherConfigDto
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -543,15 +544,24 @@ class FakeAppRpcApi : KiloAppRpcApi {
         return logoutResult
     }
 
-    override suspend fun setOrganization(organizationId: String?): ProfileSyncDto {
+    var challenge: DeviceAuthDto? = null
+    var cancelled: String? = null
+
+    override suspend fun cancelOrganization(attemptID: String): Boolean {
+        assertNotEdt("cancelOrganization")
+        cancelled = attemptID
+        return true
+    }
+
+    override suspend fun setOrganization(organizationId: String?): Flow<ProfileSyncDto> = flow {
         assertNotEdt("setOrganization")
         organizationAttempts.incrementAndGet()
+        challenge?.let { emit(ProfileSyncDto(challenge = it)) }
         organizationGate?.await()
         organizationError?.let { throw it }
         orgSelections.add(organizationId)
-        organizationResult?.let { return publishResult(it) }
-        if (orgProfiles.containsKey(organizationId)) fakeProfile = orgProfiles[organizationId]
-        return publishResult(ProfileSyncDto(profile = fakeProfile))
+        if (organizationResult == null && orgProfiles.containsKey(organizationId)) fakeProfile = orgProfiles[organizationId]
+        emit(publishResult(organizationResult ?: ProfileSyncDto(profile = fakeProfile)))
     }
 
     private fun publishResult(result: ProfileSyncDto): ProfileSyncDto {
