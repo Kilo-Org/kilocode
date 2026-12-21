@@ -53,6 +53,7 @@ const View = () => {
     <ProfileView
       profileData={server.profileData()}
       profileStatus={server.profileStatus()}
+      profileLoading={server.profileLoading()}
       deviceAuth={server.deviceAuth()}
       onReconnect={server.startReconnect}
       onConfirmReconnect={server.confirmReconnect}
@@ -98,6 +99,12 @@ const button = (label: string) =>
   [...root.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === label)
 
 try {
+  // Before the initial profile read settles, show loading instead of falsely flashing "Not logged in".
+  await settle()
+  assert.equal(text().includes("Loading..."), true, "initial mount renders loading before profile arrives")
+  assert.equal(text().includes("Not logged in"), false, "initial mount does not flash signed-out copy")
+  assert.equal(button("Login with Kilo Code"), undefined, "initial mount does not show Login button prematurely")
+
   // Nobody signed in: the plain signed-out copy with the login button.
   await push({ type: "profileData", data: null })
   assert.equal(text().includes("Not logged in"), true, "a missing profile reads as signed out")
@@ -119,6 +126,11 @@ try {
   retry.click()
   await settle()
   assert.equal(posted.at(-1)?.type, "refreshProfile", "Retry reads the profile again")
+  const unavailableLogout = button("Log Out")
+  assert(unavailableLogout, "an unavailable profile also offers a Log Out escape hatch")
+  unavailableLogout.click()
+  await settle()
+  assert.equal(posted.at(-1)?.type, "logout", "Log Out on unavailable profile posts logout to the host")
 
   // A known account survives a read that could not complete, with a notice.
   await push({ type: "profileData", data: profile })

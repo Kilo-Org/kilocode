@@ -24,6 +24,8 @@ export interface ProfileViewProps {
   profileData: ProfileData | null | undefined
   /** Why the latest profile read returned no profile: a rejected login, or a read that could not complete. */
   profileStatus?: "expired" | "unavailable"
+  /** True while the initial profile read is still in flight so signed-in users do not flash "Not logged in". */
+  profileLoading?: boolean
   deviceAuth: DeviceAuthState
   /** The CLI verified no prior account; the user must approve the account it shows. */
   reconnectConfirm?: {
@@ -367,7 +369,20 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 <Show
                   when={props.deviceAuth.status !== "idle"}
                   fallback={
-                    <>
+                    <Show
+                      when={!props.profileLoading || props.profileStatus !== undefined}
+                      fallback={
+                        <p
+                          style={{
+                            "font-size": "var(--kilo-font-size-13)",
+                            color: "var(--vscode-descriptionForeground)",
+                            margin: "0 0 8px 0",
+                          }}
+                        >
+                          {language.t("common.loading")}...
+                        </p>
+                      }
+                    >
                       <p
                         style={{
                           "font-size": "var(--kilo-font-size-13)",
@@ -385,11 +400,20 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                           </Button>
                         }
                       >
-                        <Button variant="secondary" onClick={handleRefresh}>
-                          {language.t("common.retry")}
-                        </Button>
+                        <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+                          <Button variant="secondary" onClick={handleRefresh}>
+                            {language.t("common.retry")}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            onClick={handleLogout}
+                            style={{ color: "var(--vscode-errorForeground)" }}
+                          >
+                            {language.t("profile.action.logout")}
+                          </Button>
+                        </div>
                       </Show>
-                    </>
+                    </Show>
                   }
                 >
                   <DeviceAuthCard

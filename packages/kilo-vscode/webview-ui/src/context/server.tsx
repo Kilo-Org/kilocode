@@ -25,6 +25,7 @@ interface ServerContextValue {
   isConnected: Accessor<boolean>
   profileData: Accessor<ProfileData | null>
   profileStatus: Accessor<ProfileStatusMessage["status"] | undefined>
+  profileLoading: Accessor<boolean>
   providerUsage: Accessor<ProviderUsageData | undefined>
   providerUsageLoading: Accessor<boolean>
   providerUsageError: Accessor<string | undefined>
@@ -77,6 +78,7 @@ export const ServerProvider: ParentComponent = (props) => {
   const [errorDetails, setErrorDetails] = createSignal<string | undefined>()
   const [profileData, setProfileData] = createSignal<ProfileData | null>(null)
   const [profileStatus, setProfileStatus] = createSignal<ProfileStatusMessage["status"]>()
+  const [profileLoading, setProfileLoading] = createSignal(true)
   const [providerUsage, setProviderUsage] = createSignal<ProviderUsageData>()
   const [providerUsageLoading, setProviderUsageLoading] = createSignal(false)
   const [providerUsageError, setProviderUsageError] = createSignal<string>()
@@ -152,8 +154,12 @@ export const ServerProvider: ParentComponent = (props) => {
       console.log("[Kilo New] Profile data:", message.data ? "received" : "null")
       setProfileData(message.data)
       setProfileStatus(undefined)
+      setProfileLoading(false)
     }
-    if (message.type === "profileStatus") setProfileStatus(message.status)
+    if (message.type === "profileStatus") {
+      setProfileStatus(message.status)
+      setProfileLoading(false)
+    }
   }
 
   const ready = (message: Extract<ExtensionMessage, { type: "ready" }>) => {
@@ -194,6 +200,7 @@ export const ServerProvider: ParentComponent = (props) => {
         case "connectionState":
           console.log("[Kilo New] Connection state changed:", message.state)
           setConnectionState(message.state)
+          if (message.state === "error") setProfileLoading(false)
           if (message.error) {
             setErrorMessage(message.userMessage ?? message.error)
             setErrorDetails(message.userDetails ?? message.error)
@@ -359,6 +366,7 @@ export const ServerProvider: ParentComponent = (props) => {
     isConnected: () => connectionState() === "connected",
     profileData,
     profileStatus,
+    profileLoading,
     providerUsage,
     providerUsageLoading,
     providerUsageError,
