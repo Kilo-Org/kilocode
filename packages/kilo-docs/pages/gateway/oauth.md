@@ -11,7 +11,7 @@ For self-service integrations, there is no client secret and no app review step.
 
 ## Flow at a glance
 
-1. For self-service integrations, host a Client ID Metadata Document at a stable HTTPS URL and use that URL as your `client_id`. (Kilo-assigned partner clients skip hosting a metadata document and use their assigned `client_id`.)
+1. For self-service integrations, either host a Client ID Metadata Document at a stable HTTPS URL and use that URL as your `client_id`, or (for local/loopback apps) register dynamically at `POST https://uts.kiloapps.io/register` to receive a `client_id`. (Kilo-assigned partner clients skip both and use their assigned `client_id`.)
 2. Send the user's browser to the authorization endpoint with PKCE (`S256`), your scope, and your resource indicator.
 3. The user signs in to Kilo and approves your app, choosing a personal or organization account.
 4. Kilo redirects back to your `redirect_uri` with a single-use `code`, plus `state` and `iss`.
@@ -738,8 +738,8 @@ Local OAuth and MCP clients that do not host a Client ID Metadata Document can r
 
 - **Request:** `POST https://uts.kiloapps.io/register` with `Content-Type: application/json` (`<= 8 KiB`). This endpoint is for native and local clients and does not emit wildcard CORS headers.
 - **Loopback redirect URIs only:** `redirect_uris` is required and must list `1` to `8` canonical `http:` loopback URIs on `127.0.0.1`, `[::1]`, or `localhost` (each `<= 512` characters, no fragment or credentials). Any non-loopback redirect URI (including `https:` or custom schemes) fails with `400 invalid_redirect_uri`. Ephemeral loopback ports are matched at `/authorize` per RFC 8252 §7.3.
-- **Public PKCE clients only:** `token_endpoint_auth_method` must be `"none"` (or omitted), and `client_secret` is rejected (`400 invalid_client_metadata`). `response_types` must be `["code"]`. Omitted `grant_types` defaults to `["authorization_code"]` per RFC 7591 §2; include `"refresh_token"` explicitly to receive rotating refresh tokens (`device_code` is not allowed).
-- **Response & lifecycle:** Returns `201 Created` (`Cache-Control: no-store`) with a server-assigned `https://uts.kiloapps.io/oauth/dcr/<uuid>` `client_id`. Registration is rate-limited (`10/min` per IPv4 `/24` or IPv6 `/48` and `60/min` per isolate). Unconsented registrations are pruned after ~24 hours; consented registrations are retained with their consent audit history and labeled as unverified local apps on the consent, confirm, and `/signin/apps` pages.
+- **Public PKCE clients only:** `token_endpoint_auth_method` must be `"none"` (when omitted, UTS defaults it to `"none"` rather than RFC 7591's `client_secret_basic` because UTS serves public clients only), and `client_secret` is rejected (`400 invalid_client_metadata`). `response_types` must be `["code"]`. Omitted `grant_types` defaults to `["authorization_code"]` per RFC 7591 §2; include `"refresh_token"` explicitly to receive rotating refresh tokens (`device_code` is not allowed).
+- **Response & lifecycle:** Returns `201 Created` (`Cache-Control: no-store`) with a server-assigned `https://uts.kiloapps.io/oauth/dcr/<uuid>` `client_id`. Registration is rate-limited per network (`10/min` per IPv4 `/24` or IPv6 `/48`) with a service-side burst ceiling (`60/min` per instance). Unconsented registrations are pruned after ~24 hours; consented registrations are retained with their consent audit history and labeled as unverified local apps on the consent, confirm, and `/signin/apps` pages.
 
 ## Current limitations
 
