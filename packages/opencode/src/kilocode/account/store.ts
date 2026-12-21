@@ -120,6 +120,7 @@ const Custody = z.object({ handle: Handle, backend: Backend.nullable() })
 const Retired = z.array(Custody)
 const Revocations = z.array(Custody.extend({ stored: z.literal([0, 1]), publication_version: z.string().nullable() }))
 const CachedPolicy = z.object({ sid: Handle, backend: Backend.nullable() })
+const LatestCachedOrganization = z.object({ org: z.uuid() })
 const WindowDefault = z.object({ org: z.uuid().nullable() })
 // Organizations a user moves between; the least recently used grant beyond this is revoked by the next sweep.
 const MAX_CACHED_POLICIES = 16
@@ -151,6 +152,8 @@ export type AccountStore = {
   cachePolicy: (policy: PolicyGrant) => Promise<void>
   /** The cached grant for an organization of this account, or undefined when none is stored. */
   cachedPolicy: (org: string, grant: Grant, signal?: AbortSignal) => Promise<PolicyGrant | undefined>
+  /** The most recently used cached organization for this account, or undefined when none is cached. */
+  latestCachedOrganization: (sub: string) => string | undefined
   /** Stops reusing a grant the issuer no longer honors; the next sweep revokes it. */
   evictPolicy: (org: string, sid: string) => void
   /** The last organization a window selected for this account (`null` for Personal), or undefined when unset. */
@@ -521,6 +524,16 @@ function credentialStore(
       }
       metadata.run("UPDATE policy_cache SET used_at = ? WHERE sid = ?", [usedAt(), row.sid])
       return policy.data
+    },
+    latestCachedOrganization(sub) {
+      const row = LatestCachedOrganization.safeParse(
+        metadata
+          .query(
+            "SELECT c.org AS org FROM policy_cache c JOIN policy_revocations r ON r.handle = c.sid WHERE c.sub = ? ORDER BY c.used_at DESC LIMIT 1",
+          )
+          .get(sub),
+      ).data
+      return row?.org
     },
     evictPolicy(org, sid) {
       metadata.run("DELETE FROM policy_cache WHERE org = ? AND sid = ?", [org, sid])

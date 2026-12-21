@@ -90,6 +90,12 @@ module.exports = [
     permanent: true,
   },
   {
+    source: "/docs/ai-providers/unbound",
+    destination: "/docs/ai-providers",
+    basePath: false,
+    permanent: true,
+  },
+  {
     source: "/docs/providers",
     destination: "/docs/ai-providers",
     basePath: false,
@@ -128,6 +134,12 @@ module.exports = [
   {
     source: "/docs/providers/openai-codex",
     destination: "/docs/ai-providers/openai-chatgpt-plus-pro",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/providers/unbound",
+    destination: "/docs/ai-providers",
     basePath: false,
     permanent: true,
   },
