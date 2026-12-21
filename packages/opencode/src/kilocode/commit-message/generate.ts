@@ -28,10 +28,19 @@ export const CommitMessageRuntime = {
     return AppRuntime.runPromise(
       Provider.Service.use((svc) =>
         Effect.gen(function* () {
-          const ref = override
-            ? { providerID: ProviderV2.ID.make(override.providerID), modelID: ModelV2.ID.make(override.modelID) }
-            : yield* svc.defaultModel()
-          return (yield* svc.getSmallModel(ref.providerID)) ?? (yield* svc.getModel(ref.providerID, ref.modelID))
+          const resolve = (ref: { providerID: ProviderV2.ID; modelID: ModelV2.ID }) =>
+            Effect.gen(function* () {
+              return (yield* svc.getSmallModel(ref.providerID)) ?? (yield* svc.getModel(ref.providerID, ref.modelID))
+            })
+          if (override) {
+            const ref = {
+              providerID: ProviderV2.ID.make(override.providerID),
+              modelID: ModelV2.ID.make(override.modelID),
+            }
+            const picked = yield* resolve(ref).pipe(Effect.catch(() => Effect.succeed(undefined)))
+            if (picked) return picked
+          }
+          return yield* resolve(yield* svc.defaultModel())
         }),
       ),
     )

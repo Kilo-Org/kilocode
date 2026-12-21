@@ -3,4 +3,4 @@
 "kilo-code": patch
 ---
 
-Silence expected 403 `not_available_in_this_mode` responses from `/kilo/notifications` in VS Code, forward the active VS Code model to `/commit-message`, and include the resolved `providerID/modelID` in commit-message generation errors.
+Stop logging expected 403 errors when fetching notifications in VS Code, use the active VS Code model for commit message generation, and include the model ID in commit message generation errors.

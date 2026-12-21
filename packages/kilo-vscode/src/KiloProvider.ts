@@ -605,7 +605,6 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private cachedProviderUsageMessage: { type: "providerUsageLoaded"; data: ProviderUsage } | null = null
   private providerUsageGeneration = 0
   private pendingKiloModel: { modelID?: string; agent?: string } | null = null
-  private activeModel: { providerID: string; modelID: string } | undefined
   private pendingReviewComments: { comments: unknown[]; autoSend: boolean; sessionID?: string }[] = []
   private reviewCommentsHandler: ReviewCommentsHandler | undefined
   private readyResolvers: (() => void)[] = []
@@ -3331,7 +3330,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         void this.fetchAndSendProviders().catch((err) => console.error("[Kilo New] fetchAndSendProviders failed:", err))
         return true
       case "modelSelected":
-        if (msg.providerID && msg.modelID) this.rememberActiveModel(msg.providerID, msg.modelID)
+        if (
+          typeof msg.providerID === "string" &&
+          msg.providerID.length > 0 &&
+          typeof msg.modelID === "string" &&
+          msg.modelID.length > 0
+        ) {
+          this.rememberActiveModel(msg.providerID, msg.modelID)
+        }
         return true
       case "fetchCustomProviderModels":
         void this.handleFetchCustomProviderModels(msg).catch((err) =>
@@ -5206,15 +5212,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   private rememberActiveModel(providerID: string, modelID: string): void {
-    this.activeModel = { providerID, modelID }
-    void this.extensionContext?.globalState.update("kilo.activeModel", this.activeModel)
+    void Promise.resolve(
+      this.extensionContext?.globalState.update("kilo.activeModel", { providerID, modelID }),
+    ).catch((err) => console.warn("[Kilo New] Failed to persist active model:", err))
   }
 
   public getActiveModel(): { providerID: string; modelID: string } | undefined {
-    return (
-      this.activeModel ??
-      this.extensionContext?.globalState.get<{ providerID: string; modelID: string }>("kilo.activeModel")
-    )
+    return this.extensionContext?.globalState.get<{ providerID: string; modelID: string }>("kilo.activeModel")
   }
 
   private async handleSendMessage(
