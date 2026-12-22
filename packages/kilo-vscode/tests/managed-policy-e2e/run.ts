@@ -17,6 +17,7 @@ import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } from "
 import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright-core"
 import { verify } from "../../script/verify-vsix"
 import {
+  clearPolicyCache,
   organizationID,
   prepareWorkspace,
   sideEffect,
@@ -424,14 +425,6 @@ async function cleanup(input: SessionCleanup) {
   }
 }
 
-function clearPolicyCache(home: string) {
-  try {
-    rmSync(join(home, "data", "kilo", "managed-permissions-v1"), { recursive: true, force: true })
-  } catch {
-    void 0
-  }
-}
-
 function writeSettings(userData: string) {
   writeFileSync(
     join(userData, "User", "settings.json"),
@@ -452,7 +445,6 @@ function initialize(workspace: string, root: string) {
   prepareWorkspace(workspace, root)
   Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
 }
-
 function launch(input: {
   executable: string
   workspace: string

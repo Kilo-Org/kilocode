@@ -26,6 +26,7 @@ import { useProject } from "../../context/project"
 import { useSync } from "../../context/sync"
 import { useNudge } from "@/kilocode/cli/cmd/tui/context/nudge" // kilocode_change
 import { useSessionDollars } from "../../kilocode/session-visibility" // kilocode_change
+import { policyRefusal, canPromptProviderConnect } from "../../kilocode/policy" // kilocode_change
 import { useEvent } from "../../context/event"
 import { editorSelectionKey, useEditorContext, type EditorSelection } from "../../context/editor"
 import { normalizePromptContent, openEditor } from "../../editor"
@@ -262,9 +263,11 @@ export function Prompt(props: PromptProps) {
       message: "Connect a provider to send prompts",
       duration: 3000,
     })
-    if (sync.data.provider.length === 0) {
+    // kilocode_change start - skip connect dialog while policy is unavailable
+    if (sync.data.provider.length === 0 && canPromptProviderConnect(sync.data.permission_policy)) {
       dialog.replace(() => <DialogProviderConnect />)
     }
+    // kilocode_change end
   }
 
   function dismissEditorContext() {
@@ -1194,17 +1197,40 @@ export function Prompt(props: PromptProps) {
         : []
 
     const target = sync.session.get(sessionID) // kilocode_change - subagent steering target
+    // kilocode_change start - route organization policy refusals from every submit branch to the policy card
+    const policyError = (error: unknown) => {
+      const refusal = policyRefusal(error)
+      if (!refusal) return false
+      sync.policy.setError(sessionID, refusal)
+      return true
+    }
+    // kilocode_change end
     if (store.mode === "shell" && !steer() /* kilocode_change - subagent views never run shell */) {
       move.startSubmit()
-      void sdk.client.session.shell({
-        sessionID,
-        agent: local.agent.current()?.name ?? "", // kilocode_change
-        model: {
-          providerID: selectedModel.providerID,
-          modelID: selectedModel.modelID,
-        },
-        command: inputText,
-      })
+      // kilocode_change start - surface policy refusals from shell mode
+      void sdk.client.session
+        .shell({
+          sessionID,
+          agent: local.agent.current()?.name ?? "", // kilocode_change
+          model: {
+            providerID: selectedModel.providerID,
+            modelID: selectedModel.modelID,
+          },
+          command: inputText,
+        })
+        .then((result) => {
+          if (!result.error) {
+            sync.policy.clearError(sessionID)
+            return
+          }
+          if (policyError(result.error)) return
+          toast.show({
+            title: "Failed to send shell command",
+            message: errorMessage(result.error),
+            variant: "error",
+          })
+        })
+      // kilocode_change end
       setStore("mode", "normal")
     } else if (
       !steer() && // kilocode_change - subagent views send slash text as a plain steer
@@ -1219,6 +1245,7 @@ export function Prompt(props: PromptProps) {
       const restOfInput = firstLineEnd === -1 ? "" : inputText.slice(firstLineEnd + 1)
       const args = firstLineArgs.join(" ") + (restOfInput ? "\n" + restOfInput : "")
 
+      // kilocode_change start - surface policy refusals from slash commands
       void sdk.client.session
         .command({
           sessionID,
@@ -1229,7 +1256,15 @@ export function Prompt(props: PromptProps) {
           variant,
           parts: nonTextParts.filter((x) => x.type === "file"),
         })
-        .then((result) => GoalPrompt.feedback(command.slice(1), args, result, toast)) // kilocode_change
+        .then((result) => {
+          if (result.error) {
+            if (policyError(result.error)) return
+          } else {
+            sync.policy.clearError(sessionID)
+          }
+          GoalPrompt.feedback(command.slice(1), args, result, toast) // kilocode_change
+        })
+      // kilocode_change end
     } else {
       move.startSubmit()
       sdk.client.session
@@ -1253,13 +1288,19 @@ export function Prompt(props: PromptProps) {
           },
           { throwOnError: true },
         )
+        // kilocode_change start - classify organization policy send failures into the policy error card
+        .then(() => {
+          sync.policy.clearError(sessionID)
+        })
         .catch((error) => {
+          if (policyError(error)) return
           toast.show({
             title: "Failed to send prompt",
             message: errorMessage(error),
             variant: "error",
           })
         })
+      // kilocode_change end
       if (editorParts.length > 0) editor.markSelectionSent()
     }
     toast.dismiss() // kilocode_change - dismiss persistent config warning on first submit

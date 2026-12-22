@@ -1,11 +1,19 @@
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 export const organizationID = "5f1c7201-6c66-4ae8-8eef-e1de46bc29af"
 export const secondOrganizationID = "a4e2b3c5-0d1f-4a7b-9d2e-6f8a1c3b5d7e"
 export const sideEffect = "managed-policy-side-effect"
+
+export function clearPolicyCache(home: string) {
+  try {
+    rmSync(join(home, "data", "kilo", "managed-permissions-v1"), { recursive: true, force: true })
+  } catch {
+    // policy cache is optional
+  }
+}
 
 type Grant = { sub: string; sid: string; org?: string }
 type Server = { stop(closeActiveConnections?: boolean): void }
@@ -639,7 +647,9 @@ export function startManagedPolicyFixture(input: {
   servers.push(mcpServer)
   const mcpBase = `http://127.0.0.1:${mcpServer.port}`
 
-  const stdioFixture = resolve(import.meta.dir, "../../../..", "packages/opencode/test/fixture/mcp-lifecycle-stdio.ts")
+  const stdioFixture =
+    process.env.KILO_STDIO_MCP_FIXTURE ??
+    resolve(import.meta.dir, "../../../..", "packages/opencode/test/fixture/mcp-lifecycle-stdio.ts")
   const mcpConfig = {
     ...Object.fromEntries(
       mcpDefinitions.map((entry) => [

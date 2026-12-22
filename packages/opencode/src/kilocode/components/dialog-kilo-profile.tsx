@@ -10,12 +10,14 @@ import { useDialog } from "@tui/ui/dialog"
 import { Link } from "@tui/ui/link"
 import { TextAttributes } from "@opentui/core"
 import type { KilocodeProfile, KilocodeBalance } from "@kilocode/kilo-gateway"
+import { profileOrganization, profilePersonalDisabled, selectOrganization } from "@tui/kilocode/policy"
 
 interface DialogKiloProfileProps {
   profile: KilocodeProfile
   balance: KilocodeBalance | null
   balanceScope?: "organization" | "personal"
   currentOrgId?: string | null
+  policyOrganization?: boolean
 }
 
 export function DialogKiloProfile(props: DialogKiloProfileProps) {
@@ -33,8 +35,31 @@ export function DialogKiloProfile(props: DialogKiloProfileProps) {
     props.currentOrgId && props.profile.organizations
       ? props.profile.organizations.find((org) => org.id === props.currentOrgId)
       : null
-
-  const teamDisplay = currentOrg ? `${currentOrg.name} (${currentOrg.role})` : "Personal"
+  const allowsPersonal = () =>
+    props.policyOrganization === true
+      ? props.profile.hasPersonalAccount === true
+      : props.profile.hasPersonalAccount !== false
+  const unavailable = () =>
+    Boolean(
+      (props.currentOrgId && !currentOrg) ||
+        (props.policyOrganization === true && !allowsPersonal() && (props.profile.organizations?.length ?? 0) === 0),
+    )
+  const needsOrganization = () =>
+    !unavailable() &&
+    props.policyOrganization === true &&
+    !props.currentOrgId &&
+    !allowsPersonal() &&
+    (props.profile.organizations?.length ?? 0) > 0
+  const teamDisplay = () =>
+    currentOrg
+      ? `${currentOrg.name} (${currentOrg.role})`
+      : unavailable()
+        ? "Unavailable account"
+        : needsOrganization()
+          ? selectOrganization
+          : allowsPersonal()
+            ? "Personal"
+            : "No organization selected"
 
   const balanceDisplay =
     props.balance && props.balance.balance !== undefined && props.balance.balance !== null
@@ -57,7 +82,16 @@ export function DialogKiloProfile(props: DialogKiloProfileProps) {
       <box paddingBottom={1}>
         {props.profile.name && <text fg={theme.text}>Name: {props.profile.name}</text>}
         {props.profile.email && <text fg={theme.text}>Email: {props.profile.email}</text>}
-        <text fg={theme.text}>Team: {teamDisplay}</text>
+        <text fg={theme.text}>Team: {teamDisplay()}</text>
+        {props.policyOrganization && (
+          <box marginTop={1}>
+            <text fg={theme.text}>{profileOrganization}</text>
+            <text fg={theme.textMuted}>
+              The selected organization determines local policy and which Kilo Gateway models are available.
+            </text>
+            {!allowsPersonal() && <text fg={theme.textMuted}>{profilePersonalDisabled}</text>}
+          </box>
+        )}
         {balanceDisplay && (
           <text fg={theme.text}>
             {props.balanceScope === "personal" || (props.balanceScope === undefined && props.currentOrgId)
