@@ -1,5 +1,23 @@
 # kilo-code
 
+## 7.11.2
+
+### Minor Changes
+
+- [#17266](https://github.com/Kilo-Org/kilocode/pull/17266) [`363e4e1`](https://github.com/Kilo-Org/kilocode/commit/363e4e1e7eebad6a7b2834f735e5c0b8709956f6) Thanks [@fpliger](https://github.com/fpliger)! - Stop Kilo v1 once Kilo v2 has taken over the machine, with a "You've moved to v2, please update" message and a link to the steps for going back to v1.
+
+### Patch Changes
+
+- [#17501](https://github.com/Kilo-Org/kilocode/pull/17501) [`9029eb9`](https://github.com/Kilo-Org/kilocode/commit/9029eb9cd1f4d0a3ab514cd63ae20073661823ac) - Stop logging expected 403 errors when fetching notifications in VS Code, use the active VS Code model for commit message generation, and include the model ID in commit message generation errors.
+
+- [#17504](https://github.com/Kilo-Org/kilocode/pull/17504) [`cbe381f`](https://github.com/Kilo-Org/kilocode/commit/cbe381fe13ff569e88e9435d4e7a6a8f36e1180d) - Prevent concurrent account operations in the same Kilo process from failing with busy-lock errors, show a loading state instead of flashing "Not logged in" while the VS Code Profile view loads, and offer a Log Out action when the Kilo profile cannot be loaded.
+
+- [#17494](https://github.com/Kilo-Org/kilocode/pull/17494) [`4d65e5d`](https://github.com/Kilo-Org/kilocode/commit/4d65e5d93df956dea4263165ec12598f83ac5876) - Restore cached required-organization grants on upgraded v7.9.0 accounts without re-login, promote required window organization switches to the shared account record, and stop background account refreshes from wiping legacy `auth.json` credentials used by co-running pre-7.9 editor windows.
+
+- [#17356](https://github.com/Kilo-Org/kilocode/pull/17356) [`db3b7ed`](https://github.com/Kilo-Org/kilocode/commit/db3b7edf89cfee4134868d3a173df4e8945346f5) - Show organization permission-policy and account admission refusals immediately in chat instead of retrying HTTP 409 responses, and improve managed-policy error and information presentation.
+
+- [#17500](https://github.com/Kilo-Org/kilocode/pull/17500) [`07e264a`](https://github.com/Kilo-Org/kilocode/commit/07e264abf28f26831b18206ebb1077894d6d8e19) - Allow signing in again without manually signing out when a saved Kilo login is no longer valid, show a clear expired-login message, offer Log Out when a sign-in conflicts with an existing account, and add a `Kilo Code: Sign Out` Command Palette command in VS Code.
+
 ## 7.10.0
 
 ## 7.9.3

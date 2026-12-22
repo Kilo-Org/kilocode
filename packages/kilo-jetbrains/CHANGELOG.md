@@ -1,5 +1,25 @@
 # Changelog
 
+## 7.11.0
+
+### Minor Changes
+
+- [#17483](https://github.com/Kilo-Org/kilocode/pull/17483) [`c3746bf`](https://github.com/Kilo-Org/kilocode/commit/c3746bf166ef063e99ecab92611254f13524620e) - Show organization restrictions in JetBrains settings and chat, and require one-time approval for managed tool requests, including after reconnecting.
+
+- [#17266](https://github.com/Kilo-Org/kilocode/pull/17266) [`363e4e1`](https://github.com/Kilo-Org/kilocode/commit/363e4e1e7eebad6a7b2834f735e5c0b8709956f6) Thanks [@fpliger](https://github.com/fpliger)! - Stop Kilo v1 once Kilo v2 has taken over the machine, with a "You've moved to v2, please update" message and a link to the steps for going back to v1.
+
+### Patch Changes
+
+- [#17344](https://github.com/Kilo-Org/kilocode/pull/17344) [`b36972f`](https://github.com/Kilo-Org/kilocode/commit/b36972ffe7524da4ab2bd8461d784e926e84b866) - Let Cloud workspace creation reauthorize a selected organization when its hosted-session access expires.
+
+- [#17327](https://github.com/Kilo-Org/kilocode/pull/17327) [`9487c70`](https://github.com/Kilo-Org/kilocode/commit/9487c70231df0e5e4454296116e680ccb755f4ff) - Expand chat toolbar popups to show all items, cap them at two-thirds of the IDE frame, and hide completed to-do progress when a new prompt starts.
+
+- [#17506](https://github.com/Kilo-Org/kilocode/pull/17506) [`12a37d5`](https://github.com/Kilo-Org/kilocode/commit/12a37d5f8fe4e63721163e5ff5d5ecf3580cd321) - Keep the New Cloud Workspace connection banner visible while loading and when connected, keep the account switcher aligned beside connection messages during loading, warnings, and errors, require an organization to be selected when policy disables personal access before loading profiles or creating workspaces, gate creation until saved profile and additional-repository preferences are applied, remember those preferences for the next workspace, show Cloud workspace startup status as standard progress in the Agent Manager, and style the additional-repositories Reset and Load more actions as toolbar text buttons.
+
+- [#17506](https://github.com/Kilo-Org/kilocode/pull/17506) [`9b12723`](https://github.com/Kilo-Org/kilocode/commit/9b127234d0eaedb6fc621fb4157eeffc4f07f2be) - Show a `public` hint for public repositories in the Cloud workspace repository picker instead of lock icons, and open the active personal or organization profile settings from the Manage profiles link.
+
+- [#17498](https://github.com/Kilo-Org/kilocode/pull/17498) [`c08acc1`](https://github.com/Kilo-Org/kilocode/commit/c08acc16dc941ad73917de07d6f648f2705cfac7) - Show the active to-do title in the JetBrains chat toolbar only while the session is working, so a finished session with unfinished items keeps the progress ring and count without reading as live work.
+
 ## 7.9.4
 
 ### Patch Changes
