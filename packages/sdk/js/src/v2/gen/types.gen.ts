@@ -1984,7 +1984,7 @@ export type GlobalEvent = {
             callID: string
           }
           /**
-           * Requires an interactive, one-time approval under the organization policy.
+           * Requires an interactive human approval under the organization policy.
            */
           managed?: {
             revision: number
@@ -3321,7 +3321,7 @@ export type PermissionRequest = {
     callID: string
   }
   /**
-   * Requires an interactive, one-time approval under the organization policy.
+   * Requires an interactive human approval under the organization policy.
    */
   managed?: {
     revision: number
@@ -7247,7 +7247,7 @@ export type EventPermissionAsked = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number
@@ -10098,7 +10098,7 @@ export type PermissionAsked = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number
@@ -11386,7 +11386,7 @@ export type EventPermissionAsked1 = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number

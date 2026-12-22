@@ -147,3 +147,5 @@ for (const item of cases) {
     root.remove()
   }
 }
+
+await window.happyDOM.close()

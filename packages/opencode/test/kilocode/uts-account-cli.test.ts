@@ -1236,7 +1236,7 @@ cliIt.live(
       if (!stream.body) throw new Error("Missing permission event stream")
       const reader = stream.body.getReader()
       const decoder = new TextDecoder()
-      void (async () => {
+      const pump = (async () => {
         let text = ""
         while (true) {
           const chunk = await reader.read()
@@ -1262,10 +1262,11 @@ cliIt.live(
         if (!aborted) errors.push(err)
       })
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           aborted = true
           abort.abort()
-          void reader.cancel().catch((err) => errors.push(err))
+          await pump
+          await reader.cancel().catch((err) => errors.push(err))
         }),
       )
       yield* Effect.promise(() =>
@@ -1327,7 +1328,6 @@ cliIt.live(
           "Timed out waiting for live permission event",
           "5 seconds",
         )
-
       const localID = yield* create()
       yield* read(localID, "Read under organization allow")
       const local = yield* pending(localID)

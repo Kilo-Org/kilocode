@@ -15,6 +15,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionID } from "@/session/schema" // kilocode_change - used by AllowEverythingInput
 // kilocode_change start
 import { ConfigProtection } from "@/kilocode/permission/config-paths"
+import { reconcile } from "@/kilocode/permission/approval"
 import { KiloHeadless } from "@/kilocode/permission/headless"
 import { drainCovered } from "@/kilocode/permission/drain"
 import { ReadPermission } from "@/kilocode/permission/read"
@@ -108,7 +109,10 @@ interface PendingEntry {
   ruleset: Ruleset
   hardRuleset?: Ruleset
   saved?: boolean
-  check: () => Effect.Effect<{ stamp: string; approval: PermissionV1.RequestApproval }, Managed.Refused>
+  check: () => Effect.Effect<
+    { stamp: string; approval: PermissionV1.RequestApproval; always: readonly string[] },
+    Managed.Refused
+  >
   pin: { stamp: string; scope: string }
   // kilocode_change end
   deferred: Deferred.Deferred<void, RejectedError | CorrectedError | Managed.Refused> // kilocode_change
@@ -253,13 +257,26 @@ const layer = Layer.effect(
         const exact = localRule(policy.operation, pattern, rules, session, policy.manual)
         return exact.action === "allow" ? base : exact
       }
+      // kilocode_change start - protect config access while honoring explicit global skill trust
+      const isProtected = ConfigProtection.isRequest(request)
+      const skill = ConfigProtection.globalSkillPattern(request)
+      const blocked =
+        (isProtected && skill === undefined) || request.metadata?.[ConfigProtection.DISABLE_ALWAYS_KEY] === true
+      // kilocode_change end
       const check = Effect.fnUntraced(function* (approvedOnce?: boolean, mode: "cached" | "reload" = "cached") {
         const next = yield* authorize(request, mode)
         const stamp = Managed.stamp(next.state)
         if (Managed.scope(next.state) !== pin.scope || (approvedOnce !== undefined && stamp !== pin.stamp)) {
           return yield* Managed.refusal("changed")
         }
-        const result = { stamp, approval: Managed.approval(next.state, next) }
+        // kilocode_change start
+        const proposal = Managed.approval(next.state, next, blocked)
+        const result = {
+          stamp,
+          approval: proposal,
+          always: proposal.capabilities.always ? (skill ? [skill] : request.always) : [],
+        }
+        // kilocode_change end
         if (approvedOnce === false && next.ask) return yield* Managed.refusal("changed")
         if (next.state.status !== "active" || (request.managedFallback && !next.enforced)) return result
         const latest = reload ? yield* reload() : { ruleset, hardRuleset }
@@ -279,8 +296,6 @@ const layer = Layer.effect(
       let approvedRule: Rule | undefined // kilocode_change - remember the rule that auto-approved
 
       // kilocode_change start - protect config access while honoring explicit global skill trust
-      const isProtected = ConfigProtection.isRequest(request)
-      const skill = ConfigProtection.globalSkillPattern(request)
       const trusted =
         skill && !initial.manual
           ? (() => {
@@ -337,7 +352,7 @@ const layer = Layer.effect(
         } // kilocode_change
 
       // kilocode_change start - headless subagent asks fail instead of queuing for a reply that never comes (#11903)
-      const proposal = Managed.approval(initial.state, initial)
+      const proposal = Managed.approval(initial.state, initial, blocked)
       const revision = proposal.revalidation?.revision
       if (yield* KiloHeadless.denies(request.sessionID).pipe(Effect.provideService(Database.Service, database))) {
         if (revision !== undefined) return yield* Managed.refusal("interactive-required", request.permission)
@@ -402,6 +417,9 @@ const layer = Layer.effect(
     const persistent = (status: string | { approval: PermissionV1.RequestApproval }) =>
       typeof status === "object" && status.approval.capabilities.always
 
+    const local = (status: string | { approval: PermissionV1.RequestApproval }) =>
+      typeof status === "object" && status.approval.provenance === "local"
+
     const current = Effect.fn("Permission.pendingAuthorization")(function* (
       pending: State["pending"],
       entry: PendingEntry,
@@ -411,31 +429,19 @@ const layer = Layer.effect(
       if (check._tag === "Success") {
         const next = check.success
         const stored = entry.info.approval
-        if (
-          !same(stored, next.approval) &&
-          stored?.revalidation === undefined &&
-          next.approval.revalidation !== undefined
-        ) {
+        const changed = !same(stored, next.approval)
+        if (changed && stored?.revalidation === undefined && next.approval.revalidation !== undefined) {
           entry.pin.stamp = next.stamp
-          const base = { ...entry.info }
-          delete base.managed
-          entry.info = {
-            ...base,
-            always: next.approval.capabilities.always ? entry.info.always : [],
-            ...(!next.approval.capabilities.automatic
-              ? { managed: { revision: next.approval.revalidation.revision } }
-              : {}),
-            metadata: {
-              ...entry.info.metadata,
-              ...(next.approval.capabilities.always ? {} : { [ConfigProtection.DISABLE_ALWAYS_KEY]: true }),
-            },
-            approval: next.approval,
-          }
+          entry.info = reconcile(entry.info, next)
           yield* events.publish(Event.Asked, entry.info)
           return "updated" as const
         }
         if (next.stamp === entry.pin.stamp) {
-          if (!same(stored, next.approval)) entry.info = { ...entry.info, approval: next.approval }
+          if (changed) {
+            entry.info = reconcile(entry.info, next)
+            yield* events.publish(Event.Asked, entry.info)
+            return "updated" as const
+          }
           return { approval: next.approval }
         }
       }
@@ -467,7 +473,7 @@ const layer = Layer.effect(
         const approval = yield* current(pending, existing)
         if (approval === "gone") return true
         if (approval === "updated") return false
-        if (input.reply === "always" && !persistent(approval)) {
+        if (input.reply === "always" && !persistent(approval) && !(local(approval) && automatic(approval))) {
           yield* Effect.logWarning("Managed permission requires a one-time reply", { id: input.requestID })
           return false
         }

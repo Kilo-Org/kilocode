@@ -230,12 +230,13 @@ export function revision(state: PolicyState, manual: boolean) {
 export function approval(
   state: PolicyState,
   result: { ask: boolean; manual: boolean; operation?: string },
+  blocked = false,
 ): PermissionV1.RequestApproval {
   const value = revision(state, result.ask || result.manual || !!result.operation)
   return {
     provenance: result.ask ? "organization_policy" : result.manual ? "organization_manual" : "local",
     capabilities: {
-      always: !result.ask,
+      always: !result.ask && !blocked,
       automatic: !result.ask && !result.manual,
     },
     ...(value !== undefined ? { revalidation: { revision: value } } : {}),

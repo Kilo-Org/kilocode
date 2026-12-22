@@ -63,7 +63,7 @@ export const Request = Schema.Struct({
   ...RequestFields,
   managed: optional(
     Schema.Struct({ revision: NonNegativeInt }).annotate({
-      description: "Requires an interactive, one-time approval under the organization policy.",
+      description: "Requires an interactive human approval under the organization policy.",
     }),
   ),
   approval: optional(RequestApproval),

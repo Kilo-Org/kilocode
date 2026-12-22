@@ -3,4 +3,4 @@
 "kilo-code": minor
 ---
 
-Separate approval provenance from managed policy revalidation so organization-required one-time approvals, organization-disabled automatic approvals, and ordinary local approvals are distinguished in permission requests and VS Code prompts. Organization allows keep local approval choices available, while managed asks stay one-time and organization-disabled automatic replies still require a person.
+Clarify organization and local permission prompts in VS Code so organization-required one-time approvals, organizations that disable automatic approval, and ordinary local approvals each show the right explanation and keep the choices that are still available.

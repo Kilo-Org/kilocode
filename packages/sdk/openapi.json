@@ -39161,7 +39161,7 @@
                         },
                         "required": ["revision"],
                         "additionalProperties": false,
-                        "description": "Requires an interactive, one-time approval under the organization policy."
+                        "description": "Requires an interactive human approval under the organization policy."
                       },
                       "approval": {
                         "$ref": "#/components/schemas/PermissionRequestApproval"
@@ -43204,7 +43204,7 @@
             },
             "required": ["revision"],
             "additionalProperties": false,
-            "description": "Requires an interactive, one-time approval under the organization policy."
+            "description": "Requires an interactive human approval under the organization policy."
           },
           "approval": {
             "$ref": "#/components/schemas/PermissionRequestApproval"
@@ -56070,7 +56070,7 @@
                 },
                 "required": ["revision"],
                 "additionalProperties": false,
-                "description": "Requires an interactive, one-time approval under the organization policy."
+                "description": "Requires an interactive human approval under the organization policy."
               },
               "approval": {
                 "$ref": "#/components/schemas/PermissionRequestApproval"
@@ -64816,7 +64816,7 @@
                 },
                 "required": ["revision"],
                 "additionalProperties": false,
-                "description": "Requires an interactive, one-time approval under the organization policy."
+                "description": "Requires an interactive human approval under the organization policy."
               },
               "approval": {
                 "$ref": "#/components/schemas/PermissionRequestApproval"
@@ -68648,7 +68648,7 @@
                 },
                 "required": ["revision"],
                 "additionalProperties": false,
-                "description": "Requires an interactive, one-time approval under the organization policy."
+                "description": "Requires an interactive human approval under the organization policy."
               },
               "approval": {
                 "$ref": "#/components/schemas/PermissionRequestApproval"
