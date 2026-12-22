@@ -62,8 +62,9 @@ export async function authorizeScope(
   const target = new URL(request.url)
   if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname))
     throw new Error("Kilo Gateway request targeted an unexpected endpoint.")
-  request.headers.delete("x-api-key")
-  request.headers.delete(KiloHeaders.HEADER_ORGANIZATION)
+  // A configured header or a request hook can carry a credential; none may leave with an anonymous request.
+  for (const name of ["x-api-key", "proxy-authorization", "cookie", KiloHeaders.HEADER_ORGANIZATION])
+    request.headers.delete(name)
   request.headers.set("authorization", `Bearer ${ANONYMOUS}`)
   return { refuse: async () => {} }
 }

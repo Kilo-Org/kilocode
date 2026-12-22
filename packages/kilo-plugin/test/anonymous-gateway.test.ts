@@ -31,16 +31,21 @@ const row = (id: string, isFree: boolean) => ({ id, name: id, context_length: 10
 function fixture() {
   const state = {
     status: signedOut as ManagedStatusSnapshot,
+    // Runs after each status read is answered, so a test can change the account between two reads.
+    afterStatus: undefined as (() => void) | undefined,
+    // Holds the anonymous catalog response.
+    gate: undefined as Promise<void> | undefined,
     catalogs: new Array<string | null>(),
-    turns: new Array<{ authorization: string | null; organization: string | null; key: string | null }>(),
+    turns: new Array<Record<"authorization" | "organization" | "key" | "cookie" | "proxy", string | null>>(),
   }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(request) {
+    async fetch(request) {
       const authorization = request.headers.get("authorization")
       if (new URL(request.url).pathname === "/api/v1/models") {
         state.catalogs.push(authorization)
+        if (authorization === "Bearer anonymous") await state.gate
         return Response.json({
           data: [row("vendor/paid", false), row("vendor/free", true), row("kilo-auto/free", true)],
         })
@@ -49,6 +54,8 @@ function fixture() {
         authorization,
         organization: request.headers.get("x-kilocode-organizationid"),
         key: request.headers.get("x-api-key"),
+        cookie: request.headers.get("cookie"),
+        proxy: request.headers.get("proxy-authorization"),
       })
       return Response.json(
         { error: { code: "PAID_MODEL_AUTH_REQUIRED", message: "Sign in" }, error_type: "paid_model_auth_required" },
@@ -65,7 +72,13 @@ function fixture() {
     const account: ManagedAccountController = {
       gatewayBase: () => baseURL,
       status: unexpected,
-      statusSnapshot: async () => state.status,
+      statusSnapshot: async () => {
+        const status = state.status
+        state.afterStatus?.()
+        return status
+      },
+      // The anonymous scope has no personal account to verify, so nothing may ask the issuer about one.
+      organizations: unexpected,
       authorize: unexpected,
       reconnect: unexpected,
       profile: unexpected,
@@ -97,6 +110,8 @@ function fixture() {
             headers: {
               "content-type": "application/json",
               "x-api-key": "configured-secret",
+              cookie: "session=configured-secret",
+              "proxy-authorization": "Basic configured-secret",
               "x-kilocode-organizationid": "configured-org",
             },
             body: JSON.stringify({ model }),
@@ -147,7 +162,9 @@ scenario("a paid model answers with the sign-in error, sent with the public key 
         message: expect.stringContaining("You need to sign in to use this model"),
       },
     })
-    expect(site.state.turns).toEqual([{ authorization: "Bearer anonymous", organization: null, key: null }])
+    expect(site.state.turns).toEqual([
+      { authorization: "Bearer anonymous", organization: null, key: null, cookie: null, proxy: null },
+    ])
   }),
 )
 
@@ -163,28 +180,50 @@ scenario("refuses an anonymous turn after an account signs in", {}, (site) =>
   }),
 )
 
+scenario("refuses an anonymous turn when an account signs in between the catalog read and the send", {}, (site) =>
+  Effect.gen(function* () {
+    const { rpc, send } = yield* site.start
+    yield* rpc.models({})
+    const turn = yield* send("kilo-auto/free")
+    // The catalog read still sees the sign-out; only the read right before the send sees the account.
+    site.state.afterStatus = () => {
+      site.state.status = signedIn
+    }
+    const exit = yield* turn().pipe(Effect.exit)
+    expect(Exit.isFailure(exit) && String(exit.cause)).toContain(ACCOUNT_CHANGED)
+    expect(site.state.turns).toEqual([])
+  }),
+)
+
 scenario("never sends an anonymous turn outside the Gateway", {}, (site) =>
   Effect.gen(function* () {
     const { rpc, send } = yield* site.start
     yield* rpc.models({})
-    const exit = yield* (yield* send("kilo-auto/free", "http://127.0.0.1:1/api/v1/chat/completions"))().pipe(
-      Effect.exit,
-    )
-    expect(Exit.isFailure(exit) && String(exit.cause)).toContain("unexpected endpoint")
+    for (const url of ["http://127.0.0.1:1/api/v1/chat/completions", `${site.server.url.origin}/api/v10/chat`]) {
+      const exit = yield* (yield* send("kilo-auto/free", url))().pipe(Effect.exit)
+      expect(Exit.isFailure(exit) && String(exit.cause)).toContain("unexpected endpoint")
+    }
+    expect(site.state.turns).toEqual([])
   }),
 )
 
 scenario("signing out replaces the account catalog with the public one", {}, (site) =>
   Effect.gen(function* () {
     site.state.status = signedIn
-    const { rpc, send } = yield* site.start
+    const { rpc, models, send } = yield* site.start
     yield* rpc.models({})
     const turn = yield* send("kilo-auto/free")
+    // Signing out returns, and the account's models are gone, while the public catalog is still loading.
+    const gate = Promise.withResolvers<void>()
+    site.state.gate = gate.promise
     yield* rpc["auth.logout"]({})
+    expect((yield* models.all()).filter((model) => model.providerID === kilo)).toEqual([])
+    gate.resolve()
     expect((yield* rpc.models({})).map((model) => model.id)).toContain("vendor/paid")
     expect(site.state.catalogs).toEqual(["Bearer minted", "Bearer anonymous"])
     // A turn prepared for the account is not downgraded to an anonymous one.
-    expect(Exit.isFailure(yield* turn().pipe(Effect.exit))).toBe(true)
+    const exit = yield* turn().pipe(Effect.exit)
+    expect(Exit.isFailure(exit) && String(exit.cause)).toContain(ACCOUNT_CHANGED)
     expect(site.state.turns).toEqual([])
   }),
 )
