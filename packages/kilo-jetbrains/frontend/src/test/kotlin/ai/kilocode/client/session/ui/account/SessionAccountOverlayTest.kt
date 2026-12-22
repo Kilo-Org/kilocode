@@ -5,11 +5,15 @@ import ai.kilocode.client.session.controller.SessionControllerEvent.AccountOverl
 import ai.kilocode.client.session.controller.SessionControllerTestBase
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.ui.FilledBadgeIcon
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileOrganizationDto
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.ui.popup.PopupRelativePosition
+import com.intellij.ui.awt.AnchoredPoint
+import javax.swing.JPanel
 
 @Suppress("UnstableApiUsage")
 class SessionAccountOverlayTest : SessionControllerTestBase() {
@@ -105,6 +109,22 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
             assertEquals(2, panel.choiceCount())
             // selected index is 1 (org_1 is the second item)
             assertEquals(1, panel.selectedIndex())
+        }
+    }
+
+    fun `test profile requiring an organization prompts for selection and enables the picker`() {
+        val acme = org("org_1", "Acme", "MEMBER")
+        val prof = profile(
+            email = "user@example.com",
+            organizations = listOf(acme),
+            currentOrgId = null,
+            hasPersonalAccount = false,
+        )
+        show(snap(prof))
+        edt {
+            assertEquals("Select an organization", panel.accountTitle())
+            assertTrue(panel.pickerEnabled())
+            assertEquals(1, panel.choiceCount())
         }
     }
 
@@ -382,6 +402,43 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         edt { p.activate(AccountChoice(null, "Personal Account")) }
 
         assertEquals(listOf<String?>(null), selected)
+    }
+
+    fun `test account popup options anchor right edge below the account control`() {
+        val anchor = JPanel()
+        edt {
+            val options = panel.popupOptions(anchor)
+            assertSame(anchor, options.point.component)
+            assertEquals(AnchoredPoint.Anchor.BOTTOM_RIGHT, options.point.anchor)
+            assertEquals(PopupRelativePosition.BOTTOM, options.relative)
+            assertEquals(AnchoredPoint.Anchor.TOP_RIGHT, options.popupAnchor)
+            assertEquals(UiStyle.Gap.SM, options.gap)
+            assertNotNull(options.builder())
+        }
+    }
+
+    fun `test open account popup refreshes choices and selection when profile changes`() {
+        val acme = org("org_1", "Acme")
+        val beta = org("org_2", "Beta")
+        show(snap(profile(organizations = listOf(acme), currentOrgId = null)))
+        try {
+            edt { panel.openAccountPopup() }
+            edt {
+                assertEquals(listOf("Personal Account", "Acme"), panel.accountPopupTitles())
+                assertEquals(0, panel.accountPopupSelectedIndex())
+            }
+            show(snap(profile(
+                organizations = listOf(acme, beta),
+                currentOrgId = "org_2",
+                hasPersonalAccount = false,
+            )))
+            edt {
+                assertEquals(listOf("Acme", "Beta"), panel.accountPopupTitles())
+                assertEquals(1, panel.accountPopupSelectedIndex())
+            }
+        } finally {
+            edt { panel.closeAccountPopup() }
+        }
     }
 
     fun `test activate same account does not call select callback`() {

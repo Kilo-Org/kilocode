@@ -1,6 +1,7 @@
 package ai.kilocode.client.agentManager.hosted
 
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.session.SpinnerIcon
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveBadge
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
@@ -27,9 +28,12 @@ internal enum class HostedWorkspaceStatus(private val value: String, private val
         text = label(),
         style = style,
         id = "cloud-compute",
+        icon = SpinnerIcon.icon.takeIf { busy },
     )
 
     val starting: Boolean get() = this == STARTING || this == SETTING_UP
+
+    val busy: Boolean get() = starting || this == STOPPING || this == DELETING
 
     companion object {
         fun of(status: HostedWorkspaceStatusDto?): HostedWorkspaceStatus {
