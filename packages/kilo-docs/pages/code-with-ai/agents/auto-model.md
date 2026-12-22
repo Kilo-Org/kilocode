@@ -52,7 +52,7 @@ For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit pers
 **Platform routing mode** controls how Kilo routes requests for the platform Auto Model tiers, `kilo-auto/efficient` and `kilo-auto/frontier`. Configure it on the **Platform routing mode** card in the **Auto routing** tab:
 
 - **Personal** — your [profile page](https://app.kilo.ai/profile)
-- **Organization** — your organization's **Providers & Models** page, on the **Auto routing** tab. Owners, admins, and billing managers can edit; members see a read-only view.
+- **Organization** — on Enterprise plans, your organization's **Providers & Models** page, on the **Auto routing** tab; on Teams plans, your organization's **Auto routing** page. Owners, admins, and billing managers can edit; members see a read-only view.
 
 Choose one of these modes:
 
@@ -71,7 +71,7 @@ Settings resolve in this order: an organization's setting overrides each member'
 | Scope | Model ID | Where to configure |
 |---|---|---|
 | Personal | `kilo-auto/custom/<slug>` | Your [profile page](https://app.kilo.ai/profile) |
-| Organization | `kilo-auto/custom/org/<slug>` | Your organization's **Providers & Models** page |
+| Organization | `kilo-auto/custom/org/<slug>` | Your organization's **Auto routing** settings (**Providers & Models** > **Auto routing** on Enterprise plans, or **Auto routing** on Teams plans) |
 
 Each router has these settings:
 
