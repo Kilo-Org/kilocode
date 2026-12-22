@@ -3064,18 +3064,22 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       // Recover any prompts emitted by the child before we started tracking it.
       this.recoverPendingPrompts()
     } catch (err) {
-      if (this.syncRequests.get(sessionID) === request) this.syncedChildSessions.delete(sessionID)
+      if (this.syncRequests.get(sessionID) === request) {
+        this.releaseChildSession(sessionID, true)
+        if (this.syncRequests.get(sessionID) === request) this.syncedChildSessions.delete(sessionID)
+      }
       console.error("[Kilo New] KiloProvider: Failed to sync child session:", err)
     }
   }
 
-  private releaseChildSession(sessionID: string): void {
+  private releaseChildSession(sessionID: string, rollback = false): void {
     if (
-      this.inspectorSessionIds.has(sessionID) ||
+      (!rollback && this.inspectorSessionIds.has(sessionID)) ||
       this.visibleTaskStreams.has(sessionID) ||
       this.currentSession?.id === sessionID ||
       this.openSessionIds.has(sessionID) ||
-      this.hasTaskToolSession(sessionID)
+      this.hasTaskToolSession(sessionID) ||
+      (rollback && this.adoptedChildSessions.has(sessionID))
     ) {
       return
     }

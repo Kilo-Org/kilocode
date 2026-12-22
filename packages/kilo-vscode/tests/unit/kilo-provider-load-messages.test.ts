@@ -2621,6 +2621,81 @@ describe("KiloProvider subagent task tool summaries", () => {
     expect(internal.owners.has("child")).toBe(false)
   })
 
+  it("rolls back inspector-only sync state when the transcript fetch fails", async () => {
+    const client = createClient({
+      sessionGet: async () => {
+        throw new Error("sync failed")
+      },
+    })
+    const routes = new ProjectRouteService()
+    const { internal, sent } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: routes,
+    })
+    internal.trackedSessionIds.add("s1")
+    internal.sessionDirectories.set("s1", "/repo/worktree")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    internal.handleChildSyncMessage({
+      type: "syncSession",
+      sessionID: "child",
+      parentSessionID: "s1",
+      scope: "inspector",
+    })
+    await waitFor(() => !internal.trackedSessionIds.has("child") && !internal.syncedChildSessions.has("child"))
+
+    expect(internal.inspectorSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.has("child")).toBe(false)
+    expect(internal.sessionGitDirectories.has("child")).toBe(false)
+    expect(internal.owners.has("child")).toBe(false)
+    expect(sent.some((msg) => (msg as { type?: string }).type === "messagesLoaded")).toBe(false)
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "inspector" })
+    expect(internal.inspectorSessionIds.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+    expect(internal.sessionDirectories.has("child")).toBe(false)
+    expect(internal.owners.has("child")).toBe(false)
+  })
+
+  it("keeps inspector sync state when another consumer owns the child", async () => {
+    const client = createClient({
+      sessionGet: async () => {
+        throw new Error("sync failed")
+      },
+    })
+    const routes = new ProjectRouteService()
+    const { internal } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: routes,
+    })
+    internal.trackedSessionIds.add("s1")
+    internal.trackedSessionIds.add("child")
+    internal.openSessionIds.add("child")
+    internal.sessionDirectories.set("s1", "/repo/worktree")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    internal.handleChildSyncMessage({
+      type: "syncSession",
+      sessionID: "child",
+      parentSessionID: "s1",
+      scope: "inspector",
+    })
+    await waitFor(() => !internal.syncedChildSessions.has("child"))
+
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.get("child")).toBe("/repo/worktree")
+    expect(internal.sessionGitDirectories.get("child")).toBe("/repo/.git")
+    expect(internal.owners.has("child")).toBe(true)
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "inspector" })
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.get("child")).toBe("/repo/worktree")
+    expect(internal.sessionGitDirectories.get("child")).toBe("/repo/.git")
+    expect(internal.owners.has("child")).toBe(true)
+  })
+
   it("ignores a stale inspector sync after unsync and resync", async () => {
     const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
     const gets = [Promise.withResolvers<{ data: unknown }>(), Promise.withResolvers<{ data: unknown }>()]
