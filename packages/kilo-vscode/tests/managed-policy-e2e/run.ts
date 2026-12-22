@@ -1236,6 +1236,7 @@ async function runChatScenarios(
             workspace,
             options: {
               localPermission: { read: "ask", grep: { hello: "deny" }, bash: { "echo local-deny": "deny" } },
+              stdioMcp: true,
             },
           })
         : session === "custom-tools"

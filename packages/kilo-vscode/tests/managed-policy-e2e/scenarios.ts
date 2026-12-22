@@ -1,6 +1,6 @@
 import type { FixtureOptions, ModelStep, PolicyMode, ProfileOptions } from "./fixture"
 
-export type ChatGroup = "BIN" | "TOOL" | "SHELL" | "KEYS" | "MCP" | "CUSTOM"
+export type ChatGroup = "BIN" | "TOOL" | "SHELL" | "KEYS" | "MCP" | "CUSTOM" | "CUSTOMER"
 export type ChatSession = "default" | "apply-patch" | "local-permissions" | "code-mode" | "custom-tools"
 
 export const reload = [
@@ -97,6 +97,35 @@ const blocked = (subject: string) =>
 const fallbackBlocked = (subject: string) =>
   new RegExp(`${subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is blocked by your organization's fallback policy\\.`)
 const oneTime = /Your organization requires a one-time approval for this action\./
+const manual = /Your organization has disabled automatic approval, so this action needs your approval\./
+const customer = doc({
+  layers: [
+    {
+      schema_version: 2,
+      shell: {
+        allowed_shells: ["bash", "zsh", "powershell"],
+        fallback: "ask",
+        rules: [
+          { pattern: "git log *", action: "allow" },
+          { pattern: "git  log ", action: "allow" },
+          { pattern: "git branch --list *", action: "allow" },
+          { pattern: "git branch --show-current *", action: "allow" },
+          { pattern: "git ls-files *", action: "allow" },
+          { pattern: "git status *", action: "allow" },
+          { pattern: "git show *", action: "allow" },
+        ],
+      },
+    },
+    {
+      schema_version: 2,
+      shell: {
+        allowed_shells: ["bash", "zsh", "powershell"],
+        fallback: "allow",
+        rules: [{ pattern: "Get-Content *", action: "allow" }],
+      },
+    },
+  ],
+})
 
 const patch = [
   "*** Begin Patch",
@@ -742,6 +771,42 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
       { session: "local-permissions" },
     ),
     scenario(
+      "BIN-24-org-manual-approval",
+      "Organization disabled automatic approval forces a manual human approval",
+      "BIN",
+      doc({
+        layer: { tools: { read: "allow" } },
+        configuration: { disable_auto_approve: true },
+      }),
+      [read("src/allowed.txt")],
+      {
+        kind: "prompt",
+        match: manual,
+        avoid: /one-time approval/i,
+        attribution: "Organization disabled automatic approval — manual-only copy",
+      },
+      { absent: /blocked by your organization/i },
+      { session: "local-permissions" },
+    ),
+    scenario(
+      "BIN-25-local-ask-revalidation",
+      "Organization allow preserves a generic local ask with revalidation only",
+      "BIN",
+      tools({
+        read: { rules: [], fallback: "allow" },
+        read_mcp_resource: { rules: [], fallback: "allow" },
+      }),
+      [{ kind: "tool", tool: "read_mcp_resource", args: { server: "catalog", uri: "doc:public" } }],
+      {
+        kind: "prompt",
+        match: /Permission required/i,
+        avoid: /(one-time approval|disabled automatic approval)/i,
+        attribution: "Generic local prompt — managed revalidation only",
+      },
+      { absent: /blocked by your organization/i },
+      { session: "local-permissions" },
+    ),
+    scenario(
       "BIN-06-local-deny-org-allow",
       "Organization allow preserves a generic local deny rule",
       "BIN",
@@ -991,6 +1056,35 @@ export function buildChatScenarios(context: { base: string; catalogUrl: string; 
       { kind: "error", match: fallbackBlocked('Tool "lint_plugin_local"'), attribution: "org" },
       { absent: undefined },
       { session: "custom-tools" },
+    ),
+    scenario(
+      "CUS-01-git-allow",
+      "Customer All OS Git allow pattern runs without a prompt",
+      "CUSTOMER",
+      customer,
+      [{ kind: "tool", tool: "bash", args: { command: "git status --short", description: "Check repository status" } }],
+      { kind: "success", match: done("CUS-01-git-allow"), attribution: "none" },
+      { absent: /(blocked by your organization|your organization requires)/i },
+    ),
+    scenario(
+      "CUS-02-get-content-strictest-ask",
+      "Windows Get-Content allow cannot weaken the All OS ask fallback",
+      "CUSTOMER",
+      customer,
+      [
+        {
+          kind: "tool",
+          tool: "bash",
+          args: { command: "Get-Content src/allowed.txt", description: "Read the customer note" },
+        },
+      ],
+      {
+        kind: "prompt",
+        match: oneTime,
+        avoid: /disabled automatic approval/i,
+        attribution: "Organization-policy ask — All OS ask fallback wins over Windows Get-Content allow",
+      },
+      { absent: /blocked by your organization/i },
     ),
   ]
 }

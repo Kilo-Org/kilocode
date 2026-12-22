@@ -8,6 +8,7 @@ import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js"
 import { Effect } from "effect"
 import { MemberPolicySchema } from "@kilocode/kilo-gateway/permission-policy"
 import contract from "../../../kilo-gateway/test/fixtures/permission-policy-v2.json"
+import customer from "../../../kilo-gateway/test/fixtures/customer-shell-layers.json"
 import { fileCredentials } from "../../src/kilocode/account/file"
 import { accountLocation } from "../../src/kilocode/account/local"
 import { withAccountStore } from "../../src/kilocode/account/store"
@@ -804,6 +805,7 @@ if (process.platform !== "win32") {
           },
         }
         let manual = false
+        let revalidate = false
         let tag = '"tools"'
         policies.set(org, () =>
           Response.json(
@@ -811,7 +813,19 @@ if (process.platform !== "win32") {
               ...fixture,
               policy: {
                 ...(manual && { client_configuration: { disable_auto_approve: true } }),
-                agent_permissions: { layers: [layer] },
+                agent_permissions: {
+                  layers: [
+                    revalidate
+                      ? {
+                          schema_version: 2,
+                          tools: {
+                            read: "allow",
+                            read_mcp_resource: { rules: [], fallback: "allow" },
+                          },
+                        }
+                      : layer,
+                  ],
+                },
               },
             },
             { headers: { etag: tag } },
@@ -849,6 +863,7 @@ if (process.platform !== "win32") {
             model: "test/test-model",
             permission: {
               "*": "allow",
+              read: "ask",
               catalog_local_ask: "ask",
               catalog_local_deny: "deny",
             },
@@ -1092,10 +1107,365 @@ if (process.platform !== "win32") {
         expect(existsSync(join(dir, "local"))).toBe(false)
         expect(existsSync(join(dir, "local-file"))).toBe(true)
         expect(existsSync(join(dir, "global"))).toBe(false)
+        revalidate = true
+        manual = false
+        tag = '"tools-revalidation"'
+        yield* req("/instance/reload", {})
+        const local = yield* req("/session", {})
+        const localID = (local as { id?: unknown }).id
+        if (typeof localID !== "string") throw new Error("Missing local revalidation session ID")
+        yield* llm.tool("read_mcp_resource", { server: "catalog", uri: "doc:public" })
+        yield* llm.text("Done")
+        yield* req(`/session/${localID}/prompt_async`, {
+          agent: "code",
+          model: { providerID: "test", modelID: "test-model" },
+          parts: [{ type: "text", text: "Read the public MCP resource" }],
+        })
+        const localPending = yield* pollWithTimeout(
+          req("/permission").pipe(
+            Effect.map((requests: { id: string; sessionID: string; permission: string }[]) =>
+              requests.find((item) => item.sessionID === localID && item.permission === "read"),
+            ),
+          ),
+          "Timed out waiting for local MCP resource approval",
+          "30 seconds",
+        )
+        expect(localPending).toMatchObject({
+          patterns: ["mcp:catalog:doc:public"],
+          always: ["mcp:catalog:*"],
+          approval: {
+            provenance: "local",
+            capabilities: { always: true, automatic: true },
+            revalidation: { revision: fixture.revision },
+          },
+        })
+        expect(localPending).not.toHaveProperty("managed")
+        expect(yield* req(`/permission/${localPending.id}/reply`, { reply: "once" })).toBe(true)
+        yield* pollWithTimeout(
+          req("/session/status").pipe(
+            Effect.map((result: Record<string, { type?: string }> | undefined) => {
+              const status = result?.[localID]
+              return status === undefined || status.type === "idle" ? true : undefined
+            }),
+          ),
+          "Timed out waiting for local MCP resource read",
+          "30 seconds",
+        )
       }),
     90_000,
   )
 }
+
+cliIt.live(
+  "reports approval provenance and capabilities across live, recovered and refreshed requests",
+  ({ home, llm, opencode }) =>
+    Effect.gen(function* () {
+      const { org, fixture, env } = yield* scoped(home)
+      type Approval = {
+        provenance: string
+        capabilities: { always: boolean; automatic: boolean }
+        revalidation?: { revision: number }
+      }
+      type RequestInfo = {
+        id: string
+        sessionID: string
+        permission: string
+        patterns: string[]
+        always: string[]
+        metadata: Record<string, unknown>
+        managed?: { revision: number }
+        approval?: Approval
+      }
+      type Done = {
+        info?: { role?: string; time?: { completed?: number } }
+        parts?: Array<{ type?: string; text?: string }>
+      }
+      type Status = Record<string, { type?: string } | undefined>
+      let revision = fixture.revision
+      let lease = 300
+      let layers: unknown[] = [{ schema_version: 2, tools: { read: "allow" } }]
+      let manual = false
+      let tag = '"approval-local"'
+      policies.set(org, (req) => {
+        const prior = req.headers.get("if-none-match")
+        if (prior === tag) return new Response(null, { status: 304, headers: { etag: tag } })
+        return Response.json(
+          {
+            ...fixture,
+            revision,
+            max_age_seconds: lease,
+            policy: {
+              ...(manual && { client_configuration: { disable_auto_approve: true } }),
+              agent_permissions: { layers },
+            },
+          },
+          { headers: { etag: tag } },
+        )
+      })
+      const dir = join(home, "project")
+      const file = join(dir, "docs", "allowed.txt")
+      yield* Effect.promise(() => Bun.write(file, "allowed"))
+      const server = yield* opencode.serve({
+        hostname: "127.0.0.1",
+        env: {
+          ...env,
+          KILO_CONFIG_CONTENT: JSON.stringify({
+            ...testProviderConfig(llm.url),
+            model: "test/test-model",
+            permission: { "*": "allow", read: "ask" },
+          }),
+        },
+        readyTimeoutMs: 60_000,
+      })
+      const req = <T = unknown>(path: string, body?: object) =>
+        Effect.promise(async (): Promise<T> => {
+          const res = await fetch(server.url + path, {
+            headers: { "x-kilo-directory": dir, "content-type": "application/json" },
+            ...(body && { method: "POST", body: JSON.stringify(body) }),
+            signal: AbortSignal.timeout(15_000),
+          })
+          if (!res.ok) throw new Error(`${path} failed with HTTP ${res.status}: ${await res.text()}`)
+          return (res.status === 204 ? undefined : await res.json()) as T
+        })
+      const live: RequestInfo[] = []
+      const errors: unknown[] = []
+      const abort = new AbortController()
+      let aborted = false
+      const connected = Promise.withResolvers<void>()
+      const stream = yield* Effect.promise(() => fetch(server.url + "/global/event", { signal: abort.signal }))
+      if (!stream.body) throw new Error("Missing permission event stream")
+      const reader = stream.body.getReader()
+      const decoder = new TextDecoder()
+      void (async () => {
+        let text = ""
+        while (true) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          text += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n")
+          while (true) {
+            const split = text.indexOf("\n\n")
+            if (split < 0) break
+            const block = text.slice(0, split)
+            text = text.slice(split + 2)
+            for (const line of block.split("\n")) {
+              if (!line.startsWith("data:")) continue
+              const data = JSON.parse(line.slice(5).trim()) as {
+                payload?: { type?: string; properties?: RequestInfo }
+              }
+              if (data.payload?.type === "server.connected") connected.resolve()
+              if (data.payload?.type === "permission.asked" && data.payload.properties)
+                live.push(data.payload.properties)
+            }
+          }
+        }
+      })().catch((err) => {
+        if (!aborted) errors.push(err)
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          aborted = true
+          abort.abort()
+          void reader.cancel().catch((err) => errors.push(err))
+        }),
+      )
+      yield* Effect.promise(() =>
+        Promise.race([
+          connected.promise,
+          Bun.sleep(5_000).then(() => {
+            throw new Error("Event stream did not connect")
+          }),
+        ]),
+      )
+      const create = () =>
+        req<{ id?: unknown }>("/session", {}).pipe(
+          Effect.map((session) => {
+            if (typeof session.id !== "string") throw new Error("Missing session ID")
+            return session.id
+          }),
+        )
+      const prompt = (sessionID: string, text: string) =>
+        req(`/session/${sessionID}/prompt_async`, {
+          agent: "code",
+          model: { providerID: "test", modelID: "test-model" },
+          parts: [{ type: "text", text }],
+        })
+      const read = (sessionID: string, text: string) =>
+        Effect.gen(function* () {
+          yield* llm.tool("read", { filePath: file })
+          yield* llm.text("Done")
+          yield* prompt(sessionID, text)
+        })
+      const pending = (sessionID: string) =>
+        pollWithTimeout(
+          req<RequestInfo[]>("/permission").pipe(
+            Effect.map((list) => list.find((item) => item.sessionID === sessionID && item.permission === "read")),
+          ),
+          "Timed out waiting for read approval",
+          "30 seconds",
+        )
+      const done = (sessionID: string) =>
+        pollWithTimeout(
+          Effect.gen(function* () {
+            const messages = yield* req<Done[]>(`/session/${sessionID}/message`)
+            const completed = messages.some(
+              (message) =>
+                message.info?.role === "assistant" &&
+                message.info.time?.completed !== undefined &&
+                (message.parts ?? []).some((part) => part.type === "text" && part.text?.includes("Done")),
+            )
+            if (!completed) return undefined
+            const status = yield* req<Status>("/session/status")
+            const entry = status[sessionID]
+            return entry === undefined || entry.type === "idle" ? true : undefined
+          }),
+          "Timed out waiting for assistant completion",
+          "30 seconds",
+        )
+      const event = (id: string) =>
+        pollWithTimeout(
+          Effect.sync(() => live.find((item) => item.id === id)),
+          "Timed out waiting for live permission event",
+          "5 seconds",
+        )
+
+      const localID = yield* create()
+      yield* read(localID, "Read under organization allow")
+      const local = yield* pending(localID)
+      expect(local.approval).toEqual({ provenance: "local", capabilities: { always: true, automatic: true } })
+      expect(local.managed).toBeUndefined()
+      expect(local.always).toEqual(["*"])
+      const localLive = yield* event(local.id)
+      expect(localLive).toMatchObject({ id: local.id, approval: local.approval, always: local.always })
+      expect(localLive?.managed).toBeUndefined()
+      expect(yield* req<boolean>(`/permission/${local.id}/reply`, { reply: "once" })).toBe(true)
+      yield* done(localID)
+
+      layers = [{ schema_version: 2, tools: { read: "ask" } }]
+      revision += 1
+      tag = '"approval-ask"'
+      yield* req("/instance/reload", {})
+      const askID = yield* create()
+      yield* read(askID, "Read under organization ask")
+      const asked = yield* pending(askID)
+      expect(asked.approval).toEqual({
+        provenance: "organization_policy",
+        capabilities: { always: false, automatic: false },
+        revalidation: { revision },
+      })
+      expect(asked.managed).toEqual({ revision })
+      expect(asked.always).toEqual([])
+      const askedLive = yield* event(asked.id)
+      expect(askedLive).toMatchObject({
+        id: asked.id,
+        approval: asked.approval,
+        managed: { revision },
+        always: [],
+      })
+      const recovered = yield* req<RequestInfo[]>("/permission")
+      expect(recovered.find((item) => item.id === asked.id)).toMatchObject({
+        id: asked.id,
+        approval: asked.approval,
+        managed: { revision },
+        always: [],
+      })
+      expect(yield* req<boolean>(`/permission/${asked.id}/reply`, { reply: "once" })).toBe(false)
+      expect(yield* req<boolean>(`/permission/${asked.id}/reply`, { reply: "always", interactive: true })).toBe(false)
+      expect(yield* req<boolean>(`/permission/${asked.id}/reply`, { reply: "once", interactive: true })).toBe(true)
+      yield* done(askID)
+
+      layers = [{ schema_version: 2, tools: { read: "allow" } }]
+      revision += 1
+      lease = 1
+      tag = '"approval-refresh-local"'
+      yield* req("/instance/reload", {})
+      const refreshID = yield* create()
+      yield* read(refreshID, "Read before policy refresh")
+      const before = yield* pending(refreshID)
+      expect(before.approval).toEqual({ provenance: "local", capabilities: { always: true, automatic: true } })
+      layers = [{ schema_version: 2, tools: { read: "ask" } }]
+      revision += 1
+      tag = '"approval-refresh-ask"'
+      yield* Effect.sleep("1200 millis")
+      const refreshed = (yield* req<RequestInfo[]>("/permission")).find((item) => item.id === before.id)
+      expect(refreshed).toMatchObject({
+        id: before.id,
+        approval: {
+          provenance: "organization_policy",
+          capabilities: { always: false, automatic: false },
+          revalidation: { revision },
+        },
+        managed: { revision },
+        always: [],
+      })
+      const refreshLive = yield* pollWithTimeout(
+        Effect.sync(() => {
+          const matches = live.filter((item) => item.id === before.id)
+          return matches.length >= 2 ? matches : undefined
+        }),
+        "Timed out waiting for refreshed permission event",
+        "5 seconds",
+      )
+      expect(refreshLive.at(-1)).toMatchObject({
+        id: before.id,
+        approval: refreshed?.approval,
+        managed: { revision },
+        always: [],
+      })
+      expect((yield* req<RequestInfo[]>("/permission")).find((item) => item.id === before.id)).toMatchObject({
+        approval: refreshed?.approval,
+        managed: { revision },
+        always: [],
+      })
+      expect(yield* req<boolean>(`/permission/${before.id}/reply`, { reply: "once", interactive: true })).toBe(true)
+      yield* done(refreshID)
+
+      layers = [{ schema_version: 2, tools: { read: "ask" } }]
+      lease = 300
+      revision += 1
+      tag = '"approval-stale-one"'
+      yield* req("/instance/reload", {})
+      const staleID = yield* create()
+      yield* read(staleID, "Read before stale revision change")
+      const stale = yield* pending(staleID)
+      expect(stale.approval?.revalidation?.revision).toBe(revision)
+      layers = [{ schema_version: 2, tools: { read: "ask" } }]
+      revision += 1
+      tag = '"approval-stale-two"'
+      expect(yield* req<boolean>(`/permission/${stale.id}/reply`, { reply: "once", interactive: true })).toBe(true)
+      yield* done(staleID)
+      const messages = yield* req<Array<{ parts?: Array<{ type?: string; tool?: string; state?: unknown }> }>>(
+        `/session/${staleID}/message`,
+      )
+      const part = messages
+        .flatMap((message) => message.parts ?? [])
+        .find((item) => item.type === "tool" && item.tool === "read")
+      expect(part?.state).toMatchObject({ status: "error" })
+      expect(JSON.stringify(part)).toContain("Organization permission policy changed before execution")
+
+      layers = [{ schema_version: 2, tools: { read: "allow" } }]
+      manual = true
+      revision += 1
+      tag = '"approval-manual"'
+      yield* req("/instance/reload", {})
+      const manualID = yield* create()
+      yield* read(manualID, "Read under manual requirement")
+      const manualPending = yield* pending(manualID)
+      expect(manualPending.approval).toEqual({
+        provenance: "organization_manual",
+        capabilities: { always: true, automatic: false },
+        revalidation: { revision },
+      })
+      expect(manualPending.managed).toEqual({ revision })
+      expect(manualPending.always).toEqual(["*"])
+      expect(yield* req<boolean>(`/permission/${manualPending.id}/reply`, { reply: "once" })).toBe(false)
+      expect(yield* req<boolean>(`/permission/${manualPending.id}/reply`, { reply: "always", interactive: true })).toBe(
+        true,
+      )
+      yield* done(manualID)
+      expect(errors).toEqual([])
+    }),
+  120_000,
+)
 
 if (process.platform === "win32") {
   cliIt.live(
@@ -1250,6 +1620,73 @@ if (process.platform === "win32") {
           { input: { command: commands.explicit }, status: "completed" },
           { input: { command: commands.fallback }, status: "completed" },
         ])
+
+        writeFileSync(join(home, "customer-note.txt"), "customer note")
+        tag = '"customer-shell"'
+        body = { ...fixture, policy: { agent_permissions: { layers: customer.layers } } }
+        expect(yield* reload()).toMatchObject({ status: 200 })
+        const customerSession = yield* req("/session", {})
+        const cid = customerSession.body.id
+        if (typeof cid !== "string") throw new Error("Missing customer PowerShell session ID")
+        const getContent = "Get-Content customer-note.txt"
+        yield* llm.tool("bash", { command: getContent, description: "Read the customer note" })
+        yield* llm.text("Done")
+        expect(
+          yield* req(`/session/${cid}/prompt_async`, {
+            agent: "code",
+            model: { providerID: "test", modelID: "test-model" },
+            parts: [{ type: "text", text: "Check the customer Get-Content policy" }],
+          }),
+        ).toMatchObject({ status: 204 })
+        const customerPending = yield* pollWithTimeout(
+          req("/permission").pipe(
+            Effect.map((result) => {
+              if (!Array.isArray(result.body)) return undefined
+              return result.body.find((item) => item.sessionID === cid && item.permission === "bash")
+            }),
+          ),
+          "Timed out waiting for customer Get-Content approval",
+          "30 seconds",
+        )
+        expect(customerPending).toMatchObject({
+          patterns: [getContent],
+          approval: {
+            provenance: "organization_policy",
+            capabilities: { always: false, automatic: false },
+            revalidation: { revision: fixture.revision },
+          },
+          managed: { revision: fixture.revision },
+          always: [],
+        })
+        const customerEndpoint = `/permission/${customerPending.id}/reply`
+        expect(yield* req(customerEndpoint, { reply: "once" })).toMatchObject({ status: 200, body: false })
+        expect(yield* req(customerEndpoint, { reply: "once", interactive: true })).toMatchObject({
+          status: 200,
+          body: true,
+        })
+        yield* pollWithTimeout(
+          Effect.gen(function* () {
+            const result = yield* req(`/session/${cid}/message`)
+            const items = (Array.isArray(result.body) ? result.body : []) as Array<{
+              parts?: Array<{ type?: string; text?: string; tool?: string; state?: { status?: string } }>
+            }>
+            const done = items.some((message) =>
+              (message.parts ?? []).some(
+                (part) => part.type === "text" && typeof part.text === "string" && part.text.includes("Done"),
+              ),
+            )
+            const tool = items
+              .flatMap((message) => message.parts ?? [])
+              .find((part) => part.type === "tool" && part.tool === "bash")
+            if (!done || tool?.state?.status !== "completed") return undefined
+            const status = yield* req("/session/status")
+            if (status.status !== 200 || typeof status.body !== "object" || status.body === null) return undefined
+            const entry = status.body[cid]
+            return entry === undefined || entry?.type === "idle" ? true : undefined
+          }),
+          "Timed out waiting for customer Get-Content check",
+          "30 seconds",
+        )
 
         const marker = join(home, "powershell-policy-probe")
         const dispatch = () =>
