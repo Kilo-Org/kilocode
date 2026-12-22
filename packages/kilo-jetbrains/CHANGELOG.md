@@ -842,6 +842,10 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.23] - 2026-12-22
+
+Republishes 7.2.1-rc.22 with no code changes.
+
 ## [7.2.1-rc.22] - 2026-12-22
 
 ### Added
