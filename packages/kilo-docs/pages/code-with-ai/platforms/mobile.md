@@ -196,7 +196,7 @@ The list and the save each have pending, empty, success, retryable failure with 
 
 The **Profile** tab has a **Connected services** section, and the organization hub has an **Integrations** row; both open the **Integrations** screen for that scope. The screen reads one status for every service and shows a row per service, reading **Connected to <account>** when it is connected.
 
-**Connect** opens the web page that owns the provider's OAuth flow, because provider callbacks land on the web; the screen refetches when you return. **Disconnect** asks for confirmation first. Which services you can act on follows the web: GitHub and Slack are available to owners and admins, GitLab, Discord, and Linear to billing roles, and Bitbucket to owners and billing managers. Members see status only.
+**Connect** opens the web page that owns the provider's OAuth flow, because provider callbacks land on the web; the screen refetches when you return. **Disconnect** asks for confirmation first. Which services you can act on follows the web: GitHub, Slack, and Linear are available to owners and admins, while GitLab, Discord, and Bitbucket are available to billing roles (owners, admins, and billing managers). Members see status only.
 
 Bitbucket is organization-only and is the exception to the web hand-off: **Connect** opens a native sheet where you paste a Bitbucket workspace access token, and **Disconnect** acts in the app. When the workspace is already connected, the same sheet replaces its token, because a workspace accepts only one Kilo connection. Depending on the workspace's readiness, the sheet offers **Connect**, **Reconnect**, or **Refresh repositories**. **Connect** stays disabled until you enter a token, and the sheet then reports success, a retryable failure you can submit again, or a non-retryable failure such as losing the role required to connect.
 
@@ -206,14 +206,14 @@ The screen shows a loading skeleton while it resolves, a retryable error with **
 
 Your **Profile** tab has a **Usage** row under the credits card, and the organization hub has a usage card; both open a native usage screen backed by the same analytics as the web. Choose a 7-, 30-, or 90-day range to see cost, request, and token totals, a daily bar chart you can switch between **Cost**, **Requests**, and **Tokens**, and lists of your top models and top features.
 
-In organization scope, owners and billing managers see organization-wide usage; other roles see their own usage in that organization, as on the web. Organization member rows show each member's daily spend as `$spent / $limit` only for sales-demo organizations that report both values, otherwise `$limit/day`, and nothing when there is no limit.
+In organization scope, owners, admins, and billing managers see organization-wide usage; other roles see their own usage in that organization, as on the web. Organization member rows show each member's daily spend as `$spent / $limit` only for sales-demo organizations that report both values, otherwise `$limit/day`, and nothing when there is no limit.
 
 ## Organization management
 
 Select an organization to open its hub, which mirrors the areas of the web sidebar that the app covers.
 
 - **Billing** — the organization's plan, subscription state (renews, cancels at period end, trial, past due, or ended), seats used and total, any scheduled seat decrease, the auto top-up amount and threshold, and the organization [Kilo Pass](#kilo-pass-and-billing). It follows the web's role rules: billing roles see it, and other roles get an access-denied message. Every money-changing action — buy seats, change plan, or set up auto top-up — opens the web page on Android and shows plain text on iOS.
-- **Settings** — one row for each area that lives on the web: usage details, providers and models, guardrails, SSO and domain, email preferences, request logs, integrations, sub-organizations, distribute funds, and data collection. Rows follow the web sidebar's role and plan rules, and each opens its web page.
+- **Settings** — most areas open native screens: usage details, providers and models, guardrails, request logs, custom modes, groups, provider keys (BYOK), and audit logs. **SSO and domain** (enterprise) and **data collection** (teams) hand off to the web app shell and follow the web sidebar's role and plan rules. Email preferences, integrations, sub-organizations, and distribute funds have no settings row; open integrations from the hub's **Integrations** row.
 - **Custom modes**, **groups**, and **provider keys (BYOK)** — native screens instead of the web, described in [Organization custom modes and groups](#organization-custom-modes-and-groups) and [Provider keys](#provider-keys).
 - **Audit log** — a native read-only list of organization events with paging, shown to Owners, Admins, and Billing Managers. See [Audit Logs](/docs/collaborate/enterprise/audit-logs).
 
