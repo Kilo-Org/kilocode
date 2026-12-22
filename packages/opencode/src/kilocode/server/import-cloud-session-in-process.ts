@@ -241,15 +241,17 @@ export namespace CloudSessionImportInProcess {
     }
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
     if (owner && organization === null) {
-      // Dynamic import breaks the cycle with kilo-sessions (which dynamically imports this module).
-      void import("@/kilo-sessions/kilo-sessions")
-        .then(({ KiloSessions }) => KiloSessions.create(session.id))
-        .catch((err) => {
-          log.warn("imported session bootstrap failed", {
-            sessionID: session.id,
-            error: name(err),
-          })
+      // Capture Instance context synchronously inside the fiber so fullSync -> models() retains it
+      // across the async dynamic import (which breaks the cycle with kilo-sessions).
+      const start = Instance.bind((id: string) =>
+        import("@/kilo-sessions/kilo-sessions").then(({ KiloSessions }) => KiloSessions.create(id)),
+      )
+      void start(session.id).catch((err) => {
+        log.warn("imported session bootstrap failed", {
+          sessionID: session.id,
+          error: name(err),
         })
+      })
     }
     return session
   })

@@ -1432,6 +1432,13 @@ export namespace KiloSessions {
                     error: err instanceof Error ? err.message : String(err),
                   })
                 })
+                return
+              }
+              // If the Created watcher already bootstrapped and ran fullSync before finalize wrote
+              // session_diff, run one more full sync so the restored diffs reach Cloud.
+              if (diffs.length > 0) {
+                await fullSyncInflight.get(session.id)?.catch(() => undefined)
+                void trackFullSync(session.id)
               }
             },
           }
