@@ -42,7 +42,7 @@ Key features include:
 
 ## Background agents
 
-When Kilo starts an agent in the background, a collapsible status strip appears in the chat header. The strip stays visible while the transcript scrolls, so you can check background work without searching the conversation. Click the strip to expand it and see each agent.
+When Kilo starts an agent in the background, an avatar stack appears in the session dock between the transcript and the prompt input. The stack stays visible while the transcript scrolls, so you can check background work without searching the conversation. Click the stack to open the agent panel and see each agent.
 
 Each agent shows one of these states:
 
@@ -55,13 +55,13 @@ Each agent shows one of these states:
 
 An agent can also show **Needs input** when it is waiting for a permission decision or an answer to a question. Open the agent row to inspect its read-only transcript and handle the request in the child-agent view. In the sidebar and Kilo tab, the transcript opens in a read-only editor tab. In Agent Manager, it opens in the right-hand inspector.
 
-Use these controls in the background-agent strip:
+Use these controls in the background-agent panel:
 
 - **Stop** cancels a running agent and its child session.
-- **Stop all (N)** cancels every running background agent for the current session without stopping the main session.
-- **Dismiss** hides one finished agent from the strip. It does not delete the transcript or the agent record.
-- **Clear finished** hides all agents that are no longer running.
-- **Continue in background** appears when a foreground subagent is running. It detaches that work so the parent session can continue while the subagent runs in the background.
+- **Stop all (N)** cancels every running background agent for the current session without stopping the main session. It appears when more than one agent is running.
+- **Clear finished** hides finished, cancelled, and failed agents from the panel. It does not delete their transcripts or agent records.
+- **Open all background agents** opens a read-only view for each background agent.
+- **Continue in background** appears on a foreground subagent task card in the transcript. It moves that subagent to the background so the parent session can continue while the subagent runs there.
 
 Stopping the main session with **Stop** or `Esc` ends its current response but leaves background agents running. Use **Stop all (N)** or an individual agent's **Stop** to cancel background work. Completed background results are available when you send the next message or use **Continue**.
 
@@ -70,6 +70,24 @@ Stopping the main session with **Stop** or `Esc` ends its current response but l
 Send a message while Kilo is working to queue it for processing in order. To revise a queued message, clear the prompt input and click the message's edit icon. This removes it from the queue and restores its text, images, and file references to the input. Sending it again adds it to the end of the queue.
 
 After stopping a response, leave the input empty and click **Continue** to resume the interrupted turn with its original model and agent, without adding another user message. Continue starts a new model request; it does not undo tool actions already performed and is not available for completed responses.
+
+## Sign out
+
+Sign out of Kilo Code in either of these ways:
+
+- Open the **Profile** panel and select **Log Out**. The button appears while you are signed in, when your profile is unavailable, and on sign-in error cards that require a fresh account, such as an already signed-in account, an account mismatch, an unreadable saved credential, or a pending sign-out.
+- Run the **Kilo Code: Sign Out** command from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). This works even when no Kilo view has started the backend yet.
+
+The **Kilo Code: Sign Out** command reports one of these outcomes:
+
+| Outcome | Notification |
+|---|---|
+| Signed out | **Signed out of Kilo.** The local account was removed and remote revocations were confirmed. |
+| Local account removed | **Removed the local Kilo account. Could not confirm all remote revocations.** |
+| Newer sign-in active | **A newer Kilo sign-in is active.** A sign-in completed before the sign-out finished, so the newer account stays active. |
+| Sign-out failed | **Failed to sign out of Kilo.** |
+
+The **Profile** panel's **Log Out** action switches the view to signed out on success instead of showing a notification. For partial outcomes, it shows the **Removed the local Kilo account. Could not confirm all remote revocations.** or **A newer Kilo sign-in is active.** notification. If sign-out fails from the panel, the view stays signed in and no notification appears; run the **Kilo Code: Sign Out** command to get a failure notification.
 
 ## Multi-root workspaces
 
