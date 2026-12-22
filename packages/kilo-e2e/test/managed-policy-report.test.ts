@@ -267,11 +267,15 @@ describe("managed policy report contract", () => {
     ).toBe(1)
     expect(managedPolicyExitCode({ cases: cases("passed") }, { cleanup: { status: "failed" } })).toBe(1)
     expect(managedPolicyExitCode({ report: sampleReport() })).toBe(0)
+    expect(managedPolicyExitCode(sampleReport())).toBe(0)
+    expect(managedPolicyExitCode(createManagedPolicyReport(input({ cases: cases("failed") })))).toBe(1)
     expect(
       managedPolicyExitCode({
-        report: { ...sampleReport(), cleanup: { status: "failed", detail: "container left behind" } },
+        ...sampleReport(),
+        cleanup: { status: "failed", detail: "container left behind" },
       }),
     ).toBe(1)
+    expect(managedPolicyExitCode(createManagedPolicyReport(input({ cases: [] })))).toBe(1)
     expect(managedPolicyExitCode({ cases: cases("passed") }, { usage: true })).toBe(2)
     expect(managedPolicyExitCode({ cases: cases("passed") }, { consentRequired: true })).toBe(3)
     expect(managedPolicyExitCode({ cases: cases("passed") }, { interrupted: true })).toBe(130)

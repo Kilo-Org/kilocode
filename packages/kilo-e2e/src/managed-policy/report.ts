@@ -227,11 +227,23 @@ export async function readManagedPolicyReport(file: string): Promise<ManagedPoli
 }
 
 export type ManagedPolicyExitInput =
+  | ManagedPolicyReport
+  | { report: ManagedPolicyReport }
   | { cases: readonly Pick<ManagedPolicyCase, "status">[] }
   | { counts: ManagedPolicyCounts }
-  | { report: ManagedPolicyReport }
+
+function isBareReport(input: ManagedPolicyExitInput): input is ManagedPolicyReport {
+  return "schemaVersion" in input && "client" in input && "cleanup" in input
+}
+
+function reportInput(input: ManagedPolicyExitInput): ManagedPolicyReport | undefined {
+  if (isBareReport(input)) return input
+  if ("report" in input) return input.report
+  return undefined
+}
 
 function exitCounts(input: ManagedPolicyExitInput): ManagedPolicyCounts {
+  if (isBareReport(input)) return input.counts
   if ("report" in input) return input.report.counts
   if ("counts" in input) return input.counts
   return countManagedPolicyCases(input.cases)
@@ -250,7 +262,7 @@ export function managedPolicyExitCode(
   if (options.usage) return MANAGED_POLICY_EXIT_CODES.usage
   if (options.interrupted) return MANAGED_POLICY_EXIT_CODES.interrupted
   if (options.consentRequired) return MANAGED_POLICY_EXIT_CODES.consent
-  const cleanup = "report" in input ? input.report.cleanup : options.cleanup
+  const cleanup = reportInput(input)?.cleanup ?? options.cleanup
   if (cleanup?.status === "failed") return MANAGED_POLICY_EXIT_CODES.failed
   const counts = exitCounts(input)
   const blocked = options.allowBlocked ? 0 : counts.blocked
