@@ -97,7 +97,7 @@ function persist(key: string) {
 
 /**
  * Check whether the cursor position allows history navigation.
-* - Not browsing: up requires an empty draft, down requires cursor at end.
+ * - Not browsing: up requires an empty draft, down requires cursor at end.
  *   Entering history replaces the draft, so a non-empty draft must never be
  *   swapped out from under the user by an ArrowUp meant to move the cursor
  *   to the first line (the v2 composer already guards entry this way).
