@@ -117,6 +117,9 @@ internal abstract class BaseSettingsUi<C : BaseContentPanel, D, P, R, W>(
 
     @RequiresEdt
     private fun updateApp(state: KiloAppStateDto) {
+        if (state.policy != appState.policy || state.profile?.currentOrgId != appState.profile?.currentOrgId) {
+            workspaceLoaded = false
+        }
         appState = state
         if (state.status != KiloAppStatusDto.READY) {
             workspaceLoading = false
@@ -141,11 +144,18 @@ internal abstract class BaseSettingsUi<C : BaseContentPanel, D, P, R, W>(
         val root = projectDirectory ?: return
         if (appState.status != KiloAppStatusDto.READY || workspaceLoading || workspaceLoaded) return
         workspaceLoading = true
+        val policy = appState.policy
+        val org = appState.profile?.currentOrgId
         clearWorkspaceError()
         syncContent()
         jobs += scope.launch {
             val state = loadWorkspace(root)
             withContext(edt) {
+                if (policy != appState.policy || org != appState.profile?.currentOrgId) {
+                    workspaceLoading = false
+                    load()
+                    return@withContext
+                }
                 applyWorkspace(state)
                 workspaceLoaded = true
                 workspaceLoading = false

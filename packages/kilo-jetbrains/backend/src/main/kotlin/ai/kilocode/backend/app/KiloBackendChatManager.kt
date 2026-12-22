@@ -4,6 +4,7 @@ import ai.kilocode.backend.cli.KiloCliDataParser
 import ai.kilocode.log.ChatLogSummary
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.ChatEventDto
+import ai.kilocode.rpc.dto.MessageErrorDto
 import ai.kilocode.rpc.dto.MessageWithPartsDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
@@ -36,6 +37,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.HttpURLConnection.HTTP_CONFLICT
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -213,6 +215,7 @@ class KiloBackendChatManager(
                 if (!response.isSuccessful) {
                     val raw = response.body?.string()
                     log.warn("prompt_async failed: HTTP $code")
+                    if (code == HTTP_CONFLICT) refused(raw)
                     raw?.let { log.debug { "${ChatLogSummary.sid(id)} kind=prompt op=prompt_async error=${ChatLogSummary.body(it)}" } }
                     val detail = raw?.takeIf { it.isNotBlank() }?.let { ": ${ChatLogSummary.body(it)}" }.orEmpty()
                     throw RuntimeException("prompt_async failed: HTTP $code$detail")
@@ -381,10 +384,13 @@ class KiloBackendChatManager(
         post("/permission/$requestId/reply?directory=${encode(dir)}", body, "replyPermission", "kind=permission rid=$requestId", strict = true)
     }
 
-    fun savePermissionRules(requestId: String, dir: String, rules: PermissionAlwaysRulesDto) {
+    fun savePermissionRules(requestId: String, dir: String, rules: PermissionAlwaysRulesDto): Boolean {
         log.debug { "kind=permission rid=$requestId ${ChatLogSummary.dir(dir)} op=savePermissionRules approved=${rules.approvedAlways.size} denied=${rules.deniedAlways.size} send=true" }
         val body = KiloCliDataParser.buildPermissionAlwaysRulesJson(rules)
-        post("/permission/$requestId/always-rules?directory=${encode(dir)}", body, "savePermissionRules", "kind=permission rid=$requestId", strict = true)
+        return post(
+            "/permission/$requestId/always-rules?directory=${encode(dir)}", body,
+            "savePermissionRules", "kind=permission rid=$requestId", strict = true,
+        )
     }
 
     suspend fun replyQuestion(requestId: String, dir: String, answers: QuestionReplyDto) = withContext(Dispatchers.IO) {
@@ -424,7 +430,7 @@ class KiloBackendChatManager(
 
     // ------ utilities ------
 
-    private fun post(path: String, body: String, op: String, meta: String, strict: Boolean = false) {
+    private fun post(path: String, body: String, op: String, meta: String, strict: Boolean = false): Boolean {
         val http = requireClient()
         val url = requireBase()
         val request = Request.Builder()
@@ -436,11 +442,16 @@ class KiloBackendChatManager(
                 val code = response.code
                 val raw = response.body?.string()
                 log.warn("$op failed: HTTP $code")
+                if (code == HTTP_CONFLICT) refused(raw)
+                if (strict) organizationRefusalMessage(raw.orEmpty())?.let { throw RuntimeException(it) }
                 raw?.let { log.debug { "$meta op=$op error=${ChatLogSummary.body(it)}" } }
                 if (strict) throw RuntimeException("$op failed: HTTP $code")
-                return
+                return false
             }
-            log.debug { "$meta op=$op ok=true code=${response.code}" }
+            // A successful HTTP response can still refuse the decision and leave the request pending.
+            val accepted = !path.startsWith("/permission/") || response.body.string().trim() == "true"
+            log.debug { "$meta op=$op ok=$accepted code=${response.code}" }
+            return accepted
         }
     }
 
@@ -506,6 +517,13 @@ class KiloBackendChatManager(
         val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         return bytes.take(16).joinToString("") { "%02x".format(it) }
     }
+}
+
+internal fun refused(raw: String?) {
+    if (raw.isNullOrBlank()) return
+    val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return
+    val error = KiloCliDataParser.parseError(obj)
+    if (!error.message.isNullOrBlank() && error.reason != null) throw MessageErrorDto.Refusal(error)
 }
 
 internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->

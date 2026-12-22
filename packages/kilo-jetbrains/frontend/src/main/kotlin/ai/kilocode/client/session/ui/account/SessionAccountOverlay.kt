@@ -118,7 +118,7 @@ internal class SessionAccountOverlay(
                         paint = true
                     }
                 } else {
-                    layout = updateLoggedIn(prof, snap.switching, snap.targetOrgId) || layout
+                    layout = updateLoggedIn(prof, snap.switching) || layout
                     if (!isVisible) {
                         isVisible = true
                         layout = true
@@ -131,7 +131,7 @@ internal class SessionAccountOverlay(
     }
 
     @RequiresEdt
-    private fun updateLoggedIn(prof: ai.kilocode.rpc.dto.ProfileDto, switching: Boolean, target: String?): Boolean {
+    private fun updateLoggedIn(prof: ai.kilocode.rpc.dto.ProfileDto, switching: Boolean): Boolean {
         var layout = false
 
         val orgs = prof.organizations
@@ -148,15 +148,15 @@ internal class SessionAccountOverlay(
         if (orgChanged) currentOrgId = prof.currentOrgId
         if (choicesChanged || orgChanged) syncPopup()
 
-        val activeId = if (switching) target else prof.currentOrgId ?: if (personal) null else orgs.firstOrNull()?.id
-        val active = choices.firstOrNull { it.org == activeId } ?: choices.firstOrNull()
-        val title = "${active?.title ?: " "} ▾"
+        val active = choices.firstOrNull { it.org == prof.currentOrgId }
+        val prompt = if (prof.requiresSelection) "policy.select" else "session.account.switcher"
+        val title = "${active?.title ?: KiloBundle.message(prompt)} ▾"
         if (picker.text != title) {
             picker.text = title
             layout = true
         }
 
-        val enabled = !switching
+        val enabled = !switching && choices.any { it.org != prof.currentOrgId }
         if (picker.isEnabled != enabled) {
             picker.isEnabled = enabled
             picker.repaint()

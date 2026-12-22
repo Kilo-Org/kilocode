@@ -28,6 +28,7 @@ sealed class SessionState {
         val kind: String? = null,
         val retryable: Boolean = false,
         val dismissible: Boolean = true,
+        val policy: Boolean = false,
     ) : SessionState()
 
     data class TurnEnded(val outcome: Outcome, val finish: String? = null) : SessionState()

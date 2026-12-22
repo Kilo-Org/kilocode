@@ -236,6 +236,19 @@ class KiloBackendChatManagerTest {
     }
 
     @Test
+    fun `admission and permission refusal show only the message without context details`() = runBlocking {
+        val chat = KiloBackendChatManager(scope, TestLog())
+        chat.start(OkHttpClient(), mock.start(), MutableSharedFlow())
+        mock.promptStatus = 409
+        mock.promptResponse = """{"reason":"policy_update_required","message":"Update Kilo.","context":{"account":"private"}}"""
+        val failure = assertFailsWith<RuntimeException> {
+            chat.prompt("ses_1", "/test", PromptDto(parts = listOf(PromptPartDto(type = "text", text = "hello"))))
+        }
+        assertEquals("Update Kilo.", failure.message)
+        assertEquals("Try again.", organizationRefusalMessage("""{"data":{"message":"Try again.","context":"private"}}"""))
+    }
+
+    @Test
     fun `prompt failure includes CLI response body summary`() {
         val port = mock.start()
         val chat = KiloBackendChatManager(scope, TestLog())
@@ -325,6 +338,18 @@ class KiloBackendChatManagerTest {
         assertTrue(event is ChatEventDto.SessionQueueChanged)
         assertEquals("ses_abc", event.sessionID)
         assertEquals(listOf("msg2"), event.queued)
+    }
+
+    @Test
+    fun `permission endpoints propagate false even on HTTP success`() = runBlocking {
+        val chat = KiloBackendChatManager(scope, TestLog())
+        chat.start(OkHttpClient(), mock.start(), MutableSharedFlow())
+        mock.permissionAccepted = false
+        assertEquals(false, chat.savePermissionRules("per_1", "/test", PermissionAlwaysRulesDto(listOf("*"))))
+        assertEquals(false, chat.replyPermission("per_1", "/test", PermissionReplyDto("once")))
+        assertEquals("""{"reply":"once"}""", mock.lastPermissionReplyBody)
+        mock.permissionAccepted = true
+        assertTrue(chat.replyPermission("per_1", "/test", PermissionReplyDto("reject")))
     }
 
     @Test

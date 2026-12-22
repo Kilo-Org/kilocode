@@ -76,6 +76,7 @@ describe("KiloSessions.enableRemote managed credential", () => {
     options = undefined
     senderOptions = undefined
     KiloSessions.resetInstanceAdvertisementForTests()
+    KiloSessions.setAttachedSessions([])
     posts.length = 0
     // Relay credentials are synthetic; do not consult the host account store for session scope.
     spyOn(local, "localAccountVersion").mockReturnValue(null)
@@ -500,4 +501,39 @@ describe("KiloSessions.enableRemote managed credential", () => {
       },
     })
   }, 120_000)
+
+  test("re-enabling remote after disableRemote re-advertises already attached viewer sessions", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        const id = await createSession(tmp.path)
+        KiloSessions.setAttachedSessions([id])
+        await KiloSessions.enableRemote()
+        const first = await options?.getSessions()
+        expect(first?.sessions.map((session) => session.id)).toEqual([id])
+
+        KiloSessions.disableRemote()
+        // Viewer does not re-call setAttachedSessions when open tabs are unchanged.
+        await KiloSessions.enableRemote()
+        const second = await options?.getSessions()
+        expect(second?.sessions.map((session) => session.id)).toEqual([id])
+
+        // Detaching a session removes it from lastPresenceIds so re-enable does not resurrect it.
+        await KiloSessions.detachRemoteSession(id)
+        KiloSessions.disableRemote()
+        await KiloSessions.enableRemote()
+        const afterDetach = await options?.getSessions()
+        expect(afterDetach?.sessions).toEqual([])
+
+        // Clearing attached sessions while disabled prevents resurrecting closed tabs.
+        KiloSessions.setAttachedSessions([id])
+        KiloSessions.disableRemote()
+        KiloSessions.setAttachedSessions([])
+        await KiloSessions.enableRemote()
+        const third = await options?.getSessions()
+        expect(third?.sessions).toEqual([])
+      },
+    })
+  })
 })

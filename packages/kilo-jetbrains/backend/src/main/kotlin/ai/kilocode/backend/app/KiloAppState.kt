@@ -5,6 +5,7 @@ import ai.kilocode.jetbrains.api.model.KiloProfile200Response
 import ai.kilocode.backend.migration.LegacyMigrationDetection
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.ManagedAccountStateDto
+import ai.kilocode.rpc.dto.PolicyDto
 
 /**
  * Full application lifecycle state, combining CLI transport connection
@@ -63,4 +64,5 @@ data class AppData(
     /** Host-derived eligibility for the guided Reconnect action. */
     val managedReconnectEligible: Boolean = false,
     val profileSignedOut: Boolean = false,
+    val policy: PolicyDto = PolicyDto(),
 )

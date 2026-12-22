@@ -3,6 +3,13 @@ import type { FixtureOptions, ModelStep, PolicyMode, ProfileOptions } from "./fi
 export type ChatGroup = "BIN" | "TOOL" | "SHELL" | "KEYS" | "MCP" | "CUSTOM"
 export type ChatSession = "default" | "apply-patch" | "local-permissions" | "code-mode" | "custom-tools"
 
+export const reload = [
+  { id: "RL-01-reload-policy-ui", title: "/reload refreshes provider settings, auto-approve state, and model picker" },
+  { id: "RL-02-reload-dollars", title: "/reload refreshes session dollar visibility from policy" },
+  { id: "RL-03-policy-revision-mid-prompt", title: "Pending permission approval is rejected after a policy revision" },
+  { id: "RL-04-reload-unrestricted", title: "/reload refreshes the unrestricted-mode tooltip" },
+] as const
+
 export type ChatScenario = {
   id: string
   title: string

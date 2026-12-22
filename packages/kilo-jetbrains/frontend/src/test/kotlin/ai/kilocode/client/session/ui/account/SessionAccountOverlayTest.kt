@@ -181,9 +181,7 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         edt { assertTrue(panel.pickerEnabled()) }
     }
 
-    // --- test 6: switching with targetOrgId shows the target account title ---
-
-    fun `test switching with targetOrgId shows target account title`() {
+    fun `test switching to organization keeps the confirmed personal account until consent`() {
         val acme = org("org_1", "Acme")
         val prof = profile(
             email = "user@example.com",
@@ -198,12 +196,12 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         )
         show(switchingSnap)
         edt {
-            assertEquals("Acme", panel.accountTitle())
+            assertEquals("Personal Account", panel.accountTitle())
             assertFalse(panel.pickerEnabled())
         }
     }
 
-    fun `test switching to personal account shows personal account title`() {
+    fun `test switching to personal keeps the confirmed organization until consent`() {
         val acme = org("org_1", "Acme")
         val prof = profile(
             email = "user@example.com",
@@ -218,7 +216,7 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         )
         show(switchingSnap)
         edt {
-            assertEquals("Personal Account", panel.accountTitle())
+            assertEquals("Acme", panel.accountTitle())
             assertFalse(panel.pickerEnabled())
         }
     }
