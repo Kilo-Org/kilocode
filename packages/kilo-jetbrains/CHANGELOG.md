@@ -842,6 +842,25 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.22] - 2026-12-22
+
+### Fixed
+- fix(cli): claim cloud-synced pre-7.9.0 sessions for verified managed owner by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17526
+- fix(cli): use managed account for remote cloud session clone and bind ingest owner by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17527
+
+### Changed
+- release(jetbrains): v7.2.1-rc.21 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17516
+- docs(mobile): correct organization roles, usage access, and settings rows by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17525
+- docs(custom-models): note CLI enforcement of Disable client BYOK by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17519
+- docs(desktop): cover organization authorization and account policy states by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17517
+- docs(agents): document built-in /review command in agents overview by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17520
+- docs(telemetry): document JetBrains organization-enforced telemetry disablement by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17523
+- docs(gateway): remove retired FIM endpoint references by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17518
+- docs(collaborate): align Teams auto routing and model access docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17521
+- docs(vscode): correct background agent controls and document sign-out by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17524
+- docs(jetbrains): document organization-managed permission policies by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17522
+
+
 ## [7.2.1-rc.21] - 2026-12-21
 
 ### Added
