@@ -284,6 +284,7 @@ type ProviderInternals = {
   taskToolSessions: Map<string, number>
   taskToolRequests: Map<string, number>
   taskToolPending: Map<string, unknown[]>
+  explicitSessionIds: Set<string>
   syncTaskTools: (sid: string, parent?: string) => Promise<void>
   adoptChildSession: (sid: string, parent?: string) => Promise<void>
   handleChildSyncMessage: (message: Record<string, unknown>) => boolean
@@ -1568,6 +1569,22 @@ describe("KiloProvider.handleLoadMessages / cold tail", () => {
     expect(loaded.messages.map((msg) => msg.id)).toEqual(["m1", "m2", "m3", "m4"])
     expect(gets).toBe(0)
     provider.dispose()
+  })
+
+  it("only marks focus:false loads for sync rollback protection", async () => {
+    const client = createClient({ sessionData: mkSession() })
+    const { internal } = makeProvider(client)
+
+    await internal.handleLoadMessages("s1")
+    expect(internal.explicitSessionIds.has("s1")).toBe(false)
+    await internal.handleLoadMessages("s1", { mode: "reconcile" })
+    expect(internal.explicitSessionIds.has("s1")).toBe(false)
+
+    await internal.handleLoadMessages("s1", { mode: "replace", focus: false })
+    expect(internal.explicitSessionIds.has("s1")).toBe(true)
+
+    internal.pruneDeletedSession("s1")
+    expect(internal.explicitSessionIds.has("s1")).toBe(false)
   })
 
   it("does not trim after metadata is superseded while messages are pending", async () => {

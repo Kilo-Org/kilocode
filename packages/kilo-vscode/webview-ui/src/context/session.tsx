@@ -59,7 +59,7 @@ import type {
 import { agentProject, isStaleAgentSession } from "./session-project"
 import { createSessionPaging, mergeSessionsLoaded } from "./session-paging"
 import { removeSessionPermissions, upsertPermission } from "./permission-queue"
-import { handleCompactToolsMessage } from "./session-compact-tools"
+import { createTranscriptPolicy, handleCompactToolsMessage } from "./session-compact-tools"
 import {
   computeStatus,
   calcContextUsage,
@@ -177,7 +177,6 @@ export const SessionProvider: ParentComponent = (props) => {
   // running cannot refill the cache that release dropped.
   // Status, permission, question and suggestion events still arrive.
   const releasedTranscripts = new Set<string>()
-  const wantedTranscripts = new Set<string>()
   // Transcript arrival for a released session stays out of the store until the
   // session is selected: a running child keeps streaming after its panel closes.
   const transcriptDropped = (sessionID: string | undefined) => sessionID != null && releasedTranscripts.has(sessionID)
@@ -335,7 +334,7 @@ export const SessionProvider: ParentComponent = (props) => {
   const freshSessions = new Set<string>()
 
   const startSubmission = (sid: string, messageID: string) => {
-    wantedTranscripts.add(sid)
+    transcripts.add(sid)
     pendingSubmissions.set(messageID, sid)
     setSubmissionMap(sid, (count = 0) => count + 1)
     startTiming(sid)
@@ -388,8 +387,7 @@ export const SessionProvider: ParentComponent = (props) => {
     modelUsageHistory: {},
     modelUsage: {},
   })
-  const transcriptWanted = (id?: string) =>
-    id != null && (wantedTranscripts.has(id) || id === currentSessionID() || !store.sessions[id]?.parentID)
+  const transcripts = createTranscriptPolicy(currentSessionID, (id) => store.sessions[id]?.parentID)
   const dollars = createSessionDollars({
     session: currentSessionID,
     cloud: cloudPreviewId,
@@ -1114,7 +1112,6 @@ export const SessionProvider: ParentComponent = (props) => {
   function handleSessionCreated(session: SessionInfo, draftID?: string) {
     removedSessions.delete(session.id)
     releasedTranscripts.delete(session.id)
-    if (draftID) wantedTranscripts.add(session.id)
     freshSessions.add(session.id)
     if (draftID) aborts.move(draftID, session.id)
     batch(() => {
@@ -1278,7 +1275,7 @@ export const SessionProvider: ParentComponent = (props) => {
     // selection clears the marker before it posts its fetch, so a snapshot that
     // arrives on its own, such as the host re-syncing a still-running child,
     // cannot rebuild the transcript behind a closed panel.
-    if (transcriptDropped(sessionID) || !transcriptWanted(sessionID)) return
+    if (transcriptDropped(sessionID) || !transcripts.allow(sessionID)) return
 
     if (submissionMap[sessionID]) {
       for (const message of messages) {
@@ -1417,7 +1414,7 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function handleMessageCreated(message: Message) {
-    const wanted = transcriptWanted(message.sessionID)
+    const wanted = transcripts.allow(message.sessionID)
     if (transcriptDropped(message.sessionID) || (!message.sessionErrorID && !wanted)) return
     if (message.role === "assistant") clearSessionDraftDiscarded(message.sessionID)
     // Message confirmed by server — no longer optimistic.
@@ -1451,9 +1448,7 @@ export const SessionProvider: ParentComponent = (props) => {
       stash.remove(message.id)
       setStore("parts", message.id, message.parts.map(isolate))
     }
-    if (!message.sessionErrorID && wanted) {
-      rebuildToolParts(message.sessionID, store.messages[message.sessionID] ?? [])
-    }
+    if (!message.sessionErrorID && wanted) rebuildToolParts(message.sessionID, store.messages[message.sessionID] ?? [])
   }
 
   function handleResumeResult(message: ExtensionMessage): void {
@@ -1480,7 +1475,7 @@ export const SessionProvider: ParentComponent = (props) => {
       return
     }
 
-    if (transcriptDropped(sessionID ?? part.sessionID) || !transcriptWanted(sessionID ?? part.sessionID)) return
+    if (transcriptDropped(sessionID ?? part.sessionID) || !transcripts.allow(sessionID ?? part.sessionID)) return
 
     if (sessionID) patchPage(sessionID, { lastMutation: "update" })
     patchToolPart(sessionID, effectiveMessageID, part)
@@ -1546,7 +1541,7 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function handlePartRemoved(sessionID: string | undefined, messageID: string, partID: string) {
-    if (transcriptDropped(sessionID) || !transcriptWanted(sessionID)) return
+    if (transcriptDropped(sessionID) || !transcripts.allow(sessionID)) return
     if (sessionID) patchPage(sessionID, { lastMutation: "update" })
     dropToolPart(sessionID, partID)
     stash.removePart(messageID, partID)
@@ -1942,7 +1937,7 @@ export const SessionProvider: ParentComponent = (props) => {
   // events stay. It is still current, so clear its latched loading signal.
   function releaseSession(sessionID: string) {
     releasedTranscripts.add(sessionID)
-    wantedTranscripts.delete(sessionID)
+    transcripts.remove(sessionID)
     dropTranscript(sessionID)
     if (sessionID === currentSessionID()) setLoading(false)
   }
@@ -1950,7 +1945,7 @@ export const SessionProvider: ParentComponent = (props) => {
   function handleSessionDeleted(sessionID: string) {
     removedSessions.add(sessionID)
     releasedTranscripts.delete(sessionID)
-    wantedTranscripts.delete(sessionID)
+    transcripts.remove(sessionID)
     freshSessions.delete(sessionID)
     aborts.clear(sessionID)
     confirmSubmissions(sessionID)
@@ -2023,7 +2018,7 @@ export const SessionProvider: ParentComponent = (props) => {
 
   // Splices the message from the store and deletes its parts.
   function handleMessageRemoved(sessionID: string, messageID: string) {
-    if (transcriptDropped(sessionID) || !transcriptWanted(sessionID)) return
+    if (transcriptDropped(sessionID) || !transcripts.allow(sessionID)) return
     pendingOptimistic.get(sessionID)?.delete(messageID)
     finishSubmission(messageID)
     optimisticParts.delete(messageID)
@@ -2129,7 +2124,7 @@ export const SessionProvider: ParentComponent = (props) => {
     // Load real messages in the background (picks up server-assigned IDs
     // and the new user message once the send completes via SSE)
     patchPage(session.id, { loadingInitial: true, before: undefined, hasMore: false })
-    wantedTranscripts.add(session.id)
+    transcripts.add(session.id)
     vscode.postMessage({ type: "loadMessages", sessionID: session.id, mode: "replace", limit: MESSAGE_PAGE_LIMIT })
   }
 
@@ -2621,7 +2616,6 @@ export const SessionProvider: ParentComponent = (props) => {
     const page = pages[id] ?? emptyPageState
     if (!page.hasMore || page.loadingOlder || page.loadingInitial || !page.before) return false
     patchPage(id, { loadingOlder: true })
-    wantedTranscripts.add(id)
     vscode.postMessage({
       type: "loadMessages",
       sessionID: id,
@@ -2646,7 +2640,7 @@ export const SessionProvider: ParentComponent = (props) => {
     // MessageList never got to consume, or it would fire on a future switch.
     setScrollBottomID(options.scrollToBottom ? id : undefined)
     releasedTranscripts.delete(id)
-    wantedTranscripts.add(id)
+    transcripts.add(id)
     const ready = loaded().has(id)
     batch(() => {
       agentDrafts.prune(draftSessionID())
@@ -2679,7 +2673,6 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function loadFocusedMessages(id: string, ready: boolean, focus = true) {
-    wantedTranscripts.add(id)
     if (!focus) {
       vscode.postMessage({
         type: "loadMessages",
