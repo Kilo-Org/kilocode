@@ -266,7 +266,11 @@ test(
       server: "uts",
       uts: { state: "signed_out", version: null },
     })
-    expect(await gateway.rpc.models({}, gateway.options)).toEqual([])
+    // The environment also selects an organization, so the anonymous catalog must not stand in for it.
+    await expect(gateway.rpc.models({}, gateway.options)).rejects.toMatchObject({
+      type: "failed",
+      data: { kind: "unauthenticated" },
+    })
     expect(await gateway.rpc.sessionSyncPolicy({}, gateway.options)).toBeNull()
     await expect(gateway.rpc.profile({}, gateway.options)).rejects.toMatchObject({
       type: "unauthorized",

@@ -6,6 +6,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { Effect, Option, Schema } from "effect"
 import type { IntegrationManagedCompletion } from "@opencode/plugin/effect/integration"
+import { authorizeScope } from "./anonymous"
 // The legacy `server` field is a Gateway API base, which this mode has none of. Keep the field for clients that read it.
 export const MANAGED_SERVER = "uts"
 
@@ -477,7 +478,7 @@ export type ManagedCatalogLoad =
 const catalogEnvelope = Schema.decodeUnknownOption(Schema.Struct({ data: Schema.Array(Schema.Unknown) }))
 
 /**
- * One authorized catalog read for exactly this account version. A refused bearer (401/403) evicts that exact
+ * One authorized catalog read for exactly this account version, or for the anonymous scope. A refused bearer (401/403) evicts that exact
  * mint, and an expired Gateway grant (`reauthorize_required`) surfaces its sign-in remedy instead of a
  * network failure.
  */
@@ -490,7 +491,7 @@ export async function loadManagedCatalog(
   const signal = AbortSignal.timeout(6_000)
   const request = new Request(`${baseURL}/models`, { headers, redirect: "error", signal })
   try {
-    const refusal = await account.authorizeGateway(version, request, signal)
+    const refusal = await authorizeScope(account, version, request, signal)
     const response = await fetch(request, { redirect: "error", verbose: false, tls: { rejectUnauthorized: true } })
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
@@ -501,7 +502,7 @@ export async function loadManagedCatalog(
     }
     const parsed = catalogEnvelope(await response.json().catch(() => undefined))
     if (Option.isNone(parsed)) return { failure: { kind: "schema" } }
-    const { models, images, decoded } = KiloModels.catalogDecode(parsed.value, false)
+    const { models, images, decoded } = KiloModels.catalogDecode(parsed.value)
     // A nonempty payload with no decodable row is a schema failure, not an empty chat catalog.
     if (decoded === 0 && parsed.value.data.length > 0) return { failure: { kind: "schema" } }
     return { models, images }

@@ -17,9 +17,10 @@ const ids = (models: CatalogModel[], providerID: string, filter: (model: Catalog
     .map((model) => model.id)
     .sort()
 
-test("a signed-out host does not advertise uncredentialed OpenCode or Kilo models", async () => {
+// Listing paid Kilo models before sign-in is a product decision: see packages/kilo-plugin/src/gateway/anonymous.ts.
+test("a signed-out host advertises free and paid Kilo models but no uncredentialed OpenCode models", async () => {
   const { models } = await catalog({})
-  expect(ids(models, "kilo")).toEqual([])
+  expect(ids(models, "kilo")).toEqual(["anthropic/claude-paid", "kilo-auto/free"])
   expect(ids(models, "opencode")).toEqual([])
   expect(ids(models, "opencode-go")).toEqual([])
 }, 10_000)
@@ -30,13 +31,47 @@ test("an explicit OpenCode key keeps the paid OpenCode models and removes the fr
   })
   expect(ids(models, "opencode").length).toBeGreaterThan(0)
   expect(ids(models, "opencode", free)).toEqual([])
-  expect(ids(models, "kilo")).toEqual([])
 }, 30_000)
 
 async function catalog(input: { config?: unknown }) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-opencode-free-"))
-  const saved = process.env.OPENCODE_API_KEY
-  delete process.env.OPENCODE_API_KEY
+  const gateway = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () =>
+      Response.json({
+        data: [
+          {
+            id: "anthropic/claude-paid",
+            name: "Paid",
+            context_length: 1000,
+            isFree: false,
+            pricing: { prompt: "0.000003", completion: "0.000015" },
+          },
+          { id: "kilo-auto/free", name: "Free", context_length: 1000, isFree: true },
+        ],
+      }),
+  })
+  // An empty account store and a local Gateway: neither the developer's sign-in nor the network decides the result.
+  const env: Record<string, string | undefined> = {
+    HOME: directory,
+    LOCALAPPDATA: directory,
+    USERPROFILE: directory,
+    XDG_DATA_HOME: directory,
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_CLI_UTS_DEV_GATEWAY: `${gateway.url.origin}/api/v1`,
+    OPENCODE_API_KEY: undefined,
+    KILO_ORG_ID: undefined,
+    KILO_ORGANIZATION_ID: undefined,
+  }
+  const saved = Object.keys(env).map((name) => [name, process.env[name]] as const)
+  const apply = (entries: readonly (readonly [string, string | undefined])[]) => {
+    for (const [name, value] of entries) {
+      if (value === undefined) delete process.env[name]
+      if (value !== undefined) process.env[name] = value
+    }
+  }
+  apply(Object.entries(env))
   try {
     return await Effect.runPromise(
       Effect.scoped(
@@ -71,16 +106,22 @@ async function catalog(input: { config?: unknown }) {
               return (await response.json()).data
             })
           yield* loadPlugins(context, directory)
+          // The managed catalog loads behind activation.
+          let models: CatalogModel[] = yield* get("/api/model")
+          for (let i = 0; i < 200 && !models.some((model) => model.providerID === "kilo"); i++) {
+            yield* Effect.sleep("25 millis")
+            models = yield* get("/api/model")
+          }
           return {
-            models: (yield* get("/api/model")) as CatalogModel[],
+            models,
             fallback: (yield* get("/api/model/default")) as CatalogModel | undefined,
           }
         }),
       ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),
     )
   } finally {
-    if (saved === undefined) delete process.env.OPENCODE_API_KEY
-    else process.env.OPENCODE_API_KEY = saved
+    apply(saved)
+    gateway.stop(true)
     await rm(directory, { recursive: true, force: true })
   }
 }

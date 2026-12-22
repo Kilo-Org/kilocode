@@ -154,13 +154,15 @@ test("signed out picker lists Recommended Kilo models first without section head
   expect(row("OpenAI: GPT-5")).toBeLessThan(row("Zen Sonnet"))
 })
 
-test("the keyless Gateway opens the free-model picker under new designs", async () => {
+test("signed out, new designs keep paid Kilo models in the picker and in search", async () => {
   using _host = keylessGateway()
   const { setup } = await open(false, undefined, true)
   await using _ = setup
-  const frame = await setup.waitForFrame((frame) => frame.includes("Free models") && frame.includes("Grok Code Fast"))
-  expect(frame).toContain("Connect a provider")
-  expect(frame).not.toContain("Zen Sonnet")
+  const frame = await setup.waitForFrame((frame) => frame.includes("Free · May train"))
+  expect(frame).not.toContain("Free models")
+  expect(frame).toContain("Claude Sonnet 4.5")
+  await setup.mockInput.typeText("gpt-5")
+  await setup.waitForFrame((frame) => frame.includes("OpenAI: GPT-5") && !frame.includes("Grok Code Fast"))
 })
 
 test("a recent model listed twice highlights and targets one row", async () => {
