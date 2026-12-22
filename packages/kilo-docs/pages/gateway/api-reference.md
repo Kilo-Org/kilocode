@@ -647,35 +647,6 @@ No authentication required for the shared transcription model catalog. Organizat
 }
 ```
 
-## FIM completions
-
-Create a fill-in-the-middle completion between a prefix and a suffix. This endpoint is useful for inline code completion tools.
-
-```
-POST /fim/completions
-```
-
-Requires authentication: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous requests return `401`.
-
-The endpoint supports only the `mistralai/codestral-2508` model.
-
-### Request example
-
-```json
-{
-  "model": "mistralai/codestral-2508",
-  "prompt": "def add(a, b):\n    ",
-  "suffix": "\n\nprint(add(1, 2))",
-  "max_tokens": 64
-}
-```
-
-The request requires `model`, `prompt`, and `max_tokens` (at most `1000`). It also accepts optional `suffix`, `min_tokens`, `stop`, and `stream`. Other fields, such as `temperature` or `top_p`, are not supported.
-
-### Response
-
-The response contains the generated text between `prompt` and `suffix` in a completion response with `choices[]` and `usage`. When `stream` is `true`, the response is streamed.
-
 ## Account profile
 
 Retrieve the authenticated account's profile, organization, and balance.

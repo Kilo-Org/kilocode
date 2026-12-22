@@ -98,7 +98,6 @@ The `kilo-gateway:inference` scope covers these endpoints:
 | `/api/v1/messages` | Anthropic-compatible messages |
 | `/api/v1/embeddings` | Embeddings |
 | `/api/v1/audio/transcriptions` | Audio transcription |
-| `/api/v1/fim/completions` | Fill-in-the-middle completions |
 | `/api/v1/systemone` | System One decisions |
 | `/api/v1/models/{model}:generateContent` | Gemini-compatible content generation |
 | `/api/v1/models/{model}:streamGenerateContent` | Gemini-compatible streamed content generation |
