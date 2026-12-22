@@ -207,10 +207,15 @@ export namespace KilocodeConfig {
       }
 
       const config = configured[name]
-      const merged = mergeDeep(current, agent)
-      // Fall back to task rules accumulated from earlier Markdown layers when this layer omits them.
-      // A scalar `task: deny` is shorthand for `{ "*": deny }`.
-      const declared = agent.permission?.task !== undefined ? agent.permission.task : merged.permission?.task
+      const level = config?.permission?.task
+      // Expand an earlier Markdown scalar before merging patterns. The configured level is only a fallback.
+      const previous = current.permission?.task
+      const base =
+        typeof previous === "string" && previous !== level && isRecord(agent.permission?.task)
+          ? { ...current, permission: { ...current.permission, task: { "*": previous } } }
+          : current
+      const merged = mergeDeep(base, agent)
+      const declared = merged.permission?.task
       const task = typeof declared === "string" ? { "*": declared } : declared
       const entry =
         agent.mode === "primary" && config && config.mode !== "primary"
@@ -218,7 +223,6 @@ export namespace KilocodeConfig {
           : merged
 
       // The Task dropdown supplies a fallback. Keep Markdown rules in their original match order.
-      const level = config?.permission?.task
       result[name] = entry
       if (typeof level === "string" && task != null && typeof task === "object") {
         const rules = Object.hasOwn(task, "*") ? task : { "*": level, ...task }

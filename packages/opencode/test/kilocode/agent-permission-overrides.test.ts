@@ -863,3 +863,58 @@ Delegate tasks.
     }
   })
 }
+
+const selective = { "*": "deny", "allowed-agent": "allow" }
+for (const [label, agent, mode, level, expected] of [
+  [
+    "earlier rules when a mode adds a pattern",
+    selective,
+    { other: "ask" },
+    "allow",
+    { "other-agent": "deny", "allowed-agent": "allow", other: "ask" },
+  ],
+  [
+    "the earlier wildcard when a mode overrides a pattern",
+    selective,
+    { "allowed-agent": "deny" },
+    "allow",
+    { "allowed-agent": "deny", "other-agent": "deny" },
+  ],
+  [
+    "an earlier scalar when a mode adds a pattern",
+    "deny",
+    { other: "ask" },
+    "allow",
+    { "other-agent": "deny", other: "ask" },
+  ],
+  [
+    "a later scalar in place of earlier rules",
+    { "*": "deny", "allowed-agent": "deny" },
+    "allow",
+    "deny",
+    { "other-agent": "allow", "allowed-agent": "allow" },
+  ],
+] as const) {
+  test(`markdown task preserves ${label}`, async () => {
+    await using tmp = await tmpdir({ config: { agent: { test: { permission: { task: level } } } } })
+    for (const [dir, task] of Object.entries({ agent, mode })) {
+      await Bun.write(
+        `${tmp.path}/.kilo/${dir}/test.md`,
+        `---
+${dir === "agent" ? "mode: primary" : "description: Later mode"}
+permission:
+  task: ${typeof task === "string" ? task : JSON.stringify(task)}
+---
+Delegate tasks.
+`,
+      )
+    }
+    const item = await provideTestInstance({
+      directory: tmp.path,
+      fn: () => load(tmp.path, (svc) => svc.get("test")),
+    })
+    for (const [name, action] of Object.entries(expected)) {
+      expect(Permission.evaluate("task", name, item!.permission).action).toBe(action)
+    }
+  })
+}
