@@ -13,7 +13,7 @@ Anthropic is an AI safety and research company that builds reliable, interpretab
 {% callout type="tip" title="Recommended: link Claude billing instead of sharing an API key" %}
 Kilo recommends using [Claude linked billing](/docs/ai-providers/claude-linked-billing), where Anthropic bills your Claude API organization directly for Claude usage through the Kilo Gateway with no API key required.
 
-Linking also changes how your requests are processed: they run in Kilo's Anthropic organization under Kilo's settings, not yours. If you have particular requirements, such as zero data retention (ZDR) or HIPAA, consider using your own API key instead.
+With linked billing, your Anthropic account's settings are not applied. The only thing that changes is billing. For example, if your account has zero data retention (ZDR) or a HIPAA agreement, those do not apply. If you need them, use your own API key instead.
 {% /callout %}
 
 ## Getting an API Key

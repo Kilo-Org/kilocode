@@ -15,10 +15,10 @@ Kilo offers two separate Claude options:
 Linked billing works with **Claude API organizations** only, billed per token at API pricing. Claude Pro and Max subscriptions do not qualify.
 {% /callout %}
 
-{% callout type="warning" title="Linking changes how your requests are processed" %}
-Linking changes who pays and which Anthropic account your requests run under. Requests are processed in Kilo's Anthropic organization under Kilo's Anthropic settings, including data retention, rate limits, and enabled features. Your own organization's settings and agreements do not carry over, and linked billing is not zero data retention (ZDR).
+{% callout type="info" title="Your Anthropic account's settings are not applied" %}
+The only thing that changes is billing. Your requests still run in Kilo's Anthropic organization, under Kilo's settings.
 
-If you have particular requirements, such as ZDR, HIPAA, FERPA, or customer-managed encryption keys, reconsider whether linked billing is right for you. You can [use your own Anthropic API key](/docs/ai-providers/anthropic) instead, so requests run in your Anthropic organization.
+For example, if your Anthropic account has zero data retention (ZDR), a HIPAA agreement, or customer-managed encryption keys, those do not apply to requests billed through the link. If you need any of these, or have FERPA requirements, [use your own Anthropic API key](/docs/ai-providers/anthropic) instead.
 {% /callout %}
 
 ## Link Claude billing
