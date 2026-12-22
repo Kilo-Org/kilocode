@@ -22,6 +22,53 @@ export interface PrepareDeps {
 
 export class SessionImportValidationError extends Error {}
 
+export class CloudSessionReadError extends Error {
+  constructor(readonly status: number) {
+    super("Cloud session read failed")
+  }
+}
+
+const trpcResult = z.object({ result: z.object({ data: z.unknown() }), error: z.never().optional() })
+const trpcError = z.object({ error: z.union([
+  z.object({ data: z.object({ httpStatus: z.number().int().min(400).max(599) }) }),
+  z.object({ json: z.object({ data: z.object({ httpStatus: z.number().int().min(400).max(599) }) }) }),
+]) })
+const wrapped = z.object({ json: z.unknown() })
+
+export function decodeCloudSessionResult(response: { status: number; data: unknown } | undefined) {
+  if (!response) throw new CloudSessionReadError(422)
+  const envelope = Array.isArray(response.data) && response.data.length === 1 ? response.data[0] : response.data
+  const error = trpcError.safeParse(envelope)
+  if (error.success) {
+    const value = error.data.error
+    throw new CloudSessionReadError(("json" in value ? value.json : value).data.httpStatus)
+  }
+  if (response.status < 200 || response.status >= 300) throw new CloudSessionReadError(response.status)
+  const result = trpcResult.safeParse(envelope)
+  if (!result.success || result.data.result.data === undefined) throw new CloudSessionReadError(422)
+  const decoded = wrapped.safeParse(result.data.result.data)
+  return decoded.success ? decoded.data.json : result.data.result.data
+}
+
+const missingSnapshot = z.object({ info: z.object({}).strict(), messages: z.tuple([]) })
+// Mirrors Snapshot.FileDiff; workspace restore needs a file and either a patch, the full content, or a deletion.
+const diffRead = z.object({
+  kind: z.literal("files"),
+  files: z.array(
+    z
+      .object({
+        file: z.string().min(1),
+        patch: z.string().optional(),
+        before: z.string().optional(),
+        after: z.string().optional(),
+        additions: z.number().finite(),
+        deletions: z.number().finite(),
+        status: z.enum(["added", "deleted", "modified"]).optional(),
+      })
+      .refine((diff) => diff.patch !== undefined || diff.after !== undefined || diff.status === "deleted"),
+  ),
+})
+
 const fileSchema = z
   .object({
     id: z.string(),
@@ -62,7 +109,7 @@ const messageSchema = z.object({
     })
     .passthrough(),
   parts: z.array(partSchema),
-})
+}).passthrough()
 
 const exportSchema = z
   .object({
@@ -139,6 +186,22 @@ const exportSchema = z
       }
     }
   })
+
+export type CloudSessionExport = z.infer<typeof exportSchema>
+export type CloudSessionDiff = z.infer<typeof diffRead>["files"]
+
+export function decodeCloudSessionExport(input: unknown, sessionID: string): CloudSessionExport {
+  if (missingSnapshot.safeParse(input).success) throw new CloudSessionReadError(404)
+  const data = exportSchema.safeParse(input)
+  if (!data.success || data.data.info.id !== sessionID) throw new CloudSessionReadError(422)
+  return data.data
+}
+
+export function decodeCloudSessionDiff(input: unknown): CloudSessionDiff {
+  const data = diffRead.safeParse(input)
+  if (!data.success) throw new CloudSessionReadError(422)
+  return data.data.files
+}
 
 function completed(part: z.infer<typeof partSchema>) {
   if (part.type !== "tool") return

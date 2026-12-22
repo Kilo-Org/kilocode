@@ -11,6 +11,6 @@ export const remove = Effect.fn("KiloAuth.remove")(function* (key: string) {
   yield* Effect.forEach(existing, (credential) => credentials.remove(credential.id), {
     concurrency: 1,
     discard: true,
-  })
+  }).pipe(Effect.orDie)
   yield* auth.remove(key).pipe(Effect.orDie)
 })

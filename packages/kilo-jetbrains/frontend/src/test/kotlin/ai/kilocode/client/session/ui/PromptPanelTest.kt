@@ -24,6 +24,7 @@ import ai.kilocode.client.session.ui.selection.SessionSelection
 import ai.kilocode.client.speech.SpeechCapture
 import ai.kilocode.client.test.CopyProviderSink
 import ai.kilocode.client.testing.FakeWorkspaceRpcApi
+import ai.kilocode.client.ui.LiveBadgeIcon
 import ai.kilocode.rpc.dto.CommandDto
 import ai.kilocode.rpc.dto.FileSearchResultDto
 import ai.kilocode.rpc.dto.KiloWorkspaceStateDto
@@ -964,6 +965,22 @@ class PromptPanelTest : BasePlatformTestCase() {
         menu.doClick()
     }
 
+    fun `test dialog prompt with hidden submit still offers speech input`() {
+        val panel = PromptPanel(
+            project = project,
+            onSend = { _, _ -> },
+            onAbort = {},
+            cs = scope,
+            speechCapture = SpeechCaptureStub(),
+            onTranscribe = { "dictated prompt" },
+            showSubmit = false,
+        )
+        panel.setReady(true)
+
+        assertTrue(buttons(panel).contains(speechButton(panel)))
+        assertFalse(buttons(panel).contains(panel.buttonForTest()))
+    }
+
     fun `test hidden submit button still exposes send context from editor`() {
         var sent: String? = null
         val panel = PromptPanel(
@@ -1859,6 +1876,37 @@ class PromptPanelTest : BasePlatformTestCase() {
         assertSame(icon, button.icon)
     }
 
+    fun `test auto approve shield keeps its state and action when restrictions change`() {
+        val panel = PromptPanel(project = project, onSend = { _, _ -> }, onAbort = {})
+        val button = autoApproveButton(panel)
+        val enable = KiloBundle.message("prompt.action.autoApprove.enable")
+        val manual = KiloBundle.message("policy.automatic")
+
+        panel.setAutoApprove(false, enabled = false, reason = manual)
+        assertFalse(button.isEnabled)
+        assertFalse(button.isSelected)
+        assertEquals("Auto-approve is disabled. $manual", button.toolTipText)
+        assertEquals("$enable. $manual", button.accessibleContext.accessibleName)
+
+        val limit = KiloBundle.message("policy.unrestricted")
+        val off = KiloBundle.message("prompt.action.autoApprove.disabled.tooltip")
+        panel.setAutoApprove(false, reason = limit)
+        assertTrue(button.isEnabled)
+        assertEquals("$off $limit", button.toolTipText)
+        assertEquals("$enable. $limit", button.accessibleContext.accessibleName)
+
+        val on = KiloBundle.message("prompt.action.autoApprove.enabled.tooltip")
+        val disable = KiloBundle.message("prompt.action.autoApprove.disable")
+        panel.setAutoApprove(true, reason = limit)
+        assertTrue(button.isSelected)
+        assertEquals("$on $limit", button.toolTipText)
+        assertEquals("$disable. $limit", button.accessibleContext.accessibleName)
+
+        panel.setAutoApprove(true)
+        assertEquals(on, button.toolTipText)
+        assertEquals(disable, button.accessibleContext.accessibleName)
+    }
+
     fun `test auto approve enhance separator and send buttons sit in order`() {
         val panel = PromptPanel(project = project, onSend = { _, _ -> }, onAbort = {}, onEnhance = { _, _ -> })
         val auto = autoApproveButton(panel)
@@ -1894,14 +1942,18 @@ class PromptPanelTest : BasePlatformTestCase() {
         editor.selectionModel.setSelection(5, 12)
         val speech = speechButton(panel)
         val items = speech.parent.components.toList()
+        val idleIcon = speech.icon
 
         assertEquals(2, items.indexOf(panel.buttonForTest()) - items.indexOf(speech))
 
         speech.doClick()
         waitForSend { speech.toolTipText == speechTooltip("prompt.speech.stop") }
-        assertSame(AllIcons.CodeWithMe.CwmMicOn, speech.icon)
+        val recording = speech.icon
+        assertTrue(recording is LiveBadgeIcon)
+        assertSame(AllIcons.CodeWithMe.CwmMicOn, (recording as LiveBadgeIcon).icon)
         speech.doClick()
         waitForSend { panel.text() == "keep dictated prompt keep" }
+        assertSame(idleIcon, speech.icon)
 
         assertEquals(1, capture.starts)
         assertEquals(1, capture.stops)
@@ -2047,6 +2099,78 @@ class PromptPanelTest : BasePlatformTestCase() {
         waitForSend { capture.stops == 1 && panel.text() == "dictated text" }
     }
 
+    fun `test recording banner returns after a covering error and stop inserts without sending`() {
+        val capture = SpeechCaptureStub()
+        val gate = CompletableDeferred<String>()
+        val panel = PromptPanel(
+            project = project,
+            onSend = { _, _ -> fail("Stopping voice input must not send the prompt") },
+            onAbort = {},
+            cs = scope,
+            speechCapture = capture,
+            onTranscribe = { gate.await() },
+        )
+        panel.setReady(true)
+        val speech = speechButton(panel)
+        speech.doClick()
+        val banner = panel.banner
+        val recording = banner.components.single() as Container
+        waitForSend { speech.toolTipText == speechTooltip("prompt.speech.stop") }
+
+        val error = JBLabel("Connection failed")
+        banner.push(error)
+        panel.setReady(false)
+        assertSame(error, banner.components.single())
+        assertNull(recording.parent)
+
+        banner.pull(error)
+        assertSame(recording, banner.components.single())
+        val stop = buttons(recording).single()
+        assertTrue(stop.isVisible)
+        assertSame(AllIcons.Actions.Suspend, stop.icon)
+        assertEquals(KiloBundle.message("prompt.speech.stop"), stop.accessibleContext.accessibleName)
+        stop.doClick()
+
+        assertSame(recording, banner.components.single())
+        val status = recording.components.single { it.isVisible } as JBLabel
+        assertEquals(KiloBundle.message("prompt.speech.transcribing"), status.text)
+        banner.push(error)
+        banner.pull(error)
+        assertSame(recording, banner.components.single())
+        assertTrue(status.isVisible)
+        gate.complete("dictated text")
+        waitForSend { panel.text() == "dictated text" }
+        assertEquals("dictated text", panel.text())
+        assertFalse(banner.isVisible)
+        assertEquals(1, capture.stops)
+    }
+
+    fun `test voice banner does not return after transcription finishes while covered`() {
+        val panel = PromptPanel(
+            project = project,
+            onSend = { _, _ -> },
+            onAbort = {},
+            cs = scope,
+            speechCapture = SpeechCaptureStub(),
+            onTranscribe = { "dictated text" },
+        )
+        panel.setReady(true)
+        val speech = speechButton(panel)
+        speech.doClick()
+        val error = JBLabel("Connection failed")
+        panel.banner.push(error)
+        waitForSend { speech.toolTipText == speechTooltip("prompt.speech.stop") }
+
+        assertSame(error, panel.banner.components.single())
+        speech.doClick()
+        waitForSend { panel.text() == "dictated text" }
+        assertSame(error, panel.banner.components.single())
+        panel.banner.pull(error)
+
+        assertFalse(panel.banner.isVisible)
+        assertEquals("dictated text", panel.text())
+    }
+
     fun `test speech action is local to prompt editor and survives reattachment`() {
         val manager = ActionManager.getInstance()
         val action = SpeechInputAction()
@@ -2061,17 +2185,34 @@ class PromptPanelTest : BasePlatformTestCase() {
             speechCapture = capture,
             onTranscribe = { "dictated text" },
         )
+        val global = action.shortcutSet
         val editor = realizedEditor(panel)
         val root = roots.last()
 
         val actions = ActionUtil.getActions(editor.contentComponent)
-        assertEquals("actions=${actions.map(manager::getId)}", 1, actions.count { it === action })
+        assertEquals("actions=${actions.map(manager::getId)}", 1,
+            actions.count { ActionUtil.getDelegateChainRootAction(it) === action })
+        assertSame("The global action keeps its KeymapManager-owned shortcuts", global, action.shortcutSet)
         root.removeNotify()
-        assertFalse(ActionUtil.getActions(editor.contentComponent).contains(action))
+        assertFalse(ActionUtil.getActions(editor.contentComponent)
+            .any { ActionUtil.getDelegateChainRootAction(it) === action })
         root.addNotify()
         UIUtil.dispatchAllInvocationEvents()
         val attached = (panel.defaultFocusedComponent as EditorTextField).getEditor(true)!!
-        assertEquals(1, ActionUtil.getActions(attached.contentComponent).count { it === action })
+        val local = ActionUtil.getActions(attached.contentComponent)
+            .first { ActionUtil.getDelegateChainRootAction(it) === action }
+        assertEquals(1, ActionUtil.getActions(attached.contentComponent)
+            .count { ActionUtil.getDelegateChainRootAction(it) === action })
+        assertSame(global, action.shortcutSet)
+
+        panel.setReady(true)
+        local.actionPerformed(AnActionEvent.createFromAnAction(local, null, ActionPlaces.UNKNOWN,
+            com.intellij.openapi.actionSystem.impl.SimpleDataContext.getSimpleContext(PromptDataKeys.SPEECH, panel)))
+        waitForSend { panel.isSendEnabled }
+        assertTrue(panel.banner.isVisible)
+        root.removeNotify()
+        assertFalse(panel.banner.isVisible)
+        assertEquals(1, capture.cancels)
     }
 
     fun `test speech action local shortcut refreshes after remap`() {
@@ -2092,14 +2233,53 @@ class PromptPanelTest : BasePlatformTestCase() {
                 cs = scope,
                 speechCapture = SpeechCaptureStub(),
             )
+            val global = action.shortcutSet
             val editor = realizedEditor(panel)
-            assertEquals(listOf(before), action.shortcutSet.shortcuts.toList())
+            panel.setReady(true)
+            val speech = speechButton(panel)
+            speech.doClick()
+            waitForSend { speech.toolTipText == speechTooltip("prompt.speech.stop") }
+            val recording = panel.banner.components.single() as Container
+            recording.size = JBUI.size(400, 40)
+            layoutTree(recording)
+            assertTrue(labels(recording).none { it.isVisible })
+            val stop = buttons(recording).single()
+            val row = stop.parent
+            val items = row.components.filter { it.isVisible }
+            assertEquals(2, items.size)
+            val wave = items.first()
+            assertEquals(JBUI.scale(216), wave.width)
+            assertSame(stop, items.last())
+            val left = SwingUtilities.convertPoint(row, 0, 0, recording).x
+            assertEquals((recording.width - row.width) / 2, left)
+
+            recording.size = JBUI.size(100, 40)
+            layoutTree(recording)
+            assertTrue(wave.width in 1 until wave.preferredSize.width)
+            assertEquals(stop.preferredSize.width, stop.width)
+            assertTrue(SwingUtilities.convertPoint(stop, stop.width, 0, recording).x <= recording.width)
+
+            fun local() = ActionUtil.getActions(editor.contentComponent)
+                .first { ActionUtil.getDelegateChainRootAction(it) === action }
+                .shortcutSet.shortcuts.toList()
+            assertEquals(listOf(before), local())
+            assertTrue(stop.toolTipText.contains(KiloBundle.message("prompt.speech.stop")))
+            assertTrue(stop.toolTipText.contains(KeymapUtil.getShortcutText(before)))
+            assertSame(global, action.shortcutSet)
 
             remap(keymap, listOf(after))
             UIUtil.dispatchAllInvocationEvents()
 
-            assertEquals(listOf(after), action.shortcutSet.shortcuts.toList())
-            assertEquals(1, ActionUtil.getActions(editor.contentComponent).count { it === action })
+            assertEquals(listOf(after), local())
+            assertTrue(stop.toolTipText.contains(KeymapUtil.getShortcutText(after)))
+            assertFalse(stop.toolTipText.contains(KeymapUtil.getShortcutText(before)))
+            assertEquals(1, ActionUtil.getActions(editor.contentComponent)
+                .count { ActionUtil.getDelegateChainRootAction(it) === action })
+            assertSame(global, action.shortcutSet)
+
+            remap(keymap, emptyList())
+            UIUtil.dispatchAllInvocationEvents()
+            assertEquals(KiloBundle.message("prompt.speech.stop"), stop.toolTipText)
         } finally {
             remap(keymap, original)
         }
@@ -2132,6 +2312,36 @@ class PromptPanelTest : BasePlatformTestCase() {
         gate.complete("dictated text")
         waitForSend { panel.text().contains("dictated text") }
         assertNull(sent)
+    }
+
+    fun `test dialog prompt notifies validation while speech is active`() {
+        val gate = CompletableDeferred<String>()
+        val panel = PromptPanel(
+            project = project,
+            onSend = { _, _ -> },
+            onAbort = {},
+            cs = scope,
+            speechCapture = SpeechCaptureStub(),
+            onTranscribe = { gate.await() },
+            showSubmit = false,
+        )
+        val changes = mutableListOf<Boolean>()
+        panel.onChange = { changes.add(panel.isSpeechActive) }
+        panel.setReady(true)
+        val speech = speechButton(panel)
+
+        assertFalse(panel.isSpeechActive)
+        speech.doClick()
+        assertTrue(panel.isSpeechActive)
+        waitForSend { speech.toolTipText == speechTooltip("prompt.speech.stop") }
+        speech.doClick()
+        assertTrue(panel.isSpeechActive)
+        gate.complete("dictated prompt")
+        waitForSend { !panel.isSpeechActive }
+
+        assertEquals("dictated prompt", panel.text())
+        assertTrue(changes.contains(true))
+        assertEquals(false, changes.last())
     }
 
     fun `test enhance button follows connection and busy state`() {

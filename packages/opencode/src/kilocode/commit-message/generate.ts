@@ -1,3 +1,5 @@
+import { ProviderV2 } from "@opencode-ai/core/provider"
+import { ModelV2 } from "@opencode-ai/core/model"
 import { Provider } from "@/provider/provider"
 import { LLM } from "@/session/llm"
 import { KiloLLM } from "@/kilocode/session/llm"
@@ -22,12 +24,23 @@ export const CommitMessageRuntime = {
   context(repoPath: string, selectedFiles?: string[]) {
     return getGitContext(repoPath, selectedFiles)
   },
-  model() {
+  model(override?: { providerID: string; modelID: string }) {
     return AppRuntime.runPromise(
       Provider.Service.use((svc) =>
         Effect.gen(function* () {
-          const ref = yield* svc.defaultModel()
-          return (yield* svc.getSmallModel(ref.providerID)) ?? (yield* svc.getModel(ref.providerID, ref.modelID))
+          const resolve = (ref: { providerID: ProviderV2.ID; modelID: ModelV2.ID }) =>
+            Effect.gen(function* () {
+              return (yield* svc.getSmallModel(ref.providerID)) ?? (yield* svc.getModel(ref.providerID, ref.modelID))
+            })
+          if (override) {
+            const ref = {
+              providerID: ProviderV2.ID.make(override.providerID),
+              modelID: ModelV2.ID.make(override.modelID),
+            }
+            const picked = yield* resolve(ref).pipe(Effect.catch(() => Effect.succeed(undefined)))
+            if (picked) return picked
+          }
+          return yield* resolve(yield* svc.defaultModel())
         }),
       ),
     )
@@ -167,7 +180,11 @@ export async function generateCommitMessage(request: CommitMessageRequest): Prom
     files: ctx.files.length,
   })
 
-  const model = await CommitMessageRuntime.model()
+  const override =
+    request.providerID && request.modelID
+      ? { providerID: request.providerID, modelID: request.modelID }
+      : undefined
+  const model = await CommitMessageRuntime.model(override)
 
   const agent: Agent.Info = {
     name: "commit-message",
@@ -227,8 +244,8 @@ export async function generateCommitMessage(request: CommitMessageRequest): Prom
       throw new Error("Commit message generation timed out after 30 seconds")
     }
     const msg = errorMessage(err)
-    log.error("generation failed", { error: msg })
-    throw new Error(`Failed to generate commit message: ${msg}`)
+    log.error("generation failed", { error: msg, providerID: model.providerID, modelID: model.id })
+    throw new Error(`Failed to generate commit message (${model.providerID}/${model.id}): ${msg}`)
   } finally {
     clearTimeout(timer)
   }

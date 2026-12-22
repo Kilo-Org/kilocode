@@ -1,5 +1,6 @@
 package ai.kilocode.client.settings.providers
 
+import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloProviderService
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.settings.auth.DeviceOAuthInfo
@@ -8,6 +9,7 @@ import ai.kilocode.client.settings.auth.DeviceOAuthText
 import ai.kilocode.client.settings.base.BaseContentPanel
 import ai.kilocode.client.settings.base.SettingsPanel
 import ai.kilocode.client.settings.base.SettingsToolbarAction
+import ai.kilocode.client.settings.base.problem
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.client.ui.active.ActiveConfig
@@ -20,6 +22,8 @@ import ai.kilocode.rpc.dto.CustomModelDto
 import ai.kilocode.rpc.dto.CustomModelFetchDto
 import ai.kilocode.rpc.dto.CustomModelFetchResultDto
 import ai.kilocode.rpc.dto.CustomProviderSaveDto
+import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.ProviderActionResultDto
 import ai.kilocode.rpc.dto.ProviderAuthMethodDto
 import ai.kilocode.rpc.dto.ProviderAuthOptionDto
@@ -28,6 +32,7 @@ import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
 import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
 import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import ai.kilocode.rpc.dto.ProviderSettingsProviderDto
 import com.intellij.icons.AllIcons
@@ -71,9 +76,15 @@ import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -86,12 +97,19 @@ private fun oauthCode(text: String?): String? = text?.let { OAUTH_CODE_RE.find(i
 private const val CUSTOM_MODEL_POPUP_WIDTH = 320
 private const val CUSTOM_MODEL_POPUP_MAX_ROWS = 10
 
+private fun customError(error: String?, policy: PolicyDto?): String? = when {
+    error != null && error != "policy" -> error
+    policy?.credentials == false -> policy.problem() ?: KiloBundle.message("policy.credentials")
+    error == "policy" -> KiloBundle.message("policy.unavailable")
+    else -> null
+}
+
 // Inline error text for a custom-provider save. A blank result with the provider missing from the
 // returned list means the CLI dropped it (e.g. no usable models), so surface that instead of closing silently.
 internal fun customSaveError(id: String, result: ProviderActionResultDto): String? {
-    result.error?.let { return it }
-    if (result.state.providers.none { it.id == id }) return KiloBundle.message("settings.providers.customNotUsable")
-    return null
+    customError(result.error, result.state.policy)?.let { return it }
+    val missing = result.state.providers.none { it.id == id }
+    return if (missing) KiloBundle.message("settings.providers.customNotUsable") else null
 }
 
 private class CustomModelRenderer(
@@ -131,6 +149,7 @@ internal class ProvidersSettingsUi(
         KiloBundle.message("settings.providers.addCustom.description"),
         AllIcons.General.Add,
         { !busy },
+        visible = { state.policy.credentials },
     ) { custom() }
     private val refresh = SettingsToolbarAction(
         KiloBundle.message("settings.providers.refresh"),
@@ -149,10 +168,22 @@ internal class ProvidersSettingsUi(
     private var busy = false
     private var timer: Timer? = null
     private var oauth: DeviceOAuthPanel? = null
+    private var oauthCancel: ProviderOAuthCancelDto? = null
 
     init {
         setHeader(header())
         setContent(view)
+        cs.launch(start = CoroutineStart.UNDISPATCHED) {
+            service<KiloAppService>().state.filter { it.status == KiloAppStatusDto.READY }
+                .map { it.policy to it.profile?.currentOrgId }.distinctUntilChanged().drop(1).collect {
+                    withContext(edt) {
+                        if (disposed) return@withContext
+                        // Supersede a pending load or consent operation from the previous scope.
+                        if (busy) cancelOAuth(request)
+                        reload()
+                    }
+                }
+        }
         reload()
     }
 
@@ -195,8 +226,20 @@ internal class ProvidersSettingsUi(
         val method = providerOAuthMethodIndex(state.auth[provider.id].orEmpty()) ?: return
         if (!launch("authorize provider=${provider.id}") { id ->
             val ready = service<KiloProviderService>().authorize(ProviderOAuthAuthorizeDto(directory, provider.id, method))
+            if (ready.error != null) {
+                apply(id, service<KiloProviderService>().state(directory), ready.error)
+                return@launch
+            }
             val code = withContext(edt) {
-                if (!active(id)) return@withContext null
+                if (!active(id)) {
+                    // The authorize finished after cancel/supersede: end exactly the attempt it
+                    // returned instead of showing or completing it.
+                    ready.attemptID?.let { attempt ->
+                        cs.launch { runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, attempt)) } }
+                    }
+                    return@withContext null
+                }
+                oauthCancel = ready.attemptID?.let { ProviderOAuthCancelDto(directory, it) }
                 ready.url?.let(BrowserUtil::browse)
                 if (ready.method == "code") {
                     val input = Messages.showInputDialog(this@ProvidersSettingsUi, ready.instructions ?: "Enter OAuth code", provider.name, null)
@@ -216,6 +259,7 @@ internal class ProvidersSettingsUi(
                                 code = oauthCode(ready.instructions),
                                 expiresIn = (KiloProviderService.OAUTH_RPC_TIMEOUT_MS / 1000).toInt(),
                                 started = System.currentTimeMillis(),
+                                attemptID = ready.attemptID,
                             ),
                         )
                     }
@@ -227,7 +271,21 @@ internal class ProvidersSettingsUi(
             withContext(edt) {
                 if (oauth == null) syncOAuthWaiting(id)
             }
-            val result = service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code))
+            val result = try {
+                service<KiloProviderService>().callback(ProviderOAuthCallbackDto(directory, provider.id, method, code, ready.attemptID))
+            } catch (e: CancellationException) {
+                cancelProviderAttempt(directory, ready.attemptID)
+                throw e
+            } catch (e: Exception) {
+                // Any give-up after authorize ends the exact server attempt.
+                cancelProviderAttempt(directory, ready.attemptID)
+                throw e
+            }
+            if (result.error != null) {
+                // The callback action reports typed refusal as an error result; end the exact
+                // attempt here too so a failed completion never leaves it pending.
+                cancelProviderAttempt(directory, ready.attemptID)
+            }
             apply(id, result.state, result.error)
         }) return
         showProgress(
@@ -372,10 +430,14 @@ internal class ProvidersSettingsUi(
             if (!active(id)) return@withContext
             LOG.info("provider settings ui apply: start providers=${next.providers.size} errors=${next.errors.size} message=${error != null}")
             state = next
+            oauthCancel = null
+            top.restriction(next.policy, KiloBundle.message("policy.credentials").takeIf { next.policy.disableClientByok })
             setBusy(false)
             clearOAuthDevice()
             view.update(next)
-            val text = error ?: next.errors.joinToString("; ") { it.detail ?: it.resource }.takeIf { it.isNotBlank() }
+            view.isVisible = true
+            val text = error?.takeUnless { it == "policy" }
+                ?: next.errors.joinToString("; ") { it.detail ?: it.resource }.takeIf { it.isNotBlank() }
             if (text != null) showError(text) else clearProgress()
             LOG.info("provider settings ui apply: completed providers=${next.providers.size}")
         }
@@ -408,6 +470,7 @@ internal class ProvidersSettingsUi(
     private fun cancelOAuth(id: Int) {
         checkEdt()
         if (!active(id)) return
+        cancelManagedOAuth()
         request++
         job?.cancel()
         job = null
@@ -445,6 +508,21 @@ internal class ProvidersSettingsUi(
         setModalContent(null)
     }
 
+    /** Best-effort exact cancellation that survives this coroutine's own cancellation. */
+    private suspend fun cancelProviderAttempt(directory: String, attemptID: String?) {
+        if (attemptID == null) return
+        withContext(NonCancellable) {
+            runCatching { service<KiloProviderService>().cancelOAuth(ProviderOAuthCancelDto(directory, attemptID)) }
+        }
+    }
+
+    /** Cancel the exact managed attempt this panel started; legacy flows carry no attempt. */
+    private fun cancelManagedOAuth() {
+        val cancel = oauthCancel ?: return
+        oauthCancel = null
+        cs.launch { runCatching { service<KiloProviderService>().cancelOAuth(cancel) } }
+    }
+
     @RequiresEdt
     private fun stopTimer() {
         checkEdt()
@@ -459,13 +537,14 @@ internal class ProvidersSettingsUi(
         busy = next
         if (!next) stopTimer()
         search.isEnabled = !next
-        search.textEditor.isEnabled = !next
+        search.textEditor.isEnabled = search.isEnabled
         view.setBusy(next)
     }
 
     @RequiresEdt
     override fun dispose() {
         checkEdt()
+        cancelManagedOAuth()
         disposed = true
         request++
         stopTimer()
@@ -834,7 +913,7 @@ internal class CustomProviderDialog(
             withContext(edt) {
                 if (!active || token != current) return@withContext
                 finishFetch()
-                val error = result.error
+                val error = customError(result.error, result.policy)
                 if (error != null) {
                     fail(envHint(error, envName, result.envMissing))
                     return@withContext

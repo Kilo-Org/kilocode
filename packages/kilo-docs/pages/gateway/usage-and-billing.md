@@ -1,6 +1,6 @@
 ---
 title: "Usage & Billing"
-description: "Understand how the Kilo AI Gateway tracks costs, manages balances, and enforces organization-level spending controls."
+description: "Learn how the Kilo AI Gateway charges for requests, checks credit balances, and applies rate limits."
 ---
 
 # Usage & Billing
@@ -9,12 +9,7 @@ The Kilo AI Gateway tracks usage and costs for every request with microdollar pr
 
 ## How billing works
 
-Every request to the gateway follows this flow:
-
-1. **Balance check**: Before proxying the request, the gateway verifies you have sufficient balance
-2. **Request execution**: The request is sent to the upstream provider
-3. **Usage tracking**: Token counts and costs are extracted from the response
-4. **Balance update**: Your balance is atomically updated with the request cost
+For requests paid with Kilo credits, the gateway checks that your balance is positive before sending the request to the provider. It deducts the cost once the provider reports usage. Requests already in progress can take your balance below zero.
 
 ### Cost calculation
 
@@ -38,28 +33,31 @@ Model inference is deducted from your balance at the upstream provider's rate wi
 
 Your available balance includes unused credits that have not expired, after usage and other balance adjustments. Check your balance and any credit expiration dates in the [Kilo application](https://app.kilo.ai).
 
-When your balance reaches zero, requests to paid models will return HTTP 402 with a link to add credits:
+If you have no credits left, new requests that require Kilo credits return HTTP 402. For example:
 
 ```json
 {
   "error": {
-    "message": "Insufficient balance. Please add credits to continue.",
-    "code": 402,
-    "metadata": {
-      "buyCreditsUrl": "https://app.kilo.ai/credits"
-    }
-  }
+    "title": "Low Credit Warning!",
+    "message": "Add credits to continue, or switch to a free model",
+    "balance": 0,
+    "buyCreditsUrl": "https://app.kilo.ai/profile"
+  },
+  "error_type": "usage_limit_exceeded"
 }
 ```
 
+If an automatic top-up is already processing, the gateway returns HTTP 503 with `error_type: "top_up_in_progress"` instead. Wait for the number of seconds in the `Retry-After` header before retrying.
+
 ### Organization accounts
 
-Organizations have their own balance pool that members draw from. Organization billing supports:
+Requests billed to an organization draw from its shared credit balance. On seat-based plans, the gateway doesn't enforce daily spending limits for individual members. [Service accounts](/docs/gateway/oauth#organization-service-accounts) can have their own daily and monthly limits.
 
-- **Shared balance**: All members use a common credit pool
-- **Per-user daily limits**: Cap individual member spending (e.g., $5/day per user)
-- **Auto top-up**: Replenish credits when usage or a requested credit-funded service triggers a top-up below the configured threshold. Credit expiration and balance viewing alone never trigger a charge
-- **Minimum balance alerts**: Email notifications when the balance drops below a configured amount
+To manage the shared balance, you can configure:
+
+- **[Spend alerts](/docs/getting-started/cost-controls-and-usage-safeguards#spend-alerts)**: Get notified when spending crosses a threshold or spikes. Alerts don't block requests.
+- **Auto top-up**: Replenish credits when usage or a requested credit-funded service triggers a top-up below the configured threshold. Credit expiration and balance viewing alone never trigger a charge.
+- **Minimum balance alerts**: Get an email when the balance drops below the amount you set.
 
 ### Credit expiration
 
@@ -69,57 +67,36 @@ Existing balances and previously disclosed paid terms are preserved, including p
 
 ## Organization controls
 
-Organizations can enforce policies on gateway usage for their members.
+### Model and provider access
 
-### Model allow lists
-
-Restrict which models organization members can use:
-
-```
-# Examples of allow list entries
-anthropic/claude-sonnet-4.5      # Specific model
-anthropic/*                       # All Anthropic models
-openai/gpt-5.2                   # Specific OpenAI model
-```
-
-The allow list supports exact matches and wildcard patterns. Requests for models not on the list return HTTP 403.
-
-### Provider allow lists
-
-Restrict which inference providers can be used for routing. This is passed to the upstream router and affects which backends serve the request.
+Enterprise owners and admins can block models or providers in **Providers & Models**. If your organization blocks the requested model, the gateway returns HTTP 404 with `error_type: "model_not_allowed"`. See [Model access controls](/docs/collaborate/enterprise/model-access-controls).
 
 ### Data collection controls
 
-Organizations can set a data collection policy (`allow` or `deny`) that is applied to all requests from their members. Some free models require data collection to be allowed.
-
-### Per-user daily spending limits
-
-Set a maximum daily spend per organization member. When a member reaches their daily limit, subsequent requests return a balance error. The daily limit resets at midnight UTC.
+On the Teams plan, you can allow data collection, deny it, or use the extension's setting. If either the organization or the request denies data collection, the gateway honors that restriction. Some free models require data collection.
 
 ## Rate limiting
 
 ### Free model rate limits
 
-All free model requests (both anonymous and authenticated) are rate-limited by IP address:
+Free models share a request allowance. When you exhaust it, the gateway returns HTTP 429 with `error_type: "rate_limit_exceeded"` and the header `x-should-retry: false`. Avoid retrying immediately.
 
-| Scope | Limit |
-|---|---|
-| Free models per IP | 200 requests per hour |
-
-When rate-limited, you receive HTTP 429:
-
-```json
-{
-  "error": {
-    "message": "Rate limit exceeded for free models. Please try again later.",
-    "code": 429
-  }
-}
-```
+- **Signed-in callers**: The limit applies per account. Organization bot keys share the organization's bot allowance. The response includes `account_quota: true`.
+- **Anonymous callers**: The limit applies per IP address. The response includes `error.code: "PROMOTION_MODEL_LIMIT_REACHED"`.
 
 ### Paid model limits
 
-Paid model requests are not rate-limited by the gateway itself, but may be rate-limited by upstream providers. Organization per-user daily spending limits provide an additional layer of cost control.
+Paid model requests are subject to gateway-level per-account rate limiting, which returns HTTP 429:
+
+```json
+{
+  "error": "Rate limit exceeded",
+  "error_type": "rate_limit_exceeded",
+  "message": "Too many requests. Please try again later."
+}
+```
+
+Upstream providers may also rate-limit requests.
 
 ## Usage data
 

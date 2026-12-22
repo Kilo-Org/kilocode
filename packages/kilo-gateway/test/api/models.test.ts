@@ -122,30 +122,19 @@ test("returns empty models and error when both auth and public requests return 4
   expect(result.error).toBeDefined()
 })
 
-test("falls back to public endpoint on 401 and returns models", async () => {
-  const orig = globalThis.fetch
-  let callCount = 0
-
-  stubFetch(async () => {
-    callCount++
-    if (callCount === 1) {
-      return new Response("Unauthorized", { status: 401, statusText: "Unauthorized" })
-    }
-    return new Response(VALID_RESPONSE, {
-      status: 200,
-      headers: { "content-type": "application/json" },
+test("does not retry a personal catalog 401 against the public endpoint", async () => {
+  const fetch = spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response("Unauthorized", { status: 401, statusText: "Unauthorized" }),
+  )
+  try {
+    expect(await fetchKiloModels({ kilocodeToken: "expired-token" })).toEqual({
+      models: {},
+      error: { kind: "unauthorized", status: 401 },
     })
-  })
-
-  const result = await fetchKiloModels({
-    kilocodeToken: "expired-token",
-  })
-
-  ;(globalThis as any).fetch = orig
-
-  expect(callCount).toBe(2)
-  expect(result.error).toBeUndefined()
-  expect(Object.keys(result.models).length).toBeGreaterThan(0)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  } finally {
+    fetch.mockRestore()
+  }
 })
 
 test.each([

@@ -34,6 +34,7 @@ import ai.kilocode.client.session.views.ReasoningView
 import ai.kilocode.client.session.views.TextView
 import ai.kilocode.client.session.views.TurnView
 import ai.kilocode.client.session.views.base.PartView
+import ai.kilocode.client.session.views.tool.ReadToolView
 import ai.kilocode.client.session.views.tool.ShellToolView
 import ai.kilocode.client.session.views.tool.TaskToolView
 import ai.kilocode.client.session.views.tool.ToolView
@@ -63,6 +64,7 @@ import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.util.registry.RegistryKeyDescriptor
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.JBHtmlPane
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -73,6 +75,8 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.Cursor
 import java.awt.Point
+import java.awt.event.ContainerAdapter
+import java.awt.event.ContainerEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JButton
@@ -164,6 +168,16 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         ))
 
         assertTrue(panel.messageErrors().contains("user: terminal=failed"))
+    }
+
+    fun `test cloud terminal failures explain rejection and delivery failure`() {
+        model.upsertMessage(msg("u1", "user"))
+        model.setTerminal(ChatEventDto.MessageTerminal("ses", "u1", "failed", "queued", false))
+        assertEquals(KiloBundle.message("session.cloud.message.failed.notAccepted"), cards("u1").single().text())
+
+        model.upsertMessage(msg("u2", "user"))
+        model.setTerminal(ChatEventDto.MessageTerminal("ses", "u2", "failed", "queued", true))
+        assertEquals(KiloBundle.message("session.cloud.message.failed.notSent"), cards("u2").single().text())
     }
 
     fun `test modified files card follows turn anchor summary`() {
@@ -312,7 +326,7 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         model.upsertMessage(msg("u1", "user"))
         model.upsertMessage(msg("u2", "user"))
         model.setState(SessionState.Busy("newer turn"))
-        val terminal = ChatEventDto.MessageTerminal("ses", "u1", "failed", "queued", false)
+        val terminal = ChatEventDto.MessageTerminal("ses", "u1", "failed", "sent", true)
 
         model.setTerminal(terminal)
 
@@ -325,6 +339,18 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         repeat(300) { model.setTerminal(terminal) }
         assertSame(card, cards("u1").single())
         assertEquals(count, components(panel).size)
+    }
+
+    fun `test tail Cloud failure keeps public detail and offers retry`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("u1", "user").copy(error = failure("Cloud capacity unavailable")))
+        model.setTerminal(ChatEventDto.MessageTerminal("ses", "u1", "failed", "sent", true))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED))
+
+        assertEquals("Cloud capacity unavailable", cards(item, "u1").single().text())
+        val outcome = find<SessionOutcomeView>(item)!!
+        assertNull(text(outcome, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(outcome, KiloBundle.message("session.outcome.retry")))
     }
 
     fun `test deferred interrupted terminal renders when original prompt arrives`() {
@@ -1506,6 +1532,96 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         assertTrue(mv.partIds().isEmpty())
     }
 
+    fun `test managed tool errors stay visible at their own parts in history even after a newer turn`() {
+        val tools = listOf(
+            "read", "grep", "glob", "bash", "catalog_private", "read_mcp_resource", "execute",
+            "write", "edit", "apply_patch", "lint_report", "todoread", "todowrite",
+        ).map { name ->
+            val message = if (name == "bash") "zsh is blocked by your organization's policy."
+            else """Tool "$name" is blocked by your organization's fallback policy."""
+            toolPart(name, "a1", name, name).denied(message)
+        }
+        model.loadHistory(listOf(
+            MessageWithPartsDto(msg("a1", "assistant"), tools),
+            MessageWithPartsDto(msg("u2", "user"), emptyList()),
+        ))
+
+        panel.setSize(320, 4000)
+        layout(panel)
+        assertEquals(tools.map { it.error }, cards("a1").map { it.text() })
+        for (tool in tools) {
+            val part = panel.findPart("a1", tool.id)!!
+            val area = text(part, tool.error!!)!!
+            assertTrue(tool.id, part.isVisible && area.isVisible && area.height > 0)
+            assertEquals(tool.id, area.preferredSize.height, part.height)
+        }
+        assertTrue(cards("u2").isEmpty())
+        assertEquals("", panel.messageErrors())
+    }
+
+    fun `test live managed refusal replaces only its tool and leaves ordinary errors generic`() {
+        val baseline = EditorFactory.getInstance().allEditors.size
+        model.upsertMessage(msg("a1", "assistant"))
+        val read = toolPart("p1", "a1", "read", "c1")
+        val denied = read.denied("""Tool "read" is blocked by your organization's policy.""")
+        model.updateContent("a1", read)
+        assertTrue(panel.findPart("a1", "p1") is ReadToolView)
+        model.updateContent("a1", denied)
+        val card = cards("a1").single()
+        val size = count(panel)
+        repeat(200) {
+            model.updateContent("a1", denied)
+            assertSame(card, cards("a1").single())
+            assertEquals(size, count(panel))
+        }
+        assertEquals(denied.error, card.text())
+
+        model.updateContent("a1", denied.copy(metadata = emptyMap()))
+        val ordinary = panel.findPart("a1", "p1") as ReadToolView
+        assertTrue(ordinary.labelText().endsWith(KiloBundle.message("session.part.tool.error")))
+        assertFalse(ordinary.isExpanded())
+        assertTrue(cards("a1").isEmpty())
+        model.clear()
+        assertEquals(baseline, EditorFactory.getInstance().allEditors.size)
+    }
+
+    fun `test unmarked failures and caught code mode output do not become policy cards`() {
+        val message = """Tool "catalog_private" is blocked by your organization's policy."""
+        val failed = toolPart("p1", "a1", "catalog_private", "c1", "error").copy(error = message)
+        val caught = toolPart("p2", "a1", "execute", "c2", "completed").copy(output = message)
+        val todo = toolPart("p3", "a1", "todowrite", "c3", "error").copy(error = "failed")
+        model.loadHistory(listOf(MessageWithPartsDto(msg("a1", "assistant"), listOf(failed, caught, todo))))
+
+        for (id in listOf("p1", "p2")) {
+            val view = panel.findPart("a1", id) as ToolView
+            assertFalse(view.isExpanded())
+            assertEquals(message, view.bodyText())
+        }
+        assertNull(panel.findPart("a1", "p3"))
+        assertTrue(cards("a1").isEmpty())
+    }
+
+    fun `test collapsed task keeps managed child errors visible and removes stale reasons`() {
+        model.upsertMessage(msg("a1", "assistant"))
+        model.updateContent("a1", toolPart("task", "a1", "task", "c1", metadata = mapOf("sessionId" to "ses_child")))
+        val read = childTool("read", "read")
+        model.upsertChildTool("ses_child", read)
+        val task = panel.findPart("a1", "task") as TaskToolView
+        task.collapse()
+        val message = """Tool "read" is blocked by your organization's policy."""
+        model.upsertChildTool("ses_child", read.denied(message))
+        model.upsertChildTool("ses_child", childTool("grep", "grep").copy(state = "error", error = "not found"))
+
+        panel.setSize(320, 400)
+        layout(panel)
+        assertSame(task, panel.findPart("a1", "task"))
+        assertFalse(task.isExpanded())
+        assertEquals(message, cards("a1").single().text())
+        assertTrue(text(task, message)!!.height > 0)
+        model.removeChildTool("ses_child", read.id)
+        assertTrue(cards("a1").isEmpty())
+    }
+
     fun `test child tool update refreshes collapsed task view without replacing it`() {
         model.upsertMessage(msg("a1", "assistant"))
         model.updateContent(
@@ -1628,6 +1744,75 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
     }
 
     // ------ active view tests ------
+
+    fun `test footer stays attached through state churn and transcript changes`() {
+        UIUtil.dispatchAllInvocationEvents()
+        val factory = EditorFactory.getInstance()
+        val editors = factory.allEditors.size
+        val banner = RevertBanner(model, {}, {}, {})
+        val item = panelWithPrompts(banner)
+        val footer = item.components.toList()
+        val changes = mutableListOf<Component>()
+        item.addContainerListener(object : ContainerAdapter() {
+            override fun componentAdded(event: ContainerEvent) {
+                if (event.child !is TurnView) changes.add(event.child)
+            }
+
+            override fun componentRemoved(event: ContainerEvent) {
+                if (event.child !is TurnView) changes.add(event.child)
+            }
+        })
+
+        val busy = SessionState.Busy("Working")
+        val awaiting = SessionState.AwaitingQuestion(question())
+        model.setState(busy)
+        model.setState(awaiting)
+        val size = count(item)
+        repeat(200) {
+            model.setState(busy)
+            model.setState(awaiting)
+        }
+        assertTrue("state changes must not detach or reattach footer cards", changes.isEmpty())
+        assertEquals(footer, item.components.toList())
+        assertEquals(size, count(item))
+
+        val history = listOf(MessageWithPartsDto(msg("u1", "user"), emptyList()))
+        model.loadHistory(history)
+        model.upsertMessage(msg("a1", "assistant"))
+        model.updateContent("a1", part("p1", "a1", "text", text = "```kotlin\nval answer = 1\n```"))
+        model.upsertMessage(msg("u2", "user"))
+        assertTrue(factory.allEditors.size > editors)
+        assertEquals(listOf(item.findTurn("u1"), item.findTurn("u2")) + footer, item.components.toList())
+        model.removeMessage("u2")
+        assertEquals(listOf(item.findTurn("u1")) + footer, item.components.toList())
+
+        model.clear()
+        UIUtil.dispatchAllInvocationEvents()
+        assertEquals(footer, item.components.toList())
+        assertEquals(editors, factory.allEditors.size)
+        assertTrue("history, new turns and clear must not reattach footer cards", changes.isEmpty())
+        Disposer.dispose(parent)
+        assertEquals(0, item.componentCount)
+    }
+
+    fun `test replacing the outcome card preserves footer order`() {
+        val banner = RevertBanner(model, {}, {}, {})
+        val item = panelWithPrompts(banner)
+        val previous = item.outcome
+        val next = SessionOutcomeView()
+        val before = item.components.takeWhile { it !== previous }
+
+        model.setState(SessionState.Error("Failed"))
+        item.outcome = next
+
+        assertNull(previous!!.parent)
+        assertTrue(next.isVisible)
+        assertEquals(before + listOf(next, banner, item.progress), item.components.toList())
+
+        item.outcome = null
+        assertNull(next.parent)
+        assertEquals(before + listOf(banner, item.progress), item.components.toList())
+    }
 
     fun `test active question is anchored before progress footer`() {
         val item = panelWithPrompts()
@@ -2206,6 +2391,7 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         model.setState(SessionState.AwaitingQuestion(question(tool = ToolCallRef("a1", "call1"))))
 
         assertTrue(mv.partIds().isEmpty())
+        assertFalse("a hidden-only message must not leave an empty row", mv.isVisible)
     }
 
     fun `test clearing active question restores hidden question tool`() {
@@ -2220,6 +2406,78 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         model.setState(SessionState.Idle)
 
         assertEquals(listOf("tp1"), mv.partIds())
+        assertTrue(mv.isVisible)
+    }
+
+    fun `test question arrival and reply retain transcript parts and release editors on clear`() {
+        UIUtil.dispatchAllInvocationEvents()
+        val factory = EditorFactory.getInstance()
+        val baseline = factory.allEditors.size
+        val empty = count(panel)
+        model.upsertMessage(msg("a1", "assistant"))
+        model.updateContent("a1", part("p1", "a1", "text", text = "Earlier answer\n\n```kotlin\nval prior = 1\n```"))
+        val prior = panel.findMessage("a1")!!.part("p1") as TextView
+        val markdown = prior.md.component as JPanel
+        val pane = markdown.components.filterIsInstance<JBHtmlPane>().single()
+
+        model.upsertMessage(msg("u2", "user"))
+        model.upsertMessage(msg("a2", "assistant"))
+        model.upsertMessage(msg("a2", "assistant")) // Later parts are not on the view's original message.
+        model.updateContent("a2", part("before", "a2", "text", text = "Before the question"))
+        model.updateContent("a2", toolPart("tool", "a2", "question", "call1", state = "running"))
+        model.updateContent("a2", part("after", "a2", "text", text = "After the question"))
+        val view = panel.findMessage("a2")!!
+        val before = view.part("before")
+        val tool = view.part("tool")!!
+        val after = view.part("after")
+        val size = count(view)
+        val editors = factory.allEditors.size
+        assertTrue("the transcript must own an editor for this leak check", editors > baseline)
+
+        val awaiting = SessionState.AwaitingQuestion(question(tool = ToolCallRef("a2", "call1")))
+        val busy = SessionState.Busy("Continuing")
+        repeat(200) {
+            model.setState(awaiting)
+            assertSame(view, tool.parent)
+            assertEquals(listOf("before", "after"), view.partIds())
+            assertSame(prior, panel.findMessage("a1")!!.part("p1"))
+            assertSame(markdown, pane.parent)
+
+            model.setState(busy)
+            assertEquals(listOf("before", "tool", "after"), view.partIds())
+            assertSame(tool, view.part("tool"))
+            assertSame(before, view.part("before"))
+            assertSame(after, view.part("after"))
+            assertSame(prior, panel.findMessage("a1")!!.part("p1"))
+            assertSame(markdown, prior.md.component)
+            assertSame(markdown, pane.parent)
+        }
+        assertEquals(size, count(view))
+        assertEquals(editors, factory.allEditors.size)
+
+        model.clear()
+        UIUtil.dispatchAllInvocationEvents()
+        assertEquals(empty, count(panel))
+        assertEquals(baseline, factory.allEditors.size)
+    }
+
+    fun `test changing the active question restores only the previously linked tool`() {
+        val item = panelWithPrompts()
+        model.upsertMessage(msg("a1", "assistant"))
+        model.upsertMessage(msg("a2", "assistant"))
+        model.updateContent("a1", toolPart("tp1", "a1", "question", "call1", state = "running"))
+        model.updateContent("a2", toolPart("tp2", "a2", "question", "call1", state = "running"))
+        val first = item.findMessage("a1")!!
+        val second = item.findMessage("a2")!!
+        val tool = first.part("tp1")
+
+        model.setState(SessionState.AwaitingQuestion(question(tool = ToolCallRef("a1", "call1"))))
+        assertNull(first.part("tp1"))
+        assertNotNull(second.part("tp2"))
+
+        model.setState(SessionState.AwaitingQuestion(question("q2", ToolCallRef("a2", "call1"))))
+        assertSame(tool, first.part("tp1"))
+        assertNull(second.part("tp2"))
     }
 
     fun `test active question does not hide unrelated question tool`() {
@@ -2269,14 +2527,15 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         assertTrue(mv.part("write") is TodoWriteView)
     }
 
-    fun `test completed question update replaces generic tool view with question result view`() {
+    fun `test question arriving after its request stays hidden until the result replaces it`() {
         val item = panelWithPrompts()
         model.upsertMessage(msg("a1", "assistant"))
-        // Running question tool — no structured data yet, renders as ToolView
+        model.setState(SessionState.AwaitingQuestion(question(tool = ToolCallRef("a1", "call1"))))
         model.updateContent("a1", toolPart("tp1", "a1", "question", "call1", state = "running"))
 
         val mv = item.findMessage("a1")!!
-        assertTrue("Running question tool should be ToolView", mv.part("tp1") is ToolView)
+        assertNull(mv.part("tp1"))
+        assertFalse(mv.isVisible)
 
         // Complete with structured data — should replace ToolView with QuestionResultView
         model.updateContent(
@@ -2290,6 +2549,11 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
 
         assertTrue("Completed question with data should be QuestionResultView", mv.part("tp1") is QuestionResultView)
         assertEquals(listOf("tp1"), mv.partIds())
+        assertTrue(mv.isVisible)
+
+        val result = mv.part("tp1")
+        model.setState(SessionState.Idle)
+        assertSame(result, mv.part("tp1"))
     }
 
     fun `test completed plan update replaces tool view and keeps open file action`() {
@@ -2350,7 +2614,7 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
 
     // ------ helpers ------
 
-    private fun panelWithPrompts(): SessionMessageListPanel {
+    private fun panelWithPrompts(banner: RevertBanner? = null): SessionMessageListPanel {
         val q = QuestionView(
             project = project,
             reply = { _, _, _ -> },
@@ -2361,7 +2625,7 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         )
         val l = LoginRequiredView(openProfile = {}, dismiss = {})
         val o = SessionOutcomeView()
-        return SessionMessageListPanel(model, parent, q, p, l, openFile, schedule = { it() }).also { it.outcome = o }
+        return SessionMessageListPanel(model, parent, q, p, l, openFile, banner = banner, schedule = { it() }).also { it.outcome = o }
     }
 
     private inline fun <reified T> find(root: Container): T? = findCls(root, T::class.java)
@@ -2445,6 +2709,10 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
     ) = PartDto(
         id = id, sessionID = "ses", messageID = mid, type = "tool", tool = tool, callID = callId, state = state,
         input = input, metadata = metadata, todos = todos,
+    )
+
+    private fun PartDto.denied(message: String) = copy(
+        state = "error", error = message, metadata = mapOf("managedPermission" to "denied"),
     )
 
     private fun childTool(id: String, tool: String) = PartDto(

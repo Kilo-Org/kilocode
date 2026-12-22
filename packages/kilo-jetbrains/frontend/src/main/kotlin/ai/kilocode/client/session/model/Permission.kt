@@ -1,5 +1,8 @@
 package ai.kilocode.client.session.model
 
+import ai.kilocode.rpc.dto.ManagedPermissionDto
+import ai.kilocode.rpc.dto.PermissionReplyDto
+
 enum class PermissionRequestState { PENDING, RESPONDING, RESOLVED, ERROR }
 
 enum class PermissionReply { ONCE, ALWAYS, REJECT }
@@ -16,7 +19,22 @@ data class Permission(
     val message: String? = null,
     val tool: ToolCallRef? = null,
     val state: PermissionRequestState = PermissionRequestState.PENDING,
-)
+    // A hosted workspace stores no per-pattern always-rules, so its card offers none.
+    val hosted: Boolean = false,
+    val managed: ManagedPermissionDto? = null,
+) {
+    val manual: Boolean
+        get() = managed != null || meta.raw["skillShell"] == "true" || meta.raw["sandboxEscalation"] == "true"
+
+    val persistent: Boolean
+        get() = !hosted && !manual && meta.raw["disableAlways"] != "true"
+
+    fun accepts(reply: PermissionReplyDto, save: Boolean, automatic: Boolean): Boolean = when {
+        save || reply.reply == "always" -> persistent && automatic
+        reply.reply == "once" -> reply.interactive || (automatic && !manual)
+        else -> reply.reply == "reject"
+    }
+}
 
 data class PermissionMeta(
     val command: String? = null,

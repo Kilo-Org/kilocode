@@ -171,7 +171,7 @@ Layer review in before asking a teammate:
 - **`/review branch [base] [guidance]`** — review the whole branch vs. its detected or specified base, with optional guidance.
 - **`/review worktree [guidance]`** - review committed, staged, unstaged, and untracked changes against the worktree's recorded parent branch. Available only in Agent Manager managed worktree sessions.
 - **`/review <commit-hash>` or `/review <PR URL or number>`** — review a specific commit or pull request.
-- **`kilo review` in CI** — automated PR review. See [Code Reviews](/docs/automate/code-reviews/overview) for the setup.
+- **Cloud Code Reviews** — automated PR review configured through the Code Reviews integration for GitHub, GitLab, or Bitbucket Cloud. See [Code Reviews](/docs/automate/code-reviews/overview) for the setup.
 - **Human review** — push the branch from the session terminal and `gh pr create`. The PR badge appears on the worktree and stays in sync with CI and reviews. Review, comment on, and merge the pull request from the internal PR panel; see [Reviewing a pull request](/docs/automate/agent-manager#reviewing-a-pull-request).
 
 A typical sequence: self-review in the diff panel → `/review` → push → CI review → teammate review.
@@ -218,7 +218,7 @@ Merge the most foundational one first. Then run `/update-from-base` in each rema
 ## Hygiene
 
 - Merge within a day or two. Past that, pull the parent branch into the worktree rather than letting it drift.
-- After a branch merges, close the worktree from its context menu. The branch is preserved; the directory is removed.
+- After a branch merges, close the worktree from its context menu. Closing a managed worktree removes the checkout directory and force-deletes its owned local branch (`git branch -D`). Closing an imported external worktree leaves the external directory and branch untouched.
 - Periodically clean up dependencies, build output, containers, volumes, simulators, and databases created by old worktrees. Closing a managed worktree removes the checkout, not external resources.
 - Do not run more than four or five agents at once. The practical limit is review and integration cost, not memory.
 

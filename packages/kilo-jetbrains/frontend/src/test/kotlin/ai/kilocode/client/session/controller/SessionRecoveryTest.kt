@@ -23,6 +23,8 @@ import ai.kilocode.rpc.dto.QuestionRequestDto
 import ai.kilocode.rpc.dto.SessionActivityDto
 import ai.kilocode.rpc.dto.SessionActivityKindDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import com.intellij.openapi.util.Disposer
 import kotlinx.coroutines.CompletableDeferred
 
@@ -86,6 +88,54 @@ class SessionRecoveryTest : SessionControllerTestBase() {
         assertTrue(m.model.state is SessionState.Idle)
     }
 
+    fun `test hosted resnapshot refreshes the visibility decision`() {
+        val id = "hosted:kilo-cloud:worktree_one:ses_one"
+        projectRpc.state.value = workspaceReady()
+        rpc.visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+        val m = controller(id)
+        collect(m)
+        flush()
+        val calls = rpc.visibilityCalls.size
+
+        emit(ChatEventDto.Resnapshot(id, "start"))
+        emit(ChatEventDto.Resnapshot(id, "complete"))
+        flush()
+
+        assertTrue(rpc.visibilityCalls.size > calls)
+    }
+
+    fun `test hosted permission carries its hosted flag and replies without saved rules`() {
+        val id = "hosted:kilo-cloud:worktree_one:ses_one"
+        projectRpc.state.value = workspaceReady()
+        val m = controller(id)
+        collect(m)
+        flush()
+
+        emit(ChatEventDto.PermissionAsked(id, PermissionRequestDto(
+            id = "perm_hosted",
+            sessionID = id,
+            permission = "bash",
+            patterns = listOf("git *"),
+            rules = listOf("git *"),
+            always = listOf("git *"),
+        )))
+
+        val card = (m.model.state as SessionState.AwaitingPermission).permission
+        assertEquals("perm_hosted", card.id)
+        assertTrue(card.hosted)
+
+        // The card is the only producer of a rules payload, and a hosted one sends none.
+        edt { m.replyPermission("perm_hosted", PermissionReplyDto("once", interactive = true)) }
+        flush()
+
+        assertTrue(rpc.permissionRulesSaved.isEmpty())
+        assertTrue(projectRpc.refreshedConfigs.isEmpty())
+        assertEquals(1, rpc.permissionReplies.size)
+        assertEquals("perm_hosted", rpc.permissionReplies.single().first)
+        assertEquals("once", rpc.permissionReplies.single().third.reply)
+        assertTrue(rpc.permissionReplies.single().third.interactive)
+    }
+
     fun `test hosted newer live interaction wins over delayed empty snapshot probe`() {
         val id = "hosted:kilo-cloud:worktree_one:ses_one"
         projectRpc.state.value = workspaceReady()
@@ -132,6 +182,7 @@ class SessionRecoveryTest : SessionControllerTestBase() {
         assertEquals("failed", m.model.message("msg1")?.terminal?.status)
         assertTrue(rpc.prompts.isEmpty())
         assertTrue(rpc.commands.isEmpty())
+        edt { assertFalse("An older failure must stay passive during a newer turn", m.canRetryTerminal()) }
         emit(ChatEventDto.Resnapshot(id, "start"))
         emit(ChatEventDto.MessageUpdated(id, msg("msg1", id, "user")))
         emit(event)

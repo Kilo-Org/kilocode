@@ -136,6 +136,7 @@ async function freePort() {
 }
 
 const stopCallback = Effect.addFinalizer(() => Effect.promise(() => McpOAuthCallback.stop()).pipe(Effect.ignore))
+const permit = () => Effect.succeed(Telemetry.neutral)
 
 // Telemetry delivery is the external boundary; record what the runtime would send.
 function record() {
@@ -143,13 +144,19 @@ function record() {
     Effect.sync(() => {
       const started: McpAuthStartedProperties[] = []
       const completed: McpAuthCompletedProperties[] = []
+      const enabled = spyOn(Telemetry, "isEnabled").mockReturnValue(true)
+      const consent = spyOn(Telemetry, "consent").mockReturnValue(() => true)
       const a = spyOn(Telemetry, "trackMcpAuthStarted").mockImplementation((props) => {
         started.push(props)
       })
       const b = spyOn(Telemetry, "trackMcpAuthCompleted").mockImplementation((props) => {
         completed.push(props)
       })
-      return { started, completed, restore: () => (a.mockRestore(), b.mockRestore()) }
+      return {
+        started,
+        completed,
+        restore: () => (a.mockRestore(), b.mockRestore(), enabled.mockRestore(), consent.mockRestore()),
+      }
     }),
     (rec) => Effect.sync(rec.restore),
   )
@@ -416,7 +423,7 @@ describe("MCP auth telemetry: config lookup", () => {
   mcpTest.instance("an interrupted lookup aborts before an attempt is recorded", () =>
     Effect.gen(function* () {
       const rec = yield* record()
-      const exit = yield* Effect.exit(KiloAuthTelemetry.observe(run, () => Effect.interrupt)("server"))
+      const exit = yield* Effect.exit(KiloAuthTelemetry.observe(run, () => Effect.interrupt, permit)("server"))
 
       expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
       expect(rec.started).toHaveLength(0)
@@ -428,7 +435,7 @@ describe("MCP auth telemetry: config lookup", () => {
     Effect.gen(function* () {
       const rec = yield* record()
       const mixed = Cause.combine(Cause.interrupt(), Cause.fail(new Error("config unavailable")))
-      const exit = yield* Effect.exit(KiloAuthTelemetry.observe(run, () => Effect.failCause(mixed))("server"))
+      const exit = yield* Effect.exit(KiloAuthTelemetry.observe(run, () => Effect.failCause(mixed), permit)("server"))
 
       expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
       expect(rec.started).toHaveLength(0)
@@ -447,9 +454,11 @@ describe("MCP auth telemetry: config lookup", () => {
       yield* Effect.addFinalizer(() => Effect.sync(() => track.mockRestore()))
 
       // Run in its own fiber so the spy interrupts the sign-in, not the test.
-      const fiber = yield* KiloAuthTelemetry.observe(run, () => Effect.succeed(undefined))("server").pipe(
-        Effect.forkScoped,
-      )
+      const fiber = yield* KiloAuthTelemetry.observe(
+        run,
+        () => Effect.succeed(undefined),
+        permit,
+      )("server").pipe(Effect.forkScoped)
       const exit = yield* Fiber.await(fiber)
 
       expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
@@ -469,7 +478,7 @@ describe("MCP auth telemetry: config lookup", () => {
       const rec = yield* record()
       const ready = yield* Deferred.make<void>()
       const lookup = () => Deferred.succeed(ready, undefined).pipe(Effect.andThen(Effect.never))
-      const fiber = yield* KiloAuthTelemetry.observe(run, lookup)("server").pipe(Effect.forkScoped)
+      const fiber = yield* KiloAuthTelemetry.observe(run, lookup, permit)("server").pipe(Effect.forkScoped)
       yield* Deferred.await(ready)
       yield* Fiber.interrupt(fiber)
       const exit = yield* Fiber.await(fiber)
@@ -482,7 +491,11 @@ describe("MCP auth telemetry: config lookup", () => {
   mcpTest.instance("a failed lookup only loses context; the sign-in still runs", () =>
     Effect.gen(function* () {
       const rec = yield* record()
-      const status = yield* KiloAuthTelemetry.observe(run, () => Effect.fail(new Error("config unavailable")))("server")
+      const status = yield* KiloAuthTelemetry.observe(
+        run,
+        () => Effect.fail(new Error("config unavailable")),
+        permit,
+      )("server")
       const done = yield* completion(rec)
 
       expect(status).toEqual({ status: "connected" })

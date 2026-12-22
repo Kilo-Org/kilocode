@@ -1,5 +1,6 @@
 package ai.kilocode.client.app
 
+import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.KiloHostedRpcApi
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
@@ -12,16 +13,26 @@ import ai.kilocode.rpc.dto.HostedStartSessionDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
+import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
+import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceSessionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
 import ai.kilocode.rpc.dto.PromptDto
 import ai.kilocode.rpc.dto.PromptPartDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.ProfileStatusDto
 import ai.kilocode.client.session.history.resolveGitRemoteUrl
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
@@ -34,6 +45,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -44,15 +56,30 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.awt.EventQueue
+import kotlin.coroutines.suspendCoroutine
 
 enum class HostedReadiness { Unknown, Preparing, Ready, Failed }
+
+internal data class HostedScope(val account: String, val organizationID: String?)
+
+internal fun KiloAppStateDto.hostedScope(): HostedScope? {
+    if (status != KiloAppStatusDto.READY || progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) return null
+    val profile = profile ?: return null
+    if (profile.email.isBlank() || profile.currentOrgId?.isBlank() == true) return null
+    return HostedScope(profile.email, profile.currentOrgId)
+}
+
+private fun KiloAppStateDto.hostedPersonalAccount(): String? =
+    hostedScope()?.takeIf { it.organizationID == null }?.account
 
 /**
  * Project-level hosted Cloud workspace discovery.
  *
- * Repository-scoped reads run through the local CLI Session Host only. Discovery is passive: it
+ * Workspace reads run through the local CLI Session Host only. Discovery is passive: it
  * never starts compute and never wakes a sleeping workspace. Rows appear automatically when the
  * experimental gate is enabled and the CLI reports an authenticated hosted provider.
  */
@@ -170,6 +197,18 @@ class KiloHostedService internal constructor(
     private val statusLimit = Semaphore(STATUS_CONCURRENCY)
     @Volatile private var requestedDir: String? = null
     @Volatile private var queued: String? = null
+    private val refreshLock = Any()
+    // Test seams: run between admission and publication, and before a queued write.
+    internal var beforeAdmissionPublish: (() -> Unit)? = null
+    internal var beforeQueueCommit: (() -> Unit)? = null
+    internal var beforeDrain: (() -> Unit)? = null
+    internal var afterDrainCheck: ((Boolean) -> Unit)? = null
+    internal var afterQueueCommit: (() -> Unit)? = null
+    internal var onWatchInstalled: ((String) -> Unit)? = null
+    internal var afterWatchEvent: (() -> Unit)? = null
+    internal var beforeFoldPublish: (() -> Unit)? = null
+    internal var beforeReconcile: (() -> Unit)? = null
+    internal var afterInvalidation: (() -> Unit)? = null
     private val lock = Any()
     private class Watch(val ref: HostedWorkspaceRefDto, val session: String) {
         var owners = 0
@@ -183,6 +222,8 @@ class KiloHostedService internal constructor(
     }
     private val watches = mutableMapOf<String, Watch>()
     private val retired = mutableMapOf<String, Set<String>>()
+    private val revisions = mutableMapOf<String, Long>()
+    private val reloads = mutableSetOf<String>()
     private val prompts = object : java.util.LinkedHashMap<String, PromptDto>(PROMPT_LIMIT, 0.75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PromptDto>?) = size > PROMPT_LIMIT
     }
@@ -194,18 +235,36 @@ class KiloHostedService internal constructor(
                 var context: String? = null
                 app.state.collect { state ->
                     if (!gate() || state.progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) {
-                        ++generation
+                        // Invalidate and publish under the same lock as refresh admission:
+                        // otherwise a refresh paused before publishing could resurrect
+                        // `loading` after this signed-out state and strand the next sign-in.
+                        // clear() is bookkeeping outside the lock so it cannot block admission
+                        // on the watch lock or watch-job cancellation.
+                        synchronized(refreshLock) {
+                            ++generation
+                            queued = null
+                            _state.value = HostedState(enabled = gate(), signedOut = gate())
+                            afterInvalidation?.invoke()
+                        }
                         clear()
                         ready = false
                         context = null
-                        _state.value = HostedState(enabled = gate(), signedOut = gate())
                     }
                     val now = state.status == KiloAppStatusDto.READY &&
                         state.progress?.profile != ProfileStatusDto.NOT_LOGGED_IN
                     val identity = state.profile?.let { "${it.email}\u0000${it.currentOrgId}" }
-                    if (now && (!ready || identity != context)) requestedDir?.let { refresh(it) }
-                    if (now) ready = true
-                    context = identity
+                    if (now && (!ready || identity != context)) {
+                        if (identity != context && context != null) {
+                            ++generation
+                            clear()
+                            _state.value = HostedState(enabled = gate(), repositoryUrl = _state.value.repositoryUrl)
+                        } else if (!ready && context != null) {
+                            _state.update { it.copy(loading = false) }
+                        }
+                        requestedDir?.let { refresh(it) }
+                    }
+                    ready = now
+                    if (now) context = identity
                 }
             }
         }
@@ -214,102 +273,137 @@ class KiloHostedService internal constructor(
     /** Whether the experimental Cloud workspace surface is enabled in this IDE. */
     fun enabled(): Boolean = gate()
 
+    internal fun canCreateWorkspace(): Boolean = enabled() && !_state.value.repositoryUrl.isNullOrBlank()
+
     /**
-     * Reloads all workspaces for [directory]'s repository. A no-op while the gate is off, so the
-     * feature can still be explicitly disabled in the Registry.
+     * Reloads workspaces for [directory]'s repository. A no-op while the gate is off.
      */
     fun refresh(directory: String) {
         if (!gate()) {
-            ++generation
-            queued = null
+            synchronized(refreshLock) {
+                ++generation
+                queued = null
+            }
             clear()
             _state.value = HostedState(enabled = false)
             return
         }
-        if (requestedDir == directory && _state.value.loading) {
-            queued = directory
-            return
-        }
+        // One admission decision under the lock: a request cannot be split around
+        // a test seam, cannot replace a newer directory, and a run that drains
+        // cannot miss a request queued at the same time.
+        val run = synchronized(refreshLock) {
+            if (requestedDir == directory && _state.value.loading) {
+                beforeQueueCommit?.invoke()
+                queued = directory
+                afterQueueCommit?.invoke()
+                null
+            } else {
+                admit(directory)
+            }
+        } ?: return
+        launch(directory, run)
+    }
+
+    /** Reserves a run for [directory]. The caller holds [refreshLock]. */
+    private fun admit(directory: String): Long {
         requestedDir = directory
         queued = null
-        val run = ++generation
-        _refreshes.value = run
-        _state.update { it.copy(enabled = true, loading = true, error = null) }
-        cs.launch {
-            try {
-                val remote = withContext(Dispatchers.IO) { repo(directory) }
-                if (run != generation) return@launch
-                if (remote == null) {
-                    clear()
-                    _state.value = HostedState(enabled = true, error = "No repository remote")
-                    return@launch
-                }
-                _state.update { it.copy(repositoryUrl = remote) }
-                log.info("hosted workspace discovery started")
-                val items = mutableListOf<HostedWorkspaceDto>()
-                val seen = mutableSetOf<String?>()
-                var cursor: String? = null
-                var providers: List<HostedProviderDto> = emptyList()
-                var signedOut = false
-                do {
-                    if (run != generation) return@launch
-                    if (!seen.add(cursor)) {
-                        log.warn("hosted workspace discovery stopped after repeated cursor")
-                        cursor = null
-                        break
-                    }
-                    val result = call { workspaces(remote, cursor, null) }
-                    providers = result.providers
-                    signedOut = result.signedOut
-                    items += result.items
-                    cursor = result.cursor
-                } while (cursor != null)
-                if (run != generation) return@launch
-                val unique = dedupe(items)
-                _state.update { current ->
-                    if (run != generation) return@update current
-                    HostedState(
-                        enabled = true,
-                        loading = !signedOut,
-                        items = unique,
-                        providers = providers,
-                        signedOut = signedOut,
-                        statuses = if (signedOut) emptyMap() else current.statuses.filterKeys { key ->
-                            unique.any { it.ref.key == key }
-                        },
-                        preparations = if (signedOut) emptyMap() else current.preparations.filterKeys { key ->
-                            unique.any { key.startsWith(it.ref.key + ":") }
-                        },
-                        cursor = cursor,
-                        repositoryUrl = remote,
-                    )
-                }
-                reconcile(unique, signedOut)
-                if (!signedOut) refreshStatuses(unique, run)
-                if (run != generation) return@launch
-                _state.update { if (run == generation) it.copy(loading = false) else it }
-                log.info("hosted workspace discovery completed workspaces=${unique.size} signedOut=$signedOut")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (run != generation) return@launch
-                log.warn("hosted workspace discovery failed message=${e.message}", e)
-                _state.update { it.copy(loading = false, error = e.message ?: "Cloud workspaces unavailable") }
-            } finally {
-                if (run == generation) drain()
+        val next = ++generation
+        beforeAdmissionPublish?.invoke()
+        _state.update { current ->
+            if (next != generation) current
+            else current.copy(enabled = true, loading = true, error = null)
+        }
+        _refreshes.value = next
+        return next
+    }
+
+    private fun launch(directory: String, run: Long) {
+        cs.launch { discover(directory, run) }
+    }
+
+    private suspend fun discover(directory: String, run: Long) {
+        try {
+            val remote = withContext(Dispatchers.IO) { repo(directory) }
+            if (run != generation) return
+            if (remote == null) {
+                clear()
+                _state.value = HostedState(enabled = true, error = "No repository remote")
+                return
             }
+            _state.update { it.copy(repositoryUrl = remote) }
+            log.info("hosted workspace discovery started")
+            val items = mutableListOf<HostedWorkspaceDto>()
+            val seen = mutableSetOf<String?>()
+            var cursor: String? = null
+            var providers: List<HostedProviderDto> = emptyList()
+            var signedOut = false
+            do {
+                if (run != generation) return
+                if (!seen.add(cursor)) {
+                    log.warn("hosted workspace discovery stopped after repeated cursor")
+                    cursor = null
+                    break
+                }
+                val result = call { workspaces(remote, cursor, null) }
+                providers = result.providers
+                signedOut = result.signedOut
+                items += result.items
+                cursor = result.cursor
+            } while (cursor != null)
+            if (run != generation) return
+            val unique = dedupe(items)
+            _state.update { current ->
+                if (run != generation) return@update current
+                HostedState(
+                    enabled = true,
+                    loading = !signedOut,
+                    items = unique,
+                    providers = providers,
+                    signedOut = signedOut,
+                    statuses = if (signedOut) emptyMap() else current.statuses.filterKeys { key ->
+                        unique.any { it.ref.key == key }
+                    },
+                    preparations = if (signedOut) emptyMap() else current.preparations.filterKeys { key ->
+                        unique.any { key.startsWith(it.ref.key + ":") }
+                    },
+                    cursor = cursor,
+                    repositoryUrl = remote,
+                )
+            }
+            beforeReconcile?.invoke()
+            reconcile(unique, signedOut, run)
+            if (!signedOut) refreshStatuses(unique, run)
+            if (run != generation) return
+            _state.update { if (run == generation) it.copy(loading = false) else it }
+            log.info("hosted workspace discovery completed workspaces=${unique.size} signedOut=$signedOut")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (run != generation) return
+            log.warn("hosted workspace discovery failed message=${e.message}", e)
+            _state.update { it.copy(loading = false, error = e.message ?: "Cloud workspaces unavailable") }
+        } finally {
+            beforeDrain?.invoke()
+            finish(run)
         }
     }
 
     /**
-     * Runs a refresh requested while another discovery was in flight. The in-flight run cannot
-     * observe the newer identity without this replay, and superseding it without starting a new run
-     * would leave [HostedState.loading] stuck.
+     * Replays a refresh requested while this run was in flight. The dequeue and the
+     * replacement admission are one step under the lock, so a newer request cannot be
+     * overwritten by an older replay. The new run is launched after the lock is released.
      */
-    private fun drain() {
-        val next = queued ?: return
-        queued = null
-        refresh(next)
+    private fun finish(run: Long) {
+        val next = synchronized(refreshLock) {
+            if (run != generation) return@synchronized null
+            val pending = queued ?: return@synchronized null
+            queued = null
+            pending to admit(pending)
+        }
+        afterDrainCheck?.invoke(next != null)
+        if (next == null) return
+        launch(next.first, next.second)
     }
 
     /** Loads the next workspace page, if the provider returned one. */
@@ -333,14 +427,14 @@ class KiloHostedService internal constructor(
                     preparations = if (page.signedOut) emptyMap() else it.preparations,
                     cursor = page.cursor,
                 ) }
-                reconcile(_state.value.items, page.signedOut)
+                reconcile(_state.value.items, page.signedOut, run)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (run != generation) return@launch
                 _state.update { it.copy(loading = false, error = e.message ?: "Cloud workspaces unavailable") }
             } finally {
-                if (run == generation) drain()
+                finish(run)
             }
         }
     }
@@ -357,9 +451,10 @@ class KiloHostedService internal constructor(
      * for the next full discovery pass.
      */
     suspend fun workspace(ref: HostedWorkspaceRefDto): HostedWorkspaceDto {
+        val revision = revision(ref)
         val dto = call { workspace(ref, null, null) }
         _state.update { current ->
-            if (current.items.none { it.ref == ref }) current
+            if (revision != revision(ref) || current.items.none { it.ref == ref }) current
             else current.copy(items = current.items.map { if (it.ref == ref) dto else it })
         }
         return dto
@@ -383,10 +478,47 @@ class KiloHostedService internal constructor(
         HostedWorkspaceProfileListDto(error = failure(e, "Cloud profiles unavailable"))
     }
 
+    internal fun inOrganization(account: String?, org: String?): Boolean =
+        account != null && org != null && inScope(HostedScope(account, org))
+
+    internal suspend fun repositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto = try {
+        call {
+            if (inOrganization(request.account, request.organizationID)) workspaceRepositories(request)
+            else HostedWorkspaceRepositoryPageDto(failure = scopeFailure())
+        }.let { page ->
+            if (inOrganization(request.account, request.organizationID)) page
+            else HostedWorkspaceRepositoryPageDto(failure = scopeFailure())
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log.warn("hosted repository catalog unavailable", e)
+        HostedWorkspaceRepositoryPageDto(failure = failure(e, "Cloud repository catalog unavailable"))
+    }
+
+    internal fun inPersonal(account: String?): Boolean =
+        account != null && gate() && app?.state?.value?.hostedPersonalAccount() == account
+
+    private fun inScope(scope: HostedScope): Boolean = gate() && app?.state?.value?.hostedScope() == scope
+
     suspend fun create(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
         val run = epoch
+        val selected = request.additionalRepositoryIDs.isNotEmpty()
+        fun active() = when {
+            request.personal -> inPersonal(request.account)
+            selected || request.account != null -> inOrganization(request.account, request.organizationID)
+            else -> true
+        }
         return try {
-            call { createWorkspace(request) }.also { seed(it, request.prompt, request.agent, request.messageID, run) }
+            val result = call {
+                if (!active()) {
+                    HostedMutationResultDto(failure = scopeFailure())
+                } else createWorkspace(request)
+            }
+            if (!active()) {
+                return HostedMutationResultDto(failure = scopeFailure())
+            }
+            result.also { seed(it, request.prompt, request.agent, request.messageID, run) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -458,13 +590,15 @@ class KiloHostedService internal constructor(
 
     suspend fun status(ref: HostedWorkspaceRefDto): HostedWorkspaceStatusDto {
         val run = generation
+        val revision = revision(ref)
         val fresh = call { workspaceStatus(ref, null) }
         if (fresh.ref != ref || !fresh.observedAt.isFinite() || fresh.observedAt < 0) {
             log.warn("hosted workspace status rejected workspace=${ref.key}")
             return _state.value.statuses[ref.key] ?: HostedWorkspaceStatusDto(ref, "active", "unknown", "", 0.0)
         }
-        if (run != generation || !gate() || _state.value.signedOut) return fresh
+        if (run != generation || revision != revision(ref) || !gate() || _state.value.signedOut) return fresh
         _state.update { current ->
+            if (revision != revision(ref)) return@update current
             val old = current.statuses[ref.key]
             val next = when {
                 old == null || fresh.observedAt > old.observedAt -> fresh
@@ -479,11 +613,118 @@ class KiloHostedService internal constructor(
         return _state.value.statuses[ref.key] ?: fresh
     }
 
+    /** Retires one workspace's hosted feeds before [reconnect] constructs replacement subscriptions. */
+    fun reloading(ref: HostedWorkspaceRefDto): Boolean = synchronized(lock) { ref.key in reloads }
+
+    fun reload(ref: HostedWorkspaceRefDto, close: () -> (suspend () -> Unit) = { { } }, reconnect: () -> Unit): Job? {
+        val jobs = synchronized(lock) {
+            if (!reloads.add(ref.key)) return null
+            revisions[ref.key] = (revisions[ref.key] ?: 0L) + 1L
+            val keys = watches.filterValues { it.ref == ref }.keys
+            keys.mapNotNull { key ->
+                retired.remove(key)
+                watches.remove(key)?.job?.also { it.cancel() }
+            }.also {
+                prompts.keys.removeIf { it.startsWith(ref.key + ":") }
+            }
+        }
+        val closed = try {
+            close()
+        } catch (e: Exception) {
+            synchronized(lock) { reloads.remove(ref.key) }
+            throw e
+        }
+        _state.update { current ->
+            current.copy(
+                statuses = current.statuses - ref.key,
+                preparations = current.preparations.filterKeys { !it.startsWith(ref.key + ":") },
+            )
+        }
+        return cs.launch {
+            var ready = false
+            try {
+                closed()
+                jobs.joinAll()
+                ready = true
+            } finally {
+                withContext(NonCancellable) {
+                    onEdt {
+                        synchronized(lock) { reloads.remove(ref.key) }
+                        if (ready && gate() && !_state.value.signedOut) reconnect() else Unit
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun onEdt(action: () -> Unit) {
+        if (ApplicationManager.getApplication() != null) {
+            withContext(Dispatchers.Main) { action() }
+            return
+        }
+        suspendCoroutine<Unit> { continuation ->
+            EventQueue.invokeLater { continuation.resumeWith(runCatching(action)) }
+        }
+    }
+
+    private fun revision(ref: HostedWorkspaceRefDto): Long = synchronized(lock) {
+        revisions[ref.key] ?: 0L
+    }
+
+    /**
+     * Passive workspace PR evidence. A transport failure is not evidence of "no PR": callers keep
+     * whatever badge they already had. Cloud only clears on the explicit `no_pr` state.
+     */
+    suspend fun pullRequest(ref: HostedWorkspaceRefDto): HostedWorkspacePullRequestDto = try {
+        call { workspacePullRequest(ref, null) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log.warn("hosted workspace pull request read failed workspace=${ref.key}", e)
+        HostedWorkspacePullRequestDto(ref, "unreachable", null)
+    }
+
+    /** Explicit observation refresh, using the core's throttle, retry, and cached-evidence rules. */
+    suspend fun refreshPullRequest(ref: HostedWorkspaceRefDto): HostedWorkspacePullRequestDto = try {
+        call { refreshWorkspacePullRequest(ref, null) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log.warn("hosted workspace pull request refresh failed workspace=${ref.key}", e)
+        HostedWorkspacePullRequestDto(ref, "unreachable", null)
+    }
+
+    suspend fun workspaceChanges(ref: HostedWorkspaceRefDto): HostedWorkspaceChangesDto =
+        diff { workspaceChanges(ref, it) }
+
+    suspend fun refreshWorkspaceChanges(ref: HostedWorkspaceRefDto): HostedWorkspaceChangesRefreshDto =
+        diff { refreshWorkspaceChanges(ref, it) }
+
+    suspend fun workspaceChangeFile(
+        ref: HostedWorkspaceRefDto,
+        path: String,
+        scope: String?,
+        expectedRevision: Long,
+    ): HostedWorkspaceChangeFileResultDto =
+        diff { workspaceChangeFile(ref, path, scope, expectedRevision, it) }
+
+    suspend fun workspacePullRequestDiff(ref: HostedWorkspaceRefDto): HostedWorkspacePullRequestDiffDto =
+        diff { workspacePullRequestDiff(ref, it) }
+
+    suspend fun workspacePullRequestDiffFile(
+        ref: HostedWorkspaceRefDto,
+        path: String,
+        expectedHeadSha: String,
+    ): HostedWorkspacePullRequestDiffFileResultDto =
+        diff { workspacePullRequestDiffFile(ref, path, expectedHeadSha, it) }
+
     /** Shares a session feed with passive discovery and releases it with the consumer. */
     fun observe(ref: HostedWorkspaceRefDto, session: String, parent: Disposable): Disposable {
         val key = HostedIDs.session(ref.providerID, ref.workspaceID, session)
         val item = synchronized(lock) {
-            if (gate() && !_state.value.signedOut) watch(ref, session).also { it.owners++ } else null
+            if (gate() && !_state.value.signedOut && ref.key !in reloads) {
+                watch(ref, session).also { it.owners++ }
+            } else null
         }
         val owner = Disposable {
             synchronized(lock) {
@@ -497,7 +738,9 @@ class KiloHostedService internal constructor(
         return owner
     }
 
-    private fun reconcile(items: List<HostedWorkspaceDto>, signedOut: Boolean) = synchronized(lock) {
+    private fun reconcile(items: List<HostedWorkspaceDto>, signedOut: Boolean, run: Long) = synchronized(lock) {
+        // A discovery that resumed after sign-out or a newer refresh must not install watches.
+        if (run != generation) return@synchronized
         if (signedOut || !gate()) {
             clear()
             return@synchronized
@@ -512,14 +755,17 @@ class KiloHostedService internal constructor(
             }
         }
         items.take(WATCH_LIMIT).forEach { ws ->
+            if (ws.ref.key in reloads) return@forEach
             ws.sessions.maxByOrNull { it.updated }?.let { watch(ws.ref, it.nativeSessionID).discovered = true }
         }
         watches.toMap().forEach { (key, item) -> prune(key, item) }
     }
 
     private fun watch(ref: HostedWorkspaceRefDto, session: String): Watch {
+        check(ref.key !in reloads) { "Cloud workspace is reloading: ${ref.key}" }
         val key = HostedIDs.session(ref.providerID, ref.workspaceID, session)
         return watches.getOrPut(key) {
+            onWatchInstalled?.invoke(key)
             Watch(ref, session).also { item ->
                 item.retired += retired[key].orEmpty()
                 _state.value.preparations[key]?.let { cached ->
@@ -535,7 +781,8 @@ class KiloHostedService internal constructor(
                             call { systemEvents(ref, session, null).collect { event ->
                                 failures = 0
                                 synchronized(lock) {
-                                    if (watches[key] === item && event.sessionID == key && gate()) fold(item, event)
+                                    if (watches[key] === item && event.sessionID == key && gate() && !_state.value.signedOut) fold(item, event)
+                                    afterWatchEvent?.invoke()
                                 }
                             } }
                             failures = 0
@@ -559,14 +806,16 @@ class KiloHostedService internal constructor(
         items.map { ws ->
             async {
                 if (run != generation) return@async
+                val revision = revision(ws.ref)
+                if (reloading(ws.ref)) return@async
                 val status = runCatching { statusLimit.withPermit { status(ws.ref) } }.getOrElse {
                     if (it is CancellationException) throw it
                     log.warn("hosted workspace status unavailable workspace=${ws.ref.key}", it)
                     HostedWorkspaceStatusDto(ws.ref, ws.deletionState, "unavailable", "", 0.0)
                 }
-                if (run != generation) return@async
+                if (run != generation || revision != revision(ws.ref) || reloading(ws.ref)) return@async
                 _state.update { current ->
-                    if (run != generation) return@update current
+                    if (run != generation || revision != revision(ws.ref) || reloading(ws.ref)) return@update current
                     if (current.signedOut || current.items.none { it.ref == ws.ref }) return@update current
                     val live = current.statuses[ws.ref.key]
                     val next = if (live != null && live.observedAt >= status.observedAt) live else status
@@ -587,10 +836,13 @@ class KiloHostedService internal constructor(
         watches.values.forEach { it.job?.cancel() }
         watches.clear()
         retired.clear()
+        revisions.clear()
+        reloads.clear()
         prompts.clear()
     }
 
     private fun fold(item: Watch, event: HostedSystemEventDto) {
+        if (_state.value.signedOut) return
         if (!event.observedAt.isFinite() || event.observedAt < 0) return
         val ref = item.ref
         val old = _state.value.preparations[event.sessionID]
@@ -632,7 +884,7 @@ class KiloHostedService internal constructor(
             "preparing" -> run {
                 val progress = item.progress
                 val distinct = event.attemptID != null && event.attemptID != progress?.attemptID
-                val failed = event.action in setOf("attempt_failed", "step_failed", "failed") || event.failure != null || event.step == "failed"
+                val failed = event.action == "attempt_failed" || event.failure != null || event.step == "failed"
                 val terminal = failed || event.action == "attempt_completed" ||
                     (event.attemptID == null && event.step == "ready")
                 if (event.attemptID?.let { it in item.retired } == true) return
@@ -702,9 +954,12 @@ class KiloHostedService internal constructor(
                         revision = revision ?: previous?.takeIf { !distinct },
                     )
                 }
-                if (event.step != null) item.detail = event.copy(
-                    message = event.message ?: item.detail?.message?.takeIf { item.detail?.step == event.step },
-                )
+                if (event.step != null &&
+                    !(item.detail?.stepKind == "setup_command" && event.stepKind != "setup_command")) {
+                    item.detail = event.copy(
+                        message = event.message ?: item.detail?.message?.takeIf { item.detail?.step == event.step },
+                    )
+                }
                 val latest = item.progress ?: event
                 val display = item.detail ?: latest
                 val closed = terminal || finished || (item.closed && !distinct)
@@ -725,7 +980,9 @@ class KiloHostedService internal constructor(
             }
             else -> null
         }
+        beforeFoldPublish?.invoke()
         _state.update { current ->
+            if (current.signedOut) return@update current
             val status = current.statuses[ref.key] ?: HostedWorkspaceStatusDto(ref, "active", "unknown", "", 0.0)
             val sandbox = event.sandboxStatus?.takeIf { event.kind == "cloud.sandbox.status" }
             val next = if (sandbox != null && event.observedAt >= status.observedAt) {
@@ -745,6 +1002,23 @@ class KiloHostedService internal constructor(
         retired[event.sessionID] = item.retired.toSet()
     }
 
+    private suspend fun <T> diff(block: suspend KiloHostedRpcApi.(String?) -> T): T {
+        val message = "Cloud comparison is unavailable"
+        val state = app?.state?.value
+        check(state == null || state.status == KiloAppStatusDto.READY && state.profile != null &&
+            state.progress?.profile != ProfileStatusDto.NOT_LOGGED_IN) { message }
+        val profile = state?.profile
+        // Keep the captured scope and revalidate it whenever durable retries the callback.
+        return call {
+            check(gate() && !_state.value.signedOut) { message }
+            val state = app?.state?.value
+            check(state == null || state.status == KiloAppStatusDto.READY && state.profile != null &&
+                state.progress?.profile != ProfileStatusDto.NOT_LOGGED_IN &&
+                state.profile?.email == profile?.email && state.profile?.currentOrgId == profile?.currentOrgId) { message }
+            block(profile?.currentOrgId)
+        }
+    }
+
     private suspend fun <T> call(block: suspend KiloHostedRpcApi.() -> T): T {
         val api = rpc
         return if (api != null) block(api) else durable { block(KiloHostedRpcApi.getInstance()) }
@@ -752,6 +1026,8 @@ class KiloHostedService internal constructor(
 
     private fun failure(e: Exception, message: String) =
         HostedFailureDto("unavailable", e.message ?: message, retryable = true)
+
+    private fun scopeFailure() = HostedFailureDto("scope_changed", KiloBundle.message("hosted.workspace.create.scopeChanged"))
 
     private fun dedupe(items: List<HostedWorkspaceDto>): List<HostedWorkspaceDto> {
         val seen = LinkedHashMap<String, HostedWorkspaceDto>()

@@ -39,7 +39,7 @@ flowchart LR
 
 | Area | Behavior |
 |---|---|
-| Startup | Lazy on client demand; autocomplete prewarm can start server during activation |
+| Startup | Lazy on client demand |
 | Binary | Uses extension `bin/kilo`, or `bin/kilo.exe` on Windows |
 | Port | Starts `kilo serve --port 0`; CLI server prefers `4096`, then asks OS for free port |
 | Authentication | Generates random 32-byte hex password per spawn and passes it as `KILO_SERVER_PASSWORD`; username defaults to `kilo` |
@@ -56,7 +56,7 @@ Shared service has more consumers than chat tabs:
 | Chat | Sidebar provider and editor-tab providers |
 | Panels | Settings, profile and marketplace surfaces, sub-agent viewers, Agent Manager |
 | Diff | Diff Viewer, Diff Virtual, and diff source catalog |
-| Editor assistance | Autocomplete and commit-message generation |
+| Editor assistance | Commit-message generation |
 | Integrations | Browser automation MCP registration |
 
 New mutable state must account for concurrent consumers and multiple directory contexts on one process.
@@ -118,7 +118,7 @@ Agent Manager PTY WebSocket URL uses `auth_token=<base64 kilo:password>` query m
 
 | Config owner | Examples |
 |---|---|
-| VS Code settings | `kilo-code.new.*` extension UI, proxy, autocomplete, and integration settings |
+| VS Code settings | `kilo-code.new.*` extension UI, proxy, and integration settings |
 | CLI config | Global and project `kilo.jsonc`, `kilo.json`, compatible OpenCode files, provider auth, tools, permissions, agents |
 
 Extension-specific behavior belongs in VS Code settings. Agent runtime behavior belongs in CLI config so TUI, Console, VS Code, and JetBrains can share it.

@@ -64,6 +64,7 @@ import { useKV } from "../../context/kv.tsx"
 import stripAnsi from "strip-ansi"
 import { usePromptRef } from "../../context/prompt"
 import { ApprovalBadge, describeApproval, stateMetadata } from "../../kilocode/tool-approval" // kilocode_change
+import { organizationError } from "../../kilocode/policy" // kilocode_change
 import { BoardTool } from "../../kilocode/board-tool" // kilocode_change
 import { KiloSteer } from "../../kilocode/steer" // kilocode_change
 import { useEpilogue } from "../../context/epilogue"
@@ -92,12 +93,14 @@ import { KILO_BASE_MODE, useBindings, useCommandShortcut, useOpencodeKeymap } fr
 import { usePathFormatter } from "../../context/path-format"
 // kilocode_change start
 import { KiloErrorBlock } from "@/kilocode/components/kilo-error-display"
+import { KiloPolicyErrorCard } from "@/kilocode/components/kilo-policy-error"
 import { splitDiffHunks } from "@/kilocode/tui/diff"
 import { RoutedModelMeta } from "@/kilocode/cli/cmd/tui/routes/session/routed-model-meta"
 import { submitFeedback } from "@/kilocode/cli/cmd/tui/feedback"
 import { MemorySessionTui } from "@/kilocode/cli/cmd/tui/routes/session/memory"
 import { GoalRow } from "@/kilocode/cli/cmd/tui/component/goal"
 import { formatMarkdownTables } from "../../util/markdown"
+import { redoTarget } from "../../kilocode/message-order"
 // kilocode_change end
 import { LocationProvider } from "../../context/location"
 
@@ -753,8 +756,16 @@ export function Session() {
         dialog.clear()
         const messageID = session()?.revert?.messageID
         if (!messageID) return
-        const message = messages().find((x) => x.role === "user" && x.id > messageID)
-        if (!message) {
+        // kilocode_change start - advance the revert boundary in conversation order
+        const target = redoTarget(messages(), messageID)
+        if (target.kind === "absent") {
+          toast.show({
+            message: "Cannot redo: the revert boundary is not in the loaded messages.",
+            variant: "error",
+          })
+          return
+        }
+        if (target.kind === "newest") {
           void sdk.client.session.unrevert({
             sessionID: route.sessionID,
           })
@@ -763,8 +774,9 @@ export function Session() {
         }
         void sdk.client.session.revert({
           sessionID: route.sessionID,
-          messageID: message.id,
+          messageID: target.message.id,
         })
+        // kilocode_change end
       },
     },
     {
@@ -1021,13 +1033,13 @@ export function Session() {
       title: "Rate last assistant message helpful",
       value: "messages.feedback.up",
       category: "Session",
-      run: () => submitFeedback("up", dialog, { toast, session, messages }),
+      run: () => submitFeedback("up", dialog, { toast, session, messages, client: sdk.client }),
     },
     {
       title: "Rate last assistant message not helpful",
       value: "messages.feedback.down",
       category: "Session",
-      run: () => submitFeedback("down", dialog, { toast, session, messages }),
+      run: () => submitFeedback("down", dialog, { toast, session, messages, client: sdk.client }),
     },
     // kilocode_change end
     {
@@ -1432,6 +1444,9 @@ export function Session() {
               </scrollbox>
               <box flexShrink={0}>
                 {/* kilocode_change start */}
+                <Show when={sync.policy.error(route.sessionID)}>
+                  {(error) => <KiloPolicyErrorCard message={error().message} />}
+                </Show>
                 <GoalRow sessionID={route.sessionID} />
                 <Show when={permissions().length > 0}>
                   <PermissionPrompt
@@ -2168,6 +2183,7 @@ function InlineTool(props: {
   )
 
   const failed = createMemo(() => Boolean(error() && !denied()))
+  const policyError = createMemo(() => organizationError(error()) || Boolean(error()?.includes("specified a rule"))) // kilocode_change
   const clickable = createMemo(() => Boolean(props.onClick || failed()))
   // kilocode_change - explain why the call was auto-approved or denied
   const approvalNote = createMemo(() => describeApproval(stateMetadata(props.part.state)))
@@ -2189,7 +2205,7 @@ function InlineTool(props: {
       failed={failed()}
       denied={Boolean(denied())}
       error={error()}
-      errorExpanded={errorExpanded()}
+      errorExpanded={errorExpanded() || policyError()} // kilocode_change
       complete={props.complete}
       pending={props.pending}
       failure={props.failure}
@@ -2288,11 +2304,13 @@ export function InlineToolRow(props: {
           </Show>
         </Match>
       </Switch>
-      <Show when={props.failed && props.errorExpanded}>
+      {/* kilocode_change start - show denied local-rule details alongside the badge */}
+      <Show when={(props.failed || props.denied) && props.errorExpanded}>
         <box paddingLeft={INLINE_TOOL_ICON_WIDTH}>
           <text fg={props.errorColor}>{props.error}</text>
         </box>
       </Show>
+      {/* kilocode_change end */}
     </box>
   )
 }

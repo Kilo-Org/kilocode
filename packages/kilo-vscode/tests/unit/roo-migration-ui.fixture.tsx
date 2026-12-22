@@ -110,7 +110,7 @@ const catalog = {
   mcpServers: [{ name: "Unsupported server", type: "stdio" }],
   customModes: [{ name: "Unsupported mode", slug: "unsupported" }],
   defaultModel: { provider: "unsupported", model: "unsupported" },
-  settings: { language: "de", autoApprovalEnabled: true, autocomplete: { enableAutoTrigger: true } },
+  settings: { language: "de", autoApprovalEnabled: true },
 }
 
 assert.equal(requests().length, 0)

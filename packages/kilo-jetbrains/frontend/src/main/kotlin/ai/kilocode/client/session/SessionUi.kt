@@ -23,6 +23,7 @@ import ai.kilocode.client.plugin.KiloDocs
 import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.board.SessionBoardDialog
 import ai.kilocode.client.session.model.FileAttachment
+import ai.kilocode.client.session.model.Message
 import ai.kilocode.client.session.model.Notice
 import ai.kilocode.client.session.model.PromptAttachment
 import ai.kilocode.client.session.model.SessionModelEvent
@@ -66,8 +67,10 @@ import ai.kilocode.client.session.ui.attachment.ensureAttachmentEditorKind
 import ai.kilocode.client.session.ui.attachment.isEmbeddedAttachment
 import ai.kilocode.client.agentManager.worktree.GithubIntegrationListener
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
+import ai.kilocode.client.session.ui.header.BackgroundAgentToolbar
 import ai.kilocode.client.session.ui.header.BranchDock
 import ai.kilocode.client.session.ui.header.SessionHeaderPanel
+import ai.kilocode.client.session.ui.header.TodoToolbar
 import ai.kilocode.client.session.ui.selection.SessionContextMenu
 import ai.kilocode.client.session.ui.selection.SessionHoverCopyOverlay
 import ai.kilocode.client.session.ui.selection.SessionSelection
@@ -75,6 +78,7 @@ import ai.kilocode.client.session.ui.search.SessionSearch
 import ai.kilocode.client.session.ui.search.SessionSearchKeys
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionEditorStyleTarget
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.held
 import ai.kilocode.client.ui.layout.HAlign
 import ai.kilocode.client.ui.layout.Stack
@@ -200,6 +204,23 @@ class SessionUi(
     // not treat the *previous* turn's message as confirmation, and a revert removes a message, so a
     // count baseline would be permanently too high for the next send.
     private var pendingSend: Set<String>? = null
+    private var pendingMessage: String? = null
+    // The backend persists queued user messages before their turns start. Release the retained draft
+    // on persistence, but keep their to-do dismissal pending until an assistant message starts the turn.
+    private var pendingQueued = false
+    private val queuedTodos = mutableSetOf<String>()
+    private var historyReady = false
+    private data class Handoff(
+        val message: String,
+        val text: String,
+        val select: PromptSelection,
+        val title: String?,
+        val automatic: Boolean,
+        val started: (String) -> Unit,
+        val confirmed: () -> Unit,
+    )
+    private var handoff: Handoff? = null
+    private var handing: String? = null
     private val flushMs =
         Registry.intValue("kilo.session.flushMs", EVENT_FLUSH_MS.toInt())
             .takeIf { it > 0 }
@@ -252,6 +273,10 @@ class SessionUi(
     private lateinit var header: SessionHeaderPanel
 
     private var dock: BranchDock? = null
+
+    private var agentToolbar: BackgroundAgentToolbar? = null
+
+    private var todoToolbar: TodoToolbar? = null
 
     private var bottom: JComponent? = null
 
@@ -345,6 +370,7 @@ class SessionUi(
     override val git: Boolean get() = !hosted && branch.let { it != null && it.availability != GhAvailability.GIT_MISSING }
 
     override val auto: Boolean get() = controller.autoApprove
+    override val automatic: Boolean get() = controller.automatic
 
     /**
      * Whether this surface offers forking at all. Decided per surface rather than per session, so the
@@ -384,7 +410,14 @@ class SessionUi(
     @RequiresEdt
     override fun setAuto(value: Boolean) {
         controller.setAutoApprove(value)
-        prompt.setAutoApprove(controller.autoApprove)
+        syncApproval()
+    }
+
+    @RequiresEdt
+    private fun syncApproval() {
+        prompt.setAutoApprove(auto, automatic, controller.restriction)
+        val state = controller.model.state as? SessionState.AwaitingPermission ?: return
+        if (permission.isVisible) permission.show(state.permission, automatic)
     }
 
     @RequiresEdt
@@ -489,6 +522,10 @@ class SessionUi(
 
     internal val promptFocusedComponent: JComponent get() = if (readonly) scroll.component else prompt.defaultFocusedComponent
 
+    /** Automatic startup may only replace a blank composer with no draft or pending submission. */
+    @RequiresEdt
+    internal fun replaceable(): Boolean = id == null && !readonly && !prompt.hasInput()
+
     /**
      * Sends [text] as the session's first message. Used by the New Worktree flow to auto-start a
      * session with the prompt typed in the dialog, routing through the same path as a typed prompt.
@@ -502,12 +539,77 @@ class SessionUi(
         clearDraft: Boolean = true,
         injectedTitle: String? = null,
     ) {
-        if (readonly) return
-        if (text.isBlank()) return
+        if (readonly || text.isBlank()) return
+        if (handoff?.automatic == true || handing != null) return
         // Seed the session's agent/model/reasoning so the pickers and later turns reflect the pick,
         // then send the first turn carrying it too (so it applies before workspace-ready resolves).
-        select?.let { controller.applySelection(it) }
+        select?.let {
+            controller.applySelection(it)
+            handoff = handoff?.copy(select = it)
+        }
+        prompt.retainSubmission(text)
         sendPrompt(text, emptyList(), select, clearDraft, injectedTitle)
+    }
+
+    /** Reconcile an initial prompt against history before sending or offering an explicit retry. */
+    @Suppress("LongParameterList") // Keep the worktree boundary's correlation and lifecycle callbacks explicit.
+    @RequiresEdt
+    internal fun handoffPrompt(
+        text: String,
+        select: PromptSelection,
+        message: String,
+        automatic: Boolean,
+        injectedTitle: String?,
+        started: (String) -> Unit,
+        confirmed: () -> Unit,
+    ): Boolean {
+        if (disposed || readonly || text.isBlank()) return false
+        if (handoff?.message != message) {
+            controller.applySelection(select)
+            handoff = Handoff(message, text, select, injectedTitle, automatic, started, confirmed)
+            prompt.retainSubmission(text)
+            if (!automatic || controller.model.state is SessionState.Error) prompt.restoreLastSubmission()
+            syncHandoff()
+        }
+        return true
+    }
+
+    @RequiresEdt
+    private fun syncHandoff() {
+        val item = handoff ?: return
+        val message = controller.model.message(item.message)
+        if (message?.info?.role == "user" && !controller.model.isOptimistic(item.message)) {
+            handoff = null
+            handing = null
+            prompt.clearLastSubmission()
+            prompt.discardRestoredSubmission()
+            item.confirmed()
+            return
+        }
+        val ready = historyReady && loaded != null
+        val failed = controller.model.state is SessionState.Error
+        if (item.automatic && (ready || failed)) {
+            handoff = item.copy(automatic = false)
+            // Failed reconciliation and client-only actions both require an explicit user gesture.
+            val action = completion.clientAction(item.text)
+            if (failed || action != null) prompt.restoreLastSubmission()
+            if (!failed && action == null) {
+                sendPrompt(item.text, emptyList(), item.select, clearDraft = false, injectedTitle = item.title)
+            }
+        }
+    }
+
+    @RequiresEdt
+    private fun retainSelection() {
+        val item = handoff ?: return
+        val state = controller.model
+        val key = state.model
+        handoff = item.copy(select = PromptSelection(
+            state.agent,
+            key?.substringBefore('/'),
+            key?.substringAfter('/'),
+            state.variant,
+        ))
     }
 
     @RequiresEdt
@@ -579,8 +681,14 @@ class SessionUi(
         messageBody.revalidate()
     }
 
+    internal fun agentToolbar(): BackgroundAgentToolbar? = agentToolbar
+
+    internal fun todoToolbar(): TodoToolbar? = todoToolbar
+
     internal fun setModalContent(content: JComponent?, maxW: (() -> Int)? = null, focus: (() -> JComponent)? = null) {
         modalFocus = if (content == null) null else focus
+        if (content != null) agentToolbar?.closePopup()
+        if (content != null) todoToolbar?.closePopup()
         root.setModalContent(content, maxW)
     }
 
@@ -650,6 +758,8 @@ class SessionUi(
                         dismissed = failure
                         messageBody.setPreparationFailure(null)
                         controller.retryPreparation(failure)
+                    } else if (controller.canRetryTerminal()) {
+                        controller.retryTerminal()
                     } else if (controller.canRetryLoad()) {
                         controller.retryLoad()
                     } else {
@@ -660,7 +770,7 @@ class SessionUi(
             retryable = {
                 val failure = messageBody.preparationFailure()
                 if (failure != null) controller.canRetryPreparation(failure)
-                else controller.canRetry() || controller.canRetryLoad()
+                else controller.canRetryTerminal() || controller.canRetry() || controller.canRetryLoad()
             },
             dismiss = if (readonly) null else {
                 {
@@ -716,9 +826,24 @@ class SessionUi(
             compactVisible = { manager?.supportsCompact != false },
             boardVisible = { board },
             onShowBoard = ::showBoard,
-            onOpenSubagent = ::openSubagent,
             onJumpTimeline = { message, part -> jumpTimeline(message, part) },
         )
+        if (!hosted && !hostedRef) {
+            // A read-only subagent transcript stays interactive for Open all: a subagent can start its
+            // own background tasks when its task permission allows it, and VS Code lists those in the
+            // subagent's own view. The readonly flag hides stop actions while keeping row navigation.
+            agentToolbar = BackgroundAgentToolbar(
+                readonly = readonly,
+                onOpen = ::openSubagent,
+                onCancel = controller::cancelBackgroundAgent,
+                onCancelAll = { jobs -> jobs.forEach(controller::cancelBackgroundAgent) },
+                onClear = controller::clearBackgroundAgents,
+                avatarColor = { id -> AgentAvatarIdentity.palette(controller.model.childSessions())[id] },
+            ).also { it.update(controller.model.backgroundAgents) }
+        }
+        todoToolbar = TodoToolbar(::openSubagent).also {
+            it.update(controller.model.todos, controller.model.backgroundAgents)
+        }
         if (!readonly && showBranchDock()) {
             val owner = manager
             val newWorktree = if (owner?.supportsNewWorktree == true) owner::newWorktree else null
@@ -731,6 +856,8 @@ class SessionUi(
                 onMove = move,
                 onNewWorktree = newWorktree,
                 header = owner?.hostedInEditorTab != true,
+                agents = agentToolbar,
+                todos = todoToolbar,
             )
         }
 
@@ -786,31 +913,25 @@ class SessionUi(
             scope = cs,
             focusFallback = { if (!readonly && this::prompt.isInitialized) prompt else messageBody },
         )
-        connection = ConnectionPanel(this, controller)
-        // The banner reports a broken session, so it owns the pointer where it sits: the transcript
-        // under it must not stay hovered and keep a popup open behind it.
-        root.addOverlay(connection, blocks = true) { pane, child ->
-            val size = child.preferredSize
+        val banner = prompt.banner
+        connection = ConnectionPanel(this, controller, banner)
+        // The banner owns the pointer where it sits so the transcript can't keep a hover popup
+        // open behind it when it appears.
+        root.addOverlay(banner, blocks = true) { pane, _ ->
+            val gap = SessionUiStyle.View.contentGap()
             if (readonly) {
-                val gap = SessionUiStyle.View.contentGap()
-                return@addOverlay java.awt.Rectangle(
-                    gap,
-                    pane.height - size.height - gap,
-                    (pane.width - gap * 2).coerceAtLeast(0),
-                    size.height,
-                )
+                val wide = (pane.width - gap * 2).coerceAtLeast(0)
+                val height = banner.preferredHeight(wide).coerceAtMost((pane.height - gap).coerceAtLeast(0))
+                return@addOverlay Rectangle(gap, pane.height - height - gap, wide, height)
             }
             val point = SwingUtilities.convertPoint(prompt.parent ?: root.content, prompt.x, prompt.y, pane)
-            val gap = SessionUiStyle.View.contentGap()
             val wide = (prompt.width - gap * 2).coerceAtLeast(0)
             // Anchor above the whole bottom container (dock + prompt) so the banner floats over the
             // dock rather than covering it; fall back to the prompt when there is no dock.
             val anchor = bottom ?: prompt
             val topY = SwingUtilities.convertPoint(anchor.parent ?: root.content, anchor.x, anchor.y, pane).y
-            // Fix the banner width before measuring so its word-wrapped detail height is known.
-            child.setSize(wide, child.height)
-            val height = child.preferredSize.height.coerceAtMost((topY - gap).coerceAtLeast(0))
-            java.awt.Rectangle(
+            val height = banner.preferredHeight(wide).coerceAtMost((topY - gap).coerceAtLeast(0))
+            Rectangle(
                 point.x + gap,
                 topY - height - gap,
                 wide,
@@ -871,25 +992,74 @@ class SessionUi(
                 }
                 container.next(row)
             }
+            // Linked-worktree tabs show no branch dock. Keep the session controls in one fallback row
+            // above the prompt instead of hiding background-agent or to-do progress.
+            if (dock == null) {
+                sessionToolbar(tab)?.let(container::next)
+            }
             container.next(aligned)
             bottom = container
             root.content.add(container, BorderLayout.SOUTH)
+        } else {
+            // Read-only transcripts have no composer, so read-only session controls get their own row
+            // pinned below the transcript and appear only while they have content.
+            sessionToolbar(manager?.hostedInEditorTab == true)?.let {
+                root.content.add(it, BorderLayout.SOUTH)
+            }
         }
         add(root, BorderLayout.CENTER)
     }
 
+    @RequiresEdt
+    private fun sessionToolbar(tab: Boolean): JComponent? {
+        val controls = listOfNotNull(agentToolbar, todoToolbar)
+        if (controls.isEmpty()) return null
+        val tools = Stack.fitHorizontal(UiStyle.Gap.sm()).apply { controls.forEach(::next) }
+        val slot = tools.align(HAlign.CENTER, VAlign.CENTER)
+        val row = if (tab) {
+            slot.align(
+                HAlign.CENTER,
+                VAlign.FIT,
+                maxW = { SessionUiStyle.SessionLayout.readableWidth(slot, style.transcriptFont) },
+            )
+        } else {
+            slot
+        }
+        fun sync() {
+            val visible = controls.any { it.isVisible }
+            slot.isVisible = visible
+            row.isVisible = visible
+            row.revalidate()
+            row.repaint()
+        }
+        agentToolbar?.onDockChange = ::sync
+        todoToolbar?.onVisibilityChange = ::sync
+        sync()
+        return row
+    }
+
     private fun bindUi() {
         if (!readonly) {
-            prompt.mode.onSelect = { item -> controller.selectAgent(item.id) }
+            prompt.mode.onSelect = { item ->
+                controller.selectAgent(item.id)
+                retainSelection()
+            }
             prompt.model.onSelect = { item ->
                 prompt.setAttachmentEnabled(item.attachment)
                 controller.selectModel(item.provider, item.id)
+                retainSelection()
             }
-            prompt.reasoning.onSelect = { item -> controller.selectVariant(item.id) }
-            prompt.onReset = { controller.clearModelOverride() }
+            prompt.reasoning.onSelect = { item ->
+                controller.selectVariant(item.id)
+                retainSelection()
+            }
+            prompt.onReset = {
+                controller.clearModelOverride()
+                retainSelection()
+            }
             prompt.onChange = { scroll.refresh() }
             prompt.onAutoApproveToggle = ::setAuto
-            prompt.setAutoApprove(controller.autoApprove)
+            syncApproval()
             if (!hosted && !hostedRef) startMcpAuthTracking()
             prompt.model.favorites = { app.favorites.value }
             prompt.model.onFavoriteToggle = { item ->
@@ -947,6 +1117,7 @@ class SessionUi(
                     prompt.reasoning.setItems(m.variants.map { ReasoningPicker.Item(it, variantTitle(it)) }, m.variant)
                     prompt.setResetVisible(m.modelOverride)
                     prompt.setReady(m.isReady())
+                    syncHandoff()
                     prompt.refreshHighlights()
                     if (!hosted && !hostedRef) cs.launch { service<KiloMcpAuthService>().refresh(workspace.directory) }
                 }
@@ -971,14 +1142,18 @@ class SessionUi(
 
                 is SessionControllerEvent.AppChanged -> {
                     if (readonly) return@addListener
+                    syncApproval()
                     prompt.setReady(controller.model.isReady())
+                    syncHandoff()
                     // Config carries the Swarm toggle, so the entry points follow it without a restart.
                     refreshBoard()
                 }
 
                 is SessionControllerEvent.WorkspaceChanged -> {
                     if (readonly) return@addListener
+                    syncApproval()
                     prompt.setReady(controller.model.isReady())
+                    syncHandoff()
                 }
 
                 is SessionControllerEvent.RecentsChanged -> {
@@ -1003,19 +1178,29 @@ class SessionUi(
 
                 is SessionModelEvent.MessageAdded -> {
                     confirmPendingSend()
+                    confirmQueuedTodo(event.info, hosted || hostedRef)
                     syncDock()
                     refreshBoardIfEmpty()
                 }
 
-                is SessionModelEvent.MessageUpdated -> confirmPendingSend()
+                is SessionModelEvent.MessageUpdated -> {
+                    confirmPendingSend()
+                    confirmQueuedTodo(event.info, false)
+                }
 
                 is SessionModelEvent.MessageRemoved,
                 is SessionModelEvent.HistoryLoaded,
                 is SessionModelEvent.Cleared -> {
+                    if (event is SessionModelEvent.HistoryLoaded) historyReady = true
+                    agentToolbar?.update(controller.model.backgroundAgents)
+                    todoToolbar?.update(controller.model.todos, controller.model.backgroundAgents)
                     // A reload can surface the pending send's own message without a MessageAdded,
                     // so re-check here too; otherwise the retained draft would linger until the
                     // next submit.
                     confirmPendingSend()
+                    if (event is SessionModelEvent.MessageRemoved) queuedTodos.remove(event.id)
+                    if (event is SessionModelEvent.Cleared) queuedTodos.clear()
+                    confirmQueuedTodo()
                     syncDock()
                     // Covers opening a session with an existing board, and this session's own first
                     // board post; a subagent's post is caught by the busy->idle probe instead.
@@ -1035,10 +1220,15 @@ class SessionUi(
                 is SessionModelEvent.ContentUpdated,
                 is SessionModelEvent.ContentRemoved,
                 is SessionModelEvent.DiffUpdated,
-                is SessionModelEvent.TodosUpdated,
-                is SessionModelEvent.BackgroundAgentsUpdated,
                 is SessionModelEvent.HeaderUpdated,
                 is SessionModelEvent.Compacted -> Unit
+
+                is SessionModelEvent.BackgroundAgentsUpdated -> {
+                    agentToolbar?.update(event.agents)
+                    todoToolbar?.update(controller.model.todos, event.agents)
+                }
+
+                is SessionModelEvent.TodosUpdated -> todoToolbar?.update(event.todos, controller.model.backgroundAgents)
             }
         }
     }
@@ -1104,6 +1294,8 @@ class SessionUi(
             } else {
                 popup.hideAll()
                 promptRail.hideAll()
+                agentToolbar?.closePopup()
+                todoToolbar?.closePopup()
             }
         }
 
@@ -1144,8 +1336,12 @@ class SessionUi(
         })
     }
 
+    @RequiresEdt
     private fun onSessionLoaded(show: Boolean) {
         loaded = show
+        // History resolves preferences after HistoryLoaded; retain the handoff's latest explicit picks.
+        handoff?.let { controller.applySelection(it.select) }
+        syncHandoff()
         if (!this::scroll.isInitialized) return
         finishOpen(show)
     }
@@ -1193,18 +1389,36 @@ class SessionUi(
     ) {
         if (readonly) return
         if (text.isBlank() && files.isEmpty()) return
+        val item = handoff
+        if (item != null && (item.automatic || handing == item.message)) return
+        handing = item?.message
         val follow = scroll.following()
         val action = completion.clientAction(text)
         if (action != null) {
+            item?.started?.invoke(text)
             if (clearDraft) prompt.clear()
-            action.action()
+            runCatching { action.action() }.onFailure {
+                handing = null
+                // Restoring can create an editor, which needs the IDE event queue's write-intent lock.
+                ApplicationManager.getApplication().invokeLater {
+                    if (!disposed) prompt.restoreLastSubmission()
+                }
+            }.getOrThrow()
+            handoff = null
+            handing = null
+            prompt.clearLastSubmission()
+            item?.confirmed?.invoke()
             scroll.followBottom(follow)
             return
         }
         val command = completion.serverCommand(text)
         if (command != null) {
+            pendingSend = userMessageIds()
+            pendingMessage = item?.message
+            pendingQueued = controller.model.state.isBusy()
+            item?.started?.invoke(text)
             if (clearDraft) prompt.clear()
-            controller.command(command.first, command.second, files)
+            controller.command(command.first, command.second, files, select, item?.message)
             scroll.followBottom(follow)
             return
         }
@@ -1240,11 +1454,14 @@ class SessionUi(
             // the transcript already). A queued send baselines the in-flight turn's message, so that
             // turn cannot be mistaken for confirmation of this one.
             pendingSend = userMessageIds()
+            pendingQueued = controller.model.state.isBusy()
             if (preparationFailure != null) {
                 preparationFailure = null
                 messageBody.setPreparationFailure(null)
             }
-            controller.prompt(text, allFiles, editor?.context, select, injectedTitle)
+            pendingMessage = item?.message
+            item?.started?.invoke(text)
+            controller.prompt(text, allFiles, editor?.context, select, injectedTitle, item?.message)
             scroll.followBottom(follow)
         }
     }
@@ -1263,10 +1480,51 @@ class SessionUi(
      */
     @RequiresEdt
     private fun confirmPendingSend() {
+        syncHandoff()
         val baseline = pendingSend ?: return
-        if (userMessageIds().all { it in baseline }) return
+        val message = pendingMessage
+        val candidate = if (message == null) {
+            controller.model.messages().firstOrNull {
+                it.info.role == "user" && it.info.id !in baseline && !controller.model.isOptimistic(it.info.id)
+            }?.info?.id
+        } else {
+            controller.model.message(message)?.takeIf {
+                it.info.role == "user" && !controller.model.isOptimistic(message)
+            }?.info?.id
+        }
+        if (candidate == null) return
+        if (pendingQueued) queuedTodos.add(candidate) else todoToolbar?.dismissCompleted()
+        pendingQueued = false
         pendingSend = null
+        pendingMessage = null
         prompt.clearLastSubmission()
+    }
+
+    @RequiresEdt
+    private fun confirmQueuedTodo() {
+        val id = controller.model.messages().firstNotNullOfOrNull { message ->
+            message.info.parentID?.takeIf { message.info.role == "assistant" && it in queuedTodos }
+        } ?: return
+        queuedTodos.remove(id)
+        todoToolbar?.dismissCompleted()
+    }
+
+    @RequiresEdt
+    private fun confirmQueuedTodo(message: Message, fallback: Boolean) {
+        if (message.info.role != "assistant") return
+        val parent = message.info.parentID?.takeIf { it.isNotBlank() }
+        if (parent != null) {
+            if (queuedTodos.remove(parent)) todoToolbar?.dismissCompleted()
+            return
+        }
+        // A hosted delta can announce a provisional assistant before Cloud supplies parentID. Only
+        // consume the oldest queued marker if this first announcement actually hides completed work.
+        if (!fallback) return
+        val id = queuedTodos.firstOrNull() ?: return
+        val toolbar = todoToolbar ?: return
+        val visible = toolbar.isVisible
+        toolbar.dismissCompleted()
+        if (visible && !toolbar.isVisible) queuedTodos.remove(id)
     }
 
     @RequiresEdt
@@ -1702,6 +1960,7 @@ class SessionUi(
         return "scheme=$scheme chars=${url.length} embedded=${isEmbeddedAttachment(url)}"
     }
 
+    @RequiresEdt
     private fun onStateChanged(state: SessionState) {
         if (disposed) return
         val busy = state.isBusy()
@@ -1724,6 +1983,7 @@ class SessionUi(
         // that is confirmed (see the turn-open branch below). A genuine failure never persists a
         // message, so its draft stays put.
         if (pendingSend != null && state is SessionState.Error) {
+            handing = null
             prompt.restoreLastSubmission()
         }
         // A restored draft is a duplicate only once this send's own message landed. That is exactly
@@ -1734,9 +1994,11 @@ class SessionUi(
         if (state is SessionState.Busy && pendingSend == null) prompt.discardRestoredSubmission()
         prompt.setBusy(busy)
         dock?.setBusy(busy)
+        todoToolbar?.setBusy(busy)
         load.setState(state)
         scroll.setQuestionPending(questionPending(state))
         scroll.show(body(state))
+        syncHandoff()
         manager?.activityChanged()
         refresh()
     }
@@ -1779,6 +2041,8 @@ class SessionUi(
         load.applyStyle(style)
         header.applyStyle(style)
         dock?.applyStyle(style)
+        agentToolbar?.applyStyle(style)
+        todoToolbar?.applyStyle(style)
         prompt.applyStyle(style)
         connection.applyStyle(style)
         scroll.applyStyle(style)
@@ -1895,6 +2159,8 @@ class SessionUi(
         issuesJob?.cancel()
         hide.stop()
         popup.hideAll()
+        agentToolbar?.closePopup()
+        todoToolbar?.closePopup()
         if (this::promptRail.isInitialized) promptRail.hideAll()
         if (this::search.isInitialized) Disposer.dispose(search)
         modalFocus = null

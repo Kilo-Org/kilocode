@@ -519,6 +519,25 @@ describe("mapSSEEventToWebviewMessage", () => {
     }
   })
 
+  it("preserves the managed approval capability from live events", () => {
+    const event: EventPermissionAsked = {
+      type: "permission.asked",
+      properties: {
+        id: "p1",
+        sessionID: "s1",
+        permission: "bash",
+        patterns: ["git status"],
+        metadata: { rules: ["git *"] },
+        always: [],
+        managed: { revision: 3 },
+      },
+    }
+    expect(mapSSEEventToWebviewMessage(event, "s1")).toMatchObject({
+      type: "permissionRequest",
+      permission: { id: "p1", managed: { revision: 3 } },
+    })
+  })
+
   it("defaults patterns to [] when not provided in permission.asked", () => {
     const event: EventPermissionAsked = {
       type: "permission.asked",

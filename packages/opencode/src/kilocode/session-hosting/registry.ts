@@ -6,12 +6,6 @@ export interface Registry {
   readonly register: (provider: Provider) => void
   readonly get: (id: ProviderID) => Provider | undefined
   readonly require: (id: ProviderID) => Effect.Effect<Provider, HostedFailure>
-  /**
-   * The provider explicitly marked as default, and only while it reports
-   * itself available. There is no fallback provider and no local fallback, so
-   * a signed-out provider yields `undefined` rather than a silent alternative.
-   */
-  readonly default: Effect.Effect<Provider | undefined>
 }
 
 export function create(initial: readonly Provider[] = []): Registry {
@@ -38,16 +32,7 @@ export function create(initial: readonly Provider[] = []): Registry {
     )
   }
 
-  const pick = Effect.gen(function* () {
-    for (const provider of providers) {
-      if (provider.default !== true) continue
-      const availability = yield* provider.availability
-      if (availability.state === "available") return provider
-    }
-    return undefined
-  })
-
   for (const provider of initial) register(provider)
 
-  return { providers, register, get, require, default: pick }
+  return { providers, register, get, require }
 }

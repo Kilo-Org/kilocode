@@ -8,10 +8,11 @@ import * as Fence from "@/server/shared/fence"
 import { getWorkspaceRouteSessionID, isLocalWorkspaceRoute, workspaceProxyURL } from "@/server/shared/workspace-routing"
 import { forkTargetDirectory } from "@/kilocode/server/routes/fork-routing" // kilocode_change - fork honors explicit target directory
 import { HostedRouting, type Routed } from "@/kilocode/server/routes/hosted-routing" // kilocode_change - opaque hosted attachments
+import { isLocalAccountRoute } from "@/kilocode/account/local-routing" // kilocode_change - managed account lifecycle stays local
 import { NotFoundError } from "@/storage/storage"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Context, Data, Effect, Layer, Option, Schema } from "effect"
-import { HttpClient, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
+import { HttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http" // kilocode_change
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
 import * as Socket from "effect/unstable/socket/Socket"
 import { InvalidRequestError } from "../errors"
@@ -171,6 +172,21 @@ function planRequest(
 ): Effect.Effect<RequestPlan, never, Workspace.Service> {
   return Effect.gen(function* () {
     const url = requestURL(request)
+    // kilocode_change start - account routes resolve against the local CLI before hosted attachment precedence, workspace lookup and remote forwarding; the router match identifies escaped dynamic ids exactly
+    const route = Option.getOrUndefined(yield* Effect.serviceOption(HttpRouter.RouteContext))
+    if (
+      isLocalAccountRoute(
+        request.method,
+        url.pathname,
+        route ? { path: route.route.path, params: route.params } : undefined,
+      )
+    ) {
+      return RequestPlan.Local({
+        directory: defaultDirectory(request, url),
+        workspaceID: configuredWorkspaceID(),
+      })
+    }
+    // kilocode_change end
     // kilocode_change start - an opaque hosted attachment takes precedence over Workspace lookup and local/forward classification
     const hosted = yield* HostedRouting.resolve(request, url)
     if (hosted) {
@@ -203,6 +219,12 @@ function planRequest(
   })
 }
 
+// kilocode_change start - forwarding accepts evidence from local execution only
+function isTelemetryCapture(request: HttpServerRequest.HttpServerRequest, url: URL) {
+  return request.method === "POST" && url.pathname === "/telemetry/capture"
+}
+// kilocode_change end
+
 function routeWorkspace<E>(
   client: HttpClient.HttpClient,
   effect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, WorkspaceRouteContext>,
@@ -221,7 +243,12 @@ function routeWorkspace<E>(
         ),
       ),
     MissingWorkspace: ({ workspaceID }) => Effect.succeed(missingWorkspaceResponse(workspaceID)),
-    Remote: ({ request, workspace, target, url }) => proxyRemote(client, request, workspace, target, url),
+    // kilocode_change start - do not proxy local telemetry to a remote workspace
+    Remote: ({ request, workspace, target, url }) =>
+      isTelemetryCapture(request, url)
+        ? Effect.succeed(HttpServerResponse.jsonUnsafe(false))
+        : proxyRemote(client, request, workspace, target, url),
+    // kilocode_change end
     Hosted: ({ plan, request }) => HostedRouting.respond(plan, request), // kilocode_change - opaque hosted attachment
     Local: ({ directory, workspaceID }) =>
       effect.pipe(Effect.provideService(WorkspaceRouteContext, WorkspaceRouteContext.of({ directory, workspaceID }))),
@@ -238,7 +265,13 @@ function routeHttpApiWorkspace<E>(
 > {
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
-    const sessionID = getWorkspaceRouteSessionID(requestURL(request))
+    // kilocode_change start - do not resolve or forward hosted capture destinations
+    const url = requestURL(request)
+    if (isTelemetryCapture(request, url) && HostedRouting.attachmentID(url, request.headers)) {
+      return HttpServerResponse.jsonUnsafe(false)
+    }
+    const sessionID = getWorkspaceRouteSessionID(url)
+    // kilocode_change end
     const session = sessionID
       ? yield* Session.Service.use((svc) => svc.get(sessionID)).pipe(
           Effect.catchIf(

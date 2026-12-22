@@ -1,16 +1,16 @@
-import { Auth } from "@/auth"
+import { AccountError, HostedScopes } from "@/kilocode/account/uts"
+import { MAX_CLOUD_AGENT_RESPONSE_BYTES } from "@/kilocode/cloud/response-json"
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import type { HostedSessionID, NativeRequest } from "@/kilocode/session-hosting/types"
 import { expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { testEffect } from "../../lib/effect"
+import { testHostedEnv } from "./hosted-account-fixture"
 
 const it = testEffect(Layer.empty)
 
 const SESSION = "ses_00000000000000000000000001"
 const OTHER = "ses_00000000000000000000000002"
-const TOKEN = "kilo-test-bearer-value"
-const CONTROL = "kilo-test-control-value"
 
 type Call = { method: string; path: string; search: URLSearchParams; auth: string | null; body: string }
 
@@ -21,9 +21,6 @@ function harness() {
     port: 0,
     async fetch(request) {
       const url = new URL(request.url)
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
-      }
       calls.push({
         method: request.method,
         path: url.pathname,
@@ -37,15 +34,6 @@ function harness() {
   return { url: `http://127.0.0.1:${server.port}`, calls, stop: () => server.stop(true) }
 }
 
-function auth() {
-  const info = new Auth.Api({ type: "api", key: TOKEN })
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-    all: () => Effect.succeed<Record<string, Auth.Info>>({ kilo: info }),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
 
 const hosted: HostedSessionID = { providerID: PROVIDER, sessionID: SESSION }
 
@@ -65,7 +53,10 @@ function native(path: string, options: { method?: string; query?: string; body?:
 
 it.effect("maps only the proven native allowlist onto the Cloud facade", () => {
   const app = harness()
-  const cloud = kiloCloud({ auth: auth(), env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url } })
+  const cloud = kiloCloud({
+    env: testHostedEnv(app.url),
+    account: async () => ({ userID: "fixture", ingestOwner: "fixture-owner", signal: new AbortController().signal, check() {}, hold: () => () => {}, credential: async (scope) => scope }),
+  })
   return Effect.gen(function* () {
     const route = cloud.route
     if (!route) throw new Error("kilo-cloud must implement native routing")
@@ -121,8 +112,9 @@ it.effect("maps only the proven native allowlist onto the Cloud facade", () => {
       `directory=${encodeURIComponent(`/cloud-agent/sessions/${SESSION}`)}`,
     ])
 
-    // Fresh provider auth: the Worker sees only the exchanged control token.
-    expect(app.calls.map((call) => call.auth)).toEqual(app.calls.map(() => `Bearer ${CONTROL}`))
+    expect(app.calls.map((call) => call.auth)).toEqual(
+      app.calls.map((call) => `Bearer ${call.method === "GET" ? HostedScopes.read : HostedScopes.write}`),
+    )
     expect(app.calls.map((call) => call.body)).toEqual([
       "",
       "",
@@ -144,7 +136,7 @@ it.effect("maps only the proven native allowlist onto the Cloud facade", () => {
 
 it.effect("rejects unsupported and mismatched native requests without a Cloud request", () => {
   const app = harness()
-  const cloud = kiloCloud({ auth: auth(), env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url } })
+  const cloud = kiloCloud({ env: testHostedEnv(app.url) })
   return Effect.gen(function* () {
     const route = cloud.route
     if (!route) throw new Error("kilo-cloud must implement native routing")
@@ -169,16 +161,51 @@ it.effect("rejects unsupported and mismatched native requests without a Cloud re
 })
 
 it.effect("distinguishes credential storage failures from a signed-out provider", () => {
-  const broken = {
-    get: () => Effect.fail(new Auth.AuthError({ message: "disk read failed" })),
-    all: () => Effect.succeed<Record<string, Auth.Info>>({}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-  const cloud = kiloCloud({ auth: broken })
+  const cloud = kiloCloud({
+    account: async () => { throw new AccountError("disk read failed", "store_unavailable") },
+  })
   return Effect.gen(function* () {
     expect(yield* cloud.availability).toMatchObject({ state: "unavailable", reason: "unreachable" })
     const failure = yield* Effect.flip(cloud.list({}))
     expect(failure).toMatchObject({ code: "auth_unavailable", retryable: true })
+  })
+})
+
+it.live("settles oversized native authorization failures and releases the account hold", () => {
+  let active = 0
+  const cloud = kiloCloud({
+    env: testHostedEnv("http://cloud.test"),
+    account: async () => ({
+      userID: "fixture",
+      ingestOwner: "fixture-owner",
+      signal: new AbortController().signal,
+      check() {},
+      hold() {
+        active++
+        return () => {
+          active--
+        }
+      },
+      credential: async (scope) => scope,
+    }),
+    fetch: Object.assign(
+      async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(MAX_CLOUD_AGENT_RESPONSE_BYTES + 1))
+            },
+          }),
+          { status: 403 },
+        ),
+      { preconnect() {} },
+    ),
+  })
+  return Effect.gen(function* () {
+    const route = cloud.route
+    if (!route) throw new Error("kilo-cloud must implement native routing")
+    const error = yield* route(native(`/session/${SESSION}`)).pipe(Effect.flip, Effect.timeout("1 second"))
+    expect(error).toMatchObject({ code: "unauthorized", status: 403 })
+    expect(active).toBe(0)
   })
 })

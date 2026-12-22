@@ -52,26 +52,6 @@ class BackgroundAgentsTest : TestCase() {
         assertEquals(BackgroundAgentStatus.ERROR, rows["error"]!!.status)
     }
 
-    fun `test visible keeps a running agent even if dismissed`() {
-        val agent = agent("job1", status = BackgroundAgentStatus.RUNNING)
-
-        assertTrue(BackgroundAgents.visible(agent, dismissed = setOf("job1")))
-    }
-
-    fun `test visible hides a finished agent once dismissed`() {
-        val agent = agent("job1", status = BackgroundAgentStatus.COMPLETED)
-
-        assertTrue(BackgroundAgents.visible(agent, dismissed = emptySet()))
-        assertFalse(BackgroundAgents.visible(agent, dismissed = setOf("job1")))
-    }
-
-    fun `test visible shows a dismissed job again once it is running`() {
-        // Same job id running again after a previous dismissal — dismissal is not durable.
-        val agent = agent("job1", status = BackgroundAgentStatus.RUNNING)
-
-        assertTrue(BackgroundAgents.visible(agent, dismissed = setOf("job1")))
-    }
-
     fun `test order puts running and waiting agents first, stable within each group`() {
         val done = agent("done1", status = BackgroundAgentStatus.COMPLETED)
         val running = agent("running1", status = BackgroundAgentStatus.RUNNING)

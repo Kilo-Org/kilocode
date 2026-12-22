@@ -5,6 +5,8 @@ import ai.kilocode.rpc.dto.CommandDto
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.MessageErrorDto
+import ai.kilocode.rpc.dto.PolicyDto
 
 class CommandLifecycleTest : SessionControllerTestBase() {
 
@@ -37,6 +39,25 @@ class CommandLifecycleTest : SessionControllerTestBase() {
         assertEquals("ses_test", rpc.commands.single().id)
     }
 
+    fun `test command preserves explicit correlation and selection before workspace defaults resolve`() {
+        val m = controller()
+        edt {
+            m.command(
+                "review", "src/",
+                select = PromptSelection("plan", "kilo", "gpt-5", "high"),
+                messageID = "msg_initial",
+            )
+        }
+        flush()
+
+        val prompt = rpc.commands.single().prompt
+        assertEquals("msg_initial", prompt.messageID)
+        assertEquals("plan", prompt.agent)
+        assertEquals("kilo", prompt.providerID)
+        assertEquals("gpt-5", prompt.modelID)
+        assertEquals("high", prompt.variant)
+    }
+
     fun `test command records telemetry`() {
         appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, config = ConfigDto(model = "kilo/gpt-5"))
         projectRpc.state.value = workspaceReady().copy(commands = listOf(CommandDto("deploy")))
@@ -54,6 +75,23 @@ class CommandLifecycleTest : SessionControllerTestBase() {
         assertEquals("command", message.properties["source"])
         assertEquals("true", message.properties["hasSlashCommand"])
         assertEquals("server", message.properties["slashCommandType"])
+    }
+
+    fun `test refused command shows the policy error and is not replayed on recovery`() {
+        val (m, _, _) = prompted()
+        projectRpc.state.value = workspaceReady().copy(policy = PolicyDto("unavailable"))
+        rpc.refusal = MessageErrorDto("KiloAccountContextError", "Not available", reason = "policy_unavailable")
+        flush()
+        edt { m.command("review", "src/") }
+        flush()
+        val error = m.model.state as SessionState.Error
+        assertTrue(error.policy)
+        assertEquals("Not available", error.message)
+        assertEquals("review", rpc.commands.single().command)
+        projectRpc.state.value = workspaceReady()
+        flush()
+        assertEquals(SessionState.Idle, m.model.state)
+        assertEquals(1, rpc.commands.size)
     }
 
     fun `test command errors set state and telemetry`() {

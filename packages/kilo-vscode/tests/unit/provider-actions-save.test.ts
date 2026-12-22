@@ -1,13 +1,67 @@
 import { describe, expect, it } from "bun:test"
+import { createKiloClient, type PermissionManagedState } from "@kilocode/sdk/v2/client"
 import {
   connectProvider,
   disconnectProvider,
   fetchProviderData,
+  fetchCustomModels,
   resolveStoredKey,
   saveCustomProvider,
 } from "../../src/provider-actions"
 
 type ExistingGlobal = { disabled_providers?: string[]; provider?: Record<string, unknown> }
+
+describe("fetchCustomModels", () => {
+  it("checks Core before opening a credentialed connection and discards stale policy", async () => {
+    const requests: string[] = []
+    let policy: PermissionManagedState = { status: "personal" }
+    let current = true
+    let stale = false
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url)
+        if (url.pathname === "/permission/policy") {
+          expect(url.searchParams.get("directory")).toBe("/project")
+          if (stale) current = false
+          return Response.json(policy)
+        }
+        requests.push(req.headers.get("Authorization") ?? "")
+        return Response.json({ data: [{ id: "test-model" }] })
+      },
+    })
+    const client = createKiloClient({ baseUrl: server.url.origin })
+    const read = () =>
+      fetchCustomModels(
+        client,
+        "/project",
+        () => current,
+        () => ({
+          baseURL: server.url.origin,
+          apiKey: "test-only",
+          providerID: "test",
+          storedKeys: {},
+        }),
+      )
+    try {
+      expect(await read()).toEqual([{ id: "test-model", name: "test-model" }])
+      policy = {
+        status: "active",
+        organization: "org",
+        revision: 2,
+        unrestricted: false,
+        client_configuration: { disable_client_byok: true },
+      }
+      await expect(read()).rejects.toThrow("disables local provider credentials")
+      policy = { status: "personal" }
+      stale = true
+      await expect(read()).rejects.toThrow("needs a verified account")
+      expect(requests).toEqual(["Bearer test-only"])
+    } finally {
+      await server.stop(true)
+    }
+  })
+})
 
 function createCtx(existing: ExistingGlobal = { disabled_providers: [] }, merged: ExistingGlobal = existing) {
   const calls = {
@@ -620,6 +674,26 @@ describe("fetchProviderData", () => {
       expect(calls).toBe(0)
     })
   }
+
+  it("summarizes the managed policy state for transient chat error resolution", async () => {
+    const client = {
+      provider: {
+        list: async () => ({ data: { all: [], connected: [], default: {} } }),
+        auth: async () => ({ data: {} }),
+      },
+      kilo: {
+        authStatus: async () => ({ data: { authenticated: true, type: "oauth", organizationId: "org" } }),
+      },
+      permission: {
+        policy: async () => ({
+          data: { status: "unavailable", organization: "org", reason: "update-required" },
+        }),
+      },
+    } as unknown as Parameters<typeof fetchProviderData>[0]
+
+    const result = await fetchProviderData(client, "/workspace")
+    expect(result.policy).toEqual({ status: "unavailable", reason: "update-required" })
+  })
 
   it.each([false, true])("removes unverified Kilo data without auth context (failure: %s)", async (fail) => {
     const client = {

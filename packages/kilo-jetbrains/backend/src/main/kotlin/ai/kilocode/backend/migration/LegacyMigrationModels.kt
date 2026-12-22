@@ -47,13 +47,6 @@ data class LegacySettings(
     val alwaysAllowModeSwitch: Boolean?,
     val alwaysAllowSubtasks: Boolean?,
     val language: String?,
-    val autocomplete: LegacyAutocompleteSettings?,
-)
-
-data class LegacyAutocompleteSettings(
-    val enableAutoTrigger: Boolean?,
-    val enableSmartInlineTaskKeybinding: Boolean?,
-    val enableChatAutocomplete: Boolean?,
 )
 
 data class LegacyHistoryItem(
@@ -140,7 +133,6 @@ data class MigrationAutoApprovalSelections(
 data class MigrationSettingsSelections(
     val autoApproval: MigrationAutoApprovalSelections,
     val language: Boolean,
-    val autocomplete: Boolean,
 )
 
 data class MigrationSessionSelection(

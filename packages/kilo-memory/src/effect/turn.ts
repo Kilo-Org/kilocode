@@ -25,6 +25,13 @@ export namespace MemoryTurn {
     session: MemoryPorts.SessionPort
     model: MemoryPorts.ModelPort
     memoryModel?: string
+    admit: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A | undefined, E, R>
+  }
+
+  function capture(input: Input, bypassInterval = false) {
+    return input.admit(
+      MemoryCapture.turn({ ...input, reason: bypassInterval ? "completed" : input.reason, bypassInterval }),
+    )
   }
 
   function schedule(input: Input, memory: MemoryService.Interface, root: string) {
@@ -33,15 +40,7 @@ export namespace MemoryTurn {
       MemoryTimers.done(input.sessionID)
       void Effect.runPromise(
         memory.turnLock(input.sessionID).withPermits(1)(
-          MemoryCapture.turn({
-            root: input.root,
-            sessionID: input.sessionID,
-            session: input.session,
-            model: input.model,
-            memoryModel: input.memoryModel,
-            reason: "completed",
-            bypassInterval: true,
-          }).pipe(
+          capture(input, true).pipe(
             // Timer callbacks run outside the caller's Effect environment, so carry the resolved service from close.
             Effect.provideService(MemoryService.Service, memory),
             Effect.catchCause((cause) => Effect.sync(() => MemoryCapture.report(cause))),
@@ -74,14 +73,7 @@ export namespace MemoryTurn {
           )
           if (!info) return
           if (info.parentID) return
-          const result = yield* MemoryCapture.turn({
-            root: input.root,
-            sessionID: input.sessionID,
-            session: input.session,
-            model: input.model,
-            reason: input.reason,
-            memoryModel: input.memoryModel,
-          }).pipe(
+          const result = yield* capture(input).pipe(
             Effect.catchCause((cause) =>
               Effect.sync(() => {
                 MemoryCapture.report(cause)
@@ -96,9 +88,8 @@ export namespace MemoryTurn {
         Effect.catchCause((cause) =>
           Effect.sync(() => MemoryLog.warn("memory turn-close hook failed", { err: brief(cause) })),
         ),
+        // A deferred flush takes its own turnLock/dropLock pair when its timer fires.
+        Effect.ensuring(Effect.sync(() => memory.dropLock(input.sessionID))),
       )
-    // Always release this holder. A deferred flush takes its own turnLock/dropLock pair when its
-    // timer fires, so exclusivity across overlapping closes is preserved by the ref count.
-    yield* Effect.sync(() => memory.dropLock(input.sessionID))
   })
 }

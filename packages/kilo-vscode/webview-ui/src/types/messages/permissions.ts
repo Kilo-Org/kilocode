@@ -38,6 +38,7 @@ export interface PermissionRequest {
   toolName: string
   patterns: string[]
   always: string[]
+  managed?: { revision: number }
   args: Record<string, unknown> & {
     rules?: string[]
     diff?: string

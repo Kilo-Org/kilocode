@@ -6,6 +6,11 @@ import ai.kilocode.backend.app.LoadError
 import ai.kilocode.backend.app.SseEvent
 import ai.kilocode.backend.cli.KiloBackendHttpClients
 import ai.kilocode.backend.cli.KiloCliDataParser
+import ai.kilocode.backend.cli.policy
+import ai.kilocode.backend.cli.ResponseFailure
+import ai.kilocode.backend.cli.bodyName
+import ai.kilocode.backend.cli.bodySummary
+import ai.kilocode.backend.cli.responseFailure
 import ai.kilocode.log.KiloLog
 import ai.kilocode.jetbrains.api.client.DefaultApi
 import ai.kilocode.jetbrains.api.infrastructure.ClientError
@@ -28,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.nio.file.Files
@@ -109,6 +115,7 @@ class KiloBackendWorkspace(
                 val errors = mutableListOf<LoadError>()
 
                 try {
+                    val status = policy(http, port, directory)
                     coroutineScope {
                         launch {
                             val result = fetchWithRetry("providers") { fetchProviders() }
@@ -174,6 +181,7 @@ class KiloBackendWorkspace(
                         commands = cmd!!,
                         skills = sk!!,
                         warnings = warns,
+                        policy = status,
                     )
                     log.info("Workspace data loaded for $directory")
                 } catch (e: CancellationException) {
@@ -215,7 +223,8 @@ class KiloBackendWorkspace(
      * Watch global SSE events that invalidate workspace data.
      *
      * - `global.disposed` — CLI server context torn down, all data stale.
-     * - `server.instance.disposed` — server instance disposed, reload.
+     * - `server.instance.disposed` — the instance for this workspace's directory was disposed;
+     *   another directory's disposal does not invalidate this workspace.
      * - `global.config.updated` — project config changed on disk or via CLI; refresh only
      *   config warnings in-place, without reloading providers/agents/commands/skills.
      *
@@ -233,6 +242,11 @@ class KiloBackendWorkspace(
                             load()
                         }
                         "server.instance.disposed" -> {
+                            val disposed = KiloCliDataParser.extractEventDirectory(event.data)
+                            if (disposed != null && !sameDirectory(disposed, directory)) {
+                                log.debug { "SSE server.instance.disposed for $disposed ignored by workspace $directory" }
+                                return@collect
+                            }
                             log.info("SSE server.instance.disposed — reloading workspace data for $directory")
                             load()
                         }
@@ -252,9 +266,14 @@ class KiloBackendWorkspace(
     private suspend fun refreshWarnings() {
         val current = _state.value
         if (current !is KiloWorkspaceState.Ready) return
+        val status = policy(http, port, directory)
+        if (_state.value !== current) return
+        if (status != current.policy) {
+            load()
+            return
+        }
         val next = warnings()
-        val latest = _state.value
-        if (latest === current) _state.value = current.copy(warnings = next)
+        _state.compareAndSet(current, current.copy(warnings = next))
     }
 
     // ------ fetch methods ------
@@ -267,7 +286,7 @@ class KiloBackendWorkspace(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("Config warnings fetch failed for $directory: ${e.message}", e)
+            logFailure("Config warnings fetch failed for $directory", e)
             emptyList()
         }
     }
@@ -278,7 +297,7 @@ class KiloBackendWorkspace(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("Providers fetch failed: ${e.message}", e)
+            logFailure("Providers fetch failed", e)
             FetchResult.fail("providers", e)
         }
     }
@@ -296,8 +315,7 @@ class KiloBackendWorkspace(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("Agents fetch failed: ${detail(e)}", e)
-            logResponseBody("agents", e)
+            logFailure("Agents fetch failed", e)
             FetchResult.fail("agents", e)
         }
     }
@@ -308,7 +326,7 @@ class KiloBackendWorkspace(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("Commands fetch failed: ${e.message}", e)
+            logFailure("Commands fetch failed", e)
             FetchResult.fail("commands", e)
         }
     }
@@ -326,8 +344,7 @@ class KiloBackendWorkspace(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("Skills fetch failed: ${detail(e)}", e)
-            logResponseBody("skills", e)
+            logFailure("Skills fetch failed", e)
             FetchResult.fail("skills", e)
         }
     }
@@ -349,7 +366,7 @@ class KiloBackendWorkspace(
         val request = Request.Builder().url("http://127.0.0.1:$port$path").get().build()
         http.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw RuntimeException("HTTP ${response.code}: $raw")
+            if (!response.isSuccessful) throw responseFailure(response.code, null, raw)
             return raw
         }
     }
@@ -378,9 +395,19 @@ class KiloBackendWorkspace(
         _state.value = KiloWorkspaceState.Error(message, errors)
     }
 
-    private fun logResponseBody(resource: String, e: Exception) {
-        val body = body(e) ?: return
-        log.warn("$resource response body: $body")
+    /**
+     * Log a failed CLI call with its status and body size. The throwable is passed only when the
+     * call carried no response body and the body did not fail to decode — the formatter otherwise
+     * writes the throwable with its stack trace.
+     */
+    private fun logFailure(message: String, e: Exception) {
+        val line = "$message: ${logDetail(e)}"
+        val bodyOnly = body(e) != null || e is SerializationException || e is ResponseFailure
+        if (bodyOnly) {
+            log.warn(line)
+            return
+        }
+        log.warn(line, e)
     }
 
     private fun error(err: LoadError): String {
@@ -417,10 +444,21 @@ private fun body(e: Exception): String? = when (e) {
     else -> null
 }
 
+/** User-facing detail of a failed call: the status and, when the body carries one, the error name. */
 private fun detail(e: Exception): String? {
-    val body = body(e)
     val status = status(e)
-    if (status != null && !body.isNullOrBlank()) return "HTTP $status: $body"
-    if (status != null) return "HTTP $status: ${e.message}"
+    val name = bodyName(body(e).orEmpty())
+    if (status != null && name != null) return "HTTP $status $name"
+    if (status != null) return "HTTP $status"
+    if (e is SerializationException) return "Response parse error: ${e.javaClass.simpleName}"
     return e.message
+}
+
+/** Status and body size for the log line of a failed call. */
+private fun logDetail(e: Exception): String {
+    if (e is ResponseFailure) return e.summary
+    val status = status(e)
+    val body = body(e)
+    if (status != null && !body.isNullOrBlank()) return "HTTP $status: ${bodySummary(body)}"
+    return detail(e).orEmpty()
 }

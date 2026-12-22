@@ -104,6 +104,19 @@
   margin-right: auto;
 }
 
+/* Without the save bar the error block is the last thing in the panel, so it
+   brings its own bottom inset instead of borrowing the bar's padding. */
+.settings-save-bar-wrap-error-only {
+  padding-bottom: 8px;
+}
+
+/* The dismiss control sits outside the expander header so AT exposes it as its own button. */
+.settings-save-bar-error-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 10px 8px 10px;
+}
+
 /* Save error — mirrors the startup-error-banner style */
 .settings-save-bar-error {
   border: 1px solid var(--vscode-inputValidation-errorBorder, #f14c4c);
@@ -401,4 +414,31 @@
 /* Cards clip their overflow. Some have no padding, so let the ring paint past the card edge. */
 [data-component="card"]:has(.settings-search-flash) {
   overflow-clip-margin: 6px;
+}
+
+.settings-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-notice > [data-component="icon"] {
+  flex: none;
+  color: var(--icon-info-active);
+  margin-top: 2px;
+}
+
+.settings-notice[data-variant="error"] > [data-component="icon"] {
+  color: var(--icon-critical-base);
+}
+
+.settings-notice-message {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-base);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-large);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

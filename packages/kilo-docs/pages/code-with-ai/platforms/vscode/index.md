@@ -16,16 +16,19 @@ The Kilo Code VS Code extension uses the shared Kilo agent runtime while integra
 
 The extension includes its own embedded runtime. No separate Kilo CLI installation is required.
 
+## Kilo v1 after moving to Kilo v2
+
+Once Kilo v2 takes over your machine, the Kilo v1 VS Code extension no longer starts and shows an error saying you have moved to Kilo v2. Select the **Open restore steps** action in the error notification to open [Go back to Kilo v1](/docs/getting-started/restore-v1). Restoring Kilo v1 requires the backup Kilo v2 made when you moved and the steps on that page; the v1 extension does not run again without them.
+
 ## Key Features
 
 Key features include:
 
 - **SolidJS-based UI** — Rebuilt sidebar with a modern component architecture
 - **[JSONC config files](/docs/getting-started/settings)** — Portable settings in `kilo.jsonc` instead of VS Code settings
-- **[Granular permissions](/docs/getting-started/settings/auto-approving-actions)** — Per-tool permission rules with glob patterns
+- **[Granular permissions](/docs/getting-started/settings/auto-approving-actions)** — Per-tool permission rules with glob patterns. Organization-managed permission policies apply alongside local rules: **deny** rules refuse operations immediately, **ask** rules require interactive approval, and enforcement fails closed when the active policy cannot be verified. Unsupported policy versions require a client update. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
 - **[Agents](/docs/code-with-ai/agents/using-agents)** — Customizable agents (`.kilo/agents/*.md`) replacing the modes system
 - **[Agent Manager](/docs/automate/agent-manager)** — Enhanced with diff panel, multi-model comparison, PR import, and code review annotations
-- **[Autocomplete](/docs/code-with-ai/features/autocomplete)** — FIM-based with Codestral, status bar cost tracking
 - **[Workflows](/docs/customize/workflows)** — Repeatable prompt templates as `.md` files
 - **[Skills](/docs/customize/skills)** — Load specialized domain knowledge from SKILL.md files
 - **[Custom Subagents](/docs/customize/custom-subagents)** — Define specialized sub-agents for the `task` tool
@@ -35,7 +38,7 @@ Key features include:
 - **[Keep Awake](/docs/getting-started/settings/keep-awake)** - Optionally prevent system sleep while agents work in a local VS Code window
 - **Transcript export:** Save complete local session transcripts as Markdown files
 - **Sub-Agent Viewer** — Read-only panels for viewing child agent sessions
-- **Legacy Migration** — Automatic migration wizard for VSCode extension settings
+- **Roo Code session import** — Import conversation history from a Roo Code installation via **Settings > About Kilo Code > Import Sessions from Roo Code**
 
 ## Background agents
 
@@ -75,6 +78,18 @@ Kilo chat uses only the first folder in your VS Code workspace. When a window ha
 ## Shared Settings
 
 Settings apply across extension surfaces, including the sidebar and Agent Manager. The standalone CLI uses the same `~/.config/kilo/kilo.jsonc` (global) and `./kilo.jsonc` (project) files when used directly.
+
+## Product telemetry
+
+Product telemetry helps us understand feature usage and improve reliability. Kilo sends product telemetry only when all of the following allow it:
+
+- VS Code's **Telemetry: Telemetry Level** setting is **all**.
+- `experimental.openTelemetry` in global `kilo.jsonc` is not `false`.
+- `KILO_TELEMETRY_LEVEL` is not set to an opt-out level.
+
+Any one opt-out disables product telemetry. Changing VS Code's **Telemetry: Telemetry Level** setting applies right away to the running Kilo backend without restarting VS Code; changes to `experimental.openTelemetry` in global `kilo.jsonc` or `KILO_TELEMETRY_LEVEL` take effect after the Kilo backend or VS Code restarts. VS Code's editor-wide preference covers the extension and its managed Kilo backend, including the sidebar and Agent Manager, but it does not override the Kilo settings. Conversely, enabling Kilo's telemetry does not override VS Code's telemetry level.
+
+See [VS Code product telemetry settings](/docs/getting-started/settings/product-telemetry#vs-code) for the JSON setting and full instructions.
 
 ## Interface Language
 

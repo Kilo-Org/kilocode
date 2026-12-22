@@ -18,6 +18,7 @@ export type KiloEmbeddingModelCatalog = {
 export type KiloEmbeddingModelCatalogIssue = {
   code: "http" | "invalid-response" | "network"
   message: string
+  retryAfter?: string
   status?: number
 }
 
@@ -43,6 +44,7 @@ const catalog = z.object({
 
 type Options = {
   baseURL?: string
+  managedBaseURL?: string
   token?: string
   signal?: AbortSignal
   attempts?: number
@@ -67,7 +69,9 @@ function wait(ms: number, signal?: AbortSignal) {
 }
 
 export async function fetchKiloEmbeddingModelCatalog(options: Options = {}): Promise<KiloEmbeddingModelCatalog> {
-  const url = new URL("embedding-models", resolveKiloGatewayBaseUrl({ baseURL: options.baseURL, token: options.token }))
+  const url = options.managedBaseURL
+    ? new URL(options.managedBaseURL.replace(/\/$/, "") + "/embedding-models")
+    : new URL("embedding-models", resolveKiloGatewayBaseUrl({ baseURL: options.baseURL, token: options.token }))
   const requested = options.attempts ?? 3
   const attempts = Number.isFinite(requested) ? Math.min(3, Math.max(1, Math.floor(requested))) : 3
   const issue = { current: undefined as KiloEmbeddingModelCatalogIssue | undefined }
@@ -77,10 +81,12 @@ export async function fetchKiloEmbeddingModelCatalog(options: Options = {}): Pro
     try {
       const response = await fetch(url, { signal: options.signal, redirect: "error" })
       if (!response.ok) {
+        const retryAfter = response.headers.get("Retry-After")
         issue.current = {
           code: "http",
           message: `Unable to load Kilo embedding models (HTTP ${response.status}).`,
           status: response.status,
+          ...(retryAfter === null ? {} : { retryAfter }),
         }
         if (!retryable(response.status) || attempt === attempts - 1) break
         await wait(200 * 2 ** attempt, options.signal)
@@ -94,7 +100,7 @@ export async function fetchKiloEmbeddingModelCatalog(options: Options = {}): Pro
         message: "Kilo returned an invalid embedding model catalog.",
       }
       break
-    } catch (err) {
+    } catch {
       if (options.signal?.aborted) throw options.signal.reason
       issue.current = {
         code: "network",

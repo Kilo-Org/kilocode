@@ -105,14 +105,15 @@ Agent Manager worktree defaults belong to a repository. Open a project's setting
 
 The **Worktree Setup Script** control opens or creates the setup script for the selected repository. See [Setup Scripts](#setup-scripts) for supported filenames and execution behavior.
 
-### Branch naming
+### Application-wide settings
 
-The same settings tab has two application-wide controls:
+The same settings tab has three application-wide controls:
 
 - **Automatic branch naming** is on by default. Kilo names a branch once the conversation describes a clear task. It does not rename explicitly named or published branches.
 - **Branch prefix** adds a prefix such as `feature/` to automatically named branches. It is empty by default and does not affect explicit names.
+- **Pre-warm worktrees** is on by default. Kilo prepares a ready worktree in the background so new sessions start faster. It uses extra disk space for one checkout per open project. This toggle applies immediately.
 
-Use **Save** to apply these settings.
+Use **Save** to apply **Automatic branch naming** and **Branch prefix**.
 
 ## Providers and Authentication
 
@@ -166,19 +167,17 @@ You can also import a PR directly from the new worktree dialog: click **New Work
 
 #### Badge colors
 
-The badge color reflects the most important signal, evaluated in priority order:
+The badge color reflects the pull request's lifecycle state:
 
 | State | Color | Condition |
 |---|---|---|
 | Draft | Gray | PR is in draft state |
 | Merged | Purple | PR has been merged |
 | Closed | Red | PR was closed without merging |
-| Checks failing | Red | Any CI check has failed |
-| Changes requested | Yellow | A reviewer requested changes |
-| Checks pending | Yellow (pulsing) | CI checks are still running |
-| Open (default) | Green | PR is open, no failing or pending checks, no blocking review |
+| Checks pending | Yellow (pulsing) | PR is open and CI checks are still running |
+| Open (default) | Green | PR is open and CI checks are not pending |
 
-When checks are pending on an open PR, the badge pulses to indicate activity.
+When checks are pending on an open PR, the badge pulses to indicate activity. Failing checks and requested changes do not change the badge color; they appear as a status icon overlaid on the badge (see [Badge icon](#badge-icon)).
 
 #### Badge icon
 
@@ -535,11 +534,11 @@ The project and worktree context owns document tabs, loaded content, and comment
 
 ## Browser previews
 
-Enable **Browser Automation** in **Settings > Experimental** to show the Browser panel. It is off by default. Open the panel with the **Browser** button and enter your local application's URL. Each session has its own browser, with developer tools and console diagnostics beside the preview.
+Enable **Integrated Browser** in **Settings > Experimental** to show the Browser panel. It is off by default. Open the panel with the **Browser** button and enter your local application's URL. Each session has its own browser, with developer tools and console diagnostics beside the preview.
 
 Use **Select element** to attach an element reference to your next message. It includes enough page context for Kilo to identify the element, plus a source file and line when the page provides a verifiable location. Add your instruction before sending it.
 
-The agent can open the application with `browser_open`. Its automation browser accepts only HTTP URLs on `localhost` or `127.0.0.1` and blocks other origins, including external assets and APIs on separate ports. Serve the resources the agent needs from the same loopback origin. These restrictions apply to the automation browser, not the independent visible preview iframe.
+The agent can open a local application or a public HTTPS page with `browser_open`. Its automation browser accepts public HTTPS URLs that resolve to a public address and HTTP URLs on `localhost` or `127.0.0.1` (`0.0.0.0` is normalized to `localhost`). It rejects URLs with credentials, private remote destinations, and non-loopback HTTP URLs. Local pages can load public HTTPS resources and secure WebSockets while keeping HTTP and WebSocket traffic on the approved loopback origin; public pages can load cross-origin public HTTPS resources and secure WebSockets but cannot reach private or loopback destinations. Certificate validation stays enabled, and navigation to another origin requires user approval for that origin. These restrictions apply to the automation browser, not the independent visible preview iframe.
 
 Kilo uses system Google Chrome by default. In WSL, if Chrome is missing and you have not explicitly set a browser preference, Kilo tries an installed compatible Playwright Chromium browser. Set **Use System Chrome** under **Settings > Experimental** to choose Chrome (on) or Chromium (off). Chromium must match the extension's bundled `playwright-core` version.
 
@@ -726,7 +725,8 @@ Closing a managed worktree removes it from Agent Manager, deletes its `.kilo/wor
 | `Cmd+Shift+M` | `Ctrl+Shift+M` | Open / focus Agent Manager (works from anywhere) |
 | `Cmd+N` | `Ctrl+N` | Configure a new worktree |
 | `Cmd+Shift+N` | `Ctrl+Shift+N` | Create a new worktree immediately |
-| `Cmd+Shift+O` | `Ctrl+Shift+O` | Import/open worktree |
+| `Cmd+Shift+O` | `Ctrl+Shift+O` | Open selected worktree in VS Code |
+| `Cmd+Shift+R` | `Ctrl+Shift+R` | Open pull request panel |
 | `Cmd+Shift+W` | `Ctrl+Shift+W` | Close current worktree |
 | `Cmd+T` | `Ctrl+T` | New agent session tab in worktree |
 | `Cmd+W` | `Ctrl+W` | Close the focused tab or terminal; the last side terminal hides instead of stopping |

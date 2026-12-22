@@ -74,7 +74,9 @@
         color: var(--vscode-foreground, var(--text-strong));
       }
 
-      [data-component="card"] {
+      [data-component="card"]:not([data-variant="info"]):not([data-variant="error"]):not([data-variant="warning"]):not(
+          [data-variant="success"]
+        ) {
         padding: 0;
         border: none;
       }

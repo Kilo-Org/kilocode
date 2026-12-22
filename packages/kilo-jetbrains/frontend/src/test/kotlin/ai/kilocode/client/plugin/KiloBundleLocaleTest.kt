@@ -134,6 +134,35 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test Cloud workspace creation strings are translated in every locale`() {
+        val base = load("en")
+        val keys = base.stringPropertyNames().filter { key ->
+            key.startsWith("hosted.workspace.dialog.") || key.startsWith("hosted.workspace.repositories.") ||
+                key.startsWith("hosted.workspace.create.")
+        } + listOf(
+            "hosted.workspace.profiles.failed", "hosted.workspace.repository.required",
+            "agentManager.section.label", "agentManager.section.none", "common.retry",
+        )
+        for (locale in LOCALES) {
+            val props = load(locale)
+            for (key in keys.sorted()) {
+                val value = props.getProperty(key)
+                assertNotNull("$locale: missing $key", value)
+                assertTrue("$locale: $key is blank", value!!.isNotBlank())
+                val original = base.getProperty(key)
+                if (original.endsWith(':')) {
+                    assertTrue("$locale: $key should end in a colon", value.endsWith(':') || value.endsWith('：'))
+                }
+                if ("{0}" in original) {
+                    assertEscaped(locale, key, value)
+                    val rendered = format(value, "CLOUD_PROFILE")
+                    assertTrue("$locale: $key dropped the profile name", "CLOUD_PROFILE" in rendered)
+                    assertClean(locale, key, rendered)
+                }
+            }
+        }
+    }
+
     fun `test checkpoint settings keys are mirrored in every locale`() {
         for (locale in LOCALES) {
             val props = load(locale)
@@ -261,7 +290,7 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
      *
      * Call sites are not always `KiloBundle.message("literal")` on one line: the key argument can
      * span multiple lines, and can itself be an `if`/`when` expression choosing between two or more
-     * literal keys (see `BackgroundAgentStrip.overflow`, `SkillsConfigurable.sourceDialogTitle`). A
+     * literal keys (see `BackgroundAgentToolbar overflow text`, `SkillsConfigurable.sourceDialogTitle`). A
      * plain single-line regex misses both, so this walks each call's balanced parentheses instead:
      * it finds the call's first top-level argument (the key expression, delimited by the call's own
      * parens and its first top-level comma) and pulls every quoted literal out of just that
@@ -354,6 +383,8 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
         )
 
         val PLAIN = listOf(
+            "session.connection.movedToV2",
+            "session.connection.movedToV2.restore",
             "session.empty.branch.link",
             "session.empty.worktree.unknown",
             "action.Kilo.NewSession.toolbar",
@@ -392,12 +423,16 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
             "session.header.agents.more.many" to "7",
             "session.header.agents.more.accessible.many" to "7",
             "session.header.agents.running.many" to "7",
+            "session.header.agents.runningCount.many" to "7",
+            "session.header.agents.done.many" to "7",
         )
 
         val AGENT_PLAIN = listOf(
             "session.header.agents.more.one",
             "session.header.agents.more.accessible.one",
             "session.header.agents.running.one",
+            "session.header.agents.runningCount.one",
+            "session.header.agents.done.one",
         )
 
         val CHECKPOINTS = listOf(
@@ -429,6 +464,10 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
             "settings.checkpoints.cleanup.confirm.message",
             "settings.checkpoints.cleanup.error.title",
             "settings.checkpoints.cleanup.error.message",
+            "settings.checkpoints.cleanup.status.unrestored",
+            "settings.checkpoints.cleanup.unrestored.title",
+            "settings.checkpoints.cleanup.unrestored.message",
+            "settings.checkpoints.cleanup.unrestored.notRun.message",
         )
 
         val COMMANDS_AND_INFO = listOf(
@@ -479,8 +518,7 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
             "session.header.agents.openAll" to emptyList(),
             "session.header.agents.stop" to emptyList(),
             "session.header.agents.stopAll" to listOf("STOP_COUNT"),
-            "session.header.agents.dismiss" to emptyList(),
-            "session.header.agents.clearFinished" to emptyList(),
+            "session.header.agents.clear" to emptyList(),
             "session.header.agents.status.running" to emptyList(),
             "session.header.agents.status.completed" to emptyList(),
             "session.header.agents.status.cancelled" to emptyList(),

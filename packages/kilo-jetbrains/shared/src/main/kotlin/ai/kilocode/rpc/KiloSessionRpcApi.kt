@@ -5,6 +5,7 @@ import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.CloudSessionListDto
 import ai.kilocode.rpc.dto.SessionBoardDto
 import ai.kilocode.rpc.dto.DiffFileDto
+import ai.kilocode.rpc.dto.MessageErrorDto
 import ai.kilocode.rpc.dto.MessageWithPartsDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
@@ -19,6 +20,7 @@ import ai.kilocode.rpc.dto.SessionActivityDto
 import ai.kilocode.rpc.dto.SessionChangeDto
 import ai.kilocode.rpc.dto.SessionListDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
 import com.intellij.platform.rpc.RemoteApiProviderService
 import fleet.rpc.RemoteApi
 import fleet.rpc.Rpc
@@ -58,6 +60,12 @@ interface KiloSessionRpcApi : RemoteApi<Unit> {
 
     /** Get a single session by ID. */
     suspend fun get(id: String, directory: String): SessionDto
+
+    /** Look up a local session; null means HTTP 404, while all other failures throw. */
+    suspend fun find(id: String, directory: String): SessionDto?
+
+    /** Core's scoped decision for whether this session's dollar amounts may be displayed. */
+    suspend fun visibility(id: String, directory: String): SessionVisibilityDto
 
     /** Delete a session. */
     suspend fun delete(id: String, directory: String)
@@ -106,10 +114,16 @@ interface KiloSessionRpcApi : RemoteApi<Unit> {
     suspend fun enhancePrompt(directory: String, text: String): String
 
     /** Send a prompt to a session (fire-and-forget). */
-    suspend fun prompt(id: String, directory: String, prompt: PromptDto)
+    suspend fun prompt(id: String, directory: String, prompt: PromptDto): MessageErrorDto?
 
     /** Run a configured slash command in a session. */
-    suspend fun command(id: String, directory: String, command: String, arguments: String, prompt: PromptDto)
+    suspend fun command(
+        id: String,
+        directory: String,
+        command: String,
+        arguments: String,
+        prompt: PromptDto,
+    ): MessageErrorDto?
 
     /** Abort ongoing processing for a session. */
     suspend fun abort(id: String, directory: String)
@@ -149,11 +163,11 @@ interface KiloSessionRpcApi : RemoteApi<Unit> {
 
     // ------ permission / question resolution ------
 
-    /** Reply to a pending permission request (once, always, or reject). */
-    suspend fun replyPermission(requestId: String, directory: String, reply: PermissionReplyDto)
+    /** False means Core refused the decision; the request still needs an answer. */
+    suspend fun replyPermission(requestId: String, directory: String, reply: PermissionReplyDto): Boolean
 
     /** Save always-rules for a pending permission request before replying. */
-    suspend fun savePermissionRules(requestId: String, directory: String, rules: PermissionAlwaysRulesDto)
+    suspend fun savePermissionRules(requestId: String, directory: String, rules: PermissionAlwaysRulesDto): Boolean
 
     /** Reply to a pending question with user answers. */
     suspend fun replyQuestion(requestId: String, directory: String, answers: QuestionReplyDto)

@@ -1,5 +1,5 @@
-import { afterEach, expect } from "bun:test"
-import { Effect, Fiber } from "effect"
+import { afterEach, expect, spyOn } from "bun:test"
+import { Effect, Fiber, Latch } from "effect"
 import { AppNodeBuilderV1 } from "@/effect/app-node-builder-v1"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { SessionProjector } from "@opencode-ai/core/session/projector"
@@ -11,17 +11,19 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { Server } from "@/server/server"
 import { Session } from "@/session/session"
 import { MessageV2 } from "@/session/message-v2"
+import { SessionPrompt } from "@/session/prompt"
 import { MessageID, PartID } from "@/session/schema"
 import { Question } from "@/question"
 import { Permission } from "@/permission"
 import { disposeAllInstances, provideInstanceEffect, tmpdirScoped } from "../../fixture/fixture"
 import { resetDatabase } from "../../fixture/db"
-import { pollWithTimeout, testEffectShared } from "../../lib/effect"
+import { awaitWithTimeout, pollWithTimeout, testEffectShared } from "../../lib/effect"
 
 const it = testEffectShared(
   AppNodeBuilderV1.build(
     LayerNode.group([
       Session.node,
+      SessionPrompt.node,
       Question.node,
       Permission.node,
       InstanceStore.node,
@@ -130,14 +132,15 @@ it.live(
           Effect.promise(() => Server.listen({ hostname: "127.0.0.1", port: 0 })),
           (listener) => Effect.promise(() => listener.stop(true)),
         )
-        const resume = (id = assistant.id) =>
+        const post = (route: string, payload?: object) =>
           Effect.promise(() =>
-            fetch(new URL(`/kilocode/session/${session.id}/resume`, listener.url), {
+            fetch(new URL(route, listener.url), {
               method: "POST",
-              headers: { "Content-Type": "application/json", "x-kilo-directory": tmp },
-              body: JSON.stringify({ messageID: id }),
+              headers: { ...(payload && { "Content-Type": "application/json" }), "x-kilo-directory": tmp },
+              body: payload && JSON.stringify(payload),
             }),
           )
+        const resume = (id = assistant.id) => post(`/kilocode/session/${session.id}/resume`, { messageID: id })
         expect((yield* resume()).status).toBe(400)
         yield* sessions.updateMessage({
           ...assistant,
@@ -180,6 +183,33 @@ it.live(
         expect(yield* permissions.list()).toHaveLength(1)
         yield* permissions.reply({ requestID: permission.id, reply: "reject" })
         yield* Fiber.join(approving)
+
+        const prompt = yield* SessionPrompt.Service
+        const admit = sessions.admit
+        const base = `/session/${session.id}`
+        const history = yield* sessions.messages({ sessionID: session.id })
+        for (const [name, work, code] of [
+          ["resume", resume(), 200],
+          ["summarize", post(`${base}/summarize`, user.model), 200],
+          ["prompt_async", post(`${base}/prompt_async`, { parts: [{ type: "text", text: "Canceled" }] }), 204],
+        ] as const) {
+          const ready = yield* Latch.make()
+          const release = yield* Latch.make()
+          using stub = spyOn(sessions, "admit").mockImplementationOnce((id) =>
+            ready.open.pipe(Effect.andThen(release.await), Effect.andThen(admit(id))),
+          )
+          const pending = yield* work.pipe(Effect.forkChild)
+          yield* awaitWithTimeout(ready.await, `${name} did not enter HTTP preflight`)
+          expect((yield* post(`${base}/abort`)).status).toBe(200)
+          yield* release.open
+          const result = yield* awaitWithTimeout(Fiber.join(pending), `${name} did not return after Stop`)
+          expect(result.status).toBe(code)
+          if (code !== 204) expect(yield* Effect.promise(() => result.json())).toBe(false)
+          expect(stub).toHaveBeenCalledTimes(1)
+          expect(yield* prompt.paused(session.id)).toBe(true)
+          expect(yield* sessions.messages({ sessionID: session.id })).toEqual(history)
+          expect(calls).toHaveLength(0)
+        }
 
         expect((yield* resume()).status).toBe(200)
         yield* pollWithTimeout(

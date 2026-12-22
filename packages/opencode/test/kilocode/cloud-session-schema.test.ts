@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
+import { decodeCloudSessionExport } from "@kilocode/kilo-gateway"
 import { CloudSessionData } from "../../src/kilocode/server/httpapi/groups/kilo-gateway"
 
 describe("cloud session HTTP schema", () => {
+  test("distinguishes a missing snapshot from a malformed transcript", () => {
+    expect(() => decodeCloudSessionExport({ info: {}, messages: [] }, "ses_cloud"))
+      .toThrow(expect.objectContaining({ status: 404 }))
+    expect(() => decodeCloudSessionExport({ info: { id: "ses_other" }, messages: [] }, "ses_cloud"))
+      .toThrow(expect.objectContaining({ status: 422 }))
+  })
+
   test("preserves transcript fields needed by the VS Code preview", () => {
     const input = {
       info: {
@@ -33,6 +41,6 @@ describe("cloud session HTTP schema", () => {
       ],
     }
 
-    expect(Schema.encodeUnknownSync(CloudSessionData)(input)).toEqual(input)
+    expect(Schema.encodeUnknownSync(CloudSessionData)(decodeCloudSessionExport(input, "ses_cloud"))).toEqual(input)
   })
 })

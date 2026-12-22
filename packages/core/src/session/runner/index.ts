@@ -7,6 +7,7 @@ import type { ContextSnapshotDecodeError, MessageDecodeError } from "../error"
 import { SessionRunnerModel } from "./model"
 import type { SystemContext } from "../../system-context/index"
 import type { ToolOutputStore } from "../../tool-output-store"
+import type { AccountContextError } from "@opencode-ai/schema/kilocode/account-context-wire" // kilocode_change
 
 export type RunError =
   | LLMError
@@ -15,6 +16,7 @@ export type RunError =
   | ContextSnapshotDecodeError
   | SystemContext.InitializationBlocked
   | ToolOutputStore.Error
+  | AccountContextError // kilocode_change
 
 /** Runs one local continuation from already-recorded Session history. */
 export interface Interface {

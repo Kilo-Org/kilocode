@@ -57,13 +57,6 @@ data class MigrationDefaultModelInfoDto(
 )
 
 @Serializable
-data class LegacyAutocompleteSettingsDto(
-    val enableAutoTrigger: Boolean?,
-    val enableSmartInlineTaskKeybinding: Boolean?,
-    val enableChatAutocomplete: Boolean?,
-)
-
-@Serializable
 data class LegacySettingsDto(
     val autoApprovalEnabled: Boolean?,
     val allowedCommands: List<String>?,
@@ -76,7 +69,6 @@ data class LegacySettingsDto(
     val alwaysAllowModeSwitch: Boolean?,
     val alwaysAllowSubtasks: Boolean?,
     val language: String?,
-    val autocomplete: LegacyAutocompleteSettingsDto?,
 )
 
 @Serializable
@@ -108,7 +100,6 @@ data class MigrationAutoApprovalSelectionsDto(
 data class MigrationSettingsSelectionsDto(
     val autoApproval: MigrationAutoApprovalSelectionsDto,
     val language: Boolean,
-    val autocomplete: Boolean,
 )
 
 @Serializable

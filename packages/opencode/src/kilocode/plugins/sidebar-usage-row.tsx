@@ -1,4 +1,5 @@
 import type { RGBA } from "@opentui/core"
+import { Show } from "solid-js"
 
 export function UsageRow(props: { label: string; value: string; color: RGBA }) {
   return (
@@ -12,7 +13,7 @@ export function UsageRow(props: { label: string; value: string; color: RGBA }) {
 export function ModelRow(props: {
   label: string
   steps: string
-  cost: string
+  cost?: string
   expanded: boolean
   text: RGBA
   muted: RGBA
@@ -31,9 +32,11 @@ export function ModelRow(props: {
       <box width={5} flexDirection="row" flexShrink={0} justifyContent="flex-end">
         <text fg={props.muted}>{props.steps}</text>
       </box>
-      <box width={9} flexDirection="row" flexShrink={0} justifyContent="flex-end">
-        <text fg={props.muted}>{props.cost}</text>
-      </box>
+      <Show when={props.cost}>
+        <box width={9} flexDirection="row" flexShrink={0} justifyContent="flex-end">
+          <text fg={props.muted}>{props.cost}</text>
+        </box>
+      </Show>
     </box>
   )
 }

@@ -87,7 +87,7 @@ Permission patterns use glob matching:
 | `src/*` | Paths under `src/`. |
 | `*.env` | Files ending in `.env`, including nested paths such as `apps/web/.env`. |
 
-The matcher normalizes Windows backslashes to forward slashes before matching. On Windows, matching is case-insensitive; on Unix-like systems, matching is case-sensitive. Prefer forward slashes in config because they work across platforms.
+The matcher normalizes Windows backslashes to forward slashes in both the input and the pattern before matching. On Windows, matching is case-insensitive for all permission types. On macOS, file-path rules for `read`, `edit`, and `external_directory` are also case-insensitive; Linux and other Unix-like systems are case-sensitive. Prefer forward slashes in config because they work across platforms.
 
 `~`, `~/...`, `$HOME`, and `$HOME/...` at the start of a pattern are expanded to your home directory when the config is loaded.
 

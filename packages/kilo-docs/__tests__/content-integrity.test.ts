@@ -14,6 +14,7 @@ const removed = [
   "automate/extending/auto-launch",
   "code-with-ai/features/fast-edits",
   "ai-providers/claude-code",
+  "ai-providers/unbound",
   "ai-providers/glama",
   "ai-providers/human-relay",
   "ai-providers/virtual-quota-fallback",

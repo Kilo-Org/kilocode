@@ -1,5 +1,6 @@
 package ai.kilocode.client.ui.tree
 
+import ai.kilocode.client.agentManager.AgentManagerLayout
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveItem
@@ -7,6 +8,7 @@ import ai.kilocode.client.ui.active.ActiveMove
 import ai.kilocode.client.ui.active.ActiveReorder
 import ai.kilocode.client.ui.active.activeLayout
 import com.intellij.icons.AllIcons
+import com.intellij.ide.IdeEventQueue
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -30,9 +32,11 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.Icon
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 import javax.swing.UIManager
 import javax.swing.tree.TreePath
 
@@ -40,7 +44,10 @@ import javax.swing.tree.TreePath
 class ActiveTreeColorTest : BasePlatformTestCase() {
     private val icons = linkedMapOf<String, Icon?>()
 
-    private data class Row(override val key: String, override val description: String? = null) : ActiveItem {
+    private data class Row(
+        override val key: String,
+        override val description: String? = null,
+    ) : ActiveItem {
         override val title = key
     }
 
@@ -194,7 +201,7 @@ class ActiveTreeColorTest : BasePlatformTestCase() {
         unchanged(paint(view, Rectangle()), image, listOf(clip))
     }
 
-    fun `test rectangular section paint has tiny gaps without resizing rows or breaking the rail`() {
+    fun `test section paint has tiny gaps without resizing rows or breaking the rail`() {
         val keys = listOf("Popup.Selection.arc", "Tree.Selection.arc", "Tree.selectionInactiveBackground")
         val previous = keys.associateWith(UIManager::get)
         val original = JBUIScale.scale(1f)
@@ -221,8 +228,7 @@ class ActiveTreeColorTest : BasePlatformTestCase() {
                     val image = paint(view)
                     val gap = UiStyle.Gap.xs()
                     assertEquals(color.rgb, image.getRGB(frame.x, frame.y + gap))
-                    assertEquals(UIUtil.getTreeBackground(true, false).rgb,
-                        image.getRGB(frame.x + gap, frame.y + gap))
+                    assertEquals(view.background.rgb, image.getRGB(frame.x + gap, frame.y + gap))
                     solid(image, Rectangle(frame.x, frame.y, frame.width, gap), view.background)
                     solid(image, Rectangle(frame.x + gap, frame.y + frame.height - gap,
                         frame.width - gap, gap), view.background)
@@ -236,7 +242,7 @@ class ActiveTreeColorTest : BasePlatformTestCase() {
                     view.collapsePath(TreePath(view.hierarchy.entries.getValue("section").path))
                     val collapsed = paint(view)
                     solid(collapsed, Rectangle(frame.x, frame.y + frame.height - gap, frame.width, gap), view.background)
-                    solid(collapsed, rail(view, "section"), color)
+                    solid(collapsed, rail(view, "section").apply { height-- }, color)
                     assertEquals(frame.height, row(view, "section").height)
                 }
             }
@@ -246,17 +252,21 @@ class ActiveTreeColorTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test selected sections keep inactive backgrounds without changing focused leaf behavior`() {
-        val keys = listOf("Tree.selectionBackground", "Tree.selectionInactiveBackground")
+    fun `test selected section headers keep their fixed fill and list foreground without changing other rows`() {
+        val keys = listOf("Tree.selectionBackground", "Tree.selectionInactiveBackground", "List.foreground")
         val previous = keys.associateWith(UIManager::get)
         try {
             UIManager.put(keys.first(), Color(0x2857A5))
-            UIManager.put(keys.last(), Color(0x626262))
+            UIManager.put("Tree.selectionInactiveBackground", Color(0x626262))
+            UIManager.put("List.foreground", Color(0x543728))
             val tree = ActiveTree("")
             tree.update(listOf(
-                ActiveTreeNode(Row("colored"), listOf(ActiveTreeNode(Row("leaf"))), ActiveTreeColors.color("red")),
+                ActiveTreeNode(
+                    AgentManagerLayout.Header(AgentManagerLayout.Section("colored", "Colored", "red"), 1),
+                    listOf(ActiveTreeNode(Row("leaf"))), ActiveTreeColors.color("red"),
+                ),
                 ActiveTreeNode(Row("plain"), listOf(ActiveTreeNode(Row("other")))),
-                ActiveTreeNode(Row("empty"), emptyList()),
+                ActiveTreeNode(AgentManagerLayout.Header(AgentManagerLayout.Section("empty", "Empty"), 0), emptyList()),
             ))
             val view = attach(tree)
             val inactive = UIUtil.getTreeBackground(true, false)
@@ -266,9 +276,11 @@ class ActiveTreeColorTest : BasePlatformTestCase() {
             for (focused in listOf(false, true)) {
                 for (key in listOf("colored", "plain", "empty")) {
                     val state = view.state(view.hierarchy.entries.getValue(key), true, focused)
-                    assertEquals(inactive, state.selectionColor)
-                    assertEquals(inactive, state.backdrop)
-                    assertEquals(inactive, state.pillBackground)
+                    val fill = inactive.takeUnless { key == "plain" }
+                    assertEquals(fill, state.selectionColor)
+                    assertEquals(fill ?: view.background, state.backdrop)
+                    assertEquals(fill ?: view.background, state.pillBackground)
+                    assertEquals(UIUtil.getListForeground(), state.foreground)
                     assertEquals(focused, state.focused)
                     assertEquals(focused, state.active)
                 }
@@ -277,6 +289,68 @@ class ActiveTreeColorTest : BasePlatformTestCase() {
                 assertEquals(focused, state.focused)
                 assertEquals(focused, state.active)
             }
+        } finally {
+            previous.forEach { (key, value) -> UIManager.put(key, value) }
+        }
+    }
+
+    fun `test colored section keeps a solid fill on hover and selection underlines its full width`() {
+        val keys = listOf("Tree.selectionBackground", "Tree.selectionInactiveBackground", "Popup.Selection.arc")
+        val previous = keys.associateWith(UIManager::get)
+        try {
+            UIManager.put("Tree.selectionBackground", Color(0x2857A5))
+            UIManager.put("Tree.selectionInactiveBackground", Color(0x626262))
+            UIManager.put("Popup.Selection.arc", 12)
+            val tree = ActiveTree("")
+            val color = requireNotNull(ActiveTreeColors.color("red"))
+            val section = AgentManagerLayout.Section("section", "Section", "red")
+            tree.update(listOf(
+                ActiveTreeNode(AgentManagerLayout.Header(section, 1), listOf(ActiveTreeNode(Row("child"))), color),
+                ActiveTreeNode(Row("plain")),
+            ))
+            val view = attach(tree)
+            val fill = UIUtil.getTreeBackground(true, false)
+            val header = view.hierarchy.entries.getValue("section")
+            view.collapsePath(TreePath(header.path))
+            val plain = view.hierarchy.entries.getValue("plain")
+            val initial = view.state(header, false, false)
+            assertFalse(initial.selected)
+            assertEquals(fill, initial.selectionColor)
+            assertEquals(fill, initial.backdrop)
+            assertEquals(fill, initial.pillBackground)
+            val before = paint(view)
+            val frame = requireNotNull(view.regions.frame(header))
+            val gap = UiStyle.Gap.xs()
+            solid(before, Rectangle(frame.x + frame.width - gap, frame.y + gap, gap, frame.height - 2 * gap), fill)
+
+            move(view, header)
+
+            val hovered = view.state(header, false, false)
+            assertTrue(hovered.hovered)
+            assertEquals(fill, hovered.selectionColor)
+            assertEquals(fill, hovered.backdrop)
+            assertEquals(fill, hovered.pillBackground)
+            unchanged(before, paint(view))
+
+            tree.select(header.key)
+            val y = frame.y + frame.height - gap - 1
+            val line = Rectangle(frame.x, y, frame.width, 1)
+            val selected = paint(view)
+            solid(before, Rectangle(frame.x, y, gap, 1), color)
+            solid(before, Rectangle(frame.x + gap, y, frame.width - gap, 1), fill)
+            solid(selected, line, UIUtil.getTreeBackground(true, true))
+            unchanged(before, selected, listOf(line))
+            tree.clearSelection()
+            unchanged(before, paint(view))
+
+            move(view, plain)
+            assertTrue(view.state(plain, false, false).hovered)
+            assertEquals(JBUI.CurrentTheme.Tree.Hover.background(false),
+                view.state(plain, false, false).selectionColor)
+            val headerAgain = view.state(header, false, false)
+            assertFalse(headerAgain.hovered)
+            assertEquals(fill, headerAgain.selectionColor)
+            assertEquals(fill, headerAgain.backdrop)
         } finally {
             previous.forEach { (key, value) -> UIManager.put(key, value) }
         }
@@ -506,6 +580,16 @@ class ActiveTreeColorTest : BasePlatformTestCase() {
     }
 
     @RequiresEdt
+    private fun move(view: ActiveTreeView, entry: ActiveEntry) {
+        val bounds = row(view, entry.key)
+        val point = Point(bounds.x + 20, bounds.y + bounds.height / 2)
+        val screen = Point(point)
+        SwingUtilities.convertPointToScreen(screen, view)
+        IdeEventQueue.getInstance().dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_MOVED, 0, 0,
+            point.x, point.y, screen.x, screen.y, 0, false, MouseEvent.NOBUTTON))
+    }
+
+    @RequiresEdt
     private fun row(view: ActiveTreeView, key: String): Rectangle {
         val index = view.getRowForPath(TreePath(view.hierarchy.entries.getValue(key).path))
         assertTrue("Expected a visible native row for $key", index >= 0)
@@ -539,9 +623,9 @@ class ActiveTreeColorTest : BasePlatformTestCase() {
     }
 
     private fun solid(image: BufferedImage, bounds: Rectangle, color: Color) {
-        assertFalse("Expected a nonempty painted rail", bounds.isEmpty)
+        assertFalse("Expected a nonempty painted region", bounds.isEmpty)
         for (y in bounds.y until bounds.y + bounds.height) for (x in bounds.x until bounds.x + bounds.width) {
-            assertEquals("Rail pixel at $x,$y", color.rgb, image.getRGB(x, y))
+            assertEquals("Pixel at $x,$y", color.rgb, image.getRGB(x, y))
         }
     }
 

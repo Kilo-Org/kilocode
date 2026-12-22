@@ -13,6 +13,10 @@ Kilo Code ships with a curated list of models for each provider, but you can use
 - Connecting to a self-hosted model through a custom API endpoint
 - Configuring model-specific options like token limits, pricing, or reasoning settings
 
+{% callout type="note" %}
+Your organization's managed permission policy can restrict client-local credentials. When the active policy sets **Disable client BYOK**, VS Code hides custom provider controls and blocks custom provider requests, and the client fails closed if it cannot verify the policy. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
+{% /callout %}
+
 ## Defining a Custom Model
 
 Add custom models under the `provider.<provider_id>.models` key in your config file. The model key becomes the model ID you reference elsewhere.
@@ -85,7 +89,7 @@ All fields are optional. When a model ID matches one already in the built-in cat
 | `reasoning` | `boolean` | Whether the model supports extended thinking |
 | `temperature` | `boolean` | Whether the model supports the temperature parameter |
 | `attachment` | `boolean` | Whether the model supports file attachments |
-| `modalities` | `object` | Optional. Supported input and output types: `{ input, output }` |
+| `modalities` | `object` | Supported input and output types: `{ input?, output? }` |
 | `limit` | `object` | Token limits: `{ context, output, input? }` |
 | `cost` | `object` | Pricing per million tokens: `{ input, output, cache_read?, cache_write? }` |
 | `options` | `object` | Arbitrary provider-specific model options |
@@ -95,12 +99,12 @@ All fields are optional. When a model ID matches one already in the built-in cat
 
 ### Modalities (modalities)
 
-The `modalities` object declares which content types the model can receive and produce. It is optional — omit it to use defaults from the catalog or fallback to text-only. When `modalities` is provided, both `input` and `output` arrays are required. Each array can include `text`, `image`, `audio`, `video`, or `pdf`.
+The `modalities` object declares which content types the model can receive and produce. It is optional — omit it to use defaults from the catalog or fallback to text-only. When `modalities` is provided, `input` and `output` are each independently optional. Each array can include `text`, `image`, `audio`, `video`, or `pdf`.
 
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
-| `input` | `array` | Yes (if present) | Content types the model accepts from the user |
-| `output` | `array` | Yes (if present) | Content types the model can generate in response |
+| `input` | `array` | No | Content types the model accepts from the user |
+| `output` | `array` | No | Content types the model can generate in response |
 
 For a standard text model that can also inspect images, use:
 
@@ -113,14 +117,14 @@ For a standard text model that can also inspect images, use:
 
 If `modalities` is omitted and the model ID matches a models.dev catalog entry for that provider, Kilo uses the catalog's modalities. For completely custom models with no catalog match, Kilo defaults to text input and text output only. Set `attachment: true` alongside image, audio, video, or PDF input modalities when the provider supports sending those files as attachments.
 
-### Token Limits (limit)
+### Token Limits (limit) {% #token-limits-limit %}
 
-The `limit` object controls how Kilo manages the model's context window and output length. These values are specified in **tokens**.
+The `limit` object controls how Kilo manages the model's context window and output length. These values are specified in **tokens**. The `limit` object itself is optional, but when you provide it, `context` and `output` are required.
 
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
-| `context` | `number` | No | The model's total context window size (e.g., `131072` for a 128K model). Used to determine when conversation history should be compacted to stay within the window. |
-| `output` | `number` | No | The maximum number of tokens the model can generate in a single response. Sent to the provider as `max_tokens` or equivalent. Capped at 32,000 by default. |
+| `context` | `number` | Yes | The model's total context window size (e.g., `131072` for a 128K model). Used to determine when conversation history should be compacted to stay within the window. |
+| `output` | `number` | Yes | The maximum number of tokens the model can generate in a single response. Sent to the provider as `max_tokens` or equivalent. Capped at 32,000 by default. |
 | `input` | `number` | No | An optional stricter input limit. Some providers enforce an input token ceiling that is lower than the full context window. When set, compaction triggers against this value instead of `context`. |
 
 ```jsonc

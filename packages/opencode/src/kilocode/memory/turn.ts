@@ -1,4 +1,4 @@
-import { Cause, Effect } from "effect"
+import { Cause, Effect, Option } from "effect"
 import { MemoryTurn as TurnCore } from "@kilocode/kilo-memory/effect/turn"
 import { MemoryPaths } from "@kilocode/kilo-memory/effect/paths"
 import { MemoryRedact } from "@kilocode/kilo-memory/redact"
@@ -7,11 +7,13 @@ import * as Log from "@opencode-ai/core/util/log"
 import type { Bus } from "@/bus"
 import type { Config } from "@/config/config"
 import { EffectBridge } from "@/effect/bridge"
+import { InstanceRef, WorkspaceRef } from "@/effect/instance-ref"
 import { InstanceState } from "@/effect/instance-state"
 import type { Provider } from "@/provider/provider"
 import type { Session } from "@/session/session"
 import type { SessionID } from "@/session/schema"
 import type { SessionSummary } from "@/session/summary"
+import { Current } from "@/kilocode/permission/managed-context"
 import { KiloSession } from "@/kilocode/session"
 import { KiloSessionPrompt } from "@/kilocode/session/prompt"
 import { MemoryModel, MemorySession } from "./ports"
@@ -41,6 +43,7 @@ export namespace MemoryTurn {
     config: Pick<Config.Interface, "get">
   }) {
     const ctx = yield* InstanceState.context
+    const workspace = yield* InstanceState.workspaceID
     const root = MemoryPaths.root({ ctx })
     const cfg = yield* input.config.get()
     return yield* TurnCore.close({
@@ -50,6 +53,18 @@ export namespace MemoryTurn {
       session: MemorySession.port({ sessions: input.sessions, summary: input.summary }),
       model: MemoryModel.port({ provider: input.provider }),
       memoryModel: cfg.memory_model ?? undefined,
+      // The idle timer runs in a fresh fiber. Keep the instance, but recheck the current account.
+      admit: (work) =>
+        input.sessions.admit(input.sessionID).pipe(
+          Effect.option,
+          Effect.flatMap((binding) =>
+            Option.isSome(binding)
+              ? work.pipe(Effect.provideService(Current, binding.value))
+              : Effect.succeed(undefined),
+          ),
+          Effect.provideService(InstanceRef, ctx),
+          Effect.provideService(WorkspaceRef, workspace),
+        ),
     })
   })
 }

@@ -8,9 +8,13 @@ import ai.kilocode.backend.testing.TestLog
 import ai.kilocode.rpc.dto.CustomModelDto
 import ai.kilocode.rpc.dto.CustomModelFetchDto
 import ai.kilocode.rpc.dto.CustomProviderSaveDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.ProviderConnectDto
 import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderEnableDto
+import ai.kilocode.rpc.dto.ProviderOAuthAuthorizeDto
+import ai.kilocode.rpc.dto.ProviderOAuthCallbackDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import kotlinx.coroutines.async
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -42,6 +46,128 @@ class KiloBackendProviderSettingsManagerTest {
     fun tearDown() {
         scope.cancel()
         mock.close()
+    }
+
+    @Test
+    fun `state keeps the allowed organization policy from a single status request`() = runBlocking {
+        val manager = manager()
+        mock.policy = """{"status":"active","organization":"org","revision":7,"unrestricted":false,
+            "client_configuration":{"disable_auto_approve":true,"disable_telemetry":true}}"""
+        mock.resetCounts()
+
+        assertEquals(
+            PolicyDto("active", "org", 7L, unrestricted = false, disableAutoApprove = true, disableTelemetry = true),
+            manager.state("/repo").policy,
+        )
+        assertEquals(1, mock.requestCount("/permission/policy"))
+        assertEquals(1, mock.requestCount("/provider"))
+
+        mock.policy = """{"status":"disabled","organization":"org","revision":8,"unrestricted":true}"""
+        mock.resetCounts()
+        assertEquals(PolicyDto("disabled", "org", 8L), manager.state("/repo").policy)
+        assertEquals(1, mock.requestCount("/permission/policy"))
+        assertEquals(1, mock.requestCount("/provider"))
+    }
+
+    @Test
+    fun `restricted state keeps connected providers and skips credential endpoints`() = runBlocking {
+        mock.policy = """{"status":"active","organization":"org","revision":7,"unrestricted":false,
+            "client_configuration":{"disable_client_byok":true}}"""
+        mock.providers = """{"all":[{"id":"kilo","name":"Kilo Gateway","source":"custom","models":{}},{"id":"openai","name":"OpenAI","source":"custom","models":{}}],"default":{},"connected":["kilo"]}"""
+        val manager = manager()
+        mock.resetCounts()
+
+        val state = manager.state("/repo")
+
+        assertFalse(state.policy.credentials)
+        assertEquals(listOf("kilo"), state.connected)
+        assertEquals(listOf("kilo", "openai"), state.providers.map { it.id })
+        assertEquals(1, mock.requestCount("/provider"))
+        assertEquals(0, mock.requestCount("/provider/auth"))
+        assertEquals(0, mock.requestCount("/global/config"))
+        assertEquals(0, mock.requestCount("/config"))
+    }
+
+    @Test
+    fun `restrictions rechecked before local credential writes requests and deletion`() = runBlocking {
+        val manager = manager()
+        assertTrue(manager.state("/repo").policy.credentials)
+        mock.policy = """{"status":"active","organization":"org","revision":1,"unrestricted":true,
+            "client_configuration":{"disable_client_byok":true}}"""
+        mock.resetCounts()
+        assertFalse(manager.connect(ProviderConnectDto("/repo", "test", "local")).state.policy.credentials)
+        assertFalse(manager.disconnect(ProviderDisconnectDto("/repo", "test")).state.policy.credentials)
+        assertEquals("policy", manager.authorize(ProviderOAuthAuthorizeDto("/repo", "test", "auto")).error)
+        val fetch = manager.fetch(CustomModelFetchDto("http://127.0.0.1:1", "/repo", apiKey = "local"))
+        assertEquals("policy", fetch.error)
+        assertTrue(fetch.policy?.disableClientByok == true)
+        assertEquals(0, mock.requestCount("/auth/test"))
+        assertEquals(0, mock.requestCount("/provider/test/oauth/authorize"))
+        assertNull(mock.lastConfigPatchBody)
+        assertNull(mock.lastAuthDeletePath)
+        mock.policy = "not a policy"
+        assertFalse(manager.state("/repo").policy.available)
+        mock.policy = """{"status":"disabled","organization":"org","revision":2,"unrestricted":true}"""
+        assertTrue(manager.state("/repo").policy.credentials)
+    }
+
+    @Test
+    fun `custom fetch and save retain the unavailable policy and preserve validation errors`() = runBlocking {
+        val app = app()
+        val manager = KiloBackendProviderSettingsManager(app)
+        val url = "http://127.0.0.1:${app.port}/v1"
+        val input = CustomProviderSaveDto("/repo", "test", "Test", url, apiKey = "local", models = listOf(CustomModelDto("model")))
+        mock.policy = """{"status":"unavailable","organization":"org","reason":"update-required"}"""
+        val policy = PolicyDto("unavailable", "org", reason = "update-required", unrestricted = false)
+
+        val fetch = manager.fetch(CustomModelFetchDto(url, "/repo", apiKey = "local"))
+        assertEquals("policy", fetch.error)
+        assertEquals(policy, fetch.policy)
+        assertEquals(0, mock.requestCount("/v1/models"))
+
+        assertEquals(policy, manager.saveCustom(input).state.policy)
+        val invalid = manager.saveCustom(input.copy(baseUrl = "invalid"))
+        assertEquals("Base URL must start with http:// or https://.", invalid.error)
+        assertEquals(policy, invalid.state.policy)
+        assertNull(mock.lastConfigPatchBody)
+        assertNull(mock.lastAuthPutBody)
+    }
+
+    @Test
+    fun `policy change after authorize refuses callback and permits exact cancellation`() = runBlocking {
+        val manager = manager()
+        mock.authorizeResponse = """{"method":"auto","attemptID":"attempt+1"}"""
+        val ready = manager.authorize(ProviderOAuthAuthorizeDto("/repo", "openai", "0"))
+        val attempt = requireNotNull(ready.attemptID)
+        mock.policy = """{"status":"active","organization":"org","revision":2,"unrestricted":true,
+            "client_configuration":{"disable_client_byok":true}}"""
+        mock.resetCounts()
+
+        val result = manager.callback(ProviderOAuthCallbackDto("/repo", "openai", "0", attemptID = attempt))
+
+        assertEquals("policy", result.error)
+        assertTrue(result.state.policy.disableClientByok)
+        assertEquals(0, mock.requestCount("/provider/openai/oauth/callback"))
+        assertEquals(0, mock.requestCount("/global/dispose"))
+        assertTrue(manager.cancelOAuth(ProviderOAuthCancelDto("/repo", attempt)))
+        assertEquals("/provider/kilo/oauth?attemptID=attempt%2B1", mock.lastCancelPath)
+    }
+
+    @Test
+    fun `a failed oauth call never echoes the response body`() = runBlocking {
+        mock.authorizeStatus = 400
+        mock.authorizeResponse = """{"error":"invalid_grant","access_token":"eyJleak"}"""
+        val manager = manager()
+
+        val failure = assertFailsWith<IllegalStateException> {
+            manager.authorize(ProviderOAuthAuthorizeDto("/test", "openai", "auto"))
+        }
+
+        assertContains(failure.message.orEmpty(), "HTTP 400")
+        assertFalse(
+            failure.message.orEmpty().contains("eyJ"),
+            "the provider body must never reach the message",
+        )
     }
 
     @Test
@@ -91,6 +217,57 @@ class KiloBackendProviderSettingsManagerTest {
     }
 
     @Test
+    fun `connecting kilo gateway returns error without auth write or dispose`() = runBlocking {
+        mock.providers = """{
+            "all":[{"id":"kilo","name":"Kilo Gateway","source":"custom","models":{}}],
+            "default":{},
+            "connected":[],
+            "failed":[]
+        }""".trimIndent()
+        val manager = manager()
+
+        mock.resetCounts()
+        val result = manager.connect(ProviderConnectDto("/test", "kilo", "sk-test"))
+
+        assertEquals(
+            "Kilo Gateway cannot be connected from provider settings.",
+            result.error,
+            "connecting the gateway from provider settings must be refused with the dedicated message",
+        )
+        assertNull(mock.lastAuthPutBody, "no provider credential may be written for the reserved gateway id")
+        assertEquals(0, mock.requestCount("/auth/kilo"), "no auth request may be sent for the reserved gateway id")
+        assertEquals(0, mock.requestCount("/global/dispose"), "a refused connect must not dispose the CLI runtime")
+    }
+
+    @Test
+    fun `saving kilo gateway as custom provider is refused without config or auth writes`() = runBlocking {
+        val manager = manager()
+
+        mock.resetCounts()
+        val result = manager.saveCustom(
+            CustomProviderSaveDto(
+                "/test",
+                "kilo",
+                "Kilo Gateway",
+                "https://api.example.com/v1",
+                apiKey = "sk-test",
+                models = listOf(CustomModelDto("gpt-4o", "gpt-4o")),
+            ),
+        )
+
+        assertEquals(
+            "Kilo Gateway cannot be saved as a custom provider.",
+            result.error,
+            "saving the reserved gateway id as a custom provider must be refused with the dedicated message",
+        )
+        assertNull(mock.lastConfigPatchBody, "the global config must not be patched for the reserved gateway id")
+        assertNull(mock.lastWorkspaceConfigPatchBody, "the workspace config must not be patched for the reserved gateway id")
+        assertNull(mock.lastAuthPutBody, "no provider credential may be written for the reserved gateway id")
+        assertNull(mock.lastAuthDeletePath, "no stored credential may be deleted for the reserved gateway id")
+        assertEquals(0, mock.requestCount("/global/dispose"), "a refused save must not dispose the CLI runtime")
+    }
+
+    @Test
     fun `disconnecting openai compatible custom provider deletes config and auth`() = runBlocking {
         mock.config = """{
             "model":"test/model",
@@ -123,8 +300,8 @@ class KiloBackendProviderSettingsManagerTest {
                 "global-openai":{"name":"Global OpenAI","npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://global.test"}},
                 "overridden-openai":{"name":"Global Override","npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://global.test"}}
             },
-            "disabled_providers":["global-disabled"],
-            "enabled_providers":["global-enabled"]
+            "disabled_providers":["global-disabled","shared-disabled"],
+            "enabled_providers":["global-enabled","shared-enabled"]
         }""".trimIndent()
         mock.workspaceConfig = """{
             "provider":{
@@ -132,8 +309,8 @@ class KiloBackendProviderSettingsManagerTest {
                 "overridden-openai":{"name":"Workspace Override","npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://workspace.test"}},
                 "workspace-openai":{"name":"Workspace OpenAI","npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://workspace.test"}}
             },
-            "disabled_providers":["global-disabled","workspace-disabled"],
-            "enabled_providers":["global-enabled","workspace-enabled"]
+            "disabled_providers":["workspace-disabled","shared-disabled"],
+            "enabled_providers":["workspace-enabled","shared-enabled"]
         }""".trimIndent()
         val manager = manager()
 
@@ -144,8 +321,18 @@ class KiloBackendProviderSettingsManagerTest {
         assertEquals("workspace", state.config["workspace-openai"]?.scope)
         assertEquals(listOf("global"), state.disabledScopes["global-disabled"])
         assertEquals(listOf("workspace"), state.disabledScopes["workspace-disabled"])
+        assertEquals(
+            listOf("global", "workspace"),
+            state.disabledScopes["shared-disabled"],
+            "a provider disabled in both config files must report both scopes, or the UI only shows one and enable misses the other",
+        )
         assertEquals(listOf("global"), state.enabledScopes["global-enabled"])
         assertEquals(listOf("workspace"), state.enabledScopes["workspace-enabled"])
+        assertEquals(
+            listOf("global", "workspace"),
+            state.enabledScopes["shared-enabled"],
+            "a provider enabled in both config files must report both scopes, matching the disabled map",
+        )
     }
 
     @Test
@@ -196,7 +383,14 @@ class KiloBackendProviderSettingsManagerTest {
         assertNull(mock.lastConfigPatchBody)
         assertContains(mock.lastWorkspaceConfigPatchBody.orEmpty(), "\"anthropic\"")
         assertContains(mock.lastWorkspaceConfigPatchBody.orEmpty(), "\"workspace-disabled\"")
-        assertFalse(mock.lastWorkspaceConfigPatchBody.orEmpty().contains("global-disabled"))
+        // The patch replaces the whole array, so it must carry every id the workspace file lists,
+        // including one that is also disabled globally: dropping it here would rewrite the
+        // user's workspace config for an unrelated provider.
+        assertContains(
+            mock.lastWorkspaceConfigPatchBody.orEmpty(),
+            "\"global-disabled\"",
+            message = "the workspace patch must keep the other disabled ids the workspace file lists",
+        )
         assertEquals(1, mock.requestCount("/global/dispose"))
     }
 
@@ -218,9 +412,200 @@ class KiloBackendProviderSettingsManagerTest {
         assertNull(result.error)
         assertNull(mock.lastConfigPatchBody)
         assertContains(mock.lastWorkspaceConfigPatchBody.orEmpty(), "\"workspace-disabled\"")
-        assertFalse(mock.lastWorkspaceConfigPatchBody.orEmpty().contains("anthropic"))
-        assertFalse(mock.lastWorkspaceConfigPatchBody.orEmpty().contains("global-disabled"))
+        assertFalse(mock.lastWorkspaceConfigPatchBody.orEmpty().contains("\"anthropic\""))
+        assertContains(
+            mock.lastWorkspaceConfigPatchBody.orEmpty(),
+            "\"global-disabled\"",
+            message = "enabling one provider must not drop the other disabled ids the workspace file lists",
+        )
         assertEquals(1, mock.requestCount("/global/dispose"))
+    }
+
+    @Test
+    fun `enabling provider disabled in both scopes clears it from both config files`() = runBlocking {
+        mock.config = """{"disabled_providers":["anthropic","global-disabled"]}"""
+        mock.workspaceConfig = """{"disabled_providers":["anthropic","workspace-disabled"]}"""
+        mock.providers = """{
+            "all":[{"id":"anthropic","name":"Anthropic","source":"config","models":{}}],
+            "default":{},
+            "connected":[],
+            "failed":[]
+        }""".trimIndent()
+        val manager = manager()
+
+        mock.resetCounts()
+        val result = manager.enable(ProviderEnableDto("/test", "anthropic"))
+
+        assertNull(result.error)
+        assertContains(mock.lastConfigPatchBody.orEmpty(), "\"global-disabled\"")
+        assertFalse(
+            mock.lastConfigPatchBody.orEmpty().contains("\"anthropic\""),
+            "the global config patch must drop the enabled provider, not keep it disabled there",
+        )
+        assertContains(mock.lastWorkspaceConfigPatchBody.orEmpty(), "\"workspace-disabled\"")
+        assertFalse(
+            mock.lastWorkspaceConfigPatchBody.orEmpty().contains("\"anthropic\""),
+            "the workspace config patch must drop the enabled provider, not keep it disabled there",
+        )
+        assertEquals(1, mock.requestCount("/global/dispose"))
+        val state = manager.state("/test")
+        assertFalse(
+            state.disabled.contains("anthropic"),
+            "merged disabled list still contains anthropic after enable, so the provider stays hidden",
+        )
+    }
+
+    @Test
+    fun `state attributes a globally disabled provider to the global scope when the project config does not list it`() = runBlocking {
+        // The resolved `/config` repeats the global list verbatim when the project file does not
+        // override it, so attributing a disabled id to the workspace would show a project-scope
+        // override that no file contains.
+        mock.config = """{"disabled_providers":["global-only"]}"""
+        mock.workspaceConfig = "{}"
+        val manager = manager()
+
+        mock.resetCounts()
+        val state = manager.state("/test")
+
+        assertEquals(
+            listOf("global"),
+            state.disabledScopes["global-only"],
+            "a provider disabled only in the global file must not be reported as workspace-scoped",
+        )
+        assertTrue(state.disabled.contains("global-only"), "the merged disabled list must still contain the provider")
+        assertEquals(1, mock.requestCount("/config/overlay"), "the per-scope maps must come from the overlay")
+        assertEquals(
+            1,
+            mock.requestCount("/config"),
+            "the resolved config supplies the provider settings and the merged lists even when the overlay answers",
+        )
+    }
+
+    @Test
+    fun `state attributes a shared disable to both scopes when the project config lists it`() = runBlocking {
+        mock.config = """{"disabled_providers":["anthropic"]}"""
+        mock.workspaceConfig = """{"disabled_providers":["anthropic"]}"""
+        mock.providers = """{
+            "all":[{"id":"anthropic","name":"Anthropic","source":"config","models":{}}],
+            "default":{},
+            "connected":[],
+            "failed":[]
+        }""".trimIndent()
+        val manager = manager()
+
+        val state = manager.state("/test")
+
+        assertEquals(
+            listOf("global", "workspace"),
+            state.disabledScopes["anthropic"],
+            "the project file lists the id itself, so enable must clear it from both files",
+        )
+
+        mock.resetCounts()
+        val result = manager.enable(ProviderEnableDto("/test", "anthropic"))
+
+        assertNull(result.error)
+        assertFalse(
+            mock.lastConfigPatchBody.orEmpty().contains("\"anthropic\""),
+            "the global config patch must drop the enabled provider",
+        )
+        assertFalse(
+            mock.lastWorkspaceConfigPatchBody.orEmpty().contains("\"anthropic\""),
+            "the workspace config patch must drop the enabled provider",
+        )
+        assertFalse(
+            result.state.disabled.contains("anthropic"),
+            "merged disabled list still contains anthropic after enable, so the provider stays hidden",
+        )
+        assertEquals(1, mock.requestCount("/global/dispose"))
+    }
+
+    @Test
+    fun `state falls back to the resolved workspace config when the overlay is unavailable`() = runBlocking {
+        // The resolved body carries inherited global values, so the shared id must stay global-only
+        // there: the workspace file's own content is unknown when the overlay fails.
+        mock.config = """{"disabled_providers":["anthropic"]}"""
+        mock.workspaceConfig = """{"disabled_providers":["anthropic","workspace-only"]}"""
+        mock.configOverlayStatus = 503
+        val manager = manager()
+
+        mock.resetCounts()
+        val state = manager.state("/test")
+
+        assertEquals(
+            listOf("global"),
+            state.disabledScopes["anthropic"],
+            "an inherited global id must not gain a false workspace attribution from the resolved config",
+        )
+        assertEquals(listOf("workspace"), state.disabledScopes["workspace-only"])
+        assertTrue(state.disabled.contains("anthropic"), "the state must still load the merged disabled list")
+        assertEquals(1, mock.requestCount("/config/overlay"))
+        assertEquals(
+            1,
+            mock.requestCount("/config"),
+            "the resolved config supplies the provider settings and the merged lists, and is also the overlay fallback",
+        )
+        val error = state.errors.single { it.resource == "config_overlay" }
+        assertContains(error.detail.orEmpty(), "503")
+    }
+
+    @Test
+    fun `state keeps the resolved provider entry when the project file only overrides part of it`() = runBlocking {
+        // A project file usually overrides one field of a provider it inherits; the raw project
+        // entry alone lacks npm/options, which the settings UI and disconnect read.
+        mock.config = "{}"
+        mock.workspaceConfig = """{
+            "provider":{
+                "my-openai":{
+                    "name":"My OpenAI",
+                    "npm":"@ai-sdk/openai-compatible",
+                    "options":{"baseURL":"http://localhost:11434"},
+                    "models":{"m0":{"id":"m0","name":"m0"}}
+                }
+            }
+        }""".trimIndent()
+        mock.configOverlayProject = """{"provider":{"my-openai":{"models":{"m1":{"id":"m1","name":"m1"}}}}}"""
+        val manager = manager()
+
+        mock.resetCounts()
+        val state = manager.state("/test")
+
+        assertEquals(
+            "@ai-sdk/openai-compatible",
+            state.config["my-openai"]?.npm,
+            "the resolved entry must supply npm, not the raw partial project entry",
+        )
+        assertEquals(
+            "http://localhost:11434",
+            state.config["my-openai"]?.options?.get("baseURL"),
+            "the resolved entry must supply the provider options",
+        )
+        assertEquals(1, mock.requestCount("/config"), "the resolved config must be read once")
+        assertEquals(1, mock.requestCount("/config/overlay"), "the overlay must be read once")
+    }
+
+    @Test
+    fun `enable reports a provider that stays disabled in another config source`() = runBlocking {
+        // Every scope the manager can edit is cleared, but the resolved config still lists the id
+        // (here because the overlay is unavailable and the resolved body carries it), so claiming
+        // success would leave the provider hidden with no explanation.
+        mock.config = """{"disabled_providers":["anthropic"]}"""
+        mock.workspaceConfig = """{"disabled_providers":["anthropic","workspace-only"]}"""
+        mock.configOverlayStatus = 503
+        val manager = manager()
+
+        mock.resetCounts()
+        val result = manager.enable(ProviderEnableDto("/test", "anthropic"))
+
+        assertEquals(
+            "Provider is still disabled in another configuration source.",
+            result.error,
+            "a provider the manager cannot re-enable must be reported instead of a false success",
+        )
+        assertTrue(
+            result.state.disabled.contains("anthropic"),
+            "the returned state must still report the provider as disabled",
+        )
     }
 
     @Test

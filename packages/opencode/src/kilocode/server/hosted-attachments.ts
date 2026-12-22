@@ -37,7 +37,7 @@ export interface Entry {
   readonly session: HostedSessionID
   /** Workspace membership used to invalidate attachments on workspace deletion. */
   readonly workspace?: HostedWorkspaceID
-  readonly organizationID?: string
+  readonly organizationID: string | null
   /** Provider-declared validity. A lapsed descriptor is re-attached before use. */
   expiresAt: number
   /** Local inactivity lease. */
@@ -54,7 +54,7 @@ export interface Mint {
   readonly provider: Provider
   readonly session: HostedSessionID
   readonly workspace?: HostedWorkspaceID
-  readonly organizationID?: string
+  readonly organizationID?: string | null
   readonly expiresAt: number
 }
 
@@ -89,7 +89,7 @@ export function create(options: Options = {}) {
       provider: input.provider,
       session: input.session,
       ...(input.workspace ? { workspace: input.workspace } : {}),
-      ...(input.organizationID ? { organizationID: input.organizationID } : {}),
+      organizationID: input.organizationID ?? null,
       expiresAt: input.expiresAt,
       leaseExpiresAt: now() + LEASE_MS,
     }
