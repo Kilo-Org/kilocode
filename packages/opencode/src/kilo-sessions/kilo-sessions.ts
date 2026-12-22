@@ -18,9 +18,10 @@ import type * as SDK from "@kilocode/sdk/v2"
 import { Context, Effect, Layer, Schema } from "effect"
 import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
 import type { TenantRoster } from "@/kilocode/account/tenant-roster"
+import { CloudSessionReadError, decodeCloudSessionResult } from "@kilocode/kilo-gateway"
 import { Config } from "@/config/config"
 import { serveAccount } from "@/kilocode/account/serve"
-import { readIngestOwner } from "@/kilocode/session/ingest-owner"
+import { hasIngestOwnerRecord, readIngestOwner, writeIngestOwner } from "@/kilocode/session/ingest-owner"
 import { AccountError, environment } from "@/kilocode/account/uts"
 import { TuiEvent } from "@/server/tui-event"
 import { createSessionIngestWriter } from "./session-ingest-writer"
@@ -170,6 +171,8 @@ export namespace KiloSessions {
     // intentionally no prefix-clear API.
     clearInFlightCache(gitUrlKeyPrefix + Instance.worktree)
     clearInFlightCache(gitBranchKeyPrefix + Instance.worktree)
+    legacyDenied.clear()
+    legacyRetryAfter.clear()
   }
 
   async function model(providerID: ProviderV2.ID, modelID: ModelV2.ID) {
@@ -225,10 +228,107 @@ export namespace KiloSessions {
     notice,
   })
 
-  async function getClient(sessionId: string, expectedOwner?: string): Promise<Client | undefined> {
+  const LEGACY_CLAIM_COOLDOWN_MS = 15_000
+  const LEGACY_CACHE_MAX = 512
+  const legacyDenied = new Set<string>()
+  const legacyRetryAfter = new Map<string, number>()
+  const legacyClaims = new Map<string, Promise<string | undefined>>()
+
+  function markLegacyDenied(cache: string) {
+    legacyRetryAfter.delete(cache)
+    if (!legacyDenied.has(cache) && legacyDenied.size >= LEGACY_CACHE_MAX) {
+      const oldest = legacyDenied.values().next().value
+      if (oldest !== undefined) legacyDenied.delete(oldest)
+    }
+    legacyDenied.add(cache)
+  }
+
+  function markLegacyCooldown(cache: string) {
+    if (!legacyRetryAfter.has(cache) && legacyRetryAfter.size >= LEGACY_CACHE_MAX) {
+      const oldest = legacyRetryAfter.keys().next().value
+      if (oldest !== undefined) legacyRetryAfter.delete(oldest)
+    }
+    legacyRetryAfter.set(cache, Date.now() + LEGACY_CLAIM_COOLDOWN_MS)
+  }
+
+  function isValidDiffResult(value: unknown): boolean {
+    if (typeof value !== "object" || value === null || !("kind" in value)) return false
+    return value.kind === "files" || value.kind === "too_large"
+  }
+
+  async function resolveIngestOwner(sessionId: string, expectedOwner?: string): Promise<string | undefined> {
     const { AppRuntime } = await import("@/effect/app-runtime")
-    const owner = await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, sessionId)))
-    if (!owner || (expectedOwner !== undefined && owner !== expectedOwner)) return undefined
+    const existing = await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, sessionId)))
+    if (existing) return expectedOwner !== undefined && existing !== expectedOwner ? undefined : existing
+
+    // Only pre-7.9.0 sessions that already synced to cloud (`session_share` present and no
+    // `session-ingest-owner` record) are eligible for server-verified ownership claiming.
+    const recorded = await AppRuntime.runPromise(
+      Storage.Service.use((storage) => hasIngestOwnerRecord(storage, sessionId)),
+    ).catch(() => true)
+    if (recorded) return undefined
+
+    const shared = await get(sessionId).catch(() => undefined)
+    if (!shared?.ingestPath) return undefined
+
+    const target = expectedOwner ?? (await serveAccount.captureSessionIngestOwner()?.().catch(() => undefined))
+    if (!target) return undefined
+
+    const cache = `${target}:${sessionId}`
+    if (legacyDenied.has(cache)) return undefined
+
+    const until = legacyRetryAfter.get(cache)
+    if (until !== undefined && Date.now() < until) return undefined
+
+    const inflight = legacyClaims.get(cache)
+    if (inflight) return inflight
+
+    const claim = (async () => {
+      try {
+        const res = await serveAccount.readSessions(
+          [{ procedure: "cliSessionsV2.getSessionDiff", input: { session_id: sessionId } }],
+          AbortSignal.timeout(15_000),
+        )
+        const page = res.results.at(0)
+        res.check()
+        // Validate account and personal tenant BEFORE interpreting any status so an
+        // organization-scoped 403 or another account's 404 never poisons the personal cache.
+        if (res.owner !== target || res.organization !== null) {
+          markLegacyCooldown(cache)
+          return undefined
+        }
+        // Validate the tRPC envelope (rejects HTTP 200 carrying an embedded tRPC error).
+        const decoded = decodeCloudSessionResult(page)
+        if (!isValidDiffResult(decoded)) {
+          markLegacyCooldown(cache)
+          return undefined
+        }
+        legacyRetryAfter.delete(cache)
+        await AppRuntime.runPromise(Storage.Service.use((storage) => writeIngestOwner(storage, sessionId, res.owner)))
+        return res.owner
+      } catch (err) {
+        if (err instanceof CloudSessionReadError && (err.status === 403 || err.status === 404)) {
+          markLegacyDenied(cache)
+          return undefined
+        }
+        markLegacyCooldown(cache)
+        log.info("legacy session ownership check skipped", {
+          sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        return undefined
+      } finally {
+        legacyClaims.delete(cache)
+      }
+    })()
+
+    legacyClaims.set(cache, claim)
+    return claim
+  }
+
+  async function getClient(sessionId: string, expectedOwner?: string): Promise<Client | undefined> {
+    const owner = await resolveIngestOwner(sessionId, expectedOwner)
+    if (!owner) return undefined
     return writer.client(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), process.env.KILO_SESSION_INGEST_URL, owner)
   }
 
@@ -1057,7 +1157,7 @@ export namespace KiloSessions {
           const session = await AppRuntime.runPromise(Session.Service.use(svc => svc.get(SessionID.make(id))))
           if (session.metadata?.orgId) throw new Error("Organization sessions cannot use the personal relay")
           // One owner rule with session sync: a session stays with the account that created it.
-          if ((await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, id)))) !== relay.owner)
+          if ((await resolveIngestOwner(id, relay.owner)) !== relay.owner)
             throw new Error("Session belongs to another Kilo account")
           if (session.parentID) await register(session.parentID)
           if (remoteSeq !== seq) throw new Error("Remote relay has stopped")
