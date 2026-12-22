@@ -842,6 +842,12 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.23] - 2026-12-22
+
+### Changed
+- release(jetbrains): v7.2.1-rc.22 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17528
+
+
 ## [7.2.1-rc.22] - 2026-12-22
 
 ### Added
