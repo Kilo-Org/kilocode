@@ -2,7 +2,7 @@ import path from "node:path"
 import { Cause, Effect, Exit, Schema } from "effect"
 import { serveAccount } from "@/kilocode/account/serve"
 import { AccountError, type SessionReadRequest } from "@/kilocode/account/uts"
-import { forgetIngestOwner, writeIngestOwner } from "@/kilocode/session/ingest-owner"
+import { writeIngestOwner } from "@/kilocode/session/ingest-owner"
 import { Database } from "@opencode-ai/core/database/database"
 import { Storage } from "@/storage/storage"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -78,7 +78,6 @@ export namespace CloudSessionImportInProcess {
     data: unknown,
     organization: Effect.Effect<string | null | undefined>,
     checkCurrent: Effect.Effect<void, AccountChanged | Internal> = Effect.void,
-    owner?: string,
   ) {
     const events = yield* EventV2Bridge.Service
     const database = yield* Database.Service
@@ -129,12 +128,9 @@ export namespace CloudSessionImportInProcess {
     })
 
     const org = yield* organization
-    // Only personal sessions (org === null) bind a personal ingest owner, matching Session.createNext.
-    const bound = org === null ? owner : undefined
     yield* checkCurrent
     const imported = yield* Effect.gen(function* () {
       yield* Visibility.remember(storage, session.id, org)
-      if (bound) yield* writeIngestOwner(storage, session.id, bound)
       yield* events.publish(
         Session.Event.Created,
         { sessionID: session.id, info: session },
@@ -155,9 +151,8 @@ export namespace CloudSessionImportInProcess {
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.gen(function* () {
-          // The rolled-back session must not keep the scope or owner remembered before its transaction.
+          // The rolled-back session must not keep the scope remembered before its transaction.
           yield* Visibility.forget(storage, session.id)
-          if (bound) yield* forgetIngestOwner(storage, session.id)
           const error = Cause.squash(cause)
           if (error instanceof AccountChanged || error instanceof Internal) return yield* error
           log.error("cloud session import failed", {
@@ -231,19 +226,18 @@ export namespace CloudSessionImportInProcess {
     owner?: string,
   ) {
     const checkCurrent = toAccountCheck(check)
-    const { session, diffs, directory } = yield* importSessionCore(
-      data,
-      Effect.succeed(organization),
-      checkCurrent,
-      owner,
-    )
+    const { session, diffs, directory } = yield* importSessionCore(data, Effect.succeed(organization), checkCurrent)
     const current = yield* Effect.exit(checkCurrent)
     if (Exit.isFailure(current)) {
       const sessions = yield* Session.Service
-      const storage = yield* Storage.Service
       yield* sessions.remove(session.id).pipe(Effect.ignore)
-      if (owner && organization === null) yield* forgetIngestOwner(storage, session.id)
       return yield* Effect.failCause(current.cause)
+    }
+    // Bind personal ingest owner only after commit and post-commit account verification succeed
+    // so Session.Event.Created cannot start auto-sync for a rolled-back import.
+    if (owner && organization === null) {
+      const storage = yield* Storage.Service
+      yield* writeIngestOwner(storage, session.id, owner)
     }
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
     return session
@@ -297,7 +291,11 @@ export namespace CloudSessionImportInProcess {
         try: () => {
           const raw = decodeCloudSessionResult(messages)
           const sliced = cut === undefined ? raw : cutSessionExport(raw, cut)
-          if (!sliced) throw new CutNotFound()
+          if (cut !== undefined && !sliced) {
+            // Surface 404 (empty snapshot) or 422 (malformed export) before reporting missing cut.
+            decodeCloudSessionExport(raw, sessionId)
+            throw new CutNotFound()
+          }
           const base = decodeCloudSessionExport(sliced, sessionId)
           if (cut !== undefined) return base
           return { ...base, sessionDiff: decodeCloudSessionDiff(decodeCloudSessionResult(diff)) }
@@ -313,20 +311,15 @@ export namespace CloudSessionImportInProcess {
       })
 
       const checkCurrent = toAccountCheck(read.check)
-      const result = yield* importSessionCore(
-        payload,
-        Effect.succeed(read.organization),
-        checkCurrent,
-        read.owner,
-      )
+      const result = yield* importSessionCore(payload, Effect.succeed(read.organization), checkCurrent)
       const current = yield* Effect.exit(checkCurrent)
       if (Exit.isFailure(current)) {
         const sessions = yield* Session.Service
-        const storage = yield* Storage.Service
         yield* sessions.remove(result.session.id).pipe(Effect.ignore)
-        yield* forgetIngestOwner(storage, result.session.id)
         return yield* Effect.failCause(current.cause)
       }
+      const storage = yield* Storage.Service
+      yield* writeIngestOwner(storage, result.session.id, read.owner)
       return result
     },
   )
