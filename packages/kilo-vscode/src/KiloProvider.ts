@@ -2713,7 +2713,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     } = {},
   ): Promise<void> {
     const mode = options.mode ?? "replace"
-    this.explicitSessionIds.add(sessionID)
+    // Only focus:false loads (the Agent Manager subagent inspector) need
+    // rollback protection; normal focus loads are owned by current/open state.
+    if (options.focus === false) this.explicitSessionIds.add(sessionID)
     if (mode === "replace" || mode === "focus") {
       this.trackedSessionIds.add(sessionID)
       if (options.focus !== false) {
