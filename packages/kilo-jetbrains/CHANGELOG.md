@@ -842,33 +842,27 @@
 
 ## [Unreleased]
 
-## [7.2.1-rc.21] - 2026-12-22
+## [7.2.1-rc.21] - 2026-12-21
 
 ### Added
-- feat(telemetry): track structured client flow failure events in kilo-telemetry by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17505
-- feat(jetbrains): honor managed permissions and one-time approvals by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17483
-- feat(env): onboard docs Vercel env vars into centralized env-config by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17508
-- feat(cli): handle organization policy in TUI by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17509
+
+- JetBrains now honors organization-managed permissions, including one-time approvals for actions your organization requires you to approve each time. Organization policy notices explain managed permissions, disabled personal access, restricted local credentials, disabled optional telemetry, and organizations that disallow unrestricted mode or require manual approvals, and automatic mode selection is blocked when your organization does not allow it.
+- Organization policy is reflected in the plugin's policy profile selection, account switcher, and Cloud workspace dialog. Unavailable policy profiles block opening a Cloud workspace, and session dollar amounts are hidden when your organization's policy does not allow showing them.
+- The org-switch flow shows clear browser and device approval steps and specific messages for cancelled, expired, denied, rate-limited, or interrupted organization changes.
+- The bundled Kilo Core CLI now applies organization policy in the TUI, including managed permissions and one-time approvals.
 
 ### Fixed
-- fix(account): repair v7.9.0 required-org records and stop wiping auth.json on refresh by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17494
-- fix(jetbrains): show active to-do title only while working by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17498
-- fix(auth): retire inactive local grants on login and expose VS Code sign-out by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17500
-- fix(vscode,cli): silence notifications 403 and forward active model to commit-message by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17501
-- fix(auth): serialize in-process account lock in FIFO order and improve VS Code profile loading/recovery by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17504
-- fix(remote): re-advertise attached viewer sessions after remote re-enable by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17507
-- fix(jetbrains): show public repository hint and scope profile links by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17506
+
+- The Cloud workspace repository picker now marks public repositories explicitly and the Manage profiles link opens the profile settings for the account you are signed in to.
+- The chat toolbar highlights the active to-do title only while a turn is working.
+- Signing in now retires inactive local Kilo grants instead of leaving the account stuck active, and account profile refresh and recovery handle failures more reliably.
+- Managed-account records created on v7.9.0 with required organizations are repaired and background account refreshes no longer wipe legacy `auth.json` entries needed by other open editor windows.
+- Remote viewer sessions are re-advertised to attached viewers after remote access is re-enabled or reconnects.
+- Commit-message generation now forwards the active model, and expected notification `403` responses are no longer logged as errors.
 
 ### Changed
-- release(jetbrains): v7.2.1-rc.20 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17481
-- docs(gateway): correct profile auth and Responses API stateful field limits by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17488
-- docs(kilo-docs): document organization policy restrictions for local credentials and permissions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17491
-- docs(collaborate): document self-serve Enterprise seat pricing by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17487
-- docs: include XDG state and sandbox dirs in full local reset by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17490
-- docs: remove Unbound provider page and navigation link by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17485
-- docs(cli): document kilo worktree command and subcommands by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17450
-- docs(kilo-docs): document UTS loopback-only RFC 7591 dynamic client registration by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17503
 
+- Bundled Kilo Core CLI updated to 7.10.0.
 
 ## [7.2.1-rc.20] - 2026-12-20
 
