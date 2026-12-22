@@ -11,8 +11,8 @@ import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileOrganizationDto
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.ui.popup.PopupRelativePosition
 import com.intellij.ui.awt.AnchoredPoint
+import java.awt.Point
 import javax.swing.JPanel
 
 @Suppress("UnstableApiUsage")
@@ -404,16 +404,15 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         assertEquals(listOf<String?>(null), selected)
     }
 
-    fun `test account popup options anchor right edge below the account control`() {
+    fun `test account popup grows left from the right aligned account control`() {
         val anchor = JPanel()
+        anchor.setBounds(0, 0, 200, 30)
         edt {
-            val options = panel.popupOptions(anchor)
-            assertSame(anchor, options.point.component)
-            assertEquals(AnchoredPoint.Anchor.BOTTOM_RIGHT, options.point.anchor)
-            assertEquals(PopupRelativePosition.BOTTOM, options.relative)
-            assertEquals(AnchoredPoint.Anchor.TOP_RIGHT, options.popupAnchor)
-            assertEquals(UiStyle.Gap.SM, options.gap)
-            assertNotNull(options.builder())
+            val point = panel.popupPoint(anchor, 120)
+            assertSame(anchor, point.originalComponent)
+            assertEquals(AnchoredPoint.Anchor.BOTTOM_RIGHT, point.anchor)
+            assertEquals(Point(-120, UiStyle.Gap.sm()), point.offset)
+            assertEquals(Point(80, 30 + UiStyle.Gap.sm()), point.getPoint())
         }
     }
 
