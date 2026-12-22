@@ -1046,7 +1046,28 @@ export namespace KiloSessions {
       // (setInterval runs outside AsyncLocalStorage scope)
       const directory = Instance.directory
       const registrations = new Map<string, Promise<void>>()
+      // kilocode_change - sessions that can never register with this relay
+      // (created by another account, or organization sessions on the personal
+      // relay) stay local-only for the life of this connection. Without this,
+      // every heartbeat re-attempted registration and logged the same warning
+      // again (~every 10s) for pre-sign-in sessions. The map is scoped to this
+      // relay, so signing back into the owning account re-enables them.
+      // Two strikes at least 5s apart confirm ineligibility, so a heartbeat
+      // that races a just-created session's owner record landing cannot lock
+      // that session out; a later success clears the strike.
+      const ineligible = new Map<string, { reason: string; firstSeen: number; confirmed: boolean }>()
+      // Structural marker for the two permanent refusals below, so suppression
+      // never depends on matching the human-readable message text.
+      class IneligibleError extends Error {}
+      const permanent = (error: unknown) => error instanceof IneligibleError
+      const strike = (id: string, reason: string) => {
+        const entry = ineligible.get(id)
+        if (!entry) ineligible.set(id, { reason, firstSeen: Date.now(), confirmed: false })
+        else if (Date.now() - entry.firstSeen >= 5_000) entry.confirmed = true
+      }
       function register(id: string, keepForReconnect = false): Promise<void> {
+        const entry = ineligible.get(id)
+        if (entry?.confirmed) return Promise.reject(new IneligibleError(entry.reason))
         const current = registrations.get(id)
         if (current) {
           if (keepForReconnect) attachedState.remember(id)
@@ -1055,10 +1076,15 @@ export namespace KiloSessions {
         const registration = (async () => {
           const { AppRuntime } = await import("@/effect/app-runtime")
           const session = await AppRuntime.runPromise(Session.Service.use(svc => svc.get(SessionID.make(id))))
-          if (session.metadata?.orgId) throw new Error("Organization sessions cannot use the personal relay")
+          if (session.metadata?.orgId) {
+            strike(id, "Organization sessions cannot use the personal relay")
+            throw new IneligibleError("Organization sessions cannot use the personal relay")
+          }
           // One owner rule with session sync: a session stays with the account that created it.
-          if ((await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, id)))) !== relay.owner)
-            throw new Error("Session belongs to another Kilo account")
+          if ((await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, id)))) !== relay.owner) {
+            strike(id, "Session belongs to another Kilo account")
+            throw new IneligibleError("Session belongs to another Kilo account")
+          }
           if (session.parentID) await register(session.parentID)
           if (remoteSeq !== seq) throw new Error("Remote relay has stopped")
           if (keepForReconnect) {
@@ -1066,6 +1092,7 @@ export namespace KiloSessions {
             attachedState.remember(id)
           }
           await relay.register({ sessionId: id, parentSessionId: session.parentID })
+          ineligible.delete(id)
         })()
         registrations.set(id, registration)
         void registration.catch(() => registrations.delete(id))
@@ -1172,13 +1199,26 @@ export namespace KiloSessions {
             gitPairs.set(directory, { gitUrl, gitBranch: sessionGitBranch })
           }),
         )
+        // Evict entries for sessions no longer in the heartbeat roster
+        // (deleted or detached), so confirmed entries cannot accumulate for
+        // the life of the connection; a session that returns later simply
+        // strikes again.
+        for (const id of ineligible.keys()) if (!ids.has(id)) ineligible.delete(id)
         async function registerRow(row: (typeof results)[number]) {
           if (!row) return undefined
+          // kilocode_change - already known to be local-only for this relay:
+          // skip silently instead of re-attempting and warning every heartbeat.
+          if (ineligible.get(row.id)?.confirmed) return undefined
+          const known = ineligible.has(row.id)
           try {
             await register(row.id)
             return row
           } catch (error) {
-            log.warn("Could not register a remote session", { sessionId: row.id, error: String(error) })
+            // A child of an ineligible root fails the same permanent way;
+            // strike it too, and warn only on the first sighting.
+            if (permanent(error)) strike(row.id, (error as Error).message)
+            if (!known || !permanent(error))
+              log.warn("Could not register a remote session", { sessionId: row.id, error: String(error) })
             return undefined
           }
         }
@@ -1871,3 +1911,4 @@ export namespace KiloSessions {
 
   export const _metaForTests = meta
 }
+

@@ -16,6 +16,7 @@ import { RemoteSender } from "../../../src/kilo-sessions/remote-sender"
 import { RemoteWS } from "../../../src/kilo-sessions/remote-ws"
 import { RemoteProtocol } from "../../../src/kilo-sessions/remote-protocol"
 import { SessionID } from "../../../src/session/schema"
+import * as Log from "@opencode-ai/core/util/log"
 import { tmpdir } from "../../fixture/fixture"
 import { Server } from "../../../src/server/server"
 import z from "zod"
@@ -324,6 +325,30 @@ describe("KiloSessions.enableRemote managed credential", () => {
           await KiloSessions.create(id)
           expect(await attach()(id).catch((cause: unknown) => String(cause))).toContain("another Kilo account")
           expect((await options?.getSessions())?.sessions.map((session) => session.id)).not.toContain(id)
+          // Put the pre-sign-in session in the heartbeat roster: the first
+          // heartbeat strikes it, and once the clock passes the 5s
+          // confirmation threshold later heartbeats must skip registration
+          // silently instead of retrying and warning every tick.
+          KiloSessions.setAttachedSessions([id])
+          const warn = spyOn(Log.create({ service: "kilo-sessions" }), "warn")
+          try {
+            const warnings = () =>
+              warn.mock.calls.filter(([message]) => message === "Could not register a remote session").length
+            expect((await options?.getSessions())?.sessions.map((session) => session.id)).not.toContain(id)
+            const struck = warnings()
+            const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 6_000)
+            try {
+              // Second strike confirms ineligibility; further heartbeats skip.
+              expect((await options?.getSessions())?.sessions.map((session) => session.id)).not.toContain(id)
+              expect((await options?.getSessions())?.sessions.map((session) => session.id)).not.toContain(id)
+              expect((await options?.getSessions())?.sessions.map((session) => session.id)).not.toContain(id)
+            } finally {
+              clock.mockRestore()
+            }
+            expect(warnings()).toBe(struck)
+          } finally {
+            warn.mockRestore()
+          }
           expect(posts.map((post) => post.sessionId)).not.toContain(id)
           expect(register).not.toHaveBeenCalled()
         } finally {
@@ -537,3 +562,4 @@ describe("KiloSessions.enableRemote managed credential", () => {
     })
   })
 })
+
