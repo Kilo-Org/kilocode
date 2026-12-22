@@ -40,6 +40,7 @@ import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.ModelStateDto
 import ai.kilocode.rpc.dto.ModelsWorkspaceDto
 import ai.kilocode.rpc.dto.ProfileDto
+import ai.kilocode.rpc.dto.ProfileOrganizationDto
 import ai.kilocode.rpc.dto.ProfileSyncDto
 import ai.kilocode.rpc.dto.ProviderDto
 import ai.kilocode.rpc.dto.ProvidersDto
@@ -436,6 +437,55 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test policy organization selection uses the banner picker before loading personal profiles`() {
+        val organization = ProfileOrganizationDto(scope.organizationID, "Acme", "MEMBER")
+        app._state.value = app.state.value.copy(
+            profile = ProfileDto(
+                scope.account,
+                organizations = listOf(organization),
+                hasPersonalAccount = false,
+            ),
+        )
+        var loadedFor: String? = null
+        open(
+            load = {
+                loadedFor = app.state.value.profile?.currentOrgId
+                profiles
+            },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+        waitFor("The policy organization selection banner was not shown") { edt {
+            visible(progressBanner()) &&
+                progressBanner().text == KiloBundle.message("policy.select") &&
+                visible(account()) &&
+                account().pickerEnabled()
+        } }
+        edt {
+            assertNull(loadedFor)
+            assertFalse(profile().isEnabled)
+            assertFalse(okButton().isEnabled)
+            assertEquals(
+                KiloBundle.message("policy.select"),
+                requireNotNull(dialog).validationForTest()?.message,
+            )
+        }
+        val selected = ProfileDto(
+            scope.account,
+            organizations = listOf(organization),
+            hasPersonalAccount = false,
+            currentOrgId = scope.organizationID,
+        )
+        appRpc.orgProfiles[scope.organizationID] = selected
+        edt { account().activate(AccountChoice(scope.organizationID, "Acme")) }
+        waitFor("The organization selection was not submitted") { appRpc.orgSelections == listOf(scope.organizationID) }
+        edt { app._state.value = app.state.value.copy(profile = selected) }
+        waitFor("Profiles did not load for the selected organization") { edt {
+            loadedFor == scope.organizationID && profile().isEnabled
+        } }
+        ready()
+        edt { assertTrue(prompt().isSendEnabled) }
+    }
+
     fun `test moved to v2 connection offers restore steps instead of retry`() {
         signIn()
         appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
@@ -509,7 +559,12 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
     fun `test refused switch from Personal keeps creation enabled and authorizes the refused organization`() {
         signIn(org = null)
-        appRpc.fakeProfile = ProfileDto(scope.account)
+        val personal = ProfileDto(
+            scope.account,
+            organizations = listOf(ProfileOrganizationDto(scope.organizationID, "Acme", "MEMBER")),
+        )
+        app._state.value = app.state.value.copy(profile = personal)
+        appRpc.fakeProfile = personal
         appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
             resource = "organization",
             status = 400,
@@ -536,6 +591,35 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         waitFor("The refused organization was not authorized") {
             appRpc.orgSelections == listOf(scope.organizationID, scope.organizationID) &&
                 edt { !banner().isVisible }
+        }
+    }
+
+    fun `test switch refusal clears when another identity becomes active`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "Authorize Beta",
+        ))
+        val calls = AtomicInteger()
+        open(
+            load = {
+                calls.incrementAndGet()
+                profiles
+            },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+        ready()
+        edt { account().activate(AccountChoice("org-2", "Beta")) }
+        waitFor("The switch refusal notice was not shown") { edt {
+            visible(banner()) && banner().text == "Authorize Beta"
+        } }
+        app._state.value = app.state.value.copy(profile = ProfileDto("next@example.com", currentOrgId = scope.organizationID))
+        waitFor("Profiles did not reload for the new identity") { calls.get() == 2 && edt { profile().isEnabled } }
+        edt {
+            assertFalse(banner().isVisible)
+            assertNull(requireNotNull(dialog).validationForTest())
         }
     }
 

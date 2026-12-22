@@ -26,6 +26,7 @@ import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.LoadProgressDto
 import ai.kilocode.rpc.dto.ProfileDto
+import ai.kilocode.rpc.dto.ProfileOrganizationDto
 import ai.kilocode.rpc.dto.ProfileStatusDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,17 @@ class KiloHostedServiceTest {
     @AfterTest
     fun tearDown() {
         cs.cancel()
+    }
+
+    @Test
+    fun `policy organization selection has no hosted scope until an organization is chosen`() {
+        val org = ProfileOrganizationDto("org_one", "Acme", "MEMBER")
+        val profile = ProfileDto("test@example.com", organizations = listOf(org), hasPersonalAccount = false)
+        assertNull(KiloAppStateDto(KiloAppStatusDto.READY, profile = profile).hostedScope())
+        assertEquals(
+            HostedScope("test@example.com", "org_one"),
+            KiloAppStateDto(KiloAppStatusDto.READY, profile = profile.copy(currentOrgId = "org_one")).hostedScope(),
+        )
     }
 
     @Test

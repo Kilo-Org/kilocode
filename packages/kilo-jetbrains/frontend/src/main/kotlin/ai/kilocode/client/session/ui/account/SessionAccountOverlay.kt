@@ -298,7 +298,14 @@ internal class SessionAccountOverlay(
         openPopup ?: return
         val model = popupModel ?: return
         val list = popupList ?: return
-        if (model.items != choices) model.replaceAll(ArrayList(choices))
+        if (model.items != choices) {
+            model.replaceAll(ArrayList(choices))
+            openPopup?.let { popup ->
+                popup.content.revalidate()
+                popup.content.repaint()
+                if (popup.isVisible) popup.pack(false, true)
+            }
+        }
         val idx = choices.indexOfFirst { it.org == currentOrgId }.takeIf { it >= 0 } ?: 0
         if (idx < choices.size) {
             if (list.selectedIndex != idx) list.selectedIndex = idx

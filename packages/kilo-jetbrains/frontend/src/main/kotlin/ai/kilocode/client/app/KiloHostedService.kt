@@ -70,6 +70,7 @@ internal fun KiloAppStateDto.hostedScope(): HostedScope? {
     if (status != KiloAppStatusDto.READY || progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) return null
     val profile = profile ?: return null
     if (profile.email.isBlank() || profile.currentOrgId?.isBlank() == true) return null
+    if (profile.currentOrgId == null && !profile.hasPersonalAccount) return null
     return HostedScope(profile.email, profile.currentOrgId)
 }
 

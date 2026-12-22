@@ -124,7 +124,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     private data class AccountTarget(val org: String?)
 
-    private data class Refusal(val org: String?, val message: String)
+    private data class Refusal(val org: String?, val message: String, val identity: Pair<String, String?>?)
 
     // An empty prompt creates an empty workspace; sessions are created from the editor instead.
     override val allowEmptyPrompt: Boolean get() = true
@@ -167,7 +167,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var accountTarget: AccountTarget? = null
     private var refusal: Refusal? = null
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    override val ready: Boolean get() = super.ready && connected() && profilesReady() && !repositories.restoring() && !repositories.blocked && hasRepository()
+    override val ready: Boolean get() = super.ready && connected() && profilesReady() && !selectionRequired() && !repositories.restoring() && !repositories.blocked && hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
         renderer = SimpleListCellRenderer.create("") {
             when (it) {
@@ -268,6 +268,23 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 app.state.map { it.profile?.let { profile -> profile.email to profile.currentOrgId } }.distinctUntilChanged(),
                 reloads.map { identity() },
             ).collectLatest { requested ->
+                val current = app.state.value.profile
+                val needsSelection = current?.requiresSelection == true &&
+                    requested == (current.email to current.currentOrgId)
+                if (needsSelection) {
+                    ui {
+                        if (requested != identity()) return@ui
+                        loading = false
+                        profiles = HostedWorkspaceProfileListDto()
+                        loadedFor = requested
+                        profile.model = DefaultComboBoxModel(arrayOf(None))
+                        profile.selectedItem = None
+                        syncBanners()
+                        syncUseDefault()
+                        syncValidation()
+                    }
+                    return@collectLatest
+                }
                 ui {
                     if (requested != identity()) return@ui
                     loading = true
@@ -343,6 +360,13 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     private fun identity() = app.state.value.profile?.let { it.email to it.currentOrgId }
 
+    private fun selectionRequired() = app.state.value.profile?.requiresSelection == true
+
+    @RequiresEdt
+    private fun syncProfileEnabled() {
+        profile.isEnabled = !loading && loadedFor == identity() && profiles.error == null && !selectionRequired()
+    }
+
     @RequiresEdt
     private fun selectAccount(org: String?) {
         val next = AccountTarget(org)
@@ -373,7 +397,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 if (refused != null) {
                     val message = refused.detail?.takeIf { it.isNotBlank() }
                         ?: KiloBundle.message("profile.notice.switchUnavailable")
-                    refusal = Refusal(org, message)
+                    refusal = Refusal(org, message, requested)
                 }
                 syncBanners()
                 syncValidation()
@@ -450,7 +474,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                     if (active != null) {
                         profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
                     } else {
-                        refusal = Refusal(org, message)
+                        refusal = Refusal(org, message, requested)
                     }
                     syncBanners()
                     syncValidation()
@@ -480,7 +504,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     }
 
     private fun activeRefusal() = refusal?.takeIf {
-        connected() && !loading && loadedFor == identity()
+        it.identity == identity() && connected() && !loading && loadedFor == identity()
     }
 
     @RequiresEdt
@@ -488,7 +512,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         val active = live
         val ready = connected()
         val profile = app.state.value.profile
-        if (refusal != null && (profile == null || profile.currentOrgId == refusal?.org)) refusal = null
+        if (refusal != null &&
+            (profile == null || refusal?.identity != identity() || profile.currentOrgId == refusal?.org)
+        ) {
+            refusal = null
+        }
         if (accountTarget != null && profile?.currentOrgId == accountTarget?.org) accountTarget = null
         val error = when {
             active.status == KiloAppStatusDto.ERROR -> KiloBundle.message(
@@ -504,6 +532,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         }
         val moved = active.status == KiloAppStatusDto.ERROR && active.moved
         setFailureActions(moved)
+        syncProfileEnabled()
         val accountShown = profile != null
         if (accountShown) {
             account.onEvent(
@@ -528,6 +557,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         }
         val busy = when {
             error != null || auth != null -> null
+            ready && selectionRequired() -> KiloBundle.message("policy.select")
             active.status == KiloAppStatusDto.DOWNLOADING -> {
                 val percent = (active.percent ?: 0).coerceIn(0, 100)
                 if (active.version != null && active.platform != null) {
@@ -630,6 +660,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     override fun doValidate(): ValidationInfo? = when {
         prompt.isSpeechActive -> ValidationInfo("")
         loading || loadedFor != identity() || !connected() || repositories.restoring() -> ValidationInfo("")
+        selectionRequired() -> ValidationInfo(KiloBundle.message("policy.select"))
         profiles.error != null -> ValidationInfo("")
         !hasRepository() -> ValidationInfo(KiloBundle.message("hosted.workspace.repository.required"), repository)
         repositories.blocked -> ValidationInfo(KiloBundle.message("hosted.workspace.repositories.unverified"))
@@ -675,7 +706,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     @RequiresEdt
     override fun submitCreate(text: String) {
         if (!syncScope() || !repositories.checkScope() || repositories.blocked || repositories.restoring() ||
-            prompt.isSpeechActive || !connected() || !profilesReady() || !hasRepository()
+            prompt.isSpeechActive || !connected() || !profilesReady() || selectionRequired() || !hasRepository()
         ) {
             syncValidation()
             return

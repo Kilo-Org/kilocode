@@ -112,6 +112,22 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         }
     }
 
+    fun `test profile requiring an organization prompts for selection and enables the picker`() {
+        val acme = org("org_1", "Acme", "MEMBER")
+        val prof = profile(
+            email = "user@example.com",
+            organizations = listOf(acme),
+            currentOrgId = null,
+            hasPersonalAccount = false,
+        )
+        show(snap(prof))
+        edt {
+            assertEquals("Select an organization", panel.accountTitle())
+            assertTrue(panel.pickerEnabled())
+            assertEquals(1, panel.choiceCount())
+        }
+    }
+
     fun `test profile without personal account hides personal choice`() {
         val acme = org("org_1", "Acme", "MEMBER")
         val prof = profile(
