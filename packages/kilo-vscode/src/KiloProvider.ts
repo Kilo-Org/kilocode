@@ -622,6 +622,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private readonly taskToolSessions = new Map<string, number>()
   private readonly taskToolRequests = new Map<string, number>()
   private readonly taskToolPending = new Map<string, unknown[]>()
+  private readonly syncRequests = new Map<string, number>()
   private readonly inspectorSessionIds = new Set<string>()
   private readonly checkpoints = new Map<string, Promise<void>>()
   private readonly sessionCreations = new Map<string, Promise<{ sid: string; dir: string } | undefined>>()
@@ -866,7 +867,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     })
   }
   private focusSession(id?: string): void {
-    if (id) this.adoptedChildSessions.delete(id)
+    if (id && this.adoptedChildSessions.delete(id)) this.bumpAdoptionRequest(id)
     this.streams.focus(id)
     this.registerPresence()
   }
@@ -2084,7 +2085,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     }
     if (message.scope === "inspector") {
       this.inspectorSessionIds.delete(message.sessionID)
-      this.syncedChildSessions.delete(message.sessionID)
+      this.bumpSyncRequest(message.sessionID)
     } else {
       const count = this.taskToolSessions.get(message.sessionID) ?? 0
       if (count > 1) {
@@ -2094,6 +2095,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       if (count === 1) this.cancelTaskTools(message.sessionID)
     }
     this.releaseChildSession(message.sessionID)
+    if (message.scope === "inspector") this.syncedChildSessions.delete(message.sessionID)
     return true
   }
 
@@ -2827,6 +2829,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     return request
   }
 
+  private bumpSyncRequest(sessionID: string): number {
+    const request = (this.syncRequests.get(sessionID) ?? 0) + 1
+    this.syncRequests.set(sessionID, request)
+    return request
+  }
+
   /**
    * Track a child session discovered from a task tool part without fetching its
    * transcript. Hidden/background subagents still emit permission, question and
@@ -2891,14 +2899,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.postMessage({ type: "sessionUpdated", session: this.sessionToWebview(info.data) })
       this.recoverPendingPrompts()
     } catch (err) {
-      if (this.adoptionRequests.get(sessionID) === request) {
-        this.adoptedChildSessions.delete(sessionID)
-        if (!this.syncedChildSessions.has(sessionID)) {
-          this.trackedSessionIds.delete(sessionID)
-          if (addedDirectory) this.sessionDirectories.delete(sessionID)
-          if (addedGitDirectory) this.sessionGitDirectories.delete(sessionID)
-          if (addedOwner) this.owners.delete(sessionID)
-        }
+      if (
+        this.adoptionRequests.get(sessionID) === request &&
+        this.adoptedChildSessions.delete(sessionID) &&
+        !this.syncedChildSessions.has(sessionID)
+      ) {
+        this.trackedSessionIds.delete(sessionID)
+        if (addedDirectory) this.sessionDirectories.delete(sessionID)
+        if (addedGitDirectory) this.sessionGitDirectories.delete(sessionID)
+        if (addedOwner) this.owners.delete(sessionID)
       }
       throw err
     }
@@ -2989,10 +2998,17 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    */
   private async handleSyncSession(sessionID: string, parentSessionID?: string): Promise<void> {
     if (!this.client) return
+    if (this.removedSessionIds.has(sessionID)) return
     if (this.syncedChildSessions.has(sessionID)) return
 
+    const request = this.bumpSyncRequest(sessionID)
     this.syncedChildSessions.add(sessionID)
     this.trackedSessionIds.add(sessionID)
+    const active = () =>
+      this.syncRequests.get(sessionID) === request &&
+      this.syncedChildSessions.has(sessionID) &&
+      this.trackedSessionIds.has(sessionID) &&
+      !this.removedSessionIds.has(sessionID)
 
     // Inherit the parent's worktree directory so permission responses use
     // the correct backend Instance. Without this, child sessions in Agent
@@ -3018,6 +3034,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         retry(() => this.client!.session.get({ sessionID, directory: workspaceDir }, { throwOnError: true })),
         retry(() => this.client!.session.messages({ sessionID, directory: workspaceDir }, { throwOnError: true })),
       ])
+      if (!active()) return
       this.postMessage({ type: "sessionUpdated", session: this.sessionToWebview(info.data) })
 
       const messages = history.data.map((m) => ({
@@ -3034,7 +3051,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
       // Snapshot supersedes any queued deltas (see handleLoadMessages for the
       // snapshot-freshness assumption that governs drop() here).
-      if (!this.syncedChildSessions.has(sessionID) || !this.trackedSessionIds.has(sessionID)) return
+      if (!active()) return
       this.streams.drop(sessionID)
       this.postMessage({
         type: "messagesLoaded",
@@ -3047,7 +3064,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       // Recover any prompts emitted by the child before we started tracking it.
       this.recoverPendingPrompts()
     } catch (err) {
-      this.syncedChildSessions.delete(sessionID)
+      if (this.syncRequests.get(sessionID) === request) this.syncedChildSessions.delete(sessionID)
       console.error("[Kilo New] KiloProvider: Failed to sync child session:", err)
     }
   }
@@ -3065,6 +3082,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     const synced = this.syncedChildSessions.delete(sessionID)
     const adopted = this.adoptedChildSessions.delete(sessionID)
     if (!synced && !adopted) return
+    this.bumpSyncRequest(sessionID)
     this.cancelTaskTools(sessionID)
     this.bumpAdoptionRequest(sessionID)
     this.adoptions.delete(sessionID)
@@ -3231,6 +3249,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.taskToolSessions.delete(sessionID)
     this.taskToolPending.delete(sessionID)
     this.taskToolRequests.delete(sessionID)
+    this.syncRequests.delete(sessionID)
     this.adoptions.delete(sessionID)
     this.adoptionRequests.delete(sessionID)
     this.inspectorSessionIds.delete(sessionID)
@@ -7787,6 +7806,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.taskToolSessions.clear()
     this.taskToolRequests.clear()
     this.taskToolPending.clear()
+    this.syncRequests.clear()
     this.inspectorSessionIds.clear()
     this.draftSessions.clear()
     this.sessionDirectories.clear()

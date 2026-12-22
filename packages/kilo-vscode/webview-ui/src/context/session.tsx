@@ -1407,8 +1407,8 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function handleMessageCreated(message: Message) {
-    if (transcriptDropped(message.sessionID) || (!message.sessionErrorID && !transcriptWanted(message.sessionID)))
-      return
+    const wanted = transcriptWanted(message.sessionID)
+    if (transcriptDropped(message.sessionID) || (!message.sessionErrorID && !wanted)) return
     if (message.role === "assistant") clearSessionDraftDiscarded(message.sessionID)
     // Message confirmed by server — no longer optimistic.
     // Keep placeholder parts until their canonical part.updated events arrive.
@@ -1441,7 +1441,9 @@ export const SessionProvider: ParentComponent = (props) => {
       stash.remove(message.id)
       setStore("parts", message.id, message.parts.map(isolate))
     }
-    rebuildToolParts(message.sessionID, store.messages[message.sessionID] ?? [])
+    if (!message.sessionErrorID && wanted) {
+      rebuildToolParts(message.sessionID, store.messages[message.sessionID] ?? [])
+    }
   }
 
   function handleResumeResult(message: ExtensionMessage): void {

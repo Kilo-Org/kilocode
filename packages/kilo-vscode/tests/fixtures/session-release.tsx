@@ -580,6 +580,15 @@ try {
     const error = (session().allMessages()["hidden"] ?? []).find((item) => item.sessionErrorID === "admission-1")
     assert(error?.error, "admission errors for tracked unselected sessions must stay persisted")
   })
+  await check("synthetic-session-error-preserves-compact-tools", () => {
+    assert.deepEqual(
+      session()
+        .getSessionToolParts("hidden")
+        .map((item) => item.id),
+      ["ct2"],
+      "a synthetic error must not rebuild compact tools from an otherwise empty transcript",
+    )
+  })
   session().releaseSession("released-tools")
   await emit({
     type: "sessionToolPartsLoaded",
