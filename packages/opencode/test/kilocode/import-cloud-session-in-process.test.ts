@@ -8,6 +8,8 @@ import { Cause, Effect, Exit, Layer } from "effect"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
+import { KiloSessions } from "../../src/kilo-sessions/kilo-sessions"
+import { Instance } from "../../src/kilocode/instance"
 import { serveAccount } from "../../src/kilocode/account/serve"
 import { AccountError } from "../../src/kilocode/account/uts"
 import { CloudSessionImportInProcess } from "../../src/kilocode/server/import-cloud-session-in-process"
@@ -95,13 +97,23 @@ it.instance(
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(false)
       expect(yield* storage.list(["session-ingest-owner"])).toHaveLength(ownersBefore)
 
+      const seen: Array<{ id: string; dir: string }> = []
+      const createDone = Promise.withResolvers<void>()
+      spyOn(KiloSessions, "create").mockImplementation(async (sessionId) => {
+        seen.push({ id: sessionId, dir: Instance.directory })
+        createDone.resolve()
+        return { id: sessionId, ingestPath: `/api/session/${sessionId}/ingest` }
+      })
+
       const imported = yield* CloudSessionImportInProcess.importSession(data, null, () => {}, owner)
       expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toMatchObject([{ id: imported.id }])
       expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(1)
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(true)
       expect(yield* readIngestOwner(storage, imported.id)).toBe(owner)
+      yield* Effect.promise(() => createDone.promise)
+      expect(seen).toEqual([{ id: imported.id, dir: directory }])
 
-      // Organization-scoped import must never bind a personal ingest owner.
+      // Organization-scoped import must never bind a personal ingest owner or trigger personal bootstrap.
       const orgImported = yield* CloudSessionImportInProcess.importSession(
         data,
         "11111111-1111-4111-8111-111111111111",
@@ -109,6 +121,7 @@ it.instance(
         owner,
       )
       expect(yield* readIngestOwner(storage, orgImported.id)).toBeUndefined()
+      expect(seen).toHaveLength(1)
     }),
   { git: true },
 )

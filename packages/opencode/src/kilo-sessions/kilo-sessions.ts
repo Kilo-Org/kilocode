@@ -1610,13 +1610,17 @@ export namespace KiloSessions {
   }
 
   export async function create(sessionId: string, lease?: AbortSignal) {
-    const inflight = bootstrapInflight.get(sessionId)
-    if (inflight) {
+    let skipped: Promise<BootstrapOutcome> | undefined
+    while (true) {
+      const inflight = bootstrapInflight.get(sessionId)
+      if (!inflight || inflight === skipped) break
       const result = await inflight
       if (result.ok) return { id: sessionId, ingestPath: result.ingestPath }
       if (!result.skipped) return { id: "", ingestPath: "" }
       // A skipped bootstrap (e.g. Created watcher ran before an imported session bound its owner)
-      // must not block an explicit post-binding create() call.
+      // must not block an explicit post-binding create() call; re-check the map so concurrent
+      // callers coalesce onto a single replacement bootstrap.
+      skipped = inflight
     }
 
     // Synchronously register the in-flight bootstrap promise before any await
