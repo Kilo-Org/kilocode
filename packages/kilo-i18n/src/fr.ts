@@ -255,6 +255,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Le coût réel peut varier selon le fournisseur choisi.",
+  "model.preview.byokBilling": "Généralement facturé sur votre compte fournisseur.",
 
   // Session transcript export
   "session.export.success": "Transcription de la session exportée au format Markdown.",

@@ -231,6 +231,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "實際費用可能因所選供應商而異。",
+  "model.preview.byokBilling": "通常透過你的供應商帳戶計費。",
 
   // Session transcript export
   "session.export.success": "工作階段記錄已匯出為 Markdown。",

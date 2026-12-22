@@ -232,6 +232,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "实际费用可能因所选提供商而异。",
+  "model.preview.byokBilling": "通常通过你的提供商帐户计费。",
 
   // Session transcript export
   "session.export.success": "会话记录已导出为 Markdown。",

@@ -252,6 +252,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Il costo effettivo può variare in base al provider scelto.",
+  "model.preview.byokBilling": "Di solito addebitato sul tuo account del provider.",
 
   // Session transcript export
   "session.export.success": "Trascrizione della sessione esportata in formato Markdown.",

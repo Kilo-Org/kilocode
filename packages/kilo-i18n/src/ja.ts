@@ -247,6 +247,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "実際の料金は、選択されたプロバイダーによって異なる場合があります。",
+  "model.preview.byokBilling": "通常はプロバイダーのアカウントに請求されます。",
 
   // Session transcript export
   "session.export.success": "セッション記録を Markdown としてエクスポートしました。",

@@ -119,7 +119,8 @@ test("connected picker shows Gateway sections, labels and the info panel", async
     "Fast coding model",
   ])
     expect(panel).toContain(text)
-  // The Gateway price does not apply to a BYOK model.
+  // The Gateway price does not apply to a BYOK model, so the panel says who bills it instead.
+  expect(panel).toContain("Usually billed")
   expect(panel).not.toContain("/1M")
   expect(panel).not.toContain("Actual charges")
   setup.mockInput.pressArrow("down")
@@ -137,6 +138,7 @@ test("a priced Gateway model shows its prices with the provider disclaimer", asy
   await using _ = setup
   const frame = await setup.waitForFrame((frame) => frame.includes("Recommended") && frame.includes("Avg Cost"))
   for (const text of ["$3.00/1M", "$0.30/1M", "Actual charges"]) expect(frame).toContain(text)
+  expect(frame).not.toContain("Usually billed")
 })
 
 test("a priced model of another provider shows no Gateway disclaimer", async () => {

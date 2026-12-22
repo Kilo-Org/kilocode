@@ -251,6 +251,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Gerçek ücret, seçilen sağlayıcıya göre değişebilir.",
+  "model.preview.byokBilling": "Genellikle sağlayıcı hesabınıza faturalandırılır.",
 
   // Session transcript export
   "session.export.success": "Oturum dökümü Markdown olarak dışa aktarıldı.",

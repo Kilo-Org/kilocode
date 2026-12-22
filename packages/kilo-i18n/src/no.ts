@@ -249,6 +249,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Den faktiske kostnaden kan variere avhengig av den valgte leverandøren.",
+  "model.preview.byokBilling": "Faktureres vanligvis via kontoen din hos leverandøren.",
 
   // Session transcript export
   "session.export.success": "Sesjonsutskriften ble eksportert som Markdown.",

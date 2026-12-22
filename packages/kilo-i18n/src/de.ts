@@ -255,6 +255,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Die tatsächlichen Kosten können je nach gewähltem Anbieter abweichen.",
+  "model.preview.byokBilling": "Wird in der Regel über Ihr Anbieterkonto abgerechnet.",
 
   // Session transcript export
   "session.export.success": "Sitzungsprotokoll als Markdown exportiert.",

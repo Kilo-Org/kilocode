@@ -242,6 +242,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "실제 요금은 선택된 공급자에 따라 다를 수 있습니다.",
+  "model.preview.byokBilling": "일반적으로 공급자 계정에 청구됩니다.",
 
   // Session transcript export
   "session.export.success": "세션 기록을 Markdown으로 내보냈습니다.",

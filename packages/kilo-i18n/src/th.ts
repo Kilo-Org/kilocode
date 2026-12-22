@@ -245,6 +245,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "ค่าใช้จ่ายจริงอาจแตกต่างกันไปตามผู้ให้บริการที่เลือก",
+  "model.preview.byokBilling": "โดยปกติจะเรียกเก็บเงินผ่านบัญชีผู้ให้บริการของคุณ",
 
   // Session transcript export
   "session.export.success": "ส่งออกบันทึกเซสชันเป็น Markdown แล้ว",

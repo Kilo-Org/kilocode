@@ -65,6 +65,10 @@ export function ModelInfoPanel(props: { model: ModelInfo; provider: string; gate
         <Show when={props.model.time.released > 0}>
           <Row label="Released" value={fmtDate(props.model.time.released)} />
         </Show>
+        {/* "Usually": a request the connected key or account cannot serve may fall back to Kilo credits. */}
+        <Show when={FreeModelDisclosure.hasByok(props.gateway)}>
+          <text fg={theme.text.muted}>{dict["model.preview.byokBilling"]}</text>
+        </Show>
         {/* As in v1, a free Gateway model shows no pricing and no context rows. */}
         <Show when={!props.gateway?.isFree}>
           {/* The upstream provider bills a BYOK model at its own price, so the Gateway price does not apply. */}

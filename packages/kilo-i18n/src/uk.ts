@@ -252,6 +252,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Фактична вартість може відрізнятися залежно від вибраного провайдера.",
+  "model.preview.byokBilling": "Зазвичай оплата стягується через ваш акаунт у провайдера.",
 
   // Session transcript export
   "session.export.success": "Запис сеансу експортовано у форматі Markdown.",

@@ -255,6 +255,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Stvarni trošak može se razlikovati ovisno o odabranom provajderu.",
+  "model.preview.byokBilling": "Obično se naplaćuje putem tvog računa kod provajdera.",
 
   // Session transcript export
   "session.export.success": "Transkript sesije je izvezen kao Markdown.",

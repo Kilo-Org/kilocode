@@ -254,6 +254,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Rzeczywista opłata może się różnić w zależności od wybranego dostawcy.",
+  "model.preview.byokBilling": "Zwykle rozliczane przez Twoje konto u dostawcy.",
 
   // Session transcript export
   "session.export.success": "Transkrypcja sesji została wyeksportowana jako Markdown.",

@@ -170,6 +170,11 @@ export const ModelPreview: Component<Props> = (props) => {
                   </Show>
                 </Show>
 
+                {/* "Usually": a request the connected key or account cannot serve may fall back to Kilo credits. */}
+                <Show when={hasByok(model())}>
+                  <span class="model-preview-price-note">{language.t("model.preview.byokBilling")}</span>
+                </Show>
+
                 <Show when={isDataCollectedModel(model())}>
                   <span class="model-preview-data-line" aria-label={dataLabel()}>
                     <Icon name="book-open-check" size="small" />

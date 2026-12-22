@@ -274,6 +274,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "Actual charges may differ depending on the chosen provider.",
+  "model.preview.byokBilling": "Usually billed to your provider account.",
 
   // Session transcript export
   "session.export.success": "Session transcript exported as Markdown.",

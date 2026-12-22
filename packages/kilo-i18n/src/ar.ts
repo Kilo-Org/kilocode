@@ -242,6 +242,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "قد تختلف الرسوم الفعلية حسب الموفر المختار.",
+  "model.preview.byokBilling": "عادةً ما تُحتسب الرسوم على حسابك لدى الموفر.",
 
   // Session transcript export
   "session.export.success": "تم تصدير سجل الجلسة بتنسيق Markdown.",
