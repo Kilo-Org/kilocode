@@ -842,6 +842,15 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.24] - 2026-12-22
+
+### Fixed
+- fix(security): upgrade vite to 7.3.8 / 8.4.4 for CVE-2026-140097 by @WebReflection in https://github.com/Kilo-Org/kilocode/pull/17247
+
+### Changed
+- release(jetbrains): v7.2.1-rc.23 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17529
+
+
 ## [7.2.1-rc.23] - 2026-12-22
 
 Republishes 7.2.1-rc.22 with no code changes.
