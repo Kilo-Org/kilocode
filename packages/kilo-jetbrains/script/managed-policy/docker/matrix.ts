@@ -19,8 +19,8 @@ import {
   prepareWorkspace,
   startManagedPolicyFixture,
   type ManagedPolicyFixture,
-} from "@kilocode/kilo-e2e/managed-policy/fixture"
-import { reload } from "@kilocode/kilo-e2e/managed-policy/scenarios"
+} from "../../../../kilo-e2e/src/managed-policy/fixture"
+import { reload } from "../../../../kilo-e2e/src/managed-policy/scenarios"
 import { check, Failure, type Command } from "../sandbox"
 import { chats, exercise, Missing, pages, select } from "../run"
 

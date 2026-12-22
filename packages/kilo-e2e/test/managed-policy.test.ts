@@ -118,7 +118,7 @@ describe("managed policy fixture in the neutral module", () => {
       const entry = stdioFixture(JSON.parse(fixture.env.KILO_CONFIG_CONTENT))
       if (!entry) throw new Error("Missing stdio MCP fixture command")
       expect(existsSync(entry)).toBe(true)
-      expect(entry).toEndWith("packages/opencode/test/fixture/mcp-lifecycle-stdio.ts")
+      expect(entry.replaceAll("\\", "/")).toEndWith("packages/opencode/test/fixture/mcp-lifecycle-stdio.ts")
       const response = await fetch(`${fixture.serverBase}/api/v1/chat/completions`, {
         method: "POST",
         headers: { authorization: "Bearer invalid", "content-type": "application/json" },

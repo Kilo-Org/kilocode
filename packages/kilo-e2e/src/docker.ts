@@ -52,6 +52,10 @@ function explain(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
+function commandFailure(error: unknown): DockerCommandResult {
+  return { code: 1, stdout: "", stderr: explain(error) }
+}
+
 export function bunDockerRuntime(): DockerRuntime {
   const signals: DockerSignals = {
     on(signal, handler) {
@@ -63,25 +67,29 @@ export function bunDockerRuntime(): DockerRuntime {
   }
   return {
     async exec(args, options) {
-      if (!options?.capture) {
+      try {
+        if (!options?.capture) {
+          const child = Bun.spawn(["docker", ...args], {
+            stdin: "ignore",
+            stdout: "inherit",
+            stderr: "inherit",
+          })
+          return { code: await child.exited, stdout: "", stderr: "" }
+        }
         const child = Bun.spawn(["docker", ...args], {
           stdin: "ignore",
-          stdout: "inherit",
-          stderr: "inherit",
+          stdout: "pipe",
+          stderr: "pipe",
         })
-        return { code: await child.exited, stdout: "", stderr: "" }
+        const [code, stdout, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ])
+        return { code, stdout, stderr }
+      } catch (error) {
+        return commandFailure(error)
       }
-      const child = Bun.spawn(["docker", ...args], {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-      const [code, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ])
-      return { code, stdout, stderr }
     },
     spawn(args) {
       const child = Bun.spawn(["docker", ...args], {
@@ -121,7 +129,9 @@ export type DockerAvailability = {
 }
 
 export async function dockerPreflight(runtime: DockerCommandRuntime = bunDockerRuntime()): Promise<DockerAvailability> {
-  const result = await runtime.exec(["info", "--format", "{{json .SecurityOptions}}"], { capture: true })
+  const result = await runtime
+    .exec(["info", "--format", "{{json .SecurityOptions}}"], { capture: true })
+    .catch(commandFailure)
   if (result.code === 0) {
     const securityOptions = parseSecurityOptions(result.stdout)
     return { available: true, rootless: isMappedUserns(securityOptions), securityOptions }
@@ -306,9 +316,17 @@ export function imageBuildArgs(options: DockerImageBuildOptions): string[] {
   return args
 }
 
+const inspectFormat = "{{.Os}}/{{.Architecture}}"
+
 export function imageInspectArgs(image: string): string[] {
   if (!image) throw new DockerError("plan", "Docker image is required")
-  return ["image", "inspect", image]
+  return ["image", "inspect", "--format", inspectFormat, image]
+}
+
+export function imagePlatformMatches(inspected: string | undefined, platform: string | undefined): boolean {
+  if (!platform) return true
+  const normalize = (value: string) => value.trim().toLowerCase().split("/").slice(0, 2).join("/")
+  return normalize(inspected ?? "") === normalize(platform)
 }
 
 export function containerCleanupArgs(name: string): string[] {
@@ -321,12 +339,18 @@ export async function ensureDockerImage(
   runtime: DockerCommandRuntime = bunDockerRuntime(),
 ): Promise<{ image: string; built: boolean }> {
   if (options.force !== true) {
-    const inspected = await runtime.exec(imageInspectArgs(options.image), { capture: true })
-    if (inspected.code === 0) return { image: options.image, built: false }
+    const inspected = await runtime.exec(imageInspectArgs(options.image), { capture: true }).catch(commandFailure)
+    if (inspected.code === 0 && imagePlatformMatches(inspected.stdout, options.platform)) {
+      return { image: options.image, built: false }
+    }
   }
-  const result = await runtime.exec(imageBuildArgs(options))
+  const result = await runtime.exec(imageBuildArgs(options)).catch(commandFailure)
   if (result.code !== 0) {
-    throw new DockerError("build", `Docker image build failed for ${options.image} (exit ${result.code})`)
+    const detail = (result.stderr || result.stdout).trim()
+    throw new DockerError(
+      "build",
+      `Docker image build failed for ${options.image} (exit ${result.code})${detail ? `: ${detail}` : ""}`,
+    )
   }
   return { image: options.image, built: true }
 }
@@ -373,18 +397,10 @@ export async function runContainer(
     }
   })()
   const state = { interrupted: false }
-  const pending: Promise<DockerCommandResult>[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   const onSignal = () => {
     if (state.interrupted) return
     state.interrupted = true
-    if (options.name) {
-      pending.push(
-        runtime
-          .exec(containerCleanupArgs(options.name), { capture: true })
-          .catch((error): DockerCommandResult => ({ code: 1, stdout: "", stderr: explain(error) })),
-      )
-    }
     child.kill("SIGTERM")
     timer = setTimeout(() => child.kill("SIGKILL"), 5_000)
   }
@@ -395,7 +411,10 @@ export async function runContainer(
     runtime.signals.off("SIGINT", onSignal)
     runtime.signals.off("SIGTERM", onSignal)
   })
-  const results = await Promise.all(pending)
+  const results: DockerCommandResult[] = []
+  if (state.interrupted && options.name) {
+    results.push(await runtime.exec(containerCleanupArgs(options.name), { capture: true }).catch(commandFailure))
+  }
   const cleanup = cleanupOutcome(options, state.interrupted, results)
   if (state.interrupted) {
     return { code: MANAGED_POLICY_EXIT_CODES.interrupted, interrupted: true, cleanup }

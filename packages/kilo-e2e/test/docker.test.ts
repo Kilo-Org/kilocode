@@ -10,6 +10,7 @@ import {
   ensureDockerImage,
   imageBuildArgs,
   imageInspectArgs,
+  imagePlatformMatches,
   isMappedUserns,
   parseSecurityOptions,
   requireDocker,
@@ -237,7 +238,18 @@ describe("docker argument assembly", () => {
     ])
     expect(() => imageBuildArgs({ image: "", context: "/tmp" })).toThrow(DockerError)
     expect(() => imageBuildArgs({ image: "img", context: "" })).toThrow(DockerError)
-    expect(imageInspectArgs("kilo-policy-lab:local")).toEqual(["image", "inspect", "kilo-policy-lab:local"])
+    expect(imageInspectArgs("kilo-policy-lab:local")).toEqual([
+      "image",
+      "inspect",
+      "--format",
+      "{{.Os}}/{{.Architecture}}",
+      "kilo-policy-lab:local",
+    ])
+    expect(imagePlatformMatches("linux/arm64\n", "linux/arm64")).toBe(true)
+    expect(imagePlatformMatches("linux/arm64", undefined)).toBe(true)
+    expect(imagePlatformMatches("linux/arm64", "linux/arm64/v8")).toBe(true)
+    expect(imagePlatformMatches("linux/amd64", "linux/arm64")).toBe(false)
+    expect(imagePlatformMatches("", "linux/arm64")).toBe(false)
     expect(containerCleanupArgs("kilo-test")).toEqual(["rm", "-f", "kilo-test"])
     expect(() => imageInspectArgs("")).toThrow(DockerError)
     expect(() => containerCleanupArgs("")).toThrow(DockerError)
@@ -276,14 +288,36 @@ describe("docker preflight and image cache", () => {
     expect(error.message).toMatch(/Install or start Docker/)
   })
 
-  test("reuses an existing image and builds on cache miss or force", async () => {
+  test("converts runtime exec failures into structured Docker errors", async () => {
+    const throwing = {
+      async exec(): Promise<DockerCommandResult> {
+        throw new Error("spawn docker ENOENT")
+      },
+    }
+    expect(await dockerPreflight(throwing)).toEqual({
+      available: false,
+      rootless: false,
+      securityOptions: [],
+      error: "spawn docker ENOENT",
+    })
+    const dockerError = await failure(requireDocker(throwing))
+    if (!(dockerError instanceof DockerError)) throw new Error("expected DockerError")
+    expect(dockerError.code).toBe("unavailable")
+    expect(dockerError.message).toContain("spawn docker ENOENT")
+    const imageError = await failure(ensureDockerImage({ image: "kilo:local", context: "/tmp/ctx" }, throwing))
+    if (!(imageError instanceof DockerError)) throw new Error("expected DockerError")
+    expect(imageError.code).toBe("build")
+    expect(imageError.message).toContain("spawn docker ENOENT")
+  })
+
+  test("reuses an existing image and builds on cache miss, platform mismatch, or force", async () => {
     const calls: { args: string[]; opts?: DockerCommandOptions }[] = []
     const inspectHit = await ensureDockerImage(
       { image: "kilo:local", context: "/tmp/ctx", platform: "linux/arm64" },
       {
         async exec(args, opts) {
           calls.push({ args, opts })
-          return { code: 0, stdout: "", stderr: "" }
+          return { code: 0, stdout: "linux/arm64\n", stderr: "" }
         },
       },
     )
@@ -293,7 +327,7 @@ describe("docker preflight and image cache", () => {
 
     const buildCalls: { args: string[]; opts?: DockerCommandOptions }[] = []
     const built = await ensureDockerImage(
-      { image: "kilo:local", context: "/tmp/ctx", platform: "linux/x64" },
+      { image: "kilo:local", context: "/tmp/ctx", platform: "linux/amd64" },
       {
         async exec(args, opts) {
           buildCalls.push({ args, opts })
@@ -305,9 +339,23 @@ describe("docker preflight and image cache", () => {
     expect(built).toEqual({ image: "kilo:local", built: true })
     expect(buildCalls[0]?.args).toEqual(imageInspectArgs("kilo:local"))
     expect(buildCalls[1]?.args).toEqual(
-      imageBuildArgs({ image: "kilo:local", context: "/tmp/ctx", platform: "linux/x64" }),
+      imageBuildArgs({ image: "kilo:local", context: "/tmp/ctx", platform: "linux/amd64" }),
     )
     expect(buildCalls[1]?.opts).toBeUndefined()
+
+    const mismatchCalls: string[][] = []
+    const mismatched = await ensureDockerImage(
+      { image: "kilo:local", context: "/tmp/ctx", platform: "linux/arm64" },
+      {
+        async exec(args) {
+          mismatchCalls.push(args)
+          if (args[0] === "image") return { code: 0, stdout: "linux/amd64\n", stderr: "" }
+          return { code: 0, stdout: "", stderr: "" }
+        },
+      },
+    )
+    expect(mismatched).toEqual({ image: "kilo:local", built: true })
+    expect(mismatchCalls.map((args) => args[0])).toEqual(["image", "build"])
 
     const forced: string[][] = []
     const forceBuilt = await ensureDockerImage(
@@ -383,6 +431,7 @@ describe("docker container lifecycle", () => {
       })
       const pending = runContainer({ image: "kilo:local", name: "kilo-test" }, testHarness.runtime)
       testHarness.emit(signal)
+      expect(cleaned).toEqual([])
       deferred.resolve(0)
       const result = await pending
       expect(result).toEqual({ code: 130, interrupted: true, cleanup: { status: "clean" } })

@@ -13,15 +13,15 @@ import {
   startManagedPolicyFixture,
   type ManagedPolicyFixture,
   type PolicyMode,
-} from "@kilocode/kilo-e2e/managed-policy/fixture"
+} from "../../../kilo-e2e/src/managed-policy/fixture"
 import {
   buildChatScenarios,
   buildUiScenarios,
   reload,
   type ChatScenario,
   type UiScenario,
-} from "@kilocode/kilo-e2e/managed-policy/scenarios"
-import { parseSelector, selectScenarios } from "@kilocode/kilo-e2e/managed-policy/selector"
+} from "../../../kilo-e2e/src/managed-policy/scenarios"
+import { parseSelector, selectScenarios } from "../../../kilo-e2e/src/managed-policy/selector"
 import { check, directory, drive, Failure, prepare, type Command } from "./sandbox"
 
 const scenarios = (fixture?: ManagedPolicyFixture) =>

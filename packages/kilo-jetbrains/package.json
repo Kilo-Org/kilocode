@@ -16,8 +16,6 @@
   },
   "version": "7.10.0",
   "dependencies": {},
-  "devDependencies": {
-    "@kilocode/kilo-e2e": "workspace:*"
-  },
+  "devDependencies": {},
   "peerDependencies": {}
 }

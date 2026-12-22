@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@effect/language-service": "0.84.2",
+    "@kilocode/kilo-e2e": "workspace:*",
     "@octokit/webhooks-types": "7.6.1",
     "@opencode-ai/script": "workspace:*",
     "@opencode-ai/core": "workspace:*",
@@ -97,7 +98,6 @@
     "@ff-labs/fff-bun": "0.9.4",
     "@gitlab/gitlab-ai-provider": "3.6.0",
     "@gitlab/opencode-gitlab-auth": "1.3.3",
-    "@kilocode/kilo-e2e": "workspace:*",
     "@kilocode/kilo-gateway": "workspace:*",
     "@kilocode/kilo-indexing": "workspace:*",
     "@kilocode/kilo-memory": "workspace:*",

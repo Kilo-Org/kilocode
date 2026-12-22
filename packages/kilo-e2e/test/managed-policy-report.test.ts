@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   countManagedPolicyCases,
   createManagedPolicyReport,
@@ -157,7 +157,7 @@ describe("managed policy report contract", () => {
     })
     expect(report.artifacts).toEqual({
       directory: "/tmp/policy-run",
-      report: "/tmp/policy-run/report.json",
+      report: join("/tmp/policy-run", "report.json"),
       screenshots: ["screenshots/case-1.png"],
       logs: [],
     })
@@ -258,6 +258,20 @@ describe("managed policy report contract", () => {
     expect(managedPolicyExitCode({ cases: cases("blocked") }, { allowBlocked: true })).toBe(0)
     expect(managedPolicyExitCode({ cases: cases("blocked", "failed") }, { allowBlocked: true })).toBe(1)
     expect(managedPolicyExitCode({ counts: sampleReport().counts })).toBe(0)
+    expect(managedPolicyExitCode({ cases: [] })).toBe(1)
+    expect(managedPolicyExitCode({ cases: [] }, { allowBlocked: true })).toBe(1)
+    expect(
+      managedPolicyExitCode({
+        counts: { total: 0, passed: 0, failed: 0, blocked: 0, unavailable: 0, not_applicable: 0, not_run: 0 },
+      }),
+    ).toBe(1)
+    expect(managedPolicyExitCode({ cases: cases("passed") }, { cleanup: { status: "failed" } })).toBe(1)
+    expect(managedPolicyExitCode({ report: sampleReport() })).toBe(0)
+    expect(
+      managedPolicyExitCode({
+        report: { ...sampleReport(), cleanup: { status: "failed", detail: "container left behind" } },
+      }),
+    ).toBe(1)
     expect(managedPolicyExitCode({ cases: cases("passed") }, { usage: true })).toBe(2)
     expect(managedPolicyExitCode({ cases: cases("passed") }, { consentRequired: true })).toBe(3)
     expect(managedPolicyExitCode({ cases: cases("passed") }, { interrupted: true })).toBe(130)
@@ -284,11 +298,13 @@ describe("VS Code results.json compatibility", () => {
       not_applicable: 1,
       not_run: 0,
     })
+    const dir = dirname(LEGACY.vsix)
     expect(report.artifacts).toEqual({
-      directory: "/tmp/output",
-      report: "/tmp/output/report.json",
+      directory: dir,
+      report: join(dir, "report.json"),
       screenshots: ["a.png", "b.png"],
       logs: [],
+      vsix: LEGACY.vsix,
     })
     expect(report.cleanup.status).toBe("skipped")
     expect(report.cases[0]).toMatchObject({
@@ -305,7 +321,7 @@ describe("VS Code results.json compatibility", () => {
       screenshots: ["b.png"],
     })
 
-    const legacy = toVscodeResults(report, { vsix: LEGACY.vsix })
+    const legacy = toVscodeResults(report)
     expect(legacy).toEqual(LEGACY)
     expect(normalizeVscodeResults(LEGACY)).toEqual(normalizeVscodeResults(LEGACY, { selector: [] }))
   })
@@ -319,6 +335,7 @@ describe("VS Code results.json compatibility", () => {
     })
     expect(report.artifacts.directory).toBe("/tmp/custom")
     expect(report.artifacts.report).toBe("/tmp/custom/normalized.json")
+    expect(report.artifacts.vsix).toBe(LEGACY.vsix)
     expect(report.cleanup).toEqual({ status: "clean" })
     expect(report.selector).toEqual(["BIN-01-"])
   })
@@ -329,7 +346,9 @@ describe("VS Code results.json compatibility", () => {
     const report = normalizeVscodeResults(LEGACY)
     expect(() => toVscodeResults(sampleReport(), { vsix: LEGACY.vsix })).toThrow(/client vscode/)
     expect(() => toVscodeResults({ ...report, commit: null }, { vsix: LEGACY.vsix })).toThrow(/requires a commit/)
-    expect(() => toVscodeResults(report)).toThrow(/requires the vsix path/)
+    expect(() => toVscodeResults({ ...report, artifacts: { ...report.artifacts, vsix: undefined } })).toThrow(
+      /requires the vsix path/,
+    )
     expect(() => toVscodeResults({ ...report, platform: undefined }, { vsix: LEGACY.vsix })).toThrow(
       /requires a platform/,
     )

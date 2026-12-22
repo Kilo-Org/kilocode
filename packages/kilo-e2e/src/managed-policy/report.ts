@@ -58,6 +58,7 @@ export const ManagedPolicyArtifacts = z.looseObject({
   report: z.string().min(1),
   screenshots: z.array(z.string().min(1)),
   logs: z.array(z.string().min(1)),
+  vsix: z.string().min(1).optional(),
 })
 export type ManagedPolicyArtifacts = z.infer<typeof ManagedPolicyArtifacts>
 
@@ -225,16 +226,37 @@ export async function readManagedPolicyReport(file: string): Promise<ManagedPoli
   return validateManagedPolicyReport(await readJson(file))
 }
 
+export type ManagedPolicyExitInput =
+  | { cases: readonly Pick<ManagedPolicyCase, "status">[] }
+  | { counts: ManagedPolicyCounts }
+  | { report: ManagedPolicyReport }
+
+function exitCounts(input: ManagedPolicyExitInput): ManagedPolicyCounts {
+  if ("report" in input) return input.report.counts
+  if ("counts" in input) return input.counts
+  return countManagedPolicyCases(input.cases)
+}
+
 export function managedPolicyExitCode(
-  input: { cases: readonly Pick<ManagedPolicyCase, "status">[] } | { counts: ManagedPolicyCounts },
-  options: { usage?: boolean; interrupted?: boolean; consentRequired?: boolean; allowBlocked?: boolean } = {},
+  input: ManagedPolicyExitInput,
+  options: {
+    usage?: boolean
+    interrupted?: boolean
+    consentRequired?: boolean
+    allowBlocked?: boolean
+    cleanup?: ManagedPolicyCleanup
+  } = {},
 ): ManagedPolicyExitCode {
   if (options.usage) return MANAGED_POLICY_EXIT_CODES.usage
   if (options.interrupted) return MANAGED_POLICY_EXIT_CODES.interrupted
   if (options.consentRequired) return MANAGED_POLICY_EXIT_CODES.consent
-  const counts = "counts" in input ? input.counts : countManagedPolicyCases(input.cases)
+  const cleanup = "report" in input ? input.report.cleanup : options.cleanup
+  if (cleanup?.status === "failed") return MANAGED_POLICY_EXIT_CODES.failed
+  const counts = exitCounts(input)
   const blocked = options.allowBlocked ? 0 : counts.blocked
-  if (counts.failed + counts.unavailable + blocked + counts.not_run > 0) return MANAGED_POLICY_EXIT_CODES.failed
+  if (counts.total === 0 || counts.failed + counts.unavailable + blocked + counts.not_run > 0) {
+    return MANAGED_POLICY_EXIT_CODES.failed
+  }
   return MANAGED_POLICY_EXIT_CODES.passed
 }
 
@@ -274,6 +296,7 @@ export function normalizeVscodeResults(input: unknown, options: NormalizeVscodeO
       report: options.reportPath ?? join(dir, "report.json"),
       screenshots,
       logs: [],
+      vsix: legacy.vsix,
     },
     cleanup: options.cleanup ?? { status: "skipped", detail: "Legacy results.json has no cleanup record" },
   })
@@ -297,7 +320,8 @@ export function toVscodeResults(
   }
   const platform = options.platform ?? valid.platform
   if (!platform) throw new ReportError("invalid", "VS Code results compatibility requires a platform")
-  if (!options.vsix) throw new ReportError("invalid", "VS Code results compatibility requires the vsix path")
+  const vsix = options.vsix ?? valid.artifacts.vsix
+  if (!vsix) throw new ReportError("invalid", "VS Code results compatibility requires the vsix path")
   const results: VscodeCaseResult[] = valid.cases.map((row) => {
     const { id, status, detail, screenshots, ...rest } = row
     const mapped = status === "unavailable" || status === "not_run" ? "blocked" : status
@@ -315,7 +339,7 @@ export function toVscodeResults(
     revision: valid.commit,
     platform,
     vscode,
-    vsix: options.vsix,
+    vsix,
     vsixSha256,
     bundledCliSha256,
     results,
