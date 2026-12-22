@@ -2,6 +2,7 @@
 // window reload. Each tab loads the chat bundle with the subagent root view, which renders the child session with live
 // updates. The sidebar and an open subagent tab open them; the Agent Manager shows subagents in its own inspector.
 import { Uri, ViewColumn, window, type ExtensionContext, type WebviewPanel } from "vscode"
+import { holdRestoredPanel } from "./migration-panels"
 import type { DocumentViewerProvider } from "./DocumentViewerProvider"
 import { wire } from "./chat"
 import type { SubagentTarget } from "./protocol"
@@ -27,7 +28,7 @@ export function subagentPanels(input: {
       const target = restoredTarget(state)
       // A tab from before this state existed has nothing to show.
       if (!target || panels.has(target.sessionID)) return panel.dispose()
-      attach(panel, target)
+      holdRestoredPanel(panel, () => attach(panel, target))
     },
   })
 

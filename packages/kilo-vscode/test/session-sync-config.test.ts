@@ -29,7 +29,7 @@ afterEach(async () => {
 })
 
 async function fixture(lower?: string, upper?: string) {
-  const global = path.join(root, "config", "kilo2")
+  const global = path.join(root, "config", "kilo")
   const project = path.join(root, "project")
   const entries: ConfigEntry[] = [{ type: "directory", path: global }]
   await mkdir(global, { recursive: true })

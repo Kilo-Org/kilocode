@@ -8,6 +8,7 @@ import { WorkStyleProvider } from "../context/work-style"
 import { IndexingProvider } from "../context/indexing"
 import { Chat } from "./chat"
 import { V2Provider } from "./client"
+import { MigrationGate } from "./migration"
 import { WebviewShell } from "./shell"
 import { SubagentViewer } from "./subagent-viewer"
 import "../styles/chat.css"
@@ -15,7 +16,8 @@ import "../styles/chat.css"
 export default function App(props: { directory: string; view: string }) {
   return (
     <WebviewShell>
-      <V2Provider directory={props.directory}>
+      <MigrationGate>
+        <V2Provider directory={props.directory}>
         <IndexingProvider>
           <NotificationsProvider>
             <SpeechToTextStatusProvider>
@@ -29,7 +31,8 @@ export default function App(props: { directory: string; view: string }) {
             </SpeechToTextStatusProvider>
           </NotificationsProvider>
         </IndexingProvider>
-      </V2Provider>
+        </V2Provider>
+      </MigrationGate>
     </WebviewShell>
   )
 }

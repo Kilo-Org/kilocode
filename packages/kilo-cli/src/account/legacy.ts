@@ -19,11 +19,13 @@ export async function canonicalLegacyDatabase(file: string): Promise<string | un
 
 export async function selectLegacyDatabase(): Promise<string | undefined> {
   const configured = process.env.OPENCODE_DB
-  if (configured === ":memory:") return undefined
-  return KiloDatabase.select({
+  if (configured === KiloDatabase.memory) return undefined
+  const file = await KiloDatabase.select({
     OPENCODE_DB: configured ? resolve(Global.Path.data, configured) : undefined,
     KILO_DISABLE_CHANNEL_DB: process.env.KILO_DISABLE_CHANNEL_DB,
   })
+  // A store that may hold Kilo v1 data the user has not moved stays closed: the cleanup below writes it.
+  return file === KiloDatabase.memory ? undefined : file
 }
 
 export async function readLegacyCleanup(file: string | undefined): Promise<LegacyCleanup | undefined> {

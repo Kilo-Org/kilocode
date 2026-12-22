@@ -69,6 +69,9 @@ async function hasAnySession(deps: Deps) {
   const response = await local(new URL(`/api/session?${query}`, server.url), {
     headers: { authorization: server.authorization },
   })
+  // A refused call (the server serves only the move to Kilo v2, or fails) says nothing about the sessions: the request
+  // answers skipped without saving it, and a later request asks again.
+  if (!response.ok) throw new Error(`Session list failed with status ${response.status}`)
   const data = (await response.json()) as { data?: unknown[] }
   return Array.isArray(data.data) && data.data.length > 0
 }

@@ -3,6 +3,7 @@ import path from "path"
 import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import "./component/spinner-renderable"
 import { InteractiveStartup } from "./kilocode/interactive-startup" // kilocode_change(startup)
+import { KiloMigrationWelcome } from "./kilocode/migration/welcome" // kilocode_change(migration)
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
 import { OpenCode, type SessionInfo } from "@opencode/client"
@@ -416,6 +417,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                               headers={headers}
                                               service={service}
                                             >
+                                              <KiloMigrationWelcome /* kilocode_change(migration) */ startup={startup} mode={mode} detecting={detecting} source={createThemeSource(global.config)}>
                                               <PermissionProvider>
                                                 <DataProvider directory={startup.directory()} /* kilocode_change(startup) */>
                                                   <LocationProvider>
@@ -461,6 +463,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                   </LocationProvider>
                                                 </DataProvider>
                                               </PermissionProvider>
+                                              </KiloMigrationWelcome /* kilocode_change(migration) */>
                                             </ClientProvider>
                                           </RouteProvider>
                                         </ToastProvider>

@@ -272,4 +272,132 @@ export const dict = {
   "session.btw.empty": "Aucune réponse n'a été renvoyée.",
   "session.btw.copy": "Copier la réponse",
   "session.btw.dismiss": "Ignorer",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "Ne lancez pas Kilo v1 ni aucune autre application Kilo (VS Code, Kilo Desktop, JetBrains, un autre terminal) tant que le passage n'est pas terminé.",
+  "migration.warning.update":
+    "Mettez à jour vos autres applications Kilo : dès que le passage commence, les applications Kilo v1 cessent de fonctionner sur cet appareil.",
+  "migration.warning.leftInBackup": "Les sessions que vous laissez de côté ne seront conservées que dans la sauvegarde.",
+  "migration.warning.leftLost":
+    "Sans sauvegarde, les sessions que vous laissez de côté pourraient ne pas être récupérables.",
+  "migration.warning.worktrees":
+    "Worktrees de l'Agent Manager qui perdent la conversation d'une session laissée de côté : {{count}}. Leurs fichiers restent.",
+  "migration.warning.noBackup": "Sans sauvegarde, vous ne pourrez pas revenir à Kilo v1.",
+  "migration.restore.backup": "Pour revenir à Kilo v1, suivez les étapes décrites dans {{readme}} ou sur {{url}}.",
+  "migration.restore.web": "Pour revenir à Kilo v1, suivez les étapes décrites sur {{url}}.",
+  "migration.step.backing_up": "Sauvegarde",
+  "migration.step.restarting": "Redémarrage du serveur Kilo",
+  "migration.step.converting": "Conversion des sessions",
+  "migration.step.cleaning": "Nettoyage",
+  "migration.failed": "Le passage à Kilo v2 s'est arrêté à l'étape « {{step}} » : {{message}}",
+  "migration.notResumable": "Impossible de reprendre après cet échec.",
+  "migration.done": "Cet appareil est passé à Kilo v2.",
+  "migration.report.sessions":
+    "Sessions transférées : {{moved}} · laissées de côté : {{left}} · ignorées : {{skipped}}",
+  "migration.report.skipped": "{{session}} ignorée : {{reason}}",
+  "migration.report.backup": "Sauvegarde : {{path}} ({{size}})",
+  "migration.report.noBackup": "Aucune sauvegarde n'a été effectuée.",
+  "migration.items.converted": "Convertis : {{items}}",
+  "migration.items.carried": "Repris tels quels : {{items}}",
+  "migration.items.dropped": "Non transférés, laissés en place : {{items}}",
+  "migration.items.excluded": "Exclus : {{items}}",
+  "migration.items.failed": "Échecs : {{items}}",
+  "migration.report.worktrees":
+    "Worktrees de l'Agent Manager dont les sessions n'ont pas été transférées (leurs fichiers restent) :",
+  "migration.report.worktree": "{{name}} ({{path}}), sessions non transférées : {{count}}",
+  "migration.kept.v2ValueKept": "Conservé dans Kilo v1, car Kilo v2 avait déjà une valeur différente : {{items}}",
+  "migration.elsewhere": "La migration vers Kilo v2 s'exécute dans une autre version de Kilo. Ouvrez Kilo depuis cette version pour la terminer.",
+  "migration.backup.damaged": "La sauvegarde dans {{path}} est endommagée : certains de ses fichiers manquent ou ne correspondent pas à backup.json.",
+  "migration.backup.files": "Manquants ou endommagés : {{files}}",
+  "migration.backup.outdated": "Vos données Kilo v1 ont changé après la sauvegarde du {{date}}.",
+  "migration.backup.updated": "Conversations mises à jour depuis : {{count}}",
+  "migration.backup.outdatedWhy": "Cela arrive souvent sans vrai changement, par exemple après avoir ouvert ou quitté Kilo v1.",
+  "migration.backup.wrong": "La sauvegarde dans {{path}} provient d'un autre stockage de sessions ({{found}}, pas {{expected}}). La migration s'est arrêtée pour ne pas migrer les mauvaises données.",
+  "migration.backup.choice.new": "Faire une nouvelle sauvegarde (recommandé). L'ancien dossier est mis de côté, pas supprimé.",
+  "migration.backup.choice.retry": "Je la répare, puis je réessaie",
+  "migration.backup.choice.none": "Continuer sans sauvegarde. Vous ne pourrez pas revenir à Kilo v1, et Kilo ne supprime aucun fichier de Kilo v1 après la migration.",
+  "migration.backup.choice.keep": "Garder l'ancienne sauvegarde. Toutes vos conversations actuelles sont quand même migrées ; seule une restauration ramènerait l'état plus ancien.",
+  "migration.report.backupDeclined": "Vous avez choisi de continuer sans sauvegarde après qu'elle a été trouvée endommagée.",
+  "migration.report.backupOutdated": "Vous avez choisi de garder une sauvegarde faite avant vos dernières modifications.",
+  "migration.report.backupAside": "La sauvegarde endommagée a été mise de côté dans {{path}}.",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "Transférer les données Kilo v1 de cet appareil vers Kilo v2 via le serveur Kilo, avec les mêmes choix que dans les écrans d'accueil",
+  "cli.migrate.flag.sessions":
+    "Sessions à transférer : all, none, ou les sessions utilisées sur une période récente, par exemple 14d, 2w, 36h, ou depuis une date comme 2026-10-27",
+  "cli.migrate.flag.backup": "Sauvegarder d'abord les données Kilo v1 ; --no-backup n'effectue aucune sauvegarde",
+  "cli.migrate.flag.yes": "Confirmer sans demander ; nécessite --sessions et --backup ou --no-backup",
+  "cli.migrate.noData": "Cet appareil ne contient aucune donnée Kilo v1 à transférer.",
+  "cli.migrate.found.title": "Données Kilo v1 sur cet appareil",
+  "cli.migrate.found.sessions": "Sessions : {{count}}, de {{oldest}} à {{newest}} ({{size}})",
+  "cli.migrate.found.noSessions": "Sessions : aucune",
+  "cli.migrate.found.carry": "Les paramètres et les compétences sont repris tels quels.",
+  "cli.migrate.found.convert": "À convertir : {{items}}",
+  "cli.migrate.ask.sessions": "Quelles sessions Kilo v2 doit-il transférer ?",
+  "cli.migrate.ask.sessions.all": "Toutes les sessions ({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "Sessions utilisées ces 2 dernières semaines ({{count}})",
+  "cli.migrate.ask.sessions.month": "Sessions utilisées ces 30 derniers jours ({{count}})",
+  "cli.migrate.ask.sessions.period": "Autre période…",
+  "cli.migrate.ask.sessions.none": "Aucune session",
+  "cli.migrate.ask.period": "Période : une durée comme 14d, 2w ou 36h, ou une date comme 2026-10-27",
+  "cli.migrate.ask.backup":
+    "Sauvegarder d'abord vos données Kilo v1 ? Espace nécessaire : {{size}}, espace disponible : {{free}}.",
+  "cli.migrate.ask.ready": "Faire passer cet appareil à Kilo v2 maintenant ?",
+  "cli.migrate.ask.resume": "Reprendre le passage à Kilo v2 ?",
+  "cli.migrate.notReady": "Rien n'a été modifié. Exécutez {{command}} quand vous le souhaitez.",
+  "cli.migrate.needsTerminal":
+    "{{command}} a besoin d'un terminal pour poser ses questions. Sans terminal, passez --yes avec --sessions et --backup ou --no-backup.",
+  "cli.migrate.needsSessions": "--yes nécessite --sessions : all, none ou une période comme 14d.",
+  "cli.migrate.needsBackup": "--yes nécessite --backup ou --no-backup.",
+  "cli.migrate.invalidPeriod":
+    "Valeur de --sessions non valide « {{value}} » : utilisez all, none, une durée comme 14d, 2w ou 36h, ou une date passée comme 2026-10-27.",
+  "cli.migrate.started": "Le passage à Kilo v2 a commencé.",
+  "cli.migrate.running": "Le passage à Kilo v2 est déjà en cours. Sa progression s'affiche ici.",
+  "cli.migrate.resuming": "Reprise du passage à Kilo v2.",
+  "cli.migrate.progress.bytes": "{{step}} : {{percent}} % ({{done}} sur {{total}})",
+  "cli.migrate.progress.sessions": "{{step}} : {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint":
+    "Exécutez {{command}} pour le reprendre, ou {{yes}} pour le reprendre sans confirmation.",
+  "cli.migrate.ask.backupChoice": "Que doit faire la migration ?",
+  "cli.migrate.backupChoice.hint": "Lancez {{command}} dans un terminal pour choisir.",
+  "cli.migrate.error.invalidChoice": "Le serveur Kilo a refusé les choix : {{message}}",
+  "cli.migrate.error.space":
+    "Espace disque insuffisant pour la sauvegarde : {{required}} nécessaires, {{available}} disponibles.",
+  "cli.migrate.error.running":
+    "Quittez ces programmes, qui ont ouvert le stockage des sessions Kilo v1, puis exécutez à nouveau {{command}} :",
+  "cli.migrate.error.unavailable":
+    "Le serveur Kilo ne répond pas à la demande de passage à Kilo v2. Vérifiez qu'il exécute cette version de Kilo, puis réessayez.",
+  "cli.migrate.error.lost":
+    "Connexion au serveur Kilo perdue. Le passage se poursuit dès qu'un serveur Kilo est en cours d'exécution ; exécutez {{command}} pour voir où il en est.",
+  "cli.migrate.error.failed": "Le serveur Kilo n'a pas pu effectuer l'opération : {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Bienvenue dans Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 a trouvé des données Kilo v1 sur cet appareil. Kilo les transfère une seule fois, après votre confirmation, et ne traite que le passage jusqu'à ce qu'il soit terminé.",
+  "tui.migration.checking": "Vérification de l'état du passage…",
+  "tui.migration.waiting": "Une autre fenêtre Kilo prépare le passage. Cette fenêtre le suit.",
+  "tui.migration.away": "En attente du serveur Kilo…",
+  "tui.migration.backup.yes": "Faire d'abord une sauvegarde",
+  "tui.migration.backup.no": "Ne pas faire de sauvegarde",
+  "tui.migration.start": "Lancer le passage",
+  "tui.migration.notReady": "Pas encore, quitter Kilo",
+  "tui.migration.running": "Passage de cet appareil à Kilo v2",
+  "tui.migration.quitHint":
+    "Si vous quittez Kilo, le passage reprendra la prochaine fois qu'un serveur Kilo s'exécutera.",
+  "tui.migration.resume": "Reprendre le passage",
+  "tui.migration.quit": "Quitter Kilo",
+  "tui.migration.continue": "Continuer vers Kilo",
+  "tui.migration.error.running":
+    "Quittez ces programmes, qui ont ouvert le stockage des sessions Kilo v1, puis réessayez :",
+  "tui.migration.error.lost": "Impossible de joindre le serveur Kilo. Réessayez.",
+  "tui.migration.hint": "↑↓ choisir · enter confirmer · esc retour · ctrl+c quitter",
+  "tui.migration.hint.continue": "enter continuer · ctrl+c quitter",
+  // VS Code while the move to Kilo v2 is pending: the sidebar welcome card, and the editor panels pointing to it.
+  "vscode.migration.panel": "Terminez le passage à Kilo v2 dans la barre latérale de Kilo.",
+  "vscode.migration.back": "Retour",
+  "vscode.migration.notReady": "Pas encore",
+  "vscode.migration.notReady.note": "Rien n'a été modifié. Lancez le passage ici quand vous le souhaitez.",
 }

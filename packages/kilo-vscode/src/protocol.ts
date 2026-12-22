@@ -3,6 +3,7 @@
 import type { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 import type { OpenCodeEvent } from "@opencode/client"
 import type { ManagedSessionState } from "./managed-sessions"
+import type { MigrationAction, MigrationView } from "./shared/migration-state"
 import type { ReviewCommentData, ReviewCommentEntry } from "./shared/review-comments"
 import { getDisplayPreset, type WorkStyle, type WorkStyleState } from "./shared/work-style-presets"
 
@@ -148,6 +149,8 @@ export type ToHost =
   | { type: "profileReady" }
   | { type: "settingsTabChanged"; tab: string }
   | { type: "requestWorkStyle" }
+  | { type: "requestMigrationState" }
+  | { type: "migrationAction"; action: MigrationAction }
   | { type: "applyWorkStyle"; style: WorkStyle }
   | { type: "setWorkStyle"; style: WorkStyleState }
 
@@ -570,6 +573,8 @@ export type ToWebview =
   | { type: "modelPreferencesLoaded"; value: ModelPreferences }
   | { type: "autoApproveStateLoaded"; value: boolean; requestIDs: readonly string[] }
   | { type: "workStyleLoaded"; style: WorkStyleState }
+  /** Where the move to Kilo v2 stands; the sidebar shows the move instead of the app until `phase` is `open`. */
+  | { type: "migrationState"; view: MigrationView }
   | { type: "workStyleApplied"; style: WorkStyle }
   | { type: "workStyleApplyFailed"; message: string; rollbackFailed: boolean }
   | {

@@ -23,6 +23,7 @@ const entries = await Promise.all(
               "browser.notice.switch": own.dict["browser.notice.switch"],
               "session.export.success": own.dict["session.export.success"],
               "session.export.error": own.dict["session.export.error"],
+              "vscode.migration.panel": own.dict["vscode.migration.panel"],
             }
           : {}),
       },

@@ -110,7 +110,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
     prepare: async (next) => {
       if (explicit?.variant && !next.model)
         throw new RunTargetError("Cannot select a variant before selecting a model", next.session?.id)
-      if (process.env.OPENCODE_APP_DIR_NAME === "kilo2") await waitForRunCatalog(client, next.location.directory, next.model, signal, undefined, input.format) // kilocode_change(gateway) - before session creation or prompt admission
+      if (process.env.OPENCODE_APP_DIR_NAME === "kilo") await waitForRunCatalog(client, next.location.directory, next.model, signal, undefined, input.format) // kilocode_change(gateway) - before session creation or prompt admission
       return { model: next.model, agent: next.agent }
     },
   }).catch((error) => {
@@ -131,7 +131,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
 
   await runNonInteractivePrompt({
     client,
-    unarchive: process.env.OPENCODE_APP_DIR_NAME === "kilo2" && target.resume && !input.fork && target.session.time.archived !== undefined, // kilocode_change(cli) - explicit resume
+    unarchive: process.env.OPENCODE_APP_DIR_NAME === "kilo" && target.resume && !input.fork && target.session.time.archived !== undefined, // kilocode_change(cli) - explicit resume
     sessionID: target.session.id,
     location: target.location,
     message: [prepared.message, ...prepared.files.flatMap((file) => ("text" in file ? [file.text] : []))].join("\n\n"),

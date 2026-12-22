@@ -31,7 +31,7 @@ async function writeOnce(context: Plugin.Context, enabled: boolean) {
   const location = located(context)
   const target = await settings.target({ scope: "global" }, location)
   // Always write an explicit boolean so disabling overrides any lower-precedence global document (for example
-  // `kilo2.json` beneath `kilo2.jsonc`).
+  // `kilo.json` beneath `kilo.jsonc`).
   await settings.write(
     {
       scope: "global",

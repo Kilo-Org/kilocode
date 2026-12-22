@@ -82,7 +82,7 @@ it("keeps the saved comparison base when Git cannot list branches on load", asyn
   expect(list).toHaveBeenCalled()
   expect(state.getWorktree(wt.id)?.diffBase).toBe("origin/release")
   await state.flush()
-  const saved = await Bun.file(path.join(root, ".kilo2/agent-manager.json")).json()
+  const saved = await Bun.file(path.join(root, ".kilo/agent-manager.json")).json()
   expect(saved.worktrees[wt.id].diffBase).toBe("origin/release")
 })
 
@@ -100,7 +100,7 @@ it("repairs a pruned comparison base on load and lists the recorded parent and a
   await initContextState(ctx, () => {}, { warm: false })
   expect(state.getWorktree(wt.id)?.diffBase).toBeUndefined()
   await state.flush()
-  expect((await Bun.file(path.join(root, ".kilo2/agent-manager.json")).json()).worktrees[wt.id].diffBase).toBeUndefined()
+  expect((await Bun.file(path.join(root, ".kilo/agent-manager.json")).json()).worktrees[wt.id].diffBase).toBeUndefined()
 
   const git = new GitOps({ log: () => {} })
   const catalog = new DiffSourceCatalog({} as AgentManagerConnection)

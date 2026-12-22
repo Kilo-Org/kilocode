@@ -7,7 +7,7 @@ describe("mergeConfigDocuments", () => {
       { type: "directory", path: "/etc/kilo2" },
       { type: "document", info: { theme: "dark", username: "a" } },
       { type: "document", info: { theme: "light" } },
-      { type: "directory", path: "/project/.kilo2" },
+      { type: "directory", path: "/project/.kilo" },
     ]
     expect(mergeConfigDocuments(entries)).toEqual({ theme: "light", username: "a" })
   })

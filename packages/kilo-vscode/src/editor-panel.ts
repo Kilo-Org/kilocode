@@ -4,6 +4,7 @@ import { Uri, ViewColumn, window, type Disposable, type ExtensionContext, type W
 import type { SettingsHandler } from "./agent-manager/project/settings"
 import type { Service } from "./browser-settings"
 import { wire } from "./chat"
+import { holdRestoredPanel } from "./migration-panels"
 import type { ToHost, ToWebview } from "./protocol"
 import type { Manager } from "./server"
 import type { SpeechAuthSubscribe } from "./speech-to-text/host"
@@ -27,9 +28,7 @@ export function editorPanel(input: {
 }) {
   const state: { panel?: WebviewPanel; post?: (message: ToWebview) => void } = {}
   const serializer: Disposable = window.registerWebviewPanelSerializer(input.type, {
-    deserializeWebviewPanel: async (panel) => {
-      attach(panel)
-    },
+    deserializeWebviewPanel: async (panel) => holdRestoredPanel(panel, () => attach(panel)),
   })
   const panel = () => state.panel
   const post = () => state.post

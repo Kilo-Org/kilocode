@@ -34,9 +34,14 @@ test("server process mirror differs from the branded upstream file only at host 
   const edits = [
     [
       'import { databasePath } from "@opencode/cli/database-path"',
-      'import { databasePath } from "@opencode/cli/database-path"\nimport { KiloBinary } from "./binary"\nimport { RemoteHttp } from "./remote/http"',
+      'import { databasePath } from "@opencode/cli/database-path"\nimport { KiloBinary } from "./binary"\nimport { KiloDatabase } from "./database"\nimport { MigrationGate } from "./migration/gate"\nimport { MigrationRestart } from "./migration/restart"\nimport { RemoteHttp } from "./remote/http"',
     ],
-    ["        transform,\n", "        (app) => RemoteHttp.transform(transform ? transform(app) : app),\n"],
+    // On a machine with Kilo v1 data the server serves only the move to Kilo v2 until it is done (./migration/gate).
+    [
+      "        transform,\n",
+      "        // Kilo: on a machine with Kilo v1 data the server serves only the move to Kilo v2 until it is done.\n" +
+        "        (app) => MigrationGate.transform(global.data, password)(RemoteHttp.transform(transform ? transform(app) : app)),\n",
+    ],
     ["options.overrides, // kilocode_change(host) seam - pass the overrides through", "options.overrides,"],
     // The private TUI lease publishes the bound address before the routes are ready. Only the stdio server a TUI
     // starts opts in, and the client waits for the normal ready line before its first request.
@@ -53,11 +58,45 @@ test("server process mirror differs from the branded upstream file only at host 
       "          cors: options.cors ?? config.cors,\n          password,",
       "          cors: options.cors ?? config.cors,\n          managedReconnect: options.managedReconnect,\n          password,",
     ],
+    // Only the Kilo migration engine converts a Kilo v1 store, with the user's choices.
+    [
+      "          managedReconnect: options.managedReconnect,\n",
+      "          managedReconnect: options.managedReconnect,\n" +
+        "          // Kilo: the move to Kilo v2 converts the v1 store with the user's choices (./migration/engine), never upstream's\n" +
+        "          // startup conversion, which converts every session as soon as a server opens the store.\n" +
+        "          v1Migration: false,\n",
+    ],
     // The hint the branding loader produces for the upstream file is the text the mirror renders.
     [
       `"Configure another port with \`${KiloBinary} service set port <port>\` and start the service again.",`,
       "// Kilo: the branding loader renames commands only in the upstream file, so the mirror names the binary.\n" +
         "                  `Configure another port with \\`${KiloBinary} service set port <port>\\` and start the service again.`,",
+    ],
+    // Once the move to Kilo v2 opens `kilo.db`, a server the store gate kept in memory starts again on it, on the same
+    // port and with the same password (./migration/restart).
+    [
+      "export const run = Effect.fnUntraced(function* (options: Options) {\n  return yield* processEffect(options).pipe(\n    Effect.provide(\n      LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {\n        replacements: [\n          Global.node.replace(\n            Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),\n          ),\n        ],\n      }),\n    ),\n    Effect.provide(NodeServices.layer),\n  )\n})\n",
+      "export const run = Effect.fnUntraced(function* (options: Options) {\n  // Kilo: once the move to Kilo v2 opens `kilo.db`, a server the store gate kept in memory starts again on it, on the\n  // same port and with the same password, so clients only reconnect (./migration/restart).\n  const relaunch: Relaunch = {}\n  while (true) {\n    const restarted = yield* processEffect(options, relaunch).pipe(\n      Effect.as(false),\n      Effect.raceFirst(MigrationRestart.requested.pipe(Effect.as(true))),\n      Effect.provide(\n        LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {\n          replacements: [\n            Global.node.replace(\n              Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),\n            ),\n          ],\n        }),\n      ),\n      Effect.provide(NodeServices.layer),\n    )\n    if (!restarted) return\n    yield* Effect.promise(() => KiloDatabase.select(process.env))\n  }\n})\n",
+    ],
+    [
+      "const processEffect = Effect.fnUntraced(function* (options: Options) {",
+      "/** Kilo: the port and password of the first start, which a restart onto `kilo.db` keeps. */\ntype Relaunch = { port?: number; password?: string }\n\nconst processEffect = Effect.fnUntraced(function* (options: Options, relaunch: Relaunch) {",
+    ],
+    [
+      '      const port = options.port ?? config.port ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)\n',
+      '      const port =\n        relaunch.port ??\n        options.port ??\n        config.port ??\n        (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)\n',
+    ],
+    [
+      '      const password =\n        options.mode === "service"\n          ? config.password || randomBytes(32).toString("base64url")\n          : environmentPassword\n            ? Redacted.value(environmentPassword)\n            : randomBytes(32).toString("base64url")\n      if',
+      '      const first = relaunch.password === undefined\n      const password =\n        relaunch.password ??\n        (options.mode === "service"\n          ? config.password || randomBytes(32).toString("base64url")\n          : environmentPassword\n            ? Redacted.value(environmentPassword)\n            : randomBytes(32).toString("base64url"))\n      if',
+    ],
+    [
+      '        options.mode === "stdio" && process.env.OPENCODE_PRIVATE_TUI_LEASE === "1"\n',
+      '        first && options.mode === "stdio" && process.env.OPENCODE_PRIVATE_TUI_LEASE === "1"\n',
+    ],
+    [
+      '      const url = HttpServer.formatAddress(server.address)\n      console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)\n      if (foreground && !environmentPassword) console.log(`server password ${password}`)\n',
+      '      if (NetAddress.isInetAddress(server.address)) relaunch.port = server.address.port\n      relaunch.password = password\n      const url = HttpServer.formatAddress(server.address)\n      if (first) console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)\n      if (first && foreground && !environmentPassword) console.log(`server password ${password}`)\n',
     ],
   ] as const
   expect(mirror).toBe(edits.reduce((source, [from, to]) => replace(source, from, to), imports))

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 
 const agents = {
   kilo: "kilo",
+  "kilo.exe": "kilo",
   kilo2: "kilo",
   "kilo2.exe": "kilo",
   kilocode: "kilo",

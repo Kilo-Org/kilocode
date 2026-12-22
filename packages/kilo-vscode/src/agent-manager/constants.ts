@@ -1,5 +1,6 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { agentManagerStateReady } from "./project/migration-hold"
 
 // TODO: Remove the legacy .kilocode -> .kilo migration helpers below after the
 // GA release cleanup tracked in https://github.com/Kilo-Org/kilocode/issues/6986.
@@ -13,10 +14,11 @@ export const MAX_MULTI_VERSIONS = 4
 /** Kilo config directory name (project-level and inside worktrees). */
 export const KILO_DIR = ".kilo"
 /**
- * The project directory that holds the Agent Manager state. It stays `.kilo2` with `KILO_USE_RELEASE_CONFIG=1`:
- * `.kilo/agent-manager.json` is the state file of the v1 extension, which keeps its own session store.
+ * The Agent Manager state file in `KILO_DIR`, `.kilo/agent-manager.json`: the file Kilo v1 uses, in the same format. The move to v2 keeps
+ * session IDs, so the converted sessions keep their tabs. Before the move this extension must not load the state:
+ * Kilo v1 may still rewrite the whole file, and the v2 server does not know v1's sessions yet.
  */
-export const STATE_DIR = ".kilo2"
+export const STATE_FILE = "agent-manager.json"
 
 /** Legacy config directory name for backward compatibility reads. */
 export const LEGACY_DIR = ".kilocode"
@@ -52,6 +54,7 @@ export interface MigrationResult {
  * Idempotent: safe to call on every startup.
  */
 export async function migrateAgentManagerData(root: string, log: (msg: string) => void): Promise<MigrationResult> {
+  await agentManagerStateReady()
   const legacy = path.join(root, LEGACY_DIR)
   const target = path.join(root, KILO_DIR)
 

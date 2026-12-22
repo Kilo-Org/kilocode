@@ -3,6 +3,7 @@ export * as KiloHost from "./host"
 import {
   KiloPlugins,
   KiloPostPlugins,
+  KiloMigration,
   KiloRemote,
   KiloSandbox,
   KiloSessionSync,
@@ -70,6 +71,7 @@ import { KiloSessionTitle } from "./session-title"
 import { KiloSmallModel } from "./small-model"
 import { SessionSync } from "./session-sync"
 import { Remote } from "./remote"
+import { Migration } from "./migration"
 
 /**
  * The duration in milliseconds of the last activation of each Kilo plugin, by plugin ID. The startup ratchet
@@ -97,6 +99,7 @@ type HostServices =
   | Automation.Service
   | KiloSessionSync.Service
   | KiloRemote.Service
+  | KiloMigration.Service
   | BrowserHub.Service
   | SessionStore.Service
   | Scope.Scope
@@ -117,6 +120,7 @@ const pluginLayer = Layer.unwrap(
           Automation.Service,
           KiloSessionSync.Service,
           KiloRemote.Service,
+          KiloMigration.Service,
           BrowserHub.Service,
           SessionStore.Service,
         )(yield* Effect.context<Exclude<HostServices, Scope.Scope>>())
@@ -185,6 +189,7 @@ const plugins = makeGlobalNode({
     Automation.node,
     SessionSync.node,
     Remote.node,
+    Migration.node,
     KiloBrowserHub.node,
     SessionStore.node,
   ],
@@ -202,8 +207,8 @@ export function schedulingEnabled(overrides: string | undefined) {
 
 /**
  * Service replacements that the Kilo host gives the server it starts. `createRoutes` applies them after its
- * standard set, so they win: the Kilo plugins, Kilo's app identity and Kilo's config discovery (`kilo2.json`,
- * `.kilo2`, worktree boundary).
+ * standard set, so they win: the Kilo plugins, Kilo's app identity and Kilo's config discovery (`kilo.json`,
+ * `.kilo`, worktree boundary).
  */
 export const overrides: LayerNode.Replacements = [
   terminalActivityPty,

@@ -1,6 +1,6 @@
 // This window's confirmed organization, persisted per workspace. The shared managed store keeps one signed-in
 // identity for the machine; which organization this window uses is this workspace's choice alone, passed to the
-// window's own `kilo2 serve` as `KILO_ORGANIZATION_SCOPE=window` plus `KILO_ORGANIZATION_ID`.
+// window's own `kilo serve` as `KILO_ORGANIZATION_SCOPE=window` plus `KILO_ORGANIZATION_ID`.
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Option, Schema } from "effect"
 import { StatusBarAlignment, window, type Memento, type StatusBarItem } from "vscode"

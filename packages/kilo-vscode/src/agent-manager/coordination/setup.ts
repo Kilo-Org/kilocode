@@ -1,6 +1,6 @@
 import { lstat, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { STATE_DIR } from "../constants"
+import { KILO_DIR, STATE_FILE } from "../constants"
 import { isRestrictedRoot } from "../home-workspace"
 import type { ProjectContext } from "../project/context"
 import type { AgentManagerConnection } from "../connection"
@@ -42,7 +42,7 @@ export async function restoreSupervision(p: {
   )
   // Probe one file at a time. Larger projects still load normally when explicitly opened.
   for (const { id, root } of projects) {
-    const saved = await hasWorkers(join(root, STATE_DIR, "agent-manager.json"))
+    const saved = await hasWorkers(join(root, KILO_DIR, STATE_FILE))
     if (!p.panel || !p.updates) return
     if (!saved || p.contexts.isActive(id) || p.contexts.isExpanded(id)) continue
     const ctx = p.contexts.resolve(id)

@@ -121,7 +121,7 @@ test("retryLockTimeout does not retry non-lock errors", async () => {
 
 test("Store.initialize and Store.acknowledge wait for another process write lock instead of failing on upgrade", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-sync-lock-unit-")))
-  const dbPath = path.join(root, "kilo2-test.db")
+  const dbPath = path.join(root, "kilo-test.db")
   const layer = CoreDatabase.layer({ path: dbPath }).pipe(Layer.provide(Global.layerWith({ data: root })))
 
   try {
@@ -216,15 +216,15 @@ test("background service boots cleanly while another process holds a SQLite writ
 
   let lock: Awaited<ReturnType<typeof holdWriteLock>> | undefined
   try {
-    await mkdir(path.join(root, "config", "kilo2"), { recursive: true })
-    await writeFile(path.join(root, "config", "kilo2", "service-local.json"), JSON.stringify({ port }))
+    await mkdir(path.join(root, "config", "kilo"), { recursive: true })
+    await writeFile(path.join(root, "config", "kilo", "service-local.json"), JSON.stringify({ port }))
 
     const initial = await run("service", "start")
     expect(initial.code, initial.stderr).toBe(0)
     expect((await run("service", "stop")).code).toBe(0)
 
-    const dbPath = path.join(root, "data", "kilo2", "kilo2-local.db")
-    const registration = path.join(root, "state", "kilo2", "service-local.json")
+    const dbPath = path.join(root, "data", "kilo", "kilo-local.db")
+    const registration = path.join(root, "state", "kilo", "service-local.json")
     lock = await holdWriteLock(dbPath, "UPDATE _kilo_sync_reconcile SET revision = revision + 1 WHERE id = 1")
 
     const starting = run("service", "start")

@@ -43,36 +43,36 @@ describe("autoApproveState", () => {
       Effect.runPromise(isAutoApproveEnabled(entries, "/global", resolve))
 
     expect(await state([])).toBe("disabled")
-    expect(await state([document(true, "/global/kilo2.json")])).toBe("enabled")
+    expect(await state([document(true, "/global/kilo.json")])).toBe("enabled")
     // A lower-precedence global true remains enabled when a higher-precedence global file omits the key.
-    expect(await state([document(true, "/global/kilo2.json"), document(undefined, "/global/kilo2.jsonc")])).toBe(
+    expect(await state([document(true, "/global/kilo.json"), document(undefined, "/global/kilo.jsonc")])).toBe(
       "enabled",
     )
-    expect(await state([document(true, "/global/kilo2.json"), document(false, "/global/kilo2.jsonc")])).toBe("disabled")
-    expect(await state([document(true, "/project/kilo2.json")])).toBe("disabled")
-    expect(await state([document(true, "/global/kilo2.json"), document(false, "/project/kilo2.json")])).toBe("narrowed")
+    expect(await state([document(true, "/global/kilo.json"), document(false, "/global/kilo.jsonc")])).toBe("disabled")
+    expect(await state([document(true, "/project/kilo.json")])).toBe("disabled")
+    expect(await state([document(true, "/global/kilo.json"), document(false, "/project/kilo.json")])).toBe("narrowed")
     // A lower-precedence project false still narrows even when a nearer project file omits the key or sets true.
     expect(
       await state([
-        document(true, "/global/kilo2.json"),
-        document(false, "/project/.kilo2/kilo2.json"),
-        document(undefined, "/project/sub/kilo2.json"),
+        document(true, "/global/kilo.json"),
+        document(false, "/project/.kilo/kilo.json"),
+        document(undefined, "/project/sub/kilo.json"),
       ]),
     ).toBe("narrowed")
     expect(
       await state([
-        document(true, "/global/kilo2.json"),
-        document(false, "/project/kilo2.json"),
-        document(true, "/project/sub/kilo2.json"),
+        document(true, "/global/kilo.json"),
+        document(false, "/project/kilo.json"),
+        document(true, "/project/sub/kilo.json"),
       ]),
     ).toBe("narrowed")
-    expect(await state([document(false, "/global/kilo2.json"), document(true, "/project/kilo2.json")])).toBe("disabled")
+    expect(await state([document(false, "/global/kilo.json"), document(true, "/project/kilo.json")])).toBe("disabled")
     expect(await state([document(true)])).toBe("disabled")
-    expect(await state([document(true, "/global/kilo2.json"), document(false)])).toBe("narrowed")
-    expect(await enabled([document(true, "/global/kilo2.json"), document(false, "/project/kilo2.json")])).toBe(false)
+    expect(await state([document(true, "/global/kilo.json"), document(false)])).toBe("narrowed")
+    expect(await enabled([document(true, "/global/kilo.json"), document(false, "/project/kilo.json")])).toBe(false)
     // Symlinked roots resolve before comparison (for example /tmp -> /private/tmp on macOS).
     expect(
-      await state([document(true, "/private/global/kilo2.json")], (file) =>
+      await state([document(true, "/private/global/kilo.json")], (file) =>
         Effect.succeed(file.startsWith("/global") ? `/private${file}` : file),
       ),
     ).toBe("enabled")
@@ -171,16 +171,16 @@ describe("KiloAutoApprovePlugin", () => {
     Effect.gen(function* () {
       const { rpcGet } = yield* setup([])
       expect(yield* rpcGet()).toEqual({ state: "disabled" })
-      entries.splice(0, entries.length, document(true, "/global/kilo2.json"))
+      entries.splice(0, entries.length, document(true, "/global/kilo.json"))
       expect(yield* rpcGet()).toEqual({ state: "enabled" })
-      entries.push(document(false, "/project/.kilo2/kilo2.json"))
+      entries.push(document(false, "/project/.kilo/kilo.json"))
       expect(yield* rpcGet()).toEqual({ state: "narrowed" })
     }),
   )
 
   it.effect("allows an ordinary ask when global auto_approve is on", () =>
     Effect.gen(function* () {
-      yield* setup([document(true, "/global/kilo2.json")])
+      yield* setup([document(true, "/global/kilo.json")])
       const permission = yield* Permission.Service
       expect(yield* permission.ask(assertion())).toEqual({ id: Permission.ID.create("per_test"), effect: "allow" })
       expect(yield* permission.list()).toEqual([])
@@ -189,7 +189,7 @@ describe("KiloAutoApprovePlugin", () => {
 
   it.effect("ignores a project config trying to enable auto_approve", () =>
     Effect.gen(function* () {
-      yield* setup([document(true, "/project/kilo2.json")])
+      yield* setup([document(true, "/project/kilo.json")])
       const permission = yield* Permission.Service
       expect(yield* permission.ask(assertion())).toEqual({ id: Permission.ID.create("per_test"), effect: "ask" })
       expect(yield* permission.list()).toHaveLength(1)
@@ -198,7 +198,7 @@ describe("KiloAutoApprovePlugin", () => {
 
   it.effect("keeps an explicit configured deny", () =>
     Effect.gen(function* () {
-      yield* setup([document(true, "/global/kilo2.json")], [{ action: "read", resource: "*", effect: "deny" }])
+      yield* setup([document(true, "/global/kilo.json")], [{ action: "read", resource: "*", effect: "deny" }])
       const permission = yield* Permission.Service
       const blocked = yield* permission.assert(assertion()).pipe(Effect.flip)
       expect(blocked).toBeInstanceOf(Permission.BlockedError)
@@ -207,7 +207,7 @@ describe("KiloAutoApprovePlugin", () => {
 
   it.effect("leaves human-only interactive requests for a person", () =>
     Effect.gen(function* () {
-      yield* setup([document(true, "/global/kilo2.json")])
+      yield* setup([document(true, "/global/kilo.json")])
       const permission = yield* Permission.Service
       expect(yield* permission.ask(assertion({ metadata: { interactive: true } }))).toMatchObject({ effect: "ask" })
       expect(yield* permission.list()).toHaveLength(1)
@@ -216,7 +216,7 @@ describe("KiloAutoApprovePlugin", () => {
 
   it.effect("does not widen unattended automation rules", () =>
     Effect.gen(function* () {
-      yield* setup([document(true, "/global/kilo2.json")])
+      yield* setup([document(true, "/global/kilo.json")])
       const permission = yield* Permission.Service
       const result = yield* permission
         .ask(assertion({ action: "shell", resources: ["rm -rf /tmp/x"] }))
@@ -227,7 +227,7 @@ describe("KiloAutoApprovePlugin", () => {
 
   it.effect("lets hardening hooks registered after it still require approval", () =>
     Effect.gen(function* () {
-      const { ctx } = yield* setup([document(true, "/global/kilo2.json")])
+      const { ctx } = yield* setup([document(true, "/global/kilo.json")])
       yield* installPermission(ctx)
       const permission = yield* Permission.Service
       expect(
@@ -261,7 +261,7 @@ describe("KiloAutoApprovePlugin", () => {
       yield* Deferred.await(ordinaryAsked)
       yield* Deferred.await(interactiveAsked)
 
-      entries.splice(0, entries.length, document(true, "/global/kilo2.json"))
+      entries.splice(0, entries.length, document(true, "/global/kilo.json"))
       yield* bus.publish(Event.Updated, {})
       yield* Fiber.join(ordinaryFiber)
 

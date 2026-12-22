@@ -17,10 +17,13 @@ const args = process.argv.slice(2)
 // password, and the CLI would use them instead of the profile. Pass config with OPENCODE_CONFIG_CONTENT instead.
 const inherited = [
   "OPENCODE_DB",
+  "KILO_DB",
   "KILO2_DB",
   "OPENCODE_CONFIG",
+  "KILO_CONFIG",
   "KILO2_CONFIG",
   "OPENCODE_CONFIG_DIR",
+  "KILO_CONFIG_DIR",
   "KILO2_CONFIG_DIR",
   "OPENCODE_HOME_DIR",
   "OPENCODE_APP_DIR_NAME",
