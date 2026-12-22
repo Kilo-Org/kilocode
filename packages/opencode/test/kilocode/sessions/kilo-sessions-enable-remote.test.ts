@@ -668,6 +668,31 @@ describe("KiloSessions.enableRemote managed credential", () => {
           "Session belongs to another Kilo account",
         )
         expect(readSessions).toHaveBeenCalledTimes(5)
+
+        // 4. HTTP 200 carrying an embedded tRPC 403 error must NOT bind owner and must cache denial.
+        const embedded = await createSession(tmp.path)
+        await runStorage((storage) =>
+          storage.write(["session_share", embedded], { id: embedded, ingestPath: `/api/session/${embedded}/ingest` }),
+        )
+        await clearOwner(embedded)
+
+        readSessions.mockResolvedValueOnce({
+          results: [{ status: 200, data: { error: { json: { data: { httpStatus: 403 } } } } }],
+          organization: null,
+          owner: ownerOf(account.version),
+          check: () => {},
+        })
+        expect(await attach()(embedded).catch((cause: unknown) => String(cause))).toContain(
+          "Session belongs to another Kilo account",
+        )
+        expect(await runStorage((storage) => readIngestOwner(storage, embedded))).toBeUndefined()
+        expect(readSessions).toHaveBeenCalledTimes(6)
+
+        clock += 60_000
+        expect(await attach()(embedded).catch((cause: unknown) => String(cause))).toContain(
+          "Session belongs to another Kilo account",
+        )
+        expect(readSessions).toHaveBeenCalledTimes(6)
       },
     })
   })

@@ -18,6 +18,7 @@ import type * as SDK from "@kilocode/sdk/v2"
 import { Context, Effect, Layer, Schema } from "effect"
 import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
 import type { TenantRoster } from "@/kilocode/account/tenant-roster"
+import { CloudSessionReadError, decodeCloudSessionResult } from "@kilocode/kilo-gateway"
 import { Config } from "@/config/config"
 import { serveAccount } from "@/kilocode/account/serve"
 import { hasIngestOwnerRecord, readIngestOwner, writeIngestOwner } from "@/kilocode/session/ingest-owner"
@@ -228,9 +229,32 @@ export namespace KiloSessions {
   })
 
   const LEGACY_CLAIM_COOLDOWN_MS = 15_000
+  const LEGACY_CACHE_MAX = 512
   const legacyDenied = new Set<string>()
   const legacyRetryAfter = new Map<string, number>()
   const legacyClaims = new Map<string, Promise<string | undefined>>()
+
+  function markLegacyDenied(cache: string) {
+    legacyRetryAfter.delete(cache)
+    if (!legacyDenied.has(cache) && legacyDenied.size >= LEGACY_CACHE_MAX) {
+      const oldest = legacyDenied.values().next().value
+      if (oldest !== undefined) legacyDenied.delete(oldest)
+    }
+    legacyDenied.add(cache)
+  }
+
+  function markLegacyCooldown(cache: string) {
+    if (!legacyRetryAfter.has(cache) && legacyRetryAfter.size >= LEGACY_CACHE_MAX) {
+      const oldest = legacyRetryAfter.keys().next().value
+      if (oldest !== undefined) legacyRetryAfter.delete(oldest)
+    }
+    legacyRetryAfter.set(cache, Date.now() + LEGACY_CLAIM_COOLDOWN_MS)
+  }
+
+  function isValidDiffResult(value: unknown): boolean {
+    if (typeof value !== "object" || value === null || !("kind" in value)) return false
+    return value.kind === "files" || value.kind === "too_large"
+  }
 
   async function resolveIngestOwner(sessionId: string, expectedOwner?: string): Promise<string | undefined> {
     const { AppRuntime } = await import("@/effect/app-runtime")
@@ -270,23 +294,24 @@ export namespace KiloSessions {
         // Validate account and personal tenant BEFORE interpreting any status so an
         // organization-scoped 403 or another account's 404 never poisons the personal cache.
         if (res.owner !== target || res.organization !== null) {
-          legacyRetryAfter.set(cache, Date.now() + LEGACY_CLAIM_COOLDOWN_MS)
+          markLegacyCooldown(cache)
           return undefined
         }
-        if (page?.status === 200) {
-          legacyRetryAfter.delete(cache)
-          await AppRuntime.runPromise(Storage.Service.use((storage) => writeIngestOwner(storage, sessionId, res.owner)))
-          return res.owner
-        }
-        if (page?.status === 403 || page?.status === 404) {
-          legacyRetryAfter.delete(cache)
-          legacyDenied.add(cache)
+        // Validate the tRPC envelope (rejects HTTP 200 carrying an embedded tRPC error).
+        const decoded = decodeCloudSessionResult(page)
+        if (!isValidDiffResult(decoded)) {
+          markLegacyCooldown(cache)
           return undefined
         }
-        legacyRetryAfter.set(cache, Date.now() + LEGACY_CLAIM_COOLDOWN_MS)
-        return undefined
+        legacyRetryAfter.delete(cache)
+        await AppRuntime.runPromise(Storage.Service.use((storage) => writeIngestOwner(storage, sessionId, res.owner)))
+        return res.owner
       } catch (err) {
-        legacyRetryAfter.set(cache, Date.now() + LEGACY_CLAIM_COOLDOWN_MS)
+        if (err instanceof CloudSessionReadError && (err.status === 403 || err.status === 404)) {
+          markLegacyDenied(cache)
+          return undefined
+        }
+        markLegacyCooldown(cache)
         log.info("legacy session ownership check skipped", {
           sessionId,
           error: err instanceof Error ? err.message : String(err),
