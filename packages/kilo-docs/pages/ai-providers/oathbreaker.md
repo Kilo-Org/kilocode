@@ -73,7 +73,7 @@ Oathbreaker AI serves abliterated open models including:
 - `oathbreaker-deepseek-v4.1-flash-fast` — 524K context
 - `oathbreaker-qwen4-35b-a3b` (Qwen 4) — 524K context
 
-Tool calling and reasoning are supported across the model line. These models take text only. See the [Oathbreaker AI models page](https://oathbreaker.ai/models) for the full, current model list.
+Tool calling and reasoning are supported across the model line. All models except `oathbreaker-glm-5.3` accept inline base64 data-URL image input (PNG, JPEG, WebP, or GIF, up to 64 images and 4 MiB of base64 data per request; remote image URLs are refused); `oathbreaker-glm-5.3` is text-only. See the [Oathbreaker AI models page](https://oathbreaker.ai/models) for the full, current model list.
 
 ## Tips and Notes
 
