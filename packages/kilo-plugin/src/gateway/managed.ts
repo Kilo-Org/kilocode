@@ -22,7 +22,6 @@ import {
   ORGANIZATION_SIGN_IN,
   activeScope,
   authorizeScope,
-  executionFence,
   freeFirst,
 } from "./anonymous"
 import {
@@ -48,6 +47,7 @@ import {
 } from "./managed-helpers"
 
 import { liveAccount } from "./managed-live"
+import { sessionScope } from "./session-scope"
 import { commitOrganization } from "./managed-organization-rpc"
 
 const MANAGED_ONLY = "Not available in the managed account mode"
@@ -383,7 +383,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           : undefined
         return typeof platform === "string" ? platform : undefined
       })
-    const fence = yield* executionFence(ctx.event)
+    const scopes = yield* sessionScope(ctx)
     const unregister = Transport.register(
       ctx.location,
       (input, request) =>
@@ -394,8 +394,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           // The model carries the identity it was published for (the `accountVersion` setting). A store rewrite of
           // the same account and organization keeps that identity; another account or organization never gets the turn.
           const prepared = input.accountVersion
-          if (prepared === undefined || !fence.holds(request.headers.get("x-opencode-session-id"), prepared, current.identity))
-            throw new Error(ACCOUNT_CHANGED)
+          yield* scopes.admit(request, prepared, current.identity)
           // Validate the model that will actually receive the prompt: config can override the provider model id, and an
           // alias resolves to its catalog model before this point.
           if (

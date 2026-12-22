@@ -97,7 +97,7 @@ function fixture() {
     yield* KiloManagedGatewayPlugin.effect(host).pipe(Effect.provideService(ManagedAccount, account))
     const rpc = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
     const models = yield* ModelService.Service
-    const send = Effect.fnUntraced(function* (id: string, url = `${baseURL}/chat/completions`) {
+    const send = Effect.fnUntraced(function* (id: string, url = `${baseURL}/chat/completions`, headers: Record<string, string> = {}) {
       const published = yield* models.get(kilo, Model.ID.make("kilo-auto/free"))
       const stamp = published?.settings?.[ACCOUNT_VERSION_SETTING]
       return (model = id) =>
@@ -116,7 +116,7 @@ function fixture() {
               "x-api-key": "configured-secret",
               cookie: "session=configured-secret",
               "proxy-authorization": "Basic configured-secret",
-              "x-kilocode-organizationid": "configured-org",
+              ...headers,
               "api-key": "configured-secret",
               "x-auth-token": "configured-secret",
               "openai-organization": "configured-org",
@@ -276,6 +276,11 @@ scenario("asks to sign in while the account driver requires an organization, and
 for (const [name, kilo] of Object.entries({
   "an organization setting": { settings: { kilocodeOrganizationId: organization } },
   "an organization URL": { settings: { baseURL: `https://api.kilo.ai/api/organizations/${organization}` } },
+  "a v1 organization URL": { settings: { baseURL: `https://api.kilo.ai/api/v1/organizations/${organization}` } },
+  "a Gateway organization URL": {
+    settings: { baseURL: `https://api.kilo.ai/api/gateway/v1/organizations/${organization}` },
+  },
+  "a malformed organization URL": { settings: { baseURL: "https://api.kilo.ai/api/organizations/%" } },
   "a provider header": { headers: { "X-KiloCode-OrganizationId": organization } },
   "a model header": { models: { "vendor/free": { headers: { "x-kilocode-organizationid": organization } } } },
 }))
@@ -303,6 +308,22 @@ scenario("a project can reset the organization of the global config", {}, (site)
     )
     const { rpc } = yield* site.start
     expect(yield* rpc.models({})).toHaveLength(3)
+  }),
+)
+
+scenario("refuses an anonymous turn that a model or variant binds to an organization", {}, (site) =>
+  Effect.gen(function* () {
+    const { rpc, send } = yield* site.start
+    yield* rpc.models({})
+    const base = `${site.server.url.origin}/api/v1`
+    for (const turn of [
+      yield* send("kilo-auto/free", `${base}/organizations/${organization}/chat/completions`),
+      yield* send("kilo-auto/free", `${base}/chat/completions`, { "x-kilocode-organizationid": organization }),
+    ]) {
+      const exit = yield* turn().pipe(Effect.exit)
+      expect(Exit.isFailure(exit) && String(exit.cause)).toContain("Sign in to Kilo to use the configured organization")
+    }
+    expect(site.state.turns).toEqual([])
   }),
 )
 

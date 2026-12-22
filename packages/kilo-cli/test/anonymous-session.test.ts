@@ -2,6 +2,9 @@ import type { ManagedAccountController } from "@kilocode/kilo-plugin"
 import { OpenCode } from "@opencode/client"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { createEmbeddedRoutes } from "@opencode/server/routes"
+import { SessionRestart } from "@opencode/core/session/execution/restart"
+import { ACCOUNT_SESSION } from "@kilocode/kilo-plugin/gateway/session-scope"
+import { Database } from "bun:sqlite"
 import { expect, spyOn, test } from "bun:test"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
@@ -27,7 +30,7 @@ const free = { providerID: "kilo", id: "kilo-auto/free" }
 type Site = {
   account: ManagedStatusSnapshot
   turns: (string | null)[]
-  respond: () => Response
+  respond: () => Response | Promise<Response>
 }
 
 const answer = () =>
@@ -43,8 +46,10 @@ const answer = () =>
 
 // The real host, session runner and Gateway plugin; only the account driver and the HTTP peer are controlled.
 async function host(
-  input: { account: ManagedStatusSnapshot; config?: object },
+  input: { account: ManagedStatusSnapshot; config?: object; restarted?: ManagedStatusSnapshot; forget?: boolean },
   body: (client: ReturnType<typeof OpenCode.make>, site: Site, directory: string) => Promise<void>,
+  // Runs on a second host over the same database, after it resumed the sessions the first one left running.
+  after?: (client: ReturnType<typeof OpenCode.make>, site: Site, directory: string) => Promise<void>,
 ) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-anonymous-session-"))
   const site: Site = { account: input.account, turns: [], respond: answer }
@@ -81,14 +86,14 @@ async function host(
   // A provider key or organization of the developer's shell must not decide the result.
   const inherited = Object.entries(process.env).filter(([name]) => name === "KILO_ORG_ID" || /_API_KEY$|^AWS_|^GOOGLE_/.test(name))
   for (const [name] of inherited) delete process.env[name]
-  try {
-    await Effect.runPromise(
+  const start = (run: typeof body, recover: boolean) =>
+    Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const context = yield* Layer.build(
             createEmbeddedRoutes(
               {
-                database: { path: ":memory:" },
+                database: { path: path.join(directory, "sessions.sqlite") },
                 models: { fetch: false },
                 fs: { filewatcher: false },
                 config: {
@@ -117,11 +122,22 @@ async function host(
               (await client.model.list({ location: { directory } })).data.some((model) => model.providerID === "kilo")
             for (let i = 0; i < 200 && !(await listed()); i++) await Bun.sleep(25)
             expect(await listed()).toBe(true)
-            await body(client, site, directory)
           })
+          if (recover) yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+          yield* Effect.promise(() => run(client, site, directory))
         }),
       ).pipe(Effect.provideService(References.MinimumLogLevel, "Fatal")),
     )
+  try {
+    await start(body, false)
+    if (after) {
+      site.account = input.restarted ?? site.account
+      if (input.forget) {
+        using database = new Database(path.join(directory, "sessions.sqlite"))
+        expect(database.run("DELETE FROM kv WHERE key LIKE '%:scope/%'").changes).toBeGreaterThan(0)
+      }
+      await start(after, true)
+    }
   } finally {
     driver.mockRestore()
     Object.assign(process.env, Object.fromEntries(inherited))
@@ -130,10 +146,18 @@ async function host(
   }
 }
 
+const text = async (client: ReturnType<typeof OpenCode.make>, sessionID: string) =>
+  JSON.stringify(await client.session.context({ sessionID }))
+
+const say = async (client: ReturnType<typeof OpenCode.make>, sessionID: string, text: string) => {
+  await client.session.prompt({ sessionID, text })
+  await client.session.wait({ sessionID })
+}
+
 // A retry resolves the model again, so after an in-app switch it carries the identity of that moment.
-for (const [name, before, after, bearer] of [
-  ["signing out", signedIn, signedOut, "Bearer minted"],
-  ["signing in", signedOut, signedIn, "Bearer anonymous"],
+for (const [name, before, after, bearer, message] of [
+  ["signing out", signedIn, signedOut, "Bearer minted", ACCOUNT_SESSION],
+  ["signing in", signedOut, signedIn, "Bearer anonymous", "changed while this message was being sent"],
 ] as const)
   test(`${name} during a request does not resend its prompt under the other identity`, async () => {
     await host({ account: before }, async (client, site, directory) => {
@@ -150,17 +174,81 @@ for (const [name, before, after, bearer] of [
       await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
       await client.session.wait({ sessionID: session.id })
       expect(site.turns).toEqual([bearer])
-      const messages = await client.session.context({ sessionID: session.id })
-      expect(JSON.stringify(messages)).toContain("changed while this message was being sent")
-
-      // The next prompt is a new decision by the user and runs as the current identity.
-      site.respond = answer
-      await client.session.prompt({ sessionID: session.id, text: "New prompt" })
-      await client.session.wait({ sessionID: session.id })
-      expect(site.turns).toHaveLength(2)
-      expect(site.turns[1]).not.toBe(bearer)
+      expect(await text(client, session.id)).toContain(message)
     })
   }, 60_000)
+
+test("a session that used an account is not sent anonymously by a wake-up, a prompt or a fork", async () => {
+  await host({ account: signedIn }, async (client, site, directory) => {
+    const session = await client.session.create({ title: "Account", location: { directory }, model: free })
+    await say(client, session.id, "Private prompt")
+    expect(site.turns).toEqual(["Bearer minted"])
+    site.account = signedOut
+    await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+
+    // The notice of a finished subagent or shell wakes its session like this.
+    await client.session.synthetic({ sessionID: session.id, text: "Background work finished" })
+    await client.session.wait({ sessionID: session.id })
+    await say(client, session.id, "Continue")
+    const fork = await client.session.fork({ sessionID: session.id })
+    await say(client, fork.id, "Continue in a fork")
+    expect(site.turns).toEqual(["Bearer minted"])
+    expect(await text(client, session.id)).toContain(ACCOUNT_SESSION)
+
+    const fresh = await client.session.create({ title: "Fresh", location: { directory }, model: free })
+    await say(client, fresh.id, "Hello")
+    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous"])
+
+    // Wanting a paid model is the reason to sign in, so an anonymous session continues with the account.
+    site.account = signedIn
+    await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+    await say(client, fresh.id, "Continue with my account")
+    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous", "Bearer minted"])
+  })
+}, 60_000)
+
+test("restart recovery does not resend an account's prompt after a sign-out", async () => {
+  const state = { sessionID: "" }
+  await host(
+    { account: signedIn, restarted: signedOut },
+    async (client, site, directory) => {
+      const session = await client.session.create({ title: "Restart", location: { directory }, model: free })
+      state.sessionID = session.id
+      const sent = Promise.withResolvers<void>()
+      site.respond = () => {
+        sent.resolve()
+        return new Promise<Response>(() => {})
+      }
+      await client.session.prompt({ sessionID: session.id, text: "Private prompt" })
+      await sent.promise
+    },
+    async (client, site) => {
+      site.respond = answer
+      // Recovery runs in the background.
+      for (let i = 0; i < 200 && !(await text(client, state.sessionID)).includes(ACCOUNT_SESSION); i++)
+        await Bun.sleep(25)
+      expect(await text(client, state.sessionID)).toContain(ACCOUNT_SESSION)
+      expect(site.turns).toEqual(["Bearer minted"])
+    },
+  )
+}, 60_000)
+
+test("a session from before the scope was recorded counts as an account's", async () => {
+  const state = { sessionID: "" }
+  await host(
+    { account: signedIn, restarted: signedOut, forget: true },
+    async (client, _site, directory) => {
+      const session = await client.session.create({ title: "Older", location: { directory }, model: free })
+      state.sessionID = session.id
+      await say(client, session.id, "Private prompt")
+    },
+    async (client, site) => {
+      await say(client, state.sessionID, "Continue")
+      expect(site.turns).toEqual(["Bearer minted"])
+      expect(await text(client, state.sessionID)).toContain(ACCOUNT_SESSION)
+    },
+  )
+}, 60_000)
 
 test("a configured provider stays the default while signed out of Kilo", async () => {
   const config = {

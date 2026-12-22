@@ -5,7 +5,7 @@
 // Sending to a paid model while signed out answers PAID_MODEL_AUTH_REQUIRED, which clients render as a sign-in
 // prompt. Do not filter this catalog to free models and do not hide it until sign-in; both have shipped by accident
 // before (#9628). Free models only come first, so that no one starts on a model that needs an account.
-import { KiloDefaults, KiloHeaders, KiloServer } from "@kilocode/gateway-core"
+import { KiloDefaults, KiloHeaders } from "@kilocode/gateway-core"
 import type { Entry } from "@opencode/schema/config"
 import type { EventDomain } from "@opencode/plugin/effect/event"
 import { Effect, Stream } from "effect"
@@ -33,6 +33,8 @@ export function activeScope(live: Live) {
   return undefined
 }
 
+const ORGANIZATION_PATH = /\/api\/(?:(?:gateway\/)?v1\/)?organizations(?:\/|$)/
+
 /**
  * Whether this process or its configuration names an organization. Its prompts must not leave outside that
  * organization's policy, so the anonymous scope is not a stand-in for it.
@@ -48,7 +50,7 @@ export function organizationRequired(
   const settings: Record<string, unknown> = Object.assign({}, ...configs.map((kilo) => kilo.settings))
   return (
     Boolean(settings.kilocodeOrganizationId) ||
-    (typeof settings.baseURL === "string" && Boolean(KiloServer.organizationFromUrl(settings.baseURL))) ||
+    (typeof settings.baseURL === "string" && ORGANIZATION_PATH.test(settings.baseURL)) ||
     configs
       .flatMap((kilo) => [kilo.headers, ...Object.values(kilo.models ?? {}).map((model) => model.headers)])
       .some((headers) =>
@@ -59,8 +61,9 @@ export function organizationRequired(
 
 /**
  * Core resolves the model again for every retry and continuing step, and the new model carries the identity of that
- * moment. Remember who a session's execution started as, so signing in or out midway cannot resend its prompt
- * across the anonymous boundary. Requests outside an execution, such as a new title, are decisions of their own.
+ * moment. Remember who a session's execution started as, so signing in midway does not resend an anonymous prompt
+ * under the account; `sessionScope` durably guards the other direction. Requests outside an execution, such as a new
+ * title, are decisions of their own.
  */
 export const executionFence = Effect.fnUntraced(function* (events: EventDomain) {
   const started = new Map<string, string>()
@@ -148,6 +151,8 @@ export async function authorizeScope(
   const target = new URL(request.url)
   if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname))
     throw new Error("Kilo Gateway request targeted an unexpected endpoint.")
+  // A model or variant can name an organization that the provider config does not.
+  if (ORGANIZATION_PATH.test(target.pathname)) throw new Error(ORGANIZATION_SIGN_IN.remedy)
   for (const name of [...request.headers.keys()]) if (!HEADERS.has(name)) request.headers.delete(name)
   request.headers.set("authorization", `Bearer ${ANONYMOUS}`)
   return { refuse: async () => {} }
