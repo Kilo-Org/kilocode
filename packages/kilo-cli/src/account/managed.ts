@@ -982,6 +982,7 @@ export function createManagedAccount(
     balance,
     sessionSyncPolicy,
     gatewayBase: () => gatewayBaseURL(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
+    organizationRequired: scope.organizationRequired,
     managedApiBase: () => managedApiBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     managedAutoRoutingBase: () => managedAutoRoutingBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     managedGatewayBase: () => managedGatewayBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),

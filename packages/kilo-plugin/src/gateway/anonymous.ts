@@ -5,7 +5,10 @@
 // Sending to a paid model while signed out answers PAID_MODEL_AUTH_REQUIRED, which clients render as a sign-in
 // prompt. Do not filter this catalog to free models and do not hide it until sign-in; both have shipped by accident
 // before (#9628). Free models only come first, so that no one starts on a model that needs an account.
-import { KiloDefaults, KiloHeaders } from "@kilocode/gateway-core"
+import { KiloDefaults, KiloHeaders, KiloServer } from "@kilocode/gateway-core"
+import type { Entry } from "@opencode/schema/config"
+import type { EventDomain } from "@opencode/plugin/effect/event"
+import { Effect, Stream } from "effect"
 import type { GatewayRefusal, ManagedAccountController, ManagedAccountStatus } from "./managed-helpers"
 
 /** Stands in for both the account version and the billing identity, which are digests and never this word. */
@@ -17,26 +20,99 @@ export interface Live {
   readonly identity: string | undefined
   /** The durable store is verifiably empty, as opposed to a sign-out the driver could not confirm. */
   readonly signedOut: boolean
+  /** Only read while signed out. */
+  readonly organizationRequired?: boolean
 }
 
 /** Who the catalog and inference run as: the signed-in account, the anonymous scope, or no one. */
 export function activeScope(live: Live) {
   if (live.status.state === "signed_in" && live.status.version !== undefined && live.identity !== undefined)
     return { version: live.status.version, identity: live.identity, organizationID: live.organizationID }
-  if (live.signedOut && !organizationRequired())
+  if (live.signedOut && !live.organizationRequired)
     return { version: ANONYMOUS, identity: ANONYMOUS, organizationID: null }
   return undefined
 }
 
-/** A process pinned to an organization must not send its prompts outside that organization's policy. */
-export function organizationRequired(env: Readonly<Record<string, string | undefined>> = process.env) {
-  if (env.KILO_ORG_ID) return true
-  return (
-    env.KILO_ORGANIZATION_SCOPE === "window" &&
-    Boolean(env.KILO_ORGANIZATION_ID) &&
-    env.KILO_ORGANIZATION_ID !== "personal"
-  )
+/**
+ * Whether this process or its configuration names an organization. Its prompts must not leave outside that
+ * organization's policy, so the anonymous scope is not a stand-in for it.
+ */
+export function organizationRequired(
+  account: ManagedAccountController,
+  entries: readonly Entry[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+) {
+  if (env.KILO_ORG_ID || account.organizationRequired?.()) return true
+  return entries.some((entry) => {
+    const kilo = entry.type === "document" ? entry.info.providers?.kilo : undefined
+    if (!kilo) return false
+    const baseURL = kilo.settings?.baseURL
+    return (
+      Boolean(kilo.settings?.kilocodeOrganizationId) ||
+      (typeof baseURL === "string" && Boolean(KiloServer.organizationFromUrl(baseURL))) ||
+      [kilo.headers, ...Object.values(kilo.models ?? {}).map((model) => model.headers)].some((headers) =>
+        Object.keys(headers ?? {}).some((name) => name.toLowerCase() === KiloHeaders.HEADER_ORGANIZATION.toLowerCase()),
+      )
+    )
+  })
 }
+
+/**
+ * Core resolves the model again for every retry and continuing step, and the new model carries the identity of that
+ * moment. Remember who a session's execution started as, so signing in or out midway cannot resend its prompt
+ * across the anonymous boundary.
+ */
+export const executionFence = Effect.fnUntraced(function* (events: EventDomain) {
+  const started = new Map<string, string>()
+  yield* events
+    .subscribe({
+      types: [
+        "session.execution.started",
+        "session.execution.succeeded",
+        "session.execution.failed",
+        "session.execution.interrupted",
+      ],
+    })
+    .pipe(
+      Stream.runForEach((event) => Effect.sync(() => started.delete(event.data.sessionID))),
+      Effect.ignore,
+      Effect.forkScoped({ startImmediately: true }),
+    )
+  return {
+    /** Whether a request prepared under one identity may be sent under the live one. */
+    holds(sessionID: string | null, prepared: string, identity: string) {
+      if (prepared !== identity) return false
+      if (sessionID === null) return true
+      const first = started.get(sessionID)
+      if (first === undefined) started.set(sessionID, identity)
+      return first === undefined || first === identity || (first !== ANONYMOUS && identity !== ANONYMOUS)
+    },
+  }
+})
+
+// Everything else, such as a configured credential or organization header of any name, stays out of the request.
+const HEADERS = new Set(
+  [
+    "accept",
+    "anthropic-beta",
+    "anthropic-version",
+    "content-type",
+    "http-referer",
+    "openai-beta",
+    "user-agent",
+    "x-kilo-session",
+    "x-source",
+    "x-title",
+    KiloHeaders.HEADER_EDITOR,
+    KiloHeaders.HEADER_FEATURE,
+    KiloHeaders.HEADER_MACHINE,
+    KiloHeaders.HEADER_MODE,
+    KiloHeaders.HEADER_PARENT_TASK,
+    KiloHeaders.HEADER_PROJECT,
+    KiloHeaders.HEADER_TASK,
+    KiloHeaders.HEADER_TESTER,
+  ].map((name) => name.toLowerCase()),
+)
 
 export const ORGANIZATION_SIGN_IN = {
   failure: { kind: "unauthenticated" },
@@ -62,9 +138,7 @@ export async function authorizeScope(
   const target = new URL(request.url)
   if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname))
     throw new Error("Kilo Gateway request targeted an unexpected endpoint.")
-  // A configured header or a request hook can carry a credential; none may leave with an anonymous request.
-  for (const name of ["x-api-key", "proxy-authorization", "cookie", KiloHeaders.HEADER_ORGANIZATION])
-    request.headers.delete(name)
+  for (const name of [...request.headers.keys()]) if (!HEADERS.has(name)) request.headers.delete(name)
   request.headers.set("authorization", `Bearer ${ANONYMOUS}`)
   return { refuse: async () => {} }
 }

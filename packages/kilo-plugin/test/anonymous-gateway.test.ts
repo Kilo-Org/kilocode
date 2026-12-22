@@ -1,6 +1,7 @@
 import { expect } from "bun:test"
 import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
 import { ACCOUNT_VERSION_SETTING } from "@opencode/core/kilocode/managed-gateway-transport"
+import { Config } from "@opencode/core/config"
 import { Model as ModelService } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
@@ -8,16 +9,17 @@ import { Rpc } from "@opencode/core/rpc"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
-import { Effect, Exit, type Layer, type Scope } from "effect"
+import { Document, Info } from "@opencode/schema/config"
+import { Effect, Exit, Schema, type Layer, type Scope } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
-import { ACCOUNT_CHANGED, type ManagedStatusSnapshot } from "../src/gateway/managed-helpers"
+import { ACCOUNT_CHANGED, registerCatalog, type ManagedStatusSnapshot } from "../src/gateway/managed-helpers"
 import { KiloManagedGatewayPlugin, ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 
 const it = testEffect(PluginTestLayer)
 const kilo = Provider.ID.make("kilo")
-const personal = { KILO_ORG_ID: undefined, KILO_ORGANIZATION_SCOPE: undefined, KILO_ORGANIZATION_ID: undefined }
+const personal = { KILO_ORG_ID: undefined }
 const signedOut: ManagedStatusSnapshot = { state: "signed_out", version: null, organizationID: null }
 const signedIn: ManagedStatusSnapshot = {
   state: "signed_in",
@@ -35,8 +37,9 @@ function fixture() {
     afterStatus: undefined as (() => void) | undefined,
     // Holds the anonymous catalog response.
     gate: undefined as Promise<void> | undefined,
+    organizationRequired: false,
     catalogs: new Array<string | null>(),
-    turns: new Array<Record<"authorization" | "organization" | "key" | "cookie" | "proxy", string | null>>(),
+    turns: new Array<{ authorization: string | null; feature: string | null; leaked: string[] }>(),
   }
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -52,10 +55,8 @@ function fixture() {
       }
       state.turns.push({
         authorization,
-        organization: request.headers.get("x-kilocode-organizationid"),
-        key: request.headers.get("x-api-key"),
-        cookie: request.headers.get("cookie"),
-        proxy: request.headers.get("proxy-authorization"),
+        feature: request.headers.get("x-kilocode-feature"),
+        leaked: [...request.headers].filter(([, value]) => value.includes("configured-")).map(([name]) => name),
       })
       return Response.json(
         { error: { code: "PAID_MODEL_AUTH_REQUIRED", message: "Sign in" }, error_type: "paid_model_auth_required" },
@@ -71,6 +72,7 @@ function fixture() {
     }
     const account: ManagedAccountController = {
       gatewayBase: () => baseURL,
+      organizationRequired: () => state.organizationRequired,
       status: unexpected,
       statusSnapshot: async () => {
         const status = state.status
@@ -113,12 +115,15 @@ function fixture() {
               cookie: "session=configured-secret",
               "proxy-authorization": "Basic configured-secret",
               "x-kilocode-organizationid": "configured-org",
+              "api-key": "configured-secret",
+              "x-auth-token": "configured-secret",
+              "openai-organization": "configured-org",
             },
             body: JSON.stringify({ model }),
           }),
         )
     })
-    return { rpc, models, send }
+    return { rpc, models, send, account }
   })
   return { server, state, start }
 }
@@ -163,7 +168,7 @@ scenario("a paid model answers with the sign-in error, sent with the public key 
       },
     })
     expect(site.state.turns).toEqual([
-      { authorization: "Bearer anonymous", organization: null, key: null, cookie: null, proxy: null },
+      { authorization: "Bearer anonymous", feature: expect.any(String), leaked: [] },
     ])
   }),
 )
@@ -243,27 +248,53 @@ for (const status of [
   )
 
 const organization = "00000000-0000-4000-8000-000000000002"
-for (const env of [
-  { KILO_ORG_ID: organization },
-  { KILO_ORGANIZATION_SCOPE: "window", KILO_ORGANIZATION_ID: organization },
-])
-  scenario(`asks to sign in when ${Object.keys(env)[0]} selects an organization`, env, (site) =>
+const expectSignIn = Effect.fnUntraced(function* (site: ReturnType<typeof fixture>) {
+  const { rpc } = yield* site.start
+  expect(yield* rpc.models({}).pipe(Effect.flip)).toMatchObject({
+    message: "Sign in to Kilo to use the configured organization.",
+  })
+  expect(yield* rpc["catalog.status"]({})).toEqual({ failure: { kind: "unauthenticated" } })
+  expect(site.state.catalogs).toEqual([])
+  return rpc
+})
+
+scenario("asks to sign in when KILO_ORG_ID selects an organization", { KILO_ORG_ID: organization }, (site) =>
+  expectSignIn(site),
+)
+
+scenario("asks to sign in while the account driver requires an organization, and only until it stops", {}, (site) =>
+  Effect.gen(function* () {
+    site.state.organizationRequired = true
+    const rpc = yield* expectSignIn(site)
+    site.state.organizationRequired = false
+    expect(yield* rpc.models({})).toHaveLength(3)
+  }),
+)
+
+for (const [name, kilo] of Object.entries({
+  "an organization setting": { settings: { kilocodeOrganizationId: organization } },
+  "an organization URL": { settings: { baseURL: `https://api.kilo.ai/api/organizations/${organization}` } },
+  "a provider header": { headers: { "X-KiloCode-OrganizationId": organization } },
+  "a model header": { models: { "vendor/free": { headers: { "x-kilocode-organizationid": organization } } } },
+}))
+  scenario(`asks to sign in when ${name} selects an organization`, {}, (site) =>
     Effect.gen(function* () {
-      const { rpc } = yield* site.start
-      expect(yield* rpc.models({}).pipe(Effect.flip)).toMatchObject({
-        message: "Sign in to Kilo to use the configured organization.",
-      })
-      expect(yield* rpc["catalog.status"]({})).toEqual({ failure: { kind: "unauthenticated" } })
-      expect(site.state.catalogs).toEqual([])
+      const config = yield* Config.Test
+      yield* config.setEntries([
+        new Document({ type: "document", info: Schema.decodeUnknownSync(Info)({ providers: { kilo } }) }),
+      ])
+      yield* expectSignIn(site)
     }),
   )
 
-scenario("a window on the personal account stays anonymous", {
-  KILO_ORGANIZATION_SCOPE: "window",
-  KILO_ORGANIZATION_ID: "personal",
-}, (site) =>
+scenario("signing out drops the account catalog in every Location", {}, (site) =>
   Effect.gen(function* () {
-    const { rpc } = yield* site.start
-    expect(yield* rpc.models({})).toHaveLength(3)
+    site.state.status = signedIn
+    const { rpc, account } = yield* site.start
+    yield* rpc.models({})
+    const dropped: string[] = []
+    yield* registerCatalog(account, Effect.sync(() => void dropped.push("peer")))
+    yield* rpc["auth.logout"]({})
+    expect(dropped).toEqual(["peer"])
   }),
 )

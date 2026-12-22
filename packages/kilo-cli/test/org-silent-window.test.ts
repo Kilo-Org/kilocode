@@ -896,8 +896,10 @@ test("a sign-out in this window forgets its organization; re-signing in starts f
   const account = createManagedAccount(fixture.local)
   clearWindowEnv()
   expect(await account.organization()).toBe(org)
+  expect(account.organizationRequired()).toBe(true)
 
   await account.logout(signal)
+  expect(account.organizationRequired()).toBe(false)
   fixture.store.seed({ phase: "active", grant })
   expect(await account.organization()).toBeNull()
 })

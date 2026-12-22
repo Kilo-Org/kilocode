@@ -150,6 +150,8 @@ export interface ManagedAccountController {
   balance(signal: AbortSignal): Promise<ManagedBalance>
   readonly sessionSyncPolicy?: (signal: AbortSignal) => Promise<KiloGatewayRpc.SessionSyncPolicy>
   gatewayBase(): string
+  /** Whether this process must run under an organization; a sign-out or an in-window switch can end that. */
+  readonly organizationRequired?: () => boolean
   /**
    * Mints the bearer for exactly this request and returns the handle that evicts that exact mint. A late refusal
    * must not discard a newer bearer for the same account.
