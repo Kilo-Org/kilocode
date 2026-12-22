@@ -249,6 +249,9 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "La aprobación automática está desactivada en la configuración de este proyecto.",
   "tui.autoApprove.saveFailed": "No se pudo guardar la configuración de aprobación automática.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "El cargo real puede variar según el proveedor elegido.",
+
   // Session transcript export
   "session.export.success": "Transcripción de la sesión exportada como Markdown.",
   "session.export.error": "Error al exportar la transcripción de la sesión",

@@ -253,6 +253,9 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "Automatsko odobravanje je isključeno u konfiguraciji ovog projekta.",
   "tui.autoApprove.saveFailed": "Nije moguće sačuvati postavku automatskog odobravanja.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "Stvarni trošak može se razlikovati ovisno o odabranom provajderu.",
+
   // Session transcript export
   "session.export.success": "Transkript sesije je izvezen kao Markdown.",
   "session.export.error": "Izvoz transkripta sesije nije uspio",

@@ -249,6 +249,9 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "Otomatik onay bu projenin yapılandırmasında devre dışı bırakılmış.",
   "tui.autoApprove.saveFailed": "Otomatik onay ayarı kaydedilemedi.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "Gerçek ücret, seçilen sağlayıcıya göre değişebilir.",
+
   // Session transcript export
   "session.export.success": "Oturum dökümü Markdown olarak dışa aktarıldı.",
   "session.export.error": "Oturum dökümü dışa aktarılamadı",

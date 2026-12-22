@@ -1,11 +1,13 @@
 // Details of the highlighted model next to the model picker, as in v1 `kilocode/components/model-info-panel.tsx`.
 // Kilo models add Gateway metadata: BYOK and training disclosures, description and Terminal Bench results.
+import { dict } from "@kilocode/kilo-i18n/en"
 import type { ModelInfo } from "@opencode/client" // kilo_port(unattributed:tui/component:442c6f2a6ad9)
 import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { TextAttributes } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { For, Show } from "solid-js"
 import { useTheme } from "../../context/theme"
+import { KILO_PROVIDER_ID } from "../model-picker"
 import { FreeModelDisclosure } from "./free-model-disclosure"
 import {
   avgPrice,
@@ -65,13 +67,17 @@ export function ModelInfoPanel(props: { model: ModelInfo; provider: string; gate
         </Show>
         {/* As in v1, a free Gateway model shows no pricing and no context rows. */}
         <Show when={!props.gateway?.isFree}>
-          <Show when={priced() && cost()}>
+          {/* The upstream provider bills a BYOK model at its own price, so the Gateway price does not apply. */}
+          <Show when={!FreeModelDisclosure.hasByok(props.gateway) && priced() && cost()}>
             {(value) => (
               <box>
                 <Row label="Input" value={fmtPrice(value().input)} />
                 <Row label="Output" value={fmtPrice(value().output)} />
                 <Show when={fmtCachedPrice(value())}>{(cached) => <Row label="Cached" value={cached()} />}</Show>
                 <Row label="Avg Cost" value={fmtPrice(avgPrice(value()))} />
+                <Show when={props.model.providerID === KILO_PROVIDER_ID}>
+                  <text fg={theme.text.muted}>{dict["model.preview.priceDisclaimer"]}</text>
+                </Show>
               </box>
             )}
           </Show>

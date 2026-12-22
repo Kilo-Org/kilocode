@@ -240,6 +240,9 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "الموافقة التلقائية معطّلة في إعدادات هذا المشروع.",
   "tui.autoApprove.saveFailed": "تعذّر حفظ إعداد الموافقة التلقائية.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "قد تختلف الرسوم الفعلية حسب الموفر المختار.",
+
   // Session transcript export
   "session.export.success": "تم تصدير سجل الجلسة بتنسيق Markdown.",
   "session.export.error": "فشل تصدير سجل الجلسة",

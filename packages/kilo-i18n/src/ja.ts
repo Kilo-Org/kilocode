@@ -245,6 +245,9 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "自動承認はこのプロジェクトの設定で無効になっています。",
   "tui.autoApprove.saveFailed": "自動承認の設定を保存できませんでした。",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "実際の料金は、選択されたプロバイダーによって異なる場合があります。",
+
   // Session transcript export
   "session.export.success": "セッション記録を Markdown としてエクスポートしました。",
   "session.export.error": "セッション記録をエクスポートできませんでした",

@@ -253,6 +253,9 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "Automatisch goedkeuren is uitgeschakeld door de configuratie van dit project.",
   "tui.autoApprove.saveFailed": "Kan de instelling voor automatisch goedkeuren niet opslaan.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "De werkelijke kosten kunnen verschillen afhankelijk van de gekozen provider.",
+
   // Session transcript export
   "session.export.success": "Het sessietranscript is geëxporteerd als Markdown.",
   "session.export.error": "Exporteren van sessietranscript mislukt",
