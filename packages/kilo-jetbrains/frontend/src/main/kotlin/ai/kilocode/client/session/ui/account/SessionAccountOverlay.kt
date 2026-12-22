@@ -14,8 +14,6 @@ import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.JBPopupListener
 import com.intellij.openapi.ui.popup.LightweightWindowEvent
-import com.intellij.openapi.ui.popup.PopupRelativePosition
-import com.intellij.openapi.ui.popup.PopupShowOptionsBuilder
 import com.intellij.ui.CollectionListModel
 import com.intellij.ui.ListUtil
 import com.intellij.ui.ScrollPaneFactory
@@ -29,6 +27,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.components.BorderLayoutPanel
 import java.awt.Cursor
+import java.awt.Point
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -290,7 +289,7 @@ internal class SessionAccountOverlay(
                 }
             }
         })
-        popup.show(popupOptions(picker).builder())
+        popup.show(popupPoint(picker, popup.content.preferredSize.width))
     }
 
     @RequiresEdt
@@ -313,11 +312,15 @@ internal class SessionAccountOverlay(
         }
     }
 
-    internal fun popupOptions(anchor: JComponent) = AccountPopupOptions(
-        point = AnchoredPoint(AnchoredPoint.Anchor.BOTTOM_RIGHT, anchor),
-        relative = PopupRelativePosition.BOTTOM,
-        popupAnchor = AnchoredPoint.Anchor.TOP_RIGHT,
-        gap = UiStyle.Gap.SM,
+    /**
+     * Anchors the popup's top-right corner to [anchor]'s bottom-right corner so it grows left from
+     * the control's right edge. [width] is the popup content width used by the platform when
+     * showing the popup, since public `show(RelativePoint)` positions by the top-left corner only.
+     */
+    internal fun popupPoint(anchor: JComponent, width: Int) = AnchoredPoint(
+        AnchoredPoint.Anchor.BOTTOM_RIGHT,
+        anchor,
+        Point(-width, UiStyle.Gap.sm()),
     )
 
     /**
@@ -347,18 +350,4 @@ internal class SessionAccountOverlay(
     internal fun closeAccountPopup() { openPopup?.cancel() }
     internal fun accountPopupTitles() = popupModel?.items?.map { it.title } ?: emptyList()
     internal fun accountPopupSelectedIndex() = popupList?.selectedIndex ?: -1
-}
-
-internal data class AccountPopupOptions(
-    val point: AnchoredPoint,
-    val relative: PopupRelativePosition,
-    val popupAnchor: AnchoredPoint.Anchor,
-    val gap: Int,
-) {
-    fun builder() = PopupShowOptionsBuilder()
-        .withComponentPoint(point)
-        .withRelativePosition(relative)
-        .withDefaultPopupAnchor(popupAnchor)
-        .withDefaultPopupComponentUnscaledGap(gap)
-        .withPopupComponentUnscaledGap(gap)
 }
