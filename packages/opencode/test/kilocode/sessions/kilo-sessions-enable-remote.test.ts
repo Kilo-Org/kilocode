@@ -17,7 +17,7 @@ import { RemoteWS } from "../../../src/kilo-sessions/remote-ws"
 import { RemoteProtocol } from "../../../src/kilo-sessions/remote-protocol"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { Effect } from "effect"
-import { forgetIngestOwner, readIngestOwner } from "../../../src/kilocode/session/ingest-owner"
+import { readIngestOwner } from "../../../src/kilocode/session/ingest-owner"
 import { SessionID } from "../../../src/session/schema"
 import { Storage } from "../../../src/storage/storage"
 import { tmpdir } from "../../fixture/fixture"
@@ -541,10 +541,17 @@ describe("KiloSessions.enableRemote managed credential", () => {
     })
   })
 
-  test("claims pre-7.9.0 cloud-synced sessions for the verified owner, skips unshared sessions, caches 404 denials, and retries 500s", async () => {
+  test("claims pre-7.9.0 cloud-synced sessions for the verified owner, isolates org/other-account denials, deduplicates concurrent claims, and enforces retry cooldown", async () => {
     const storageLayer = AppNodeBuilder.build(Storage.node)
     const runStorage = <A>(fn: (storage: Storage.Interface) => Effect.Effect<A, unknown>) =>
       Effect.runPromise(Storage.Service.use(fn).pipe(Effect.provide(storageLayer)))
+    const clearOwner = (id: string) =>
+      runStorage((storage) =>
+        storage.remove(["session-ingest-owner", createHash("sha256").update(id).digest("hex")]).pipe(Effect.ignore),
+      )
+
+    let clock = 1_700_000_000_000
+    spyOn(Date, "now").mockImplementation(() => clock)
 
     await using tmp = await tmpdir({ git: true })
     await provide({
@@ -556,22 +563,54 @@ describe("KiloSessions.enableRemote managed credential", () => {
         // 1. Pre-sign-in / unshared local session (no session_share, no session-ingest-owner):
         // must fail without calling readSessions.
         const unshared = await createSession(tmp.path)
-        await runStorage((storage) =>
-          Effect.all([forgetIngestOwner(storage, unshared), storage.remove(["session_share", unshared]).pipe(Effect.ignore)]),
-        )
+        await clearOwner(unshared)
+        await runStorage((storage) => storage.remove(["session_share", unshared]).pipe(Effect.ignore))
         expect(await attach()(unshared).catch((cause: unknown) => String(cause))).toContain(
           "Session belongs to another Kilo account",
         )
         expect(readSessions).toHaveBeenCalledTimes(0)
 
-        // 2. Pre-7.9.0 synced session (has session_share, no session-ingest-owner):
-        // transient 500 does not bind or permanently deny; subsequent 200 claims & persists owner.
+        // 2. Pre-7.9.0 synced session: org-scoped 403 and mismatched-owner 404 must NOT poison
+        // the personal negative cache; transient 500 enforces cooldown; personal 200 claims & persists.
         const legacy = await createSession(tmp.path)
         await runStorage((storage) =>
           storage.write(["session_share", legacy], { id: legacy, ingestPath: `/api/session/${legacy}/ingest` }),
         )
-        await runStorage((storage) => forgetIngestOwner(storage, legacy))
+        await clearOwner(legacy)
 
+        // Org-scoped 403 -> not permanently cached for personal owner.
+        readSessions.mockResolvedValueOnce({
+          results: [{ status: 403, data: undefined }],
+          organization: "11111111-1111-4111-8111-111111111111",
+          owner: ownerOf(account.version),
+          check: () => {},
+        })
+        expect(await attach()(legacy).catch((cause: unknown) => String(cause))).toContain(
+          "Session belongs to another Kilo account",
+        )
+        expect(readSessions).toHaveBeenCalledTimes(1)
+
+        // Immediate retry within cooldown does not hammer readSessions.
+        expect(await attach()(legacy).catch((cause: unknown) => String(cause))).toContain(
+          "Session belongs to another Kilo account",
+        )
+        expect(readSessions).toHaveBeenCalledTimes(1)
+
+        // Advance past cooldown: mismatched-owner 404 must not poison target owner's cache.
+        clock += 20_000
+        readSessions.mockResolvedValueOnce({
+          results: [{ status: 404, data: undefined }],
+          organization: null,
+          owner: ownerOf("other-account"),
+          check: () => {},
+        })
+        expect(await attach()(legacy).catch((cause: unknown) => String(cause))).toContain(
+          "Session belongs to another Kilo account",
+        )
+        expect(readSessions).toHaveBeenCalledTimes(2)
+
+        // Advance past cooldown: transient 500 does not bind or permanently deny.
+        clock += 20_000
         readSessions.mockResolvedValueOnce({
           results: [{ status: 500, data: undefined }],
           organization: null,
@@ -582,27 +621,34 @@ describe("KiloSessions.enableRemote managed credential", () => {
           "Session belongs to another Kilo account",
         )
         expect(await runStorage((storage) => readIngestOwner(storage, legacy))).toBeUndefined()
+        expect(readSessions).toHaveBeenCalledTimes(3)
 
-        readSessions.mockResolvedValueOnce({
+        // Advance past cooldown: concurrent attaches share a single readSessions call and claim owner.
+        clock += 20_000
+        const gate = Promise.withResolvers<Awaited<ReturnType<typeof serveAccount.readSessions>>>()
+        readSessions.mockReturnValueOnce(gate.promise)
+        const first = attach()(legacy)
+        const second = attach()(legacy)
+        gate.resolve({
           results: [{ status: 200, data: { result: { data: { json: { kind: "files", files: [] } } } } }],
           organization: null,
           owner: ownerOf(account.version),
           check: () => {},
         })
-        await attach()(legacy)
+        await Promise.all([first, second])
         expect(await runStorage((storage) => readIngestOwner(storage, legacy))).toBe(ownerOf(account.version))
-        expect(readSessions).toHaveBeenCalledTimes(2)
+        expect(readSessions).toHaveBeenCalledTimes(4)
 
         // Persisted owner satisfies future checks with zero additional readSessions calls.
         await attach()(legacy)
-        expect(readSessions).toHaveBeenCalledTimes(2)
+        expect(readSessions).toHaveBeenCalledTimes(4)
 
-        // 3. Foreign or deleted pre-7.9.0 session (404): denied and negative-cached for this owner.
+        // 3. Verified personal 404 for foreign/deleted pre-7.9.0 session is negative-cached.
         const foreign = await createSession(tmp.path)
         await runStorage((storage) =>
           storage.write(["session_share", foreign], { id: foreign, ingestPath: `/api/session/${foreign}/ingest` }),
         )
-        await runStorage((storage) => forgetIngestOwner(storage, foreign))
+        await clearOwner(foreign)
 
         readSessions.mockResolvedValueOnce({
           results: [{ status: 404, data: undefined }],
@@ -614,13 +660,14 @@ describe("KiloSessions.enableRemote managed credential", () => {
           "Session belongs to another Kilo account",
         )
         expect(await runStorage((storage) => readIngestOwner(storage, foreign))).toBeUndefined()
-        expect(readSessions).toHaveBeenCalledTimes(3)
+        expect(readSessions).toHaveBeenCalledTimes(5)
 
-        // Second attempt hits the negative cache without querying readSessions again.
+        // Even after cooldown, verified personal 404 stays negative-cached.
+        clock += 60_000
         expect(await attach()(foreign).catch((cause: unknown) => String(cause))).toContain(
           "Session belongs to another Kilo account",
         )
-        expect(readSessions).toHaveBeenCalledTimes(3)
+        expect(readSessions).toHaveBeenCalledTimes(5)
       },
     })
   })

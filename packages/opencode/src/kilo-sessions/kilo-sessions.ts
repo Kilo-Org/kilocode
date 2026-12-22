@@ -171,6 +171,7 @@ export namespace KiloSessions {
     clearInFlightCache(gitUrlKeyPrefix + Instance.worktree)
     clearInFlightCache(gitBranchKeyPrefix + Instance.worktree)
     legacyDenied.clear()
+    legacyRetryAfter.clear()
   }
 
   async function model(providerID: ProviderV2.ID, modelID: ModelV2.ID) {
@@ -226,7 +227,9 @@ export namespace KiloSessions {
     notice,
   })
 
+  const LEGACY_CLAIM_COOLDOWN_MS = 15_000
   const legacyDenied = new Set<string>()
+  const legacyRetryAfter = new Map<string, number>()
   const legacyClaims = new Map<string, Promise<string | undefined>>()
 
   async function resolveIngestOwner(sessionId: string, expectedOwner?: string): Promise<string | undefined> {
@@ -250,6 +253,9 @@ export namespace KiloSessions {
     const cache = `${target}:${sessionId}`
     if (legacyDenied.has(cache)) return undefined
 
+    const until = legacyRetryAfter.get(cache)
+    if (until !== undefined && Date.now() < until) return undefined
+
     const inflight = legacyClaims.get(cache)
     if (inflight) return inflight
 
@@ -260,17 +266,27 @@ export namespace KiloSessions {
           AbortSignal.timeout(15_000),
         )
         const page = res.results.at(0)
+        res.check()
+        // Validate account and personal tenant BEFORE interpreting any status so an
+        // organization-scoped 403 or another account's 404 never poisons the personal cache.
+        if (res.owner !== target || res.organization !== null) {
+          legacyRetryAfter.set(cache, Date.now() + LEGACY_CLAIM_COOLDOWN_MS)
+          return undefined
+        }
         if (page?.status === 200) {
-          res.check()
-          if (res.owner !== target || res.organization !== null) return undefined
+          legacyRetryAfter.delete(cache)
           await AppRuntime.runPromise(Storage.Service.use((storage) => writeIngestOwner(storage, sessionId, res.owner)))
           return res.owner
         }
         if (page?.status === 403 || page?.status === 404) {
+          legacyRetryAfter.delete(cache)
           legacyDenied.add(cache)
+          return undefined
         }
+        legacyRetryAfter.set(cache, Date.now() + LEGACY_CLAIM_COOLDOWN_MS)
         return undefined
       } catch (err) {
+        legacyRetryAfter.set(cache, Date.now() + LEGACY_CLAIM_COOLDOWN_MS)
         log.info("legacy session ownership check skipped", {
           sessionId,
           error: err instanceof Error ? err.message : String(err),

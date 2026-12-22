@@ -27,10 +27,6 @@ export function writeIngestOwner(storage: Storage.Interface, sessionId: string, 
   return storage.write(key(sessionId), owner).pipe(Effect.ignore)
 }
 
-export function forgetIngestOwner(storage: Storage.Interface, sessionId: string) {
-  return storage.remove(key(sessionId)).pipe(Effect.ignore)
-}
-
 export const bindIngestOwner = Effect.fnUntraced(function* (
   storage: Storage.Interface,
   sessionId: SessionID,
