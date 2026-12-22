@@ -541,6 +541,79 @@ describe("KiloSessions.enableRemote managed credential", () => {
     })
   })
 
+  test("remote importFromCloud uses managed UTS auth and binds ingest owner so attachSession succeeds", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provide({
+      directory: tmp.path,
+      fn: async () => {
+        spyOn(serveAccount, "readSessions").mockResolvedValueOnce({
+          results: [
+            {
+              status: 200,
+              data: {
+                result: {
+                  data: {
+                    json: {
+                      info: {
+                        id: "ses_cloud_clone_src",
+                        title: "Cloned",
+                        slug: "cloned",
+                        version: "1",
+                        time: { created: 1, updated: 2 },
+                      },
+                      messages: [
+                        {
+                          info: {
+                            id: "msg_001",
+                            sessionID: "ses_cloud_clone_src",
+                            role: "user",
+                            time: { created: 1 },
+                            agent: "code",
+                            model: { providerID: "kilo", modelID: "fixture" },
+                          },
+                          parts: [
+                            {
+                              id: "prt_001",
+                              sessionID: "ses_cloud_clone_src",
+                              messageID: "msg_001",
+                              type: "text",
+                              text: "hello",
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            {
+              status: 200,
+              data: { result: { data: { json: { kind: "files", files: [] } } } },
+            },
+          ],
+          organization: null,
+          owner: ownerOf(account.version),
+          check: () => {},
+        })
+        await KiloSessions.enableRemote()
+        const importFromCloud = senderOptions?.importFromCloud
+        if (!importFromCloud) throw new Error("Missing importFromCloud fixture")
+        const imported = await importFromCloud("ses_cloud_clone_src")
+        // Attaching the cloned session must succeed under the managed relay owner (not fail with owner mismatch).
+        await attach()(imported.session.id)
+        expect(register).toHaveBeenCalledWith(
+          expect.objectContaining({ accountVersion: account.version }),
+          expect.objectContaining({ sessionId: imported.session.id }),
+        )
+        // Finalizing after attach must ensure the cloned session is bootstrapped for cloud sync
+        // even when Session.Event.Created fired before owner binding.
+        await imported.finalize()
+        expect(posts.some((post) => post.sessionId === imported.session.id)).toBe(true)
+      },
+    })
+  })
+
   test("claims pre-7.9.0 cloud-synced sessions for the verified owner, isolates org/other-account denials, deduplicates concurrent claims, and enforces retry cooldown", async () => {
     const storageLayer = AppNodeBuilder.build(Storage.node)
     const runStorage = <A>(fn: (storage: Storage.Interface) => Effect.Effect<A, unknown>) =>
