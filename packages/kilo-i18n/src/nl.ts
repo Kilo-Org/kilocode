@@ -255,7 +255,7 @@ export const dict = {
 
   // Model picker details
   "model.preview.priceDisclaimer": "De werkelijke kosten kunnen verschillen afhankelijk van de gekozen provider.",
-  "model.preview.byokBilling": "Wordt meestal gefactureerd via uw provideraccount.",
+  "model.preview.byokBilling": "Wordt meestal gefactureerd via je provideraccount.",
 
   // Session transcript export
   "session.export.success": "Het sessietranscript is geëxporteerd als Markdown.",
