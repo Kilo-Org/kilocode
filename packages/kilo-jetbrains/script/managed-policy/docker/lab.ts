@@ -2,10 +2,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import {
-  classifyWindow,
+  consentAction,
   consentPaths,
   consentStatePresent,
   consentStatus,
+  consentStep,
+  createConsentMarker,
   FALLBACK_TIMEOUT,
   firstRunWindow,
   parseAgreementVersion,
@@ -13,9 +15,7 @@ import {
   projectWindow,
   readIdeaIdentity,
   seedConsent,
-  seedDecisions,
   writeConsentMarker,
-  type ConsentMarker,
   type IdeaIdentity,
 } from "./consent"
 
@@ -34,7 +34,12 @@ const SIZE = "1440x900"
 const POSIX = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 const log = (message: string) => console.log(`[kilo-policy-lab] ${message}`)
-class UsageError extends Error {}
+export class UsageError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "UsageError"
+  }
+}
 const check = (condition: unknown, message: string): asserts condition => {
   if (!condition) throw new Error(message)
 }
@@ -484,19 +489,19 @@ async function readConsentMetadata() {
   return { agreementVersion: parseAgreementVersion(agreement), consentVersion: parseUsageConsentVersion(consents) }
 }
 
-function consentTimeout(options: Record<string, string>) {
+export function consentTimeout(options: Record<string, string>) {
   const raw = options.timeout ?? process.env.KILO_LAB_VNC_FALLBACK_TIMEOUT
   const value = raw ? Number(raw) : FALLBACK_TIMEOUT
-  check(Number.isInteger(value) && value > 0, `Invalid VNC fallback timeout: ${raw}`)
+  if (!Number.isInteger(value) || value <= 0) throw new UsageError(`Invalid VNC fallback timeout: ${raw}`)
   return value
 }
 
-function licenseSupplied(options: Record<string, string>) {
+export function licenseSupplied(options: Record<string, string>) {
   const raw = options["license-file"] ?? process.env.KILO_LAB_LICENSE_FILE
   if (!raw) return false
   const path = resolve(raw)
-  check(existsSync(path), "Supplied license file does not exist")
-  check(statSync(path).isFile(), "Supplied license file must be a regular file")
+  if (!existsSync(path)) throw new UsageError("Supplied license file does not exist")
+  if (!statSync(path).isFile()) throw new UsageError("Supplied license file must be a regular file")
   return true
 }
 
@@ -515,6 +520,16 @@ async function listWindows(env: Record<string, string>) {
 
 async function capture(env: Record<string, string>, path: string) {
   await must(["scrot", "-o", path], { env, timeout: 10_000 })
+}
+
+async function tryCapture(env: Record<string, string>, path: string, label = "screenshot") {
+  try {
+    await capture(env, path)
+    return true
+  } catch (err) {
+    log(`Could not capture ${label}: ${err instanceof Error ? err.message : String(err)}`)
+    return false
+  }
 }
 
 async function stopIde(child: ReturnType<typeof Bun.spawn> | undefined) {
@@ -561,8 +576,7 @@ async function recordBlocked(
   ide: ReturnType<typeof Bun.spawn> | undefined,
 ) {
   const path = join(layout.shots, "first-run.png")
-  if (!shots.includes(path)) {
-    await capture(env, path)
+  if (!shots.includes(path) && (await tryCapture(env, path))) {
     shots.push(path)
     log(`screenshot: ${path}`)
   }
@@ -571,8 +585,7 @@ async function recordBlocked(
   if (input.source === "matrix" && input.artifacts) {
     mkdirSync(input.artifacts, { recursive: true })
     const artifactShot = join(input.artifacts, "first-run.png")
-    await capture(env, artifactShot)
-    log(`screenshot: ${artifactShot}`)
+    if (await tryCapture(env, artifactShot, "artifact screenshot")) log(`screenshot: ${artifactShot}`)
   }
   log("Complete the dialog through noVNC or rerun with explicit --accept-consent / consent --auto.")
   const titles = await listWindows(env)
@@ -628,8 +641,7 @@ async function runConsent(input: ConsentRun) {
     while (Date.now() < deadline && !halted) {
       if (ide.exitCode != null || ide.signalCode != null) {
         const exitShot = join(layout.shots, "ide-exit.png")
-        await capture(env, exitShot)
-        log(`screenshot: ${exitShot}`)
+        if (await tryCapture(env, exitShot, "exit screenshot")) log(`screenshot: ${exitShot}`)
         throw new Error(`IntelliJ exited before opening the project (code=${ide.exitCode ?? ide.signalCode})`)
       }
       const titles = await listWindows(env)
@@ -641,42 +653,33 @@ async function runConsent(input: ConsentRun) {
         log(`windows: ${key}`)
         const path = join(layout.shots, hit ? "first-run.png" : open ? "project.png" : `window-${step}.png`)
         step += 1
-        await capture(env, path)
-        if (!shots.includes(path)) shots.push(path)
-        log(`screenshot: ${path}`)
+        if (await tryCapture(env, path)) {
+          if (!shots.includes(path)) shots.push(path)
+          log(`screenshot: ${path}`)
+        }
       }
-      if (hit) {
-        const action = classifyWindow(hit)
-        const detail = action ? ` (${action.action}: ${action.note})` : ""
-        const reason = auto
-          ? `First-run dialog "${hit}" remained after declarative seeding${detail}`
-          : `JetBrains first-run dialog detected: "${hit}"${detail}`
-        await recordBlocked(input, layout, env, shots, reason, ide)
+      const next = consentStep({ auto, hit, project: open, reason: input.reason })
+      if (next.step === "block") {
+        await recordBlocked(input, layout, env, shots, next.reason, ide)
         await holdVnc(env, timeout, () => halted)
         return halted ? 130 : 3
       }
-      if (!auto && open) {
-        const reason = input.reason ?? "Explicit acceptance is required before reusing consent state"
-        await recordBlocked(input, layout, env, shots, reason, ide)
-        await holdVnc(env, timeout, () => halted)
-        return halted ? 130 : 3
-      }
-      if (open && seeds) {
+      if (next.step === "ready") {
+        check(seeds, "Consent metadata is missing")
         const path = join(layout.shots, "project.png")
-        if (!shots.includes(path)) {
-          await capture(env, path)
+        if (!shots.includes(path) && (await tryCapture(env, path))) {
           shots.push(path)
           log(`screenshot: ${path}`)
         }
-        const consent: ConsentMarker = {
-          schema: 1,
+        check(shots.length > 0, "Consent marker requires at least one evidence screenshot")
+        const consent = createConsentMarker({
           idea: input.idea,
-          decisions: seedDecisions(seeds),
-          acceptedAt: new Date().toISOString(),
+          agreementVersion: seeds.agreementVersion,
+          consentVersion: seeds.consentVersion,
           screenshots: shots,
-        }
+        })
         writeConsentMarker(layout.consent, consent)
-        log(`Usable project state reached: ${open}`)
+        log(`Usable project state reached: ${next.project}`)
         log(`Consent marker: ${layout.consent}`)
         log(`Consent decisions: ${consent.decisions.map((entry) => entry.action).join(", ")}`)
         return 0
@@ -714,12 +717,17 @@ async function consentCommand(options: Record<string, string>) {
   const license = licenseSupplied(options)
   const auto = options.auto === "true" || options["accept-consent"] === "true"
   const status = consentStatus(layout.consent, idea)
-  if (status.valid && consentStatePresent(layout.home, layout.config)) {
+  const plan = consentAction({
+    status,
+    state: consentStatePresent(layout.home, layout.config, idea.build),
+    auto,
+  })
+  if (plan.action === "reuse") {
     log(`Consent valid for IDEA ${idea.version} (${idea.build}); reusing ${layout.consent}`)
     return 0
   }
-  if (!auto) {
-    log(status.valid ? "Consent state files are missing" : `Consent required: ${status.reason}`)
+  if (plan.action === "block") {
+    log(plan.reason === "Consent state files are missing" ? plan.reason : `Consent required: ${plan.reason}`)
     log("Run lab.ts consent --auto (or matrix --accept-consent) for an explicit allowlisted acceptance.")
     return 3
   }
@@ -743,6 +751,9 @@ async function desktopCommand(options: Record<string, string>) {
       "Complete any JetBrains first-run agreement or licence dialog in the browser. This state is kept in the volume.",
     )
     log("When the IntelliJ project window is open, stop this container and rerun the matrix.")
+    log(
+      "Manual desktop does not write /state/consent.json; run consent --auto or matrix --accept-consent to record the allowlisted marker.",
+    )
     cleanIdeaLocks()
     const ide = Bun.spawn([join(IDEA, "bin/idea"), layout.project], {
       env: desktop.env(layout.home),
@@ -794,22 +805,33 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
   const auto = options["accept-consent"] === "true"
   const artifacts = options.artifacts ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
   const status = consentStatus(layout.consent, idea)
-  const ready = status.valid && consentStatePresent(layout.home, layout.config)
-  if (!ready) {
-    log(status.valid ? "Consent state files are missing" : `Consent required: ${status.reason}`)
+  const plan = consentAction({
+    status,
+    state: consentStatePresent(layout.home, layout.config, idea.build),
+    auto,
+  })
+  if (plan.action !== "reuse") {
+    log(
+      plan.action === "accept"
+        ? status.valid
+          ? "Consent state files are missing"
+          : `Consent required: ${status.reason}`
+        : `Consent required: ${plan.reason}`,
+    )
     const code = await runConsent({
       layout,
       idea,
-      auto,
+      auto: plan.action === "accept",
       timeout,
       source: "matrix",
       license,
       artifacts,
-      reason: status.valid ? "Consent state files are missing" : status.reason,
+      reason: plan.action === "block" ? plan.reason : undefined,
     })
     if (code !== 0) return code
   }
-  if (ready && auto) log(`Reusing consent marker for IDEA ${idea.version} (${idea.build}): ${layout.consent}`)
+  if (plan.action === "reuse" && auto)
+    log(`Reusing consent marker for IDEA ${idea.version} (${idea.build}): ${layout.consent}`)
   const desktop = new Desktop()
   const halt = Promise.withResolvers<void>()
   let halted = false

@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join } from "node:path"
 import {
   organizationID,
   prepareWorkspace,
@@ -23,6 +23,7 @@ import { reload } from "../../../../kilo-vscode/tests/managed-policy-e2e/scenari
 import { check, Failure, type Command } from "../sandbox"
 import { chats, exercise, Missing, pages, select } from "../run"
 import {
+  consentAction,
   consentStatePresent,
   consentStatus,
   firstRunWindow,
@@ -92,6 +93,17 @@ async function windows() {
 
 async function captureDisplay(path: string) {
   await must(["scrot", "-o", path], { env: { DISPLAY }, timeout: 10_000 })
+}
+
+async function captureEvidence(path: string, label: string) {
+  try {
+    await captureDisplay(path)
+    console.log(`${label}: ${path}`)
+    return true
+  } catch (err) {
+    console.warn(`[headful] could not capture ${label.toLowerCase()}: ${explain(err)}`)
+    return false
+  }
 }
 
 async function fullscreen(project: string) {
@@ -168,11 +180,11 @@ async function waitIdea(output: string, child: ReturnType<typeof Bun.spawn>, log
       const hit = firstRunWindow(titles)
       if (hit) {
         const shot = join(output, "first-run.png")
-        await captureDisplay(shot)
-        console.log(`First-run screenshot: ${shot}`)
+        const captured = await captureEvidence(shot, "First-run screenshot")
         throw new FirstRun(
           `JetBrains first-run dialog detected: "${hit}". Rerun the lab with explicit --accept-consent to run the allowlisted consent flow, ` +
-            `or complete it through noVNC (http://localhost:6080/vnc.html?autoconnect=true&resize=off). Screenshot: ${shot}`,
+            `or complete it through noVNC (http://localhost:6080/vnc.html?autoconnect=true&resize=off). ` +
+            (captured ? `Screenshot: ${shot}` : "Screenshot capture failed."),
         )
       }
       if (Date.now() - lastStatus > 15_000) {
@@ -184,9 +196,10 @@ async function waitIdea(output: string, child: ReturnType<typeof Bun.spawn>, log
   }
   const titles = await windows()
   const shot = join(output, "ide-timeout.png")
-  await captureDisplay(shot)
+  const captured = await captureEvidence(shot, "Timeout screenshot")
   throw new Failure(
-    `IntelliJ did not open the project within 180s (windows: ${titles.join(" | ") || "none"}; screenshot: ${shot})`,
+    `IntelliJ did not open the project within 180s (windows: ${titles.join(" | ") || "none"}; ` +
+      `${captured ? `screenshot: ${shot}` : "screenshot capture failed"})`,
   )
 }
 
@@ -286,15 +299,18 @@ async function main(args: string[]) {
   console.log(`Headful Docker UI evidence: ${output}`)
   const idea = readIdeaIdentity(IDEA)
   const status = consentStatus(join(STATE, "consent.json"), idea)
-  if (!status.valid || !consentStatePresent(join(STATE, "home"), join(STATE, "config"))) {
-    const reason = status.valid ? "Consent state files are missing" : status.reason
+  const gate = consentAction({
+    status,
+    state: consentStatePresent(join(STATE, "home"), join(STATE, "config"), idea.build),
+    auto: false,
+  })
+  if (gate.action !== "reuse") {
     const shot = join(output, "consent-required.png")
-    await captureDisplay(shot).catch((err) => {
-      console.warn(`[headful] could not capture consent screenshot: ${explain(err)}`)
-    })
+    const captured = await captureEvidence(shot, "Consent-required screenshot")
     throw new ConsentRequired(
-      `Consent marker is missing or invalid: ${reason}. Run the lab with explicit --accept-consent or complete consent through noVNC ` +
-        `(http://localhost:6080/vnc.html?autoconnect=true&resize=off). Screenshot: ${shot}`,
+      `Consent marker is missing or invalid: ${gate.reason}. Run the lab with explicit --accept-consent or complete consent through noVNC ` +
+        `(http://localhost:6080/vnc.html?autoconnect=true&resize=off). ` +
+        (captured ? `Screenshot: ${shot}` : "Screenshot capture failed."),
     )
   }
   const lock = join(ARTIFACTS, "policy-headful.lock")

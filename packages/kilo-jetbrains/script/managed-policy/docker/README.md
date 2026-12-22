@@ -32,7 +32,7 @@ every matrix case.
 
 ## First run, agreement and licence handling
 
-The lab is fail-closed by default. Without explicit `--accept-consent` / `consent --auto` on a fresh or stale volume, it stops with exit code `3`, saves a screenshot, prints the noVNC URL and instructions, and keeps VNC (with the IDE dialog when present) available for the configured fallback timeout (`--timeout`, default `30` seconds, or `KILO_LAB_VNC_FALLBACK_TIMEOUT`).
+The lab is fail-closed by default. On a fresh or stale volume, `matrix` without explicit `--accept-consent` stops with exit code `3`, saves a screenshot, prints the noVNC URL and instructions, and keeps VNC (with the IDE dialog when present) available for the configured fallback timeout (`--timeout`, default `30` seconds, or container env `KILO_LAB_VNC_FALLBACK_TIMEOUT`). The fallback timeout env var is read inside the container; pass it with `-e KILO_LAB_VNC_FALLBACK_TIMEOUT=<seconds>` in a direct `docker run` or `docker compose run` invocation (the host `run.ts` wrapper does not forward it). Bare `consent` without `--auto`/`--accept-consent` only validates the marker and exits `3` immediately without starting VNC or waiting for the fallback timeout; the VNC fallback hold applies to `consent --auto` and `matrix` runs.
 
 The pinned IDEA 2026.1 image only needs declarative first-run state for the safe path:
 
@@ -56,11 +56,11 @@ The explicit allowlist is limited to: accept the User Agreement, set Data Sharin
 }
 ```
 
-The marker records only allowlisted decisions and is reused only while the live IDEA version, build, and `/opt/idea.sha256` match, the decisions are valid, and the seed files are present. A build/sha/version change or malformed marker invalidates it and requires explicit acceptance again. A second `consent --auto` reuses a valid marker without opening dialogs.
+The marker records only allowlisted decisions and is reused only while the live IDEA version, build, and `/opt/idea.sha256` match, the decisions are valid, and the seed files plus required `other.xml`/`early-access-registry.txt` entries are present. A build/sha/version change or malformed marker invalidates it and requires explicit acceptance again. A second `consent --auto` reuses a valid marker without opening dialogs (and re-seeds if the first-run config entries are missing).
 
 Matrix sessions receive the complete consent state, not only `consentOptions`: both `home/.local/share/JetBrains/consentOptions`, each session `XDG_DATA_HOME/JetBrains/consentOptions`, and the Java prefs XML under each session `HOME/.java`, with a session-specific `idea.vmoptions` setting `-Duser.home=<session home>` for isolation.
 
-An optional read-only licence file can be supplied with `--license-file <path>` or `KILO_LAB_LICENSE_FILE`. It is validated as a regular file and is never copied into artifacts, `/state/consent.json`, or logs, and never reported. Mount it read-only if your environment provides one.
+An optional read-only licence file can be supplied as a container input with `--license-file <path>` or container env `KILO_LAB_LICENSE_FILE`. This is an acknowledgement-only input for environments that mount a read-only licence file: the lab validates that it exists as a regular file and never reads, logs, prints, copies, or records its path or contents in artifacts, `/state/consent.json`, or state. The lab does not activate a licence from this file; licence dialogs remain blocked/exit `3` with VNC fallback. Mount it read-only when invoking the container, for example `docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports -e KILO_LAB_LICENSE_FILE=/input/license.key -v /host/license.key:/input/license.key:ro lab consent --auto` (or the equivalent `docker run -e ... -v ...:ro`); the host `run.ts` wrapper does not forward this env var.
 
 1. Install the plugin and verify the Core archive (downloads the Core archive once into the state volume):
 
@@ -81,9 +81,9 @@ docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-p
 bun script/managed-policy/docker/run.ts desktop
 ```
 
-Open `http://localhost:6080/vnc.html?autoconnect=true&resize=off` in a browser, wait until the IntelliJ project window for `/state/project` is visible, then stop the container (`docker stop` or Ctrl+C). The accepted state is persisted in the `kilo-policy-lab-state` Docker volume: Java preferences under `/state/home/.java` (`-Duser.home=/state/home`), IDE config/system/log under `/state/config`, `/state/system` and `/state/log`, and `consentOptions` under `/state/home/.local/share/JetBrains`. If the volume is fresh (for example in CI), the matrix stops at the first-run dialog with exit code `3` unless `--accept-consent` is passed.
+Open `http://localhost:6080/vnc.html?autoconnect=true&resize=off` in a browser, wait until the IntelliJ project window for `/state/project` is visible, then stop the container (`docker stop` or Ctrl+C). The accepted state is persisted in the `kilo-policy-lab-state` Docker volume: Java preferences under `/state/home/.java` (`-Duser.home=/state/home`), IDE config/system/log under `/state/config`, `/state/system` and `/state/log`, and `consentOptions` under `/state/home/.local/share/JetBrains`. `desktop` does not write `/state/consent.json`; after manual completion, run `consent --auto` (or use `matrix --accept-consent`) to record the allowlisted marker before plain matrix runs. If the volume is fresh (for example in CI), the matrix stops at the first-run dialog with exit code `3` unless `--accept-consent` is passed.
 
-To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state`, then rerun `bun script/managed-policy/docker/run.ts install` (this recreates `/state/evidence.json`, the installed plugin/lab JARs and the Core cache) and either `consent --auto` or `desktop` for the one-time first-run setup.
+To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state`, then rerun `bun script/managed-policy/docker/run.ts install` (this recreates `/state/evidence.json`, the installed plugin/lab JARs and the Core cache) and either `consent --auto` or `desktop` (followed by `consent --auto` to record the marker) for the one-time first-run setup.
 
 ## Commands
 

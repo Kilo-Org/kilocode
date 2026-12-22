@@ -61,11 +61,29 @@ export type ConsentMarker = {
 
 export type MarkerCheck = { valid: true; marker: ConsentMarker } | { valid: false; reason: string }
 
-const FIRST_RUN =
-  /(User Agreement|Data Sharing|Privacy Policy|License Activation|Activate License|Non-Commercial Use|Import Settings|Welcome to IntelliJ IDEA|Log In|Sign In|Trial)/i
+const FIRST_RUN = new RegExp(
+  [
+    "User Agreement",
+    "Data Sharing",
+    "Privacy Policy",
+    "License Activation",
+    "Activate License",
+    "Non-Commercial Use",
+    "Free Mode",
+    "\\bCommunity\\b",
+    "Import Settings",
+    "Welcome to IntelliJ IDEA",
+    "\\bLog In\\b",
+    "\\bSign In\\b",
+    "\\bTrial\\b",
+  ].join("|"),
+  "i",
+)
 const METHODS = new Set<string>(["seed", "config", "default", "x11"])
 const ALLOWED = new Set<string>(ALLOWED_DECISIONS)
 const REQUIRED = new Set<AllowedDecision>(["accept-user-agreement", "decline-data-sharing"])
+const PROPERTY_COMPONENT = /<component\b[^>]*\bname="PropertyService"[^>]*>[\s\S]*?<\/component>/
+const CDATA = /(<!\[CDATA\[)([\s\S]*?)(\]\]>)/
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -77,7 +95,7 @@ export function firstRunWindow(titles: string[]) {
 
 export function classifyWindow(title: string): WindowAction | undefined {
   if (!FIRST_RUN.test(title)) return undefined
-  if (/trial/i.test(title)) {
+  if (/\btrial\b/i.test(title)) {
     return { action: "unsupported-license", allowlisted: false, note: "Never start a trial automatically." }
   }
   if (/License Activation|Activate License/i.test(title)) {
@@ -87,7 +105,7 @@ export function classifyWindow(title: string): WindowAction | undefined {
       note: "Licence activation is not allowlisted; never accept an unknown licence dialog.",
     }
   }
-  if (/Log In|Sign In/i.test(title)) {
+  if (/\bLog In\b|\bSign In\b/i.test(title)) {
     return { action: "sign-in-required", allowlisted: false, note: "Never sign in automatically." }
   }
   if (/User Agreement/i.test(title)) {
@@ -102,7 +120,7 @@ export function classifyWindow(title: string): WindowAction | undefined {
   if (/Welcome to IntelliJ IDEA/i.test(title)) {
     return { action: "skip-welcome", allowlisted: true, note: "Skip the Welcome screen." }
   }
-  if (/Non-Commercial Use|Free Mode|Community/i.test(title)) {
+  if (/Non-Commercial Use|Free Mode|\bCommunity\b/i.test(title)) {
     return {
       action: "select-free-mode",
       allowlisted: true,
@@ -170,29 +188,74 @@ type PropertyData = {
   [key: string]: unknown
 }
 
+const optionKeys = (build: string) => ({
+  "experimental.ui.on.first.startup": "true",
+  "experimental.ui.onboarding.proposed.version": build,
+  "experimental.ui.used.version": build,
+  "experimental.ui.switch": "false",
+  "show.new.ui.onboarding.on.start": "false",
+})
+
+function propertyData(existing: string | undefined): PropertyData {
+  if (!existing) return {}
+  const component = PROPERTY_COMPONENT.exec(existing)
+  const cdata = component ? CDATA.exec(component[0]) : null
+  const raw = cdata?.[2]?.trim()
+  if (!raw) return {}
+  const parsed: unknown = JSON.parse(raw)
+  return record(parsed) ? { ...parsed } : {}
+}
+
 export function renderOptionsOther(existing: string | undefined, build: string) {
-  const keys = {
-    "experimental.ui.on.first.startup": "true",
-    "experimental.ui.onboarding.proposed.version": build,
-    "experimental.ui.used.version": build,
-    "experimental.ui.switch": "false",
-    "show.new.ui.onboarding.on.start": "false",
-  }
-  const pattern = /(<component name="PropertyService"><!\[CDATA\[)([\s\S]*?)(\]\]><\/component>)/
-  const match = existing ? pattern.exec(existing) : null
-  const parsed: unknown = match?.[2] ? JSON.parse(match[2]) : {}
-  const data: PropertyData = record(parsed) ? { ...parsed } : {}
+  const data = propertyData(existing)
   const current = record(data.keyToString) ? data.keyToString : {}
-  data.keyToString = { ...current, ...keys }
+  data.keyToString = { ...current, ...optionKeys(build) }
   const json = JSON.stringify(data, null, 2)
-  if (existing && match) {
-    return existing.replace(pattern, (_whole, head: string, _body: string, tail: string) => `${head}${json}${tail}`)
+  const component = existing ? PROPERTY_COMPONENT.exec(existing) : null
+  if (existing && component?.index != null) {
+    const cdata = CDATA.exec(component[0])
+    const open = /^<component\b[^>]*>/.exec(component[0])?.[0] ?? '<component name="PropertyService">'
+    const next = cdata
+      ? component[0].replace(CDATA, () => `${cdata[1]}${json}${cdata[3]}`)
+      : `${open}<![CDATA[${json}]]></component>`
+    return existing.slice(0, component.index) + next + existing.slice(component.index + component[0].length)
   }
   const block = `<component name="PropertyService"><![CDATA[${json}]]></component>`
   if (existing?.includes("</application>")) {
-    return existing.replace("</application>", `  ${block}\n</application>`)
+    return existing.replace("</application>", () => `  ${block}\n</application>`)
   }
   return `<application>\n  ${block}\n</application>\n`
+}
+
+export function optionsReady(existing: string | undefined, build: string) {
+  if (!existing) return false
+  const data = propertyData(existing)
+  if (!record(data.keyToString)) return false
+  return Object.entries(optionKeys(build)).every(([key, value]) => data.keyToString?.[key] === value)
+}
+
+function registryEntries(existing: string) {
+  const lines = existing.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n")
+  const map = new Map<string, string>()
+  for (let index = 0; index + 1 < lines.length; index += 2) {
+    const key = lines[index]
+    if (key) map.set(key, lines[index + 1] ?? "")
+  }
+  return map
+}
+
+export function renderEarlyAccessRegistry(existing?: string) {
+  const map = existing ? registryEntries(existing) : new Map<string, string>()
+  if (!map.size) map.set("i18n.locale", "")
+  map.set("ide.experimental.ui", "true")
+  map.set("switched.from.classic.to.islands", "true")
+  return `${[...map.entries()].map(([key, value]) => `${key}\n${value}`).join("\n")}\n`
+}
+
+export function registryReady(existing: string | undefined) {
+  if (!existing) return false
+  const map = registryEntries(existing)
+  return map.get("ide.experimental.ui") === "true" && map.get("switched.from.classic.to.islands") === "true"
 }
 
 export function seedConsent(
@@ -209,21 +272,26 @@ export function seedConsent(
   const existingOptions = existsSync(paths.options) ? readFileSync(paths.options, "utf8") : undefined
   const existingEula = existsSync(paths.eula) ? readFileSync(paths.eula, "utf8") : undefined
   const existingOther = existsSync(other) ? readFileSync(other, "utf8") : undefined
+  const existingRegistry = existsSync(registry) ? readFileSync(registry, "utf8") : undefined
   writeFileSync(
     paths.options,
     renderConsentOptions(existingOptions, { version: input.consentVersion, timestamp: input.timestamp }),
   )
   writeFileSync(paths.eula, renderEulaPrefs(existingEula, input.agreementVersion))
   writeFileSync(other, renderOptionsOther(existingOther, input.build))
-  if (!existsSync(registry)) writeFileSync(registry, EARLY_ACCESS_REGISTRY)
+  writeFileSync(registry, renderEarlyAccessRegistry(existingRegistry))
   return { ...paths, other, registry }
 }
 
-export function consentStatePresent(home: string, config?: string) {
+export function consentStatePresent(home: string, config?: string, build?: string) {
   const paths = consentPaths(home)
-  const files = existsSync(paths.options) && existsSync(paths.eula)
-  if (!config) return files
-  return files && existsSync(join(config, "options/other.xml")) && existsSync(join(config, "early-access-registry.txt"))
+  if (!existsSync(paths.options) || !existsSync(paths.eula)) return false
+  if (!config) return true
+  if (!build) return false
+  const other = join(config, "options/other.xml")
+  const registry = join(config, "early-access-registry.txt")
+  if (!existsSync(other) || !existsSync(registry)) return false
+  return optionsReady(readFileSync(other, "utf8"), build) && registryReady(readFileSync(registry, "utf8"))
 }
 
 export function seedDecisions(input: { agreementVersion: string; consentVersion: string }): ConsentDecision[] {
@@ -301,6 +369,56 @@ export function validateConsentMarker(raw: unknown, idea: IdeaIdentity): MarkerC
       acceptedAt,
       screenshots: raw.screenshots,
     },
+  }
+}
+
+export type ConsentAction = { action: "reuse" } | { action: "accept" } | { action: "block"; reason: string }
+
+export function consentAction(input: { status: MarkerCheck; state: boolean; auto: boolean }): ConsentAction {
+  if (input.status.valid && input.state) return { action: "reuse" }
+  if (input.auto) return { action: "accept" }
+  return {
+    action: "block",
+    reason: input.status.valid ? "Consent state files are missing" : input.status.reason,
+  }
+}
+
+export type ConsentStep = { step: "wait" } | { step: "ready"; project: string } | { step: "block"; reason: string }
+
+export function consentStep(input: { auto: boolean; hit?: string; project?: string; reason?: string }): ConsentStep {
+  if (input.hit) {
+    const action = classifyWindow(input.hit)
+    const detail = action ? ` (${action.action}: ${action.note})` : ""
+    return {
+      step: "block",
+      reason: input.auto
+        ? `First-run dialog "${input.hit}" remained after declarative seeding${detail}`
+        : `JetBrains first-run dialog detected: "${input.hit}"${detail}`,
+    }
+  }
+  if (!input.auto && input.project) {
+    return {
+      step: "block",
+      reason: input.reason ?? "Explicit acceptance is required before reusing consent state",
+    }
+  }
+  if (input.auto && input.project) return { step: "ready", project: input.project }
+  return { step: "wait" }
+}
+
+export function createConsentMarker(input: {
+  idea: IdeaIdentity
+  agreementVersion: string
+  consentVersion: string
+  screenshots: string[]
+  acceptedAt?: string
+}): ConsentMarker {
+  return {
+    schema: CONSENT_SCHEMA,
+    idea: input.idea,
+    decisions: seedDecisions({ agreementVersion: input.agreementVersion, consentVersion: input.consentVersion }),
+    acceptedAt: input.acceptedAt ?? new Date().toISOString(),
+    screenshots: input.screenshots,
   }
 }
 
