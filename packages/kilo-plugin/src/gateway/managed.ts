@@ -393,8 +393,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           if (!current || "failure" in current) throw new Error("The Kilo Gateway catalog is unavailable.")
           // The model carries the identity it was published for (the `accountVersion` setting). A store rewrite of
           // the same account and organization keeps that identity; another account or organization never gets the turn.
-          const prepared = input.accountVersion
-          yield* scopes.admit(request, prepared, current.identity)
+          const prepared = yield* scopes.admit(input, request, current.identity).pipe(Effect.orDie)
           // Validate the model that will actually receive the prompt: config can override the provider model id, and an
           // alias resolves to its catalog model before this point.
           if (

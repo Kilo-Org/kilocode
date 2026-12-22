@@ -41,6 +41,7 @@ export interface TextInput {
   // kilocode_change start - branch-name seam: optional system prompt and generation settings for a stateless call
   readonly system?: string | ReadonlyArray<SystemPart>
   readonly generation?: GenerationOptionsFields
+  readonly sessionID?: SessionID
   // kilocode_change end
 }
 
@@ -205,6 +206,7 @@ export const layer = Layer.effect(
                   ref: resolved.ref,
                   outboundModelID: resolved.model.id,
                   accountVersion: ManagedGatewayTransport.accountVersion(resolved.settings),
+                  sessionID: input.sessionID,
                 })
               : undefined,
           },

@@ -97,7 +97,11 @@ function fixture() {
     yield* KiloManagedGatewayPlugin.effect(host).pipe(Effect.provideService(ManagedAccount, account))
     const rpc = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
     const models = yield* ModelService.Service
-    const send = Effect.fnUntraced(function* (id: string, url = `${baseURL}/chat/completions`, headers: Record<string, string> = {}) {
+    const send = Effect.fnUntraced(function* (
+      id: string,
+      url = `${baseURL}/chat/completions`,
+      headers: Record<string, string> = {},
+    ) {
       const published = yield* models.get(kilo, Model.ID.make("kilo-auto/free"))
       const stamp = published?.settings?.[ACCOUNT_VERSION_SETTING]
       return (model = id) =>
@@ -133,7 +137,9 @@ function fixture() {
 const scenario = (
   name: string,
   env: Record<string, string | undefined>,
-  run: (site: ReturnType<typeof fixture>) => Effect.Effect<void, unknown, Layer.Success<typeof PluginTestLayer> | Scope.Scope>,
+  run: (
+    site: ReturnType<typeof fixture>,
+  ) => Effect.Effect<void, unknown, Layer.Success<typeof PluginTestLayer> | Scope.Scope>,
 ) =>
   it.live(name, () =>
     Effect.acquireUseRelease(
@@ -169,9 +175,7 @@ scenario("a paid model answers with the sign-in error, sent with the public key 
         message: expect.stringContaining("You need to sign in to use this model"),
       },
     })
-    expect(site.state.turns).toEqual([
-      { authorization: "Bearer anonymous", feature: expect.any(String), leaked: [] },
-    ])
+    expect(site.state.turns).toEqual([{ authorization: "Bearer anonymous", feature: expect.any(String), leaked: [] }])
   }),
 )
 

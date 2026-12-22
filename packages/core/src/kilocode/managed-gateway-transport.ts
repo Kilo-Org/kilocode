@@ -28,6 +28,8 @@ export interface PrepareInput {
   readonly accountVersion?: string
   /** The agent of a session request; the Gateway routes per-mode models by it. Stateless generation has none. */
   readonly agent?: string
+  /** The session whose history a stateless generation carries. A session request names it in its headers. */
+  readonly sessionID?: string
 }
 
 export type Outbound = {

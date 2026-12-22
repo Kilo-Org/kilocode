@@ -33,7 +33,7 @@ export function activeScope(live: Live) {
   return undefined
 }
 
-const ORGANIZATION_PATH = /\/api\/(?:(?:gateway\/)?v1\/)?organizations(?:\/|$)/
+export const ORGANIZATION_PATH = /\/api\/(?:(?:gateway\/)?v1\/)?organizations(?:\/|$)/
 
 /**
  * Whether this process or its configuration names an organization. Its prompts must not leave outside that
@@ -151,8 +151,6 @@ export async function authorizeScope(
   const target = new URL(request.url)
   if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname))
     throw new Error("Kilo Gateway request targeted an unexpected endpoint.")
-  // A model or variant can name an organization that the provider config does not.
-  if (ORGANIZATION_PATH.test(target.pathname)) throw new Error(ORGANIZATION_SIGN_IN.remedy)
   for (const name of [...request.headers.keys()]) if (!HEADERS.has(name)) request.headers.delete(name)
   request.headers.set("authorization", `Bearer ${ANONYMOUS}`)
   return { refuse: async () => {} }

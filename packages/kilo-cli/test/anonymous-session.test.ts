@@ -1,6 +1,8 @@
 import type { ManagedAccountController } from "@kilocode/kilo-plugin"
 import { OpenCode } from "@opencode/client"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { KiloBranchNameRpc } from "@opencode/schema/kilocode/branch-name"
+import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import { createEmbeddedRoutes } from "@opencode/server/routes"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { ACCOUNT_SESSION } from "@kilocode/kilo-plugin/gateway/session-scope"
@@ -84,7 +86,9 @@ async function host(
     () => account as ReturnType<typeof Managed.createManagedAccount>,
   )
   // A provider key or organization of the developer's shell must not decide the result.
-  const inherited = Object.entries(process.env).filter(([name]) => name === "KILO_ORG_ID" || /_API_KEY$|^AWS_|^GOOGLE_/.test(name))
+  const inherited = Object.entries(process.env).filter(
+    ([name]) => name === "KILO_ORG_ID" || /_API_KEY$|^AWS_|^GOOGLE_/.test(name),
+  )
   for (const [name] of inherited) delete process.env[name]
   const start = (run: typeof body, recover: boolean) =>
     Effect.runPromise(
@@ -134,7 +138,7 @@ async function host(
       site.account = input.restarted ?? site.account
       if (input.forget) {
         using database = new Database(path.join(directory, "sessions.sqlite"))
-        expect(database.run("DELETE FROM kv WHERE key LIKE '%:scope/%'").changes).toBeGreaterThan(0)
+        expect(database.run("DELETE FROM kv WHERE key LIKE '%:account%'").changes).toBeGreaterThan(0)
       }
       await start(after, true)
     }
@@ -175,6 +179,14 @@ for (const [name, before, after, bearer, message] of [
       await client.session.wait({ sessionID: session.id })
       expect(site.turns).toEqual([bearer])
       expect(await text(client, session.id)).toContain(message)
+
+      // The refused retry never reached the account, so an anonymous session is still one.
+      if (before !== signedOut) return
+      site.account = signedOut
+      site.respond = answer
+      await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+      await say(client, session.id, "Again")
+      expect(site.turns).toEqual([bearer, bearer])
     })
   }, 60_000)
 
@@ -207,47 +219,111 @@ test("a session that used an account is not sent anonymously by a wake-up, a pro
   })
 }, 60_000)
 
-test("restart recovery does not resend an account's prompt after a sign-out", async () => {
-  const state = { sessionID: "" }
-  await host(
-    { account: signedIn, restarted: signedOut },
-    async (client, site, directory) => {
-      const session = await client.session.create({ title: "Restart", location: { directory }, model: free })
-      state.sessionID = session.id
-      const sent = Promise.withResolvers<void>()
-      site.respond = () => {
-        sent.resolve()
-        return new Promise<Response>(() => {})
-      }
-      await client.session.prompt({ sessionID: session.id, text: "Private prompt" })
-      await sent.promise
-    },
-    async (client, site) => {
-      site.respond = answer
-      // Recovery runs in the background.
-      for (let i = 0; i < 200 && !(await text(client, state.sessionID)).includes(ACCOUNT_SESSION); i++)
-        await Bun.sleep(25)
-      expect(await text(client, state.sessionID)).toContain(ACCOUNT_SESSION)
-      expect(site.turns).toEqual(["Bearer minted"])
-    },
-  )
+for (const forget of [false, true])
+  test(`restart recovery does not resend an account's prompt after a sign-out${forget ? ", also without marks" : ""}`, async () => {
+    const state = { sessionID: "" }
+    await host(
+      { account: signedIn, restarted: signedOut, forget },
+      async (client, site, directory) => {
+        const session = await client.session.create({ title: "Restart", location: { directory }, model: free })
+        state.sessionID = session.id
+        const sent = Promise.withResolvers<void>()
+        site.respond = () => {
+          sent.resolve()
+          return new Promise<Response>(() => {})
+        }
+        await client.session.prompt({ sessionID: session.id, text: "Private prompt" })
+        await sent.promise
+      },
+      async (client, site) => {
+        site.respond = answer
+        // Recovery runs in the background.
+        for (let i = 0; i < 200 && !(await text(client, state.sessionID)).includes(ACCOUNT_SESSION); i++)
+          await Bun.sleep(25)
+        expect(await text(client, state.sessionID)).toContain(ACCOUNT_SESSION)
+        expect(site.turns).toEqual(["Bearer minted"])
+      },
+    )
+  }, 60_000)
+
+test("recaps and branch names of an account's session are not generated anonymously", async () => {
+  await host({ account: signedIn }, async (client, site, directory) => {
+    const session = await client.session.create({ title: "Derived", location: { directory }, model: free })
+    await say(client, session.id, "Private prompt")
+    const options = { location: { directory } }
+    const recap = () => client.rpc(KiloRecapRpc.Definition).generate({ sessionID: session.id }, options)
+    const branch = () =>
+      client.rpc(KiloBranchNameRpc.Definition).generate({ sessionID: session.id, prompt: "" }, options)
+    await recap()
+    await branch()
+    expect(site.turns).toEqual(["Bearer minted", "Bearer minted", "Bearer minted"])
+    site.account = signedOut
+    await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, options)
+    await recap().catch(() => {})
+    await branch().catch(() => {})
+    expect(site.turns).toEqual(["Bearer minted", "Bearer minted", "Bearer minted"])
+  })
 }, 60_000)
 
-test("a session from before the scope was recorded counts as an account's", async () => {
-  const state = { sessionID: "" }
-  await host(
-    { account: signedIn, restarted: signedOut, forget: true },
-    async (client, _site, directory) => {
-      const session = await client.session.create({ title: "Older", location: { directory }, model: free })
-      state.sessionID = session.id
+test("a fork keeps the scope of its source after the source is deleted", async () => {
+  await host({ account: signedIn }, async (client, site, directory) => {
+    // Before the first answer, so that the fork holds the prompt but no sign of the account.
+    const fork = async (title: string) => {
+      const session = await client.session.create({ title, location: { directory }, model: free })
       await say(client, session.id, "Private prompt")
-    },
-    async (client, site) => {
-      await say(client, state.sessionID, "Continue")
-      expect(site.turns).toEqual(["Bearer minted"])
-      expect(await text(client, state.sessionID)).toContain(ACCOUNT_SESSION)
-    },
-  )
+      const reply = (await client.session.context({ sessionID: session.id })).find((item) => item.type === "assistant")
+      const forked = await client.session.fork({ sessionID: session.id, before: reply!.id })
+      await client.session.remove({ sessionID: session.id })
+      return forked.id
+    }
+    const account = await fork("Account")
+    site.account = signedOut
+    await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+    const anonymous = await fork("Anonymous")
+    await say(client, account, "Continue")
+    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous"])
+    await say(client, anonymous, "Continue")
+    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous", "Bearer anonymous"])
+  })
+}, 60_000)
+
+// The first host runs before the marks exist: `forget` removes them, as for a database of an earlier version.
+for (const [name, respond] of [
+  ["answered", answer],
+  ["failed", () => Response.json({ error: { message: "Bad request" } }, { status: 400 })],
+] as const)
+  test(`a session from before the marks with one ${name} request counts as an account's`, async () => {
+    const state = { sessionID: "" }
+    await host(
+      { account: signedIn, restarted: signedOut, forget: true },
+      async (client, site, directory) => {
+        const session = await client.session.create({ title: "Older", location: { directory }, model: free })
+        state.sessionID = session.id
+        site.respond = respond
+        await say(client, session.id, "Private prompt")
+      },
+      async (client, site) => {
+        site.respond = answer
+        // A new child must not vouch for its parent.
+        const child = await client.session.create({ parentID: state.sessionID, model: free })
+        await say(client, child.id, "Child prompt")
+        await say(client, state.sessionID, "Continue")
+        expect(site.turns).toEqual(["Bearer minted"])
+        expect(await text(client, state.sessionID)).toContain(ACCOUNT_SESSION)
+      },
+    )
+  }, 60_000)
+
+test("an anonymous session continues after a compaction", async () => {
+  await host({ account: signedOut }, async (client, site, directory) => {
+    const session = await client.session.create({ title: "Compacted", location: { directory }, model: free })
+    await say(client, session.id, "Hello")
+    await client.session.compact({ sessionID: session.id })
+    await client.session.wait({ sessionID: session.id })
+    const sent = site.turns.length
+    await say(client, session.id, "Continue")
+    expect(site.turns).toEqual(Array(sent + 1).fill("Bearer anonymous"))
+  })
 }, 60_000)
 
 test("a configured provider stays the default while signed out of Kilo", async () => {

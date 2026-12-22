@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 215,
-    "markedLines": 5379,
+    "markedLines": 5381,
     "unmarkedLines": 1155,
     "deletedFiles": 1
   },
@@ -613,7 +613,7 @@
     },
     "packages/core/src/generate.ts": {
       "rung": 3,
-      "seam": "Optional `system` and `generation` on the stateless `Generate.TextInput`, passed to the existing `ai.request` call (`generation` holds the portable knobs, spread onto the flat request). The branch-name plugin needs the naming instructions as a system prompt and temperature 0.1 for the stateless text call. Rung 1 cannot supply it: `experimental.generate.text` accepts only a prompt and a model, and no hook wraps a stateless generation request. Rung 2 cannot supply it: the plugin already receives `Generate.Service`, but the service input has no fields for a system prompt or generation settings. Omitted fields keep the upstream request unchanged and upstream tests pass unchanged."
+      "seam": "Optional `sessionID` on `Generate.TextInput` names the session whose history a stateless call carries (recap, branch name, plan handover), so the managed Gateway sender can refuse to send an account's session without an account; the call has no session header and no hook sees it. Optional `system` and `generation` on the stateless `Generate.TextInput`, passed to the existing `ai.request` call (`generation` holds the portable knobs, spread onto the flat request). The branch-name plugin needs the naming instructions as a system prompt and temperature 0.1 for the stateless text call. Rung 1 cannot supply it: `experimental.generate.text` accepts only a prompt and a model, and no hook wraps a stateless generation request. Rung 2 cannot supply it: the plugin already receives `Generate.Service`, but the service input has no fields for a system prompt or generation settings. Omitted fields keep the upstream request unchanged and upstream tests pass unchanged."
     },
     "packages/core/src/plugin/provider/openrouter.ts": {
       "rung": 3,
