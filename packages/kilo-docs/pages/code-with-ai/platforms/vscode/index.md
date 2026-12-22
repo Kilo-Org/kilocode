@@ -78,7 +78,7 @@ Sign out of Kilo Code in either of these ways:
 - Open the **Profile** panel and select **Log Out**. The button appears while you are signed in, when your profile is unavailable, and on sign-in error cards that require a fresh account, such as an already signed-in account, an account mismatch, an unreadable saved credential, or a pending sign-out.
 - Run the **Kilo Code: Sign Out** command from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). This works even when no Kilo view has started the backend yet.
 
-Signing out reports one of these outcomes:
+The **Kilo Code: Sign Out** command reports one of these outcomes:
 
 | Outcome | Notification |
 |---|---|
@@ -86,6 +86,8 @@ Signing out reports one of these outcomes:
 | Local account removed | **Removed the local Kilo account. Could not confirm all remote revocations.** |
 | Newer sign-in active | **A newer Kilo sign-in is active.** A sign-in completed before the sign-out finished, so the newer account stays active. |
 | Sign-out failed | **Failed to sign out of Kilo.** |
+
+The **Profile** panel's **Log Out** action switches the view to signed out on success instead of showing a notification. For partial outcomes, it shows the **Removed the local Kilo account. Could not confirm all remote revocations.** or **A newer Kilo sign-in is active.** notification. If sign-out fails from the panel, it shows the underlying error in the view.
 
 ## Multi-root workspaces
 
