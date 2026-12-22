@@ -606,6 +606,10 @@ describe("KiloSessions.enableRemote managed credential", () => {
           expect.objectContaining({ accountVersion: account.version }),
           expect.objectContaining({ sessionId: imported.session.id }),
         )
+        // Finalizing after attach must ensure the cloned session is bootstrapped for cloud sync
+        // even when Session.Event.Created fired before owner binding.
+        await imported.finalize()
+        expect(posts.some((post) => post.sessionId === imported.session.id)).toBe(true)
       },
     })
   })

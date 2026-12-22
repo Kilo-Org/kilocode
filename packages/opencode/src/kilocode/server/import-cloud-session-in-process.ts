@@ -240,6 +240,17 @@ export namespace CloudSessionImportInProcess {
       yield* writeIngestOwner(storage, session.id, owner)
     }
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
+    if (owner && organization === null) {
+      // Dynamic import breaks the cycle with kilo-sessions (which dynamically imports this module).
+      void import("@/kilo-sessions/kilo-sessions")
+        .then(({ KiloSessions }) => KiloSessions.create(session.id))
+        .catch((err) => {
+          log.warn("imported session bootstrap failed", {
+            sessionID: session.id,
+            error: name(err),
+          })
+        })
+    }
     return session
   })
 

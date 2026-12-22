@@ -1419,10 +1419,21 @@ export namespace KiloSessions {
           )
           return {
             session,
-            finalize: () =>
-              AppRuntime.runPromise(
+            finalize: async () => {
+              await AppRuntime.runPromise(
                 CloudSessionImportInProcess.finalizeSessionImport({ sessionId: session.id, diffs, directory }),
-              ),
+              )
+              // Explicitly trigger share bootstrap + initial full sync after attach succeeds so a
+              // clone never stays unsynced if the Created watcher ran before owner binding.
+              if (!(await get(session.id).catch(() => undefined))?.ingestPath) {
+                await create(session.id).catch((err) => {
+                  log.warn("cloned session bootstrap failed", {
+                    sessionId: session.id,
+                    error: err instanceof Error ? err.message : String(err),
+                  })
+                })
+              }
+            },
           }
         },
       })
@@ -1595,8 +1606,10 @@ export namespace KiloSessions {
     const inflight = bootstrapInflight.get(sessionId)
     if (inflight) {
       const result = await inflight
-      if (!result.ok) return { id: "", ingestPath: "" }
-      return { id: sessionId, ingestPath: result.ingestPath }
+      if (result.ok) return { id: sessionId, ingestPath: result.ingestPath }
+      if (!result.skipped) return { id: "", ingestPath: "" }
+      // A skipped bootstrap (e.g. Created watcher ran before an imported session bound its owner)
+      // must not block an explicit post-binding create() call.
     }
 
     // Synchronously register the in-flight bootstrap promise before any await
