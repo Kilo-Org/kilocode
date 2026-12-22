@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite"
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { release } from "node:os"
-import { organizationID, type ManagedPolicyFixture } from "../../../kilo-vscode/tests/managed-policy-e2e/fixture"
-import type { UiScenario } from "../../../kilo-vscode/tests/managed-policy-e2e/scenarios"
+import { organizationID, type ManagedPolicyFixture } from "@kilocode/kilo-e2e/managed-policy/fixture"
+import type { UiScenario } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 
 const pkg = resolve(import.meta.dir, "../..")
 const platform = `${process.platform}-${process.arch}`

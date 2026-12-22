@@ -507,7 +507,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
   const driver = join(WORK, "packages/kilo-jetbrains/script/managed-policy/docker/matrix.ts")
   check(existsSync(driver), `Missing matrix driver at ${driver}; mount the repository at ${WORK}`)
   check(
-    existsSync("/work/packages/kilo-vscode/tests/managed-policy-e2e/scenarios.ts"),
+    existsSync("/work/packages/kilo-e2e/src/managed-policy/scenarios.ts"),
     "Mounted repository is incomplete",
   )
   if (options.list === "true") {
