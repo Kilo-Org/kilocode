@@ -272,6 +272,10 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "Auto-approve is disabled by this project's config.",
   "tui.autoApprove.saveFailed": "Could not save the auto-approve setting.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "Actual charges may differ depending on the chosen provider.",
+  "model.preview.byokBilling": "Usually billed to your provider account.",
+
   // Session transcript export
   "session.export.success": "Session transcript exported as Markdown.",
   "session.export.error": "Failed to export session transcript",

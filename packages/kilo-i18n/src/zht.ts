@@ -229,6 +229,10 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "此專案的設定已停用自動核准。",
   "tui.autoApprove.saveFailed": "無法儲存自動核准設定。",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "實際費用可能因所選供應商而異。",
+  "model.preview.byokBilling": "通常透過你的供應商帳戶計費。",
+
   // Session transcript export
   "session.export.success": "工作階段記錄已匯出為 Markdown。",
   "session.export.error": "無法匯出工作階段記錄",
