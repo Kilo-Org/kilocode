@@ -3,7 +3,6 @@
 // and captures full-display screenshots for every case.
 import {
   chmodSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -23,6 +22,16 @@ import {
 import { reload } from "../../../../kilo-vscode/tests/managed-policy-e2e/scenarios"
 import { check, Failure, type Command } from "../sandbox"
 import { chats, exercise, Missing, pages, select } from "../run"
+import {
+  consentStatePresent,
+  consentStatus,
+  firstRunWindow,
+  propagateConsent,
+  readIdeaIdentity,
+  sessionVmOptions,
+} from "./consent"
+
+export { firstRunWindow }
 
 const STATE = process.env.KILO_LAB_STATE ?? "/state"
 const WORK = process.env.KILO_LAB_WORK ?? "/work"
@@ -33,14 +42,9 @@ const DISPLAY = process.env.DISPLAY ?? ":99"
 const ARTIFACTS = process.env.KILO_LAB_ARTIFACTS ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
 const EVIDENCE_FILE = process.env.KILO_LAB_EVIDENCE ?? join(STATE, "evidence.json")
 const CORE_CWD = join(STATE, "system/kilo/cwd")
-const FIRST_RUN =
-  /(User Agreement|Data Sharing|Privacy Policy|License Activation|Activate License|Import Settings|Welcome to IntelliJ IDEA)/i
-
-export function firstRunWindow(titles: string[]) {
-  return titles.find((title) => FIRST_RUN.test(title))
-}
 
 class FirstRun extends Failure {}
+class ConsentRequired extends Failure {}
 class Stopped extends Failure {}
 
 const explain = (err: unknown) =>
@@ -138,6 +142,9 @@ function client(): Command {
 async function waitIdea(output: string, child: ReturnType<typeof Bun.spawn>, logPath: string, stopped: () => boolean) {
   const deadline = Date.now() + 180_000
   let checkedWindows = 0
+  let lastTitles = ""
+  let lastStatus = Date.now()
+  console.log("Waiting for the IntelliJ lab channel...")
   while (Date.now() < deadline) {
     if (stopped()) throw new Stopped("Interrupted")
     if (child.exitCode != null || child.signalCode != null) {
@@ -153,21 +160,34 @@ async function waitIdea(output: string, child: ReturnType<typeof Bun.spawn>, log
     if (Date.now() - checkedWindows > 1_500) {
       checkedWindows = Date.now()
       const titles = await windows()
+      const key = titles.join(" | ")
+      if (key && key !== lastTitles) {
+        lastTitles = key
+        console.log(`IDE windows: ${key}`)
+      }
       const hit = firstRunWindow(titles)
       if (hit) {
-        await captureDisplay(join(output, "first-run.png"))
+        const shot = join(output, "first-run.png")
+        await captureDisplay(shot)
+        console.log(`First-run screenshot: ${shot}`)
         throw new FirstRun(
-          `JetBrains first-run dialog detected: "${hit}". The lab does not accept agreements automatically. ` +
-            `Open noVNC (http://localhost:6080/vnc.html?autoconnect=true&resize=off), complete the dialog once and rerun; ` +
-            `the state persists in the lab volume. Screenshot: ${join(output, "first-run.png")}`,
+          `JetBrains first-run dialog detected: "${hit}". Rerun the lab with explicit --accept-consent to run the allowlisted consent flow, ` +
+            `or complete it through noVNC (http://localhost:6080/vnc.html?autoconnect=true&resize=off). Screenshot: ${shot}`,
         )
+      }
+      if (Date.now() - lastStatus > 15_000) {
+        lastStatus = Date.now()
+        console.log(`IDE status: starting (windows: ${key || "none"})`)
       }
     }
     await Bun.sleep(300)
   }
   const titles = await windows()
-  await captureDisplay(join(output, "ide-timeout.png"))
-  throw new Failure(`IntelliJ did not open the project within 180s (windows: ${titles.join(" | ") || "none"})`)
+  const shot = join(output, "ide-timeout.png")
+  await captureDisplay(shot)
+  throw new Failure(
+    `IntelliJ did not open the project within 180s (windows: ${titles.join(" | ") || "none"}; screenshot: ${shot})`,
+  )
 }
 
 async function stopIdea(child: ReturnType<typeof Bun.spawn>) {
@@ -192,6 +212,10 @@ async function sessionEnv(fixture: ManagedPolicyFixture, session: string, shell:
   const home = fixture.env.HOME
   const tmp = join(home, "tmp")
   mkdirSync(tmp, { recursive: true })
+  const sourceVm = process.env.IDEA_VM_OPTIONS ?? join(STATE, "idea.vmoptions")
+  const vm = existsSync(sourceVm) ? readFileSync(sourceVm, "utf8") : undefined
+  const vmPath = join(home, "idea.vmoptions")
+  writeFileSync(vmPath, sessionVmOptions(home, vm))
   const config = JSON.parse(fixture.env.KILO_CONFIG_CONTENT) as Record<string, unknown> & {
     mcp?: { local?: { command?: string[] } }
     indexing?: unknown
@@ -217,7 +241,7 @@ async function sessionEnv(fixture: ManagedPolicyFixture, session: string, shell:
     DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS ?? `unix:path=${join(STATE, "run/bus")}`,
     XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? join(STATE, "run"),
     IDEA_PROPERTIES: process.env.IDEA_PROPERTIES ?? join(STATE, "idea.properties"),
-    IDEA_VM_OPTIONS: process.env.IDEA_VM_OPTIONS ?? join(STATE, "idea.vmoptions"),
+    IDEA_VM_OPTIONS: vmPath,
     KILO_LAB_PORT: PORT,
     KILO_LAB_BINARY: BINARY,
     KILO_CONFIG_CONTENT: JSON.stringify(config),
@@ -260,10 +284,24 @@ async function main(args: string[]) {
   const output = mkdtempSync(join(ARTIFACTS, "policy-"))
   for (const dir of ["img", "logs"]) mkdirSync(join(output, dir), { recursive: true })
   console.log(`Headful Docker UI evidence: ${output}`)
+  const idea = readIdeaIdentity(IDEA)
+  const status = consentStatus(join(STATE, "consent.json"), idea)
+  if (!status.valid || !consentStatePresent(join(STATE, "home"), join(STATE, "config"))) {
+    const reason = status.valid ? "Consent state files are missing" : status.reason
+    const shot = join(output, "consent-required.png")
+    await captureDisplay(shot).catch((err) => {
+      console.warn(`[headful] could not capture consent screenshot: ${explain(err)}`)
+    })
+    throw new ConsentRequired(
+      `Consent marker is missing or invalid: ${reason}. Run the lab with explicit --accept-consent or complete consent through noVNC ` +
+        `(http://localhost:6080/vnc.html?autoconnect=true&resize=off). Screenshot: ${shot}`,
+    )
+  }
   const lock = join(ARTIFACTS, "policy-headful.lock")
   check(!existsSync(lock), "Headful policy lab already active; inspect .artifacts/policy-headful.lock")
   writeFileSync(lock, String(process.pid), { flag: "wx" })
   let stopped = false
+  let blocked = false
   const stop = () => {
     stopped = true
   }
@@ -340,12 +378,10 @@ async function main(args: string[]) {
         ].join("\n"),
       )
       chmodSync(ghStub, 0o755)
-      const sharedConsent = join(STATE, "home/.local/share/JetBrains/consentOptions")
-      if (existsSync(sharedConsent)) {
-        const sessionConsent = join(fixture.env.HOME, "data/JetBrains/consentOptions")
-        mkdirSync(dirname(sessionConsent), { recursive: true })
-        cpSync(sharedConsent, sessionConsent, { recursive: true })
-      }
+      propagateConsent(join(STATE, "home"), {
+        home: fixture.env.HOME,
+        data: fixture.env.XDG_DATA_HOME,
+      })
       mkdirSync(join(project, ".idea"), { recursive: true })
       const init = (target: string) =>
         must(["git", "init", "--template=", "-q", target], { cwd: project, env, timeout: 30_000 })
@@ -467,6 +503,7 @@ async function main(args: string[]) {
         }
       } catch (err) {
         if (err instanceof FirstRun) {
+          blocked = true
           for (const id of batch) if (results.get(id)?.status === "NOT_RUN") record(id, "NOT_RUN", explain(err))
           throw err
         }
@@ -474,9 +511,11 @@ async function main(args: string[]) {
           for (const id of batch) if (results.get(id)?.status === "NOT_RUN") record(id, "NOT_RUN", explain(err))
         }
       } finally {
-        if (child) await stopIdea(child)
-        fixture.stop()
-        rmSync(dir, { recursive: true, force: true })
+        if (!blocked) {
+          if (child) await stopIdea(child)
+          fixture.stop()
+          rmSync(dir, { recursive: true, force: true })
+        }
       }
     }
     const summary = report()
@@ -498,6 +537,6 @@ if (import.meta.main) {
     })
     .catch((err) => {
       console.error(explain(err))
-      process.exit(err instanceof FirstRun ? 3 : 1)
+      process.exit(err instanceof FirstRun || err instanceof ConsentRequired ? 3 : 1)
     })
 }

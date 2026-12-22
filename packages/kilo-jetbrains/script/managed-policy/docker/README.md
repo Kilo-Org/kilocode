@@ -11,7 +11,8 @@ every matrix case.
 |---|---|
 | `Dockerfile` | Debian 13 image with IntelliJ IDEA 2026.1, MCP Steroid 0.102.0, TigerVNC, Openbox, noVNC/websockify, scrot, xdotool, Bun 1.4.4, and the lab sources. |
 | `entrypoint.sh` | Container entrypoint that execs `bun /lab/lab.ts "$@"`. |
-| `lab.ts` | Container orchestrator: `install`, `desktop`, `matrix`, `evidence`. Starts Xvnc/Openbox/dbus/websockify, installs the plugin ZIP and Core cache, and cleans stale IDE locks. |
+| `consent.ts` | First-run consent helpers: window/action allowlist, declarative seed rendering, `/state/consent.json` validation/invalidation, and session propagation. |
+| `lab.ts` | Container orchestrator: `install`, `consent`, `desktop`, `matrix`, `evidence`. Starts Xvnc/Openbox/dbus/websockify, installs the plugin ZIP and Core cache, and cleans stale IDE locks. |
 | `HeadfulLab.kt` + `plugin.xml` | Test-only IntelliJ plugin compiled at install time against the packaged Kilo modules. It exposes `127.0.0.1:6335` (`/ping`, `/cmd`) and drives the real tool window and the standard modal Settings dialog. |
 | `matrix.ts` | Matrix driver executed inside the container against `/work`. It starts one headful IDE per session group, runs the same shared scenario logic as the macOS headless runner, captures screenshots with `scrot`, and writes `report.json`. |
 | `run.ts` | Host wrapper for `docker build`/`docker run` with the state volume, worktree mount, plugin ZIP mount and port mapping. |
@@ -31,9 +32,35 @@ every matrix case.
 
 ## First run, agreement and licence handling
 
-The lab never accepts JetBrains agreements, privacy consents or trial prompts automatically. First
-run dialogs are detected by window title before the project opens; the session stops with exit code
-`3`, saves `first-run.png`, and prints instructions.
+The lab is fail-closed by default. Without explicit `--accept-consent` / `consent --auto` on a fresh or stale volume, it stops with exit code `3`, saves a screenshot, prints the noVNC URL and instructions, and keeps VNC (with the IDE dialog when present) available for the configured fallback timeout (`--timeout`, default `30` seconds, or `KILO_LAB_VNC_FALLBACK_TIMEOUT`).
+
+The pinned IDEA 2026.1 image only needs declarative first-run state for the safe path:
+
+- `home/.java/.userPrefs/jetbrains/<JBR-encoded privacy_policy node>/prefs.xml` entry `eua_accepted_version=<version from bundled eua.html>` (2.0 on the pinned image) accepts the User Agreement.
+- `home/.local/share/JetBrains/consentOptions/accepted` line `rsch.send.usage.stat:1.1:0:<epoch-ms>` (no trailing newline) sets Data Sharing to Don't Send using the version bundled in `consents.json`.
+- `config/early-access-registry.txt` with `ide.experimental.ui=true` and `switched.from.classic.to.islands=true`, plus `config/options/other.xml` PropertyService keys `experimental.ui.on.first.startup=true`, `experimental.ui.onboarding.proposed.version=<build>`, `experimental.ui.used.version=<build>`, `experimental.ui.switch=false`, and `show.new.ui.onboarding.on.start=false` skip the New UI onboarding modal and Welcome/Import Settings screens.
+
+The IDE opens `/state/project` directly in unlicensed free mode after those files are seeded; no licence dialog is offered on the pinned image. There is no X11 coordinate clicking in the default path.
+
+The explicit allowlist is limited to: accept the User Agreement, set Data Sharing to Don't Send, skip Import Settings/Welcome, and choose free/Community mode when offered. The lab never starts a trial, never signs in, and never accepts an unknown licence dialog. Any unsupported or unclear first-run window (including `License Activation`, `Activate License`, trial prompts, and sign-in screens) is captured as evidence, keeps VNC/IDE available for the fallback timeout, and exits `3`.
+
+`consent --auto` / `consent --accept-consent` (and `matrix --accept-consent`) seeds the state, starts Xvnc/noVNC, logs window titles/status/screenshot paths while waiting for the project window, and writes `/state/consent.json`:
+
+```json
+{
+  "schema": 1,
+  "idea": { "version": "2026.1", "build": "261...", "sha": "<pinned idea sha256>" },
+  "decisions": [{ "window": "...", "action": "accept-user-agreement", "allowlisted": true, "method": "seed" }],
+  "acceptedAt": "2026-...Z",
+  "screenshots": ["/state/consent/project.png"]
+}
+```
+
+The marker records only allowlisted decisions and is reused only while the live IDEA version, build, and `/opt/idea.sha256` match, the decisions are valid, and the seed files are present. A build/sha/version change or malformed marker invalidates it and requires explicit acceptance again. A second `consent --auto` reuses a valid marker without opening dialogs.
+
+Matrix sessions receive the complete consent state, not only `consentOptions`: both `home/.local/share/JetBrains/consentOptions`, each session `XDG_DATA_HOME/JetBrains/consentOptions`, and the Java prefs XML under each session `HOME/.java`, with a session-specific `idea.vmoptions` setting `-Duser.home=<session home>` for isolation.
+
+An optional read-only licence file can be supplied with `--license-file <path>` or `KILO_LAB_LICENSE_FILE`. It is validated as a regular file and is never copied into artifacts, `/state/consent.json`, or logs, and never reported. Mount it read-only if your environment provides one.
 
 1. Install the plugin and verify the Core archive (downloads the Core archive once into the state volume):
 
@@ -42,29 +69,21 @@ cd packages/kilo-jetbrains
 bun script/managed-policy/docker/run.ts install
 ```
 
-2. Start the persistent desktop for the one-time interactive setup:
+2. On a fresh state volume, run explicit consent bootstrap (writes `/state/consent.json` and `/state/consent/*.png`):
+
+```sh
+docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab consent --auto
+```
+
+3. For the manual fallback, start the persistent desktop and complete any dialog through noVNC (choose Don't Send for Data Sharing and free/Community mode if offered; do not start a trial unless intended):
 
 ```sh
 bun script/managed-policy/docker/run.ts desktop
 ```
 
-3. Open `http://localhost:6080/vnc.html?autoconnect=true&resize=off` in a browser, tick the user
-   agreement checkbox, click Continue, finish the Data Sharing prompt (choose Don't Send for the
-   deterministic lab), and either choose the free/Community mode or your own licence. Do not start a
-   trial unless you intend to. Wait until the IntelliJ project window for `/state/project` is visible,
-   then stop the container (`docker stop` or Ctrl+C).
+Open `http://localhost:6080/vnc.html?autoconnect=true&resize=off` in a browser, wait until the IntelliJ project window for `/state/project` is visible, then stop the container (`docker stop` or Ctrl+C). The accepted state is persisted in the `kilo-policy-lab-state` Docker volume: Java preferences under `/state/home/.java` (`-Duser.home=/state/home`), IDE config/system/log under `/state/config`, `/state/system` and `/state/log`, and `consentOptions` under `/state/home/.local/share/JetBrains`. If the volume is fresh (for example in CI), the matrix stops at the first-run dialog with exit code `3` unless `--accept-consent` is passed.
 
-The accepted state is persisted in the `kilo-policy-lab-state` Docker volume: Java preferences under
-`/state/home/.java` (`-Duser.home=/state/home`), IDE config/system/log under `/state/config`,
-`/state/system` and `/state/log`, and `consentOptions` under `/state/home/.local/share/JetBrains`.
-Matrix sessions copy the persisted `consentOptions` into their isolated session `XDG_DATA_HOME` so
-each session keeps a clean Core/account home while reusing the user's prior consent. If the volume is
-fresh (for example in CI), the matrix stops at the first-run dialog with exit code `3`.
-
-To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state`, then rerun
-`bun script/managed-policy/docker/run.ts install` (this recreates `/state/evidence.json`, the
-installed plugin/lab JARs and the Core cache) and `bun script/managed-policy/docker/run.ts desktop`
-for the one-time first-run setup.
+To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state`, then rerun `bun script/managed-policy/docker/run.ts install` (this recreates `/state/evidence.json`, the installed plugin/lab JARs and the Core cache) and either `consent --auto` or `desktop` for the one-time first-run setup.
 
 ## Commands
 
@@ -82,6 +101,12 @@ bun script/managed-policy/docker/run.ts install --core-archive /path/kilo-linux-
 
 # One-time first-run setup (noVNC on 127.0.0.1:6080)
 bun script/managed-policy/docker/run.ts desktop
+
+# Explicit container-side consent bootstrap on a fresh volume (also exposed as `consent --accept-consent`)
+docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab consent --auto
+
+# Matrix with explicit consent bootstrap on a fresh volume
+docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab matrix --accept-consent -- CFG-01-
 
 # Full Bash matrix (writes packages/kilo-jetbrains/.artifacts/policy-xxxxxx/)
 bun script/managed-policy/docker/run.ts matrix
@@ -127,9 +152,11 @@ Native `linux/arm64` is used on Apple Silicon and native `linux/amd64` on x64 ho
   hidden. Settings screenshots use the standard modal Settings dialog. `-Duser.home=/state/home`
   keeps Java preferences in the state volume.
 - Each scenario session gets its own temporary `HOME`/`XDG_*`/workspace with the fixture's file
-  backend account store and a verified Core cache. An unrelated `gh` stub is placed first in session
-  `PATH` only so the IDE's GitHub-worktree integration reports available and does not cover the
-  policy screenshots with a missing-CLI balloon.
+  backend account store and a verified Core cache. It also receives the propagated consent state
+  (`consentOptions` under `XDG_DATA_HOME/JetBrains/consentOptions` and Java EULA prefs under
+  `HOME/.java`) plus a session-local `idea.vmoptions` with `-Duser.home=<session home>`. An unrelated
+  `gh` stub is placed first in session `PATH` only so the IDE's GitHub-worktree integration reports
+  available and does not cover the policy screenshots with a missing-CLI balloon.
 - The driver uses the same session grouping as the macOS headless runner (one real IDE per group),
   fullscreens the IDE window, and captures the full display with `scrot -o`. Before `capture` the lab
   flushes layout/repaint on the EDT; shield tooltips are shown with a real `java.awt.Robot` hover.
@@ -141,12 +168,14 @@ Native `linux/arm64` is used on Apple Silicon and native `linux/amd64` on x64 ho
   result screenshots. `reload` calls the workspace service's suspend `reloadCoreSettings` overload so
   the live Settings page updates while the modal dialog is open.
 - Exit codes: `0` when every selected case is PASS/NOT_APPLICABLE, `1` when any case is FAIL or
-  UNAVAILABLE (supported cases still all run), `2` usage error, `3` JetBrains first-run dialog
-  detected. Expected baseline on Core 7.10.0: 95 PASS, 1 FAIL (`RL-03`, unreleased fix), 4
-  UNAVAILABLE (`browser_open`, `notebook_read`, `cron_list`, `agent_manager`), 2 NOT_APPLICABLE
-  (`list`, `todoread`); zsh 11 PASS. All selected cases still run and are recorded; the process
-  exits `1` afterward when any case is FAIL or UNAVAILABLE. Cleanup runs on SIGINT/SIGTERM (IDE
-  SIGTERM then SIGKILL, Core child cleanup, Xvnc/Openbox/websockify stop).
+  UNAVAILABLE (supported cases still all run), `2` usage error, `3` JetBrains consent required or an
+  unsupported/unclear first-run dialog was detected. Expected baseline on Core 7.10.0: 95 PASS, 1 FAIL
+  (`RL-03`, unreleased fix), 4 UNAVAILABLE (`browser_open`, `notebook_read`, `cron_list`, `agent_manager`),
+  2 NOT_APPLICABLE (`list`, `todoread`); zsh 11 PASS. All selected cases still run and are recorded;
+  the process exits `1` afterward when any case is FAIL or UNAVAILABLE. Cleanup runs on SIGINT/SIGTERM
+  (IDE SIGTERM then SIGKILL, Core child cleanup, Xvnc/Openbox/websockify stop). On consent-required or
+  unsupported-dialog exit `3`, Xvnc/noVNC (and the dialog when available) stay up for the `--timeout`
+  fallback window before cleanup.
 
 ## Artifacts
 
@@ -159,6 +188,9 @@ Raw artifacts stay gitignored under `packages/kilo-jetbrains/.artifacts/<run>/`:
 - `logs/<session>.log`: IDE launcher/stdout log for the session.
 - `first-run.png` / `ide-timeout.png`: captured when a session blocks on a first-run dialog or fails
   to open a project.
+- `/state/consent.json` and `/state/consent/*.png`: explicit consent marker (IDEA version/build/sha,
+  allowlisted decisions, timestamp) and evidence screenshots tied to that IDEA identity. Blocked
+  matrix consent paths also copy the latest screenshot to `.artifacts/first-run.png`.
 
 The rendered task-board document and its selected `img/` files live in the task-board repository,
 not in the worktree.
