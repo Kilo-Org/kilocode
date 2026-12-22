@@ -842,6 +842,28 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.21] - 2026-12-21
+
+### Added
+
+- JetBrains now honors organization-managed permissions, including one-time approvals for actions your organization requires you to approve each time. Organization policy notices explain managed permissions, disabled personal access, restricted local credentials, disabled optional telemetry, and organizations that disallow unrestricted mode or require manual approvals, and automatic mode selection is blocked when your organization does not allow it.
+- Organization policy is reflected in the plugin's policy profile selection, account switcher, and Cloud workspace dialog. Unavailable policy profiles block opening a Cloud workspace, and session dollar amounts are hidden when your organization's policy does not allow showing them.
+- The org-switch flow shows clear browser and device approval steps and specific messages for cancelled, expired, denied, rate-limited, or interrupted organization changes.
+- The bundled Kilo Core CLI now applies organization policy in the TUI, including managed permissions and one-time approvals.
+
+### Fixed
+
+- The Cloud workspace repository picker now marks public repositories explicitly and the Manage profiles link opens the profile settings for the account you are signed in to.
+- The chat toolbar highlights the active to-do title only while a turn is working.
+- Signing in now retires inactive local Kilo grants instead of leaving the account stuck active, and account profile refresh and recovery handle failures more reliably.
+- Managed-account records created on v7.9.0 with required organizations are repaired and background account refreshes no longer wipe legacy `auth.json` entries needed by other open editor windows.
+- Remote viewer sessions are re-advertised to attached viewers after remote access is re-enabled or reconnects.
+- Commit-message generation now forwards the active model, and expected notification `403` responses are no longer logged as errors.
+
+### Changed
+
+- Bundled Kilo Core CLI updated to 7.10.0.
+
 ## [7.2.1-rc.20] - 2026-12-20
 
 ### Added
