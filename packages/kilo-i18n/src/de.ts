@@ -253,6 +253,10 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "Die automatische Genehmigung ist in der Konfiguration dieses Projekts deaktiviert.",
   "tui.autoApprove.saveFailed": "Die Einstellung für die automatische Genehmigung konnte nicht gespeichert werden.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "Die tatsächlichen Kosten können je nach gewähltem Anbieter abweichen.",
+  "model.preview.byokBilling": "Wird in der Regel über Ihr Anbieterkonto abgerechnet.",
+
   // Session transcript export
   "session.export.success": "Sitzungsprotokoll als Markdown exportiert.",
   "session.export.error": "Fehler beim Exportieren des Sitzungsprotokolls",

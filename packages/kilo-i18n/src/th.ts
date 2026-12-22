@@ -243,6 +243,10 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "การอนุมัติอัตโนมัติถูกปิดใช้งานในการตั้งค่าของโปรเจกต์นี้",
   "tui.autoApprove.saveFailed": "ไม่สามารถบันทึกการตั้งค่าการอนุมัติอัตโนมัติได้",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "ค่าใช้จ่ายจริงอาจแตกต่างกันไปตามผู้ให้บริการที่เลือก",
+  "model.preview.byokBilling": "โดยปกติจะเรียกเก็บเงินผ่านบัญชีผู้ให้บริการของคุณ",
+
   // Session transcript export
   "session.export.success": "ส่งออกบันทึกเซสชันเป็น Markdown แล้ว",
   "session.export.error": "ส่งออกบันทึกเซสชันไม่สำเร็จ",

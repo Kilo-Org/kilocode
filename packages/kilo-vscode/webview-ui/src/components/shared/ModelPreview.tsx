@@ -13,6 +13,7 @@ import {
   hasByok,
   isAuto,
   isDataCollectedModel,
+  KILO_GATEWAY_ID,
   sanitizeName,
   type PickerModel,
 } from "./model-selector-utils"
@@ -149,8 +150,9 @@ export const ModelPreview: Component<Props> = (props) => {
                   <span class="model-preview-value">{fmtDate(model().releaseDate!)}</span>
                 </Show>
 
-                {/* Pricing — hidden for free models or models without fixed pricing */}
-                <Show when={cost() && !model().isFree && hasPricing()}>
+                {/* Pricing — hidden for free models, models without fixed pricing, and BYOK models, which the upstream
+                    provider bills at its own price */}
+                <Show when={cost() && !model().isFree && !hasByok(model()) && hasPricing()}>
                   <span class="model-preview-label">{language.t("model.preview.label.input")}</span>
                   <span class="model-preview-value">{fmtPrice(cost()!.input)}</span>
                   <span class="model-preview-label">{language.t("model.preview.label.output")}</span>
@@ -163,6 +165,14 @@ export const ModelPreview: Component<Props> = (props) => {
                     </span>
                   </Tooltip>
                   <span class="model-preview-value">{fmtPrice(avg()!)}</span>
+                  <Show when={model().providerID === KILO_GATEWAY_ID}>
+                    <span class="model-preview-price-note">{language.t("model.preview.priceDisclaimer")}</span>
+                  </Show>
+                </Show>
+
+                {/* "Usually": a request the connected key or account cannot serve may fall back to Kilo credits. */}
+                <Show when={hasByok(model())}>
+                  <span class="model-preview-price-note">{language.t("model.preview.byokBilling")}</span>
                 </Show>
 
                 <Show when={isDataCollectedModel(model())}>
