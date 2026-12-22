@@ -844,22 +844,26 @@
 
 ## [7.2.1-rc.22] - 2026-12-22
 
+### Added
+
+- JetBrains now honors organization-managed permissions, including one-time approvals for actions your organization requires you to approve each time. Organization policy notices explain managed permissions, disabled personal access, restricted local credentials, disabled optional telemetry, and organizations that disallow unrestricted mode or require manual approvals, and automatic mode selection is blocked when your organization does not allow it.
+- Organization policy is reflected in the plugin's policy profile selection, account switcher, and Cloud workspace dialog. Unavailable policy profiles block opening a Cloud workspace, and session dollar amounts are hidden when your organization's policy does not allow showing them.
+- The org-switch flow shows clear browser and device approval steps and specific messages for cancelled, expired, denied, rate-limited, or interrupted organization changes.
+- The bundled Kilo Core CLI now applies organization policy in the TUI, including managed permissions and one-time approvals.
+
 ### Fixed
-- fix(cli): claim cloud-synced pre-7.9.0 sessions for verified managed owner by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17526
-- fix(cli): use managed account for remote cloud session clone and bind ingest owner by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17527
+
+- Cloud sessions saved before v7.9.0 now stay with the managed account that owns them, and remote Cloud session clones use the managed account for authentication.
+- The Cloud workspace repository picker now marks public repositories explicitly and the Manage profiles link opens the profile settings for the account you are signed in to.
+- The chat toolbar highlights the active to-do title only while a turn is working.
+- Signing in now retires inactive local Kilo grants instead of leaving the account stuck active, and account profile refresh and recovery handle failures more reliably.
+- Managed-account records created on v7.9.0 with required organizations are repaired and background account refreshes no longer wipe legacy `auth.json` entries needed by other open editor windows.
+- Remote viewer sessions are re-advertised to attached viewers after remote access is re-enabled or reconnects.
+- Commit-message generation now forwards the active model, and expected notification `403` responses are no longer logged as errors.
 
 ### Changed
-- release(jetbrains): v7.2.1-rc.21 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17516
-- docs(mobile): correct organization roles, usage access, and settings rows by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17525
-- docs(custom-models): note CLI enforcement of Disable client BYOK by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17519
-- docs(desktop): cover organization authorization and account policy states by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17517
-- docs(agents): document built-in /review command in agents overview by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17520
-- docs(telemetry): document JetBrains organization-enforced telemetry disablement by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17523
-- docs(gateway): remove retired FIM endpoint references by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17518
-- docs(collaborate): align Teams auto routing and model access docs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17521
-- docs(vscode): correct background agent controls and document sign-out by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17524
-- docs(jetbrains): document organization-managed permission policies by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17522
 
+- Bundled Kilo Core CLI updated to 7.10.0.
 
 ## [7.2.1-rc.21] - 2026-12-21
 
