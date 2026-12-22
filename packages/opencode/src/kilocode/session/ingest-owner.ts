@@ -22,6 +22,11 @@ export function hasIngestOwnerRecord(storage: Storage.Interface, sessionId: stri
   )
 }
 
+export function writeIngestOwner(storage: Storage.Interface, sessionId: string, owner: string) {
+  if (!/^[0-9a-f]{64}$/.test(owner)) return Effect.void
+  return storage.write(key(sessionId), owner).pipe(Effect.ignore)
+}
+
 export const bindIngestOwner = Effect.fnUntraced(function* (
   storage: Storage.Interface,
   sessionId: SessionID,
