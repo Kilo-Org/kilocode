@@ -87,6 +87,15 @@ it.instance(
       expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(1)
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(true)
       expect(yield* readIngestOwner(storage, imported.id)).toBe(owner)
+
+      // Organization-scoped import must never bind a personal ingest owner.
+      const orgImported = yield* CloudSessionImportInProcess.importSession(
+        data,
+        "11111111-1111-4111-8111-111111111111",
+        () => {},
+        owner,
+      )
+      expect(yield* readIngestOwner(storage, orgImported.id)).toBeUndefined()
     }),
   { git: true },
 )
@@ -201,10 +210,55 @@ it.instance(
       }).pipe(Effect.flip)
       expect(missingCut).toBeInstanceOf(CloudSessionImportInProcess.CutNotFound)
 
-      // 3. Managed account inactive -> Unauthorized; upstream 404 -> Upstream(404).
-      spyOn(serveAccount, "readSessions").mockRejectedValueOnce(new AccountError("Signed out", "inactive"))
-      const unauth = yield* CloudSessionImportInProcess.importSessionWithoutRestore("ses_remote_src").pipe(Effect.flip)
-      expect(unauth).toBeInstanceOf(CloudSessionImportInProcess.Unauthorized)
+      // 3. Managed account auth refusals -> Unauthorized; org-scoped read -> Upstream(403); upstream 404 -> Upstream(404).
+      for (const reason of [
+        "inactive",
+        "reconnect_required",
+        "organization_access_blocked",
+        "account_mismatch",
+      ] as const) {
+        spyOn(serveAccount, "readSessions").mockRejectedValueOnce(new AccountError("Refused", reason))
+        const err = yield* CloudSessionImportInProcess.importSessionWithoutRestore("ses_remote_src").pipe(Effect.flip)
+        expect(err).toBeInstanceOf(CloudSessionImportInProcess.Unauthorized)
+      }
+
+      const sessionsBeforeOrg = (yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).length
+      spyOn(serveAccount, "readSessions").mockResolvedValueOnce({
+        results: [
+          { status: 200, data: trpcExport },
+          { status: 200, data: trpcDiff },
+        ],
+        organization: "11111111-1111-4111-8111-111111111111",
+        owner: ownerHash,
+        check: () => {},
+      })
+      const orgRefused = yield* CloudSessionImportInProcess.importSessionWithoutRestore("ses_remote_src").pipe(
+        Effect.flip,
+      )
+      expect(orgRefused).toBeInstanceOf(CloudSessionImportInProcess.Upstream)
+      if (orgRefused instanceof CloudSessionImportInProcess.Upstream) {
+        expect(orgRefused.status).toBe(403)
+      }
+      expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toHaveLength(sessionsBeforeOrg)
+
+      // 4. Post-commit AccountChanged rolls back both session row and ingest owner record.
+      let checks = 0
+      spyOn(serveAccount, "readSessions").mockResolvedValueOnce({
+        results: [
+          { status: 200, data: trpcExport },
+          { status: 200, data: trpcDiff },
+        ],
+        organization: null,
+        owner: ownerHash,
+        check: () => {
+          if (++checks === 3) throw new AccountError("Switched", "inactive")
+        },
+      })
+      const rolledBack = yield* CloudSessionImportInProcess.importSessionWithoutRestore("ses_remote_src").pipe(
+        Effect.flip,
+      )
+      expect(rolledBack).toBeInstanceOf(CloudSessionImportInProcess.AccountChanged)
+      expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toHaveLength(sessionsBeforeOrg)
 
       spyOn(serveAccount, "readSessions").mockResolvedValueOnce({
         results: [

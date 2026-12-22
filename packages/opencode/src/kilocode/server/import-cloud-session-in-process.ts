@@ -129,10 +129,12 @@ export namespace CloudSessionImportInProcess {
     })
 
     const org = yield* organization
+    // Only personal sessions (org === null) bind a personal ingest owner, matching Session.createNext.
+    const bound = org === null ? owner : undefined
     yield* checkCurrent
     const imported = yield* Effect.gen(function* () {
       yield* Visibility.remember(storage, session.id, org)
-      if (owner) yield* writeIngestOwner(storage, session.id, owner)
+      if (bound) yield* writeIngestOwner(storage, session.id, bound)
       yield* events.publish(
         Session.Event.Created,
         { sessionID: session.id, info: session },
@@ -155,7 +157,7 @@ export namespace CloudSessionImportInProcess {
         Effect.gen(function* () {
           // The rolled-back session must not keep the scope or owner remembered before its transaction.
           yield* Visibility.forget(storage, session.id)
-          if (owner) yield* forgetIngestOwner(storage, session.id)
+          if (bound) yield* forgetIngestOwner(storage, session.id)
           const error = Cause.squash(cause)
           if (error instanceof AccountChanged || error instanceof Internal) return yield* error
           log.error("cloud session import failed", {
@@ -240,7 +242,7 @@ export namespace CloudSessionImportInProcess {
       const sessions = yield* Session.Service
       const storage = yield* Storage.Service
       yield* sessions.remove(session.id).pipe(Effect.ignore)
-      if (owner) yield* forgetIngestOwner(storage, session.id)
+      if (owner && organization === null) yield* forgetIngestOwner(storage, session.id)
       return yield* Effect.failCause(current.cause)
     }
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
@@ -249,7 +251,14 @@ export namespace CloudSessionImportInProcess {
 
   function readFailure(err: unknown) {
     if (err instanceof AccountError) {
-      if (err.reason === "inactive" || err.reason === "denied" || err.reason === "not_available_in_this_mode")
+      if (
+        err.reason === "inactive" ||
+        err.reason === "denied" ||
+        err.reason === "not_available_in_this_mode" ||
+        err.reason === "reconnect_required" ||
+        err.reason === "organization_access_blocked" ||
+        err.reason === "account_mismatch"
+      )
         return new Unauthorized()
     }
     log.error("cloud session import failed", { route: "cloud/session/import", stage: "fetch", error: name(err) })
@@ -273,6 +282,12 @@ export namespace CloudSessionImportInProcess {
         try: () => serveAccount.readSessions(queries, AbortSignal.timeout(30_000)),
         catch: readFailure,
       })
+
+      if (read.organization !== null) {
+        return yield* Effect.fail(
+          new Upstream({ status: 403, error: "Organization sessions cannot be cloned to the personal relay" }),
+        )
+      }
 
       const messages = read.results.at(0)
       const diff = read.results.at(1)
