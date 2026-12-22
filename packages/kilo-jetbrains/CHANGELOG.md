@@ -842,6 +842,34 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.21] - 2026-12-22
+
+### Added
+- feat(telemetry): track structured client flow failure events in kilo-telemetry by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17505
+- feat(jetbrains): honor managed permissions and one-time approvals by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17483
+- feat(env): onboard docs Vercel env vars into centralized env-config by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17508
+- feat(cli): handle organization policy in TUI by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17509
+
+### Fixed
+- fix(account): repair v7.9.0 required-org records and stop wiping auth.json on refresh by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17494
+- fix(jetbrains): show active to-do title only while working by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17498
+- fix(auth): retire inactive local grants on login and expose VS Code sign-out by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17500
+- fix(vscode,cli): silence notifications 403 and forward active model to commit-message by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17501
+- fix(auth): serialize in-process account lock in FIFO order and improve VS Code profile loading/recovery by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17504
+- fix(remote): re-advertise attached viewer sessions after remote re-enable by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17507
+- fix(jetbrains): show public repository hint and scope profile links by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17506
+
+### Changed
+- release(jetbrains): v7.2.1-rc.20 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17481
+- docs(gateway): correct profile auth and Responses API stateful field limits by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17488
+- docs(kilo-docs): document organization policy restrictions for local credentials and permissions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17491
+- docs(collaborate): document self-serve Enterprise seat pricing by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17487
+- docs: include XDG state and sandbox dirs in full local reset by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17490
+- docs: remove Unbound provider page and navigation link by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17485
+- docs(cli): document kilo worktree command and subcommands by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17450
+- docs(kilo-docs): document UTS loopback-only RFC 7591 dynamic client registration by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17503
+
+
 ## [7.2.1-rc.20] - 2026-12-20
 
 ### Added
