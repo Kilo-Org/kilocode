@@ -8,6 +8,8 @@ import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.model.PromptAttachment
+import ai.kilocode.client.session.ui.ConnectionPanel
+import ai.kilocode.client.session.ui.account.AccountChoice
 import ai.kilocode.client.session.ui.account.SessionAccountOverlay
 import ai.kilocode.client.session.ui.prompt.PromptPanel
 import ai.kilocode.client.testing.FakeAppRpcApi
@@ -31,6 +33,7 @@ import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloCliExit
 import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
@@ -433,6 +436,137 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test moved to v2 connection offers restore steps instead of retry`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        val urls = mutableListOf<String>()
+        open(
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+            browse = { urls += it },
+        )
+        app._state.value = app.state.value.copy(
+            status = KiloAppStatusDto.ERROR,
+            errors = listOf(LoadErrorDto(resource = "connection", status = KiloCliExit.MOVED_TO_V2)),
+        )
+        waitFor("The moved-to-v2 banner was not shown") { edt {
+            visible(failureBanner()) &&
+                failureBanner().text == KiloBundle.message("session.connection.movedToV2")
+        } }
+        edt {
+            assertTrue(visible(restore()))
+            assertFalse(visible(retry()))
+            assertTrue(visible(account()))
+            assertBannerLayout(failureBanner(), restore())
+            restore().doClick()
+        }
+        assertEquals(listOf(ConnectionPanel.RESTORE_URL), urls)
+    }
+
+    fun `test account switch with null profile clears switching state`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(profile = null)
+        open(list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") })
+        ready()
+        edt { account().activate(AccountChoice(null, "Personal Account")) }
+        waitFor("The account switch did not clear its switching state") { edt {
+            appRpc.organizationAttempts.get() == 1 && account().pickerEnabled()
+        } }
+    }
+
+    fun `test stale account switch refusal does not overwrite a newer identity`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        val gate = CompletableDeferred<Unit>()
+        appRpc.organizationGate = gate
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "Old organization refusal",
+        ))
+        val calls = AtomicInteger()
+        open(
+            load = {
+                calls.incrementAndGet()
+                profiles
+            },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+        ready()
+        edt { account().activate(AccountChoice("org-2", "Other")) }
+        waitFor("The account switch did not start") { appRpc.organizationAttempts.get() == 1 }
+        app._state.value = app.state.value.copy(profile = ProfileDto("next@example.com", currentOrgId = "org-2"))
+        waitFor("The new identity profiles did not load") { calls.get() == 2 && edt { profile().isEnabled } }
+        gate.complete(Unit)
+        waitFor("The stale account switch did not finish") { appRpc.orgSelections.size == 1 }
+        coroutines.drain()
+        edt {
+            assertFalse(banner().isVisible)
+            assertTrue(account().pickerEnabled())
+            assertNull(requireNotNull(dialog).validationForTest())
+        }
+    }
+
+    fun `test refused switch from Personal keeps creation enabled and authorizes the refused organization`() {
+        signIn(org = null)
+        appRpc.fakeProfile = ProfileDto(scope.account)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "Authorize Acme",
+        ))
+        open()
+        ready()
+        edt {
+            assertTrue(okButton().isEnabled)
+            account().activate(AccountChoice(scope.organizationID, "Acme"))
+        }
+        waitFor("The switch refusal notice was not shown") { edt {
+            visible(banner()) && banner().text == "Authorize Acme" && authorize().isEnabled
+        } }
+        edt {
+            assertTrue(okButton().isEnabled)
+            assertTrue(account().pickerEnabled())
+            assertNull(requireNotNull(dialog).validationForTest())
+        }
+        appRpc.organizationResult = null
+        appRpc.orgProfiles[scope.organizationID] = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.publishAccountState = true
+        edt { authorize().doClick() }
+        waitFor("The refused organization was not authorized") {
+            appRpc.orgSelections == listOf(scope.organizationID, scope.organizationID) &&
+                edt { !banner().isVisible }
+        }
+    }
+
+    fun `test refused organization switch authorizes the refused target organization`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        appRpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(
+            resource = "organization",
+            status = 400,
+            detail = "Authorize Beta",
+        ))
+        open(list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") })
+        ready()
+        edt { account().activate(AccountChoice("org-2", "Beta")) }
+        waitFor("The switch refusal notice was not shown") { edt {
+            visible(banner()) && banner().text == "Authorize Beta" && authorize().isEnabled
+        } }
+        edt {
+            assertTrue(okButton().isEnabled)
+            assertTrue(account().pickerEnabled())
+        }
+        appRpc.organizationResult = null
+        appRpc.orgProfiles["org-2"] = ProfileDto(scope.account, currentOrgId = "org-2")
+        appRpc.publishAccountState = true
+        edt { authorize().doClick() }
+        waitFor("The refused target organization was not authorized") {
+            appRpc.orgSelections == listOf("org-2", "org-2") &&
+                edt { !banner().isVisible }
+        }
+    }
+
     fun `test saved additional repositories keep the dialog loading until applied`() {
         val gate = CompletableDeferred<Unit>()
         val extra = repo(1, "extra")
@@ -445,7 +579,8 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         )
         edt { prompt().setText("Create cloud workspace") }
         waitFor("The banner and creation should stay loading while saved preferences load") { edt {
-            visible(progressBanner()) &&
+            selection.additionalReads.isNotEmpty() &&
+                visible(progressBanner()) &&
                 progressBanner().text == KiloBundle.message("session.connection.connecting") &&
                 !profile().isEnabled && !okButton().isEnabled
         } }
@@ -458,6 +593,36 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             assertEquals(KiloBundle.message("hosted.workspace.connection.connected"), progressBanner().text)
             assertTrue(progressBanner().isVisible)
         }
+    }
+
+    fun `test saved additional repositories are not restored again after the user clears them`() {
+        val extra = repo(1, "extra")
+        selection.additional = HostedRepositorySelection(scope, "installation", listOf(extra))
+        signIn()
+        val calls = AtomicInteger()
+        open(
+            load = {
+                calls.incrementAndGet()
+                profiles
+            },
+            list = { HostedWorkspaceRepositoryPageDto(listOf(extra), "installation") },
+        )
+        ready()
+        waitFor("Saved additional repositories were not restored") { edt { checked() == listOf(extra) } }
+        edt {
+            toggle(extra)
+            assertEmpty(checked())
+        }
+        app._state.value = app.state.value.copy(status = KiloAppStatusDto.LOADING)
+        waitFor("The loading banner did not appear") { edt {
+            visible(progressBanner()) &&
+                progressBanner().text == KiloBundle.message("session.connection.connecting")
+        } }
+        app._state.value = app.state.value.copy(status = KiloAppStatusDto.READY)
+        waitFor("Profiles did not reload after reconnecting") { calls.get() == 2 && edt {
+            profile().isEnabled && prompt().isSendEnabled
+        } }
+        edt { assertEmpty(checked()) }
     }
 
     fun `test saved additional repositories keep loading while the catalog verifies`() {
@@ -2015,13 +2180,17 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
 
     @RequiresEdt
     private fun failureBanner(): EditorNotificationPanel = banners()
-        .single { it.findLabelByName(KiloBundle.message("session.connection.retry")) != null }
+        .single {
+            it.findLabelByName(KiloBundle.message("session.connection.retry")) != null ||
+                it.findLabelByName(KiloBundle.message("session.connection.movedToV2.restore")) != null
+        }
 
     @RequiresEdt
     private fun progressBanner(): EditorNotificationPanel = banners()
         .single {
             it.findLabelByName(KiloBundle.message("hosted.workspace.dialog.profile.authorize")) == null &&
-                it.findLabelByName(KiloBundle.message("session.connection.retry")) == null
+                it.findLabelByName(KiloBundle.message("session.connection.retry")) == null &&
+                it.findLabelByName(KiloBundle.message("session.connection.movedToV2.restore")) == null
         }
 
     @RequiresEdt
@@ -2032,6 +2201,11 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
     @RequiresEdt
     private fun retry(): HyperlinkLabel = requireNotNull(
         failureBanner().findLabelByName(KiloBundle.message("session.connection.retry")),
+    )
+
+    @RequiresEdt
+    private fun restore(): HyperlinkLabel = requireNotNull(
+        failureBanner().findLabelByName(KiloBundle.message("session.connection.movedToV2.restore")),
     )
 
     @RequiresEdt

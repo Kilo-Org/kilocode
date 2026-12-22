@@ -41,6 +41,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
     private val rows = linkedMapOf<Long, HostedWorkspaceRepositoryDto>()
     private val selected = linkedMapOf<Long, HostedWorkspaceRepositoryDto>()
     private var restorePending: HostedRepositorySelection? = null
+    private val consumed = mutableSetOf<HostedWorkspaceRepositoryRequestDto>()
     private val status = JBLabel()
     private val reset = hoverTextButton(KiloBundle.message("hosted.workspace.repositories.reset")) { clear() }
     private val more = hoverTextButton(KiloBundle.message("hosted.workspace.repositories.more")) {
@@ -105,6 +106,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
     @RequiresEdt
     private fun toggle(repo: HostedWorkspaceRepositoryDto) {
         if (!checkScope() || repo.fullName.equals(scope?.primaryRepo, ignoreCase = true)) return
+        scope?.let(consumed::add)
         restorePending = null
         if (selected.remove(repo.id) != null) {
             if (selected.isEmpty() && restoredPin != null) {
@@ -171,16 +173,24 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
     @RequiresEdt
     fun restore(saved: HostedRepositorySelection?) {
         val now = current() ?: return
-        if (saved == null || saved.scope != now) return
+        if (saved == null || saved.scope != now || now in consumed) return
         if (selected.isNotEmpty() || restoredPin != null) return
         val repos = saved.repositories.filterNot { it.fullName.equals(now.primaryRepo, ignoreCase = true) }
         val pin = saved.integrationID.takeIf { it.isNotBlank() } ?: return
         if (repos.isEmpty()) return
+        consumed.add(now)
         restorePending = null
         if (pending != null) {
             restorePending = saved
             return
         }
+        applyRestore(saved, now)
+    }
+
+    @RequiresEdt
+    private fun applyRestore(saved: HostedRepositorySelection, now: HostedWorkspaceRepositoryRequestDto) {
+        val repos = saved.repositories.filterNot { it.fullName.equals(now.primaryRepo, ignoreCase = true) }
+        val pin = saved.integrationID
         if (integration == pin) {
             repos.forEach { selected[it.id] = it }
             syncSelection()
@@ -203,6 +213,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
     @RequiresEdt
     private fun clear() {
         if (!checkScope()) return
+        scope?.let(consumed::add)
         if (selected.isEmpty()) return
         restorePending = null
         selected.clear()
@@ -242,7 +253,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
                 }
                 restorePending?.let {
                     restorePending = null
-                    if (it.scope == scope && selected.isEmpty() && restoredPin == null) restore(it)
+                    if (it.scope == scope && selected.isEmpty() && restoredPin == null) applyRestore(it, scope)
                 }
                 render()
                 changed()

@@ -5,12 +5,15 @@ import ai.kilocode.client.session.controller.SessionControllerEvent.AccountOverl
 import ai.kilocode.client.session.controller.SessionControllerTestBase
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.ui.FilledBadgeIcon
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileOrganizationDto
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.ui.popup.PopupRelativePosition
 import com.intellij.ui.awt.AnchoredPoint
+import javax.swing.JPanel
 
 @Suppress("UnstableApiUsage")
 class SessionAccountOverlayTest : SessionControllerTestBase() {
@@ -387,15 +390,40 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         assertEquals(listOf<String?>(null), selected)
     }
 
-    fun `test account popup grows left from the right aligned account control`() {
+    fun `test account popup options anchor right edge below the account control`() {
+        val anchor = JPanel()
         edt {
-            assertEquals(
-                SessionAccountOverlay.PopupPlacement(
-                    AnchoredPoint.Anchor.BOTTOM_RIGHT,
-                    AnchoredPoint.Anchor.TOP_RIGHT,
-                ),
-                panel.popupPlacement(),
-            )
+            val options = panel.popupOptions(anchor)
+            assertSame(anchor, options.point.component)
+            assertEquals(AnchoredPoint.Anchor.BOTTOM_RIGHT, options.point.anchor)
+            assertEquals(PopupRelativePosition.BOTTOM, options.relative)
+            assertEquals(AnchoredPoint.Anchor.TOP_RIGHT, options.popupAnchor)
+            assertEquals(UiStyle.Gap.SM, options.gap)
+            assertNotNull(options.builder())
+        }
+    }
+
+    fun `test open account popup refreshes choices and selection when profile changes`() {
+        val acme = org("org_1", "Acme")
+        val beta = org("org_2", "Beta")
+        show(snap(profile(organizations = listOf(acme), currentOrgId = null)))
+        try {
+            edt { panel.openAccountPopup() }
+            edt {
+                assertEquals(listOf("Personal Account", "Acme"), panel.accountPopupTitles())
+                assertEquals(0, panel.accountPopupSelectedIndex())
+            }
+            show(snap(profile(
+                organizations = listOf(acme, beta),
+                currentOrgId = "org_2",
+                hasPersonalAccount = false,
+            )))
+            edt {
+                assertEquals(listOf("Acme", "Beta"), panel.accountPopupTitles())
+                assertEquals(1, panel.accountPopupSelectedIndex())
+            }
+        } finally {
+            edt { panel.closeAccountPopup() }
         }
     }
 

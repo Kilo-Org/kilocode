@@ -10,6 +10,7 @@ import ai.kilocode.client.app.HostedScope
 import ai.kilocode.client.app.hostedScope
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.session.controller.SessionControllerEvent
+import ai.kilocode.client.session.ui.ConnectionPanel
 import ai.kilocode.client.session.ui.account.SessionAccountOverlay
 import ai.kilocode.client.settings.profile.UserProfileConfigurable
 import ai.kilocode.client.ui.UiStyle
@@ -123,6 +124,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     private data class AccountTarget(val org: String?)
 
+    private data class Refusal(val org: String?, val message: String)
+
     // An empty prompt creates an empty workspace; sessions are created from the editor instead.
     override val allowEmptyPrompt: Boolean get() = true
 
@@ -162,6 +165,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var loadedFor: Pair<String, String?>? = null
     private var live = link(app.state.value)
     private var accountTarget: AccountTarget? = null
+    private var refusal: Refusal? = null
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val ready: Boolean get() = super.ready && connected() && profilesReady() && !repositories.restoring() && !repositories.blocked && hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
@@ -189,7 +193,14 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     }
     private val failure = EditorNotificationPanel(EditorNotificationPanel.Status.Error).apply {
         isVisible = false
-        createActionLabel(KiloBundle.message("session.connection.retry")) { retryConnection() }
+    }
+    private val restore = failure.createActionLabel(KiloBundle.message("session.connection.movedToV2.restore")) {
+        browse(ConnectionPanel.RESTORE_URL)
+    }.apply {
+        isVisible = false
+    }
+    private val retry = failure.createActionLabel(KiloBundle.message("session.connection.retry")) {
+        retryConnection()
     }
     private val progress = EditorNotificationPanel(EditorNotificationPanel.Status.Info).apply {
         isVisible = false
@@ -202,13 +213,13 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         profile = ::openProfile,
     )
     private val accountSlot = Align(account, HAlign.FIT, VAlign.CENTER).apply {
-        border = JBUI.Borders.emptyLeft(UiStyle.Gap.md())
+        border = JBUI.Borders.emptyLeft(UiStyle.Gap.MD)
         isVisible = false
     }
     private val banners = BorderLayoutPanel().andTransparent().apply {
         addToCenter(Stack.vertical().next(authorization).next(failure).next(progress))
         addToRight(accountSlot)
-        border = JBUI.Borders.emptyBottom(UiStyle.Gap.pad())
+        border = JBUI.Borders.emptyBottom(UiStyle.Gap.PAD)
         isVisible = false
     }
     private val authorize = authorization.createActionLabel(KiloBundle.message("hosted.workspace.dialog.profile.authorize")) {
@@ -336,8 +347,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private fun selectAccount(org: String?) {
         val next = AccountTarget(org)
         if (accountTarget == next) return
+        val requested = identity()
         accountTarget = next
+        refusal = null
         syncBanners()
+        syncValidation()
         scope.launch {
             val result = try {
                 app.setOrganization(org)
@@ -348,16 +362,18 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 null
             }
             ui {
-                val settled = result != null && !result.superseded && result.error == null &&
-                    result.profile?.currentOrgId == next.org
-                if ((settled || result == null || result.superseded || result.error != null) && accountTarget == next) {
-                    accountTarget = null
+                val current = accountTarget === next
+                if (current) accountTarget = null
+                if (!current || identity() != requested) {
+                    syncBanners()
+                    syncValidation()
+                    return@ui
                 }
-                val refusal = result?.error?.takeIf { it.resource == "organization" }
-                if (refusal != null) {
-                    val message = refusal.detail?.takeIf { it.isNotBlank() }
+                val refused = result?.error?.takeIf { it.resource == "organization" }
+                if (refused != null) {
+                    val message = refused.detail?.takeIf { it.isNotBlank() }
                         ?: KiloBundle.message("profile.notice.switchUnavailable")
-                    profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
+                    refusal = Refusal(org, message)
                 }
                 syncBanners()
                 syncValidation()
@@ -405,7 +421,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     @RequiresEdt
     private fun reauthorize() {
         val requested = identity() ?: return
-        val org = requested.second ?: return
+        val active = activeAuth()
+        val refused = activeRefusal()
+        val org = if (active != null) requested.second else refused?.org
+        if (active == null && refused == null) return
+        if (active != null && org == null) return
         if (!authorize.isEnabled) return
         authorize.isEnabled = false
         scope.launch {
@@ -420,27 +440,56 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             ui {
                 authorize.isEnabled = true
                 if (identity() != requested) return@ui
-                val refusal = result?.error?.takeIf { it.resource == "organization" }
-                if (refusal != null) {
-                    val message = refusal.detail?.takeIf { it.isNotBlank() }
-                        ?: profiles.error?.message?.takeIf { it.isNotBlank() }
-                        ?: KiloBundle.message("hosted.workspace.profiles.failed")
-                    profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
+                val orgRefusal = result?.error?.takeIf { it.resource == "organization" }
+                if (orgRefusal != null) {
+                    val message = orgRefusal.detail?.takeIf { it.isNotBlank() }
+                        ?: active?.message?.takeIf { it.isNotBlank() }
+                        ?: refused?.message?.takeIf { it.isNotBlank() }
+                        ?: if (active != null) KiloBundle.message("hosted.workspace.profiles.failed")
+                        else KiloBundle.message("profile.notice.switchUnavailable")
+                    if (active != null) {
+                        profiles = profiles.copy(error = HostedFailureDto("organization_sign_in_required", message))
+                    } else {
+                        refusal = Refusal(org, message)
+                    }
                     syncBanners()
                     syncValidation()
                     return@ui
                 }
                 if (result == null || result.superseded) return@ui
-                repositories.retry()
-                reloads.tryEmit(Unit)
+                if (active != null) {
+                    refusal = null
+                    repositories.retry()
+                    reloads.tryEmit(Unit)
+                    return@ui
+                }
+                refusal = null
+                syncBanners()
+                syncValidation()
+                if (identity() == requested && org == requested.second) {
+                    repositories.retry()
+                    reloads.tryEmit(Unit)
+                }
             }
         }
+    }
+
+    private fun activeAuth() = profiles.error?.takeIf {
+        it.code == "organization_sign_in_required" && connected() && !loading &&
+            loadedFor == identity() && identity()?.second != null
+    }
+
+    private fun activeRefusal() = refusal?.takeIf {
+        connected() && !loading && loadedFor == identity()
     }
 
     @RequiresEdt
     private fun syncBanners() {
         val active = live
         val ready = connected()
+        val profile = app.state.value.profile
+        if (refusal != null && (profile == null || profile.currentOrgId == refusal?.org)) refusal = null
+        if (accountTarget != null && profile?.currentOrgId == accountTarget?.org) accountTarget = null
         val error = when {
             active.status == KiloAppStatusDto.ERROR -> KiloBundle.message(
                 if (active.moved) "session.connection.movedToV2" else "session.connection.error.app",
@@ -450,12 +499,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 KiloBundle.message("hosted.workspace.profiles.failed")
             else -> null
         }
-        val auth = profiles.error?.takeIf {
-            it.code == "organization_sign_in_required" && ready && !loading &&
-                loadedFor == identity() && identity()?.second != null
+        val auth = activeAuth() ?: activeRefusal()?.let {
+            HostedFailureDto("organization_sign_in_required", it.message)
         }
-        val profile = app.state.value.profile
-        if (accountTarget != null && profile?.currentOrgId == accountTarget?.org) accountTarget = null
+        val moved = active.status == KiloAppStatusDto.ERROR && active.moved
+        setFailureActions(moved)
         val accountShown = profile != null
         if (accountShown) {
             account.onEvent(
@@ -512,11 +560,23 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     }
 
     @RequiresEdt
+    private fun setFailureActions(moved: Boolean) {
+        if (retry.isVisible != !moved) {
+            retry.isVisible = !moved
+            restore.isVisible = moved
+            failure.revalidate()
+            failure.repaint()
+        }
+    }
+
+    @RequiresEdt
     private fun setBanner(panel: EditorNotificationPanel, message: String?) {
-        if (message != null && panel.text != message) panel.text = message
+        val changed = message != null && panel.text != message
+        if (changed) panel.text = message
         val shown = message != null
-        if (panel.isVisible != shown) {
-            panel.isVisible = shown
+        val visible = panel.isVisible != shown
+        if (visible) panel.isVisible = shown
+        if (changed || visible) {
             panel.revalidate()
             panel.repaint()
             panel.parent?.revalidate()
@@ -526,10 +586,13 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     @RequiresEdt
     private fun syncAuthorization(info: HostedFailureDto?) {
-        info?.message?.takeIf { it.isNotBlank() }?.let(authorization::text)
+        val next = info?.message?.takeIf { it.isNotBlank() }
+        val changed = next != null && authorization.text != next
+        if (changed) authorization.text = next
         val shown = info != null
-        if (authorization.isVisible != shown) {
-            authorization.isVisible = shown
+        val visible = authorization.isVisible != shown
+        if (visible) authorization.isVisible = shown
+        if (changed || visible) {
             authorization.revalidate()
             authorization.repaint()
             authorization.parent?.revalidate()
