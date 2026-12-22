@@ -43,27 +43,28 @@ export function organizationRequired(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ) {
   if (env.KILO_ORG_ID || account.organizationRequired?.()) return true
-  return entries.some((entry) => {
-    const kilo = entry.type === "document" ? entry.info.providers?.kilo : undefined
-    if (!kilo) return false
-    const baseURL = kilo.settings?.baseURL
-    return (
-      Boolean(kilo.settings?.kilocodeOrganizationId) ||
-      (typeof baseURL === "string" && Boolean(KiloServer.organizationFromUrl(baseURL))) ||
-      [kilo.headers, ...Object.values(kilo.models ?? {}).map((model) => model.headers)].some((headers) =>
+  const configs = entries.flatMap((entry) => (entry.type === "document" ? [entry.info.providers?.kilo ?? {}] : []))
+  // Later documents win, so a project can reset an organization that the global config names.
+  const settings: Record<string, unknown> = Object.assign({}, ...configs.map((kilo) => kilo.settings))
+  return (
+    Boolean(settings.kilocodeOrganizationId) ||
+    (typeof settings.baseURL === "string" && Boolean(KiloServer.organizationFromUrl(settings.baseURL))) ||
+    configs
+      .flatMap((kilo) => [kilo.headers, ...Object.values(kilo.models ?? {}).map((model) => model.headers)])
+      .some((headers) =>
         Object.keys(headers ?? {}).some((name) => name.toLowerCase() === KiloHeaders.HEADER_ORGANIZATION.toLowerCase()),
       )
-    )
-  })
+  )
 }
 
 /**
  * Core resolves the model again for every retry and continuing step, and the new model carries the identity of that
  * moment. Remember who a session's execution started as, so signing in or out midway cannot resend its prompt
- * across the anonymous boundary.
+ * across the anonymous boundary. Requests outside an execution, such as a new title, are decisions of their own.
  */
 export const executionFence = Effect.fnUntraced(function* (events: EventDomain) {
   const started = new Map<string, string>()
+  const running = new Set<string>()
   yield* events
     .subscribe({
       types: [
@@ -74,7 +75,13 @@ export const executionFence = Effect.fnUntraced(function* (events: EventDomain) 
       ],
     })
     .pipe(
-      Stream.runForEach((event) => Effect.sync(() => started.delete(event.data.sessionID))),
+      Stream.runForEach((event) =>
+        Effect.sync(() => {
+          started.delete(event.data.sessionID)
+          if (event.type === "session.execution.started") running.add(event.data.sessionID)
+          if (event.type !== "session.execution.started") running.delete(event.data.sessionID)
+        }),
+      ),
       Effect.ignore,
       Effect.forkScoped({ startImmediately: true }),
     )
@@ -84,8 +91,11 @@ export const executionFence = Effect.fnUntraced(function* (events: EventDomain) 
       if (prepared !== identity) return false
       if (sessionID === null) return true
       const first = started.get(sessionID)
-      if (first === undefined) started.set(sessionID, identity)
-      return first === undefined || first === identity || (first !== ANONYMOUS && identity !== ANONYMOUS)
+      if (first === undefined || !running.has(sessionID)) {
+        started.set(sessionID, identity)
+        return true
+      }
+      return first === identity || (first !== ANONYMOUS && identity !== ANONYMOUS)
     },
   }
 })

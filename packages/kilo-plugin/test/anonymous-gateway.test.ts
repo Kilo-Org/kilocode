@@ -6,6 +6,7 @@ import { Model as ModelService } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
+import { AbsolutePath } from "@opencode/core/schema"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -14,7 +15,7 @@ import { Effect, Exit, Schema, type Layer, type Scope } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
-import { ACCOUNT_CHANGED, registerCatalog, type ManagedStatusSnapshot } from "../src/gateway/managed-helpers"
+import { ACCOUNT_CHANGED, managedCatalogSnapshot, type ManagedStatusSnapshot } from "../src/gateway/managed-helpers"
 import { KiloManagedGatewayPlugin, ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 
 const it = testEffect(PluginTestLayer)
@@ -111,6 +112,7 @@ function fixture() {
             method: "POST",
             headers: {
               "content-type": "application/json",
+              "x-opencode-session-id": "ses_anonymous_fixture",
               "x-api-key": "configured-secret",
               cookie: "session=configured-secret",
               "proxy-authorization": "Basic configured-secret",
@@ -123,7 +125,7 @@ function fixture() {
           }),
         )
     })
-    return { rpc, models, send, account }
+    return { rpc, models, send, account, host }
   })
   return { server, state, start }
 }
@@ -287,14 +289,51 @@ for (const [name, kilo] of Object.entries({
     }),
   )
 
+scenario("a project can reset the organization of the global config", {}, (site) =>
+  Effect.gen(function* () {
+    const config = yield* Config.Test
+    yield* config.setEntries(
+      [organization, null].map(
+        (kilocodeOrganizationId) =>
+          new Document({
+            type: "document",
+            info: Schema.decodeUnknownSync(Info)({ providers: { kilo: { settings: { kilocodeOrganizationId } } } }),
+          }),
+      ),
+    )
+    const { rpc } = yield* site.start
+    expect(yield* rpc.models({})).toHaveLength(3)
+  }),
+)
+
+scenario("requests outside an execution follow the live account", {}, (site) =>
+  Effect.gen(function* () {
+    const { rpc, send } = yield* site.start
+    yield* rpc.models({})
+    yield* (yield* send("kilo-auto/free"))()
+    site.state.status = signedIn
+    yield* rpc.models({})
+    yield* (yield* send("kilo-auto/free"))()
+    expect(site.state.turns.map((turn) => turn.authorization)).toEqual(["Bearer anonymous", "Bearer minted"])
+  }),
+)
+
 scenario("signing out drops the account catalog in every Location", {}, (site) =>
   Effect.gen(function* () {
     site.state.status = signedIn
-    const { rpc, account } = yield* site.start
+    const { rpc, account, host } = yield* site.start
     yield* rpc.models({})
-    const dropped: string[] = []
-    yield* registerCatalog(account, Effect.sync(() => void dropped.push("peer")))
+    const other = { ...host.location, directory: AbsolutePath.make("/fixture/other") }
+    yield* KiloManagedGatewayPlugin.effect({
+      ...host,
+      location: other,
+      rpc: Object.assign(() => host.rpc(KiloGatewayRpc.Definition), {
+        register: () => Effect.succeed({ events: { emit: () => Effect.void } }),
+      }) as unknown as typeof host.rpc,
+    }).pipe(Effect.provideService(ManagedAccount, account))
+    for (let i = 0; i < 100 && !managedCatalogSnapshot(other); i++) yield* Effect.sleep("10 millis")
+    expect(managedCatalogSnapshot(other)?.version).toBe("version-one")
     yield* rpc["auth.logout"]({})
-    expect(dropped).toEqual(["peer"])
+    expect(managedCatalogSnapshot(other)).toBeUndefined()
   }),
 )
