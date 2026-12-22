@@ -56,11 +56,19 @@ it.instance(
     Effect.gen(function* () {
       yield* seedProject
       const { directory } = yield* TestInstance
+      const owner = createHash("sha256").update("fixture-owner").digest("hex")
+      const storage = yield* Storage.Service
       const changedAccount = Object.assign(new Error("account changed"), { reason: "inactive" })
+      const ownersBefore = (yield* storage.list(["session-ingest-owner"])).length
       let checks = 0
-      const exit = yield* CloudSessionImportInProcess.importSession(data, null, () => {
-        if (++checks === 2) throw changedAccount
-      }).pipe(Effect.exit)
+      const exit = yield* CloudSessionImportInProcess.importSession(
+        data,
+        null,
+        () => {
+          if (++checks === 2) throw changedAccount
+        },
+        owner,
+      ).pipe(Effect.exit)
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(CloudSessionImportInProcess.AccountChanged)
       expect(checks).toBe(2)
       const { db } = yield* Database.Service
@@ -68,20 +76,25 @@ it.instance(
         expect(yield* db.select().from(table).all().pipe(Effect.orDie)).toEqual([])
       }
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(false)
+      expect(yield* storage.list(["session-ingest-owner"])).toHaveLength(ownersBefore)
 
       checks = 0
-      const changed = yield* CloudSessionImportInProcess.importSession(data, null, () => {
-        if (++checks === 3) throw changedAccount
-      }).pipe(Effect.flip)
+      const changed = yield* CloudSessionImportInProcess.importSession(
+        data,
+        null,
+        () => {
+          if (++checks === 3) throw changedAccount
+        },
+        owner,
+      ).pipe(Effect.flip)
       expect(changed).toBeInstanceOf(CloudSessionImportInProcess.AccountChanged)
       expect(checks).toBe(3)
       for (const table of [SessionTable, MessageTable, PartTable]) {
         expect(yield* db.select().from(table).all().pipe(Effect.orDie)).toEqual([])
       }
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(false)
+      expect(yield* storage.list(["session-ingest-owner"])).toHaveLength(ownersBefore)
 
-      const owner = createHash("sha256").update("fixture-owner").digest("hex")
-      const storage = yield* Storage.Service
       const imported = yield* CloudSessionImportInProcess.importSession(data, null, () => {}, owner)
       expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toMatchObject([{ id: imported.id }])
       expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(1)
@@ -242,6 +255,7 @@ it.instance(
       expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toHaveLength(sessionsBeforeOrg)
 
       // 4. Post-commit AccountChanged rolls back both session row and ingest owner record.
+      const ownersBeforeRollback = (yield* storage.list(["session-ingest-owner"])).length
       let checks = 0
       spyOn(serveAccount, "readSessions").mockResolvedValueOnce({
         results: [
@@ -259,6 +273,7 @@ it.instance(
       )
       expect(rolledBack).toBeInstanceOf(CloudSessionImportInProcess.AccountChanged)
       expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toHaveLength(sessionsBeforeOrg)
+      expect(yield* storage.list(["session-ingest-owner"])).toHaveLength(ownersBeforeRollback)
 
       spyOn(serveAccount, "readSessions").mockResolvedValueOnce({
         results: [

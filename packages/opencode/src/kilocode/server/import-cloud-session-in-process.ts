@@ -279,7 +279,7 @@ export namespace CloudSessionImportInProcess {
           : [{ procedure: "cliSessionsV2.getSessionMessages", input }]
 
       const read = yield* Effect.tryPromise({
-        try: () => serveAccount.readSessions(queries, AbortSignal.timeout(30_000)),
+        try: (signal) => serveAccount.readSessions(queries, signal),
         catch: readFailure,
       })
 
@@ -291,13 +291,19 @@ export namespace CloudSessionImportInProcess {
 
       const messages = read.results.at(0)
       const diff = read.results.at(1)
-      const exported = yield* Effect.try({
+      // Apply any upToMessageId cut before full export schema validation so a malformed
+      // post-cut message does not fail a valid cut clone.
+      const payload = yield* Effect.try({
         try: () => {
-          const base = decodeCloudSessionExport(decodeCloudSessionResult(messages), sessionId)
+          const raw = decodeCloudSessionResult(messages)
+          const sliced = cut === undefined ? raw : cutSessionExport(raw, cut)
+          if (!sliced) throw new CutNotFound()
+          const base = decodeCloudSessionExport(sliced, sessionId)
           if (cut !== undefined) return base
           return { ...base, sessionDiff: decodeCloudSessionDiff(decodeCloudSessionResult(diff)) }
         },
         catch: (err) => {
+          if (err instanceof CutNotFound) return err
           if (err instanceof CloudSessionReadError) {
             if (err.status === 401) return new Unauthorized()
             return new Upstream({ status: err.status, error: err.message })
@@ -305,9 +311,6 @@ export namespace CloudSessionImportInProcess {
           return new BadRequest()
         },
       })
-
-      const payload = cut === undefined ? exported : cutSessionExport(exported, cut)
-      if (!payload) return yield* Effect.fail(new CutNotFound())
 
       const checkCurrent = toAccountCheck(read.check)
       const result = yield* importSessionCore(
