@@ -135,6 +135,7 @@ export {
 } from "./api/trpc.js"
 export {
   fetchCloudSession,
+  cutSessionExport,
   fetchCloudSessionForImport,
   CloudSessionReadError,
   decodeCloudSessionResult,

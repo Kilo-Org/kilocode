@@ -1152,6 +1152,7 @@ export function managedAccount(
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
     return dispatch(undefined, { signal: bounded }, 30_000, async (grant, oauth, organization, signal, check, policy) => {
       if (organization !== policy?.org) throw fail("inactive")
+      const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
       const results = await Promise.all(queries.map(async (query) => {
         const response = await oauth.sessionRead(grant, policy, query, signal, check)
         const data: unknown = await waitForAccount(response.json().catch(() => undefined), signal)
@@ -1159,7 +1160,7 @@ export function managedAccount(
         return { status: response.status, data }
       }))
       check()
-      return { results, organization: organization ?? null, check }
+      return { results, organization: organization ?? null, owner: ingestOwnerId(env, grant.sub), check }
     })
   }
 

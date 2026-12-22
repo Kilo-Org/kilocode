@@ -348,7 +348,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       const id = sessionID.safeParse(ctx.payload.sessionId)
       if (!id.success) return yield* new HttpApiError.BadRequest({})
       const input = { session_id: id.data }
-      const { results: [messages, diff], organization, check } = yield* readSessions([
+      const { results: [messages, diff], organization, owner, check } = yield* readSessions([
         { procedure: "cliSessionsV2.getSessionMessages", input },
         { procedure: "cliSessionsV2.getSessionDiff", input },
       ])
@@ -356,7 +356,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
         ...decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data),
         sessionDiff: decodeCloudSessionDiff(decodeCloudSessionResult(diff)),
       }))
-      return yield* CloudSessionImportInProcess.importSession(data, organization, check).pipe(
+      return yield* CloudSessionImportInProcess.importSession(data, organization, check, owner).pipe(
         Effect.mapError((error) => {
           if (error instanceof CloudSessionImportInProcess.Unauthorized) return new HttpApiError.Unauthorized({})
           if (error instanceof CloudSessionImportInProcess.AccountChanged)
