@@ -110,3 +110,14 @@ test("profile dialog shows an unavailable account when the selected organization
   expect(frame).not.toContain("Select an organization")
   expect(frame).not.toContain("Personal Account")
 })
+
+test("profile dialog shows an unavailable account for a policy account with no selection and no organizations", async () => {
+  const frame = await render(null, {
+    profile: { ...profile, hasPersonalAccount: false, organizations: [] } as unknown as typeof profile,
+    policyOrganization: true,
+  })
+  expect(frame).toContain("Team: Unavailable account")
+  expect(frame).not.toContain("No organization selected")
+  expect(frame).not.toContain("Select an organization")
+  expect(frame).not.toContain("Personal Account")
+})

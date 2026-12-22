@@ -149,26 +149,29 @@ async function command(
     stdout: "pipe",
     stderr: "pipe",
   })
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    proc.kill()
-  }, timeout)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      try {
+        proc.kill("SIGKILL")
+      } catch {
+        // process may already have exited
+      }
+      void proc.stdout.cancel().catch(() => {})
+      void proc.stderr.cancel().catch(() => {})
+      reject(new Error(`${executable} ${args.join(" ")} timed out after ${timeout}ms`))
+    }, timeout)
+  })
+  const work = Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+  work.catch(() => {})
   try {
-    const [exit, stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-    ])
-    if (timedOut) {
-      throw new Error(`${executable} ${args.join(" ")} timed out after ${timeout}ms`)
-    }
+    const [exit, stdout, stderr] = await Promise.race([work, expired])
     if (exit !== 0) {
       throw new Error(`${executable} ${args.join(" ")} exited ${exit}\n${stdout}\n${stderr}`)
     }
     return { stdout, stderr }
   } finally {
-    clearTimeout(timer)
+    if (timer) clearTimeout(timer)
   }
 }
 

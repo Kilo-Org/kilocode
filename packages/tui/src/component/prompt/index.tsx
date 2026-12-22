@@ -1219,7 +1219,11 @@ export function Prompt(props: PromptProps) {
           command: inputText,
         })
         .then((result) => {
-          if (!result.error || policyError(result.error)) return
+          if (!result.error) {
+            sync.policy.clearError(sessionID)
+            return
+          }
+          if (policyError(result.error)) return
           toast.show({
             title: "Failed to send shell command",
             message: errorMessage(result.error),
@@ -1253,7 +1257,11 @@ export function Prompt(props: PromptProps) {
           parts: nonTextParts.filter((x) => x.type === "file"),
         })
         .then((result) => {
-          if (result.error && policyError(result.error)) return
+          if (result.error) {
+            if (policyError(result.error)) return
+          } else {
+            sync.policy.clearError(sessionID)
+          }
           GoalPrompt.feedback(command.slice(1), args, result, toast) // kilocode_change
         })
       // kilocode_change end

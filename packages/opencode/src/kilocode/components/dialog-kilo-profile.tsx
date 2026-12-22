@@ -39,7 +39,11 @@ export function DialogKiloProfile(props: DialogKiloProfileProps) {
     props.policyOrganization === true
       ? props.profile.hasPersonalAccount === true
       : props.profile.hasPersonalAccount !== false
-  const unavailable = () => Boolean(props.currentOrgId && !currentOrg)
+  const unavailable = () =>
+    Boolean(
+      (props.currentOrgId && !currentOrg) ||
+        (props.policyOrganization === true && !allowsPersonal() && (props.profile.organizations?.length ?? 0) === 0),
+    )
   const needsOrganization = () =>
     !unavailable() &&
     props.policyOrganization === true &&

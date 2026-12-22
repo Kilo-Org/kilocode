@@ -133,7 +133,13 @@ async function main() {
   const containerName = `kilo-tui-policy-${id}`
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined
   const gid = typeof process.getgid === "function" ? process.getgid() : undefined
-  const userArgs = uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []
+  const info = Bun.spawnSync(["docker", "info", "--format", "{{json .SecurityOptions}}"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const security = info.exitCode === 0 ? new TextDecoder().decode(info.stdout) : ""
+  const mapped = /rootless|userns/i.test(security)
+  const userArgs = !mapped && uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []
   const args = [
     "run",
     "--rm",
