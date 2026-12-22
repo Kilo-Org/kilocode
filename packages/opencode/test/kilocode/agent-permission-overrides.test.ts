@@ -832,3 +832,34 @@ Delegate selectively.
     expect(Permission.disabled(["task"], item!.permission).has("task")).toBe(false)
   })
 }
+
+for (const [label, task, level, expected] of [
+  ["rules when a later mode omits permissions", { "*": "deny", "allowed-agent": "allow" }, "allow", "deny"],
+  ["scalar deny over configured allow", "deny", "allow", "deny"],
+  ["scalar allow over configured deny", "allow", "deny", "allow"],
+] as const) {
+  test(`markdown task preserves ${label}`, async () => {
+    await using tmp = await tmpdir({ config: { agent: { test: { permission: { task: level } } } } })
+    await Bun.write(
+      `${tmp.path}/.kilo/agent/test.md`,
+      `---
+mode: primary
+permission:
+  task: ${typeof task === "string" ? task : JSON.stringify(task)}
+---
+Delegate tasks.
+`,
+    )
+    if (typeof task === "object") {
+      await Bun.write(`${tmp.path}/.kilo/mode/test.md`, "---\ndescription: Later mode\n---\nDelegate tasks.")
+    }
+    const item = await provideTestInstance({
+      directory: tmp.path,
+      fn: () => load(tmp.path, (svc) => svc.get("test")),
+    })
+    expect(Permission.evaluate("task", "other-agent", item!.permission).action).toBe(expected)
+    if (typeof task === "object") {
+      expect(Permission.evaluate("task", "allowed-agent", item!.permission).action).toBe("allow")
+    }
+  })
+}
