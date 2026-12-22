@@ -167,7 +167,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var accountTarget: AccountTarget? = null
     private var refusal: Refusal? = null
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    override val ready: Boolean get() = super.ready && connected() && profilesReady() && !selectionRequired() && !repositories.restoring() && !repositories.blocked && hasRepository()
+    override val ready: Boolean get() = super.ready && connected() && profilesReady() && !profileBlocked() && !repositories.restoring() && !repositories.blocked && hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
         renderer = SimpleListCellRenderer.create("") {
             when (it) {
@@ -269,9 +269,9 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 reloads.map { identity() },
             ).collectLatest { requested ->
                 val current = app.state.value.profile
-                val needsSelection = current?.requiresSelection == true &&
+                val blocked = current?.let { !it.hasPersonalAccount && it.currentOrgId == null } == true &&
                     requested == (current.email to current.currentOrgId)
-                if (needsSelection) {
+                if (blocked) {
                     ui {
                         if (requested != identity()) return@ui
                         loading = false
@@ -360,11 +360,20 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     private fun identity() = app.state.value.profile?.let { it.email to it.currentOrgId }
 
-    private fun selectionRequired() = app.state.value.profile?.requiresSelection == true
+    private fun profileBlocked() = app.state.value.profile?.let { !it.hasPersonalAccount && it.currentOrgId == null } == true
+
+    private fun policyMessage(): String? {
+        val prof = app.state.value.profile ?: return null
+        if (prof.hasPersonalAccount || prof.currentOrgId != null) return null
+        if (prof.requiresSelection) return KiloBundle.message("policy.select")
+        val error = profiles.error
+        return error?.message?.takeIf { it.isNotBlank() && error.code == "organization_sign_in_required" }
+            ?: KiloBundle.message("policy.organization")
+    }
 
     @RequiresEdt
     private fun syncProfileEnabled() {
-        profile.isEnabled = !loading && loadedFor == identity() && profiles.error == null && !selectionRequired()
+        profile.isEnabled = !loading && loadedFor == identity() && profiles.error == null && !profileBlocked()
     }
 
     @RequiresEdt
@@ -555,9 +564,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             banners.revalidate()
             banners.repaint()
         }
+        val policy = if (ready) policyMessage() else null
         val busy = when {
             error != null || auth != null -> null
-            ready && selectionRequired() -> KiloBundle.message("policy.select")
+            policy != null -> policy
             active.status == KiloAppStatusDto.DOWNLOADING -> {
                 val percent = (active.percent ?: 0).coerceIn(0, 100)
                 if (active.version != null && active.platform != null) {
@@ -660,7 +670,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     override fun doValidate(): ValidationInfo? = when {
         prompt.isSpeechActive -> ValidationInfo("")
         loading || loadedFor != identity() || !connected() || repositories.restoring() -> ValidationInfo("")
-        selectionRequired() -> ValidationInfo(KiloBundle.message("policy.select"))
+        profileBlocked() -> ValidationInfo(policyMessage() ?: "")
         profiles.error != null -> ValidationInfo("")
         !hasRepository() -> ValidationInfo(KiloBundle.message("hosted.workspace.repository.required"), repository)
         repositories.blocked -> ValidationInfo(KiloBundle.message("hosted.workspace.repositories.unverified"))
@@ -706,7 +716,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     @RequiresEdt
     override fun submitCreate(text: String) {
         if (!syncScope() || !repositories.checkScope() || repositories.blocked || repositories.restoring() ||
-            prompt.isSpeechActive || !connected() || !profilesReady() || selectionRequired() || !hasRepository()
+            prompt.isSpeechActive || !connected() || !profilesReady() || profileBlocked() || !hasRepository()
         ) {
             syncValidation()
             return

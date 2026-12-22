@@ -486,6 +486,39 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         edt { assertTrue(prompt().isSendEnabled) }
     }
 
+    fun `test unavailable policy profile blocks creation and shows the organization policy message`() {
+        app._state.value = app.state.value.copy(
+            profile = ProfileDto(
+                scope.account,
+                organizations = emptyList(),
+                hasPersonalAccount = false,
+            ),
+        )
+        var loaded = false
+        open(
+            load = {
+                loaded = true
+                profiles
+            },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+        waitFor("The organization policy message was not shown") { edt {
+            visible(progressBanner()) &&
+                progressBanner().text == KiloBundle.message("policy.organization") &&
+                visible(account())
+        } }
+        edt {
+            assertFalse(loaded)
+            assertFalse(profile().isEnabled)
+            assertFalse(okButton().isEnabled)
+            assertFalse(account().pickerEnabled())
+            assertEquals(
+                KiloBundle.message("policy.organization"),
+                requireNotNull(dialog).validationForTest()?.message,
+            )
+        }
+    }
+
     fun `test moved to v2 connection offers restore steps instead of retry`() {
         signIn()
         appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
