@@ -11,8 +11,9 @@ import {
 } from "../../webview-ui/src/hooks/usePromptHistory"
 
 describe("canNavigate", () => {
-  it("allows up when cursor is at start and not browsing", () => {
-    expect(canNavigate("up", "hello", 0, false)).toBe(true)
+  it("blocks up when a non-empty draft would be replaced and not browsing", () => {
+    expect(canNavigate("up", "hello", 0, false)).toBe(false)
+    expect(canNavigate("up", "line one\nline two", 0, false)).toBe(false)
   })
 
   it("blocks up when cursor is mid-text and not browsing", () => {
@@ -48,7 +49,7 @@ describe("canNavigate", () => {
   })
 
   it("clamps cursor to text bounds", () => {
-    expect(canNavigate("up", "hi", -1, false)).toBe(true)
+    expect(canNavigate("up", "", -1, false)).toBe(true)
     expect(canNavigate("down", "hi", 999, false)).toBe(true)
   })
 })
@@ -351,6 +352,25 @@ describe("usePromptHistory — per-conversation isolation", () => {
       // ...while the most recently written one survives.
       expect(histories.at(-1)!.navigate("up", "", 0, [])?.text).toBe(`msg-${batch - 1}`)
 
+      dispose()
+    })
+  })
+})
+
+describe("usePromptHistory — unsent draft protection", () => {
+  it("does not replace a non-empty draft when pressing up at its start", () => {
+    createRoot((dispose) => {
+      const [sid] = createSignal<string | undefined>("ses-draft-guard")
+      const history = usePromptHistory(sid)
+      history.append("previous prompt")
+
+      // ArrowUp from the first line of a long draft only moves the cursor;
+      // it must not swap the draft for a history entry.
+      expect(history.navigate("up", "an hour of typing", 0, [])).toBeNull()
+      expect(history.index()).toBe(-1)
+
+      // History is still reachable once the draft is empty.
+      expect(history.navigate("up", "", 0, [])?.text).toBe("previous prompt")
       dispose()
     })
   })
