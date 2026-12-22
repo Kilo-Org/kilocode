@@ -87,7 +87,7 @@ The **Kilo Code: Sign Out** command reports one of these outcomes:
 | Newer sign-in active | **A newer Kilo sign-in is active.** A sign-in completed before the sign-out finished, so the newer account stays active. |
 | Sign-out failed | **Failed to sign out of Kilo.** |
 
-The **Profile** panel's **Log Out** action switches the view to signed out on success instead of showing a notification. For partial outcomes, it shows the **Removed the local Kilo account. Could not confirm all remote revocations.** or **A newer Kilo sign-in is active.** notification. If sign-out fails from the panel, it shows the underlying error in the view.
+The **Profile** panel's **Log Out** action switches the view to signed out on success instead of showing a notification. For partial outcomes, it shows the **Removed the local Kilo account. Could not confirm all remote revocations.** or **A newer Kilo sign-in is active.** notification. If sign-out fails from the panel, the view stays signed in and no notification appears; run the **Kilo Code: Sign Out** command to get a failure notification.
 
 ## Multi-root workspaces
 
