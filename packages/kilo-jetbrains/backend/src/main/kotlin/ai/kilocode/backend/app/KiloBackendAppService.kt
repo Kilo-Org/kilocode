@@ -563,7 +563,12 @@ class KiloBackendAppService private constructor(
                     sessions.start(connection.api!!, connection.apiClient!!, connection.port, connection.events)
                     chat.start(connection.apiClient!!, connection.port, connection.events)
                     hosted.start(connection.api!!, connection.apiClient!!, connection.port, chat)
-                    activity.start(sessions.statuses, { id -> hosted.directory(id) ?: sessions.sessionDirectory(id) }, chat.events)
+                    activity.start(
+                        sessions.statuses,
+                        { id -> hosted.directory(id) ?: sessions.sessionDirectory(id) },
+                        sessions::sessionParent,
+                        chat.events,
+                    )
                     workspaces.start(connection.api!!, connection.apiClient!!, connection.port, connection.events)
                     startWatchingGlobalSseEvents()
                     synchronized(loadLock) {
