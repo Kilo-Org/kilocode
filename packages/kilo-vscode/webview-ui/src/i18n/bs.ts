@@ -311,6 +311,8 @@ export const dict = {
     "Ovo izvršava cijelu komandu bez ograničenja datotečnog sistema i mreže, samo za ovu komandu. Git mora pisati u .git, koji je samo za čitanje u sandboxu i nalazi se izvan radnog stabla u povezanom worktreeu. Bash pravila dozvola i automatsko odobravanje nikada ne odobravaju ovaj upit automatski.",
   "ui.permission.manageAutoApprove": "Upravljanje pravilima automatskog odobravanja",
   "ui.permission.managedApproval": "Vaša organizacija zahtijeva jednokratno odobrenje za ovu radnju.",
+  "ui.permission.manualApproval":
+    "Vaša organizacija je onemogućila automatsko odobrenje, pa ova radnja zahtijeva vaše odobrenje.",
   "ui.permission.reject": "Odbij",
   "ui.permission.feedbackPlaceholder": "Recite Kilu šta da uradi drugačije",
   "ui.permission.feedbackHint": "Enter za odbijanje, Esc za otkazivanje",

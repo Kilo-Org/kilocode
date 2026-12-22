@@ -307,6 +307,8 @@ export const dict = {
     "Bu, tüm komutu dosya sistemi ve ağ kısıtlamaları kaldırılmış olarak yalnızca bu komut için çalıştırır. Git, korumalı alanda salt okunur olan ve bağlı bir worktree'de worktree dışında kalan .git dosyasına yazmalıdır. Bash izin kuralları ve otomatik onay bu istemi hiçbir zaman otomatik olarak onaylamaz.",
   "ui.permission.manageAutoApprove": "Otomatik Onay Kurallarını Yönet",
   "ui.permission.managedApproval": "Kuruluşunuz bu işlem için tek seferlik onay gerektiriyor.",
+  "ui.permission.manualApproval":
+    "Kuruluşunuz otomatik onayı devre dışı bıraktı, bu nedenle bu işlem onayınızı gerektiriyor.",
   "ui.permission.reject": "Reddet",
   "ui.permission.feedbackPlaceholder": "Kilo'ya farklı ne yapması gerektiğini söyleyin",
   "ui.permission.feedbackHint": "Reddetmek için Enter, iptal için Esc",
