@@ -22,7 +22,7 @@ BullModel is not in Kilo Code's built-in provider catalog. Add it once as a cust
 **Website:** [https://www.bullmodel.com/](https://www.bullmodel.com/)
 
 - **OpenAI-compatible Base URL:** `https://api.bullmodel.com/v1`
-- **Anthropic Messages Base URL:** `https://api.bullmodel.com` (without `/v1`)
+- **Anthropic Messages Base URL:** `https://api.bullmodel.com/v1`
 - **Model discovery:** `GET https://api.bullmodel.com/v1/models`
 
 ## Before you begin
@@ -115,9 +115,9 @@ The `limit` values above are examples. Check BullModel's live catalog for the cu
 
 ## Anthropic Messages endpoint
 
-BullModel also exposes an Anthropic Messages API at `https://api.bullmodel.com` for Claude models. Use the root domain without `/v1` — the Anthropic SDK and Kilo Code append `/v1/messages` themselves.
+BullModel also exposes an Anthropic Messages API at `https://api.bullmodel.com/v1/messages` for Claude models. In Kilo Code, set the base URL to `https://api.bullmodel.com/v1` because Kilo Code appends `/messages`.
 
-In the VS Code custom provider dialog, choose **Anthropic Messages** as the **Provider API** and enter `https://api.bullmodel.com` as the **Base URL**. For the CLI, configure a separate provider:
+In the VS Code custom provider dialog, choose **Anthropic Messages** as the **Provider API** and enter `https://api.bullmodel.com/v1` as the **Base URL**. For the CLI, configure a separate provider:
 
 ```jsonc
 {
@@ -128,7 +128,7 @@ In the VS Code custom provider dialog, choose **Anthropic Messages** as the **Pr
       "name": "BullModel (Anthropic)",
       "env": ["BULLMODEL_API_KEY"],
       "options": {
-        "baseURL": "https://api.bullmodel.com",
+        "baseURL": "https://api.bullmodel.com/v1",
       },
       "models": {
         "claude-sonnet-4-6": {
@@ -155,7 +155,7 @@ The Anthropic endpoint accepts the same BullModel API token as `x-api-key` or `A
 ## Troubleshooting
 
 - **401 Invalid token:** Verify the API token is copied correctly and starts with `sk-`. Create a new token if needed.
-- **404 or path errors:** Use `https://api.bullmodel.com/v1` for the OpenAI-compatible provider, and `https://api.bullmodel.com` without `/v1` for the Anthropic Messages provider. Do not include `/chat/completions` in the base URL.
+- **404 or path errors:** Use `https://api.bullmodel.com/v1` for both the OpenAI-compatible and Anthropic Messages providers. Do not include `/chat/completions` or `/messages` in the base URL.
 - **Model not found:** Copy the model ID exactly from the models endpoint or models page. IDs are case-sensitive.
 - **Model missing from the picker:** Click **Fetch models** in VS Code, or add the model under `provider.bullmodel.models` in `kilo.json`. Run `kilo models` to confirm the provider and model are registered.
 - **Tool calls not working:** Set `"tool_call": true` on the model definition in `kilo.json`.
