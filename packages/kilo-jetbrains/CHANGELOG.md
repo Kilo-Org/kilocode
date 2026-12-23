@@ -868,6 +868,42 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.25] - 2026-12-23
+
+### Added
+- feat(permission): separate approval provenance from managed revalidation by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17536
+- feat(e2e): add shared Docker runner and managed-policy contract by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17539
+- feat(jetbrains): add lab consent bootstrap and auto-accept by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17540
+- feat(cli): adopt shared runner for TUI managed-policy lab by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17549
+- feat(vscode): add headless Docker runner for managed-policy E2E by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17551
+- feat(cli): expose saved workspace environments in session host by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17576
+- feat(jetbrains): allow single cloud-codeowners approval for RC releases by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17580
+
+### Fixed
+- fix(jetbrains): replace internal popup and disposable APIs by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17535
+- fix(jetbrains): ignore subagent errors in worktree activity by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17537
+- fix(cli): restore managed audio transcription by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17574
+
+### Changed
+- release(jetbrains): v7.2.1-rc.24 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17534
+- docs(kilo-docs): document managed permission pilot behavior by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17545
+- perf(ci): migrate Linux workflows to ARM64, rightsize helper jobs, and add PR concurrency cancellation by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17548
+- docs(gateway): clarify BYOK failover scope for non-chat and connected routes by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17558
+- docs(gateway): correct auto model routing details by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17557
+- docs(gateway): correct auto-routing preview example and error codes by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17556
+- docs: clarify runtime auto-approve policy blocks and exclusions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17561
+- docs(mobile): document remote CLI session import restrictions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17555
+- docs(gateway): document organization guardrail credit requirement by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17553
+- docs(tools): correct semantic_search output format description by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17562
+- docs(desktop): correct sign-in guidance and document agent-opened tabs by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17559
+- docs(kilo-docs): document Data collection card and router classifier disclosure by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17554
+- docs(auto-model): correct per-request routing and custom router limits by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17566
+- chore(deps): update dependencies for open high Dependabot alerts by @WebReflection in https://github.com/Kilo-Org/kilocode/pull/17564
+- test(jetbrains): unify managed-policy VNC lab wrapper by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17550
+- test(e2e): run customer-feedback scenarios across all clients by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17578
+- chore(jetbrains): bump CLI pin to v7.11.3 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17581
+
+
 ## [7.2.1-rc.24] - 2026-12-22
 
 ### Added
