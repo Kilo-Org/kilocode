@@ -13,6 +13,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { managedPolicyExitCode, type ManagedPolicyCleanup } from "../../../../kilo-e2e/src/managed-policy/report"
 import {
   organizationID,
   prepareWorkspace,
@@ -31,6 +32,8 @@ import {
   readIdeaIdentity,
   sessionVmOptions,
 } from "./consent"
+import { buildMatrixReport, matrixCommit, type MatrixCaseInput, type MatrixStatus } from "./report"
+import { vncHostPort, vncUrl } from "./vnc"
 
 export { firstRunWindow }
 
@@ -41,8 +44,24 @@ const BINARY = process.env.KILO_LAB_BINARY ?? ""
 const PORT = process.env.KILO_LAB_PORT ?? "6335"
 const DISPLAY = process.env.DISPLAY ?? ":99"
 const ARTIFACTS = process.env.KILO_LAB_ARTIFACTS ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
+const HOST_ARTIFACTS = process.env.KILO_LAB_ARTIFACTS_HOST ?? ARTIFACTS
+const COMMIT = process.env.KILO_LAB_COMMIT
+const BLOCKED_DETAIL = process.env.KILO_LAB_BLOCKED_DETAIL
+const BLOCKED_SCREENSHOT = process.env.KILO_LAB_BLOCKED_SCREENSHOT
+const FAILED_DETAIL = process.env.KILO_LAB_FAILED_DETAIL
 const EVIDENCE_FILE = process.env.KILO_LAB_EVIDENCE ?? join(STATE, "evidence.json")
 const CORE_CWD = join(STATE, "system/kilo/cwd")
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function hostPath(path: string) {
+  if (HOST_ARTIFACTS === ARTIFACTS) return path
+  if (path === ARTIFACTS) return HOST_ARTIFACTS
+  if (path.startsWith(`${ARTIFACTS}/`)) return join(HOST_ARTIFACTS, path.slice(ARTIFACTS.length + 1))
+  return path
+}
 
 class FirstRun extends Failure {}
 class ConsentRequired extends Failure {}
@@ -98,7 +117,7 @@ async function captureDisplay(path: string) {
 async function captureEvidence(path: string, label: string) {
   try {
     await captureDisplay(path)
-    console.log(`${label}: ${path}`)
+    console.log(`${label}: ${hostPath(path)}`)
     return true
   } catch (err) {
     console.warn(`[headful] could not capture ${label.toLowerCase()}: ${explain(err)}`)
@@ -151,7 +170,13 @@ function client(): Command {
   }
 }
 
-async function waitIdea(output: string, child: ReturnType<typeof Bun.spawn>, logPath: string, stopped: () => boolean) {
+async function waitIdea(
+  output: string,
+  child: ReturnType<typeof Bun.spawn>,
+  logPath: string,
+  stopped: () => boolean,
+  onShot?: (path: string) => void,
+) {
   const deadline = Date.now() + 180_000
   let checkedWindows = 0
   let lastTitles = ""
@@ -181,10 +206,11 @@ async function waitIdea(output: string, child: ReturnType<typeof Bun.spawn>, log
       if (hit) {
         const shot = join(output, "first-run.png")
         const captured = await captureEvidence(shot, "First-run screenshot")
+        if (captured) onShot?.(shot)
         throw new FirstRun(
           `JetBrains first-run dialog detected: "${hit}". Rerun the lab with explicit --accept-consent to run the allowlisted consent flow, ` +
-            `or complete it through noVNC (http://localhost:6080/vnc.html?autoconnect=true&resize=off). ` +
-            (captured ? `Screenshot: ${shot}` : "Screenshot capture failed."),
+            `or complete it through noVNC (${vncUrl(vncHostPort())}). ` +
+            (captured ? `Screenshot: ${hostPath(shot)}` : "Screenshot capture failed."),
         )
       }
       if (Date.now() - lastStatus > 15_000) {
@@ -197,9 +223,10 @@ async function waitIdea(output: string, child: ReturnType<typeof Bun.spawn>, log
   const titles = await windows()
   const shot = join(output, "ide-timeout.png")
   const captured = await captureEvidence(shot, "Timeout screenshot")
+  if (captured) onShot?.(shot)
   throw new Failure(
     `IntelliJ did not open the project within 180s (windows: ${titles.join(" | ") || "none"}; ` +
-      `${captured ? `screenshot: ${shot}` : "screenshot capture failed"})`,
+      `${captured ? `screenshot: ${hostPath(shot)}` : "screenshot capture failed"})`,
   )
 }
 
@@ -276,9 +303,10 @@ async function sessionEnv(fixture: ManagedPolicyFixture, session: string, shell:
 
 async function main(args: string[]) {
   const shell = args.includes("--zsh") ? "/bin/zsh" : "/bin/bash"
+  const selectorArgs = args.filter((arg) => arg !== "--list" && arg !== "--zsh")
   const rows = (() => {
     try {
-      return select(args.filter((arg) => arg !== "--list" && arg !== "--zsh"))
+      return select(selectorArgs)
     } catch (err) {
       if (err instanceof Failure) throw err
       throw new Failure("Unknown scenario selector; use --list for IDs or supply a group like CFG or RELOAD")
@@ -289,71 +317,106 @@ async function main(args: string[]) {
     console.log(plan.join("\n"))
     return 0
   }
-  if (!BINARY) throw new Failure("KILO_LAB_BINARY is not set")
   check(existsSync(EVIDENCE_FILE), `Missing lab evidence file ${EVIDENCE_FILE}`)
-  const evidence = JSON.parse(readFileSync(EVIDENCE_FILE, "utf8")) as Record<string, unknown>
+  const parsed: unknown = JSON.parse(readFileSync(EVIDENCE_FILE, "utf8"))
+  if (!isRecord(parsed)) throw new Failure("Lab evidence file is not a JSON object")
+  const evidence = parsed
+  const commit = (() => {
+    try {
+      return matrixCommit(COMMIT)
+    } catch (err) {
+      throw new Failure(explain(err))
+    }
+  })()
   mkdirSync(ARTIFACTS, { recursive: true })
   check(realpathSync(ARTIFACTS) === ARTIFACTS, "Expected local artifacts directory")
   const output = mkdtempSync(join(ARTIFACTS, "policy-"))
   for (const dir of ["img", "logs"]) mkdirSync(join(output, dir), { recursive: true })
-  console.log(`Headful Docker UI evidence: ${output}`)
-  const idea = readIdeaIdentity(IDEA)
-  const status = consentStatus(join(STATE, "consent.json"), idea)
-  const gate = consentAction({
-    status,
-    state: consentStatePresent(join(STATE, "home"), join(STATE, "config"), idea.build),
-    auto: false,
-  })
-  if (gate.action !== "reuse") {
-    const shot = join(output, "consent-required.png")
-    const captured = await captureEvidence(shot, "Consent-required screenshot")
-    throw new ConsentRequired(
-      `Consent marker is missing or invalid: ${gate.reason}. Run the lab with explicit --accept-consent or complete consent through noVNC ` +
-        `(http://localhost:6080/vnc.html?autoconnect=true&resize=off). ` +
-        (captured ? `Screenshot: ${shot}` : "Screenshot capture failed."),
-    )
+  const hosted = hostPath(output)
+  console.log(`Headful Docker UI evidence: ${hosted}`)
+  const titles = new Map([...pages, ...reload, ...chats].map((row) => [row.id, row.title]))
+  const results = new Map<string, MatrixCaseInput>(
+    plan.map((id) => [id, { id, title: titles.get(id), status: "NOT_RUN", detail: "Not executed", shots: [] }]),
+  )
+  const extraShots: string[] = []
+  const logs: string[] = []
+  const cleanupState: ManagedPolicyCleanup = { status: "skipped", detail: "Run in progress" }
+  const writeReport = () => {
+    const report = buildMatrixReport({
+      evidence,
+      shell,
+      selector: selectorArgs,
+      cases: [...results.values()],
+      artifacts: {
+        directory: hosted,
+        screenshots: extraShots,
+        logs,
+      },
+      commit,
+      cleanup: cleanupState,
+    })
+    writeFileSync(join(output, "report.json"), JSON.stringify(report, null, 2) + "\n")
+    return report
+  }
+  writeReport()
+  if (BLOCKED_DETAIL) {
+    const detail = `Consent required: ${BLOCKED_DETAIL}`
+    for (const [id, row] of results) results.set(id, { ...row, status: "BLOCKED", detail })
+    cleanupState.status = "skipped"
+    cleanupState.detail = "Consent required before sessions started"
+    if (BLOCKED_SCREENSHOT && existsSync(BLOCKED_SCREENSHOT)) extraShots.push(hostPath(BLOCKED_SCREENSHOT))
+    const report = writeReport()
+    console.log(`Report: ${join(hosted, "report.json")}`)
+    console.log(report.counts)
+    return 0
+  }
+  if (FAILED_DETAIL) {
+    cleanupState.status = "failed"
+    cleanupState.detail = FAILED_DETAIL
+    for (const [id, row] of results) results.set(id, { ...row, detail: FAILED_DETAIL })
+    const report = writeReport()
+    console.log(`Report: ${join(hosted, "report.json")}`)
+    console.log(report.counts)
+    return 0
   }
   const lock = join(ARTIFACTS, "policy-headful.lock")
-  check(!existsSync(lock), "Headful policy lab already active; inspect .artifacts/policy-headful.lock")
-  writeFileSync(lock, String(process.pid), { flag: "wx" })
   let stopped = false
   let blocked = false
+  let locked = false
   const stop = () => {
     stopped = true
   }
-  process.on("SIGINT", stop)
-  process.on("SIGTERM", stop)
   try {
-    const titles = new Map([...pages, ...reload, ...chats].map((row) => [row.id, row.title]))
-    const results = new Map(
-      plan.map((id) => [
-        id,
-        { id, title: titles.get(id), status: "NOT_RUN", detail: "Not executed", shots: [] as string[] },
-      ]),
-    )
-    const report = () => {
-      const cases = [...results.values()]
-      const counts = Object.fromEntries(
-        Object.entries(Object.groupBy(cases, (row) => row.status)).map(([key, value]) => [key, value?.length]),
+    if (!BINARY) throw new Failure("KILO_LAB_BINARY is not set")
+    const idea = readIdeaIdentity(IDEA, join(dirname(IDEA), "idea.sha256"))
+    const status = consentStatus(join(STATE, "consent.json"), idea)
+    const gate = consentAction({
+      status,
+      state: consentStatePresent(join(STATE, "home"), join(STATE, "config"), idea.build),
+      auto: false,
+    })
+    if (gate.action !== "reuse") {
+      const shot = join(output, "consent-required.png")
+      const captured = await captureEvidence(shot, "Consent-required screenshot")
+      if (captured) extraShots.push(hostPath(shot))
+      const detail = `Consent required: ${gate.reason}`
+      for (const [id, row] of results) results.set(id, { ...row, status: "BLOCKED", detail })
+      cleanupState.status = "skipped"
+      cleanupState.detail = "Consent required before sessions started"
+      const report = writeReport()
+      console.log(`Report: ${join(hosted, "report.json")}`)
+      console.log(report.counts)
+      throw new ConsentRequired(
+        `Consent marker is missing or invalid: ${gate.reason}. Run the lab with explicit --accept-consent or complete consent through noVNC ` +
+          `(${vncUrl(vncHostPort())}). ` +
+          (captured ? `Screenshot: ${hostPath(shot)}` : "Screenshot capture failed."),
       )
-      writeFileSync(
-        join(output, "report.json"),
-        JSON.stringify(
-          {
-            mode: "packaged-headful-docker",
-            ...evidence,
-            ide: `${evidence.ideaVersion} (${evidence.ideaBuild})`,
-            shell,
-            counts,
-            cases,
-          },
-          null,
-          2,
-        ),
-      )
-      return counts
     }
-    report()
+    check(!existsSync(lock), "Headful policy lab already active; inspect .artifacts/policy-headful.lock")
+    writeFileSync(lock, String(process.pid), { flag: "wx" })
+    locked = true
+    process.on("SIGINT", stop)
+    process.on("SIGTERM", stop)
     for (const [session, batch] of Object.entries(rows)) {
       if (stopped) break
       if (!batch) continue
@@ -414,8 +477,9 @@ async function main(args: string[]) {
       if (page) fixture.setPolicy(page.policy)
       rmSync(join(fixture.env.HOME, "data/kilo/managed-permissions-v1"), { recursive: true, force: true })
       env.KILO_LAB_LOG = join(output, "logs", `${session}.log`)
+      logs.push(hostPath(env.KILO_LAB_LOG))
       let child: ReturnType<typeof Bun.spawn> | undefined
-      const record = (id: string, status: string, detail: string, shots: string[] = []) => {
+      const record = (id: string, status: MatrixStatus, detail: string, shots: string[] = []) => {
         results.set(id, {
           id,
           title: titles.get(id),
@@ -428,7 +492,7 @@ async function main(args: string[]) {
           revisions: fixture.policyFetches(),
         })
         console.log(`${status} ${id}: ${detail}`)
-        report()
+        writeReport()
       }
       try {
         for (const lock of [join(STATE, "config/.lock"), join(STATE, "system/.lock"), join(STATE, "system/.pid")]) {
@@ -441,7 +505,13 @@ async function main(args: string[]) {
           stdout: "ignore",
           stderr: "ignore",
         })
-        await waitIdea(output, child, env.KILO_LAB_LOG ?? "", () => stopped)
+        await waitIdea(
+          output,
+          child,
+          env.KILO_LAB_LOG ?? "",
+          () => stopped,
+          (path) => extraShots.push(hostPath(path)),
+        )
         await Bun.sleep(400)
         const expanded = await fullscreen(project)
         if (!expanded) console.warn(`[headful] could not fullscreen the IDE window for ${session}`)
@@ -520,7 +590,10 @@ async function main(args: string[]) {
       } catch (err) {
         if (err instanceof FirstRun) {
           blocked = true
+          cleanupState.status = "skipped"
+          cleanupState.detail = "IDE retained for VNC fallback inspection"
           for (const id of batch) if (results.get(id)?.status === "NOT_RUN") record(id, "NOT_RUN", explain(err))
+          writeReport()
           throw err
         }
         if (!(err instanceof Stopped)) {
@@ -534,13 +607,27 @@ async function main(args: string[]) {
         }
       }
     }
-    const summary = report()
-    console.log(`Report: ${join(output, "report.json")}`)
-    console.log(summary)
-    if ((summary.PASS ?? 0) + (summary.NOT_APPLICABLE ?? 0) !== plan.length) process.exitCode = 1
+    cleanupState.status = "clean"
+    delete cleanupState.detail
+    const report = writeReport()
+    console.log(`Report: ${join(hosted, "report.json")}`)
+    console.log(report.counts)
+    if (managedPolicyExitCode(report) !== 0) process.exitCode = 1
     return 0
+  } catch (err) {
+    if (!(err instanceof FirstRun) && !(err instanceof ConsentRequired)) {
+      cleanupState.status = "failed"
+      cleanupState.detail = explain(err)
+      for (const [id, row] of results) {
+        if (row.status === "NOT_RUN") results.set(id, { ...row, detail: explain(err) })
+      }
+      const report = writeReport()
+      console.log(`Report: ${join(hosted, "report.json")}`)
+      console.log(report.counts)
+    }
+    throw err
   } finally {
-    rmSync(lock, { force: true })
+    if (locked) rmSync(lock, { force: true })
     process.off("SIGINT", stop)
     process.off("SIGTERM", stop)
   }
