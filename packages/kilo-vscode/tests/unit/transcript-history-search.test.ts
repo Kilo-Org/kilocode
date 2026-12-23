@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import {
   HISTORY_SEARCH_PAGE_BATCH,
+  historyQueryReset,
   historySearch,
   searchEmptyState,
 } from "../../webview-ui/src/context/transcript-search"
@@ -51,6 +52,23 @@ describe("historySearch", () => {
 
   it.each([{ active: false }, { query: "" }, { hasMore: false }])("does not load history for %j", (patch) => {
     expect(historySearch({ ...input, ...patch })).toEqual({ searching: false, limited: false, load: false })
+  })
+})
+
+describe("historyQueryReset", () => {
+  it("starts a new query at the automatic batch boundary", () => {
+    expect(historyQueryReset({ requested: 2, loading: false })).toEqual({
+      requested: 0,
+      limit: HISTORY_SEARCH_PAGE_BATCH,
+    })
+  })
+
+  it("keeps an in-flight page accounted for without preserving an expanded limit", () => {
+    expect(historyQueryReset({ requested: 1, loading: true })).toEqual({
+      requested: 1,
+      limit: HISTORY_SEARCH_PAGE_BATCH,
+    })
+    expect(historyQueryReset({ requested: 5, loading: true })).toEqual({ requested: 5, limit: 5 })
   })
 })
 

@@ -19,6 +19,11 @@ export function searchEmptyState(input: {
   return "no-results"
 }
 
+export function historyQueryReset(input: { requested: number; loading: boolean }) {
+  const requested = input.loading ? input.requested : 0
+  return { requested, limit: Math.max(HISTORY_SEARCH_PAGE_BATCH, requested) }
+}
+
 export function historySearch(input: {
   active: boolean
   query: string
@@ -102,10 +107,12 @@ export const TranscriptSearchProvider: ParentComponent = (props) => {
   const [historyPageLimit, setHistoryPageLimit] = createSignal(HISTORY_SEARCH_PAGE_BATCH)
   const [historyPagesRequested, setHistoryPagesRequested] = createSignal(0)
   const [historyLimited, setHistoryLimited] = createSignal(false)
+  const [searchingHistory, setSearchingHistory] = createSignal(false)
   const setQuery = (value: string) => {
+    const reset = historyQueryReset({ requested: historyPagesRequested(), loading: searchingHistory() })
     setQuerySignal(value)
-    setHistoryPageLimit(HISTORY_SEARCH_PAGE_BATCH)
-    setHistoryPagesRequested(0)
+    setHistoryPageLimit(reset.limit)
+    setHistoryPagesRequested(reset.requested)
     setHistoryLimited(false)
   }
   const [matchCase, setMatchCase] = createSignal(false)
@@ -121,7 +128,6 @@ export const TranscriptSearchProvider: ParentComponent = (props) => {
   const [count, setCount] = createSignal(0)
   const [jump, setJump] = createSignal(0)
   const [invalid, setInvalid] = createSignal(false)
-  const [searchingHistory, setSearchingHistory] = createSignal(false)
   const [contentLimited, setContentLimited] = createSignal(false)
 
   return (

@@ -269,8 +269,3 @@ export function slimPart<T>(part: T): T {
 
   return { ...obj, state: fn(state) } as T
 }
-
-/** Slim every part in an array. */
-export function slimParts<T>(parts: T[]): T[] {
-  return parts.map((part) => slimPart(part))
-}

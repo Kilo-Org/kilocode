@@ -424,6 +424,19 @@ describe("boundMessageParts", () => {
   it("returns all parts without an omission count within both limits", () => {
     expect(boundMessageParts(parts, { maxParts: 10, maxCharacters: 100_000 })).toEqual({ parts, omitted: 0 })
   })
+
+  it("measures transformed parts so stripped metadata cannot hide a large edit", () => {
+    const raw = [
+      { id: "old", before: "x".repeat(100_000) },
+      { id: "new", before: "y".repeat(100_000) },
+    ]
+    const bounded = boundMessageParts(raw, {
+      maxCharacters: 100,
+      transform: (part) => ({ id: part.id }),
+    })
+
+    expect(bounded).toEqual({ parts: [{ id: "old" }, { id: "new" }], omitted: 0 })
+  })
 })
 
 describe("fetchMessageJSON", () => {

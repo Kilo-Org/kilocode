@@ -12,15 +12,13 @@ export const MESSAGE_PARTS_CHARACTER_LIMIT = 100_000
 // Bound assistant-boundary backfill so corrupt histories cannot load an entire session.
 const FILL_LIMIT = 2
 
-type PageMessage = {
-  info: { id: string; time: { created: number } }
-}
+type PageEntry = { id: string; time: { created: number } }
+type PageMessage = { info: PageEntry }
 
-export function boundMessagePage<T extends PageMessage>(input: {
+function boundPage<T>(input: { items: T[]; cursor?: string; maxCharacters: number; oldest: (item: T) => PageEntry }): {
   items: T[]
   cursor?: string
-  maxCharacters: number
-}): { items: T[]; cursor?: string } {
+} {
   if (input.items.length < 2) return { items: input.items, cursor: input.cursor }
 
   const serializedSize = (value: T) => JSON.stringify(value)?.length ?? 0
@@ -34,8 +32,23 @@ export function boundMessagePage<T extends PageMessage>(input: {
   }
 
   if (start === 0) return { items: input.items, cursor: input.cursor }
-  const oldest = input.items[start]!
-  return { items: input.items.slice(start), cursor: synthesizeCursor(oldest) }
+  return { items: input.items.slice(start), cursor: synthesizeCursor(input.oldest(input.items[start]!)) }
+}
+
+export function boundMessagePage<T extends PageMessage>(input: {
+  items: T[]
+  cursor?: string
+  maxCharacters: number
+}): { items: T[]; cursor?: string } {
+  return boundPage({ ...input, oldest: (item) => item.info })
+}
+
+export function boundMessageEntries<T extends PageEntry>(input: {
+  items: T[]
+  cursor?: string
+  maxCharacters: number
+}): { items: T[]; cursor?: string } {
+  return boundPage({ ...input, oldest: (item) => item })
 }
 
 /**
@@ -43,28 +56,32 @@ export function boundMessagePage<T extends PageMessage>(input: {
  * synthesized cursor round-trips through `session.messages({ before })`.
  * Server contract: `{ id, time }` JSON → base64url. See MessageV2.cursor.
  */
-function synthesizeCursor(oldest: { info: { id: string; time: { created: number } } }): string {
-  const payload = JSON.stringify({ id: oldest.info.id, time: oldest.info.time.created })
+function synthesizeCursor(oldest: PageEntry): string {
+  const payload = JSON.stringify({ id: oldest.id, time: oldest.time.created })
   return Buffer.from(payload, "utf8").toString("base64url")
 }
 
-export function boundMessageParts<T>(
+export function boundMessageParts<T, R = T>(
   parts: T[],
-  options: { maxCharacters?: number; maxParts?: number } = {},
-): { parts: T[]; omitted: number } {
+  options: { maxCharacters?: number; maxParts?: number; transform?: (part: T) => R } = {},
+): { parts: R[]; omitted: number } {
   const maxCharacters = options.maxCharacters ?? MESSAGE_PARTS_CHARACTER_LIMIT
   const maxParts = options.maxParts ?? MESSAGE_PART_COUNT_LIMIT
   let start = parts.length
   let count = 0
   let size = 0
+  const kept: R[] = []
   for (let index = parts.length - 1; index >= 0 && count < maxParts; index--) {
-    const next = size + (JSON.stringify(parts[index])?.length ?? 0)
+    const part = parts[index]!
+    const value = options.transform ? options.transform(part) : (part as unknown as R)
+    const next = size + (JSON.stringify(value)?.length ?? 0)
     if (next > maxCharacters) break
     size = next
     count++
     start = index
+    kept.push(value)
   }
-  return { parts: parts.slice(start), omitted: start }
+  return { parts: kept.reverse(), omitted: start }
 }
 
 export async function fetchMessageJSON(
@@ -110,7 +127,7 @@ export async function fetchMessagePage(
     const header = result.response.headers.get("X-Next-Cursor")
     const cursor = full
       ? undefined
-      : (header ?? (items.length >= input.limit && items[0] ? synthesizeCursor(items[0]) : undefined))
+      : (header ?? (items.length >= input.limit && items[0] ? synthesizeCursor(items[0].info) : undefined))
     return { items, cursor }
   }
 
@@ -126,7 +143,7 @@ export async function fetchMessagePage(
         // replies must still retain every reply's actual parent.
         if (!replies.length || !replies.every((info) => parents.has(info.parentID))) continue
         if ((await (typeof input.tail === "function" ? input.tail() : input.tail)) && !input.signal?.aborted) {
-          return { items, cursor: synthesizeCursor(first) }
+          return { items, cursor: synthesizeCursor(first.info) }
         }
         break
       }

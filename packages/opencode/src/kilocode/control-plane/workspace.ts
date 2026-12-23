@@ -1,8 +1,30 @@
+import { Effect } from "effect"
+import { asc, eq } from "drizzle-orm"
+import { Database } from "@opencode-ai/core/database/database"
+import { EventTable } from "@opencode-ai/core/event/sql"
+import type { SessionID } from "@/session/schema"
+import { KiloSessionLocks } from "@/kilocode/session/locks"
+
 /**
  * Kilo-specific helpers for control-plane workspace operations, kept out of the
  * forked upstream `src/control-plane/workspace.ts` per the fork isolation rule.
  */
 export namespace KiloControlPlaneWorkspace {
+  export const withWarpLock = KiloSessionLocks.withLock
+
+  export const findDatabaseSequenceGap = Effect.fn("KiloControlPlaneWorkspace.findDatabaseSequenceGap")(
+    function* (db: Database.Interface["db"], sessionID: SessionID) {
+      const rows = yield* db
+        .select({ seq: EventTable.seq })
+        .from(EventTable)
+        .where(eq(EventTable.aggregate_id, sessionID))
+        .orderBy(asc(EventTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      return findSequenceGap(rows)
+    },
+  )
+
   /**
    * Remote `replayAll` requires the durable log to start at seq 0 and stay
    * contiguous. Compacted local sessions keep their high-water mark but drop

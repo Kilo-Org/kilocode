@@ -1,6 +1,6 @@
 import path from "path"
 import { Cause, Effect, Semaphore } from "effect"
-import { and, asc, count, eq, gt, inArray, isNull } from "drizzle-orm"
+import { and, asc, count, eq, gt, inArray, isNull, sql } from "drizzle-orm"
 import { Database } from "@opencode-ai/core/database/database"
 import type { EventV2 } from "@opencode-ai/core/event"
 import { EventSequenceTable, EventTable } from "@opencode-ai/core/event/sql"
@@ -28,6 +28,29 @@ export namespace KiloEventCompaction {
   export const MESSAGE_UPDATED_TYPE = "message.updated.1"
   export const PART_UPDATED_TYPE = "message.part.updated.1"
   const SNAPSHOT_TYPES: string[] = [MESSAGE_UPDATED_TYPE, PART_UPDATED_TYPE]
+
+  const entityID = sql<string | null>`case
+    when json_valid(${EventTable.data}) then
+      case
+        when ${EventTable.type} = ${MESSAGE_UPDATED_TYPE}
+          and typeof(json_extract(${EventTable.data}, '$.info.id')) = 'text'
+          and length(json_extract(${EventTable.data}, '$.info.id')) > 0
+          then json_extract(${EventTable.data}, '$.info.id')
+        when ${EventTable.type} = ${PART_UPDATED_TYPE}
+          and typeof(json_extract(${EventTable.data}, '$.part.id')) = 'text'
+          and length(json_extract(${EventTable.data}, '$.part.id')) > 0
+          then json_extract(${EventTable.data}, '$.part.id')
+        else null
+      end
+    else null
+  end`
+
+  const snapshots = (sessionID: SessionID) =>
+    and(
+      eq(EventTable.aggregate_id, sessionID),
+      inArray(EventTable.type, SNAPSHOT_TYPES),
+      sql`${entityID} is not null`,
+    )
 
   /** Sessions with fewer prunable snapshot rows than this are left untouched. */
   export const MIN_PRUNABLE_PER_SESSION = 100
@@ -82,8 +105,13 @@ export namespace KiloEventCompaction {
    * Grouping key namespaced by snapshot type so a message and a part that happen
    * to share an id string are never folded into the same entity.
    */
-  const groupKey = (row: EventRow): string | undefined => {
-    const id = entityKey(row)
+  type SelectionRow = Pick<EventRow, "id" | "seq" | "type"> & {
+    data?: Record<string, unknown>
+    entityID?: string | null
+  }
+
+  const groupKey = (row: SelectionRow): string | undefined => {
+    const id = row.data ? entityKey(row as EventRow) : nonEmptyID(row.entityID)
     return id ? `${row.type}:${id}` : undefined
   }
 
@@ -92,7 +120,7 @@ export namespace KiloEventCompaction {
    * seq and return the ids of the redundant older snapshots. Non-snapshot types,
    * unreadable rows, and the newest snapshot per entity are never selected.
    */
-  export function selectPrunable(rows: readonly EventRow[]): string[] {
+  export function selectPrunable(rows: readonly SelectionRow[]): string[] {
     const latest = new Map<string, { seq: number; id: string }>()
     for (const row of rows) {
       const key = groupKey(row)
@@ -172,7 +200,7 @@ export namespace KiloEventCompaction {
    */
   export const compactSession = Effect.fn("KiloEventCompaction.compactSession")(function* (
     sessionID: SessionID,
-    options: { readonly minPrunable?: number } = {},
+    options: { readonly minPrunable?: number; readonly shouldStop?: () => boolean } = {},
   ) {
     // Hold the per-session lock for the whole read/delete critical section so a
     // concurrent remote sessionWarp cannot observe a half-compacted log.
@@ -180,29 +208,39 @@ export namespace KiloEventCompaction {
       sessionID,
       Effect.gen(function* () {
         const minPrunable = options.minPrunable ?? MIN_PRUNABLE_PER_SESSION
+        if (options.shouldStop?.()) return 0
         const { db } = yield* Database.Service
-        // Cheap indexed pre-filter: small sessions never pay for loading and JSON
-        // parsing every snapshot row.
-        const tally = yield* db
-          .select({ n: count() })
+        const duplicates = db
+          .select({ type: EventTable.type, entityID: entityID.as("entity_id"), n: count().as("n") })
           .from(EventTable)
-          .where(and(eq(EventTable.aggregate_id, sessionID), inArray(EventTable.type, SNAPSHOT_TYPES)))
+          .where(snapshots(sessionID))
+          .groupBy(EventTable.type, entityID)
+          .having(gt(count(), 1))
+          .as("duplicate_snapshot_entities")
+        const tally = yield* db
+          .select({ prunable: sql<number>`coalesce(sum(${duplicates.n} - 1), 0)` })
+          .from(duplicates)
           .get()
           .pipe(Effect.orDie)
-        if (!tally || tally.n < minPrunable) return 0
+        if (!tally || tally.prunable < minPrunable) return 0
 
         const rows = yield* db
-          .select({ id: EventTable.id, seq: EventTable.seq, type: EventTable.type, data: EventTable.data })
+          .select({ id: EventTable.id, seq: EventTable.seq, type: EventTable.type, entityID })
           .from(EventTable)
-          .where(and(eq(EventTable.aggregate_id, sessionID), inArray(EventTable.type, SNAPSHOT_TYPES)))
+          .innerJoin(
+            duplicates,
+            and(eq(duplicates.type, EventTable.type), eq(duplicates.entityID, entityID)),
+          )
+          .where(snapshots(sessionID))
           .orderBy(asc(EventTable.seq))
           .all()
           .pipe(Effect.orDie)
-        const prunable = selectPrunable(rows as EventRow[])
+        const prunable = selectPrunable(rows)
         if (prunable.length < minPrunable) return 0
         let removed = 0
         let aborted = false
         for (let start = 0; start < prunable.length; start += DELETE_BATCH) {
+          if (options.shouldStop?.()) break
           const chunk = prunable.slice(start, start + DELETE_BATCH)
           const verdict = yield* db
             .transaction(
@@ -261,7 +299,12 @@ export namespace KiloEventCompaction {
    * VACUUM/reclaim.
    */
   export const run = Effect.fn("KiloEventCompaction.run")(
-    function* (input: { readonly force?: boolean; readonly now?: number; readonly statePath?: string } = {}) {
+    function* (input: {
+      readonly force?: boolean
+      readonly now?: number
+      readonly statePath?: string
+      readonly shouldStop?: () => boolean
+    } = {}) {
       const now = input.now ?? Date.now()
       const target = input.statePath ?? defaultStatePath()
       const previous = yield* readState(target)
@@ -285,7 +328,10 @@ export namespace KiloEventCompaction {
 
         let compactedSessions = 0
         let prunedEvents = 0
+        let scanned = 0
         for (const session of sessions) {
+          if (input.shouldStop?.()) break
+          if (scanned++ % 32 === 0) yield* Effect.sleep("1 millis")
           if (busyInMemory.has(session.id)) continue
           // A probe failure means "do not touch this session": skip it and keep
           // scanning the rest instead of failing the whole pass.
@@ -300,7 +346,7 @@ export namespace KiloEventCompaction {
             ),
           )
           if (busyOnDisk) continue
-          const removed = yield* compactSession(session.id).pipe(
+          const removed = yield* compactSession(session.id, { shouldStop: input.shouldStop }).pipe(
             Effect.catchCause((cause) =>
               Cause.hasInterrupts(cause)
                 ? Effect.interrupt
@@ -345,7 +391,14 @@ export namespace KiloEventCompaction {
         ),
       )
     },
-    (effect, _input: { readonly force?: boolean; readonly now?: number; readonly statePath?: string } = {}) =>
-      lock.withPermit(effect),
+    (
+      effect,
+      _input: {
+        readonly force?: boolean
+        readonly now?: number
+        readonly statePath?: string
+        readonly shouldStop?: () => boolean
+      } = {},
+    ) => lock.withPermit(effect),
   )
 }

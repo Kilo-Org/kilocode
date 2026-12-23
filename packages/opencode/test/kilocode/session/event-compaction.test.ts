@@ -335,6 +335,35 @@ dbIt.live(
       ]
       yield* seedEvents({ sessionID: sid, highWater: 8, rows })
 
+      const materializedMessageID = MessageID.make(`msg_ec_material_${crypto.randomUUID()}`)
+      const materializedPartID = PartID.make(`prt_ec_material_${crypto.randomUUID()}`)
+      const now = Date.now()
+      const messageData = { role: "user", text: "unchanged" } as unknown as typeof MessageTable.$inferSelect.data
+      const partData = { type: "text", text: "unchanged" } as unknown as typeof PartTable.$inferSelect.data
+      yield* db
+        .insert(MessageTable)
+        .values({
+          id: materializedMessageID,
+          session_id: sid,
+          data: messageData as never,
+          time_created: now,
+          time_updated: now,
+        })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(PartTable)
+        .values({
+          id: materializedPartID,
+          message_id: materializedMessageID,
+          session_id: sid,
+          data: partData as never,
+          time_created: now,
+          time_updated: now,
+        })
+        .run()
+        .pipe(Effect.orDie)
+
       const removed = yield* KiloEventCompaction.compactSession(sid, { minPrunable: 1 })
       expect(removed).toBe(4)
 
@@ -361,27 +390,20 @@ dbIt.live(
         .pipe(Effect.orDie)
       expect(highWater?.seq).toBe(8)
 
-      // The materialized message table is outside the event log and stays writable/untouched.
-      const materializedID = MessageID.make(`msg_ec_material_${crypto.randomUUID()}`)
-      const now = Date.now()
-      yield* db
-        .insert(MessageTable)
-        .values({
-          id: materializedID,
-          session_id: sid,
-          data: { role: "user" } as never,
-          time_created: now,
-          time_updated: now,
-        })
-        .run()
-        .pipe(Effect.orDie)
-      const stored = yield* db
-        .select({ id: MessageTable.id })
+      const storedMessage = yield* db
+        .select({ data: MessageTable.data })
         .from(MessageTable)
-        .where(eq(MessageTable.id, materializedID))
+        .where(eq(MessageTable.id, materializedMessageID))
         .get()
         .pipe(Effect.orDie)
-      expect(stored?.id).toBe(materializedID)
+      expect(storedMessage?.data).toEqual(messageData)
+      const storedPart = yield* db
+        .select({ data: PartTable.data })
+        .from(PartTable)
+        .where(eq(PartTable.id, materializedPartID))
+        .get()
+        .pipe(Effect.orDie)
+      expect(storedPart?.data).toEqual(partData)
     }),
 )
 

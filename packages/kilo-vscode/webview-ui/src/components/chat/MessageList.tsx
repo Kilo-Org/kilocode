@@ -249,7 +249,7 @@ export const MessageList: Component<MessageListProps> = (props) => {
       requested: search.historyPagesRequested(),
       limit: search.historyPageLimit(),
     })
-    search.setSearchingHistory(state.searching)
+    search.setSearchingHistory(state.searching || session.loadingOlderMessages())
     search.setHistoryLimited(state.limited)
     if (!state.load || !session.loadOlderMessages()) return
     search.requestHistoryPage()

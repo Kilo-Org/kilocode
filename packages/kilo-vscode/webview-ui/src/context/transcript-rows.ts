@@ -100,11 +100,18 @@ function sameTiming(a?: TurnTiming, b?: TurnTiming) {
   return a?.completedAt === b?.completedAt && a?.durationMs === b?.durationMs
 }
 
+function omitted(row: TranscriptRow) {
+  return "omittedParts" in row ? row.omittedParts : undefined
+}
+
 function equal(a: TranscriptRow, b: TranscriptRow) {
-  if (a.type !== b.type || !meta(a, b)) return false
+  if (a.type !== b.type || !meta(a, b) || omitted(a) !== omitted(b)) return false
   if (a.type === "user" && b.type === "user") {
     return (
-      a.message === b.message && same(a.parts, b.parts) && a.interrupted === b.interrupted && a.answered === b.answered
+      a.message === b.message &&
+      same(a.parts, b.parts) &&
+      a.interrupted === b.interrupted &&
+      a.answered === b.answered
     )
   }
   if (a.type === "assistant" && b.type === "assistant") {

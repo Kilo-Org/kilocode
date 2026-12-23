@@ -2188,6 +2188,52 @@ describe("KiloProvider large message payloads", () => {
     }
   })
 
+  it("budgets slimmed edit metadata and keeps multiple messages whose raw pages exceed the limit", async () => {
+    const edit = (id: string) => ({
+      ...mkMessage(id, "assistant", 10, "m0"),
+      parts: [
+        {
+          id: `prt_${id}`,
+          messageID: id,
+          type: "tool",
+          tool: "edit",
+          state: {
+            status: "completed",
+            input: {},
+            output: "",
+            metadata: {
+              filediff: {
+                file: "large.ts",
+                before: "x".repeat(600_000),
+                after: "y".repeat(600_000),
+              },
+            },
+          },
+        },
+      ],
+    })
+    const messages = [edit("m1"), edit("m2")]
+    const client = createClient({ messagesData: messages })
+    const { provider, internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    try {
+      await internal.handleLoadMessages("s1", { mode: "prepend", limit: 80 })
+
+      const loaded = sent.find(
+        (msg): msg is { type: "messagesLoaded"; messages: Array<Record<string, unknown>> } =>
+          typeof msg === "object" && msg !== null && (msg as { type?: unknown }).type === "messagesLoaded",
+      )
+      expect(loaded?.messages.map((message) => message.id)).toEqual(["m1", "m2"])
+      for (const message of loaded!.messages) {
+        expect(message.partsTruncated).toBeUndefined()
+        expect(message.parts).toHaveLength(1)
+      }
+    } finally {
+      provider.dispose()
+    }
+  })
+
   it("opens the complete fetched message in a JSON editor instead of sending it to the webview", async () => {
     const full = { info: { id: "m1", sessionID: "s1" }, parts: [{ id: "p1", text: "full" }] }
     const requests: Array<Record<string, unknown>> = []
@@ -2211,6 +2257,27 @@ describe("KiloProvider large message payloads", () => {
     } finally {
       opened.mockRestore()
       shown.mockRestore()
+      provider.dispose()
+    }
+  })
+
+  it("surfaces a failure to open the full message in an error notification", async () => {
+    const client = createClient()
+    Object.assign(client.session, {
+      message: async () => {
+        throw new Error("message unavailable")
+      },
+    })
+    const { provider, internal, sent } = makeProvider(client)
+    const error = spyOn(vscode.window, "showErrorMessage")
+
+    try {
+      await internal.handleOpenMessageInEditor("s1", "missing")
+
+      expect(error).toHaveBeenCalledWith("message unavailable")
+      expect(sent).toContainEqual({ type: "error", message: "message unavailable", sessionID: "s1" })
+    } finally {
+      error.mockRestore()
       provider.dispose()
     }
   })

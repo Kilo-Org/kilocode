@@ -85,7 +85,7 @@ import {
 } from "./services/browser-automation/chrome-setting"
 import { removeAgent } from "./services/agent-removal"
 import { normalize, type SSEPayload, type SyncPayload, type WirePayload } from "./services/cli-backend/sdk-sse-adapter"
-import { slimInfo, slimPart, slimParts } from "./kilo-provider/slim-metadata"
+import { slimInfo, slimPart } from "./kilo-provider/slim-metadata"
 import { ToolInputStream } from "./kilo-provider/tool-input-stream"
 import { handleSidebarWorktreeMessage } from "./kilo-provider/sidebar-worktree"
 import { parseMessageFiles, type MessageFile } from "./kilo-provider/message-files"
@@ -99,7 +99,14 @@ import { disposeGitChangesTarget } from "./kilo-provider/git-changes-target"
 import { interceptMessage } from "./kilo-provider/git-changes-request"
 import { matchFollowup, recordFollowup, type Followup } from "./kilo-provider/followup-session"
 import { clearCommandsCache, loadCommands } from "./kilo-provider/commands"
-import { boundMessageParts, fetchMessageJSON, fetchMessagePage, MESSAGE_PAGE_LIMIT } from "./kilo-provider/message-page"
+import {
+  boundMessageEntries,
+  boundMessageParts,
+  fetchMessageJSON,
+  fetchMessagePage,
+  MESSAGE_PAGE_LIMIT,
+  MESSAGE_PAGE_MAX_CHARACTERS,
+} from "./kilo-provider/message-page"
 import { createSessionPageState, fetchSessionPage } from "./kilo-provider/session-page"
 import { editPaths } from "./kilo-provider/session-edits"
 import {
@@ -991,14 +998,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     return slimPart(part)
   }
 
-  private slimParts<T>(parts: T[]) {
-    if (!this.slimEditMetadata) return parts
-    return slimParts(parts)
-  }
-
   private prepareMessageParts<T>(parts: T[]) {
-    const bounded = boundMessageParts(parts)
-    return { ...bounded, parts: this.slimParts(bounded.parts) }
+    return boundMessageParts(parts, { transform: (part) => this.slimPart(part) })
   }
 
   private get forkCtx() {
@@ -2725,6 +2726,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         limit: options.limit ?? MESSAGE_PAGE_LIMIT,
         before: options.before,
         signal: abort?.signal,
+        maxCharacters: Number.POSITIVE_INFINITY,
         tail:
           details &&
           (async () => {
@@ -2746,14 +2748,19 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           createdAt: new Date(m.info.time.created).toISOString(),
         }
       })
+      const limited = boundMessageEntries({
+        items: messages,
+        cursor: page.cursor,
+        maxCharacters: MESSAGE_PAGE_MAX_CHARACTERS,
+      })
       if (mode === "replace" || mode === "reconcile") {
-        void this.recoverSessionGitStatus(page.items, sessionID, page.cursor)
+        void this.recoverSessionGitStatus(page.items, sessionID, limited.cursor)
       }
-      for (const message of messages) {
+      for (const message of limited.items) {
         this.connectionService.recordMessageSessionId(message.id, message.sessionID)
       }
       if ((mode === "replace" || mode === "reconcile") && costRoute && costRoute === this.dollarRoute(sessionID)) {
-        this.resetMessageCosts(sessionID, messages)
+        this.resetMessageCosts(sessionID, limited.items)
       }
       // Authoritative snapshots normally supersede buffered deltas. A newly
       // opened sub-agent viewer has no earlier renderer state, so its buffered
@@ -2763,10 +2770,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.postMessage({
         type: "messagesLoaded",
         sessionID,
-        messages,
+        messages: limited.items,
         mode,
-        cursor: page.cursor,
-        hasMore: Boolean(page.cursor),
+        cursor: limited.cursor,
+        hasMore: Boolean(limited.cursor),
         since,
       })
       if (options.preserveStream) this.streams.flush(sessionID)
@@ -2816,6 +2823,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           sessionID,
           workspaceDir,
           limit: MESSAGE_PAGE_LIMIT,
+          maxCharacters: Number.POSITIVE_INFINITY,
         }),
       ])
       this.postMessage({ type: "sessionUpdated", session: this.sessionToWebview(info.data) })
@@ -2831,10 +2839,16 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         }
       })
 
-      for (const message of messages) {
+      const limited = boundMessageEntries({
+        items: messages,
+        cursor: history.cursor,
+        maxCharacters: MESSAGE_PAGE_MAX_CHARACTERS,
+      })
+
+      for (const message of limited.items) {
         this.connectionService.recordMessageSessionId(message.id, message.sessionID)
       }
-      if (costRoute && costRoute === this.dollarRoute(sessionID)) this.resetMessageCosts(sessionID, messages)
+      if (costRoute && costRoute === this.dollarRoute(sessionID)) this.resetMessageCosts(sessionID, limited.items)
 
       // Snapshot supersedes any queued deltas (see handleLoadMessages for the
       // snapshot-freshness assumption that governs drop() here).
@@ -2842,10 +2856,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.postMessage({
         type: "messagesLoaded",
         sessionID,
-        messages,
+        messages: limited.items,
         mode: "replace",
-        cursor: history.cursor,
-        hasMore: Boolean(history.cursor),
+        cursor: limited.cursor,
+        hasMore: Boolean(limited.cursor),
       })
 
       // Recover any prompts emitted by the child before we started tracking it.
@@ -3178,7 +3192,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   private async handleOpenMessageInEditor(sessionID: string, messageID: string): Promise<void> {
     if (!this.client) {
-      this.postMessage({ type: "error", message: "Not connected to CLI backend", sessionID })
+      const message = "Not connected to CLI backend"
+      void vscode.window.showErrorMessage(message)
+      this.postMessage({ type: "error", message, sessionID })
       return
     }
     try {
@@ -3190,12 +3206,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       const document = await vscode.workspace.openTextDocument({ content, language: "json" })
       await vscode.window.showTextDocument(document, { preview: true })
     } catch (error) {
+      const message = getErrorMessage(error) || "Failed to open full message"
       console.error("[Kilo New] KiloProvider: Failed to open full message:", error)
-      this.postMessage({
-        type: "error",
-        message: getErrorMessage(error) || "Failed to open full message",
-        sessionID,
-      })
+      void vscode.window.showErrorMessage(message)
+      this.postMessage({ type: "error", message, sessionID })
     }
   }
 

@@ -346,10 +346,11 @@ dbIt.live("busySessions flags sessions with recent message or part activity", ()
 )
 
 dbIt.live(
-  "run compacts snapshot events and runs the post-compaction reclaim path even when retention is disabled",
+  "run compacts snapshot events and invokes post-compaction reclaim even when retention is disabled",
   () =>
     Effect.gen(function* () {
       const { db } = yield* Database.Service
+      let reclaims = 0
       const sid = `ses_retention_compact_${crypto.randomUUID()}`
       yield* seed({ directory: "/tmp/retention-compaction", rows: [{ id: sid, updated: Date.now() }] })
       const sessionID = SessionID.make(sid)
@@ -373,11 +374,17 @@ dbIt.live(
         get: () => Effect.succeed({ retention: { enabled: false, maxAgeDays: 30 } }),
       })
       const sessions = Layer.mock(Session.Service, { remove: () => Effect.die("no session should be removed") })
-      const outcome = yield* KiloSessionRetention.run({ force: true }).pipe(
-        Effect.provide(Layer.merge(config, sessions)),
-      )
+      const outcome = yield* KiloSessionRetention.run({
+        force: true,
+        reclaim: () =>
+          Effect.sync(() => {
+            reclaims += 1
+            return { vacuumed: false, reclaimedBytes: 0 }
+          }),
+      }).pipe(Effect.provide(Layer.merge(config, sessions)))
       // Retention itself stays fail-closed; compaction is independent storage upkeep.
       expect(outcome).toEqual({ ran: false, reason: "disabled" })
+      expect(reclaims).toBe(1)
 
       const remaining = yield* db
         .select({ id: EventTable.id })

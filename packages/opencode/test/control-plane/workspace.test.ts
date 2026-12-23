@@ -1113,11 +1113,17 @@ describe("workspace CRUD", () => {
               const sessionSvc = yield* SessionNs.Service
               const instance = yield* requireInstance
               const { db } = yield* Database.Service
+              const previousType = unique("warp-gap-source")
               const targetType = unique("warp-gap-target")
+              const previous = workspaceInfo(instance.project.id, previousType)
               const target = workspaceInfo(instance.project.id, targetType, { directory: "gap-target-dir" })
+              yield* insertWorkspace(previous)
               yield* insertWorkspace(target)
+              registerAdapter(instance.project.id, previousType, remoteAdapter(`${url}/gap-source`).adapter)
               registerAdapter(instance.project.id, targetType, remoteAdapter(`${url}/gap-target`).adapter)
               const session = yield* sessionSvc.create({})
+              yield* attachSessionToWorkspace(session.id, previous.id)
+              const ownerBefore = yield* sessionSequenceOwner(session.id)
 
               // Simulate a compacted log: the fresh session owns seq 0, add seq 2 with seq 1 missing.
               yield* db
@@ -1133,14 +1139,15 @@ describe("workspace CRUD", () => {
                 .pipe(Effect.orDie)
 
               const error = yield* workspace
-                .sessionWarp({ workspaceID: target.id, sessionID: session.id })
+                .sessionWarp({ workspaceID: target.id, sessionID: session.id, copyChanges: true })
                 .pipe(Effect.flip)
               expect(error).toBeInstanceOf(Workspace.SessionWarpHttpError)
               expect((error as Workspace.SessionWarpHttpError).status).toBe(409)
               expect((error as Workspace.SessionWarpHttpError).body).toBe("non-contiguous event sequence")
               expect(calls).toEqual([])
+              expect(yield* sessionSequenceOwner(session.id)).toBe(ownerBefore)
 
-              // A failed preflight must not link the session to the remote workspace.
+              // A failed preflight must not move the session away from its source workspace.
               expect(
                 (yield* db
                   .select({ workspaceID: SessionTable.workspace_id })
@@ -1148,7 +1155,7 @@ describe("workspace CRUD", () => {
                   .where(eq(SessionTable.id, session.id))
                   .get()
                   .pipe(Effect.orDie))?.workspaceID,
-              ).toBeNull()
+              ).toBe(previous.id)
             }),
           { git: true },
         )
