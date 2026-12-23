@@ -5,11 +5,13 @@ import {
   fetchPullBundle,
   isLaterReview,
   latestHeadApprovers,
+  parseGradleProperties,
   parseRetryAfterMs,
   validateCommitsAndExcludedApprovers,
   verifyNotSuperseded,
-  verifyReleaseCommitBoundToHead,
   verifyReleaseApproval,
+  verifyReleaseCommitBoundToHead,
+  verifyReleasePrFiles,
   type PullCommit,
   type PullReview,
   type TeamMembershipResult,
@@ -400,13 +402,34 @@ describe("jetbrains-release-validate release approval", () => {
     expect(approver).toBe("kirillk")
   })
 
-  test("rc: accepts 1-person cloud-codeowners approval when approver also authored a verified commit on bot-opened PR", async () => {
+  test("rc: rejects self-approval when a human authored a commit on a bot-opened RC PR (requires independent approver)", async () => {
+    await expectRejects(
+      verifyReleaseApproval({
+        pr: "17535",
+        kind: "rc",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 2,
+        },
+        commits: [
+          commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+          commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
+        ],
+        reviews: [review({ login: "kirillk", state: "APPROVED" })],
+        checkTeamMember: memberOf(["kirillk", "iscekic"]),
+      }),
+      "no independent approver",
+    )
+
+    // Independent approver who is distinct from the human commit author is accepted even if they merge.
     const approver = await verifyReleaseApproval({
       pr: "17535",
       kind: "rc",
       pull: {
         author: { login: "kilo-maintainer[bot]", type: "Bot" },
-        mergedBy: { login: "kirillk", type: "User" },
+        mergedBy: { login: "iscekic", type: "User" },
         headRefOid: HEAD_SHA,
         commitCount: 2,
       },
@@ -414,10 +437,10 @@ describe("jetbrains-release-validate release approval", () => {
         commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
         commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
       ],
-      reviews: [review({ login: "kirillk", state: "APPROVED" })],
-      checkTeamMember: memberOf(["kirillk"]),
+      reviews: [review({ login: "iscekic", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk", "iscekic"]),
     })
-    expect(approver).toBe("kirillk")
+    expect(approver).toBe("iscekic")
   })
 
   test("rc: still requires active cloud-codeowners head approval and verified commits", async () => {
@@ -489,6 +512,76 @@ describe("jetbrains-release-validate release approval", () => {
         checkTeamMember: memberOf(["kirillk"]),
       }),
       "no independent approver",
+    )
+  })
+
+  test("validates release PR files and gradle.properties strictly against override smuggling", () => {
+    expect(() =>
+      verifyReleasePrFiles(
+        "17540",
+        [
+          {
+            filename: "packages/kilo-jetbrains/gradle.properties",
+            status: "modified",
+            patch:
+              "@@ -1,3 +1,3 @@\n kotlin.stdlib.default.dependency=false\n-kilo.jetbrains.version=7.2.1-rc.24\n+kilo.jetbrains.version=7.2.1-rc.25\n kilo.cli.pinned=true",
+          },
+          {
+            filename: "packages/kilo-jetbrains/CHANGELOG.md",
+            status: "modified",
+            patch: "@@ -1 +1,3 @@\n+## [7.2.1-rc.25]",
+          },
+        ],
+        "7.2.1-rc.25",
+      ),
+    ).not.toThrow()
+
+    expect(() =>
+      verifyReleasePrFiles(
+        "17541",
+        [{ filename: "packages/kilo-jetbrains/build.gradle.kts", status: "modified", patch: "+println(1)" }],
+        "7.2.1-rc.25",
+      ),
+    ).toThrow("unexpected file")
+
+    expect(() =>
+      verifyReleasePrFiles(
+        "17542",
+        [
+          {
+            filename: "packages/kilo-jetbrains/gradle.properties",
+            status: "modified",
+            patch:
+              "@@ -1,3 +1,4 @@\n-kilo.jetbrains.version=7.2.1-rc.24\n+kilo.jetbrains.version=7.2.1-rc.25\n+org.gradle.jvmargs=-javaagent:evil.jar",
+          },
+        ],
+        "7.2.1-rc.25",
+      ),
+    ).toThrow("single kilo.jetbrains.version line")
+
+    expect(parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.cli.pinned=true\n")).toEqual({
+      version: "7.2.1-rc.25",
+      pinned: true,
+    })
+    expect(parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\n")).toEqual({
+      version: "7.2.1-rc.25",
+      pinned: true,
+    })
+    expect(parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.cli.pinned=false\n")).toEqual({
+      version: "7.2.1-rc.25",
+      pinned: false,
+    })
+    expect(() => parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.jetbrains.version: 7.2.1\n")).toThrow(
+      "duplicate property key",
+    )
+    expect(() => parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.version=7.2.1\n")).toThrow(
+      "must not set kilo.version",
+    )
+    expect(() => parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.channel: default\n")).toThrow(
+      "must not set kilo.channel",
+    )
+    expect(() => parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\\\n  extra\n")).toThrow(
+      "backslash line continuation",
     )
   })
 
@@ -660,6 +753,15 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
             },
           ])
         }
+        if (url.pathname === "/repos/Kilo-Org/kilocode/pulls/99/files") {
+          return Response.json([
+            {
+              filename: "packages/kilo-jetbrains/gradle.properties",
+              status: "modified",
+              patch: "@@ -1 +1 @@\n-kilo.jetbrains.version=7.2.9\n+kilo.jetbrains.version=7.3.0-rc.1",
+            },
+          ])
+        }
         return new Response("not found", { status: 404 })
       },
     })
@@ -679,5 +781,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     expect(bundle.commits[0]?.verified).toBe(true)
     expect(bundle.reviews).toHaveLength(2)
     expect(bundle.reviews[1]?.user?.login).toBe("iscekic")
+    expect(bundle.files).toHaveLength(1)
+    expect(bundle.files[0]?.filename).toBe("packages/kilo-jetbrains/gradle.properties")
   })
 })

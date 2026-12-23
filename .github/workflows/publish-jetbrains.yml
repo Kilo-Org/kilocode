@@ -238,7 +238,7 @@ jobs:
       # publish is still reversible. publishPlugin reuses these outputs.
       - name: Build, sign, and verify plugin
         working-directory: packages/kilo-jetbrains
-        run: ./gradlew buildPlugin signPlugin verifyPluginSignature verifyPlugin -Pproduction=true -Pkilo.channel="$CHANNEL"
+        run: ./gradlew buildPlugin signPlugin verifyPluginSignature verifyPlugin -Pproduction=true -Pkilo.version="$VERSION" -Pkilo.channel="$CHANNEL"
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.release.outputs.version }}
@@ -325,7 +325,7 @@ jobs:
 
       - name: Publish to JetBrains Marketplace
         working-directory: packages/kilo-jetbrains
-        run: ./gradlew publishPlugin -Pproduction=true -Pkilo.channel="$CHANNEL"
+        run: ./gradlew publishPlugin -Pproduction=true -Pkilo.version="$VERSION" -Pkilo.channel="$CHANNEL"
         env:
           VERSION: ${{ steps.release.outputs.version }}
           CHANNEL: ${{ steps.release.outputs.marketplace_channel }}

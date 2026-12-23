@@ -27,8 +27,9 @@ jobs:
   # The signing key, its certificate chain and password come from the STS bundle of
   # ci-kilocode-release-jetbrains, which needs environment release-jetbrains (main only), a
   # workflow_dispatch run on main and id-token: write. Validation runs first from trusted main with
-  # an STS-minted read-only members token to verify independent @Kilo-Org/cloud-codeowners PR
-  # approval before any signing secret is read. Read .github/actions/kilo-credentials/README.md
+  # an STS-minted read-only members token to verify @Kilo-Org/cloud-codeowners PR approval
+  # (two-person independent for stable, one-person for pure bot-authored rc) before any signing
+  # secret is read. Read .github/actions/kilo-credentials/README.md
   # before adding or moving a step.
   bundle:
     if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main'
