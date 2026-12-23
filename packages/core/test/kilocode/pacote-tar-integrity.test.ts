@@ -79,14 +79,15 @@ describe("pacote tar@8 extraction integrity and error handling", () => {
     const onUncaught = (err: unknown) => uncaught.push(err)
     process.on("uncaughtException", onUncaught)
     process.on("unhandledRejection", onUncaught)
-    const { bytes } = await createMultiChunkTarball(tmp)
-    const server = http.createServer((req, res) => {
-      res.writeHead(200, { "content-type": "application/gzip", "content-length": String(bytes.length) })
-      res.write(bytes.subarray(0, 16_384))
-      setTimeout(() => req.socket.destroy(), 5)
-    })
+    let server: http.Server | undefined
     try {
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+      const { bytes } = await createMultiChunkTarball(tmp)
+      server = http.createServer((req, res) => {
+        res.writeHead(200, { "content-type": "application/gzip", "content-length": String(bytes.length) })
+        res.write(bytes.subarray(0, 16_384))
+        setTimeout(() => req.socket.destroy(), 5)
+      })
+      await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", () => resolve()))
       const address = server.address()
       if (!address || typeof address === "string") throw new Error("expected TCP server address")
 
@@ -105,7 +106,7 @@ describe("pacote tar@8 extraction integrity and error handling", () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(uncaught).toHaveLength(0)
     } finally {
-      server.close()
+      server?.close()
       process.off("uncaughtException", onUncaught)
       process.off("unhandledRejection", onUncaught)
       await fs.rm(tmp, { recursive: true, force: true })
