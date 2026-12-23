@@ -51,10 +51,9 @@ export type PullReview = {
   submitted_at: string | null
 }
 
-export type TeamMembershipResult =
-  | { kind: "active" }
-  | { kind: "inactive"; state: string }
-  | { kind: "not_member" }
+export type TeamMembershipResult = { kind: "active" } | { kind: "inactive"; state: string } | { kind: "not_member" }
+
+export type ReleaseKind = "rc" | "stable"
 
 export function isBotActor(actor: GitHubActor | null | undefined): boolean {
   if (!actor?.login) return true
@@ -71,7 +70,9 @@ export function validateCommitsAndExcludedApprovers(
   pr: string,
   pull: Pick<PullData, "author" | "mergedBy" | "commitCount">,
   commits: readonly PullCommit[],
+  options?: { requireHumanMerger?: boolean },
 ): { excluded: Set<string>; hasHumanAuthorOrCommitter: boolean } {
+  const requireHumanMerger = options?.requireHumanMerger ?? true
   if (pull.commitCount <= 0) {
     throw new Error(`PR #${pr} reports no commits (${pull.commitCount}).`)
   }
@@ -101,9 +102,7 @@ export function validateCommitsAndExcludedApprovers(
       )
     }
     if (!commit.author?.login || !commit.committer?.login) {
-      throw new Error(
-        `PR #${pr} commit ${commit.sha} has an unattributed GitHub author or committer; fail closed.`,
-      )
+      throw new Error(`PR #${pr} commit ${commit.sha} has an unattributed GitHub author or committer; fail closed.`)
     }
 
     const authorLogin = normalizeLogin(commit.author.login)
@@ -130,15 +129,18 @@ export function validateCommitsAndExcludedApprovers(
   }
 
   // Whenever the PR was opened by a bot (or has no human author/committer), exclude the merger
-  // unconditionally so one account cannot trigger, approve, and merge alone.
+  // unconditionally for two-person verification so one account cannot trigger, approve, and merge alone.
   const botOpenedPr = !pull.author || isBotActor(pull.author)
   if (botOpenedPr || !hasHumanAuthorOrCommitter) {
     if (!pull.mergedBy || isBotActor(pull.mergedBy)) {
-      throw new Error(
-        `PR #${pr} was opened by a bot and has no identifiable human merger for two-person verification.`,
-      )
+      if (requireHumanMerger) {
+        throw new Error(
+          `PR #${pr} was opened by a bot and has no identifiable human merger for two-person verification.`,
+        )
+      }
+    } else {
+      excluded.add(normalizeLogin(pull.mergedBy.login))
     }
-    excluded.add(normalizeLogin(pull.mergedBy.login))
   }
 
   return { excluded, hasHumanAuthorOrCommitter }
@@ -209,35 +211,38 @@ export function verifyNotSuperseded(ver: string, existingTags: readonly string[]
     const candidate = tag.slice("jetbrains/v".length)
     if (!semver.valid(candidate)) continue
     if (semver.gt(candidate, ver)) {
-      throw new Error(
-        `Refusing to publish superseded version ${ver}: newer tag ${tag} already exists on origin.`,
-      )
+      throw new Error(`Refusing to publish superseded version ${ver}: newer tag ${tag} already exists on origin.`)
     }
   }
 }
 
-export async function verifyTwoPersonApproval(input: {
+export async function verifyReleaseApproval(input: {
   pr: string
   pull: Pick<PullData, "author" | "mergedBy" | "headRefOid" | "commitCount">
   commits: readonly PullCommit[]
   reviews: readonly PullReview[]
   checkTeamMember: (login: string) => Promise<TeamMembershipResult>
+  kind?: ReleaseKind
   team?: string
 }): Promise<string> {
+  const kind: ReleaseKind = input.kind ?? "stable"
+  const requireTwoPerson = kind === "stable"
   const team = input.team ?? REQUIRED_REVIEW_TEAM
   if (!input.pull.headRefOid || !/^[0-9a-f]{40}$/i.test(input.pull.headRefOid)) {
     throw new Error(`PR #${input.pr} is missing a valid head commit SHA`)
   }
-  const { excluded } = validateCommitsAndExcludedApprovers(input.pr, input.pull, input.commits)
+  const { excluded } = validateCommitsAndExcludedApprovers(input.pr, input.pull, input.commits, {
+    requireHumanMerger: requireTwoPerson,
+  })
 
   const headApprovers = latestHeadApprovers(input.reviews, input.pull.headRefOid)
   if (headApprovers.length === 0) {
-    throw new Error(
-      `PR #${input.pr} has no active APPROVED review on its final head commit ${input.pull.headRefOid}.`,
-    )
+    throw new Error(`PR #${input.pr} has no active APPROVED review on its final head commit ${input.pull.headRefOid}.`)
   }
 
-  const eligible = headApprovers.filter((login) => !excluded.has(normalizeLogin(login)))
+  const eligible = requireTwoPerson
+    ? headApprovers.filter((login) => !excluded.has(normalizeLogin(login)))
+    : headApprovers
   if (eligible.length === 0) {
     throw new Error(
       `PR #${input.pr} has no independent approver distinct from its author, commit authors, and merger (found: ${headApprovers.join(", ")}).`,
@@ -250,7 +255,7 @@ export async function verifyTwoPersonApproval(input: {
   }
 
   throw new Error(
-    `PR #${input.pr} has no independent approval from an active @${team} member on ${input.pull.headRefOid} (checked: ${eligible.join(", ")}).`,
+    `PR #${input.pr} has no ${requireTwoPerson ? "independent " : ""}approval from an active @${team} member on ${input.pull.headRefOid} (checked: ${eligible.join(", ")}).`,
   )
 }
 
@@ -368,9 +373,7 @@ export function createTeamMembershipChecker(input: {
   maxAttempts?: number
 }): (login: string) => Promise<TeamMembershipResult> {
   if (!input.memberToken.trim()) {
-    throw new Error(
-      `MEMBER_TOKEN is required to verify @${input.org}/${input.team} membership before publishing.`,
-    )
+    throw new Error(`MEMBER_TOKEN is required to verify @${input.org}/${input.team} membership before publishing.`)
   }
   const cache = new Map<string, TeamMembershipResult>()
   return async (login: string): Promise<TeamMembershipResult> => {
@@ -462,9 +465,7 @@ export async function fetchPullBundle(input: {
     labels,
     mergedAt: typeof raw.merged_at === "string" ? raw.merged_at : null,
     mergeCommit:
-      typeof raw.merge_commit_sha === "string" && raw.merge_commit_sha
-        ? { oid: raw.merge_commit_sha }
-        : null,
+      typeof raw.merge_commit_sha === "string" && raw.merge_commit_sha ? { oid: raw.merge_commit_sha } : null,
     state: raw.merged === true ? "MERGED" : typeof raw.state === "string" ? raw.state.toUpperCase() : "",
     author: parseActor(raw.user),
     mergedBy: parseActor(raw.merged_by),
@@ -514,8 +515,8 @@ Usage: bun script/jetbrains-release-validate.ts --pr <number> --merge <sha> [--d
 --dir is the checkout of that commit (default: the current directory). It is only read through git
 and file reads, so CI runs this script from a trusted checkout and points --dir at the release tree.
 
-Validates a merged JetBrains release PR, its independent @${owner}/${REQUIRED_REVIEW_TEAM} approval,
-and the pre-created immutable release tag.
+Validates a merged JetBrains release PR, its @${owner}/${REQUIRED_REVIEW_TEAM} approval
+(two-person independent for stable, single-person for rc), and the pre-created immutable release tag.
 The PR must target main, and its merge commit and the tag commit must both be on origin/main.
 This helper never creates, moves, deletes, or pushes tags.
 `)
@@ -543,7 +544,11 @@ This helper never creates, moves, deletes, or pushes tags.
     memberToken,
   })
 
-  const { pull: data, commits, reviews } = await fetchPullBundle({
+  const {
+    pull: data,
+    commits,
+    reviews,
+  } = await fetchPullBundle({
     apiBaseUrl,
     repo,
     pr,
@@ -561,16 +566,6 @@ This helper never creates, moves, deletes, or pushes tags.
       `Merge commit mismatch: this run checked out ${expected}, release PR ${pr} merged as ${data.mergeCommit.oid}`,
     )
   }
-
-  const approver = await verifyTwoPersonApproval({
-    pr,
-    pull: data,
-    commits,
-    reviews,
-    checkTeamMember,
-    team: `${owner}/${REQUIRED_REVIEW_TEAM}`,
-  })
-  console.error(`Verified independent @${owner}/${REQUIRED_REVIEW_TEAM} approval by ${approver} on PR #${pr}.`)
 
   const head = (await $`git -C ${dir} rev-parse HEAD`.text()).trim()
   if (head.toLowerCase() !== data.mergeCommit.oid.toLowerCase()) {
@@ -593,9 +588,28 @@ This helper never creates, moves, deletes, or pushes tags.
   if (!/^jetbrains\/v\d+\.\d+\.\d+(-rc\.\d+)?$/.test(tag)) throw new Error(`Invalid JetBrains tag: ${tag}`)
   if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error(`Invalid JetBrains commit: ${commit}`)
 
-  // Bind JetBrains-Commit to the approved PR commit chain so editing the PR body or moving a tag
-  // after approval cannot redirect publishing to a different commit.
+  // Bind JetBrains-Kind and JetBrains-Version to the committed gradle.properties and PR commit chain
+  // before selecting RC (1-person) vs stable (2-person) approval so editing the PR body after merge
+  // cannot downgrade a stable release to RC or redirect publishing to a different commit.
   verifyReleaseCommitBoundToHead(pr, commit, commits)
+  const prop = await props(dir)
+  if (prop !== ver)
+    throw new Error(`packages/kilo-jetbrains/gradle.properties kilo.jetbrains.version is ${prop}, expected ${ver}`)
+
+  const approver = await verifyReleaseApproval({
+    pr,
+    kind,
+    pull: data,
+    commits,
+    reviews,
+    checkTeamMember,
+    team: `${owner}/${REQUIRED_REVIEW_TEAM}`,
+  })
+  console.error(
+    kind === "stable"
+      ? `Verified independent @${owner}/${REQUIRED_REVIEW_TEAM} approval by ${approver} on PR #${pr}.`
+      : `Verified @${owner}/${REQUIRED_REVIEW_TEAM} approval by ${approver} on RC PR #${pr}.`,
+  )
 
   await $`git -C ${dir} fetch origin --tags`
   await $`git -C ${dir} fetch origin +refs/heads/main:refs/remotes/origin/main`
@@ -613,10 +627,6 @@ This helper never creates, moves, deletes, or pushes tags.
   const sha = (await $`git -C ${dir} rev-list -n 1 ${tag}`.text()).trim()
   if (sha !== commit) throw new Error(`${tag} points at ${sha}, expected ${commit}`)
   await onMain(dir, sha, `${tag} commit`)
-
-  const prop = await props(dir)
-  if (prop !== ver)
-    throw new Error(`packages/kilo-jetbrains/gradle.properties kilo.jetbrains.version is ${prop}, expected ${ver}`)
   if (!(await pinned(dir))) {
     throw new Error(
       "packages/kilo-jetbrains/gradle.properties has kilo.cli.pinned=false; JetBrains releases require kilo.cli.pinned=true",
