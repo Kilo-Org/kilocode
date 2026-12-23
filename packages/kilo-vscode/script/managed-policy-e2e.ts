@@ -12,7 +12,7 @@ import {
 } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, dirname, join, resolve } from "node:path"
-import { readManagedPolicyReport, writeManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
+import { readManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
 import { ensureDockerImage, requireDocker, runContainer, type DockerTarget } from "@kilocode/kilo-e2e/docker"
 import { verify } from "./verify-vsix"
 import { artifactsRoot, helpText, parseArgs, type Options } from "../tests/managed-policy-e2e/cli"
@@ -36,6 +36,7 @@ import {
   summaryLines,
   summaryObject,
   withCleanup,
+  writeReports,
 } from "../tests/managed-policy-e2e/report"
 import { formatList, listScenarios, resolveSelection, type Selection } from "../tests/managed-policy-e2e/selection"
 import { runNative } from "../tests/managed-policy-e2e/native"
@@ -220,9 +221,10 @@ async function runDocker(input: { options: Options; selection: Selection; output
       allowBlocked: options.allowBlocked,
     })
   }
-  if (!existsSync(resultsFile)) {
+  const missingResults = !existsSync(resultsFile)
+  if (missingResults) {
     if (result.interrupted || result.code !== 0) {
-      console.error("[policy-e2e] container report is missing results.json")
+      console.error("[policy-e2e] container report is missing results.json; regenerating from report.json")
     } else {
       throw new SetupError(`Container wrote report.json but not results.json; inspect ${artifacts}`)
     }
@@ -234,7 +236,7 @@ async function runDocker(input: { options: Options; selection: Selection; output
     merged.status === stored.cleanup.status && merged.detail === stored.cleanup.detail
       ? stored
       : withCleanup(stored, merged)
-  if (report !== stored) await writeManagedPolicyReport(reportFile, report)
+  if (report !== stored || missingResults) await writeReports({ directory: artifacts, report })
   const paths = { report: reportFile, results: resultsFile }
   for (const line of summaryLines(report, paths)) console.log(line)
   console.log(JSON.stringify(summaryObject(report, paths)))

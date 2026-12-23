@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { DockerError } from "@kilocode/kilo-e2e/docker"
 import { ReportError } from "@kilocode/kilo-e2e/managed-policy/report"
 import { SetupError, UsageError } from "../../tests/managed-policy-e2e/errors"
@@ -13,6 +16,7 @@ import {
   summaryLines,
   summaryObject,
   withCleanup,
+  writeReports,
   type CaseResult,
 } from "../../tests/managed-policy-e2e/report"
 
@@ -90,6 +94,23 @@ describe("VS Code normalized report mapping", () => {
       ["interrupted", "not_run", "Interrupted before completion"],
     ])
     expect(report.cases[0]?.title).toBe("Title passed")
+  })
+
+  it("writes normalized report.json and regenerates legacy results.json", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kilo-report-test-"))
+    try {
+      const report = sample([result({ id: "a", result: "passed", observed: "ok" })])
+      const paths = await writeReports({ directory: dir, report })
+      expect(existsSync(paths.report)).toBe(true)
+      expect(existsSync(paths.results)).toBe(true)
+      const legacy = JSON.parse(readFileSync(paths.results, "utf8"))
+      expect(legacy.revision).toBe(commit)
+      expect(legacy.results).toHaveLength(1)
+      expect(legacy.results[0]).toMatchObject({ id: "a", result: "passed", observed: "ok" })
+      expect(JSON.parse(readFileSync(paths.report, "utf8")).client).toBe("vscode")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("rejects malformed digests through the shared report validation", () => {
