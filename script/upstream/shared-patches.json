@@ -3,7 +3,7 @@
   "limits": {
     "files": 217,
     "markedLines": 5386,
-    "unmarkedLines": 1238,
+    "unmarkedLines": 1242,
     "deletedFiles": 1
   },
   "files": {
@@ -737,7 +737,7 @@
     },
     "patches/pacote@21.5.1.patch": {
       "rung": 3,
-      "seam": "Kilo overrides `tar` to `^8.1.9` to remediate 22 high-severity node-tar advisories (`< 8.0.2`). `pacote@21.5.1` targets `tar@7`'s streaming `tar.x()`/`tar.c()` API, which throws `TypeError: extract needs input or file` / `extractor.on is not a function` under `tar@8`. Extending the existing upstream `pacote@21.5.1` patch adapts `lib/fetcher.js` (`await tar.x({ ..., input: tarball })`), `lib/dir.js` (`Readable.fromWeb(tar.c(...)).pipe(stream)` preserving backpressure), and `lib/git.js` (`er.code || er.tarCode`) while preserving upstream's existing `::path:` and tarball-fallback hunks. No lower rung: `pacote` is invoked inside `@npmcli/arborist` and Bun reads patches only from the root manifest.",
+      "seam": "Kilo overrides `tar` to `^8.1.9` to remediate 22 high-severity node-tar advisories (`< 8.0.2`). `pacote@21.5.1` targets `tar@7`'s streaming `tar.x()`/`tar.c()` API, which throws `TypeError: extract needs input or file` / `extractor.on is not a function` under `tar@8`. Extending the existing upstream `pacote@21.5.1` patch adapts `lib/fetcher.js` (attaching `tarball.promise()` as a permanent error/end listener, running `await tar.x({ ..., input: tarball })`, and draining via `tarball.resume(); await done` so `ssri`/`cacache` `EINTEGRITY` checks run and mid-response resets never raise uncaught exceptions), `lib/dir.js` (`Readable.fromWeb(tar.c(...)).pipe(stream)` preserving backpressure), and `lib/git.js` (`er.code || er.tarCode`) while preserving upstream's existing `::path:` and tarball-fallback hunks. No lower rung: `pacote` is invoked inside `@npmcli/arborist` and Bun reads patches only from the root manifest.",
       "unmarked": "A patch file is applied verbatim; a marker inside the diff would change the patched source."
     },
     "packages/util/src/cross-spawn-spawner.ts": {

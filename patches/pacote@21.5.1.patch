@@ -33,7 +33,7 @@ index 4cf9b1a5d7..9d4d42416f 100644
  const { rm, mkdir } = require('node:fs/promises')
  const PackageJson = require('@npmcli/package-json')
  const cacache = require('cacache')
-@@ -381,28 +381,19 @@ class FetcherBase {
+@@ -381,28 +381,23 @@ class FetcherBase {
      return this.#toFile(dest)
    }
  
@@ -60,6 +60,8 @@ index 4cf9b1a5d7..9d4d42416f 100644
 -    tarball.pipe(extractor)
 -    return p
 +  async #extract (dest, tarball) {
++    const done = tarball.promise()
++    done.catch(() => {})
 +    try {
 +      await tar.x({ ...this.#tarxOptions({ cwd: resolve(dest) }), input: tarball })
 +    } catch (er) {
@@ -67,6 +69,8 @@ index 4cf9b1a5d7..9d4d42416f 100644
 +      log.silly('tar', er)
 +      throw er
 +    }
++    tarball.resume()
++    await done
 +    return {
 +      resolved: this.resolved,
 +      integrity: this.integrity && String(this.integrity),
