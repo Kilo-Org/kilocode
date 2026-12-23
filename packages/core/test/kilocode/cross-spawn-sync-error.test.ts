@@ -10,6 +10,21 @@ const fx = testEffect(live)
 
 describe("cross-spawn synchronous spawn failure", () => {
   fx.effect(
+    "converts synchronous launch() TypeError (empty command) into a typed PlatformError on all platforms",
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const exit = yield* Effect.exit(spawner.string(ChildProcess.make("", [])))
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (!Exit.isFailure(exit)) return
+      const failure = Cause.findErrorOption(exit.cause)
+      expect(failure._tag).toBe("Some")
+      if (failure._tag !== "Some") return
+      expect(PlatformError.isPlatformError(failure.value)).toBe(true)
+      expect(failure.value.cause).toBeInstanceOf(TypeError)
+    }),
+  )
+
+  fx.effect(
     "surfaces unresolved command with newline argument as a typed PlatformError instead of a defect",
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
