@@ -244,6 +244,9 @@ export type ContainerRunOptions = {
   uid?: number
   gid?: number
   securityOptions?: string | string[]
+  securityOpt?: readonly string[]
+  capDrop?: readonly string[]
+  network?: string
   mounts?: readonly DockerMount[]
   ports?: readonly DockerPort[]
   env?: Record<string, string | undefined>
@@ -268,6 +271,24 @@ export function containerRunArgs(options: ContainerRunOptions): string[] {
     args.push("--name", options.name)
   }
   if (options.platform) args.push("--platform", options.platform)
+  if (options.network) {
+    if (!/^[A-Za-z0-9_.-]+$/.test(options.network)) {
+      throw new DockerError("plan", `Invalid Docker network: ${options.network}`)
+    }
+    args.push("--network", options.network)
+  }
+  for (const cap of options.capDrop ?? []) {
+    if (!/^[A-Za-z0-9_.-]+$/.test(cap)) {
+      throw new DockerError("plan", `Invalid Docker capability: ${cap}`)
+    }
+    args.push("--cap-drop", cap)
+  }
+  for (const opt of options.securityOpt ?? []) {
+    if (!opt.trim() || opt.startsWith("-")) {
+      throw new DockerError("plan", `Invalid Docker security option: ${opt}`)
+    }
+    args.push("--security-opt", opt)
+  }
   const user =
     options.user ?? containerUser({ securityOptions: options.securityOptions, uid: options.uid, gid: options.gid })
   if (user) args.push("--user", user)
