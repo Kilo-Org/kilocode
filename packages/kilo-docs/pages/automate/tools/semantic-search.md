@@ -61,7 +61,7 @@ Avoid `semantic_search` when you already know an exact symbol or pattern (use `g
 - **Similarity scoring**: Results ranked by relevance with similarity scores (0-1 scale)
 - **Scope filtering**: Optional `path` parameter to limit searches to a subdirectory of the indexed root
 - **Configurable results**: Tune the maximum number of results and minimum similarity score
-- **UI integration**: Structured result metadata is exposed to UI consumers, and the CLI TUI renders a compact inline "Codebase Search" summary showing the query, optional path, and result count
+- **UI integration**: Structured result metadata is exposed to UI consumers, and the CLI TUI renders a compact inline "Codebase Search" summary showing the query, optional path, and result count when matches are found
 - **Empty-result diagnostics**: Explains the index state when nothing matches
 
 ---
@@ -152,7 +152,7 @@ When the `semantic_search` tool is invoked, it follows this process:
 6. **Output and metadata**:
    - **Model output**: Plain text containing a header with the query and searched scope, followed by numbered `path:startLine-endLine (score ...)` entries and their code chunks. When nothing matches, the output names the indexed root and scope along with the index state diagnostic.
    - **Tool metadata**: Structured `results`, `root`, and (for empty results) index `state` data for UI consumers.
-   - **CLI TUI**: Renders a compact inline "Codebase Search" summary with the query, optional path, and result count instead of the full result list.
+   - **CLI TUI**: Renders a compact inline "Codebase Search" summary with the query, optional path, and result count (shown only when matches are found) instead of the full result list.
 
 ---
 
@@ -280,7 +280,7 @@ Each search result includes:
 - **Line range**: Start and end line numbers for the code block
 - **Code chunk**: The actual code content that matched your query
 
-The model receives these results as plain text, formatted as a header followed by numbered `path:startLine-endLine (score ...)` entries and code chunks. The CLI TUI instead renders a compact inline "Codebase Search" summary showing the query, optional path, and result count.
+The model receives these results as plain text, formatted as a header followed by numbered `path:startLine-endLine (score ...)` entries and code chunks. The CLI TUI instead renders a compact inline "Codebase Search" summary showing the query, optional path, and result count when matches are found.
 
 ---
 
