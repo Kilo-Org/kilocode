@@ -180,13 +180,30 @@ describe("shell pattern masking", () => {
     expect(await patterns(tmp.path, "cat <<'EOF'\na|b\nEOF")).toEqual(["cat <<'EOF'_a_b_EOF"])
   })
 
-  test("falls back to the raw source for non-bash grammars", async () => {
+  test("keeps zsh literal operators inert without masking real redirects or substitutions", async () => {
+    await using tmp = await tmpdir()
+    expect(await patterns(tmp.path, "grep 'a|b' src", "zsh")).toEqual(["grep 'a_b' src"])
+    expect(await patterns(tmp.path, "cat $'a>b'", "zsh")).toEqual(["cat _'a_b'"])
+    expect(await patterns(tmp.path, "cat f >! out", "zsh")).toEqual(["cat f >! out"])
+    expect(await patterns(tmp.path, "cat =(print hi)", "zsh")).toContain("print hi")
+  })
+
+  test("falls back to the raw source for cmd", async () => {
     await using tmp = await tmpdir()
     // cmd.exe does not treat single quotes as quoting, so the bash masking must not apply.
     const command = "echo 'x&del important.txt '"
     expect(await patterns(tmp.path, command, "cmd")).toEqual([command])
     expect(decide(await patterns(tmp.path, command, "cmd"), ruleset.explore)).toBe("deny")
     expect(decide(await patterns(tmp.path, command, "bash"), ruleset.explore)).toBe("allow")
+  })
+
+  test("shellPatterns splits compound commands per sub-command for background_process", async () => {
+    const found = await Effect.runPromise(shellPatterns("echo hi; sh -c 'printf x > canary.txt'", "bash"))
+    expect(found.patterns).toContain("echo hi")
+    expect(found.patterns.some((item) => item.startsWith("sh -c"))).toBe(true)
+    expect(found.patterns).not.toContain("echo hi; sh -c 'printf x > canary.txt'")
+    expect(found.always).toContain("echo *")
+    expect(found.always.some((item) => item.startsWith("sh"))).toBe(true)
   })
 
   for (const command of allowed) {
@@ -208,13 +225,4 @@ describe("shell pattern masking", () => {
       expect(decide(found, ruleset.plan), command).toBe("deny")
     })
   }
-
-  test("shellPatterns splits compound commands per sub-command for background_process", async () => {
-    const found = await Effect.runPromise(shellPatterns("echo hi; sh -c 'printf x > canary.txt'", "bash"))
-    expect(found.patterns).toContain("echo hi")
-    expect(found.patterns.some((item) => item.startsWith("sh -c"))).toBe(true)
-    expect(found.patterns).not.toContain("echo hi; sh -c 'printf x > canary.txt'")
-    expect(found.always).toContain("echo *")
-    expect(found.always.some((item) => item.startsWith("sh"))).toBe(true)
-  })
 })

@@ -270,8 +270,10 @@ const authorize = Effect.fn("BackgroundProcessTool.authorize")(function* (
     permission: "bash",
     // Match each sub-command separately, like the bash tool: matching the
     // whole string lets an allowed prefix (`echo *`) authorize everything
-    // chained after it (`echo hi; sh -c ...`) without a prompt.
-    patterns: decomposed.patterns.length ? decomposed.patterns : [input.command],
+    // chained after it (`echo hi; sh -c ...`) without a prompt. Keep the
+    // verbatim command alongside so the shell-operator deny rules in
+    // read-only modes (`*;*`, `*|*`, ...) still see compound commands.
+    patterns: Array.from(new Set([input.command, ...decomposed.patterns])),
     always: restart ? [] : decomposed.always,
     metadata: {
       command: input.command,
