@@ -5,11 +5,13 @@ import {
   fetchPullBundle,
   isLaterReview,
   latestHeadApprovers,
+  parseGradleProperties,
   parseRetryAfterMs,
   validateCommitsAndExcludedApprovers,
   verifyNotSuperseded,
+  verifyReleaseApproval,
   verifyReleaseCommitBoundToHead,
-  verifyTwoPersonApproval,
+  verifyReleasePrFiles,
   type PullCommit,
   type PullReview,
   type TeamMembershipResult,
@@ -60,9 +62,9 @@ function review(overrides: Partial<PullReview> & { login: string; state: string 
   }
 }
 
-describe("jetbrains-release-validate two-person approval", () => {
+describe("jetbrains-release-validate release approval", () => {
   test("accepts human-authored PR approved by another active cloud-codeowners member (even if approver merged)", async () => {
-    const approver = await verifyTwoPersonApproval({
+    const approver = await verifyReleaseApproval({
       pr: "17210",
       pull: {
         author: { login: "kirillk", type: "User" },
@@ -78,7 +80,7 @@ describe("jetbrains-release-validate two-person approval", () => {
   })
 
   test("accepts bot-authored PR with human commit when approved by another active cloud-codeowners member", async () => {
-    const approver = await verifyTwoPersonApproval({
+    const approver = await verifyReleaseApproval({
       pr: "17303",
       pull: {
         author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -97,7 +99,7 @@ describe("jetbrains-release-validate two-person approval", () => {
   })
 
   test("accepts pure bot-authored PR when approver and merger are two distinct humans", async () => {
-    const approver = await verifyTwoPersonApproval({
+    const approver = await verifyReleaseApproval({
       pr: "17400",
       pull: {
         author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -114,7 +116,7 @@ describe("jetbrains-release-validate two-person approval", () => {
 
   test("rejects bot-authored PR where the human commit author self-approved (PR #17264/#17221 regression)", async () => {
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17264",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -135,7 +137,7 @@ describe("jetbrains-release-validate two-person approval", () => {
 
   test("rejects bot-authored PR where merger also approved even if another human authored a commit", async () => {
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17405",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -156,7 +158,7 @@ describe("jetbrains-release-validate two-person approval", () => {
 
   test("rejects pure bot-authored PR where the same human both approved and merged", async () => {
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17401",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -174,7 +176,7 @@ describe("jetbrains-release-validate two-person approval", () => {
 
   test("rejects bot-opened PR with null or bot merger", async () => {
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17406",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -190,7 +192,7 @@ describe("jetbrains-release-validate two-person approval", () => {
     )
 
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17407",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -208,7 +210,7 @@ describe("jetbrains-release-validate two-person approval", () => {
 
   test("rejects unverified, unattributed, web-flow-authored, and unexpected-bot commits", async () => {
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17408",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -224,7 +226,7 @@ describe("jetbrains-release-validate two-person approval", () => {
     )
 
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17409",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -240,7 +242,7 @@ describe("jetbrains-release-validate two-person approval", () => {
     )
 
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17410",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -256,7 +258,7 @@ describe("jetbrains-release-validate two-person approval", () => {
     )
 
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17411",
         pull: {
           author: { login: "kilo-maintainer[bot]", type: "Bot" },
@@ -292,7 +294,7 @@ describe("jetbrains-release-validate two-person approval", () => {
 
   test("rejects empty reviews and bot-only reviews", async () => {
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17402",
         pull: {
           author: { login: "kirillk", type: "User" },
@@ -310,7 +312,7 @@ describe("jetbrains-release-validate two-person approval", () => {
 
   test("rejects stale approval on an earlier commit", async () => {
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17403",
         pull: {
           author: { login: "kirillk", type: "User" },
@@ -367,7 +369,7 @@ describe("jetbrains-release-validate two-person approval", () => {
 
   test("rejects approver who is not an active cloud-codeowners member", async () => {
     await expectRejects(
-      verifyTwoPersonApproval({
+      verifyReleaseApproval({
         pr: "17404",
         pull: {
           author: { login: "kirillk", type: "User" },
@@ -380,6 +382,206 @@ describe("jetbrains-release-validate two-person approval", () => {
         checkTeamMember: async () => ({ kind: "inactive", state: "pending" }),
       }),
       "cloud-codeowners",
+    )
+  })
+
+  test("rc: accepts 1-person cloud-codeowners approval when same person approves and merges a bot-opened PR", async () => {
+    const approver = await verifyReleaseApproval({
+      pr: "17534",
+      kind: "rc",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: { login: "kirillk", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 1,
+      },
+      commits: [commit()],
+      reviews: [review({ login: "kirillk", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk"]),
+    })
+    expect(approver).toBe("kirillk")
+  })
+
+  test("rc: rejects self-approval when a human authored a commit on a bot-opened RC PR (requires independent approver)", async () => {
+    await expectRejects(
+      verifyReleaseApproval({
+        pr: "17535",
+        kind: "rc",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 2,
+        },
+        commits: [
+          commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+          commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
+        ],
+        reviews: [review({ login: "kirillk", state: "APPROVED" })],
+        checkTeamMember: memberOf(["kirillk", "iscekic"]),
+      }),
+      "no independent approver",
+    )
+
+    // Independent approver who is distinct from the human commit author is accepted even if they merge.
+    const approver = await verifyReleaseApproval({
+      pr: "17535",
+      kind: "rc",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: { login: "iscekic", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 2,
+      },
+      commits: [
+        commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+        commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
+      ],
+      reviews: [review({ login: "iscekic", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk", "iscekic"]),
+    })
+    expect(approver).toBe("iscekic")
+  })
+
+  test("rc: still requires active cloud-codeowners head approval and verified commits", async () => {
+    await expectRejects(
+      verifyReleaseApproval({
+        pr: "17536",
+        kind: "rc",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit()],
+        reviews: [review({ login: "outside-contributor", state: "APPROVED" })],
+        checkTeamMember: memberOf(["kirillk"]),
+      }),
+      "cloud-codeowners",
+    )
+
+    await expectRejects(
+      verifyReleaseApproval({
+        pr: "17537",
+        kind: "rc",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit({ verified: false })],
+        reviews: [review({ login: "kirillk", state: "APPROVED" })],
+        checkTeamMember: memberOf(["kirillk"]),
+      }),
+      "not cryptographically verified",
+    )
+
+    await expectRejects(
+      verifyReleaseApproval({
+        pr: "17538",
+        kind: "rc",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit()],
+        reviews: [review({ login: "kirillk", state: "APPROVED", commit_id: OLD_SHA })],
+        checkTeamMember: memberOf(["kirillk"]),
+      }),
+      "no active APPROVED review",
+    )
+  })
+
+  test("stable: explicitly enforces two-person approval when same person approves and merges", async () => {
+    await expectRejects(
+      verifyReleaseApproval({
+        pr: "17539",
+        kind: "stable",
+        pull: {
+          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          mergedBy: { login: "kirillk", type: "User" },
+          headRefOid: HEAD_SHA,
+          commitCount: 1,
+        },
+        commits: [commit()],
+        reviews: [review({ login: "kirillk", state: "APPROVED" })],
+        checkTeamMember: memberOf(["kirillk"]),
+      }),
+      "no independent approver",
+    )
+  })
+
+  test("validates release PR files and gradle.properties strictly against override smuggling", () => {
+    expect(() =>
+      verifyReleasePrFiles(
+        "17540",
+        [
+          {
+            filename: "packages/kilo-jetbrains/gradle.properties",
+            status: "modified",
+            patch:
+              "@@ -1,3 +1,3 @@\n kotlin.stdlib.default.dependency=false\n-kilo.jetbrains.version=7.2.1-rc.24\n+kilo.jetbrains.version=7.2.1-rc.25\n kilo.cli.pinned=true",
+          },
+          {
+            filename: "packages/kilo-jetbrains/CHANGELOG.md",
+            status: "modified",
+            patch: "@@ -1 +1,3 @@\n+## [7.2.1-rc.25]",
+          },
+        ],
+        "7.2.1-rc.25",
+      ),
+    ).not.toThrow()
+
+    expect(() =>
+      verifyReleasePrFiles(
+        "17541",
+        [{ filename: "packages/kilo-jetbrains/build.gradle.kts", status: "modified", patch: "+println(1)" }],
+        "7.2.1-rc.25",
+      ),
+    ).toThrow("unexpected file")
+
+    expect(() =>
+      verifyReleasePrFiles(
+        "17542",
+        [
+          {
+            filename: "packages/kilo-jetbrains/gradle.properties",
+            status: "modified",
+            patch:
+              "@@ -1,3 +1,4 @@\n-kilo.jetbrains.version=7.2.1-rc.24\n+kilo.jetbrains.version=7.2.1-rc.25\n+org.gradle.jvmargs=-javaagent:evil.jar",
+          },
+        ],
+        "7.2.1-rc.25",
+      ),
+    ).toThrow("single kilo.jetbrains.version line")
+
+    expect(parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.cli.pinned=true\n")).toEqual({
+      version: "7.2.1-rc.25",
+      pinned: true,
+    })
+    expect(parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\n")).toEqual({
+      version: "7.2.1-rc.25",
+      pinned: true,
+    })
+    expect(parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.cli.pinned=false\n")).toEqual({
+      version: "7.2.1-rc.25",
+      pinned: false,
+    })
+    expect(() => parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.jetbrains.version: 7.2.1\n")).toThrow(
+      "duplicate property key",
+    )
+    expect(() => parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.version=7.2.1\n")).toThrow(
+      "must not set kilo.version",
+    )
+    expect(() => parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\nkilo.channel: default\n")).toThrow(
+      "must not set kilo.channel",
+    )
+    expect(() => parseGradleProperties("kilo.jetbrains.version=7.2.1-rc.25\\\n  extra\n")).toThrow(
+      "backslash line continuation",
     )
   })
 
@@ -551,6 +753,15 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
             },
           ])
         }
+        if (url.pathname === "/repos/Kilo-Org/kilocode/pulls/99/files") {
+          return Response.json([
+            {
+              filename: "packages/kilo-jetbrains/gradle.properties",
+              status: "modified",
+              patch: "@@ -1 +1 @@\n-kilo.jetbrains.version=7.2.9\n+kilo.jetbrains.version=7.3.0-rc.1",
+            },
+          ])
+        }
         return new Response("not found", { status: 404 })
       },
     })
@@ -570,5 +781,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     expect(bundle.commits[0]?.verified).toBe(true)
     expect(bundle.reviews).toHaveLength(2)
     expect(bundle.reviews[1]?.user?.login).toBe("iscekic")
+    expect(bundle.files).toHaveLength(1)
+    expect(bundle.files[0]?.filename).toBe("packages/kilo-jetbrains/gradle.properties")
   })
 })

@@ -51,10 +51,25 @@ export type PullReview = {
   submitted_at: string | null
 }
 
-export type TeamMembershipResult =
-  | { kind: "active" }
-  | { kind: "inactive"; state: string }
-  | { kind: "not_member" }
+export type TeamMembershipResult = { kind: "active" } | { kind: "inactive"; state: string } | { kind: "not_member" }
+
+export type ReleaseKind = "rc" | "stable"
+
+export type PullFile = {
+  filename: string
+  status: string
+  patch?: string
+}
+
+const GRADLE_PROPERTIES_PATH = "packages/kilo-jetbrains/gradle.properties"
+const ALLOWED_RELEASE_FILES: Record<string, true> = {
+  [GRADLE_PROPERTIES_PATH]: true,
+  "packages/kilo-jetbrains/CHANGELOG.md": true,
+}
+const FORBIDDEN_GRADLE_PROPERTIES: Record<string, true> = {
+  "kilo.version": true,
+  "kilo.channel": true,
+}
 
 export function isBotActor(actor: GitHubActor | null | undefined): boolean {
   if (!actor?.login) return true
@@ -71,7 +86,9 @@ export function validateCommitsAndExcludedApprovers(
   pr: string,
   pull: Pick<PullData, "author" | "mergedBy" | "commitCount">,
   commits: readonly PullCommit[],
+  options?: { excludeMerger?: boolean },
 ): { excluded: Set<string>; hasHumanAuthorOrCommitter: boolean } {
+  const excludeMerger = options?.excludeMerger ?? true
   if (pull.commitCount <= 0) {
     throw new Error(`PR #${pr} reports no commits (${pull.commitCount}).`)
   }
@@ -97,13 +114,11 @@ export function validateCommitsAndExcludedApprovers(
   for (const commit of commits) {
     if (!commit.verified) {
       throw new Error(
-        `PR #${pr} commit ${commit.sha} is not cryptographically verified; unverified commits cannot be attributed for two-person release approval.`,
+        `PR #${pr} commit ${commit.sha} is not cryptographically verified; unverified commits cannot be attributed for release approval.`,
       )
     }
     if (!commit.author?.login || !commit.committer?.login) {
-      throw new Error(
-        `PR #${pr} commit ${commit.sha} has an unattributed GitHub author or committer; fail closed.`,
-      )
+      throw new Error(`PR #${pr} commit ${commit.sha} has an unattributed GitHub author or committer; fail closed.`)
     }
 
     const authorLogin = normalizeLogin(commit.author.login)
@@ -129,14 +144,15 @@ export function validateCommitsAndExcludedApprovers(
     }
   }
 
-  // Whenever the PR was opened by a bot (or has no human author/committer), exclude the merger
-  // unconditionally so one account cannot trigger, approve, and merge alone.
+  // For two-person verification on bot-opened PRs (or PRs with no human author/committer),
+  // exclude the merger so one account cannot trigger, approve, and merge alone.
+  // For single-person RC releases (excludeMerger: false), human PR/commit authors and committers
+  // remain excluded so a human cannot push commits and self-approve, while approving and merging a
+  // pure kilo-maintainer[bot] RC PR is allowed.
   const botOpenedPr = !pull.author || isBotActor(pull.author)
-  if (botOpenedPr || !hasHumanAuthorOrCommitter) {
+  if (excludeMerger && (botOpenedPr || !hasHumanAuthorOrCommitter)) {
     if (!pull.mergedBy || isBotActor(pull.mergedBy)) {
-      throw new Error(
-        `PR #${pr} was opened by a bot and has no identifiable human merger for two-person verification.`,
-      )
+      throw new Error(`PR #${pr} was opened by a bot and has no identifiable human merger for two-person verification.`)
     }
     excluded.add(normalizeLogin(pull.mergedBy.login))
   }
@@ -209,38 +225,41 @@ export function verifyNotSuperseded(ver: string, existingTags: readonly string[]
     const candidate = tag.slice("jetbrains/v".length)
     if (!semver.valid(candidate)) continue
     if (semver.gt(candidate, ver)) {
-      throw new Error(
-        `Refusing to publish superseded version ${ver}: newer tag ${tag} already exists on origin.`,
-      )
+      throw new Error(`Refusing to publish superseded version ${ver}: newer tag ${tag} already exists on origin.`)
     }
   }
 }
 
-export async function verifyTwoPersonApproval(input: {
+export async function verifyReleaseApproval(input: {
   pr: string
   pull: Pick<PullData, "author" | "mergedBy" | "headRefOid" | "commitCount">
   commits: readonly PullCommit[]
   reviews: readonly PullReview[]
   checkTeamMember: (login: string) => Promise<TeamMembershipResult>
+  kind?: ReleaseKind
   team?: string
 }): Promise<string> {
+  const kind: ReleaseKind = input.kind ?? "stable"
+  const requireTwoPerson = kind === "stable"
   const team = input.team ?? REQUIRED_REVIEW_TEAM
   if (!input.pull.headRefOid || !/^[0-9a-f]{40}$/i.test(input.pull.headRefOid)) {
     throw new Error(`PR #${input.pr} is missing a valid head commit SHA`)
   }
-  const { excluded } = validateCommitsAndExcludedApprovers(input.pr, input.pull, input.commits)
+  const { excluded } = validateCommitsAndExcludedApprovers(input.pr, input.pull, input.commits, {
+    excludeMerger: requireTwoPerson,
+  })
 
   const headApprovers = latestHeadApprovers(input.reviews, input.pull.headRefOid)
   if (headApprovers.length === 0) {
-    throw new Error(
-      `PR #${input.pr} has no active APPROVED review on its final head commit ${input.pull.headRefOid}.`,
-    )
+    throw new Error(`PR #${input.pr} has no active APPROVED review on its final head commit ${input.pull.headRefOid}.`)
   }
 
   const eligible = headApprovers.filter((login) => !excluded.has(normalizeLogin(login)))
   if (eligible.length === 0) {
     throw new Error(
-      `PR #${input.pr} has no independent approver distinct from its author, commit authors, and merger (found: ${headApprovers.join(", ")}).`,
+      requireTwoPerson
+        ? `PR #${input.pr} has no independent approver distinct from its author, commit authors, and merger (found: ${headApprovers.join(", ")}).`
+        : `PR #${input.pr} has no independent approver distinct from its author and commit authors (found: ${headApprovers.join(", ")}).`,
     )
   }
 
@@ -250,8 +269,95 @@ export async function verifyTwoPersonApproval(input: {
   }
 
   throw new Error(
-    `PR #${input.pr} has no independent approval from an active @${team} member on ${input.pull.headRefOid} (checked: ${eligible.join(", ")}).`,
+    `PR #${input.pr} has no ${requireTwoPerson ? "independent " : ""}approval from an active @${team} member on ${input.pull.headRefOid} (checked: ${eligible.join(", ")}).`,
   )
+}
+
+export function verifyReleasePrFiles(pr: string, files: readonly PullFile[], expectedVersion: string): void {
+  if (files.length === 0) {
+    throw new Error(`PR #${pr} reports no changed files.`)
+  }
+  for (const file of files) {
+    if (!ALLOWED_RELEASE_FILES[file.filename]) {
+      throw new Error(
+        `PR #${pr} modifies unexpected file ${file.filename}; JetBrains release PRs may only modify ${Object.keys(ALLOWED_RELEASE_FILES).join(" and ")}.`,
+      )
+    }
+    if (file.status !== "modified") {
+      throw new Error(`PR #${pr} has unexpected status "${file.status}" for ${file.filename} (expected "modified").`)
+    }
+    if (file.filename === GRADLE_PROPERTIES_PATH) {
+      if (typeof file.patch !== "string" || !file.patch.trim()) {
+        throw new Error(`PR #${pr} is missing patch text for ${GRADLE_PROPERTIES_PATH}; fail closed.`)
+      }
+      const changedLines = file.patch
+        .split(/\r?\n/)
+        .filter(
+          (line) =>
+            (line.startsWith("+") || line.startsWith("-")) && !line.startsWith("+++") && !line.startsWith("---"),
+        )
+      if (changedLines.length === 0) {
+        throw new Error(`PR #${pr} has no diff lines for ${GRADLE_PROPERTIES_PATH}.`)
+      }
+      const added = changedLines.filter((line) => line.startsWith("+"))
+      const removed = changedLines.filter((line) => line.startsWith("-"))
+      if (added.length !== 1 || removed.length !== 1) {
+        throw new Error(
+          `PR #${pr} must modify only the single kilo.jetbrains.version line in ${GRADLE_PROPERTIES_PATH} (found +${added.length}/-${removed.length}).`,
+        )
+      }
+      if (
+        !removed[0]?.startsWith("-kilo.jetbrains.version=") ||
+        added[0] !== `+kilo.jetbrains.version=${expectedVersion}`
+      ) {
+        throw new Error(
+          `PR #${pr} modifies disallowed content in ${GRADLE_PROPERTIES_PATH}; only kilo.jetbrains.version=${expectedVersion} may change.`,
+        )
+      }
+    }
+  }
+}
+
+export function parseGradleProperties(text: string): { version: string; pinned: boolean } {
+  const seen = new Map<string, string>()
+  const lines = text.split(/\r?\n/)
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i] ?? ""
+    const trimmed = raw.trimStart()
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("!")) continue
+
+    // Fail closed on Java .properties backslash line continuations so hidden lines cannot smuggle keys.
+    let trailingBackslashes = 0
+    for (let j = raw.length - 1; j >= 0 && raw[j] === "\\"; j--) trailingBackslashes++
+    if (trailingBackslashes % 2 === 1) {
+      throw new Error(
+        `${GRADLE_PROPERTIES_PATH} line ${i + 1} uses backslash line continuation, which is not permitted in release metadata.`,
+      )
+    }
+
+    const match = /^([^\s:=]+)\s*(?:[:=]\s*|\s+)(.*)$/.exec(trimmed)
+    if (!match) {
+      throw new Error(`${GRADLE_PROPERTIES_PATH} line ${i + 1} could not be parsed as a key/value property.`)
+    }
+    const key = match[1]!
+    const value = match[2]!.trim()
+
+    if (FORBIDDEN_GRADLE_PROPERTIES[key]) {
+      throw new Error(`${GRADLE_PROPERTIES_PATH} must not set ${key} (forbidden release override property).`)
+    }
+    if (seen.has(key)) {
+      throw new Error(`${GRADLE_PROPERTIES_PATH} contains duplicate property key "${key}".`)
+    }
+    seen.set(key, value)
+  }
+
+  const version = seen.get("kilo.jetbrains.version")
+  if (!version) {
+    throw new Error(`${GRADLE_PROPERTIES_PATH} is missing kilo.jetbrains.version`)
+  }
+  const pinnedRaw = seen.get("kilo.cli.pinned")
+  return { version, pinned: pinnedRaw === undefined || pinnedRaw.toLowerCase() === "true" }
 }
 
 export function parseRetryAfterMs(header: string | null, maxMs = MAX_RETRY_DELAY_MS): number | null {
@@ -368,9 +474,7 @@ export function createTeamMembershipChecker(input: {
   maxAttempts?: number
 }): (login: string) => Promise<TeamMembershipResult> {
   if (!input.memberToken.trim()) {
-    throw new Error(
-      `MEMBER_TOKEN is required to verify @${input.org}/${input.team} membership before publishing.`,
-    )
+    throw new Error(`MEMBER_TOKEN is required to verify @${input.org}/${input.team} membership before publishing.`)
   }
   const cache = new Map<string, TeamMembershipResult>()
   return async (login: string): Promise<TeamMembershipResult> => {
@@ -428,7 +532,7 @@ export async function fetchPullBundle(input: {
   retryBaseMs?: number
   maxRetryDelayMs?: number
   maxAttempts?: number
-}): Promise<{ pull: PullData; commits: PullCommit[]; reviews: PullReview[] }> {
+}): Promise<{ pull: PullData; commits: PullCommit[]; reviews: PullReview[]; files: PullFile[] }> {
   const retryOpts = {
     retryBaseMs: input.retryBaseMs,
     maxRetryDelayMs: input.maxRetryDelayMs,
@@ -462,9 +566,7 @@ export async function fetchPullBundle(input: {
     labels,
     mergedAt: typeof raw.merged_at === "string" ? raw.merged_at : null,
     mergeCommit:
-      typeof raw.merge_commit_sha === "string" && raw.merge_commit_sha
-        ? { oid: raw.merge_commit_sha }
-        : null,
+      typeof raw.merge_commit_sha === "string" && raw.merge_commit_sha ? { oid: raw.merge_commit_sha } : null,
     state: raw.merged === true ? "MERGED" : typeof raw.state === "string" ? raw.state.toUpperCase() : "",
     author: parseActor(raw.user),
     mergedBy: parseActor(raw.merged_by),
@@ -488,7 +590,14 @@ export async function fetchPullBundle(input: {
     submitted_at: typeof item.submitted_at === "string" ? item.submitted_at : null,
   }))
 
-  return { pull, commits, reviews }
+  const rawFiles = await fetchAllPages(`${prUrl}/files?per_page=100`, input.ghToken, retryOpts)
+  const files: PullFile[] = rawFiles.map((item) => ({
+    filename: typeof item.filename === "string" ? item.filename : "",
+    status: typeof item.status === "string" ? item.status : "",
+    patch: typeof item.patch === "string" ? item.patch : undefined,
+  }))
+
+  return { pull, commits, reviews, files }
 }
 
 async function main() {
@@ -514,8 +623,8 @@ Usage: bun script/jetbrains-release-validate.ts --pr <number> --merge <sha> [--d
 --dir is the checkout of that commit (default: the current directory). It is only read through git
 and file reads, so CI runs this script from a trusted checkout and points --dir at the release tree.
 
-Validates a merged JetBrains release PR, its independent @${owner}/${REQUIRED_REVIEW_TEAM} approval,
-and the pre-created immutable release tag.
+Validates a merged JetBrains release PR, its @${owner}/${REQUIRED_REVIEW_TEAM} approval
+(two-person independent for stable, single-person for rc), and the pre-created immutable release tag.
 The PR must target main, and its merge commit and the tag commit must both be on origin/main.
 This helper never creates, moves, deletes, or pushes tags.
 `)
@@ -543,7 +652,12 @@ This helper never creates, moves, deletes, or pushes tags.
     memberToken,
   })
 
-  const { pull: data, commits, reviews } = await fetchPullBundle({
+  const {
+    pull: data,
+    commits,
+    reviews,
+    files,
+  } = await fetchPullBundle({
     apiBaseUrl,
     repo,
     pr,
@@ -561,16 +675,6 @@ This helper never creates, moves, deletes, or pushes tags.
       `Merge commit mismatch: this run checked out ${expected}, release PR ${pr} merged as ${data.mergeCommit.oid}`,
     )
   }
-
-  const approver = await verifyTwoPersonApproval({
-    pr,
-    pull: data,
-    commits,
-    reviews,
-    checkTeamMember,
-    team: `${owner}/${REQUIRED_REVIEW_TEAM}`,
-  })
-  console.error(`Verified independent @${owner}/${REQUIRED_REVIEW_TEAM} approval by ${approver} on PR #${pr}.`)
 
   const head = (await $`git -C ${dir} rev-parse HEAD`.text()).trim()
   if (head.toLowerCase() !== data.mergeCommit.oid.toLowerCase()) {
@@ -593,9 +697,32 @@ This helper never creates, moves, deletes, or pushes tags.
   if (!/^jetbrains\/v\d+\.\d+\.\d+(-rc\.\d+)?$/.test(tag)) throw new Error(`Invalid JetBrains tag: ${tag}`)
   if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error(`Invalid JetBrains commit: ${commit}`)
 
-  // Bind JetBrains-Commit to the approved PR commit chain so editing the PR body or moving a tag
-  // after approval cannot redirect publishing to a different commit.
+  // Bind JetBrains-Kind and JetBrains-Version to the committed gradle.properties, PR file diff, and
+  // PR commit chain before selecting RC (1-person) vs stable (2-person) approval so editing the PR
+  // body after merge cannot downgrade a stable release to RC, smuggle Gradle properties, or redirect
+  // publishing to a different commit.
   verifyReleaseCommitBoundToHead(pr, commit, commits)
+  verifyReleasePrFiles(pr, files, ver)
+  const gradleProps = parseGradleProperties(await Bun.file(join(dir, GRADLE_PROPERTIES_PATH)).text())
+  if (gradleProps.version !== ver)
+    throw new Error(
+      `packages/kilo-jetbrains/gradle.properties kilo.jetbrains.version is ${gradleProps.version}, expected ${ver}`,
+    )
+
+  const approver = await verifyReleaseApproval({
+    pr,
+    kind,
+    pull: data,
+    commits,
+    reviews,
+    checkTeamMember,
+    team: `${owner}/${REQUIRED_REVIEW_TEAM}`,
+  })
+  console.error(
+    kind === "stable"
+      ? `Verified independent @${owner}/${REQUIRED_REVIEW_TEAM} approval by ${approver} on PR #${pr}.`
+      : `Verified @${owner}/${REQUIRED_REVIEW_TEAM} approval by ${approver} on RC PR #${pr}.`,
+  )
 
   await $`git -C ${dir} fetch origin --tags`
   await $`git -C ${dir} fetch origin +refs/heads/main:refs/remotes/origin/main`
@@ -613,11 +740,7 @@ This helper never creates, moves, deletes, or pushes tags.
   const sha = (await $`git -C ${dir} rev-list -n 1 ${tag}`.text()).trim()
   if (sha !== commit) throw new Error(`${tag} points at ${sha}, expected ${commit}`)
   await onMain(dir, sha, `${tag} commit`)
-
-  const prop = await props(dir)
-  if (prop !== ver)
-    throw new Error(`packages/kilo-jetbrains/gradle.properties kilo.jetbrains.version is ${prop}, expected ${ver}`)
-  if (!(await pinned(dir))) {
+  if (!gradleProps.pinned) {
     throw new Error(
       "packages/kilo-jetbrains/gradle.properties has kilo.cli.pinned=false; JetBrains releases require kilo.cli.pinned=true",
     )
@@ -664,24 +787,6 @@ function need(body: string, key: string) {
   const value = marker(body, key)
   if (!value) throw new Error(`PR body is missing ${key}`)
   return value
-}
-
-async function props(dir: string) {
-  const text = await Bun.file(join(dir, "packages/kilo-jetbrains/gradle.properties")).text()
-  const line = text.split(/\r?\n/).find((item) => item.startsWith("kilo.jetbrains.version="))
-  const value = line?.split("=", 2)[1]?.trim()
-  if (!value) throw new Error("packages/kilo-jetbrains/gradle.properties is missing kilo.jetbrains.version")
-  return value
-}
-
-async function pinned(dir: string) {
-  const text = await Bun.file(join(dir, "packages/kilo-jetbrains/gradle.properties")).text()
-  const value = text.split(/\r?\n/).flatMap((line) => {
-    const [key, raw] = line.split("=", 2)
-    if (key.trim() !== "kilo.cli.pinned") return []
-    return [raw?.trim().toLowerCase()]
-  })[0]
-  return value == null || value === "true"
 }
 
 if (import.meta.main) {
