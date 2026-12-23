@@ -300,6 +300,37 @@ export const classifyShell = Effect.fn("ShellTool.classify")(function* (command:
 })
 // kilocode_change end
 
+// kilocode_change start - sub-command permission patterns for launch paths
+// that authorize outside ShellPermission (background_process). Mirrors the
+// pattern/always collection in ShellPermission.collect so a compound command
+// is matched per sub-command instead of as one string an allowed prefix
+// (e.g. `echo *`) would swallow whole.
+export const shellPatterns = Effect.fn("ShellTool.patterns")(function* (command: string, shell: string) {
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const tree = yield* Effect.acquireRelease(parse(command, Shell.ps(shell)), (tree) =>
+        Effect.sync(() => tree.delete()),
+      )
+      const ps = Shell.ps(shell)
+      const kind = ShellID.toKind(Shell.name(shell))
+      const patterns = new Set<string>()
+      const always = new Set<string>()
+      const nodes = commands(tree.rootNode)
+      for (const node of nodes) {
+        const tokens = parts(node).map((item) => item.text)
+        const cmd = ps || kind === "cmd" ? tokens[0]?.toLowerCase() : tokens[0]
+        if (tokens.length && (!cmd || !CWD.has(cmd))) {
+          patterns.add(pattern(node, kind, source(node)))
+          always.add(BashArity.prefix(tokens).join(" ") + " *")
+        }
+      }
+      for (const lost of unparsed(tree.rootNode, nodes.length)) patterns.add(lost)
+      return { patterns: Array.from(patterns), always: Array.from(always) }
+    }),
+  )
+})
+// kilocode_change end
+
 const ask = Effect.fn("ShellTool.ask")(function* (
   ctx: Tool.Context,
   scan: Scan,
