@@ -250,6 +250,10 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "Автосхвалення вимкнено в конфігурації цього проєкту.",
   "tui.autoApprove.saveFailed": "Не вдалося зберегти налаштування автосхвалення.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "Фактична вартість може відрізнятися залежно від вибраного провайдера.",
+  "model.preview.byokBilling": "Зазвичай оплата стягується через ваш акаунт у провайдера.",
+
   // Session transcript export
   "session.export.success": "Запис сеансу експортовано у форматі Markdown.",
   "session.export.error": "Не вдалося експортувати запис сеансу",

@@ -24,6 +24,7 @@
     "src/shared",
     "test/browser/edit-handoff.tsx",
     "test/browser/mermaid-preview.tsx",
+    "test/browser/model-preview.tsx",
     "test/browser/pr-comment-drafts.tsx",
     "test/browser/pr-rail.tsx",
     "test/browser/session-tab.tsx",
