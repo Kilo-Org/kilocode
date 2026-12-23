@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs"
+import { join, relative, resolve } from "node:path"
 import {
   dockerTarget,
   DockerError,
@@ -21,13 +21,13 @@ import {
   managedPolicyExitCode,
   type ManagedPolicyReport,
 } from "@kilocode/kilo-e2e/managed-policy/report"
-import { fallbackTuiCases, finalizeTuiReport, type TuiReportInput } from "./report"
+import { fallbackTuiCases, finalizeTuiReport, scanTuiArtifacts, type TuiReportInput } from "./report"
 
 const dir = import.meta.dir
 const packageRoot = resolve(dir, "../../..")
 const repoRoot = resolve(dir, "../../../../..")
 const defaultArtifactsRoot = join(packageRoot, ".artifacts")
-const image = "kilo-tui-policy-lab:local"
+const imageName = "kilo-tui-policy-lab"
 
 export class UsageError extends Error {
   constructor(message: string) {
@@ -69,6 +69,8 @@ export function usage() {
     "Selectors match exact scenario IDs, group names (CFG, BIN, TOOL, SHELL, KEYS, MCP, CUSTOM, RELOAD),",
     "or ID prefixes ending in '-' (for example BIN-04-). With no selectors the full 102-case Bash",
     "matrix runs. Use '--' to separate selectors from options.",
+    "",
+    "Host: macOS/Linux/WSL2 (native Windows mount paths are rejected by the shared Docker runner).",
     "",
     "Exit codes: 0 passed/not-applicable, 1 failed/unavailable/blocked, 2 setup/usage, 130 interrupted.",
   ].join("\n")
@@ -139,6 +141,9 @@ export function platformTarget(value: string | undefined): DockerTarget {
 }
 
 export function chosenSelectors(options: Pick<Options, "selectors" | "zsh">): string[] {
+  if (options.selectors.some((selector) => !selector.trim())) {
+    throw new UsageError("Scenario selector contains an empty token")
+  }
   let tokens: string[]
   try {
     tokens = parseSelector(options.selectors.join(","))
@@ -210,6 +215,27 @@ export function finalExitCode(report: ManagedPolicyReport, result: { code: numbe
   return result.code === 0 ? code : MANAGED_POLICY_EXIT_CODES.failed
 }
 
+function contextFiles(root: string, base = root): string[] {
+  const entries = readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+  return entries.flatMap((entry) => {
+    const path = join(root, entry.name)
+    if (entry.isDirectory()) return contextFiles(path, base)
+    if (!entry.isFile()) return []
+    return [relative(base, path).replaceAll("\\", "/")]
+  })
+}
+
+export function labImage(context: string) {
+  const hash = new Bun.CryptoHasher("sha256")
+  for (const file of contextFiles(context)) {
+    hash.update(file)
+    hash.update("\0")
+    hash.update(readFileSync(join(context, file)))
+    hash.update("\0")
+  }
+  return `${imageName}:${hash.digest("hex").slice(0, 12)}`
+}
+
 function slug() {
   return Math.random().toString(36).slice(2, 8)
 }
@@ -252,6 +278,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const target = platformTarget(options.platform)
   const zsh = options.zsh
   const artifactsRoot = options.artifacts ? resolve(process.cwd(), options.artifacts) : defaultArtifactsRoot
+  const dockerContext = join(dir, "docker")
+  const image = labImage(dockerContext)
   const targetDir = join(packageRoot, "dist", "@kilocode", `cli-${target.target}`, "bin")
   const binary = join(targetDir, "kilo")
   const id = slug()
@@ -308,9 +336,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const commit = currentCommit()
     const prepared = await ensureDockerImage({
       image,
-      context: join(dir, "docker"),
+      context: dockerContext,
       platform: target.platform,
-      dockerfile: join(dir, "docker", "Dockerfile"),
+      dockerfile: join(dockerContext, "Dockerfile"),
     })
     console.log(
       prepared.built
@@ -343,6 +371,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const detail = result.interrupted
       ? "Run interrupted before this scenario completed"
       : `Container exited with code ${result.code} before writing report.json`
+    const artifacts = scanTuiArtifacts(artifactDir)
     const fallback: TuiReportInput = {
       run: {
         mode: zsh ? "zsh" : "bash",
@@ -360,12 +389,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         tmux: "159x46 default",
         seedScript: "/artifacts/driver/seed.js",
       },
-      cases: fallbackTuiCases(selection, detail),
+      cases: fallbackTuiCases(selection, detail, artifacts.screenshots),
       selector: chosen,
       commit,
       platform: target.target,
       artifactsDir: artifactDir,
-      logs: [],
+      logs: artifacts.logs,
+      screenshots: artifacts.screenshots,
     }
     const finalized = await finalizeTuiReport(reportFile, fallback, result.cleanup)
     if (finalized.source === "fallback") console.error(`[policy-tui] ${detail}`)

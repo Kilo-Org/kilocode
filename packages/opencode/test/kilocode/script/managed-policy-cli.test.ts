@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { containerRunArgs } from "@kilocode/kilo-e2e/docker"
 import { listManagedPolicyScenarios, ZSH_SCENARIO_SELECTORS } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import {
   chosenSelectors,
   containerOptions,
+  labImage,
   parseArgs,
   platformTarget,
   resolveSelection,
@@ -117,6 +121,9 @@ describe("CLI/TUI managed-policy argument parsing", () => {
     expect(() => resolveSelection({ selectors: ["nope"], zsh: false })).toThrow(UsageError)
     expect(() => resolveSelection({ selectors: ["BIN-04"], zsh: false })).toThrow("Unknown scenario selector")
     expect(() => chosenSelectors({ selectors: ["SHELL,,BIN"], zsh: false })).toThrow(UsageError)
+    expect(() => chosenSelectors({ selectors: [""], zsh: false })).toThrow(UsageError)
+    expect(() => chosenSelectors({ selectors: ["SHELL", "  "], zsh: true })).toThrow("empty token")
+    expect(() => resolveSelection({ selectors: [""], zsh: true })).toThrow(UsageError)
   })
 
   test("advertises the root command, flags, and exit codes in usage", () => {
@@ -129,10 +136,38 @@ describe("CLI/TUI managed-policy argument parsing", () => {
       "--no-build",
       "--artifacts",
       "--platform",
+      "macOS/Linux/WSL2",
+      "native Windows mount paths",
       "Exit codes: 0",
       "130 interrupted",
     ]) {
       expect(text).toContain(expected)
+    }
+  })
+})
+
+describe("CLI/TUI Docker lab image cache key", () => {
+  test("keys the cached image by Docker context contents", () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-tui-image-"))
+    try {
+      writeFileSync(join(root, "Dockerfile"), "FROM scratch\n")
+      const first = labImage(root)
+      expect(first).toMatch(/^kilo-tui-policy-lab:[0-9a-f]{12}$/)
+      expect(labImage(root)).toBe(first)
+
+      writeFileSync(join(root, "Dockerfile"), "FROM scratch\nRUN echo changed\n")
+      const changed = labImage(root)
+      expect(changed).not.toBe(first)
+
+      mkdirSync(join(root, "scripts"))
+      writeFileSync(join(root, "scripts", "entry.sh"), "#!/bin/sh\n")
+      const nested = labImage(root)
+      expect(nested).not.toBe(changed)
+
+      writeFileSync(join(root, "scripts", "entry.sh"), "#!/bin/sh\necho changed\n")
+      expect(labImage(root)).not.toBe(nested)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

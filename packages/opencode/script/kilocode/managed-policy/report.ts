@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import {
   createManagedPolicyReport,
@@ -54,6 +55,7 @@ export type TuiReportInput = {
   digests?: Record<string, string>
   artifactsDir: string
   logs?: string[]
+  screenshots?: string[]
   cleanup?: ManagedPolicyCleanup
 }
 
@@ -84,7 +86,7 @@ export function createTuiReport(input: TuiReportInput): ManagedPolicyReport {
     artifacts: {
       directory: input.artifactsDir,
       report: join(input.artifactsDir, "report.json"),
-      screenshots: [...new Set(input.cases.flatMap((row) => row.screenshots))],
+      screenshots: [...new Set([...(input.screenshots ?? []), ...input.cases.flatMap((row) => row.screenshots)])],
       logs: input.logs ?? [],
     },
     cleanup: input.cleanup ?? { status: "skipped", detail: "Container cleanup is recorded by the host runner" },
@@ -92,14 +94,39 @@ export function createTuiReport(input: TuiReportInput): ManagedPolicyReport {
   return validateManagedPolicyReport({ ...report, run: input.run })
 }
 
-export function fallbackTuiCases(entries: readonly TuiCatalogEntry[], detail: string): TuiCaseResult[] {
+function listArtifacts(dir: string, sub: string): string[] {
+  const root = join(dir, sub)
+  if (!existsSync(root)) return []
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => `${sub}/${name}`)
+}
+
+export function scanTuiArtifacts(dir: string): { logs: string[]; screenshots: string[] } {
+  return { logs: listArtifacts(dir, "logs"), screenshots: listArtifacts(dir, "screenshots") }
+}
+
+function caseScreenshots(id: string, screenshots: readonly string[]): string[] {
+  return screenshots.filter((path) => {
+    const name = path.split("/").at(-1) ?? path
+    return name === id || name.startsWith(`${id}-`) || name.startsWith(`${id}.`)
+  })
+}
+
+export function fallbackTuiCases(
+  entries: readonly TuiCatalogEntry[],
+  detail: string,
+  screenshots: readonly string[] = [],
+): TuiCaseResult[] {
   return entries.map((entry) => ({
     id: entry.id,
     title: entry.title,
     group: entry.group,
     result: "not_run",
     attribution: "n/a — run did not complete",
-    screenshots: [],
+    screenshots: caseScreenshots(entry.id, screenshots),
     observed: detail,
   }))
 }

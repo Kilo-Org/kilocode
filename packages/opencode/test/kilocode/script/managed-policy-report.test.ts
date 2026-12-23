@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -14,6 +14,7 @@ import {
   createTuiReport,
   fallbackTuiCases,
   finalizeTuiReport,
+  scanTuiArtifacts,
   type TuiCaseResult,
   type TuiReportInput,
   type TuiRun,
@@ -116,7 +117,7 @@ describe("CLI/TUI managed-policy normalized report", () => {
     })
     expect(validated.artifacts).toMatchObject({
       directory: "/tmp/policy-demo",
-      report: "/tmp/policy-demo/report.json",
+      report: join("/tmp/policy-demo", "report.json"),
       screenshots: ["screenshots/bin-01.png", "screenshots/cfg-01.png"],
       logs: ["logs/launch-x.txt"],
     })
@@ -180,6 +181,15 @@ describe("CLI/TUI managed-policy normalized report", () => {
     const dir = mkdtempSync(join(tmpdir(), "kilo-tui-report-"))
     try {
       const file = join(dir, "report.json")
+      mkdirSync(join(dir, "logs"), { recursive: true })
+      mkdirSync(join(dir, "screenshots"), { recursive: true })
+      writeFileSync(join(dir, "logs", "launch-early.txt"), "early log")
+      writeFileSync(join(dir, "screenshots", "BIN-01-neutral-failed.png"), "png")
+      writeFileSync(join(dir, "screenshots", "orphan.png"), "png")
+      const scanned = scanTuiArtifacts(dir)
+      expect(scanned.logs).toEqual(["logs/launch-early.txt"])
+      expect(scanned.screenshots).toEqual(["screenshots/BIN-01-neutral-failed.png", "screenshots/orphan.png"])
+      expect(scanTuiArtifacts(join(dir, "missing"))).toEqual({ logs: [], screenshots: [] })
       const fallbackInput = input({
         artifactsDir: dir,
         cases: fallbackTuiCases(
@@ -188,9 +198,11 @@ describe("CLI/TUI managed-policy normalized report", () => {
             { id: "CFG-01-byok", title: "BYOK restriction", group: "CFG" },
           ],
           "Run interrupted before this scenario completed",
+          scanned.screenshots,
         ),
         selector: ["BIN-01-neutral", "CFG-01-byok"],
-        logs: [],
+        logs: scanned.logs,
+        screenshots: scanned.screenshots,
       })
 
       const missing = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
@@ -198,10 +210,17 @@ describe("CLI/TUI managed-policy normalized report", () => {
       expect(missing.report.cases.map((row) => row.status)).toEqual(["not_run", "not_run"])
       expect(missing.report.counts.not_run).toBe(2)
       expect(missing.report.cleanup).toEqual({ status: "clean" })
+      expect(missing.report.artifacts.logs).toEqual(["logs/launch-early.txt"])
+      expect(missing.report.artifacts.screenshots).toEqual([
+        "screenshots/BIN-01-neutral-failed.png",
+        "screenshots/orphan.png",
+      ])
       expect(managedPolicyExitCode(missing.report)).toBe(MANAGED_POLICY_EXIT_CODES.failed)
       expect(missing.report.cases.at(0)).toMatchObject({
         observed: "Run interrupted before this scenario completed",
+        screenshots: ["screenshots/BIN-01-neutral-failed.png"],
       })
+      expect(missing.report.cases.at(1)).toMatchObject({ screenshots: [] })
 
       await writeManagedPolicyReport(file, createTuiReport(input({ artifactsDir: dir })))
       const kept = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
