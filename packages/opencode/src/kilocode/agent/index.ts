@@ -289,27 +289,26 @@ function baseline(
 }
 
 // Upstream v1.14.33 builds Agent state outside the Instance ALS, so reading
-// Instance.worktree here would crash. Thread worktree through from patchAgents
-// instead.
-function planEditRules(worktree: string) {
+// Instance.worktree here would crash. Thread the permission root through from Agent.state.
+function planEditRules(root: string) {
   return {
     "*": "deny" as const,
     [path.join(".kilo", "plans", "*.md")]: "allow" as const,
     [path.join("plans", "*.md")]: "allow" as const,
     [path.join(".plans", "*.md")]: "allow" as const,
     [path.join(".opencode", "plans", "*.md")]: "allow" as const,
-    [path.relative(worktree, path.join(Global.Path.data, path.join("plans", "*.md")))]: "allow" as const,
+    [path.relative(root, path.join(Global.Path.data, path.join("plans", "*.md")))]: "allow" as const,
   }
 }
 
-function planEditGuard(worktree: string) {
-  return Permission.fromConfig({ edit: planEditRules(worktree) })
+function planEditGuard(root: string) {
+  return Permission.fromConfig({ edit: planEditRules(root) })
 }
 
 export function hardenPlan(
   key: string,
   item: { native?: boolean; permission: Permission.Ruleset },
-  worktree: string,
+  root: string,
   ...explicit: Permission.Ruleset[]
 ) {
   // Plan-mode edit restrictions are a ceiling for the built-in plan agent only.
@@ -321,7 +320,7 @@ export function hardenPlan(
   if (key !== "plan") return
   if (item.native !== true) return
   const edit = explicit.map(editRestrictions)
-  item.permission = Permission.merge(item.permission, planEditGuard(worktree), ...edit)
+  item.permission = Permission.merge(item.permission, planEditGuard(root), ...edit)
 }
 
 export function hardenExplore(
@@ -338,7 +337,7 @@ export function hardenExplore(
   )
 }
 
-function planGuard(worktree: string, mcp: Record<string, "allow" | "ask" | "deny"> = {}, enabled = false) {
+function planGuard(root: string, mcp: Record<string, "allow" | "ask" | "deny"> = {}, enabled = false) {
   return Permission.fromConfig({
     "*": "deny",
     question: "allow",
@@ -367,7 +366,7 @@ function planGuard(worktree: string, mcp: Record<string, "allow" | "ask" | "deny
       [Truncate.GLOB]: "allow",
       [path.join(Global.Path.data, "plans", "*")]: "allow",
     },
-    edit: planEditRules(worktree),
+    edit: planEditRules(root),
     ...mcp,
     ...board(enabled),
     ...guardedDenies,
@@ -526,7 +525,7 @@ export function patchAgents(
   defaults: Permission.Ruleset,
   user: Permission.Ruleset,
   kilo: KiloData,
-  worktree: string,
+  root: string,
   whitelistedDirs: string[],
 ) {
   const enabled = kilo.board
@@ -547,7 +546,7 @@ export function patchAgents(
 
   // Patch plan mode
   if (agents.plan) {
-    const guard = planGuard(worktree, kilo.mcpRules, enabled)
+    const guard = planGuard(root, kilo.mcpRules, enabled)
     agents.plan = {
       ...agents.plan,
       description: "Plan mode. Can only edit plan files; all other filesystem mutations are denied.",
@@ -556,7 +555,7 @@ export function patchAgents(
         guard,
         user,
         baseline(guard, user, kilo.mcpRules),
-        planEditGuard(worktree),
+        planEditGuard(root),
         restrictions(user),
       ),
     }
