@@ -578,9 +578,12 @@ async function recordBlocked(
   ide: ReturnType<typeof Bun.spawn> | undefined,
 ) {
   const path = join(layout.shots, "first-run.png")
-  if (!shots.includes(path) && (await tryCapture(env, path))) {
-    shots.push(path)
-    log(`screenshot: ${path}`)
+  if (!shots.includes(path)) {
+    rmSync(path, { force: true })
+    if (await tryCapture(env, path)) {
+      shots.push(path)
+      log(`screenshot: ${path}`)
+    }
   }
   log(`consent blocked: ${reason}`)
   input.onBlocked?.(reason)
@@ -588,6 +591,7 @@ async function recordBlocked(
   if (input.source === "matrix" && input.artifacts) {
     mkdirSync(input.artifacts, { recursive: true })
     const artifactShot = join(input.artifacts, "first-run.png")
+    rmSync(artifactShot, { force: true })
     if (await tryCapture(env, artifactShot, "artifact screenshot")) log(`screenshot: ${artifactShot}`)
   }
   log("Complete the dialog through noVNC or rerun with explicit --accept-consent / consent --auto.")
@@ -786,13 +790,14 @@ async function desktopCommand(options: Record<string, string>) {
   return 0
 }
 
-async function writeBlockedMatrixReport(input: {
+async function writeMatrixReport(input: {
   driver: string
   zsh: boolean
   rest: string[]
   artifacts: string
   evidence: string
-  reason: string
+  blocked?: string
+  failed?: string
 }) {
   const child = Bun.spawn(["bun", input.driver, ...(input.zsh ? ["--zsh"] : []), ...input.rest], {
     env: {
@@ -802,15 +807,20 @@ async function writeBlockedMatrixReport(input: {
       KILO_LAB_IDEA: IDEA,
       KILO_LAB_EVIDENCE: input.evidence,
       KILO_LAB_ARTIFACTS: input.artifacts,
-      KILO_LAB_BLOCKED_DETAIL: input.reason,
-      KILO_LAB_BLOCKED_SCREENSHOT: join(input.artifacts, "first-run.png"),
+      ...(input.blocked !== undefined
+        ? {
+            KILO_LAB_BLOCKED_DETAIL: input.blocked,
+            KILO_LAB_BLOCKED_SCREENSHOT: join(input.artifacts, "first-run.png"),
+          }
+        : {}),
+      ...(input.failed !== undefined ? { KILO_LAB_FAILED_DETAIL: input.failed } : {}),
     },
     cwd: join(WORK, "packages/kilo-jetbrains"),
     stdout: "inherit",
     stderr: "inherit",
   })
   const code = await child.exited
-  if (code !== 0) log(`Could not write blocked matrix report (driver exited ${code})`)
+  if (code !== 0) log(`Could not write matrix report (driver exited ${code})`)
 }
 
 async function matrixCommand(options: Record<string, string>, rest: string[]) {
@@ -826,56 +836,70 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
     return await child.exited
   }
   const { layout, evidence } = requireEvidence()
-  const idea = readIdeaIdentity()
-  const timeout = consentTimeout(options)
-  const license = licenseSupplied(options)
-  const auto = options["accept-consent"] === "true"
   const artifacts = options.artifacts ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
-  const status = consentStatus(layout.consent, idea)
-  const plan = consentAction({
-    status,
-    state: consentStatePresent(layout.home, layout.config, idea.build),
-    auto,
-  })
-  let blockedReason =
-    plan.action === "block" ? plan.reason : status.valid ? "Consent state files are missing" : status.reason
-  if (plan.action !== "reuse") {
-    log(
-      plan.action === "accept"
-        ? status.valid
-          ? "Consent state files are missing"
-          : `Consent required: ${status.reason}`
-        : `Consent required: ${plan.reason}`,
-    )
-    const code = await runConsent({
-      layout,
-      idea,
-      auto: plan.action === "accept",
-      timeout,
-      source: "matrix",
-      license,
-      artifacts,
-      reason: plan.action === "block" ? plan.reason : undefined,
-      onBlocked: (reason) => {
-        blockedReason = reason
-      },
+  const zsh = options.zsh === "true"
+  try {
+    const idea = readIdeaIdentity()
+    const timeout = consentTimeout(options)
+    const license = licenseSupplied(options)
+    const auto = options["accept-consent"] === "true"
+    const status = consentStatus(layout.consent, idea)
+    const plan = consentAction({
+      status,
+      state: consentStatePresent(layout.home, layout.config, idea.build),
+      auto,
     })
-    if (code !== 0) {
-      if (code === 3) {
-        await writeBlockedMatrixReport({
-          driver,
-          zsh: options.zsh === "true",
-          rest,
-          artifacts,
-          evidence: layout.evidence,
-          reason: blockedReason,
-        })
+    let blockedReason =
+      plan.action === "block" ? plan.reason : status.valid ? "Consent state files are missing" : status.reason
+    if (plan.action !== "reuse") {
+      log(
+        plan.action === "accept"
+          ? status.valid
+            ? "Consent state files are missing"
+            : `Consent required: ${status.reason}`
+          : `Consent required: ${plan.reason}`,
+      )
+      const code = await runConsent({
+        layout,
+        idea,
+        auto: plan.action === "accept",
+        timeout,
+        source: "matrix",
+        license,
+        artifacts,
+        reason: plan.action === "block" ? plan.reason : undefined,
+        onBlocked: (reason) => {
+          blockedReason = reason
+        },
+      })
+      if (code !== 0) {
+        if (code === 3) {
+          await writeMatrixReport({
+            driver,
+            zsh,
+            rest,
+            artifacts,
+            evidence: layout.evidence,
+            blocked: blockedReason,
+          })
+        }
+        return code
       }
-      return code
     }
+    if (plan.action === "reuse" && auto)
+      log(`Reusing consent marker for IDEA ${idea.version} (${idea.build}): ${layout.consent}`)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    await writeMatrixReport({
+      driver,
+      zsh,
+      rest,
+      artifacts,
+      evidence: layout.evidence,
+      failed: message || "Matrix setup failed",
+    })
+    throw err
   }
-  if (plan.action === "reuse" && auto)
-    log(`Reusing consent marker for IDEA ${idea.version} (${idea.build}): ${layout.consent}`)
   const desktop = new Desktop()
   const halt = Promise.withResolvers<void>()
   let halted = false

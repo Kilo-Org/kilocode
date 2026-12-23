@@ -99,6 +99,117 @@ describe("matrix blocked and setup-failure reports", () => {
     }
   })
 
+  test("blocked reports omit a missing screenshot path", async () => {
+    const root = tempRoot()
+    try {
+      const state = join(root, "state")
+      const artifacts = join(root, "artifacts")
+      mkdirSync(state, { recursive: true })
+      mkdirSync(artifacts, { recursive: true })
+      const evidencePath = join(state, "evidence.json")
+      writeFileSync(evidencePath, JSON.stringify(evidence))
+      const result = await runMatrix(["BIN-01-neutral"], {
+        KILO_LAB_STATE: state,
+        KILO_LAB_WORK: root,
+        KILO_LAB_IDEA: join(root, "idea"),
+        KILO_LAB_EVIDENCE: evidencePath,
+        KILO_LAB_ARTIFACTS: artifacts,
+        KILO_LAB_ARTIFACTS_HOST: artifacts,
+        KILO_LAB_BLOCKED_DETAIL: "Consent marker is missing",
+        KILO_LAB_BLOCKED_SCREENSHOT: join(artifacts, "missing.png"),
+        KILO_LAB_COMMIT: "a".repeat(40),
+        KILO_LAB_FAILED_DETAIL: "",
+      })
+      expect(result.code).toBe(0)
+      const runs = readdirSync(artifacts).filter((name) => name.startsWith("policy-"))
+      expect(runs).toHaveLength(1)
+      const report = JSON.parse(readFileSync(join(artifacts, runs[0]!, "report.json"), "utf8"))
+      validateManagedPolicyReport(report)
+      expect(report.artifacts.screenshots).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("writes a normalized failed report for lab consent setup failures", async () => {
+    const root = tempRoot()
+    try {
+      const state = join(root, "state")
+      const artifacts = join(root, "artifacts")
+      mkdirSync(state, { recursive: true })
+      mkdirSync(artifacts, { recursive: true })
+      const evidencePath = join(state, "evidence.json")
+      writeFileSync(evidencePath, JSON.stringify(evidence))
+      const result = await runMatrix(["BIN-01-neutral"], {
+        KILO_LAB_STATE: state,
+        KILO_LAB_WORK: root,
+        KILO_LAB_IDEA: join(root, "idea"),
+        KILO_LAB_EVIDENCE: evidencePath,
+        KILO_LAB_ARTIFACTS: artifacts,
+        KILO_LAB_ARTIFACTS_HOST: artifacts,
+        KILO_LAB_FAILED_DETAIL: "Consent bootstrap failed: IDE exited before opening the project",
+        KILO_LAB_BLOCKED_DETAIL: "",
+        KILO_LAB_BLOCKED_SCREENSHOT: "",
+        KILO_LAB_COMMIT: "a".repeat(40),
+      })
+      expect(result.code).toBe(0)
+      const runs = readdirSync(artifacts).filter((name) => name.startsWith("policy-"))
+      expect(runs).toHaveLength(1)
+      const report = JSON.parse(readFileSync(join(artifacts, runs[0]!, "report.json"), "utf8"))
+      validateManagedPolicyReport(report)
+      expect(report.cleanup).toEqual({
+        status: "failed",
+        detail: "Consent bootstrap failed: IDE exited before opening the project",
+      })
+      expect(report.cases[0]).toMatchObject({
+        id: "BIN-01-neutral",
+        status: "not_run",
+        detail: "Consent bootstrap failed: IDE exited before opening the project",
+      })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("failed setup reports cover missing binary and unreadable IDEA identity", async () => {
+    for (const variant of ["binary", "idea"]) {
+      const root = tempRoot()
+      try {
+        const state = join(root, "state")
+        const artifacts = join(root, "artifacts")
+        mkdirSync(state, { recursive: true })
+        mkdirSync(artifacts, { recursive: true })
+        const evidencePath = join(state, "evidence.json")
+        writeFileSync(evidencePath, JSON.stringify(evidence))
+        const result = await runMatrix(["BIN-01-neutral"], {
+          KILO_LAB_STATE: state,
+          KILO_LAB_WORK: root,
+          KILO_LAB_IDEA: join(root, "idea"),
+          KILO_LAB_BINARY: variant === "binary" ? "" : "/bin/true",
+          KILO_LAB_EVIDENCE: evidencePath,
+          KILO_LAB_ARTIFACTS: artifacts,
+          KILO_LAB_ARTIFACTS_HOST: artifacts,
+          KILO_LAB_COMMIT: "a".repeat(40),
+          KILO_LAB_BLOCKED_DETAIL: "",
+          KILO_LAB_BLOCKED_SCREENSHOT: "",
+          KILO_LAB_FAILED_DETAIL: "",
+        })
+        expect(result.code).toBe(1)
+        const runs = readdirSync(artifacts).filter((name) => name.startsWith("policy-"))
+        expect(runs).toHaveLength(1)
+        const report = JSON.parse(readFileSync(join(artifacts, runs[0]!, "report.json"), "utf8"))
+        validateManagedPolicyReport(report)
+        const expected = variant === "binary" ? "KILO_LAB_BINARY is not set" : "product-info.json"
+        expect(report.cleanup.status).toBe("failed")
+        expect(report.cleanup.detail).toContain(expected)
+        expect(report.cases[0]).toMatchObject({ id: "BIN-01-neutral", status: "not_run" })
+        expect(report.cases[0].detail).toContain(expected)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  })
+
   test("finalizes the report when setup fails before sessions start", async () => {
     const root = tempRoot()
     try {

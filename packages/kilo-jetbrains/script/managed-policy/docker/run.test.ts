@@ -508,6 +508,54 @@ describe("JetBrains Docker lab wrapper inputs and execution", () => {
     }
   })
 
+  test("--build installs before evidence and shell commands", async () => {
+    for (const command of ["evidence", "shell"]) {
+      const root = tempRoot()
+      try {
+        const zip = distributionZip(root)
+        const calls: string[][] = []
+        const runtime = fakeRuntime({
+          calls,
+          exec: (args) => {
+            if (args[0] === "info") return { code: 0, stdout: '["name=seccomp"]', stderr: "" }
+            if (args[0] === "image" && args[1] === "inspect") return { code: 0, stdout: "linux/arm64", stderr: "" }
+            return { code: 0, stdout: "", stderr: "" }
+          },
+          spawn: () => 0,
+        })
+        const options = parseArgs([command, "--build"])
+        const config = resolveConfig(options, {
+          root,
+          cwd: root,
+          env: {},
+          arch: "arm64",
+          commit: COMMIT,
+          tty: false,
+        })
+        const builds = { count: 0 }
+        const code = await execute(options, config, {
+          runtime,
+          log: () => {},
+          error: () => {},
+          build: async () => {
+            builds.count += 1
+            writeFileSync(zip, "rebuilt")
+            return 0
+          },
+        })
+        expect(code).toBe(0)
+        expect(builds.count).toBe(1)
+        const spawned = calls.filter((call) => call[0] === "spawn").map((call) => call.slice(1))
+        expect(spawned).toHaveLength(2)
+        expect(spawned[0]).toContain("install")
+        if (command === "evidence") expect(spawned[1]!.at(-1)).toBe("evidence")
+        else expect(spawned[1]!.join(" ")).toContain("--entrypoint bash")
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  })
+
   test("auto-installs fresh volumes with the built ZIP and actionable no-build errors", async () => {
     const root = tempRoot()
     try {

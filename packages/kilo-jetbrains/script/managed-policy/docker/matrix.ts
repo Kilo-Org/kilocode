@@ -48,6 +48,7 @@ const HOST_ARTIFACTS = process.env.KILO_LAB_ARTIFACTS_HOST ?? ARTIFACTS
 const COMMIT = process.env.KILO_LAB_COMMIT
 const BLOCKED_DETAIL = process.env.KILO_LAB_BLOCKED_DETAIL
 const BLOCKED_SCREENSHOT = process.env.KILO_LAB_BLOCKED_SCREENSHOT
+const FAILED_DETAIL = process.env.KILO_LAB_FAILED_DETAIL
 const EVIDENCE_FILE = process.env.KILO_LAB_EVIDENCE ?? join(STATE, "evidence.json")
 const CORE_CWD = join(STATE, "system/kilo/cwd")
 
@@ -369,30 +370,14 @@ async function main(args: string[]) {
     console.log(report.counts)
     return 0
   }
-  if (!BINARY) throw new Failure("KILO_LAB_BINARY is not set")
-  const idea = readIdeaIdentity(IDEA, join(dirname(IDEA), "idea.sha256"))
-  const status = consentStatus(join(STATE, "consent.json"), idea)
-  const gate = consentAction({
-    status,
-    state: consentStatePresent(join(STATE, "home"), join(STATE, "config"), idea.build),
-    auto: false,
-  })
-  if (gate.action !== "reuse") {
-    const shot = join(output, "consent-required.png")
-    const captured = await captureEvidence(shot, "Consent-required screenshot")
-    if (captured) extraShots.push(hostPath(shot))
-    const detail = `Consent required: ${gate.reason}`
-    for (const [id, row] of results) results.set(id, { ...row, status: "BLOCKED", detail })
-    cleanupState.status = "skipped"
-    cleanupState.detail = "Consent required before sessions started"
+  if (FAILED_DETAIL) {
+    cleanupState.status = "failed"
+    cleanupState.detail = FAILED_DETAIL
+    for (const [id, row] of results) results.set(id, { ...row, detail: FAILED_DETAIL })
     const report = writeReport()
     console.log(`Report: ${join(hosted, "report.json")}`)
     console.log(report.counts)
-    throw new ConsentRequired(
-      `Consent marker is missing or invalid: ${gate.reason}. Run the lab with explicit --accept-consent or complete consent through noVNC ` +
-        `(${vncUrl(vncHostPort())}). ` +
-        (captured ? `Screenshot: ${hostPath(shot)}` : "Screenshot capture failed."),
-    )
+    return 0
   }
   const lock = join(ARTIFACTS, "policy-headful.lock")
   let stopped = false
@@ -402,6 +387,31 @@ async function main(args: string[]) {
     stopped = true
   }
   try {
+    if (!BINARY) throw new Failure("KILO_LAB_BINARY is not set")
+    const idea = readIdeaIdentity(IDEA, join(dirname(IDEA), "idea.sha256"))
+    const status = consentStatus(join(STATE, "consent.json"), idea)
+    const gate = consentAction({
+      status,
+      state: consentStatePresent(join(STATE, "home"), join(STATE, "config"), idea.build),
+      auto: false,
+    })
+    if (gate.action !== "reuse") {
+      const shot = join(output, "consent-required.png")
+      const captured = await captureEvidence(shot, "Consent-required screenshot")
+      if (captured) extraShots.push(hostPath(shot))
+      const detail = `Consent required: ${gate.reason}`
+      for (const [id, row] of results) results.set(id, { ...row, status: "BLOCKED", detail })
+      cleanupState.status = "skipped"
+      cleanupState.detail = "Consent required before sessions started"
+      const report = writeReport()
+      console.log(`Report: ${join(hosted, "report.json")}`)
+      console.log(report.counts)
+      throw new ConsentRequired(
+        `Consent marker is missing or invalid: ${gate.reason}. Run the lab with explicit --accept-consent or complete consent through noVNC ` +
+          `(${vncUrl(vncHostPort())}). ` +
+          (captured ? `Screenshot: ${hostPath(shot)}` : "Screenshot capture failed."),
+      )
+    }
     check(!existsSync(lock), "Headful policy lab already active; inspect .artifacts/policy-headful.lock")
     writeFileSync(lock, String(process.pid), { flag: "wx" })
     locked = true

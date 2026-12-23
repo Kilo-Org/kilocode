@@ -567,7 +567,8 @@ export async function execute(options: WrapperOptions, config: WrapperConfig, de
       options.command === "install" ||
       options.command === "consent" ||
       options.command === "desktop" ||
-      options.command === "matrix"
+      options.command === "matrix" ||
+      (options.build && (options.command === "evidence" || options.command === "shell"))
     if (installs) {
       const explicit = Boolean(options.kiloZip || options.coreArchive)
       const needed = options.command === "install" || explicit || options.build || !(await hasEvidence(active, runtime))
