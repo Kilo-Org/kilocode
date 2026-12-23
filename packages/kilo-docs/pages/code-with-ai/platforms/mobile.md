@@ -251,9 +251,10 @@ Open a finished session and tap **Continue** to copy its conversation into a new
 
 The CLI must support importing sessions. If it does not, the app explains why and disables **Start** rather than creating an empty session. An unavailable model or repository also prevents starting until you choose an available option.
 
-Importing into a connected CLI has account and organization restrictions:
+Continuing a session has these account and organization restrictions:
 
 - The connected CLI must be signed in to the Kilo account that owns the source session. If it is signed out or signed in to another account, the import fails with an access error.
+- The connected CLI must be in its personal account context with no organization selected. If an organization is selected, the import is rejected even when the source session is personal.
 - A connected CLI imports personal sessions only. Organization sessions cannot be cloned to a connected CLI and are rejected by the personal relay.
 - Cloning to a Cloud Agent keeps the source session's account scope. A personal session clones to your personal account even when an organization is selected, and an organization session clones only within its source organization.
 
