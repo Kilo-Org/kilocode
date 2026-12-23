@@ -79,8 +79,8 @@ export function liveAccount(account: ManagedAccountController, entries: Effect.E
   })
 
   // The stored selection. Unlike the status it needs no profile, so it neither waits for one nor depends on it.
-  const selectedOrganization: Effect.Effect<string | null, unknown> = account.organization
-    ? Effect.tryPromise({ try: () => account.organization!(), catch: (error) => error })
+  const selectedOrganization: Effect.Effect<string | null, unknown> = account.verifiedOrganization
+    ? Effect.tryPromise({ try: () => account.verifiedOrganization!(), catch: (error) => error })
     : readAccount.pipe(Effect.map((live) => live.organizationID))
 
   return { readStatus, readStatusWithOrg, selectedOrganization }

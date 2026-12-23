@@ -117,7 +117,7 @@ export const sessionScope = Effect.fnUntraced(function* (
     if (organizationID !== null) yield* ctx.storage.set(organizationKey(yield* rootOf(id)), true)
   })
 
-  // While the organization cannot be read, the session is not known to be free of it.
+  // A session whose organization could not be read stays unresolved: a later request proves nothing about that prompt.
   const recordSelected = Effect.fnUntraced(function* (id: string) {
     const selected = yield* organization.pipe(Effect.timeout("1 second"), Effect.option)
     if (Option.isSome(selected)) return yield* record(id, selected.value)
@@ -150,10 +150,7 @@ export const sessionScope = Effect.fnUntraced(function* (
     }
     if (input.accountVersion === undefined || !fence.holds(id, input.accountVersion, current.identity))
       throw new Error(ACCOUNT_CHANGED)
-    if (current.identity !== ANONYMOUS && id !== null) {
-      yield* record(id, current.organizationID)
-      yield* ctx.storage.remove(unresolvedKey(yield* rootOf(id)))
-    }
+    if (current.identity !== ANONYMOUS && id !== null) yield* record(id, current.organizationID)
     return input.accountVersion
   })
   return { admit }

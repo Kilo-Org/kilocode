@@ -573,6 +573,39 @@ afterEach(() => {
   else process.env.KILO_ORGANIZATION_WINDOW = originalEnv.window
 })
 
+test("a verified organization read fails for an account that is being removed or cannot be read", async () => {
+  clearWindowEnv()
+  const org = randomUUID()
+  const grant = grantFor()
+  const read = async (prepare: (store: ReturnType<typeof setup>["store"]) => void) => {
+    const fixture = setup()
+    prepare(fixture.store)
+    const account = createManagedAccount(fixture.local)
+    return {
+      plain: await account.organization(),
+      verified: await account.verifiedOrganization().catch((error: { reason: string }) => error.reason),
+    }
+  }
+  expect(await read(() => {})).toEqual({ plain: null, verified: null })
+  expect(await read((store) => store.seed({ phase: "active", grant }))).toEqual({ plain: null, verified: null })
+  expect(await read((store) => store.seed({ phase: "active", grant, policy: { ...grant, org } }))).toEqual({
+    plain: org,
+    verified: org,
+  })
+  expect(
+    await read((store) => {
+      store.seed({ phase: "active", grant, policy: { ...grant, org } })
+      store.revoking = true
+    }),
+  ).toEqual({ plain: null, verified: "revocation_pending" })
+  expect(
+    await read((store) => {
+      store.seed({ phase: "active", grant, policy: { ...grant, org } })
+      store.record = undefined
+    }),
+  ).toEqual({ plain: null, verified: "store_unavailable" })
+})
+
 test("a silent switch opens no browser and never revokes or journals the primary grant", async () => {
   clearWindowEnv()
   const fixture = setup()

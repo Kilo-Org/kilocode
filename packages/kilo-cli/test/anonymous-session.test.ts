@@ -78,7 +78,7 @@ async function host(
     gatewayBase: () => `${gateway.url.origin}/api/v1`,
     status: unexpected,
     statusSnapshot: async () => site.account,
-    organization: () => site.organization?.() ?? Promise.resolve(site.account.organizationID),
+    verifiedOrganization: () => site.organization?.() ?? Promise.resolve(site.account.organizationID),
     authorize: unexpected,
     reconnect: unexpected,
     profile: unexpected,
@@ -480,6 +480,12 @@ for (const [name, organization] of [
       site.account = personal
       await refresh(client, directory)
       await say(client, session.id, "Continue with my account")
+      expect(site.turns).toEqual(["account"])
+
+      // The request of another account does not tell what the first prompt belonged to.
+      site.account = signedOut
+      await refresh(client, directory)
+      await say(client, session.id, "Continue")
       expect(site.turns).toEqual(["account"])
     })
   }, 60_000)

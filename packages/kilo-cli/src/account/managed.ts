@@ -43,6 +43,7 @@ import {
 import { createOrganizationActions, loginRecord } from "./managed-organization"
 import { createOrganizationAttempts } from "./managed-organization-attempt"
 import { createGatewayActions } from "./managed-gateway"
+import { verifiedOrganization } from "./managed-verified"
 import { createWindowScope } from "./managed-window"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
 import { OAuthError, SignInRefusedError, TransportError } from "./uts-transport"
@@ -869,8 +870,6 @@ export function createManagedAccount(
     }
   }
 
-
-
   function revocationTargets(record: StoredAccountRecord | undefined) {
     if (!record || record.phase === "enrolling") return { refresh: undefined, policy: undefined, fence: false }
     if (record.phase === "verifying") return { refresh: record.grant.refresh, policy: undefined, fence: true }
@@ -989,6 +988,7 @@ export function createManagedAccount(
     authorizeGateway,
     gatewayFetch,
     organization,
+    verifiedOrganization: verifiedOrganization({ handle: () => local.handle(), organization, cachedFor, snapshot }),
     organizations,
     ...createOrganizationAttempts(setOrganization, logout),
     policyToken,
