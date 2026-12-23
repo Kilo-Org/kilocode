@@ -220,6 +220,21 @@ describe("session.network", () => {
     })
   })
 
+  test("local endpoints include mapped IPv6, single-label hosts, unspecified addresses, and trailing-dot localhost", () => {
+    expect(URL.parse("http://[::ffff:127.0.0.1]/")?.hostname).toBe("[::ffff:7f00:1]")
+    expect(SessionNetwork.local("http://[::ffff:127.0.0.1]/")).toBe(true)
+    expect(SessionNetwork.local("http://[::ffff:7f00:1]/")).toBe(true)
+    expect(SessionNetwork.local("http://[::ffff:192.168.1.10]/")).toBe(true)
+    expect(SessionNetwork.local("http://[::ffff:c0a8:10a]/")).toBe(true)
+    expect(SessionNetwork.local("http://ollama:11434")).toBe(true)
+    expect(SessionNetwork.local("http://litellm:4000")).toBe(true)
+    expect(SessionNetwork.local("http://0.0.0.0:11434")).toBe(true)
+    expect(SessionNetwork.local("http://[::]:11434")).toBe(true)
+    expect(SessionNetwork.local("http://localhost.:11434")).toBe(true)
+    expect(SessionNetwork.local("https://api.openai.com/v1")).toBe(false)
+    expect(SessionNetwork.local("http://192.0.2.1:1")).toBe(false)
+  })
+
   test("ask with a local baseURL restores when the provider TCP endpoint is reachable without public probes", async () => {
     await using tmp = await tmpdir({ git: true })
     await provideTestInstance({
@@ -274,6 +289,97 @@ describe("session.network", () => {
       },
     })
   }, 20_000)
+
+  test("ask with a public baseURL falls back to the public probe when the provider socket is down", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provideTestInstance({
+      directory: tmp.path,
+      fn: async () => {
+        const hits: string[] = []
+        const orig = globalThis.fetch
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+          hits.push(url)
+          if (url.includes("kilo.ai") || url.includes("example.com") || url.includes("cloudflare.com")) {
+            return new Response("ok", { status: 200 })
+          }
+          return orig(input as RequestInfo, init)
+        }) as typeof fetch
+
+        const abort = new AbortController()
+        try {
+          const { promise } = await SessionNetwork.ask({
+            sessionID: SessionID.make("ses_test"),
+            message: "Connection refused",
+            abort: abort.signal,
+            baseURL: "http://192.0.2.1:1",
+          })
+          const done = promise.catch(() => {})
+
+          const deadline = Date.now() + 15_000
+          while (Date.now() < deadline) {
+            if ((await SessionNetwork.list())[0]?.restored) break
+            await Bun.sleep(100)
+          }
+
+          expect((await SessionNetwork.list())[0]?.restored).toBe(true)
+          expect(hits.some((url) => url.includes("kilo.ai") || url.includes("example.com") || url.includes("cloudflare.com"))).toBe(
+            true,
+          )
+          abort.abort()
+          await done
+        } finally {
+          abort.abort()
+          globalThis.fetch = orig
+        }
+      },
+    })
+  }, 20_000)
+
+  test("ask with a local baseURL does not fall back to the public probe while the provider is down", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provideTestInstance({
+      directory: tmp.path,
+      fn: async () => {
+        const hits: string[] = []
+        const orig = globalThis.fetch
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+          hits.push(url)
+          if (url.includes("kilo.ai") || url.includes("example.com") || url.includes("cloudflare.com")) {
+            return new Response("ok", { status: 200 })
+          }
+          return orig(input as RequestInfo, init)
+        }) as typeof fetch
+
+        const hold = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") })
+        const port = hold.port
+        hold.stop(true)
+
+        const abort = new AbortController()
+        try {
+          const { promise } = await SessionNetwork.ask({
+            sessionID: SessionID.make("ses_test"),
+            message: "Connection refused",
+            abort: abort.signal,
+            baseURL: `http://127.0.0.1:${port}`,
+          })
+          const done = promise.catch(() => {})
+
+          await Bun.sleep(4_000)
+          expect((await SessionNetwork.list())[0]?.restored).toBe(false)
+          expect(hits.filter((url) => url.includes("kilo.ai") || url.includes("example.com") || url.includes("cloudflare.com"))).toEqual(
+            [],
+          )
+          abort.abort()
+          await done
+        } finally {
+          abort.abort()
+          globalThis.fetch = orig
+        }
+      },
+    })
+  }, 15_000)
 
   test("abort during pending ask rejects with AbortError and cleans up", async () => {
     await using tmp = await tmpdir({ git: true })

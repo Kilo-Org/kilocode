@@ -248,7 +248,7 @@ export namespace SessionNetwork {
   function host(url: string) {
     const target = URL.parse(url)
     if (!target) return
-    return target.hostname.replace(/^\[|\]$/g, "").toLowerCase()
+    return target.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase()
   }
 
   function ipv4(name: string) {
@@ -259,12 +259,25 @@ export namespace SessionNetwork {
     return octet
   }
 
-  function local(url: string) {
+  function mapped(name: string) {
+    if (!name.startsWith("::ffff:")) return
+    const rest = name.slice("::ffff:".length)
+    if (rest.includes(".")) return rest
+    const part = rest.split(":")
+    if (part.length !== 2) return
+    const hi = Number.parseInt(part[0] ?? "", 16)
+    const lo = Number.parseInt(part[1] ?? "", 16)
+    if (!Number.isInteger(hi) || !Number.isInteger(lo) || hi < 0 || lo < 0 || hi > 0xffff || lo > 0xffff) return
+    return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`
+  }
+
+  export function local(url: string) {
     const name = host(url)
     if (!name) return false
     if (name === "localhost" || name.endsWith(".localhost")) return true
     if (name.endsWith(".local") || name.endsWith(".internal")) return true
-    if (name === "::1") return true
+    if (name === "::1" || name === "::" || name === "0.0.0.0") return true
+    if (!name.includes(".") && !name.includes(":")) return true
     const octet = ipv4(name)
     if (octet) {
       const a = octet[0] ?? 0
@@ -275,10 +288,8 @@ export namespace SessionNetwork {
       if (a === 172 && b >= 16 && b <= 31) return true
       return false
     }
-    if (name.startsWith("::ffff:")) {
-      const mapped = name.slice("::ffff:".length)
-      if (mapped.includes(".")) return local(`http://${mapped}`)
-    }
+    const addr = mapped(name)
+    if (addr) return local(`http://${addr}`)
     if (!name.includes(":")) return false
     const head = Number.parseInt(name.split(":").at(0) || "0", 16)
     if ((head & 0xfe00) === 0xfc00) return true
@@ -356,7 +367,7 @@ export namespace SessionNetwork {
       const s = await state()
       const req = s.pending.get(input.requestID)
       if (!req || req.info.restored) return
-      const ok = input.baseURL ? await dial(input.baseURL) : await probe().catch(() => false)
+      const ok = await probeProvider(input.baseURL).catch(() => false)
       if (!ok) continue
       await restore({ requestID: input.requestID })
       return

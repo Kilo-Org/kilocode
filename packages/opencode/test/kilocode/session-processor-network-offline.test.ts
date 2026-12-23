@@ -222,4 +222,89 @@ describe("session processor network offline", () => {
       { git: true },
     ),
   )
+
+  it.effect("forwards the provider api url to SessionNetwork.ask as baseURL", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const test = yield* TestLLM
+          const processors = yield* SessionProcessor.Service
+          const session = yield* Session.Service
+
+          const err = new Error("Unable to connect. Is the computer able to access the url?")
+          const url = "http://127.0.0.1:11434/v1"
+
+          yield* test.push(Stream.fail(err))
+          yield* test.push(
+            Stream.make(
+              LLMEvent.stepStart({ index: 0 }),
+              LLMEvent.stepFinish({ index: 0, reason: "stop", usage: usage() }),
+              LLMEvent.finish({ reason: "stop", usage: usage() }),
+            ),
+          )
+
+          const offAsk = Bus.subscribe(SessionNetwork.Event.Asked, (event) => {
+            void SessionNetwork.reply({ requestID: event.properties.id })
+          })
+          const ask = spyOn(SessionNetwork, "ask")
+
+          const chat = yield* session.create({})
+          const parent = yield* session.updateMessage({
+            id: MessageID.ascending(),
+            role: "user",
+            sessionID: chat.id,
+            agent: "code",
+            model: ref,
+            time: { created: Date.now() },
+          })
+          const msg: MessageV2.Assistant = {
+            id: MessageID.ascending(),
+            role: "assistant",
+            sessionID: chat.id,
+            parentID: parent.id,
+            mode: "code",
+            agent: "code",
+            path: { cwd: path.resolve(dir), root: path.resolve(dir) },
+            cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            modelID: ref.modelID,
+            providerID: ref.providerID,
+            time: { created: Date.now() },
+          }
+          yield* session.updateMessage(msg)
+
+          const mdl = { ...model(), api: { npm: "@ai-sdk/openai", url } } as Provider.Model
+          const handle = yield* processors.create({
+            assistantMessage: msg,
+            sessionID: chat.id,
+            model: mdl,
+          })
+
+          const input: LLM.StreamInput = {
+            user: parent as MessageV2.User,
+            sessionID: chat.id,
+            model: mdl,
+            agent: { name: "code", mode: "primary", permission: [], options: {} } as any,
+            system: [],
+            messages: [],
+            tools: {},
+          }
+
+          try {
+            const result = yield* handle.process(input)
+            expect(result).toBe("continue")
+            expect(ask).toHaveBeenCalledTimes(1)
+            expect(ask.mock.calls[0]?.[0]).toMatchObject({
+              sessionID: chat.id,
+              message: err.message,
+              baseURL: url,
+            })
+          } finally {
+            offAsk()
+            ask.mockRestore()
+          }
+        }),
+      { git: true },
+    ),
+  )
 })
