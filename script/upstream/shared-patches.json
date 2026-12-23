@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 215,
-    "markedLines": 5377,
-    "unmarkedLines": 1167,
+    "files": 217,
+    "markedLines": 5386,
+    "unmarkedLines": 1239,
     "deletedFiles": 1
   },
   "files": {
@@ -734,6 +734,15 @@
       "rung": 4,
       "seam": "Mammoth 1.12.3 is written for the @xmldom/xmldom 0.8 errorHandler API. Kilo raises xmldom to the patched 0.9 line for the XML injection and resource-consumption fixes, so mammoth's xml reader must use the 0.9 onError API and pass text/xml. Set through patchedDependencies in the root package.json, so the patch applies from the root install. The same patch and override ship on v1. No lower rung: the parser call is inside mammoth's shipped lib/xml/xmldom.js and no host or plugin hook replaces that module.",
       "unmarked": "A patch file is applied verbatim; a marker inside the diff would change the patched source. The same patch ships on v1."
+    },
+    "patches/pacote@21.5.1.patch": {
+      "rung": 3,
+      "seam": "Kilo overrides `tar` to `^8.1.9` to remediate 22 high-severity node-tar advisories (`< 8.0.2`). `pacote@21.5.1` targets `tar@7`'s streaming `tar.x()`/`tar.c()` API, which throws `TypeError: extract needs input or file` / `extractor.on is not a function` under `tar@8`. Extending the existing upstream `pacote@21.5.1` patch adapts `lib/fetcher.js` (`await tar.x({ ..., input: tarball })`), `lib/dir.js` (`for await` over `tar.c(...)`), and `lib/git.js` (`er.code || er.tarCode`) while preserving upstream's existing `::path:` and tarball-fallback hunks. No lower rung: `pacote` is invoked inside `@npmcli/arborist` and Bun reads patches only from the root manifest.",
+      "unmarked": "A patch file is applied verbatim; a marker inside the diff would change the patched source."
+    },
+    "packages/util/src/cross-spawn-spawner.ts": {
+      "rung": 3,
+      "seam": "`cross-spawn >= 7.1.1` (remediating GHSA-w3gc-668g-rf8f / CVE-2026-137197) synchronously throws a `TypeError` on Windows when an unresolved command falls back to `cmd.exe` with an argument containing a line break (e.g., `hg log -T '{node}\\n'` when `hg` is not installed). Catching synchronous throws from `launch(...)` inside `Effect.callback` converts them into the same typed `PlatformError` as async `proc.on('error')` events instead of an unhandled Effect defect. No lower rung: `launchProcess` owns the raw `cross-spawn` invocation."
     },
     "packages/patchmark/test/slow-inputs.test.ts": {
       "rung": 4,
