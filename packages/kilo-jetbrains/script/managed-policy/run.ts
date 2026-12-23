@@ -130,7 +130,10 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
 
   if (row) {
     // Reload is asynchronous. Do not try to change the preference while the scope is loading.
-    const auto = chat?.expect.attribution === "org" && chat.expect.kind === "prompt"
+    const managedPrompt =
+      row.expect.kind === "prompt" &&
+      (row.expect.attribution === "org" || row.expect.attribution.startsWith("Organization-policy ask"))
+    const auto = managedPrompt
     await wait("ready approval control", (ui) => ui.enabled === "true")
     await cmd("auto", String(auto))
     await wait("effective approval setting", (ui) => ui.auto === String(auto))
@@ -148,7 +151,7 @@ export async function exercise(id: string, fixture: ManagedPolicyFixture, cmd: C
     }
     if (row.expect.kind === "prompt") {
       check(before.card.includes("Allow once") && before.card.includes("Reject"), "No actionable one-time card")
-      const managed = row.expect.attribution === "org"
+      const managed = managedPrompt
       check(
         row.expect.match.test(before.card) && managed === ask.expect.match.test(before.card),
         "Incorrect approval attribution",
