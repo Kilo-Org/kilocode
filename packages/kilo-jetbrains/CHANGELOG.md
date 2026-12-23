@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.10.1
+
+### Patch Changes
+
+- [#17537](https://github.com/Kilo-Org/kilocode/pull/17537) [`9958128`](https://github.com/Kilo-Org/kilocode/commit/99581282253acc0d7b2e87ae1d87164ac9dfc011) - Only show Agent Manager worktree error badges for failures visible in the main session.
+
 ## 7.11.0
 
 ### Minor Changes
