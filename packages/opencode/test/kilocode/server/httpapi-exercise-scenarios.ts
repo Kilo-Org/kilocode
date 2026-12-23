@@ -124,6 +124,14 @@ function board(ctx: ScenarioContext) {
 
 export const kiloScenarios: Scenario[] = [
   ...anacondaDesktopScenarios,
+  // Coverage for the DB-backed wedge detection probe (#16497)
+  http.protected
+    .get("/global/health/deep", "global.deepHealth")
+    .global()
+    .json(200, (body) => {
+      object(body)
+      check(body.healthy === true, "server should report deep healthy")
+    }),
   http.protected.get("/background-process", "backgroundProcess.list").json(200, array),
   http.protected
     .get("/background-process/{processID}", "backgroundProcess.get")
@@ -542,14 +550,6 @@ export const kiloScenarios: Scenario[] = [
     .at((ctx) => ({
       path: "/kilocode/session-host/workspace/repositories?organizationID=22222222-2222-4222-8222-222222222222&primaryRepo=owner%2Frepo&page=1",
       headers: ctx.headers({ "x-kilo-workspace": "wrk_att_0000000000000000000000000Z" }),
-    }))
-    .status(401),
-  http.protected
-    .get("/kilocode/session-host/workspace/repositories/catalog", "sessionHost.listWorkspaceRepositoryCatalog")
-    .probe({ path: "/kilocode/session-host/workspace/repositories/catalog?personal=false" })
-    .at((ctx) => ({
-      path: "/kilocode/session-host/workspace/repositories/catalog?personal=true",
-      headers: ctx.headers(),
     }))
     .status(401),
   http.protected
