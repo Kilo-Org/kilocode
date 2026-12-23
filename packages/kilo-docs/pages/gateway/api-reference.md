@@ -687,17 +687,20 @@ Preview the routing decision for an auto model without generating a completion.
 POST /auto-routing/preview
 ```
 
-Requires authentication. Send a JSON body with `prompt` and `profile`, plus an optional `currentModel`:
+Requires authentication. Send a JSON body with `prompt` and `profile`, plus an optional `currentModel` object. `currentModel` must include both a `model` and a `variant` field:
 
 ```json
 {
   "prompt": "Design a database schema",
   "profile": "frontier",
-  "currentModel": "anthropic/claude-sonnet-4.6"
+  "currentModel": {
+    "model": "anthropic/claude-sonnet-4.6",
+    "variant": "default"
+  }
 }
 ```
 
-The request schema is strict. Chat-completions fields such as `model` and `messages` are rejected with a `400` error. The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated, but the classifier call is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
+The request schema is strict. Chat-completions fields such as `model` and `messages` are rejected with a `400` error. The preview endpoint accepts request bodies up to 64 KiB and allows 5 requests per minute. Requests that exceed the body limit fail with `413` (Payload Too Large), and requests that exceed the per-minute quota fail with `429` (Too Many Requests). These preview limits are separate from the 20MB global request body limit described below. The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated, but the classifier call is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
 
 ## Request size limits
 
@@ -709,16 +712,17 @@ This most commonly happens when a conversation history contains many large inlin
 
 | HTTP Status | Description |
 |---|---|
-| 400 | Bad request -- invalid parameters or model ID |
+| 400 | Bad request -- invalid parameters or model ID, or a request blocked by a guardrail |
 | 401 | Unauthorized -- invalid or missing API key |
 | 402 | Insufficient balance -- add credits to continue |
 | 403 | Forbidden -- for example, the OAuth token lacks the required scope |
 | 404 | Model blocked by organization policy or no eligible provider |
-| 413 | Payload too large -- request body exceeds the 20MB limit |
+| 413 | Payload too large -- request body exceeds the 20MB limit (or 64 KiB for auto-routing previews) |
+| 422 | Unprocessable entity -- upstream credential refused and fixable by the caller, such as an invalid or missing BYOK key |
 | 429 | Rate limited -- too many requests |
 | 500 | Internal server error |
-| 502 | Provider error -- upstream provider returned an error |
-| 503 | Service unavailable -- provider temporarily unavailable or automatic top-up in progress |
+| 502 | Provider error -- upstream provider returned an error, or a provider/Kilo credential was rejected and cannot be fixed by the caller |
+| 503 | Service unavailable -- provider temporarily unavailable, a guardrail is unavailable, or automatic top-up in progress |
 
 ### Error response format
 
@@ -739,6 +743,15 @@ The gateway does not use a single error envelope. Always branch on the HTTP stat
 {% callout type="info" %}
 When the gateway receives a 402 (Payment Required) from an upstream provider, it returns 503 to the client to avoid exposing internal billing details.
 {% /callout %}
+
+### Guardrail errors
+
+Requests can be blocked or fail when a guardrail rejects the content or the guardrail service is unavailable:
+
+| HTTP Status | Description |
+|---|---|
+| 400 | Guardrail block -- the request was blocked by a guardrail |
+| 503 | Guardrail unavailable -- the guardrail service could not evaluate the request; retry later |
 
 ### Context length errors
 
