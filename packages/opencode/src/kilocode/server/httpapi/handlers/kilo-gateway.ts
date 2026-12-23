@@ -274,7 +274,8 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       }
       const version = state.version
       const request = yield* HttpServerRequest.HttpServerRequest
-      const signal = request.source instanceof Request ? request.source.signal : undefined
+      const timeout = AbortSignal.timeout(300_000)
+      const signal = request.source instanceof Request ? AbortSignal.any([request.source.signal, timeout]) : timeout
       const response = yield* Effect.tryPromise({
         try: () =>
           serveAccount.gateway(version, `${gatewayBase()}/audio/transcriptions`, {
@@ -283,7 +284,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
               "Content-Type": "application/json",
               ...buildKiloHeaders(),
             },
-            ...(signal !== undefined && { signal }),
+            signal,
             body: JSON.stringify(ctx.payload),
           }),
         catch: transcriptionFailure,
