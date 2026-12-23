@@ -9,6 +9,7 @@ const read = (file: string) => fs.readFileSync(path.join(root, "pages", file), "
 const groups = () => read("collaborate/enterprise/groups.md")
 const vscode = () => read("code-with-ai/platforms/vscode/index.md")
 const agent = () => read("customize/agent-permissions.md")
+const safeguards = () => read("getting-started/cost-controls-and-usage-safeguards.md")
 
 function anchors(markdown: string) {
   return [...markdown.matchAll(/^#{2,4}\s+(.+)$/gm)].map((match) =>
@@ -89,6 +90,25 @@ describe("managed permission documentation", () => {
     expect(matrix).toContain("| Shell |")
     expect(matrix).toContain("| MCP |")
     expect(matrix).toContain("| Shell startup |")
+  })
+
+  it("documents runtime auto-approve eligibility, policy blocks, and exclusions", () => {
+    const page = safeguards()
+
+    expect(page).toContain("only eligible pending permission prompts are approved automatically")
+    expect(page).toContain("The state stays synced across the sidebar and open Kilo tabs.")
+    expect(page).toContain("Organization-policy approval requests")
+    expect(page).toContain("Organization-managed manual approvals")
+    expect(page).toContain("Organization-disabled automatic approval is never bypassed.")
+    expect(page).toContain("Your organization requires manual approvals. Your saved preference is unchanged.")
+    expect(page).toContain("Unverifiable permission policies")
+    expect(page).toContain("Auto-approve is unavailable until the permission policy can be verified.")
+    expect(page).toContain("Your saved preference is unchanged.")
+    expect(page).toContain("Sandbox escalation prompts and skill shell requests")
+    expect(page).toContain("are excluded from automatic approval")
+    expect(page).toContain(
+      "[Organization-managed permissions](/docs/code-with-ai/platforms/vscode#organization-managed-permissions)",
+    )
   })
 
   it("documents VS Code member approval, manual-approval, and recovery behavior", () => {
