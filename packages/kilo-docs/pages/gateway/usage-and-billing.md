@@ -25,6 +25,12 @@ Costs are determined by the upstream provider's pricing based on token usage:
 - **Free models**: Models tagged with `:free` have zero cost -- usage is tracked but not billed
 - **BYOK requests**: When using your own API key, the cost is set to $0 on Kilo's side. You pay the provider directly based on your agreement with them
 
+{% callout type="warning" %}
+**Organization guardrails require a positive organization balance.** If your organization has an enabled AI input guardrail (Enkrypt), the gateway requires a positive shared organization credit balance before sending any request, including free models and BYOK requests. Guardrail scans debit the organization's shared balance, not a member's personal balance. When the guardrail is group-scoped, the requirement applies only to members of that group.
+{% /callout %}
+
+If the organization balance is zero or negative, the gateway returns HTTP 402 with `error_type: "usage_limit_exceeded"` and the title `Organization Credits Required`. If an automatic top-up is already processing, the gateway returns HTTP 503 with `error_type: "top_up_in_progress"` instead. Wait for the number of seconds in the `Retry-After` header before retrying.
+
 ## Balance management
 
 Model inference is deducted from your balance at the upstream provider's rate with no markup. Kilo is not currently charging a payment-processing fee when you purchase Kilo credits. For example, $1 of purchased credits funds $1 of usage.
