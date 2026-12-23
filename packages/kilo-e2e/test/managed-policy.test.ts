@@ -16,24 +16,24 @@ import {
 import { parseSelector, selectScenarios } from "../src/managed-policy/selector"
 
 describe("managed policy catalog and selector", () => {
-  test("preserves the 102-case Bash and 11-case zsh matrices", () => {
+  test("preserves the 106-case Bash and 11-case zsh matrices", () => {
     const catalog = managedPolicyCatalog()
-    expect(catalog).toHaveLength(102)
-    expect(new Set(catalog.map((row) => row.id)).size).toBe(102)
+    expect(catalog).toHaveLength(106)
+    expect(new Set(catalog.map((row) => row.id)).size).toBe(106)
     const groups = Object.fromEntries(
       Object.entries(Object.groupBy(catalog, (row) => row.group)).map(([key, rows]) => [key, rows?.length]),
     )
     expect(groups).toEqual({
       CFG: 18,
-      BIN: 21,
+      BIN: 23,
       TOOL: 18,
       SHELL: 8,
       KEYS: 4,
       MCP: 26,
       CUSTOM: 3,
+      CUSTOMER: 2,
       RELOAD: 4,
     })
-    expect(managedPolicyCatalog({ vscode: true })).toHaveLength(106)
 
     const zsh = catalog.filter((row) =>
       ZSH_SCENARIO_SELECTORS.some(
@@ -49,7 +49,7 @@ describe("managed policy catalog and selector", () => {
   })
 
   test("lists and filters exact IDs, groups, and trailing-dash prefixes unchanged", () => {
-    expect(listManagedPolicyScenarios()).toHaveLength(102)
+    expect(listManagedPolicyScenarios()).toHaveLength(106)
     const cfg = listManagedPolicyScenarios(["CFG"])
     expect(cfg).toHaveLength(18)
     expect(cfg.every((row) => row.group === "CFG")).toBe(true)

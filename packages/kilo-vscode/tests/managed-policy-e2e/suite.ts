@@ -2259,7 +2259,7 @@ async function runSelected(selection: Selection, runtime: Runtime): Promise<Case
     }
     const ids = new Set(rows.map((scenario) => scenario.id))
     try {
-      await runChatScenarios((context) => buildChatScenarios(context, { vscode: true }), ids, runtime, session)
+      await runChatScenarios((context) => buildChatScenarios(context), ids, runtime, session)
     } catch (error) {
       if (aborted(runtime)) {
         for (const scenario of rows) {
