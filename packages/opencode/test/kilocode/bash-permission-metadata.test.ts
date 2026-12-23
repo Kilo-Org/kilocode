@@ -92,6 +92,37 @@ describe("bash permission metadata.command", () => {
     })
   })
 
+  // kilocode_change start - regression: default-allowed cp/mv must not
+  // overwrite protected project config without an edit prompt (#17543)
+  test.each([
+    ["cp notes/cfg.json kilo.json", ["kilo.json"]],
+    ["mv notes/cfg.json kilo.jsonc", ["kilo.jsonc"]],
+    ["cp notes/kilo.json .", ["kilo.json"]],
+    ["rm kilo.json", ["kilo.json"]],
+    ["cp kilo.json notes/backup.json", []],
+    ["cp notes/cfg.json notes/out.json", []],
+    ["cat kilo.json", []],
+  ] as const)("config edit prompt for %s", async (command, expected) => {
+    await using tmp = await tmpdir()
+    await provideTestInstance({
+      directory: tmp.path,
+      fn: async () => {
+        const bash = await runtime.runPromise(ShellTool.pipe(Effect.flatMap((info) => info.init())))
+        const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
+        await Effect.runPromise(bash.execute({ command, description: "config target" }, capture(requests)))
+
+        const edit = requests.find((item) => item.permission === "edit")
+        if (expected.length === 0) {
+          expect(edit).toBeUndefined()
+        } else {
+          expect(edit?.patterns).toEqual([...expected])
+          expect(edit?.always).toEqual([])
+        }
+      },
+    })
+  })
+  // kilocode_change end
+
   test("omits heredoc metadata for ordinary commands", async () => {
     await using tmp = await tmpdir()
     await provideTestInstance({
