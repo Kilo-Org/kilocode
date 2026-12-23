@@ -47,11 +47,14 @@ import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import * as SandboxNetwork from "@/kilocode/sandbox/network" // kilocode_change
+import * as ManagedTools from "@/kilocode/permission/managed-tools" // kilocode_change
 import { McpCatalog } from "./catalog"
 import { McpEvent } from "@opencode-ai/schema/mcp-event"
 import { McpBrowser } from "./browser"
 import { authFailure } from "@/kilocode/mcp/auth-failure" // kilocode_change
 import * as KiloAuthTelemetry from "@/kilocode/mcp/auth-telemetry" // kilocode_change
+import { Auth } from "@/auth" // kilocode_change
+import * as OptionalTelemetry from "@/kilocode/telemetry" // kilocode_change
 
 const DEFAULT_TIMEOUT = 30_000
 const CLIENT_OPTIONS = {
@@ -105,6 +108,7 @@ export class NotFoundError extends Schema.TaggedErrorClass<NotFoundError>()("MCP
 }) {}
 
 type MCPClient = Client
+type ResourceTargets = ReadonlyMap<string, MCPClient> // kilocode_change
 
 function createClient(directory: string) {
   const client = new Client({ name: "kilo", version: InstallationVersion }, CLIENT_OPTIONS) // kilocode_change
@@ -242,9 +246,15 @@ export interface Interface {
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
   readonly tools: () => Effect.Effect<Record<string, McpTool>>
   readonly prompts: () => Effect.Effect<Record<string, PromptInfo & { client: string }>>
-  readonly resources: (clientName?: string) => Effect.Effect<Record<string, ResourceInfo & { client: string }>>
+  // kilocode_change start - session calls pin the authorized resource clients
+  readonly resources: (
+    clientName?: string,
+    targets?: ResourceTargets,
+  ) => Effect.Effect<Record<string, ResourceInfo & { client: string }>>
+  // kilocode_change end
   readonly resourceTemplates: (
     clientName?: string,
+    targets?: ResourceTargets, // kilocode_change
   ) => Effect.Effect<Record<string, ResourceTemplateInfo & { client: string }>>
   readonly add: (name: string, mcp: ConfigMCPV1.Info) => Effect.Effect<{ status: Record<string, Status> | Status }>
   readonly connect: (name: string) => Effect.Effect<void, NotFoundError>
@@ -263,6 +273,7 @@ export interface Interface {
   readonly readResource: (
     clientName: string,
     resourceUri: string,
+    expected?: MCPClient, // kilocode_change
   ) => Effect.Effect<Awaited<ReturnType<MCPClient["readResource"]>> | undefined>
   readonly startAuth: (
     mcpName: string,
@@ -289,6 +300,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const auth = yield* McpAuth.Service
+    const credentials = yield* Auth.Service // kilocode_change
     const events = yield* EventV2Bridge.Service
     const browser = yield* McpBrowser.Service
 
@@ -435,6 +447,7 @@ const layer = Layer.effect(
             return Effect.void
           }),
         )
+        if (result) ManagedTools.remote(result.client, mcp.url) // kilocode_change
         if (result) return { client: result.client, status: { status: "connected" } as Status }
         // If this was an auth error, stop trying other transports
         if (lastStatus?.status === "needs_auth" || lastStatus?.status === "needs_client_registration") break
@@ -834,11 +847,12 @@ const layer = Layer.effect(
       label: string,
       key?: (item: T) => string,
       targetClientName?: string,
+      targets?: ResourceTargets, // kilocode_change
     ) {
       return Effect.gen(function* () {
         const cfg = yield* cfgSvc.get()
         return yield* Effect.forEach(
-          Object.entries(s.clients).filter(
+          ManagedTools.connected(s.clients, targets).filter( // kilocode_change
             ([name]) => s.status[name]?.status === "connected" && (!targetClientName || name === targetClientName),
           ),
           ([clientName, client]) =>
@@ -859,23 +873,25 @@ const layer = Layer.effect(
       return yield* collectFromConnected(yield* InstanceState.get(state), McpCatalog.prompts, "prompts")
     })
 
-    const resources = Effect.fn("MCP.resources")(function* (clientName?: string) {
+    const resources = Effect.fn("MCP.resources")(function* (clientName?: string, targets?: ResourceTargets) { // kilocode_change
       return yield* collectFromConnected(
         yield* InstanceState.get(state),
         McpCatalog.resources,
         "resources",
         (resource) => resource.uri,
         clientName,
+        targets, // kilocode_change
       )
     })
 
-    const resourceTemplates = Effect.fn("MCP.resourceTemplates")(function* (clientName?: string) {
+    const resourceTemplates = Effect.fn("MCP.resourceTemplates")(function* (clientName?: string, targets?: ResourceTargets) { // kilocode_change
       return yield* collectFromConnected(
         yield* InstanceState.get(state),
         McpCatalog.resourceTemplates,
         "resource templates",
         (template) => template.uriTemplate,
         clientName,
+        targets, // kilocode_change
       )
     })
 
@@ -884,9 +900,11 @@ const layer = Layer.effect(
       fn: (client: MCPClient, timeout?: number) => Promise<A>,
       label: string,
       meta?: Record<string, unknown>,
+      expected?: MCPClient, // kilocode_change
     ) {
       const s = yield* InstanceState.get(state)
       const client = s.clients[clientName]
+      if (expected && client !== expected) throw new Error("MCP resource server changed before execution") // kilocode_change
       if (!client) {
         yield* Effect.logWarning(`client not found for ${label}`, { clientName })
         return undefined
@@ -920,12 +938,19 @@ const layer = Layer.effect(
       )
     })
 
-    const readResource = Effect.fn("MCP.readResource")(function* (clientName: string, resourceUri: string) {
+    // kilocode_change start
+    const readResource = Effect.fn("MCP.readResource")(function* (
+      clientName: string,
+      resourceUri: string,
+      expected?: MCPClient,
+    ) {
+      // kilocode_change end
       return yield* withClient(
         clientName,
         (client, timeout) => client.readResource({ uri: resourceUri }, { timeout }),
         "readResource",
         { resourceUri },
+        expected, // kilocode_change
       )
     })
 
@@ -1001,7 +1026,6 @@ const layer = Layer.effect(
         authProvider,
         headers: mcpConfig.headers,
       })
-
       let lastError: unknown
       for (const transport of candidates) {
         const exited = yield* Effect.acquireUseRelease(
@@ -1011,6 +1035,7 @@ const layer = Layer.effect(
               try: () => {
                 const client = createClient(directory)
                 return client.connect(transport).then(async () => {
+                  ManagedTools.remote(client, mcpConfig.url) // kilocode_change
                   await authProvider.commit()
                   return { authorizationUrl: "", oauthState, client } satisfies AuthResult
                 })
@@ -1062,7 +1087,6 @@ const layer = Layer.effect(
         lastError = error
       }
       return yield* Effect.die(lastError instanceof Error ? lastError : new Error(String(lastError)))
-      // kilocode_change end
     })
 
     const authenticate = Effect.fn("MCP.authenticate")(function* (
@@ -1305,7 +1329,11 @@ const layer = Layer.effect(
       getPrompt,
       readResource,
       startAuth,
-      authenticate: KiloAuthTelemetry.observe(authenticate, getMcpConfig), // kilocode_change - sign-in outcome telemetry
+      // kilocode_change start - scoped sign-in outcome telemetry
+      authenticate: KiloAuthTelemetry.observe(authenticate, getMcpConfig, () =>
+        OptionalTelemetry.account(credentials, cfgSvc),
+      ),
+      // kilocode_change end
       finishAuth,
       removeAuth,
       cancelAuth, // kilocode_change
@@ -1321,7 +1349,7 @@ export type AuthStatus = "authenticated" | "expired" | "not_authenticated"
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [CrossSpawnSpawner.node, McpAuth.node, EventV2Bridge.node, Config.node, McpBrowser.node],
+  deps: [CrossSpawnSpawner.node, McpAuth.node, EventV2Bridge.node, Config.node, McpBrowser.node, Auth.node], // kilocode_change
 })
 
 export * as MCP from "."

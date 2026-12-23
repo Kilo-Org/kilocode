@@ -9,6 +9,7 @@ import ai.kilocode.backend.app.KiloBackendHostedManager
 import ai.kilocode.backend.app.KiloBackendActivityManager
 import ai.kilocode.backend.app.KiloBackendChatManager
 import ai.kilocode.backend.app.KiloBackendSessionManager
+import ai.kilocode.backend.cli.KiloCliDataParser
 import ai.kilocode.backend.workspace.KiloBackendWorkspaceManager
 import ai.kilocode.log.ChatLogSummary
 import ai.kilocode.rpc.KiloSessionRpcApi
@@ -17,6 +18,7 @@ import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.CloudSessionListDto
 import ai.kilocode.rpc.dto.DiffFileDto
 import ai.kilocode.rpc.dto.HostedIDs
+import ai.kilocode.rpc.dto.MessageErrorDto
 import ai.kilocode.rpc.dto.MessageWithPartsDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
@@ -32,6 +34,8 @@ import ai.kilocode.rpc.dto.SessionActivityDto
 import ai.kilocode.rpc.dto.SessionChangeDto
 import ai.kilocode.rpc.dto.SessionListDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import com.intellij.openapi.components.service
 import ai.kilocode.log.KiloLog
 import kotlinx.coroutines.CancellationException
@@ -75,6 +79,7 @@ class KiloSessionRpcApiImpl internal constructor(
 ) : KiloSessionRpcApi {
     companion object {
         private val LOG = KiloLog.create(KiloSessionRpcApiImpl::class.java)
+        private val unavailable = SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
     }
 
     private val workspaces: KiloBackendWorkspaceManager
@@ -99,7 +104,7 @@ class KiloSessionRpcApiImpl internal constructor(
         ready { workspaces.get(directory).sessions() }
 
     override suspend fun recent(directory: String, limit: Int): SessionListDto =
-        ready { sessions.recent(directory, limit) }
+        ready { withContext(Dispatchers.IO) { sessions.recent(directory, limit) } }
 
     override suspend fun create(directory: String): SessionDto {
         app.requireReady()
@@ -124,6 +129,32 @@ class KiloSessionRpcApiImpl internal constructor(
         if (hosted.isHosted(id)) return hosted.get(id, organization())
         val dir = sessions.getDirectory(id, directory)
         return sessions.get(id, dir)
+    }
+
+    override suspend fun visibility(id: String, directory: String): SessionVisibilityDto {
+        app.requireReady()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                if (hosted.isHosted(id)) {
+                    val api = app.api ?: return@runCatching unavailable
+                    val native = HostedIDs.parseSession(id)?.third ?: id
+                    KiloCliDataParser.parseSessionVisibility(api.sessionCloudVisibility(sessionID = native))
+                } else {
+                    sessions.visibility(id, sessions.getDirectory(id, directory))
+                }
+            }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                log.warn("Session visibility unavailable: ${e::class.simpleName}")
+                unavailable
+            }
+        }
+    }
+
+    override suspend fun find(id: String, directory: String): SessionDto? {
+        app.requireReady()
+        requireLocal(id, "find")
+        val dir = sessions.getDirectory(id, directory)
+        return withContext(Dispatchers.IO) { sessions.find(id, dir) }
     }
 
     override suspend fun delete(id: String, directory: String) {
@@ -184,23 +215,30 @@ class KiloSessionRpcApiImpl internal constructor(
         return ready { chat.enhancePrompt(directory, text) }
     }
 
-    override suspend fun prompt(id: String, directory: String, prompt: PromptDto) {
+    // A 409 arrives before an assistant message exists. Propagate the typed refusal across split RPC.
+    private suspend fun submit(block: suspend () -> Unit): MessageErrorDto? = try {
         app.requireReady()
+        withContext(Dispatchers.IO) { block() }
+        null
+    } catch (e: MessageErrorDto.Refusal) {
+        e.error
+    }
+
+    override suspend fun prompt(id: String, directory: String, prompt: PromptDto) = submit {
         log.info("prompt RPC: session=$id, dir=$directory, parts=${prompt.parts.size}")
-        if (hosted.isHosted(id)) {
-            hosted.prompt(id, organization(), prompt)
-            return
-        }
+        if (hosted.isHosted(id)) return@submit hosted.prompt(id, organization(), prompt)
         chat.prompt(id, directory, prompt)
     }
 
-    override suspend fun command(id: String, directory: String, command: String, arguments: String, prompt: PromptDto) {
-        app.requireReady()
+    override suspend fun command(
+        id: String,
+        directory: String,
+        command: String,
+        arguments: String,
+        prompt: PromptDto,
+    ) = submit {
         log.info("command RPC: session=$id, dir=$directory, command=$command, parts=${prompt.parts.size}")
-        if (hosted.isHosted(id)) {
-            hosted.command(id, organization(), command, arguments, prompt)
-            return
-        }
+        if (hosted.isHosted(id)) return@submit hosted.command(id, organization(), command, arguments, prompt)
         chat.command(id, directory, command, arguments, prompt)
     }
 
@@ -394,23 +432,25 @@ class KiloSessionRpcApiImpl internal constructor(
 
     // ------ permission / question resolution ------
 
-    override suspend fun replyPermission(requestId: String, directory: String, reply: PermissionReplyDto) {
+    override suspend fun replyPermission(requestId: String, directory: String, reply: PermissionReplyDto): Boolean {
         app.requireReady()
         log.info("replyPermission: requestId=$requestId, reply=${reply.reply}")
-        if (HostedIDs.isWorkspace(directory)) {
-            hosted.replyPermission(requestId, directory, organization(), reply)
-            activity.resolve(requestId)
-            return
-        }
-        chat.replyPermission(requestId, directory, reply)
-        if (chat.permissionPending(requestId, directory) == false) activity.resolve(requestId)
+        val remote = HostedIDs.isWorkspace(directory)
+        val accepted = if (remote) hosted.replyPermission(requestId, directory, organization(), reply)
+        else chat.replyPermission(requestId, directory, reply)
+        if (accepted && (remote || chat.permissionPending(requestId, directory) == false)) activity.resolve(requestId)
+        return accepted
     }
 
-    override suspend fun savePermissionRules(requestId: String, directory: String, rules: PermissionAlwaysRulesDto) {
+    override suspend fun savePermissionRules(
+        requestId: String,
+        directory: String,
+        rules: PermissionAlwaysRulesDto,
+    ): Boolean {
         app.requireReady()
-        if (HostedIDs.isWorkspace(directory)) return
+        requireLocalDir(directory, "savePermissionRules")
         log.info("savePermissionRules: requestId=$requestId")
-        chat.savePermissionRules(requestId, directory, rules)
+        return withContext(Dispatchers.IO) { chat.savePermissionRules(requestId, directory, rules) }
     }
 
     override suspend fun replyQuestion(requestId: String, directory: String, answers: QuestionReplyDto) {

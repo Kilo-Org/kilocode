@@ -9,7 +9,7 @@ platform: new
 Kilo Code's CLI supports **custom subagents** — specialized AI assistants that can be invoked by primary agents or manually via `@` mentions. Subagents run in their own isolated sessions with tailored prompts, models, tool access, and permissions, enabling you to build purpose-built workflows for tasks like code review, documentation, security audits, and more.
 
 {% callout type="info" %}
-Custom subagents are currently configured through the config file (`kilo.jsonc`) or via markdown agent files. UI-based configuration is not yet available.
+You can configure custom subagents through the config file (`kilo.jsonc`), markdown agent files, or the VS Code extension UI under **Settings → Agent Behaviour → Agents**, where you can create, edit, and import agents.
 {% /callout %}
 
 ## What Are Subagents?

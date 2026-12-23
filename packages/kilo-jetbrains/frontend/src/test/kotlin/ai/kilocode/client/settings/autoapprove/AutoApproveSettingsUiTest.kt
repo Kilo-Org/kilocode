@@ -12,6 +12,7 @@ import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.PermissionRuleDto
+import ai.kilocode.rpc.dto.PolicyDto
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBList
@@ -72,6 +73,25 @@ class AutoApproveSettingsUiTest : BasePlatformTestCase() {
         } finally {
             super.tearDown()
         }
+    }
+
+    fun `test manual approval notice distinguishes chat auto approve from editable local tool rules`() {
+        val panel = requireUi()
+        app._state.value = app._state.value.copy(policy = PolicyDto("active", disableAutoApprove = true))
+        flushUntil { edt { text(panel).contains("manual approval") } }
+        assertTrue(rpc.configPatches.isEmpty())
+        edt {
+            val banner = text(panel)
+            assertTrue("Your organization requires manual approvals in chat." in banner)
+            assertTrue("edit and save local tool rules" in banner)
+            assertFalse("Your saved setting is unchanged." in banner)
+            val read = levelSelectFor(panel, "read")
+            assertTrue(read.isEnabled)
+            selectLevel(read, "deny")
+            panel.applyDraft()
+        }
+        flushUntil { rpc.configPatches.isNotEmpty() }
+        assertEquals(mapOf("read" to PermissionRuleDto.Level("deny")), rpc.configPatches.single().permission)
     }
 
     fun `test page is not editable before app is ready`() {
@@ -453,7 +473,7 @@ class AutoApproveSettingsUiTest : BasePlatformTestCase() {
             when (comp) {
                 is AbstractButton -> comp.text?.let { out.add(it) }
                 is JLabel -> comp.text?.let { out.add(it) }
-                is JTextComponent -> comp.text?.let { out.add(it) }
+                is JTextComponent -> out.add(comp.document.getText(0, comp.document.length))
             }
         }
         return out.joinToString("\n")

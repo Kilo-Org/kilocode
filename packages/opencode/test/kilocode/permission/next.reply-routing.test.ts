@@ -31,7 +31,10 @@ afterAll(async () => {
     await fs.rm(path.join(dir, file), { force: true }).catch(() => {})
   }
   await Effect.runPromise(
-    Config.Service.use((svc) => svc.invalidate()).pipe(Effect.scoped, Effect.provide(AppNodeBuilder.build(Config.node))),
+    Config.Service.use((svc) => svc.invalidate()).pipe(
+      Effect.scoped,
+      Effect.provide(AppNodeBuilder.build(Config.node)),
+    ),
   )
   await InstanceRuntime.disposeAllInstances()
 })
@@ -70,7 +73,7 @@ const withProvided =
   <A, E, R>(self: Effect.Effect<A, E, R>) =>
     self.pipe(provideInstance(dir))
 
-const expectNotFound = (exit: Exit.Exit<void, Permission.NotFoundError>, requestID: PermissionV1.ID) => {
+const expectNotFound = (exit: Exit.Exit<boolean, Permission.NotFoundError>, requestID: PermissionV1.ID) => {
   expect(Exit.isFailure(exit)).toBe(true)
   if (Exit.isFailure(exit)) {
     expect(Cause.squash(exit.cause)).toMatchObject({

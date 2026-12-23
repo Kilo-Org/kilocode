@@ -2,6 +2,7 @@ import { Cause, Effect, Scope } from "effect"
 import { NamedError } from "@opencode-ai/core/util/error"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { KiloSessionContinuation } from "@/kilocode/session/continuation"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { KiloSessionRetention } from "@/kilocode/session/retention"
 import { Suggestion } from "@/kilocode/suggestion"
 import { Permission } from "@/permission"
@@ -167,6 +168,7 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
     }) {
       const id = ctx.params.sessionID
       const session = yield* mapStorageNotFound(sessions.get(id))
+      const ticket = yield* prompt.checkpoint(id)
       const blocked = new InvalidRequestError({ message: "This session cannot be resumed in its current state." })
       if (session.revert || session.time.archived) return yield* blocked
       yield* runState.assertNotBusy(id).pipe(Effect.mapError(() => blocked))
@@ -185,20 +187,28 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
       }
       const messages = yield* mapStorageNotFound(sessions.messages({ sessionID: id }))
       if (KiloSessionContinuation.target(messages) !== ctx.payload.messageID) return yield* blocked
+      yield* sessions.admit(id)
+      if (!ticket.current()) return false
       yield* prompt
-        .loop({
-          sessionID: id,
-          resume: ctx.payload.messageID,
-          snapshotInitialization: ctx.payload.snapshotInitialization,
-        })
+        .loop(
+          {
+            sessionID: id,
+            resume: ctx.payload.messageID,
+            snapshotInitialization: ctx.payload.snapshotInitialization,
+          },
+          ticket,
+        )
         .pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.void
             return Effect.gen(function* () {
               yield* Effect.logError("session resume failed", { sessionID: id, cause })
+              const error = Cause.squash(cause)
               yield* events.publish(Session.Event.Error, {
                 sessionID: id,
-                error: new NamedError.Unknown({ message: Cause.pretty(cause) }).toObject(),
+                error: new NamedError.Unknown({
+                  message: error instanceof AccountContextError ? error.message : Cause.pretty(cause),
+                }).toObject(),
               })
             })
           }),
@@ -463,6 +473,8 @@ export const kilocodeHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilocode"
       return { disposed: loaded }
     })
 
+    // Provider usage reads non-Kilo coding plans. Kilo credentials are hidden from the
+    // credential service in managed mode, so this never makes a legacy Kilo call.
     const providerUsage = Effect.fn("KilocodeHttpApi.providerUsage")(function* () {
       return yield* located(ProviderUsage.Service.use((usage) => usage.get())).pipe(
         Effect.mapError(() => new HttpApiError.ServiceUnavailable({})),

@@ -23,6 +23,7 @@ import {
   type CustomProviderPackage,
 } from "../../../../src/shared/provider-model"
 import { ModelCard } from "./CustomProviderModelCard"
+import { SettingsNotice } from "./SettingsNotice"
 import type {
   ChatTemplateArgsValue,
   EnableThinkingValue,
@@ -175,6 +176,7 @@ const CustomProviderDialog = (props: CustomProviderDialogProps) => {
   const vscode = useVSCode()
   const action = createProviderAction(vscode)
   onCleanup(action.dispose)
+  provider.trackDialog()
 
   const editing = () => !!props.existing
 
@@ -749,29 +751,10 @@ const CustomProviderDialog = (props: CustomProviderDialogProps) => {
             </Button>
 
             {/* Fetch error */}
-            <Show when={fetchError()}>
-              {(err) => (
-                <span
-                  style={{ "font-size": "var(--kilo-font-size-12)", color: "var(--vscode-errorForeground, #f14c4c)" }}
-                >
-                  {err()}
-                </span>
-              )}
-            </Show>
+            <Show when={fetchError()}>{(err) => <SettingsNotice variant="error">{err()}</SettingsNotice>}</Show>
 
             {/* Fetch status (success/info messages) */}
-            <Show when={!fetchError() && fetchStatus()}>
-              {(status) => (
-                <span
-                  style={{
-                    "font-size": "var(--kilo-font-size-12)",
-                    color: "var(--text-weak-base, var(--vscode-descriptionForeground))",
-                  }}
-                >
-                  {status()}
-                </span>
-              )}
-            </Show>
+            <Show when={!fetchError() && fetchStatus()}>{(status) => <SettingsNotice>{status()}</SettingsNotice>}</Show>
 
             {/* Model selection picker */}
             <Show when={fetchedModels()}>

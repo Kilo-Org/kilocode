@@ -55,6 +55,154 @@ describe("share ingest queue", () => {
     clock.now = 0
   })
 
+  test("checks the queued session before creating its cloud copy after an account switch", async () => {
+    const sched = scheduler(() => clock.now)
+    const bootstrapped: string[] = []
+    const uploads: string[] = []
+    let switched = false
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async (sessionId) => {
+        bootstrapped.push(sessionId)
+        return { ingestPath: `/api/session/${sessionId}/ingest` }
+      },
+      getClient: async (sessionId) => {
+        if (sessionId === "first-account" && switched) return undefined
+        return {
+          url: "https://ingest.test",
+          fetch: async (input) => {
+            uploads.push(String(input))
+            return new Response(null, { status: 200 })
+          },
+        }
+      },
+    })
+    const event = { type: "session_status", data: { status: "idle" } } as const
+    expect(await q.sync("first-account", [event])).toBe(true)
+    switched = true
+    expect(await q.sync("second-account", [event])).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await q.settle(["first-account", "second-account"])
+    expect(bootstrapped).toEqual(["second-account"])
+    expect(uploads).toEqual(["https://ingest.test/api/session/second-account/ingest?v=2"])
+  })
+
+  // A continuation's transcript merges into the session's batch; its retirement must not take background work along.
+  const notice = (id: string) => ({ type: "agent_notification", data: { id, message: id } }) as const
+  const idle = { type: "session_status", data: { status: "idle" } } as const
+  const busy = { type: "session_status", data: { status: "busy" } } as const
+  const link = { type: "session_pr_link", data: { platform: "github", prUrl: null, prNumber: null } } as const
+
+  test("drops only a retired continuation's own items from a mixed queued batch", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          sent.push(JSON.parse(String(init?.body)).data)
+          return new Response("{}", { status: 200 })
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [notice("background"), idle])).toBe(true)
+    // The continuation overwrites the background status and adds items only it wants.
+    expect(await q.sync("s1", [busy, link, notice("continuation")], lease.signal)).toBe(true)
+    lease.abort()
+    clock.now = 1000
+    sched.run()
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(sent).toEqual([[notice("background"), busy]])
+  })
+
+  test("requeues the background items of a mixed upload stopped by a retired continuation", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const started = Promise.withResolvers<void>()
+    let attempts = 0
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          if (attempts++ > 0) {
+            sent.push(JSON.parse(String(init?.body)).data)
+            return new Response("{}", { status: 200 })
+          }
+          // The first upload is held until the continuation's lease stops it.
+          started.resolve()
+          const { promise, reject } = Promise.withResolvers<Response>()
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+          return promise
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [notice("background")])).toBe(true)
+    expect(await q.sync("s1", [link], lease.signal)).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await started.promise
+    lease.abort()
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(attempts).toBe(2)
+    expect(sent).toEqual([[notice("background")]])
+  })
+
+  test("keeps a continuation's newer value when a failed background upload of the same key retries", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const started = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<Response>()
+    let attempts = 0
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          if (attempts++ === 0) {
+            started.resolve()
+            return held.promise
+          }
+          sent.push(JSON.parse(String(init?.body)).data)
+          return new Response("{}", { status: 200 })
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [idle])).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await started.promise
+    // While the background status uploads, the continuation queues a newer status under the same key.
+    expect(await q.sync("s1", [busy], lease.signal)).toBe(true)
+    held.resolve(new Response(null, { status: 500 }))
+    // Let the failed upload requeue its status before the lease retires and the retry is due.
+    await Bun.sleep(0)
+    lease.abort()
+    clock.now = 10_000
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(sent).toEqual([[busy]])
+  })
+
   test("throttles flush scheduling: later sync does not reschedule", async () => {
     const calls: unknown[] = []
     const sched = scheduler(() => clock.now)
@@ -776,6 +924,59 @@ describe("share ingest queue", () => {
 
     expect(urls.length).toBe(2)
     expect(urls[1]).toBe("https://ingest.test/ingest?v=2")
+    expect(sched.size()).toBe(0)
+  })
+
+  test("drain uses each pending batch's client even after an older flush resolves", async () => {
+    const sent: { client: string; url: string; body: unknown }[] = []
+    const sched = scheduler(() => clock.now)
+    const blocked = Promise.withResolvers<void>()
+    const old = Promise.withResolvers<IngestQueue.Client>()
+    let aLookups = 0
+    let offline = false
+    const client = (name: string, status = 200): IngestQueue.Client => ({
+      url: "https://ingest.test",
+      fetch: async (url, init) => {
+        sent.push({ client: name, url: String(url), body: JSON.parse(String(init?.body)) })
+        return new Response(null, { status })
+      },
+    })
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async (id) => ({ ingestPath: `/ingest/${id}` }),
+      getClient: async (id) => {
+        if (offline) throw new Error("account lookup unavailable")
+        if (id === "b") return client("b")
+        const lookup = ++aLookups
+        if (lookup === 1) return client("a-old")
+        if (lookup === 2) {
+          blocked.resolve()
+          return old.promise
+        }
+        return client("a-new")
+      },
+    })
+    const idle: IngestQueue.Data = { type: "session_status", data: { status: "idle" } }
+    const busy: IngestQueue.Data = { type: "session_status", data: { status: "busy" } }
+
+    await q.sync("a", [idle])
+    const flush = q.flush("a")
+    await blocked.promise
+    await q.sync("a", [busy])
+    await q.sync("b", [idle])
+    old.resolve(client("a-old", 503))
+    await flush
+
+    offline = true
+    await q.drain()
+    expect(sent.sort((x, y) => x.client.localeCompare(y.client))).toEqual([
+      { client: "a-new", url: "https://ingest.test/ingest/a?v=2", body: { data: [busy] } },
+      { client: "a-old", url: "https://ingest.test/ingest/a?v=2", body: { data: [idle] } },
+      { client: "b", url: "https://ingest.test/ingest/b?v=2", body: { data: [idle] } },
+    ])
     expect(sched.size()).toBe(0)
   })
 

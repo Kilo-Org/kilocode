@@ -15,7 +15,6 @@ data class SessionHeaderSnapshot(
     val context: ContextUsage?,
     val tokens: TokensDto?,
     val timeline: List<TimelineItem>,
-    val todos: TodoSummary,
     val canCompact: Boolean,
 )
 
@@ -33,12 +32,6 @@ data class TimelineItem(
     val weight: Int,
     val durationMs: Long?,
     val active: Boolean,
-)
-
-data class TodoSummary(
-    val total: Int,
-    val completed: Int,
-    val items: List<TodoDto>,
 )
 
 data class ModelLimitItem(
@@ -112,6 +105,9 @@ class Tool(id: String, val name: String, var kind: ToolKind) : Content(id) {
     var time: PartTimeDto? = null
     var todos: List<TodoDto> = emptyList()
     var todoView: TodoViewDto? = null
+
+    val denial: String?
+        get() = error?.takeIf { state == ToolExecState.ERROR && "managedPermission" in metadata && it.isNotBlank() }
 }
 
 data class ToolApproval(

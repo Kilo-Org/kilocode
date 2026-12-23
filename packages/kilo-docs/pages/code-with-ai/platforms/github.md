@@ -73,19 +73,42 @@ For implementation requests, the bot creates a new branch, commits the changes, 
 
 - A Kilo Code account with available credits
 - Your GitHub integration configured via the Integrations tab at [app.kilo.ai](https://app.kilo.ai)
-- The Kilo Code Bot GitHub App installed on the relevant repositories
+- The **KiloConnect** GitHub App installed on the relevant repositories
 
 ---
 
 ## Setup
 
 1. Go to [app.kilo.ai](https://app.kilo.ai) and navigate to the **Integrations** tab
-2. Connect your GitHub account through the **KiloConnect** GitHub App if you haven't already
-3. Install the **Kilo Code Bot** GitHub App on your repositories at [github.com/apps/kilo-code-bot](https://github.com/apps/kilo-code-bot/)
+2. Install (or update) the **KiloConnect** GitHub App on the repositories you want Kilo to access
 
-Once installed, `@kilocode-bot` is available on any issue or PR in the repositories you've authorized.
+Connecting your personal GitHub identity is optional; `@kilocode-bot` only needs the **KiloConnect** GitHub App installation. Once installed, `@kilocode-bot` is available on any issue or PR in the repositories you've authorized.
 
 ---
+
+## Changing the model
+
+The model used for `@kilocode-bot` mentions is controlled by the **AI Model** selector in the GitHub integration at [app.kilo.ai](https://app.kilo.ai). Open **Integrations** > **GitHub** and choose a model from the **AI Model** dropdown.
+
+- The selected model is saved per connected GitHub installation, so each installation can use a different model.
+- When no model is selected, Kilo uses **Auto Frontier** (`kilo-auto/frontier`).
+- Organization model access controls can restrict the available models or change which model is used for a mention.
+
+For organization installations, you need the **Owner**, **Admin**, or **Billing Manager** role to change the AI Model. The selected model must also pass your organization's [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+
+Agent-only GitHub connections are connections that give [Cloud Agents](/docs/code-with-ai/platforms/cloud-agent) and the [Slack integration](/docs/code-with-ai/platforms/slack) repository access without using the `@kilocode-bot` integration. They do not show the AI Model selector. For those connections, set the model in the Slack integration and Cloud Agent session model settings instead.
+
+---
+
+## GitHub IP allow lists
+
+If your GitHub organization uses an IP allow list, ask Kilo support to enable fixed GitHub egress for your Kilo organization.
+
+1. In your Kilo organization, open **Integrations** > **GitHub**.
+2. Find **GitHub egress IP addresses**. This section appears when Kilo enables fixed egress.
+3. Check that your GitHub organization's IP allow list includes both addresses. Kilo uses both for GitHub App requests.
+
+These addresses do not cover personal GitHub tokens or Git traffic from Cloud Agent sandboxes. If you use AWS compute, add each stack's **Egress IP** from Cloud Agent compute settings separately.
 
 ## Use Cases
 
@@ -124,10 +147,10 @@ Kilo Code credits are consumed the same way as any other Kilo interface. Credit 
 ## Troubleshooting
 
 **The bot isn't responding to mentions.**
-Make sure the Kilo Code Bot GitHub App is installed on the repository and that you're mentioning `@kilocode-bot` (not `@kilo`).
+Make sure the KiloConnect GitHub App is installed on the repository and that you're mentioning `@kilocode-bot` (not `@kilo`).
 
 **The bot can't access the repository.**
-Verify that both the KiloConnect App and the Kilo Code Bot App are installed and have access to the repository in question.
+Verify that the KiloConnect GitHub App is installed and has access to the repository in question.
 
 **The implementation doesn't match what I expected.**
 Try providing more context in the issue description or comment. The bot works best when the problem and desired outcome are clearly described.

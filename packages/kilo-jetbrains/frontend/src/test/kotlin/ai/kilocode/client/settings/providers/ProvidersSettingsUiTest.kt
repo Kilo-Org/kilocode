@@ -1,6 +1,7 @@
 package ai.kilocode.client.settings.providers
 
 import ai.kilocode.client.util.edtWait
+import ai.kilocode.client.app.KiloAppService
 import ai.kilocode.client.app.KiloProviderService
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.testing.FakeProviderRpcApi
@@ -19,13 +20,17 @@ import ai.kilocode.rpc.dto.CustomModelFetchDto
 import ai.kilocode.rpc.dto.CustomModelFetchResultDto
 import ai.kilocode.rpc.dto.CustomProviderConfigDto
 import ai.kilocode.rpc.dto.CustomProviderSaveDto
+import ai.kilocode.rpc.dto.KiloAppStateDto
+import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.ProviderActionResultDto
 import ai.kilocode.rpc.dto.ProviderAuthMethodDto
 import ai.kilocode.rpc.dto.ProviderDisconnectDto
 import ai.kilocode.rpc.dto.ProviderMetadataDto
+import ai.kilocode.rpc.dto.ProviderOAuthCancelDto
 import ai.kilocode.rpc.dto.ProviderOAuthReadyDto
 import ai.kilocode.rpc.dto.ProviderSettingsDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.ProviderSettingsProviderDto
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.ApplicationManager
@@ -86,6 +91,12 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
         assertEquals("boom", customSaveError("my-openai", result))
     }
 
+    fun `test custom save validation takes priority over an unavailable policy`() {
+        val state = ProviderSettingsDto(policy = PolicyDto("unavailable", reason = "update-required"))
+        val message = KiloBundle.message("settings.providers.customUrlInvalid")
+        assertEquals(message, customSaveError("my-openai", ProviderActionResultDto(state, error = message)))
+    }
+
     fun `test custom save error reports dropped provider`() {
         val result = ProviderActionResultDto(ProviderSettingsDto())
         assertEquals(KiloBundle.message("settings.providers.customNotUsable"), customSaveError("my-openai", result))
@@ -94,6 +105,51 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
     fun `test custom save error passes when provider present`() {
         val result = ProviderActionResultDto(providerState(provider("my-openai", "My OpenAI")))
         assertNull(customSaveError("my-openai", result))
+    }
+
+    fun `test custom dialog shows the blocking policy reason for model fetch and save`() {
+        val cs = CoroutineScope(SupervisorJob())
+        scope = cs
+        val rpc = FakeProviderRpcApi()
+        val dialog = edt {
+            CustomProviderDialog(
+                cs,
+                "/test",
+                rpc::fetchCustomModels,
+                rpc::saveCustom,
+                CustomProviderEdit("my-openai", "My OpenAI", "https://example.com/v1", null, listOf("model")),
+            )
+        }
+        val pick = edt { components(center(dialog)).filterIsInstance<JButton>().first() }
+        val unavailable = PolicyDto("unavailable", unrestricted = false)
+        val cases = listOf(
+            PolicyDto("active", disableClientByok = true) to KiloBundle.message("policy.credentials"),
+            unavailable to KiloBundle.message("policy.unavailable"),
+            unavailable.copy(reason = "unauthorized") to KiloBundle.message("policy.unauthorized"),
+            unavailable.copy(reason = "invalid") to KiloBundle.message("policy.invalid"),
+            unavailable.copy(reason = "update-required") to KiloBundle.message("policy.updateRequired"),
+        )
+        try {
+            for ((policy, message) in cases) {
+                rpc.fetchResult = CustomModelFetchResultDto(error = "policy", policy = policy)
+                rpc.state = ProviderSettingsDto(policy = policy)
+                edt { pick.doClick(0) }
+                flushUntil { edt { validation(dialog) != null } }
+                edt {
+                    assertEquals(message, validation(dialog))
+                    submit(dialog)
+                }
+                flushUntil { edt { validation(dialog) != null } }
+                edt {
+                    assertEquals(message, validation(dialog))
+                    assertNull(dialog.outcome)
+                }
+            }
+            assertEquals(cases.size, rpc.fetches.size)
+            assertEquals(cases.size, rpc.custom.size)
+        } finally {
+            edt { dispose(dialog) }
+        }
     }
 
     fun `test custom dialog toggles model ids`() {
@@ -1230,6 +1286,7 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
             method = "auto",
             url = "https://auth.openai.com/device",
             instructions = "Enter code: ABCD-EFGH",
+            attemptID = "attempt-device-1",
         )
         rpc.callbacksReady.add(callback)
         val panel = edt { createUi() }
@@ -1251,9 +1308,62 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
             assertNotNull(qr.icon)
         }
 
+        assertEquals("attempt-device-1", rpc.callbacks.first().attemptID)
+
         edt { components(panel).filterIsInstance<JButton>().single { it.text == "Cancel" && it.isVisible }.doClick() }
-        flushUntil { edt { rpc.callbacks.size == 1 && rows(panel).single().disabled.not() } }
+        flushUntil { edt { rpc.callbacks.size == 1 && rows(panel).isNotEmpty() && !rows(panel).first().disabled } }
+        flushUntil { rpc.cancels.isNotEmpty() }
+        assertEquals("attempt-device-1", rpc.cancels.first().attemptID)
         callback.complete(ai.kilocode.rpc.dto.ProviderActionResultDto(providerState(provider("stale", "Stale"))))
+    }
+
+    fun `test provider oauth callback failure cancels the exact attempt`() {
+        val callback = CompletableDeferred<ai.kilocode.rpc.dto.ProviderActionResultDto>()
+        val rpc = installProvider(
+            ProviderSettingsDto(
+                providers = listOf(provider("openai", "OpenAI")),
+                auth = mapOf("openai" to listOf(ProviderAuthMethodDto("oauth", "ChatGPT Pro/Plus"))),
+            ),
+        )
+        rpc.ready = ProviderOAuthReadyDto(method = "auto", url = "https://auth.openai.com/device", attemptID = "attempt-cb-1")
+        rpc.callbacksReady.add(callback)
+        val panel = edt { createUi() }
+
+        flushUntil { rpc.stateCalls.size == 1 && edt { rows(panel).map { it.key } == listOf("openai") } }
+        edt { triggerPrimary(panel) }
+        flushUntil { rpc.callbacks.size == 1 }
+
+        callback.complete(ai.kilocode.rpc.dto.ProviderActionResultDto(providerState(provider("openai", "OpenAI")), error = "boom"))
+        flushUntil { rpc.cancels.isNotEmpty() }
+        assertEquals("attempt-cb-1", rpc.cancels.single().attemptID)
+    }
+
+    fun `test provider oauth policy refusal cancels the exact attempt and shows only the restriction banner`() {
+        val rpc = installProvider(
+            ProviderSettingsDto(
+                providers = listOf(provider("openai", "OpenAI")),
+                auth = mapOf("openai" to listOf(ProviderAuthMethodDto("oauth", "OAuth"))),
+            ),
+        )
+        rpc.ready = ProviderOAuthReadyDto(attemptID = "attempt+1")
+        val blocked = ProviderSettingsDto(
+            providers = listOf(provider("openai", "OpenAI")),
+            policy = PolicyDto("active", disableClientByok = true),
+        )
+        rpc.callbacksReady.add(CompletableDeferred(ProviderActionResultDto(blocked, error = "policy")))
+        val panel = edt { createUi() }
+
+        flushUntil { edt { rows(panel).isNotEmpty() } }
+        edt { triggerPrimary(panel) }
+        flushUntil { edt { panel.top.isVisible && rows(panel).isEmpty() } }
+
+        assertEquals("attempt+1", rpc.callbacks.single().attemptID)
+        assertEquals(listOf(ProviderOAuthCancelDto("/test", "attempt+1")), rpc.cancels)
+        edt {
+            assertTrue(text(panel.top).contains("local inference credentials"))
+            assertFalse(panel.progress.isVisible)
+            assertTrue(content(panel).isVisible)
+        }
     }
 
     fun `test provider oauth cancel before authorize completion skips callback`() {
@@ -1331,6 +1441,47 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
         assertEquals("Kilo backend is not ready", result.error)
         assertEquals(listOf("openai"), result.state.providers.map { it.id })
         assertEquals(listOf("/test"), rpc.stateCalls)
+    }
+
+    fun `test provider restrictions use the existing banner and restore the provider list after refresh`() {
+        val policy = PolicyDto("active", disableClientByok = true)
+        val personal = KiloAppStateDto(KiloAppStatusDto.READY)
+        val local = ProviderSettingsDto(
+            providers = listOf(
+                provider("kilo", "Kilo Gateway"),
+                provider("local", "Local"),
+                provider("openai", "OpenAI"),
+            ),
+            connected = listOf("kilo", "local"),
+        )
+        val rpc = installProvider(local)
+        val app = KiloAppService(checkNotNull(scope))
+        ApplicationManager.getApplication().replaceService(KiloAppService::class.java, app, testRootDisposable)
+        app._state.value = personal
+        val panel = edt { createUi() }
+        flushUntil { edt { rows(panel).any { it.provider.id == "local" } && rows(panel).any { it.provider.id == "openai" } } }
+        val late = CompletableDeferred<ProviderSettingsDto>()
+        rpc.states.add(late)
+        edt { panel.reload() }
+        flushUntil { rpc.stateCalls.size == 2 }
+        val restricted = ProviderSettingsDto(providers = local.providers, connected = local.connected, policy = policy)
+        rpc.state = restricted
+        app._state.value = personal.copy(policy = policy)
+        flushUntil { edt { panel.top.isVisible } }
+        late.complete(local)
+        flushUntil { late.isCompleted }
+        edt { UIUtil.dispatchAllInvocationEvents() }
+        assertTrue(edt { text(panel.top).contains("local inference credentials") })
+        edt {
+            assertTrue(content(panel).isVisible)
+            assertEquals(setOf("kilo", "local"), rows(panel).map { it.key }.toSet())
+            assertTrue(rows(panel).all { it.section == KiloBundle.message("settings.providers.connected") })
+            assertTrue(rows(panel).all { it.actions.isEmpty() })
+        }
+        rpc.state = local
+        app._state.value = personal
+        flushUntil { edt { content(panel).isVisible && rows(panel).any { it.provider.id == "openai" } } }
+        assertFalse(edt { panel.top.isVisible })
     }
 
     fun `test reload is ignored while existing reload is pending`() {
@@ -1513,7 +1664,7 @@ class ProvidersSettingsUiTest : BasePlatformTestCase() {
             when (comp) {
                 is JButton -> comp.text?.let { out.add(it) }
                 is JBLabel -> comp.text?.let { out.add(it) }
-                is JTextField -> comp.text?.let { out.add(it) }
+                is javax.swing.text.JTextComponent -> comp.text?.let { out.add(it) }
                 is SimpleColoredComponent -> comp.toString().takeIf { it.isNotBlank() }?.let { out.add(it) }
             }
         }

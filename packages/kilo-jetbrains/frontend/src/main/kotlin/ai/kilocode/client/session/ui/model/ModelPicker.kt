@@ -11,6 +11,9 @@ import ai.kilocode.rpc.dto.ModelOptionsDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.ModelTerminalBenchDto
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.ui.popup.JBPopup
+import com.intellij.openapi.ui.popup.JBPopupListener
+import com.intellij.openapi.ui.popup.LightweightWindowEvent
 import com.intellij.util.ui.JBUI
 import java.awt.Cursor
 import java.awt.event.MouseAdapter
@@ -64,6 +67,7 @@ class ModelPicker : PickerButton() {
 
     private var items: List<Item> = emptyList()
     private var selected: Item? = null
+    private var activePopup: JBPopup? = null
     private val props get() = PropertiesComponent.getInstance()
 
     init {
@@ -82,13 +86,13 @@ class ModelPicker : PickerButton() {
     fun setItems(values: List<Item>, default: String? = null) {
         items = values
         val key = default ?: selected?.key
-        selected = key?.let { target -> values.firstOrNull { it.key == target || it.id == target } }
+        selected = values.findModel(key)
             ?: if (allowEmpty) null else values.firstOrNull()
         refresh()
     }
 
     fun select(key: String) {
-        selected = items.firstOrNull { it.key == key || it.id == key }
+        selected = items.findModel(key)
         refresh()
     }
 
@@ -164,7 +168,7 @@ class ModelPicker : PickerButton() {
     }
 
     private fun showPopup() {
-        restoreFocusOnPick(ModelPopup(
+        val popup = ModelPopup(
             anchor = this,
             items = { items },
             selected = { selected?.key },
@@ -179,8 +183,17 @@ class ModelPicker : PickerButton() {
             allowEmpty = allowEmpty,
             emptyText = emptyText,
             includeSmall = includeSmall,
-        ).show())
+        ).show()
+        activePopup = popup
+        popup.addListener(object : JBPopupListener {
+            override fun onClosed(event: LightweightWindowEvent) {
+                if (activePopup === popup) activePopup = null
+            }
+        })
+        restoreFocusOnPick(popup)
     }
+
+    fun popupOpenForTest(): Boolean = activePopup?.isVisible == true
 
     internal fun expandedForTest(): Boolean = props.getBoolean(MODEL_PICKER_EXPANDED_KEY, false)
 }

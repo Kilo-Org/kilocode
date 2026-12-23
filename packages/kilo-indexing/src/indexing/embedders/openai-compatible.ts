@@ -1,5 +1,7 @@
 import { OpenAI } from "openai"
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces/embedder"
+import type { ManagedEmbedding } from "../interfaces/config"
+import { EmbeddingProblem } from "../shared/embedding-problem"
 import {
   MAX_BATCH_TOKENS,
   MAX_ITEM_TOKENS,
@@ -25,6 +27,8 @@ import {
 } from "../shared/openai-compatible-helpers"
 import { Log } from "../../util/log"
 
+const unsupported =
+  /unsupported|not support|not allowed|not permitted|unknown|unrecognized|unexpected|extra|does not|doesn't/i
 const log = Log.create({ service: "embedder-openai-compatible" })
 
 interface EmbeddingItem {
@@ -43,6 +47,7 @@ interface OpenAIEmbeddingResponse {
 type OpenAICompatibleOptions = {
   headers?: Record<string, string>
   dimensions?: number
+  managed?: ManagedEmbedding
 }
 
 /**
@@ -51,7 +56,7 @@ type OpenAICompatibleOptions = {
  */
 
 export class OpenAICompatibleEmbedder implements IEmbedder {
-  private embeddingsClient: OpenAI
+  private readonly embeddingsClient?: OpenAI
   private readonly defaultModelId: string
   private readonly baseUrl: string
   private readonly apiKey?: string
@@ -59,6 +64,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
   private readonly maxItemTokens: number
   private readonly headers: Record<string, string>
   private readonly dimensions?: number
+  private readonly managed?: ManagedEmbedding
   private readonly omitted = new Set<string>()
 
   // Global rate limiting state shared across all instances
@@ -72,37 +78,40 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
    * @param maxItemTokens Optional maximum tokens per item (defaults to MAX_ITEM_TOKENS)
    */
   constructor(
-    baseUrl: string,
+    baseUrl: string | undefined,
     apiKey?: string,
     modelId?: string,
     maxItemTokens?: number,
     options: OpenAICompatibleOptions = {},
   ) {
-    if (!baseUrl) {
+    if (!baseUrl && !options.managed) {
       throw new Error("Base URL is required for OpenAI-compatible embedder")
     }
 
-    this.baseUrl = baseUrl
-    this.apiKey = apiKey?.trim() || undefined
+    this.baseUrl = baseUrl ?? ""
+    this.managed = options.managed
+    this.apiKey = this.managed ? undefined : apiKey?.trim() || undefined
 
-    const defaults = new Headers(options.headers)
-    this.embeddingsClient = new OpenAI({
-      baseURL: baseUrl,
-      apiKey: this.apiKey ?? "EMPTY",
-      defaultHeaders: options.headers,
-      fetch: this.apiKey
-        ? undefined
-        : async (input, init) => {
-            const headers = new Headers(init?.headers)
-            if (!defaults.has("authorization")) headers.delete("authorization")
-            if (!defaults.has("api-key")) headers.delete("api-key")
-            return globalThis.fetch(input, { ...init, headers: Object.fromEntries(headers) })
-          },
-    })
+    if (!this.managed) {
+      const defaults = new Headers(options.headers)
+      this.embeddingsClient = new OpenAI({
+        baseURL: baseUrl,
+        apiKey: this.apiKey ?? "EMPTY",
+        defaultHeaders: options.headers,
+        fetch: this.apiKey
+          ? undefined
+          : async (input, init) => {
+              const headers = new Headers(init?.headers)
+              if (!defaults.has("authorization")) headers.delete("authorization")
+              if (!defaults.has("api-key")) headers.delete("api-key")
+              return globalThis.fetch(input, { ...init, headers: Object.fromEntries(headers) })
+            },
+      })
+    }
 
     this.defaultModelId = modelId || getDefaultModelId("openai-compatible")
     // Cache the URL type check for performance
-    this.isFullUrl = this.isFullEndpointUrl(baseUrl)
+    this.isFullUrl = !!this.managed || this.isFullEndpointUrl(this.baseUrl)
     this.maxItemTokens = maxItemTokens || MAX_ITEM_TOKENS
     this.headers = options.headers ?? {}
     this.dimensions = options.dimensions
@@ -173,27 +182,28 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     model: string,
     dimensions: number | undefined,
     signal?: AbortSignal,
+    validationTimeoutMs?: number,
   ): Promise<OpenAIEmbeddingResponse> {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...this.headers,
-        ...(this.apiKey
-          ? {
-              "api-key": this.apiKey,
-              Authorization: `Bearer ${this.apiKey}`,
-            }
-          : {}),
-      },
-      body: JSON.stringify({
-        input: batchTexts,
-        model: model,
-        encoding_format: "base64",
-        ...(dimensions !== undefined ? { dimensions } : {}),
-      }),
-      signal,
+    const body = JSON.stringify({
+      input: batchTexts,
+      model,
+      encoding_format: "base64",
+      ...(dimensions !== undefined ? { dimensions } : {}),
     })
+    const response = this.managed
+      ? await this.managed(body, validationTimeoutMs)
+      : await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...this.headers,
+            ...(this.apiKey
+              ? { "api-key": this.apiKey, Authorization: "Bearer " + this.apiKey }
+              : {}),
+          },
+          body,
+          signal,
+        })
 
     if (!response || !response.ok) {
       const status = response?.status || 0
@@ -208,6 +218,16 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
         // Ignore text parsing errors
         errorText = `Error ${status}`
       }
+      if (this.managed) {
+        // Keep dimension fallback, but never forward arbitrary authenticated response text into worker logs.
+        errorText =
+          dimensions !== undefined &&
+          (status === 400 || status === 422) &&
+          /\bdimensions\b/i.test(errorText) &&
+          unsupported.test(errorText)
+            ? "dimensions unsupported"
+            : "Kilo Gateway rejected the embedding request"
+      }
       const error = new Error(`HTTP ${status}: ${errorText}`) as HttpError
       error.status = status || response?.status || 0
       throw error
@@ -215,7 +235,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 
     try {
       return (await response.json()) as OpenAIEmbeddingResponse
-    } catch (e) {
+    } catch {
       const error = new Error(`Failed to parse response JSON`) as HttpError
       error.status = response.status
       throw error
@@ -230,9 +250,17 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     response: OpenAIEmbeddingResponse
     projected?: { embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }
   }> {
+    const deadline = this.managed && options.timeout !== undefined ? performance.now() + options.timeout : undefined
     const send = async (dimensions: number | undefined): Promise<OpenAIEmbeddingResponse> => {
-      if (this.isFullUrl) {
-        return this.makeDirectEmbeddingRequest(this.baseUrl, texts, model, dimensions, options.signal)
+      if (!this.embeddingsClient || this.isFullUrl) {
+        return this.makeDirectEmbeddingRequest(
+          this.baseUrl,
+          texts,
+          model,
+          dimensions,
+          options.signal,
+          deadline === undefined ? undefined : Math.max(0, Math.ceil(deadline - performance.now())),
+        )
       }
       const body = {
         input: texts,
@@ -285,9 +313,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
         (status !== 400 && status !== 422) ||
         !(error instanceof Error) ||
         (!param && !/\bdimensions\b/i.test(error.message)) ||
-        !/unsupported|not support|not allowed|not permitted|unknown|unrecognized|unexpected|extra|does not|doesn't/i.test(
-          error.message,
-        )
+        !unsupported.test(error.message)
       ) {
         throw error
       }
@@ -312,7 +338,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
   ): Promise<{ embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }> {
     for (let attempts = 0; attempts < MAX_RETRIES; attempts++) {
       // Check global rate limit before attempting request
-      await this.waitForGlobalRateLimit()
+      if (!this.managed) await this.waitForGlobalRateLimit()
 
       try {
         const { projected } = await this.request(batchTexts, model)
@@ -320,6 +346,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 
         return projected
       } catch (error) {
+        if (error instanceof EmbeddingProblem) throw error
         log.error("OpenAI Compatible embedder batch error", {
           err: error instanceof Error ? error.message : String(error),
           location: "OpenAICompatibleEmbedder:_embedBatchWithRetries",
@@ -367,7 +394,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
         let response: OpenAIEmbeddingResponse
 
         // Abort full-endpoint requests on timeout. Base URLs get an SDK timeout instead.
-        const ctl = this.isFullUrl ? new AbortController() : undefined
+        const ctl = this.isFullUrl && !this.managed ? new AbortController() : undefined
         const timer = ctl ? setTimeout(() => ctl.abort(), REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS) : undefined
 
         try {
@@ -383,7 +410,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 
         const error = (response as { error?: string | { message?: string } }).error
         const message = typeof error === "string" ? error : error?.message
-        if (message) return { valid: false, error: message }
+        if (message) return { valid: false, error: this.managed ? "Invalid response from Kilo Gateway" : message }
 
         // Check if we got a valid response
         if (!response?.data || response.data.length === 0) {

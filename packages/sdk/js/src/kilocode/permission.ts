@@ -6,6 +6,8 @@ type Decision = {
   reply: "once" | "always" | "reject"
   approvedAlways: string[]
   deniedAlways: string[]
+  /** Patterns whose saved rule the user cleared; the server deletes them. */
+  removedAlways?: string[]
   message?: string
 }
 
@@ -63,13 +65,14 @@ export async function respondToPermission(
   client: KiloClient,
   input: Decision,
   timeout = 15_000,
-): Promise<{ error?: unknown; saved?: boolean }> {
+): Promise<{ error?: unknown; saved?: boolean; refused?: boolean }> {
   const deadline = Date.now() + timeout
   const budget = () => Math.max(0, deadline - Date.now())
-  const saved = input.approvedAlways.length > 0 || input.deniedAlways.length > 0
+  const removed = input.removedAlways ?? []
+  const saved = input.approvedAlways.length > 0 || input.deniedAlways.length > 0 || removed.length > 0
   try {
     if (saved) {
-      await send(
+      const result = await send(
         () =>
           client.permission.saveAlwaysRules(
             {
@@ -77,13 +80,15 @@ export async function respondToPermission(
               directory: input.directory,
               approvedAlways: input.approvedAlways,
               deniedAlways: input.deniedAlways,
+              ...(removed.length > 0 ? { removedAlways: removed } : {}),
             },
             { throwOnError: true, signal: AbortSignal.timeout(budget()) },
           ),
         budget,
       )
+      if (result.data === false) return { refused: true, error: new Error("Permission rule change refused") }
     }
-    await send(
+    const result = await send(
       () =>
         client.permission.reply(
           {
@@ -97,6 +102,7 @@ export async function respondToPermission(
         ),
       budget,
     )
+    if (result.data === false) return { refused: true, error: new Error("Permission reply refused"), saved }
     return { saved }
   } catch (error) {
     return { error, saved }
@@ -114,10 +120,7 @@ export async function permissionSettled(
   requestID: string,
   timeout = 5_000,
 ): Promise<boolean> {
-  const { data, error } = await client.permission.list(
-    { directory },
-    { signal: AbortSignal.timeout(timeout) },
-  )
+  const { data, error } = await client.permission.list({ directory }, { signal: AbortSignal.timeout(timeout) })
   if (error || !data) return false
   return !data.some((permission) => permission.id === requestID)
 }

@@ -56,7 +56,7 @@ const result = streamText({
   tools: {
     getWeather: tool({
       description: "Get the current weather for a location",
-      parameters: z.object({
+      inputSchema: z.object({
         location: z.string().describe("City name"),
       }),
       execute: async ({ location }) => {
@@ -74,7 +74,7 @@ for await (const textPart of result.textStream) {
 ### In a Next.js API route
 
 ```typescript
-import { streamText } from "ai"
+import { convertToModelMessages, streamText } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
 
 const kilo = createOpenAI({
@@ -87,10 +87,10 @@ export async function POST(request: Request) {
 
   const result = streamText({
     model: kilo.chat("anthropic/claude-sonnet-4.5"),
-    messages,
+    messages: await convertToModelMessages(messages),
   })
 
-  return result.toDataStreamResponse()
+  return result.toUIMessageStreamResponse()
 }
 ```
 

@@ -1,13 +1,17 @@
 import * as Attachments from "@/kilocode/server/hosted-attachments"
+import { serveAccount } from "@/kilocode/account/serve"
+import { SessionHostPaths } from "@/kilocode/server/httpapi/groups/session-host"
 import { MAX_BODY_BYTES } from "@/kilocode/server/routes/hosted-routing"
 import { HostedFailure, type NativeRequest } from "@/kilocode/session-hosting/types"
+import { provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import * as HttpApiServer from "@/server/routes/instance/httpapi/server"
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { HttpRouter } from "effect/unstable/http"
 import { resetDatabase } from "../../fixture/db"
 import { disposeAllInstances, tmpdir } from "../../fixture/fixture"
 import { hosted, provider } from "./hosted-fixture"
+import { testAccount, testHostedEnv } from "../session-hosting/hosted-account-fixture"
 
 const SESSION = "ses_00000000000000000000000001"
 const OTHER = "ses_00000000000000000000000002"
@@ -248,6 +252,7 @@ describe("hosted attachment routing", () => {
   })
 
   test("keeps hosting routes local even when the client carries an attachment selector", async () => {
+    using account = spyOn(serveAccount, "hostedAccount").mockImplementation(testAccount(undefined))
     const api = app()
     const fake = provider("alpha")
     const entry = attach(fake)
@@ -267,6 +272,26 @@ describe("hosted attachment routing", () => {
         },
       ],
     })
+    expect(fake.calls).toHaveLength(0)
+
+    const workspaceID = "worktree_00000000-0000-4000-8000-000000000001"
+    for (const [method, path] of [
+      ["GET", SessionHostPaths.workspacePullRequest],
+      ["POST", SessionHostPaths.workspacePullRequestRefresh],
+    ] as const) {
+      const target = path.replace(":providerID", "kilo-cloud").replace(":workspaceID", workspaceID)
+      const response = await api.request(`${target}?workspace=${entry.id}`, {
+        method,
+        headers: { "x-kilo-workspace": entry.id },
+      })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({
+        id: { providerID: "kilo-cloud", workspaceID },
+        state: "signed_out",
+        pullRequest: null,
+      })
+      expect(Attachments.store.lookup(entry.id).kind).toBe("found")
+    }
     expect(fake.calls).toHaveLength(0)
   })
 
@@ -388,6 +413,78 @@ describe("hosted attachment routing", () => {
     expect(await response.json()).toEqual({ error: "MESSAGE_NOT_FOUND" })
     expect(Attachments.store.lookup(entry.id).kind).toBe("found")
   })
+
+  test("preserves the hosted receiver's access refusal through an attachment", async () => {
+    using peer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => Response.json({ message: "upstream-only detail" }, { status: 403 }),
+    })
+    const cloud = kiloCloud({ env: testHostedEnv(peer.url.origin), account: testAccount("fixture-hosted-bearer") })
+    const entry = Attachments.store.mint({
+      provider: cloud,
+      session: hosted(cloud.id, SESSION),
+      expiresAt: Date.now() + 60_000,
+    })
+    const response = await app().request(`/session/${SESSION}/message?workspace=${entry.id}`)
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({
+      error: "KILO_SESSION_ATTACHMENT",
+      code: "unauthorized",
+      message: "You do not have access to this hosted session",
+    })
+    expect(Attachments.store.lookup(entry.id).kind).toBe("found")
+  })
+
+  // A fresh descriptor routes straight to the provider; an expired one is renewed through attach first.
+  for (const [descriptor, offset] of [
+    ["fresh", 60_000],
+    ["expired", -1],
+  ] as const) {
+    test(`routes with an organization-bound credential when the attachment descriptor is ${descriptor}`, async () => {
+      const org = "00000000-0000-4000-8000-000000000001"
+      const calls: Array<{ path: string; org: string | null }> = []
+      using peer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) => {
+          const path = new URL(request.url).pathname
+          calls.push({ path, org: request.headers.get("x-kilocode-organizationid") })
+          if (path === `/kilo/session/${SESSION}`) {
+            return Response.json({
+              id: SESSION,
+              slug: SESSION,
+              projectID: "cloud-agent",
+              directory: `/cloud-agent/sessions/${SESSION}`,
+              title: "Hosted session",
+              version: "cloud-agent",
+              time: { created: 1, updated: 1 },
+            })
+          }
+          return Response.json([])
+        },
+      })
+      const cloud = kiloCloud({
+        env: testHostedEnv(peer.url.origin, peer.url.origin, org),
+        account: testAccount("fixture-hosted-bearer", "local-fixture-user", org),
+      })
+      const entry = Attachments.store.mint({
+        provider: cloud,
+        session: hosted(cloud.id, SESSION),
+        organizationID: org,
+        expiresAt: Date.now() + offset,
+      })
+      const response = await app().request(`/session/${SESSION}/message?workspace=${entry.id}`)
+      expect(response.status).toBe(200)
+      expect(calls).toEqual([
+        ...(descriptor === "expired" ? [{ path: `/kilo/session/${SESSION}`, org }] : []),
+        { path: `/kilo/session/${SESSION}/message`, org },
+      ])
+      const found = Attachments.store.lookup(entry.id)
+      expect(found.kind).toBe("found")
+      if (found.kind === "found") expect(found.entry.organizationID).toBe(org)
+    })
+  }
 
   test("keeps matching attachments when a 404 body is not JSON and forwards it unchanged", async () => {
     const api = app()

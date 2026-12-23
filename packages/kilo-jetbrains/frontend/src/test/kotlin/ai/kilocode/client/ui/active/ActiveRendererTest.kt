@@ -208,10 +208,20 @@ class ActiveRendererTest : BasePlatformTestCase() {
             val y = bounds.y + bounds.height / 2
             val frame = PickerRow().apply { update(view.background, UIUtil.getTreeBackground(true, false), true, true) }
             val left = surface.x + frame.selectionInsets.left
-            assertEquals("Native paint includes the selection cap at row $index", UIUtil.getTreeBackground(true, false).rgb,
-                image.getRGB(left + frame.selectionArc / 2, y))
-            assertEquals("Frame remains selected behind trailing content", UIUtil.getTreeBackground(true, false).rgb,
-                image.getRGB(surface.x + surface.width - JBUI.CurrentTheme.ActionsList.cellPadding().right, y))
+            if (entry.allowsChildren) {
+                // Section rows keep the tree surface; the selected header is underlined instead.
+                val gap = UiStyle.Gap.xs()
+                assertFalse("Section rows do not paint the selection frame",
+                    image.getRGB(left + frame.selectionArc / 2, y) == UIUtil.getTreeBackground(true, false).rgb)
+                assertEquals("Selected section underlines its header",
+                    UIUtil.getTreeBackground(true, true).rgb,
+                    image.getRGB(surface.x, surface.y + surface.height - gap - 1))
+            } else {
+                assertEquals("Native paint includes the selection cap at row $index", UIUtil.getTreeBackground(true, false).rgb,
+                    image.getRGB(left + frame.selectionArc / 2, y))
+                assertEquals("Frame remains selected behind trailing content", UIUtil.getTreeBackground(true, false).rgb,
+                    image.getRGB(surface.x + surface.width - JBUI.CurrentTheme.ActionsList.cellPadding().right, y))
+            }
             assertTrue("Top-level frame starts inside the tree's own gutter", surface.x >= view.insets.left)
             assertEquals("Frame runs to the tree's trailing inset", surface.x + surface.width,
                 view.width - view.insets.right)
@@ -542,6 +552,60 @@ class ActiveRendererTest : BasePlatformTestCase() {
         val right = SwingUtilities.convertPoint(pill, pill.width, 0, renderer).x
 
         assertEquals("The action pill ends exactly where the menu strip begins", menuHit.bounds.x, right)
+    }
+
+    fun `test natural width reserves floating action pill beside the full title`() {
+        val plain = object : ActiveItem {
+            override val key = "plain"
+            override val title = "A comfortably wide row title"
+        }
+        val item = object : ActiveItem {
+            override val key = "action"
+            override val title = plain.title
+            override val cells = listOf(ActiveCell("stop", "Stop", alwaysVisible = true))
+        }
+        val renderer = ActiveRenderer()
+        val background = UIUtil.getPanelBackground()
+        val state = ActiveRenderState(
+            item = item,
+            selected = false,
+            focused = false,
+            active = false,
+            hovered = false,
+            enabled = true,
+            background = background,
+            selectionColor = null,
+            paintSelection = true,
+            backdrop = background,
+            foreground = UIUtil.getListForeground(false, false),
+            pillBackground = background,
+            width = 400,
+            actionsVisible = true,
+            menuVisible = false,
+            opaque = true,
+        )
+        val without = renderer.bodyPreferredWidth(state.copy(item = plain))
+        renderer.setSize(without, renderer.preferredSize.height)
+        activeLayout(renderer)
+        val plainTitle = descendants(renderer).filterIsInstance<ai.kilocode.client.ui.FadeText>().first()
+        assertTrue(
+            "Visible zero-width trailing columns must still reserve their BorderLayout gap",
+            plainTitle.width >= plainTitle.preferredSize.width,
+        )
+
+        val width = renderer.bodyPreferredWidth(state)
+        assertTrue("Floating controls must contribute to natural width", width > without)
+
+        renderer.setSize(width, renderer.preferredSize.height)
+        activeLayout(renderer)
+        val title = descendants(renderer).filterIsInstance<ai.kilocode.client.ui.FadeText>().first()
+        val action = descendants(renderer).filterIsInstance<ActiveActionCell>().single { it.cellId == "stop" }
+        val pill = generateSequence(action as java.awt.Component) { it.parent }
+            .takeWhile { it !== renderer }
+            .first { it is JPanel && it.parent is JPanel && (it.parent as JPanel).layout == null }
+        val titleRight = SwingUtilities.convertPoint(title, title.preferredSize.width, 0, renderer).x
+        val pillLeft = SwingUtilities.convertPoint(pill, 0, 0, renderer).x
+        assertTrue("Measured width must keep the complete title before the action pill", titleRight <= pillLeft)
     }
 
     fun `test tree and list top level selection share outer insets and menu gap`() {

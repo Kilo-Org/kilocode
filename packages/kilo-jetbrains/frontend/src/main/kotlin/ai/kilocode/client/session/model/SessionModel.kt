@@ -65,6 +65,8 @@ class SessionModel {
 
     private val entries = LinkedHashMap<String, Message>()
     private val terminals = mutableMapOf<String, ChatEventDto.MessageTerminal>()
+    private val optimistic = mutableSetOf<String>()
+    private val optimisticText = HashMap<String, MutableMap<String, String>>()
     private val turnEntries = LinkedHashMap<String, Turn>()
     private val hiddenText = mutableSetOf<Pair<String, String>>()
     private val childRefs = HashMap<String, ChildRef>()
@@ -90,6 +92,8 @@ class SessionModel {
 
     var session: SessionDto? = null
         private set
+    var hostedTitle: String? = null
+        private set
 
     private var revert: SessionRevertDto? = null
 
@@ -99,18 +103,21 @@ class SessionModel {
     var header: SessionHeaderSnapshot = emptyHeader()
         private set
 
+    // Fail closed: the controller enables amounts only after Core's visibility decision permits them.
+    private var dollarsVisible = false
+
     var diff: List<DiffFileDto> = emptyList()
         private set
 
     var todos: List<TodoDto> = emptyList()
         private set
 
-    /** Already dismissal-filtered, already-ordered rows for the background-agents strip. */
+    /** Already-ordered rows for the background-agent toolbar and popup. */
     var backgroundAgents: List<BackgroundAgent> = emptyList()
         private set
 
     private var rawBackgroundAgents: List<BackgroundAgent> = emptyList()
-    private var dismissedBackgroundAgents: Set<String> = emptySet()
+    private val clearedBackgroundAgents = mutableSetOf<String>()
 
     var compactionCount: Int = 0
         private set
@@ -123,11 +130,52 @@ class SessionModel {
         Disposer.register(parent) { listeners.remove(listener) }
     }
 
+    /** Apply Core's scoped visibility decision for dollar amounts in the session header. */
+    @RequiresEdt
+    fun setDollarsVisible(visible: Boolean) {
+        if (dollarsVisible == visible) return
+        dollarsVisible = visible
+        updateHeader()
+    }
+
     @RequiresEdt
     fun messages(): Collection<Message> = entries.values
 
     @RequiresEdt
     fun message(id: String): Message? = entries[id]
+
+    /** True while [id] is a client-side placeholder awaiting the authoritative user message. */
+    @RequiresEdt
+    fun isOptimistic(id: String): Boolean = id in optimistic
+
+    /**
+     * Insert the user's prompt before the backend echoes it, so the first send is visible immediately.
+     * The message ID is the one sent with the prompt; the authoritative update replaces this message
+     * in place, and the matching text part is replaced rather than rendered twice.
+     */
+    @RequiresEdt
+    fun addOptimisticUser(dto: MessageDto, parts: List<PartDto>) {
+        optimistic.add(dto.id)
+        val msg = Message(dto, terminal(dto))
+        entries[dto.id] = msg
+        fire(SessionModelEvent.MessageAdded(msg))
+        parts.forEach {
+            val text = it.text
+            if (it.type == "text" && text != null) {
+                optimisticText.getOrPut(dto.id) { HashMap() }[it.id] = text
+            }
+            updateContent(dto.id, it)
+        }
+        regroup()
+        updateHeader()
+    }
+
+    /** Drop a prompt that never reached the backend. Real messages are left untouched. */
+    @RequiresEdt
+    fun removeOptimistic(id: String) {
+        if (!optimistic.remove(id)) return
+        removeMessage(id)
+    }
 
     @RequiresEdt
     fun content(messageId: String, contentId: String): Content? = entries[messageId]?.parts?.get(contentId)
@@ -184,6 +232,7 @@ class SessionModel {
     fun upsertMessage(dto: MessageDto): Boolean {
         val existing = entries[dto.id]
         if (existing != null) {
+            optimistic.remove(dto.id)
             val updated = Message(dto, terminal(dto)).also { it.parts.putAll(existing.parts) }
             entries[dto.id] = updated
             fire(SessionModelEvent.MessageUpdated(updated))
@@ -213,6 +262,8 @@ class SessionModel {
     @RequiresEdt
     fun removeMessage(id: String) {
         terminals.remove(id)
+        optimistic.remove(id)
+        optimisticText.remove(id)
         val msg = entries.remove(id) ?: return
         for (part in msg.parts.values) untrackChild(part)
         hiddenText.removeAll { it.first == id }
@@ -245,6 +296,8 @@ class SessionModel {
             return
         }
         hiddenText.remove(key)
+        dropMatchingOptimistic(messageId, msg, dto)
+        replaceOptimisticText(messageId, dto)
         val existing = msg.parts[dto.id]
         if (empty(dto)) {
             if (existing is Text) removeContent(messageId, dto.id)
@@ -332,6 +385,17 @@ class SessionModel {
     }
 
     @RequiresEdt
+    fun title(): String? = (hostedTitle ?: session?.title)?.takeIf { it.isNotBlank() }
+
+    @RequiresEdt
+    fun setHostedTitle(title: String?) {
+        val next = title?.takeIf { it.isNotBlank() }
+        if (hostedTitle == next) return
+        hostedTitle = next
+        updateHeader()
+    }
+
+    @RequiresEdt
     fun setRevert(revert: SessionRevertDto?) {
         if (this.revert == revert) return
         this.revert = revert
@@ -379,27 +443,30 @@ class SessionModel {
     fun setTodos(todos: List<TodoDto>) {
         this.todos = todos
         fire(SessionModelEvent.TodosUpdated(todos))
-        updateHeader()
     }
 
-    /** Replace the raw background-agent rows (already parent-filtered by the caller) and re-derive [backgroundAgents]. */
+    /** Replace background-agent rows (already parent-filtered by the caller) and apply display order. */
     @RequiresEdt
     fun setBackgroundAgents(agents: List<BackgroundAgent>) {
         rawBackgroundAgents = agents
         applyBackgroundAgents()
     }
 
-    /** Hide finished background-agent rows locally. A dismissed job that runs again reappears. */
+    /** Hide terminal agent rows locally until the job resumes or waits for input. */
     @RequiresEdt
-    fun dismissBackgroundAgents(jobs: Set<String>) {
+    fun clearBackgroundAgents(jobs: Set<String>) {
         if (jobs.isEmpty()) return
-        dismissedBackgroundAgents = dismissedBackgroundAgents + jobs
+        clearedBackgroundAgents.addAll(jobs)
         applyBackgroundAgents()
     }
 
     private fun applyBackgroundAgents() {
+        // A resumed job reuses its ID. Clear only applies to the previous completion.
+        for (agent in rawBackgroundAgents) {
+            if (agent.active) clearedBackgroundAgents.remove(agent.job)
+        }
         val visible = BackgroundAgents.order(
-            rawBackgroundAgents.filter { BackgroundAgents.visible(it, dismissedBackgroundAgents) },
+            rawBackgroundAgents.filterNot { it.job in clearedBackgroundAgents },
         )
         if (visible == backgroundAgents) return
         backgroundAgents = visible
@@ -426,6 +493,8 @@ class SessionModel {
             info == null || info.role != "user" || info.sessionID != event.sessionID
         }
         entries.clear()
+        optimistic.clear()
+        optimisticText.clear()
         childRefs.clear()
         childTools.clear()
         childRemoved.clear()
@@ -434,10 +503,11 @@ class SessionModel {
         revert = null
         queued = emptySet()
         state = SessionState.Idle
+        dollarsVisible = false
         diff = emptyList()
         todos = emptyList()
         rawBackgroundAgents = emptyList()
-        dismissedBackgroundAgents = emptySet()
+        clearedBackgroundAgents.clear()
         backgroundAgents = emptyList()
         compactionCount = 0
         for (msg in history) {
@@ -464,6 +534,8 @@ class SessionModel {
     fun clear() {
         terminals.clear()
         entries.clear()
+        optimistic.clear()
+        optimisticText.clear()
         turnEntries.clear()
         childRefs.clear()
         childTools.clear()
@@ -473,10 +545,11 @@ class SessionModel {
         revert = null
         queued = emptySet()
         state = SessionState.Idle
+        dollarsVisible = false
         diff = emptyList()
         todos = emptyList()
         rawBackgroundAgents = emptyList()
-        dismissedBackgroundAgents = emptySet()
+        clearedBackgroundAgents.clear()
         backgroundAgents = emptyList()
         compactionCount = 0
         fire(SessionModelEvent.Cleared)
@@ -637,6 +710,24 @@ class SessionModel {
 
     private fun empty(dto: PartDto) = dto.type == "text" && dto.text?.isNotBlank() != true
 
+    private fun dropMatchingOptimistic(messageId: String, msg: Message, dto: PartDto) {
+        if (messageId in optimistic || msg.info.role != "user" || dto.type != "text") return
+        val text = dto.text ?: return
+        val match = optimistic.firstOrNull { id ->
+            entries[id]?.parts?.values?.filterIsInstance<Text>()?.any { it.content.toString() == text } == true
+        } ?: return
+        removeOptimistic(match)
+    }
+
+    private fun replaceOptimisticText(messageId: String, dto: PartDto) {
+        if (dto.type != "text") return
+        val text = dto.text ?: return
+        val parts = optimisticText[messageId] ?: return
+        val match = parts.entries.firstOrNull { it.key != dto.id && it.value == text } ?: return
+        parts.remove(match.key)
+        removeContent(messageId, match.key)
+    }
+
     private fun hiddenSynthetic(msg: Message, dto: PartDto) =
         msg.info.role == "user" && dto.type == "text" && dto.synthetic == true && notice(dto) == null
 
@@ -751,19 +842,17 @@ class SessionModel {
             limit = limit?.context?.takeIf { it > 0 },
             output = limit?.output?.takeIf { it > 0 },
         )
-        val cost = items
+        val cost = if (!dollarsVisible) null else items
             .filter { it.info.role == "assistant" }
             .sumOf { it.info.cost ?: 0.0 }
             .takeIf { it > 0.0 }
-        val done = todos.count { it.status == "completed" }
         return SessionHeaderSnapshot(
             visible = items.isNotEmpty(),
-            title = session?.title?.takeIf { it.isNotBlank() } ?: "New Session",
+            title = (hostedTitle ?: session?.title)?.takeIf { it.isNotBlank() } ?: "New Session",
             cost = cost,
             context = context,
             tokens = tokens,
             timeline = timeline(items),
-            todos = TodoSummary(todos.size, done, todos),
             canCompact = !state.isBusy() && model?.let(::parseModelKey) != null,
         )
     }
@@ -914,7 +1003,6 @@ private fun emptyHeader() = SessionHeaderSnapshot(
     context = null,
     tokens = null,
     timeline = emptyList(),
-    todos = TodoSummary(0, 0, emptyList()),
     canCompact = false,
 )
 

@@ -7,6 +7,7 @@ import type {
   WorkspaceAdapter as PluginWorkspaceAdapter,
 } from "@kilocode/plugin"
 import { Config } from "@/config/config"
+import * as ManagedTools from "@/kilocode/permission/managed-tools" // kilocode_change
 import { createKiloClient } from "@kilocode/sdk"
 import { ServerAuth } from "@/server/auth"
 import { CodexAuthPlugin } from "./openai/codex"
@@ -28,9 +29,9 @@ import { InstanceState } from "@/effect/instance-state"
 import { errorMessage } from "@/util/error"
 import { PluginLoader } from "./loader"
 import { parsePluginSpecifier, readPluginId, readV1Plugin, resolvePluginId } from "./shared"
-import { KiloAuthPlugin } from "@kilocode/kilo-gateway" // kilocode_change
 import { AtomicChatPlugin } from "@kilocode/plugin-atomic-chat" // kilocode_change
 import { AnacondaDesktopPlugin } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
+import { TinkerPlugin } from "@/kilocode/tinker/provider" // kilocode_change
 import { registerAdapter } from "@/control-plane/adapters"
 import type { WorkspaceAdapter } from "@/control-plane/types"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -69,9 +70,9 @@ export function experimentalWebSocketsEnabled(input: { enabled: boolean; channel
 // Built-in plugins that are directly imported (not installed from npm)
 function internalPlugins(flags: RuntimeFlags.Info): PluginInstance[] {
   return [
-    KiloAuthPlugin, // kilocode_change
     AtomicChatPlugin, // kilocode_change
     AnacondaDesktopPlugin, // kilocode_change
+    TinkerPlugin, // kilocode_change
     // Temporary rollout: pre-release builds use WebSockets by default; releases require explicit opt-in.
     (input) =>
       CodexAuthPlugin(input, {
@@ -197,6 +198,7 @@ const layer = Layer.effect(
           PluginLoader.loadExternal({
             items: plugins,
             kind: "server",
+            finish: async (load, origin) => ({ ...load, origin }), // kilocode_change
             report: {
               start(candidate) {},
               missing(candidate, _retry, message) {},
@@ -232,7 +234,7 @@ const layer = Layer.effect(
           // Keep plugin execution sequential so hook registration and execution
           // order remains deterministic across plugin runs.
           yield* Effect.tryPromise({
-            try: () => applyPlugin(load, input, hooks),
+            try: () => ManagedTools.load(hooks, load, () => applyPlugin(load, input, hooks)), // kilocode_change
             catch: (err) => {
               const message = errorMessage(err)
               return message

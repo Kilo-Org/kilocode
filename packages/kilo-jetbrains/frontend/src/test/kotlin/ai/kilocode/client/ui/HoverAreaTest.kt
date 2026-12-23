@@ -121,6 +121,46 @@ class HoverAreaTest : BasePlatformTestCase() {
         assertEquals(1, hits)
     }
 
+    fun `test a dynamically added child inherits hover and click behavior`() {
+        var hits = 0
+        val content = JPanel()
+        val area = edt { HoverArea(content).also { it.action = { hits++ } } }
+        val label = JBLabel("late")
+
+        edt {
+            content.add(label)
+            click(label)
+        }
+
+        assertEquals(1, hits)
+        assertEquals(Cursor.HAND_CURSOR, edt { label.cursor.type })
+        edt { area.tooltip("Open") }
+        assertEquals("Open", edt { label.toolTipText })
+    }
+
+    fun `test removing a watched child detaches listeners and restores the default cursor`() {
+        var hits = 0
+        val content = JPanel()
+        val area = edt { HoverArea(content).also { it.action = { hits++ } } }
+        val label = JBLabel("late")
+        val listeners = edt { label.mouseListeners.size }
+
+        edt {
+            content.add(label)
+            click(label)
+        }
+        assertEquals(1, hits)
+        assertEquals(Cursor.HAND_CURSOR, edt { label.cursor.type })
+        assertTrue(edt { label.mouseListeners.size } > listeners)
+
+        edt { content.remove(label) }
+
+        assertEquals(listeners, edt { label.mouseListeners.size })
+        assertEquals(Cursor.getDefaultCursor().type, edt { label.cursor.type })
+        edt { click(label) }
+        assertEquals(1, hits)
+    }
+
     fun `test a click without an action does nothing`() {
         val area = edt { HoverArea(JBLabel("3")) }
 

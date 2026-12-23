@@ -10,11 +10,15 @@ import ai.kilocode.client.ui.RoundedContentPanel
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.layout.Stack
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.JBPopupListener
+import com.intellij.openapi.ui.popup.LightweightWindowEvent
 import com.intellij.ui.CollectionListModel
 import com.intellij.ui.ListUtil
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.ScrollingUtil
+import com.intellij.ui.awt.AnchoredPoint
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import ai.kilocode.client.settings.profile.formatBalance
@@ -23,6 +27,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.components.BorderLayoutPanel
 import java.awt.Cursor
+import java.awt.Point
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -78,6 +83,9 @@ internal class SessionAccountOverlay(
 
     private var choices: List<AccountChoice> = emptyList()
     private var currentOrgId: String? = null
+    private var openPopup: JBPopup? = null
+    private var popupModel: CollectionListModel<AccountChoice>? = null
+    private var popupList: JBList<AccountChoice>? = null
 
     init {
         isOpaque = false
@@ -91,6 +99,7 @@ internal class SessionAccountOverlay(
         var paint = false
         when (event) {
             is SessionControllerEvent.AccountOverlayChanged.Hide -> {
+                openPopup?.cancel()
                 if (isVisible) {
                     isVisible = false
                     layout = true
@@ -101,13 +110,14 @@ internal class SessionAccountOverlay(
                 val snap = event.account
                 val prof = snap.profile
                 if (prof == null) {
+                    if (!snap.transient) openPopup?.cancel()
                     if (!snap.transient && isVisible) {
                         isVisible = false
                         layout = true
                         paint = true
                     }
                 } else {
-                    layout = updateLoggedIn(prof, snap.switching, snap.targetOrgId) || layout
+                    layout = updateLoggedIn(prof, snap.switching) || layout
                     if (!isVisible) {
                         isVisible = true
                         layout = true
@@ -120,29 +130,32 @@ internal class SessionAccountOverlay(
     }
 
     @RequiresEdt
-    private fun updateLoggedIn(prof: ai.kilocode.rpc.dto.ProfileDto, switching: Boolean, target: String?): Boolean {
+    private fun updateLoggedIn(prof: ai.kilocode.rpc.dto.ProfileDto, switching: Boolean): Boolean {
         var layout = false
 
         val orgs = prof.organizations
         val personal = prof.hasPersonalAccount
         val next = (if (personal) listOf(AccountChoice(null, KiloBundle.message("profile.personalAccount"))) else emptyList()) +
             orgs.map { org -> AccountChoice(org.id, org.name) }
-        if (next != choices) {
+        val choicesChanged = next != choices
+        if (choicesChanged) {
             choices = next
             layout = true
         }
 
-        if (currentOrgId != prof.currentOrgId) currentOrgId = prof.currentOrgId
+        val orgChanged = currentOrgId != prof.currentOrgId
+        if (orgChanged) currentOrgId = prof.currentOrgId
+        if (choicesChanged || orgChanged) syncPopup()
 
-        val activeId = if (switching) target else prof.currentOrgId ?: if (personal) null else orgs.firstOrNull()?.id
-        val active = choices.firstOrNull { it.org == activeId } ?: choices.firstOrNull()
-        val title = "${active?.title ?: " "} ▾"
+        val active = choices.firstOrNull { it.org == prof.currentOrgId }
+        val prompt = if (prof.requiresSelection) "policy.select" else "session.account.switcher"
+        val title = "${active?.title ?: KiloBundle.message(prompt)} ▾"
         if (picker.text != title) {
             picker.text = title
             layout = true
         }
 
-        val enabled = !switching
+        val enabled = !switching && choices.any { it.org != prof.currentOrgId }
         if (picker.isEnabled != enabled) {
             picker.isEnabled = enabled
             picker.repaint()
@@ -264,9 +277,51 @@ internal class SessionAccountOverlay(
             .setResizable(false)
             .setMovable(false)
             .createPopup()
-
-        popup.showUnderneathOf(picker)
+        openPopup = popup
+        popupModel = model
+        popupList = list
+        popup.addListener(object : JBPopupListener {
+            override fun onClosed(event: LightweightWindowEvent) {
+                if (openPopup === popup) {
+                    openPopup = null
+                    popupModel = null
+                    popupList = null
+                }
+            }
+        })
+        popup.show(popupPoint(picker, popup.content.preferredSize.width))
     }
+
+    @RequiresEdt
+    private fun syncPopup() {
+        openPopup ?: return
+        val model = popupModel ?: return
+        val list = popupList ?: return
+        if (model.items != choices) {
+            model.replaceAll(ArrayList(choices))
+            openPopup?.let { popup ->
+                popup.content.revalidate()
+                popup.content.repaint()
+                if (popup.isVisible) popup.pack(false, true)
+            }
+        }
+        val idx = choices.indexOfFirst { it.org == currentOrgId }.takeIf { it >= 0 } ?: 0
+        if (idx < choices.size) {
+            if (list.selectedIndex != idx) list.selectedIndex = idx
+            ScrollingUtil.ensureIndexIsVisible(list, idx, 0)
+        }
+    }
+
+    /**
+     * Anchors the popup's top-right corner to [anchor]'s bottom-right corner so it grows left from
+     * the control's right edge. [width] is the popup content width used by the platform when
+     * showing the popup, since public `show(RelativePoint)` positions by the top-left corner only.
+     */
+    internal fun popupPoint(anchor: JComponent, width: Int) = AnchoredPoint(
+        AnchoredPoint.Anchor.BOTTOM_RIGHT,
+        anchor,
+        Point(-width, UiStyle.Gap.sm()),
+    )
 
     /**
      * Activate an account choice without showing the popup.
@@ -291,4 +346,8 @@ internal class SessionAccountOverlay(
     internal fun balanceText() = balanceText
     internal fun profileIcon() = profileBtn.icon
     internal fun clickProfile() = profileBtn.doClick()
+    internal fun openAccountPopup() = showPopup()
+    internal fun closeAccountPopup() { openPopup?.cancel() }
+    internal fun accountPopupTitles() = popupModel?.items?.map { it.title } ?: emptyList()
+    internal fun accountPopupSelectedIndex() = popupList?.selectedIndex ?: -1
 }

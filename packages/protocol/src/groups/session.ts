@@ -22,6 +22,9 @@ import { Location } from "@opencode-ai/schema/location"
 import { Revert } from "@opencode-ai/schema/revert"
 import { SessionEvent } from "@opencode-ai/schema/session-event"
 import { SessionDurable } from "@opencode-ai/schema/durable-event-manifest" // kilocode_change - released history keys
+import { PromptAccountContextError } from "@opencode-ai/schema/kilocode/account-context-wire" // kilocode_change
+
+export { AccountContextError, PromptAccountContextError } from "@opencode-ai/schema/kilocode/account-context-wire" // kilocode_change
 
 const SessionsQueryFields = {
   workspace: Workspace.ID.pipe(Schema.optional),
@@ -222,7 +225,7 @@ export const makeSessionGroup = <
           resume: Schema.Boolean.pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: SessionInput.Admitted }),
-        error: [ConflictError, SessionNotFoundError],
+        error: [ConflictError, SessionNotFoundError, PromptAccountContextError], // kilocode_change
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(

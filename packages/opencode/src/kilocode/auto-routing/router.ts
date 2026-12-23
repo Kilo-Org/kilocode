@@ -33,8 +33,10 @@ type ResolveInput = {
   mode?: string
   machineId?: string
   token?: string
+  account?: string
   organizationId?: string | null
   providers: Catalog
+  beforeDecide?: () => Promise<unknown>
   fetch?: FetchLike
   now?: () => number
 }
@@ -42,7 +44,7 @@ type ResolveInput = {
 const cache = new Map<string, { at: number; pending: Promise<CustomRouterListResponse> }>()
 
 function routers(input: ResolveInput): Promise<CustomRouterListResponse> {
-  const key = `${input.token ?? ""}:${input.organizationId ?? ""}`
+  const key = `${input.account ?? input.token ?? ""}:${input.organizationId ?? ""}`
   const now = input.now?.() ?? Date.now()
   const hit = cache.get(key)
   if (hit && now - hit.at < LIST_TTL_MS) return hit.pending
@@ -118,7 +120,7 @@ export namespace KiloCustomRouter {
   export async function resolve(input: ResolveInput): Promise<Resolution | undefined> {
     const reference = parseCustomRouterModelId(input.modelID)
     if (!reference) return undefined
-    if (!input.token) throw new Error(errorMessage("unauthorized"))
+    if (!input.token && !input.fetch) throw new Error(errorMessage("unauthorized"))
 
     const list = await routers(input).catch((error) => {
       throw failure(error, input.modelID)
@@ -129,6 +131,7 @@ export namespace KiloCustomRouter {
     const servable = servableEntries(router, input.providers)
     if (servable.length === 0) return undefined
 
+    await input.beforeDecide?.()
     const decision = await decideCustomRouter({
       token: input.token,
       organizationId: input.organizationId,
@@ -150,7 +153,10 @@ export namespace KiloCustomRouter {
     const pick = decision.decision
     log.info("custom router decision", {
       router: input.modelID,
-      entry: pick.entry.kind === "client" ? `client:${pick.entry.provider}/${pick.entry.model}` : `gateway:${pick.entry.model}`,
+      entry:
+        pick.entry.kind === "client"
+          ? `client:${pick.entry.provider}/${pick.entry.model}`
+          : `gateway:${pick.entry.model}`,
       stale: String(pick.stale),
       fallback: String(pick.fallback),
     })

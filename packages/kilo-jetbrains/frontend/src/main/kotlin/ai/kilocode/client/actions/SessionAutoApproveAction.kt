@@ -19,13 +19,14 @@ class SessionAutoApproveAction : ToggleAction(), DumbAware {
         super.update(e)
         val actions = e.getData(SessionActionsKeys.ACTIONS)
         e.presentation.isEnabledAndVisible = actions != null && !actions.readonly
+        if (actions?.automatic == false) e.presentation.isEnabled = false
     }
 
     override fun isSelected(e: AnActionEvent): Boolean = e.getData(SessionActionsKeys.ACTIONS)?.auto == true
 
     override fun setSelected(e: AnActionEvent, state: Boolean) {
         val actions = e.getData(SessionActionsKeys.ACTIONS) ?: return
-        if (actions.readonly) return
+        if (actions.readonly || !actions.automatic) return
         actions.setAuto(state)
     }
 }

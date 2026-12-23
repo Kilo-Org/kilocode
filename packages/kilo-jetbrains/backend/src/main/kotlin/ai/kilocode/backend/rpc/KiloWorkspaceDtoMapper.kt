@@ -27,6 +27,7 @@ import ai.kilocode.rpc.dto.ModelOptionsDto
 import ai.kilocode.rpc.dto.ModelTerminalBenchDto
 import ai.kilocode.rpc.dto.ProviderDto
 import ai.kilocode.rpc.dto.ProvidersDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.SkillDto
 
 internal object KiloWorkspaceDtoMapper {
@@ -43,11 +44,17 @@ internal object KiloWorkspaceDtoMapper {
         skills = p.skills,
     )
 
-    fun providers(d: ProviderData) = ProvidersDto(
-        providers = d.providers.map(::provider),
-        connected = d.connected,
-        defaults = d.defaults,
-    )
+    // Core already filters connected providers by actual credentials. Do not infer credential
+    // provenance from a provider name or a model's BYOK badge, or advertise unconnected entries.
+    fun providers(d: ProviderData, policy: PolicyDto): ProvidersDto {
+        if (!policy.available) return ProvidersDto(emptyList(), emptyList(), emptyMap())
+        val connected = d.connected.toSet()
+        return ProvidersDto(
+            providers = d.providers.filter { policy.credentials || it.id in connected }.map(::provider),
+            connected = d.connected,
+            defaults = d.defaults.filterKeys { policy.credentials || it in connected },
+        )
+    }
 
     fun agents(d: AgentData) = AgentsDto(
         agents = d.agents.map(::agent),

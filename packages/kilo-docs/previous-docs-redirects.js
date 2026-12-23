@@ -90,6 +90,12 @@ module.exports = [
     permanent: true,
   },
   {
+    source: "/docs/ai-providers/unbound",
+    destination: "/docs/ai-providers",
+    basePath: false,
+    permanent: true,
+  },
+  {
     source: "/docs/providers",
     destination: "/docs/ai-providers",
     basePath: false,
@@ -128,6 +134,12 @@ module.exports = [
   {
     source: "/docs/providers/openai-codex",
     destination: "/docs/ai-providers/openai-chatgpt-plus-pro",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/providers/unbound",
+    destination: "/docs/ai-providers",
     basePath: false,
     permanent: true,
   },
@@ -460,19 +472,31 @@ module.exports = [
   // ============================================
   {
     source: "/docs/basic-usage/autocomplete",
-    destination: "/docs/code-with-ai/features/autocomplete",
+    destination: "/docs/code-with-ai",
     basePath: false,
     permanent: true,
   },
   {
     source: "/docs/basic-usage/autocomplete/index",
-    destination: "/docs/code-with-ai/features/autocomplete",
+    destination: "/docs/code-with-ai",
     basePath: false,
     permanent: true,
   },
   {
     source: "/docs/basic-usage/autocomplete/mistral-setup",
-    destination: "/docs/code-with-ai/features/autocomplete/mistral-setup",
+    destination: "/docs/ai-providers/mistral",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/code-with-ai/features/autocomplete",
+    destination: "/docs/code-with-ai",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/code-with-ai/features/autocomplete/mistral-setup",
+    destination: "/docs/ai-providers/mistral",
     basePath: false,
     permanent: true,
   },
@@ -817,6 +841,18 @@ module.exports = [
     basePath: false,
     permanent: true,
   },
+  {
+    source: "/docs/automate/auto-triage/overview",
+    destination: "/docs/automate",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/automate/auto-triage",
+    destination: "/docs/automate",
+    basePath: false,
+    permanent: true,
+  },
 
   // ============================================
   // AUTOMATE - CI/CD & Integrations
@@ -895,7 +931,13 @@ module.exports = [
   // ============================================
   {
     source: "/docs/advanced-usage/deploy",
-    destination: "/docs/deploy-secure/deploy",
+    destination: "/docs/deploy-secure",
+    basePath: false,
+    permanent: true,
+  },
+  {
+    source: "/docs/deploy-secure/deploy",
+    destination: "/docs/deploy-secure",
     basePath: false,
     permanent: true,
   },

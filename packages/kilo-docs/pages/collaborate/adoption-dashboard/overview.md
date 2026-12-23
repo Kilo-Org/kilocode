@@ -45,28 +45,29 @@ A stacked bar chart shows your daily adoption scores over time. The chart uses t
 
 Filter the data by selecting:
 
+- **Today** — Current day
+- **Yesterday** — Previous day
 - **Past Week** — Last 7 days
 - **Past Month** — Last 30 days
 - **Past Year** — Last 365 days
-- **All** — Complete history
 
-### Personal vs. Organization View
+### Scope Selector
 
-Use the **"Only my usage"** toggle to switch between:
+Use the **Scope** selector in the **Filters & Controls** sidebar to choose which usage to view:
 
-- **Enabled** — Your individual adoption metrics
-- **Disabled** — Organization-wide adoption metrics
+- **Organization context** — **My Usage**, the current organization, a child organization, or **All Organizations**
+- **Personal context** — **Personal** or **All Usage**
 
 ### Trend Indicators
 
-Four metric cards at the bottom of the dashboard show week-over-week changes:
+Four metric cards at the bottom of the dashboard compare the first and last active days in the selected range:
 
 - **Total** — Overall score trend
 - **Frequency** — Changes in usage frequency
 - **Depth** — Changes in integration depth
 - **Coverage** — Changes in team-wide adoption
 
-Each card displays the percentage change (e.g., "+2.3%" or "-1.5%") with a directional indicator.
+Each card displays the percentage change between those days (e.g., "+2.3%" or "-1.5%") with a directional indicator.
 
 ## The Three Dimensions
 

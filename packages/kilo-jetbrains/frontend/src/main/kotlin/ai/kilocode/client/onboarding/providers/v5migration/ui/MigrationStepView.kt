@@ -178,8 +178,7 @@ class MigrationStepView(private val migration: MigrationUiController) :
             defaults.settings.autoApproval.executePermission ||
             defaults.settings.autoApproval.mcpPermission ||
             defaults.settings.autoApproval.taskPermission ||
-            defaults.settings.language ||
-            defaults.settings.autocomplete
+            defaults.settings.language
         keepBox.isSelected = defaults.keepLegacySettingsFile
     }
 

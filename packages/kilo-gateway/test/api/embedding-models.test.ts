@@ -28,6 +28,22 @@ describe("fetchKiloEmbeddingModelCatalog", () => {
     }
   })
 
+  test("uses the managed API v1 path instead of the legacy catalog route", async () => {
+    const request = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => response(), { preconnect: fetch.preconnect }),
+    )
+    try {
+      const catalog = await fetchKiloEmbeddingModelCatalog({
+        managedBaseURL: "https://managed.example.test/api/v1",
+        baseURL: "https://retired.example.test",
+      })
+      expect(catalog.defaultModel).toBe("provider/model")
+      expect(request.mock.calls.map(([url]) => String(url))).toEqual(["https://managed.example.test/api/v1/embedding-models"])
+    } finally {
+      request.mockRestore()
+    }
+  })
+
   test("retries transient transport failures", async () => {
     const prev = global.fetch
     const fn = mock(() => Promise.reject(new TypeError("fetch failed")))

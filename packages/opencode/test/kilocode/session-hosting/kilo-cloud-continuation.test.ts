@@ -1,4 +1,4 @@
-import { Auth } from "@/auth"
+import { HostedScopes } from "@/kilocode/account/uts"
 import { PROVIDER, provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
 import {
   ProviderContinueWorkspaceInput,
@@ -7,6 +7,7 @@ import {
 import { expect, test } from "bun:test"
 import { Effect, Layer, Option, Schema } from "effect"
 import { testEffect } from "../../lib/effect"
+import { testAccount, testHostedEnv } from "./hosted-account-fixture"
 
 const it = testEffect(Layer.empty)
 
@@ -20,8 +21,6 @@ const SESSION = "ses_00000000000000000000000001"
 const OTHER = "ses_00000000000000000000000002"
 const NEW_ONE = "ses_10000000000000000000000001"
 const NEW_TWO = "ses_10000000000000000000000002"
-const TOKEN = "kilo-test-bearer-value"
-const CONTROL = "kilo-test-control-value"
 
 type Call = {
   readonly method: string
@@ -49,9 +48,6 @@ function harness(reply: () => Response) {
     port: 0,
     async fetch(request) {
       const url = new URL(request.url)
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        return Response.json({ token: CONTROL, expiresAt: new Date(Date.now() + 600_000).toISOString() })
-      }
       const body = request.method === "POST" ? await request.text() : ""
       calls.push({
         method: request.method,
@@ -67,20 +63,7 @@ function harness(reply: () => Response) {
   return { url: `http://127.0.0.1:${server.port}`, calls, stop: () => server.stop(true) }
 }
 
-function auth(info: Auth.Info | undefined) {
-  return {
-    get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-    all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
-    set: () => Effect.void,
-    remove: () => Effect.void,
-  } satisfies Auth.Interface
-}
-
-const client = (url: string) =>
-  kiloCloud({
-    auth: auth(new Auth.Api({ type: "api", key: TOKEN })),
-    env: { CLOUD_AGENT_NEXT_BASE_URL: url, KILO_WEB_APP_URL: url, KILO_API_URL: url },
-  })
+const client = (url: string) => kiloCloud({ account: testAccount(HostedScopes.write), env: testHostedEnv(url) })
 
 const envelope = (data: unknown) => Response.json({ result: { data } })
 
@@ -115,6 +98,7 @@ it.effect("posts the exact stored body without an organization and maps the resu
     expect(app.calls[0]).toMatchObject({
       method: "POST",
       path: "/trpc/continueHostedWorkspace",
+      auth: `Bearer ${HostedScopes.write}`,
       org: null,
     })
     // The stored body is posted unchanged, including an empty variant.

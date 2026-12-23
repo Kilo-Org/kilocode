@@ -19,12 +19,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -32,6 +35,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -113,6 +117,51 @@ class KiloBackendWorkspaceTest {
         val state = ws.state.value as KiloWorkspaceState.Ready
         assertEquals(1, state.providers.providers.size)
         assertEquals("anthropic", state.providers.providers[0].id)
+    }
+
+    @Test
+    fun `account change invalidates ready workspaces even if the new policy stays unavailable`() = runBlocking {
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"old"}"""
+        mock.policy = """{"status":"active","organization":"old","revision":4,"unrestricted":true}"""
+        mock.providers = PROVIDERS_JSON
+        val app = setup()
+        val ws = ready(app)
+        loaded(ws)
+        val old = assertIs<KiloWorkspaceState.Ready>(ws.state.value)
+        assertEquals("old", old.policy.organization)
+        assertTrue(old.providers.providers.isNotEmpty())
+
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"new"}"""
+        mock.policy = """{"status":"unavailable"}"""
+        mock.providers = """{"all":[],"default":{},"connected":[]}"""
+        app.setOrganization("new")
+        val next = withTimeout(10_000) { ws.state.first { it is KiloWorkspaceState.Ready && !it.policy.available } }
+        assertTrue(assertIs<KiloWorkspaceState.Ready>(next).providers.providers.isEmpty())
+    }
+
+    @Test
+    fun `account context change reloads ready workspaces once when the new policy is active`() = runBlocking {
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"old"}"""
+        mock.policy = """{"status":"active","organization":"old","revision":4,"unrestricted":true}"""
+        mock.providers = PROVIDERS_JSON
+        val app = setup()
+        val ws = ready(app)
+        loaded(ws)
+        assertEquals(1, mock.requestCount("/provider"))
+
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"new"}"""
+        mock.policy = """{"status":"active","organization":"new","revision":5,"unrestricted":true}"""
+        app.setOrganization("new")
+        val next = withTimeout(10_000) {
+            ws.state.first { it is KiloWorkspaceState.Ready && it.policy.organization == "new" }
+        }
+        assertIs<KiloWorkspaceState.Ready>(next)
+        val settled = withTimeout(10_000) {
+            app.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "new" }
+        }
+        assertIs<KiloAppState.Ready>(settled)
+        delay(250)
+        assertEquals(2, mock.requestCount("/provider"), "an account context change must reload ready workspaces once")
     }
 
     @Test
@@ -304,6 +353,16 @@ class KiloBackendWorkspaceTest {
         val err = ws.state.value as KiloWorkspaceState.Error
         assertTrue(err.message.contains("providers"))
         assertTrue(err.errors.any { it.resource == "providers" })
+        val item = err.errors.single { it.resource == "providers" }
+        val detail = assertNotNull(item.detail)
+        assertEquals("HTTP 500", detail)
+        assertFalse(detail.contains("chars="), detail)
+        assertTrue(
+            log.messages.any {
+                it.contains("Providers fetch failed: HTTP") && it.contains("chars=")
+            },
+            log.messages.toString(),
+        )
         assertTrue(log.messages.any { it.contains("Workspace error [${project}]: Failed to load:") && it.contains("providers") })
     }
 
@@ -337,8 +396,18 @@ class KiloBackendWorkspaceTest {
         assertTrue(err.message.contains("agents"))
         val item = err.errors.single { it.resource == "agents" }
         assertEquals(500, item.status)
-        assertTrue(item.detail?.contains("invalid agent config") == true)
-        assertTrue(log.messages.any { it.contains("agents response body:") && it.contains("invalid agent config") })
+        val detail = assertNotNull(item.detail)
+        assertEquals("HTTP 500", detail)
+        assertFalse(detail.contains("chars="), detail)
+        assertFalse(detail.contains("invalid agent config"), detail)
+        assertTrue(
+            log.messages.any {
+                it.contains("Agents fetch failed: HTTP 500:") && it.contains("chars=")
+            },
+            log.messages.toString(),
+        )
+        assertTrue(log.messages.none { it.contains("invalid agent config") })
+        assertTrue(log.throwables.none { it.contains("invalid agent config") }, log.throwables.toString())
         assertTrue(log.messages.any { it.contains("WARN: agents: all 3 attempts failed") })
         assertTrue(log.messages.none { it.contains("ERROR: agents: all 3 attempts failed") })
     }
@@ -661,6 +730,110 @@ class KiloBackendWorkspaceTest {
     }
 
     @Test
+    fun `SSE instance disposed is scoped to its own directory`() = runBlocking {
+        mock.providers = PROVIDERS_JSON
+        mock.agents = AGENTS_JSON
+        mock.commands = COMMANDS_JSON
+        mock.skills = SKILLS_JSON
+
+        val app = setup()
+        val ws = ready(app)
+        loaded(ws)
+
+        assertTrue(mock.awaitSseConnection(), "SSE client did not connect")
+        val before = mock.requestCount("/provider")
+
+        mock.pushEvent("server.instance.disposed", disposedEvent("/repo/other"))
+        assertTrue(
+            log.awaitMessage(5_000) { it.contains("ignored by workspace ${ws.directory}") },
+            "the unrelated instance disposal was not processed; logs=${log.messages}",
+        )
+        assertEquals(before, mock.requestCount("/provider"), "unrelated instance disposal must not reload this workspace")
+        assertIs<KiloWorkspaceState.Ready>(ws.state.value)
+
+        mock.providers = OPENAI_PROVIDERS_JSON
+        mock.pushEvent("server.instance.disposed", disposedEvent(ws.directory))
+        val state = withTimeout(15_000) {
+            ws.state.first {
+                it is KiloWorkspaceState.Ready &&
+                    it.providers.providers.firstOrNull()?.id == "openai"
+            }
+        } as KiloWorkspaceState.Ready
+        assertEquals("openai", state.providers.providers[0].id)
+    }
+
+    @Test
+    fun `directory-less instance disposal reloads the workspace`() = runBlocking {
+        mock.providers = PROVIDERS_JSON
+        mock.agents = AGENTS_JSON
+        mock.commands = COMMANDS_JSON
+        mock.skills = SKILLS_JSON
+
+        val port = mock.start()
+        val http = KiloBackendHttpClients.api(mock.password)
+        val api = DefaultApi(basePath = "http://127.0.0.1:$port", client = http)
+        val events = MutableSharedFlow<SseEvent>(extraBufferCapacity = 8)
+        val sessions = KiloBackendSessionManager(scope, log)
+        val manager = KiloBackendWorkspaceManager(scope, sessions, log)
+        manager.start(api, http, port, events)
+        try {
+            val ws = manager.get(project.toString())
+            loaded(ws)
+            withTimeout(5_000) { events.subscriptionCount.first { it > 0 } }
+            mock.providers = OPENAI_PROVIDERS_JSON
+            assertTrue(
+                events.tryEmit(SseEvent("server.instance.disposed", """{"type":"server.instance.disposed"}""")),
+                "failed to emit legacy disposal event",
+            )
+            val state = withTimeout(15_000) {
+                ws.state.first {
+                    it is KiloWorkspaceState.Ready &&
+                        it.providers.providers.firstOrNull()?.id == "openai"
+                }
+            } as KiloWorkspaceState.Ready
+            assertEquals("openai", state.providers.providers[0].id)
+        } finally {
+            manager.stop()
+            KiloBackendHttpClients.shutdown(http)
+        }
+    }
+
+    @Test
+    fun `sameDirectory resolves symlinked leaves and deleted paths`() = runBlocking {
+        val caseInsensitive = System.getProperty("os.name").lowercase().let { it.contains("mac") || it.contains("win") }
+        val real = Files.createDirectories(root.resolve("real"))
+        val child = Files.createDirectories(real.resolve("child"))
+        val viaReal = real.toRealPath().resolve("child")
+
+        if (caseInsensitive) {
+            assertTrue(sameDirectory(child.toString(), real.resolve("CHILD").toString()))
+        }
+        Files.delete(child)
+        assertTrue(sameDirectory(child.toString(), viaReal.toString()))
+        if (caseInsensitive) {
+            assertTrue(sameDirectory(child.toString(), real.resolve("CHILD").toString()))
+        }
+        assertFalse(sameDirectory("\u0000", real.toString()))
+        assertFalse(sameDirectory(null, real.toString()))
+
+        val link = root.resolve("link")
+        if (runCatching { Files.createSymbolicLink(link, real) }.isSuccess) {
+            assertTrue(sameDirectory(link.toString(), real.toString()))
+            assertTrue(sameDirectory(link.resolve("child").toString(), viaReal.toString()))
+        }
+    }
+
+    private fun disposedEvent(dir: String?): String = buildJsonObject {
+        if (dir != null) put("directory", JsonPrimitive(dir))
+        put("payload", buildJsonObject {
+            put("type", JsonPrimitive("server.instance.disposed"))
+            put("properties", buildJsonObject {
+                if (dir != null) put("directory", JsonPrimitive(dir))
+            })
+        })
+    }.toString()
+
+    @Test
     fun `SSE global disposed triggers full app reload with new data`() = runBlocking {
         mock.providers = PROVIDERS_JSON
         mock.agents = AGENTS_JSON
@@ -685,8 +858,22 @@ class KiloBackendWorkspaceTest {
         )
         withTimeout(15_000) { reload.await() }
 
-        val ws = app.workspaces.get(project.toString())
-        assertTrue(ws !== initial)
+        // A new revision can also come from an independent config/telemetry publish of the initial
+        // load, so the awaited rev bump alone does not prove the reload rebuilt its workspaces.
+        // Poll the manager until it hands back a replacement instance under a real deadline.
+        val ws = assertNotNull(
+            withTimeoutOrNull(15_000) {
+                var replacement: KiloBackendWorkspace? = null
+                while (replacement == null) {
+                    replacement = runCatching { app.workspaces.get(project.toString()) }
+                        .getOrNull()
+                        ?.takeIf { it !== initial }
+                    if (replacement == null) delay(10)
+                }
+                replacement
+            },
+            "global.disposed did not rebuild the workspace; state=${app.appState.value}; logs=${log.messages}",
+        )
         val state = withTimeout(15_000) {
             ws.state.first {
                 it is KiloWorkspaceState.Ready &&

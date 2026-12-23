@@ -1,5 +1,7 @@
 package ai.kilocode.client.session.model
 
+import ai.kilocode.client.session.background.BackgroundAgent
+import ai.kilocode.client.session.background.BackgroundAgentStatus
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.DiffFileDto
@@ -1077,6 +1079,25 @@ class SessionModelTest : BasePlatformTestCase() {
         assertEquals("DiffUpdated files=0", events.single().toString())
     }
 
+    fun `test clear applies only to the previous completion when a job resumes or needs input`() {
+        val done = BackgroundAgent("done", "child1", "Done", BackgroundAgentStatus.COMPLETED)
+        val resumed = done.copy(job = "resumed", session = "child2")
+        val waiting = done.copy(job = "waiting", session = "child3")
+        val snapshot = listOf(done, resumed, waiting)
+        model.setBackgroundAgents(snapshot)
+        model.clearBackgroundAgents(setOf(done.job, resumed.job, waiting.job))
+        model.setBackgroundAgents(snapshot)
+        assertTrue(model.backgroundAgents.isEmpty())
+
+        val running = resumed.copy(status = BackgroundAgentStatus.RUNNING)
+        val permission = waiting.copy(waiting = true)
+        model.setBackgroundAgents(listOf(done, running, permission))
+        assertEquals(listOf(running, permission), model.backgroundAgents)
+
+        model.setBackgroundAgents(snapshot)
+        assertEquals(listOf(resumed, waiting), model.backgroundAgents)
+    }
+
     fun `test setTodos stores todos and fires TodosUpdated`() {
         model.setTodos(listOf(
             TodoDto("Write tests", "pending", "high"),
@@ -1180,6 +1201,7 @@ class SessionModelTest : BasePlatformTestCase() {
     }
 
     fun `test header snapshot totals assistant cost only`() {
+        model.setDollarsVisible(true)
         model.model = "kilo/gpt-5"
         model.upsertMessage(msg("u1", "user", cost = 10.0))
         model.upsertMessage(msg("a1", "assistant", cost = 0.25))
@@ -1188,6 +1210,21 @@ class SessionModelTest : BasePlatformTestCase() {
         assertTrue(model.header.visible)
         assertEquals(1.0, model.header.cost)
         assertTrue(model.header.canCompact)
+    }
+
+    fun `test header hides dollar cost until visibility permits it and keeps token usage`() {
+        model.model = "kilo/gpt-5"
+        model.upsertMessage(msg("a1", "assistant", cost = 0.25, tokens = TokensDto(200, 100, 0, 0, 0)))
+
+        assertNull(model.header.cost)
+        assertEquals(300L, model.header.context?.tokens)
+
+        model.setDollarsVisible(true)
+        assertEquals(0.25, model.header.cost)
+
+        model.setDollarsVisible(false)
+        assertNull(model.header.cost)
+        assertEquals(300L, model.header.context?.tokens)
     }
 
     fun `test header snapshot uses last assistant tokens and model limit`() {
@@ -1210,18 +1247,6 @@ class SessionModelTest : BasePlatformTestCase() {
         assertEquals(1000L, model.header.context?.limit)
         assertEquals(200L, model.header.context?.output)
         assertEquals(200L, model.header.tokens?.input)
-    }
-
-    fun `test header snapshot tracks todo summary`() {
-        model.upsertMessage(msg("a1", "assistant"))
-        model.setTodos(listOf(
-            TodoDto("Write tests", "completed", "high"),
-            TodoDto("Ship it", "pending", "medium"),
-        ))
-
-        assertEquals(2, model.header.todos.total)
-        assertEquals(1, model.header.todos.completed)
-        assertEquals("Write tests", model.header.todos.items[0].content)
     }
 
     fun `test header snapshot tracks session title and timeline`() {
@@ -1298,6 +1323,46 @@ class SessionModelTest : BasePlatformTestCase() {
         model.clear()
         assertFalse(model.header.visible)
         assertNull(model.header.cost)
+    }
+
+    fun `test optimistic user prompt is replaced without duplicating its text`() {
+        val dto = msg("u1", "user")
+        val optimistic = PartDto(
+            id = "prt_optimistic_u1_0",
+            sessionID = "ses",
+            messageID = "u1",
+            type = "text",
+            text = "hello",
+        )
+        model.addOptimisticUser(dto, listOf(optimistic))
+
+        assertTrue(model.isOptimistic("u1"))
+        assertEquals("hello", (model.content("u1", "prt_optimistic_u1_0") as Text).content.toString())
+
+        model.upsertMessage(dto)
+        model.updateContent("u1", part("p1", "u1", "text", text = "hello"))
+
+        assertFalse(model.isOptimistic("u1"))
+        val texts = model.message("u1")!!.parts.values.filterIsInstance<Text>()
+        assertEquals(listOf("hello"), texts.map { it.content.toString() })
+        assertEquals(listOf("p1"), model.message("u1")!!.parts.keys.toList())
+    }
+
+    fun `test failed optimistic prompt can be removed`() {
+        model.addOptimisticUser(msg("u1", "user"), listOf(part("p1", "u1", "text", text = "hello")))
+
+        model.removeOptimistic("u1")
+
+        assertNull(model.message("u1"))
+    }
+
+    fun `test server-assigned message id replaces a matching optimistic prompt`() {
+        model.addOptimisticUser(msg("u1", "user"), listOf(part("p1", "u1", "text", text = "hello")))
+        model.upsertMessage(msg("u2", "user"))
+        model.updateContent("u2", part("p2", "u2", "text", text = "hello"))
+
+        assertNull(model.message("u1"))
+        assertEquals("hello", (model.content("u2", "p2") as Text).content.toString())
     }
 
     private fun msg(id: String, role: String, cost: Double? = null, tokens: TokensDto? = null) = MessageDto(

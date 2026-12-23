@@ -1,6 +1,7 @@
 package ai.kilocode.client
 
 import com.intellij.notification.Notification
+import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUiKind
@@ -56,6 +57,48 @@ class KiloNotificationsTest : BasePlatformTestCase() {
         assertEquals(listOf("Retry"), note.actions.map { it.templateText })
         perform(note.actions.single(), note)
         assertTrue(called)
+    }
+
+    fun `test warning notification with an action reports the warning type and invokes the action`() {
+        var called = false
+        val note = notifications {
+            KiloNotifications.warning(project, "Title", "Body", "Open settings") { called = true }
+        }.single()
+
+        assertEquals("Title", note.title)
+        assertEquals("Body", note.content)
+        assertEquals(listOf("Open settings"), note.actions.map { it.templateText })
+        assertEquals(
+            com.intellij.notification.NotificationType.WARNING,
+            note.type,
+        )
+        perform(note.actions.single(), note)
+        assertTrue(called)
+    }
+
+    fun `test pending notification accepts retries only until its owner expires it`() {
+        val calls = mutableListOf<Notification>()
+        val note = notifications {
+            KiloNotifications.pending(project, "Title", "Body", "Cancel") { calls += it }
+        }.single()
+
+        assertEquals("Kilo Code", note.groupId)
+        assertEquals(NotificationType.INFORMATION, note.type)
+        val action = note.actions.single()
+        perform(action, note)
+        assertFalse(note.isExpired)
+        perform(action, note)
+        note.expire()
+        perform(action, note)
+        assertEquals(listOf(note, note), calls)
+    }
+
+    fun `test ordinary info actions still expire on click`() {
+        val note = notifications {
+            KiloNotifications.info(project, "Title", "Body", "Open") {}
+        }.single()
+        perform(note.actions.single(), note)
+        assertTrue(note.isExpired)
     }
 
     private fun perform(action: AnAction, notification: Notification) {

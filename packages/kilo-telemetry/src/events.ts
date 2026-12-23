@@ -55,4 +55,5 @@ export enum TelemetryEvent {
 
   // Errors
   ERROR = "Error",
+  CLIENT_FAILURE = "client_flow_failed",
 }

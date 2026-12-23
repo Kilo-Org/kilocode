@@ -1,65 +1,54 @@
-import type { ExtensionMessage, QuestionRequest, WebviewMessage } from "../types/messages"
-
-type Alert = { sessionID: string; limit: number }
+import { createSignal } from "solid-js"
+import type { ExtensionMessage, QuestionRequest, SessionCostAlertMessage, WebviewMessage } from "../types/messages"
 
 export function createCostAlertHandler(
   postMessage: (msg: WebviewMessage) => void,
-  handleQuestionRequest: (request: QuestionRequest) => void,
-  handleQuestionResolved: (id: string) => void,
   t: (key: string, params?: Record<string, string | number | boolean>) => string,
+  visible: (alert: SessionCostAlertMessage) => boolean,
 ) {
-  const costAlerts = new Map<string, Alert>()
+  const [alerts, setAlerts] = createSignal<SessionCostAlertMessage[]>([])
 
-  function handleMessage(message: ExtensionMessage): boolean {
+  function handleMessage(message: ExtensionMessage) {
     if (message.type === "sessionCostAlert") {
-      const id = crypto.randomUUID()
-      costAlerts.set(id, { sessionID: message.sessionID, limit: message.limit })
-      const params = { limit: `$${message.limit.toFixed(2)}`, cost: message.cost }
-      handleQuestionRequest({
-        id,
-        sessionID: message.sessionID,
-        autoSubmit: true,
-        dismissResponse: "continue",
-        rejectLabel: t("session.costAlert.stop"),
-        tone: "warning",
-        questions: [
-          {
-            header: t("session.costAlert.header"),
-            question: t("session.costAlert.question", params),
-            custom: false,
-            options: [{ label: t("session.costAlert.continue"), description: "" }],
-          },
-        ],
-      })
-      return true
+      setAlerts((all) => [...all.filter((alert) => alert.sessionID !== message.sessionID), message])
     }
     if (message.type === "sessionCostAlertResolved") {
-      costAlerts.forEach((a, id) => {
-        if (a.sessionID === message.sessionID && a.limit === message.limit) {
-          costAlerts.delete(id)
-          handleQuestionResolved(id)
-        }
-      })
-      return true
+      setAlerts((all) => all.filter((alert) => alert.alertID !== message.alertID))
     }
-    return false
   }
 
-  function reply(id: string, response: "continue" | "stop"): boolean {
-    const alert = costAlerts.get(id)
+  function questions(): QuestionRequest[] {
+    return alerts().map((alert) => ({
+      id: alert.alertID,
+      sessionID: alert.sessionID,
+      autoSubmit: true,
+      dismissResponse: "continue",
+      rejectLabel: t("session.costAlert.stop"),
+      tone: "warning",
+      questions: [
+        {
+          header: t("session.costAlert.header"),
+          question: visible(alert)
+            ? t("session.costAlert.question", { limit: `$${alert.limit.toFixed(2)}`, cost: alert.cost })
+            : t("session.costAlert.question.hidden"),
+          custom: false,
+          options: [{ label: t("session.costAlert.continue"), description: "" }],
+        },
+      ],
+    }))
+  }
+
+  function reply(alertID: string, response: "continue" | "stop"): boolean {
+    const alert = alerts().find((item) => item.alertID === alertID)
     if (!alert) return false
-    postMessage({ type: "sessionCostAlertResponse", sessionID: alert.sessionID, limit: alert.limit, response })
+    postMessage({ type: "sessionCostAlertResponse", sessionID: alert.sessionID, alertID, response })
     return true
   }
 
   function close(id: string, dismiss: (id: string) => void) {
-    if (costAlerts.has(id)) {
-      costAlerts.delete(id)
-      handleQuestionResolved(id)
-      return
-    }
+    if (alerts().some((alert) => alert.alertID === id)) return setAlerts((all) => all.filter((a) => a.alertID !== id))
     dismiss(id)
   }
 
-  return { handleMessage, reply, close }
+  return { handleMessage, questions, reply, close }
 }

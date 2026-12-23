@@ -26,6 +26,7 @@ export const GettingStartedNav: NavSection[] = [
           { href: "/getting-started/settings/auto-approving-actions", children: "Auto-Approving Actions" },
           { href: "/getting-started/settings/sandboxing", children: "Sandboxing" },
           { href: "/getting-started/settings/notifications", children: "Notifications" },
+          { href: "/getting-started/settings/product-telemetry", children: "Product Telemetry and Crash Reports" },
           { href: "/getting-started/settings/keep-awake", children: "Keep Awake" },
         ],
       },
@@ -55,6 +56,10 @@ export const GettingStartedNav: NavSection[] = [
         children: "Migrating from Cursor",
       },
       {
+        href: "/getting-started/restore-v1",
+        children: "Go Back to Kilo v1",
+      },
+      {
         href: "/getting-started/troubleshooting",
         children: "Troubleshooting",
         subLinks: [
@@ -68,6 +73,7 @@ export const GettingStartedNav: NavSection[] = [
         href: "/getting-started/using-docs-with-agents",
         children: "Using Docs with Agents",
       },
+      { href: "/community", children: "Community Projects" },
     ],
   },
 ]

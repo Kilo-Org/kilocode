@@ -50,8 +50,16 @@ data class MessageErrorDto(
     val responseBody: String? = null,
     val dataKeys: List<String> = emptyList(),
     val ref: String? = null,
+    val reason: String? = null,
 ) {
     val aborted: Boolean get() = type == ABORTED
+    val policy: Boolean get() = when (reason) {
+        "policy_invalid", "policy_unavailable", "policy_unauthorized", "policy_update_required" -> true
+        else -> false
+    }
+
+    // Only the DTO crosses the RPC boundary, not the local exception wrapping it.
+    class Refusal(val error: MessageErrorDto) : RuntimeException(error.message)
 
     companion object {
         const val ABORTED = "MessageAbortedError"
@@ -395,7 +403,12 @@ data class PermissionRequestDto(
     val fileDiffs: List<PermissionFileDiffDto> = emptyList(),
     // Verbatim skill-shell commands (metadata.commands) the prompt must display; empty for non-skill requests.
     val skillCommands: List<String> = emptyList(),
+    val managed: ManagedPermissionDto? = null,
 )
+
+// Presence requires a human even if the revision cannot be read. Zero is a valid revision.
+@Serializable
+data class ManagedPermissionDto(val revision: Long?)
 
 @Serializable
 data class PermissionRuleDecisionDto(
@@ -414,7 +427,7 @@ data class ToolRefDto(
 data class PermissionReplyDto(
     val reply: String,
     val message: String? = null,
-    // Set when a human answered the prompt; the CLI ignores machine approvals of skill-shell batches.
+    // Only a human answering the card can authorize a one-time interactive reply.
     val interactive: Boolean = false,
 )
 

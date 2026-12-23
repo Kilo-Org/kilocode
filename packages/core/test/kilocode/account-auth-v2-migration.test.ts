@@ -42,7 +42,7 @@ const auth = Effect.acquireRelease(
 )
 
 describe("Credential auth-v2 migration", () => {
-  it.live("imports every account with the active account ordered last", () =>
+  it.live("keeps imported legacy Kilo accounts unreadable through the managed store", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
@@ -91,14 +91,9 @@ describe("Credential auth-v2 migration", () => {
                 }
               }).pipe(Effect.provide(layer(tmp.path)))
 
-              expect(result.all.map((item) => item.label)).toEqual(["first", "second"])
-              expect(result.list.length).toBe(2)
-              const active = result.list.at(-1)
-              expect(active?.value.type).toBe("oauth")
-              if (active?.value.type === "oauth") {
-                expect(active.value.access).toBe("access-second")
-                expect(active.value.metadata?.accountID).toBe("org-second")
-              }
+              // The managed client never reads a legacy Kilo bearer, even after the import migration.
+              expect(result.all).toEqual([])
+              expect(result.list).toEqual([])
             }),
           ),
         ),
@@ -106,7 +101,7 @@ describe("Credential auth-v2 migration", () => {
     ),
   )
 
-  it.live("repairs an active-only v2 import without duplicating the active account", () =>
+  it.live("repairs an active-only v2 import without exposing the active account", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
@@ -188,8 +183,7 @@ describe("Credential auth-v2 migration", () => {
                   .get()
               }).pipe(Effect.provide(database))
 
-              expect(result.map((item) => item.label)).toEqual(["first", "second"])
-              expect(result.filter((item) => item.label === "second")).toHaveLength(1)
+              expect(result).toEqual([])
               expect(repaired).toBeDefined()
             }),
           ),

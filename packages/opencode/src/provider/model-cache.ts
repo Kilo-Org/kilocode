@@ -15,7 +15,7 @@ import { httpClient } from "@opencode-ai/core/effect/app-node-platform" // kiloc
 
 type Models = Provider["models"]
 type KiloOptions = NonNullable<Parameters<typeof fetchKiloModels>[0]>
-type Options = { -readonly [K in keyof KiloOptions]?: KiloOptions[K] } & { apiKey?: string }
+type Options = { -readonly [K in keyof KiloOptions]?: KiloOptions[K] } & { apiKey?: string; policyStamp?: string }
 type Failure = NonNullable<KiloModelsResult["error"]>
 type Result = { readonly models: Models; readonly error?: Failure }
 type View = { models?: Models; timestamp?: number; empty?: boolean }
@@ -167,11 +167,13 @@ export const layer: Layer.Layer<
     }
 
     const load = Effect.fn("ModelCache.load")(function* (providerID: string, options: Options) {
-      if (providerID === "kilo" && !compatible(options)) return { models: {}, error: { kind: "schema" as const } }
+      if (providerID === "kilo" && !options.memberOnly && !compatible(options))
+        return { models: {}, error: { kind: "schema" as const } }
       return yield* fetchModels(providerID, options)
     })
 
     const resolve = Effect.fn("ModelCache.resolve")(function* (providerID: string, options: Options) {
+      if (options.memberOnly) return options
       const resolved = yield* authOptions(providerID).pipe(
         Effect.catchCause((cause) =>
           Effect.sync(() => {
@@ -185,7 +187,13 @@ export const layer: Layer.Layer<
 
     const key = (providerID: string, options?: Options) => {
       if (providerID === "kilo") {
-        return JSON.stringify([providerID, options?.baseURL, options?.kilocodeOrganizationId, options?.kilocodeToken])
+        return JSON.stringify([
+          providerID,
+          options?.baseURL,
+          options?.kilocodeOrganizationId,
+          options?.kilocodeToken,
+          options?.policyStamp,
+        ])
       }
       if (providerID === "apertis") return JSON.stringify([providerID, options?.baseURL, options?.apiKey])
       return providerID
@@ -298,7 +306,8 @@ export const layer: Layer.Layer<
     const fetch = Effect.fn("ModelCache.fetch")(function* (providerID: string, options?: Options) {
       const entry = yield* cell(providerID, options)
       selected.set(providerID, entry)
-      const cached = active.get(providerID) === entry ? yield* get(providerID) : undefined
+      const fresh = !entry.options.memberOnly || (entry.cached?.expires ?? 0) > Date.now()
+      const cached = fresh && active.get(providerID) === entry ? yield* get(providerID) : undefined
       if (cached) {
         if (entry.cached) yield* recover(entry, entry.cached.result)
         return cached

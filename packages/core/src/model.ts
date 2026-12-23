@@ -17,6 +17,11 @@ export type Capabilities = Model.Capabilities
 
 export const Cost = Model.Cost
 
+// kilocode_change start
+export const Fact = Model.Fact
+export type Fact = Model.Fact
+// kilocode_change end
+
 export const Ref = Model.Ref
 export type Ref = typeof Ref.Type
 
