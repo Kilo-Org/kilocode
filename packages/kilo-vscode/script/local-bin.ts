@@ -2,7 +2,7 @@
 import { $ } from "bun"
 import { createHash } from "node:crypto"
 import { join, relative, dirname, basename } from "node:path"
-import { chmodSync, statSync, rmSync, readdirSync, existsSync } from "node:fs"
+import { chmodSync, copyFileSync, statSync, rmSync, readdirSync, existsSync, mkdirSync } from "node:fs"
 import {
   copyKiloSandboxWorker,
   copySandboxResources,
@@ -17,6 +17,46 @@ import { currentFfmpegTarget, ensureFfmpegForTarget } from "./ffmpeg-helper"
 
 const forceRebuild = process.argv.includes("--force")
 const compiledOnly = process.argv.includes("--compiled")
+
+type StagedTarget = { os: "darwin" | "linux" | "win32"; arch: "x64" | "arm64" }
+
+function parseTarget(raw: string): StagedTarget {
+  const value = raw.trim().replace(/^cli-/, "")
+  const parts = value.split("-")
+  if (parts.length !== 2) throw new Error(`Invalid CLI target "${raw}"; expected <os>-<arch> such as linux-arm64`)
+  const [os, arch] = parts
+  if (os !== "darwin" && os !== "linux" && os !== "windows" && os !== "win32") {
+    throw new Error(`Invalid CLI target "${raw}"; expected os darwin, linux, or windows`)
+  }
+  if (arch !== "x64" && arch !== "arm64") {
+    throw new Error(`Invalid CLI target "${raw}"; expected arch x64 or arm64`)
+  }
+  return { os: os === "windows" || os === "win32" ? "win32" : os, arch }
+}
+
+function readTargetOption(): { target?: StagedTarget; error?: string } {
+  const args = process.argv.slice(2)
+  const index = args.findIndex((arg) => arg === "--target" || arg.startsWith("--target="))
+  const raw = (() => {
+    if (index < 0) return process.env.KILO_LOCAL_BIN_TARGET?.trim() || undefined
+    const arg = args[index]
+    if (arg === "--target") {
+      const next = args[index + 1]
+      if (!next || next.startsWith("--")) return ""
+      return next
+    }
+    return arg.slice("--target=".length)
+  })()
+  if (raw === undefined) return {}
+  if (!raw) return { error: "--target requires a value such as linux-arm64" }
+  try {
+    return { target: parseTarget(raw) }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+const requested = readTargetOption()
 
 /**
  * Ensures the VS Code extension has a CLI binary at `packages/kilo-vscode/bin/kilo`.
@@ -38,7 +78,10 @@ const sandboxDir = join(packagesDir, "kilo-sandbox")
 const rootFile = join(repoDir, "package.json")
 
 const targetBinDir = join(kiloVscodeDir, "bin")
-const binName = process.platform === "win32" ? "kilo.exe" : "kilo"
+const binName =
+  (requested.target?.os ?? (process.platform === "win32" ? "win32" : process.platform)) === "win32"
+    ? "kilo.exe"
+    : "kilo"
 const targetBinPath = join(targetBinDir, binName)
 const versionFile = join(kiloVscodeDir, "node_modules", ".kilo-cli-version")
 
@@ -183,8 +226,17 @@ async function writeVersion(kind: "compiled" | "wrapper") {
 }
 
 function platformTag(): string {
+  if (requested.target) {
+    const os = requested.target.os === "win32" ? "windows" : requested.target.os
+    return `cli-${os}-${requested.target.arch}`
+  }
   const os = process.platform === "win32" ? "windows" : process.platform
   return `cli-${os}-${process.arch}`
+}
+
+function targetBuildName(): string {
+  const os = requested.target?.os === "win32" ? "windows" : (requested.target?.os ?? process.platform)
+  return `${os}-${requested.target?.arch ?? process.arch}`
 }
 
 async function findKiloBinaryInOpencodeDist(): Promise<string | null> {
@@ -283,10 +335,13 @@ async function bundleKiloSandboxWorker() {
 }
 
 async function ensureLocalHelpers() {
-  await ensureFfmpegForTarget(currentFfmpegTarget(), targetBinDir)
+  const ffmpegTarget = requested.target ? `${requested.target.os}-${requested.target.arch}` : currentFfmpegTarget()
+  await ensureFfmpegForTarget(ffmpegTarget, targetBinDir)
   if (process.env.KILO_SKIP_BUNDLED_BWRAP === "1") return
   if (await sanitizeSandboxResources(targetBinDir, true)) return
-  await ensureBwrapForTarget(currentBwrapTarget())
+  const bwrapTarget = requested.target ? `${requested.target.os}-${requested.target.arch}` : currentBwrapTarget()
+  if (bwrapTarget !== currentBwrapTarget()) return
+  await ensureBwrapForTarget(bwrapTarget)
 }
 
 async function writeSourceWrapper() {
@@ -316,7 +371,37 @@ async function writeSourceWrapper() {
   )
 }
 
+async function stageRequestedTarget() {
+  if (!requested.target) return
+  const tag = platformTag()
+  const source = join(opencodeDir, "dist", "@kilocode", tag, "bin", binName)
+  if (!existsSync(source)) {
+    throw new Error(
+      `No prebuilt ${tag} CLI binary at ${relative(kiloVscodeDir, source)}. Build it first with "bun run script/build.ts --target=${targetBuildName()}" in packages/opencode.`,
+    )
+  }
+  if (!hasTreeSitterResources(source) || !hasKiloSandboxWorker(source)) {
+    throw new Error(
+      `Prebuilt ${tag} CLI binary at ${relative(kiloVscodeDir, source)} is missing resources. Rebuild it with "bun run script/build.ts --target=${targetBuildName()}" in packages/opencode.`,
+    )
+  }
+  log(`Staging CLI binary for ${tag}`)
+  mkdirSync(targetBinDir, { recursive: true })
+  rmSync(targetBinPath, { force: true })
+  copyFileSync(source, targetBinPath)
+  chmodSync(targetBinPath, 0o755)
+  await copyTreeSitterResources(source, targetBinPath)
+  await copySandboxResources(source, targetBinPath)
+  await copyKiloSandboxWorker(source, targetBinPath)
+  await ensureLocalHelpers()
+  await writeVersion("compiled")
+  log(`Copied CLI binary from ${relative(packagesDir, source)} -> ${relative(kiloVscodeDir, targetBinPath)}`)
+}
+
 async function main() {
+  if (requested.error) throw new Error(requested.error)
+  await stageRequestedTarget()
+  if (requested.target) return
   for (const file of [join(targetBinDir, ".cli-version"), join(targetBinDir, ".ffmpeg-target")]) {
     rmSync(file, { force: true })
   }

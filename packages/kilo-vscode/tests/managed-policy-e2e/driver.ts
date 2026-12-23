@@ -1,0 +1,262 @@
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, dirname, join } from "node:path"
+import { parseSelector } from "@kilocode/kilo-e2e/managed-policy/selector"
+import { SetupError } from "./errors"
+import { installArgs } from "./launch"
+import {
+  buildReport,
+  errorExitCode,
+  exitCode,
+  summaryLines,
+  summaryObject,
+  writeReports,
+  type CaseResult,
+} from "./report"
+import { resolveSelection } from "./selection"
+import { command, runSelection, type Runtime } from "./suite"
+
+function env(name: string): string {
+  const value = process.env[name]
+  if (!value) throw new SetupError(`Missing container environment variable ${name}`)
+  return value
+}
+
+function sha256File(file: string): string {
+  return createHash("sha256").update(readFileSync(file)).digest("hex")
+}
+
+async function stopProcess(proc: Bun.Subprocess | undefined, name: string, failures: string[]) {
+  if (!proc) return
+  let exited = false
+  const done = proc.exited.then(() => {
+    exited = true
+  })
+  try {
+    if (!exited) {
+      proc.kill("SIGTERM")
+      await Promise.race([done, Bun.sleep(3_000)])
+      if (!exited) {
+        proc.kill("SIGKILL")
+        await Promise.race([done, Bun.sleep(2_000)])
+      }
+    }
+    if (!exited) failures.push(`${name} process did not exit`)
+  } catch (error) {
+    failures.push(`${name} cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+async function startDisplay(display: string, failures: string[]) {
+  const xvfb = Bun.spawn(["Xvfb", display, "-screen", "0", "1440x900x24", "-nolisten", "tcp", "-ac"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  })
+  let xvfbExited = false
+  void xvfb.exited.then(() => {
+    xvfbExited = true
+  })
+  const deadline = Date.now() + 15_000
+  let ready = false
+  while (Date.now() < deadline) {
+    if (xvfbExited) throw new SetupError(`Xvfb exited before ${display} was ready`)
+    const probe = await command("xdpyinfo", ["-display", display], { allowFailure: true })
+    if (probe.exit === 0) {
+      ready = true
+      break
+    }
+    await Bun.sleep(200)
+  }
+  if (!ready) {
+    await stopProcess(xvfb, "Xvfb", failures)
+    throw new SetupError(`Xvfb did not serve display ${display}`)
+  }
+  const openbox = Bun.spawn(["openbox"], {
+    env: { ...process.env, DISPLAY: display },
+    stdout: "ignore",
+    stderr: "ignore",
+  })
+  const openboxStatus = await Promise.race([openbox.exited.then(() => "exited"), Bun.sleep(400).then(() => "running")])
+  if (openboxStatus === "exited") {
+    await stopProcess(xvfb, "Xvfb", failures)
+    throw new SetupError(`Openbox exited before managing display ${display}`)
+  }
+  return {
+    async stop() {
+      await stopProcess(openbox, "Openbox", failures)
+      await stopProcess(xvfb, "Xvfb", failures)
+    },
+  }
+}
+
+async function main(): Promise<number> {
+  const artifactsDir = process.env.KILO_E2E_ARTIFACTS || "/artifacts"
+  const hostArtifacts = env("KILO_E2E_HOST_ARTIFACTS")
+  const vsix = env("KILO_E2E_VSIX")
+  const cli = env("KILO_E2E_CLI")
+  const seed = env("KILO_E2E_SEED")
+  const driverDir = env("KILO_E2E_DRIVER_DIR")
+  const expectedCliSha = env("KILO_E2E_EXPECTED_CLI_SHA")
+  const expectedVsixSha = env("KILO_E2E_EXPECTED_VSIX_SHA")
+  const expectedVscodeVersion = env("KILO_E2E_EXPECTED_VSCODE_VERSION")
+  const expectedVscodeCommit = env("KILO_E2E_EXPECTED_VSCODE_COMMIT")
+  const commit = env("KILO_E2E_COMMIT")
+  const allowBlocked = process.env.KILO_E2E_ALLOW_BLOCKED === "1"
+  const platform = process.env.KILO_E2E_TARGET || `${process.platform}-${process.arch}`
+  const executable = process.env.KILO_E2E_VSCODE_BIN || "/opt/vscode/code"
+  const vscodeCli = process.env.KILO_E2E_VSCODE_CLI || "/opt/vscode/bin/code"
+  const display = process.env.DISPLAY || ":99"
+  const selectors = (() => {
+    const raw = process.env.KILO_E2E_SELECTORS?.trim()
+    if (!raw) return []
+    try {
+      return parseSelector(raw)
+    } catch (error) {
+      throw new SetupError(error instanceof Error ? error.message : String(error))
+    }
+  })()
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new SetupError(`Invalid commit provenance: ${commit}`)
+  const selection = resolveSelection(selectors)
+
+  for (const [label, path] of [
+    ["VS Code executable", executable],
+    ["VS Code CLI", vscodeCli],
+    ["CLI binary", cli],
+    ["VSIX", vsix],
+    ["seed bundle", seed],
+  ] as const) {
+    if (!existsSync(path)) throw new SetupError(`${label} not found in container: ${path}`)
+  }
+  const mcpFixture = process.env.KILO_STDIO_MCP_FIXTURE || join(driverDir, "mcp-lifecycle-stdio.js")
+  if (!existsSync(mcpFixture)) throw new SetupError(`MCP fixture bundle not found in container: ${mcpFixture}`)
+
+  const vsixDigest = sha256File(vsix)
+  if (vsixDigest !== expectedVsixSha) {
+    throw new SetupError(`Mounted VSIX digest ${vsixDigest} does not match expected ${expectedVsixSha}`)
+  }
+  const cliDigest = sha256File(cli)
+  if (cliDigest !== expectedCliSha) {
+    throw new SetupError(`Mounted CLI digest ${cliDigest} does not match expected ${expectedCliSha}`)
+  }
+  const cliVersionResult = await command(cli, ["--version"])
+  const cliVersion = cliVersionResult.stdout.trim().split("\n")[0] ?? ""
+  if (!cliVersion) throw new SetupError("CLI --version returned no version")
+
+  const cliData = join(tmpdir(), "kmp-vscode-cli-data")
+  mkdirSync(cliData, { recursive: true })
+  const vscodeVersionResult = await command(vscodeCli, ["--no-sandbox", `--user-data-dir=${cliData}`, "--version"])
+  const vscodeLines = vscodeVersionResult.stdout.trim().split("\n")
+  const vscodeVersion = vscodeLines[0] ?? ""
+  const vscodeCommit = vscodeLines[1] ?? ""
+  if (vscodeVersion !== expectedVscodeVersion) {
+    throw new SetupError(`VS Code version ${vscodeVersion || "(empty)"} does not match pinned ${expectedVscodeVersion}`)
+  }
+  if (vscodeCommit !== expectedVscodeCommit) {
+    throw new SetupError(`VS Code commit ${vscodeCommit || "(empty)"} does not match pinned ${expectedVscodeCommit}`)
+  }
+  const vscodeDigest = sha256File(executable)
+  const archiveFile = join(dirname(executable), "archive.sha256")
+  if (!existsSync(archiveFile)) throw new SetupError(`VS Code archive checksum file not found at ${archiveFile}`)
+  const archiveDigest = readFileSync(archiveFile, "utf8").trim()
+  if (!/^[0-9a-f]{64}$/.test(archiveDigest))
+    throw new SetupError(`VS Code archive checksum is invalid: ${archiveDigest}`)
+
+  process.env.DISPLAY = display
+  process.env.KILO_STDIO_MCP_FIXTURE = mcpFixture
+  const cleanupFailures: string[] = []
+  const controller = new AbortController()
+  const state = { interrupted: false }
+  const onSignal = () => {
+    state.interrupted = true
+    controller.abort()
+  }
+  process.on("SIGINT", onSignal)
+  process.on("SIGTERM", onSignal)
+
+  const sessionRoot = mkdtempSync(join(tmpdir(), "kmp-docker-"))
+  const extensions = join(sessionRoot, "extensions")
+  const installData = join(sessionRoot, "install-data")
+  mkdirSync(extensions, { recursive: true })
+  mkdirSync(installData, { recursive: true })
+
+  const logs: string[] = []
+  let results: CaseResult[] = []
+  let displayHandle: Awaited<ReturnType<typeof startDisplay>> | undefined
+  try {
+    displayHandle = await startDisplay(display, cleanupFailures)
+    await command(vscodeCli, ["--no-sandbox", ...installArgs({ vsix, extensions, userData: installData })])
+    const installed = readdirSync(extensions).find((name) => name.startsWith("kilocode.kilo-code-"))
+    if (!installed) throw new SetupError("VS Code did not install the Kilo Code extension")
+    const embedded = join(extensions, installed, "bin", "kilo")
+    if (!existsSync(embedded)) throw new SetupError(`Installed extension is missing its Linux CLI at ${embedded}`)
+    const embeddedDigest = sha256File(embedded)
+    if (embeddedDigest !== expectedCliSha) {
+      throw new SetupError(`Installed extension CLI digest ${embeddedDigest} does not match expected ${expectedCliSha}`)
+    }
+    console.log(`[policy-e2e] packaged extension installed (${installed})`)
+    const runtime: Runtime = {
+      artifactDir: artifactsDir,
+      reportDir: hostArtifacts,
+      executable,
+      cli,
+      extensions,
+      seed: { command: "bun", args: [seed] },
+      headless: true,
+      signal: controller.signal,
+      logs,
+      cleanupFailures,
+    }
+    results = await runSelection(selection, runtime)
+  } finally {
+    await displayHandle?.stop()
+    try {
+      rmSync(sessionRoot, { recursive: true, force: true })
+    } catch (error) {
+      cleanupFailures.push(`Container temp cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    process.off("SIGINT", onSignal)
+    process.off("SIGTERM", onSignal)
+  }
+
+  const cleanup = cleanupFailures.length
+    ? { status: "failed" as const, detail: cleanupFailures.join("; ") }
+    : { status: "clean" as const }
+  const displayPaths = {
+    report: join(hostArtifacts, "report.json"),
+    results: join(hostArtifacts, "results.json"),
+  }
+  const report = buildReport({
+    commit,
+    platform,
+    versions: { vscode: vscodeVersion, vscodeCommit, cli: cliVersion, bun: Bun.version },
+    digests: { vsix: vsixDigest, cli: cliDigest, vscode: vscodeDigest, vscodeArchive: archiveDigest },
+    selector: selection.tokens,
+    results,
+    directory: hostArtifacts,
+    report: displayPaths.report,
+    logs,
+    vsix: join(hostArtifacts, basename(vsix)),
+    cleanup,
+  })
+  await writeReports({ directory: artifactsDir, report })
+  for (const line of summaryLines(report, displayPaths)) console.log(line)
+  console.log(JSON.stringify(summaryObject(report, displayPaths)))
+  if (!results.length) console.error("Managed policy E2E ran no scenarios")
+  else if (report.counts.failed > 0) console.error(`Managed policy E2E failed: ${report.counts.failed} scenario(s)`)
+  else if (report.counts.blocked > 0 && !allowBlocked) {
+    console.error(
+      `Managed policy E2E blocked: ${report.counts.blocked} scenario(s). Set KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1 to allow blocked cases.`,
+    )
+  }
+  return exitCode(report, { allowBlocked, interrupted: state.interrupted })
+}
+
+main()
+  .then((code) => {
+    process.exitCode = code
+  })
+  .catch((error) => {
+    console.error(`[policy-e2e] ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = errorExitCode(error)
+  })

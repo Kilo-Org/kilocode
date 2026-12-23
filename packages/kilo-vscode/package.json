@@ -1273,7 +1273,7 @@
     "lint": "eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint src webview-ui",
     "test": "vscode-test",
     "test:unit": "bun test tests/unit/ --dots",
-    "test:managed-policy-e2e": "bun tests/managed-policy-e2e/run.ts",
+    "test:managed-policy-e2e": "bun script/managed-policy-e2e.ts",
     "rebuild-sdk": "bun run --cwd ../sdk/js build",
     "storybook": "storybook dev -p 6007",
     "build-storybook": "storybook build -o storybook-static",
