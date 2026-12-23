@@ -10185,7 +10185,7 @@ export class SessionHost extends HeyApiClient {
    */
   public listWorkspaceEnvironments<ThrowOnError extends boolean = false>(
     parameters: {
-      organizationID?: SessionHostOrganizationId
+      organizationID?: string
       personal?: "true"
       primaryRepo: string
       page?: string

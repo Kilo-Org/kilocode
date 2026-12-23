@@ -20642,7 +20642,7 @@ export type SessionHostListWorkspaceEnvironmentsData = {
   body?: never
   path?: never
   query: {
-    organizationID?: SessionHostOrganizationId
+    organizationID?: string
     personal?: "true"
     primaryRepo: string
     page?: string

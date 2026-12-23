@@ -53,7 +53,8 @@ const fixture = contract as unknown as Fixture
 
 type State = {
   list: "ok" | "absent" | "version" | "invalid"
-  fail?: ErrorCase
+  listFail?: ErrorCase
+  createFail?: ErrorCase
   creates: number
   leaks: boolean
 }
@@ -125,7 +126,7 @@ function harness() {
 
       if (url.pathname === "/trpc/listHostedWorkspaceEnvironments") {
         if (state.list === "absent") return Response.json({ error: "NOT_FOUND" }, { status: 404 })
-        if (state.fail) return reject(state.fail)
+        if (state.listFail) return reject(state.listFail)
         if (state.list === "version") return envelope({ hostedEnvironmentsVersion: 2, environments: [] })
         if (state.list === "invalid") {
           return envelope({ hostedEnvironmentsVersion: 1, environments: [{ nope: true }] })
@@ -135,7 +136,7 @@ function harness() {
 
       if (url.pathname === "/trpc/createHostedWorkspace") {
         state.creates += 1
-        if (state.fail) return reject(state.fail)
+        if (state.createFail) return reject(state.createFail)
         const input = Object(JSON.parse(body))
         return envelope({
           workspaceId: WORKSPACE,
@@ -277,6 +278,7 @@ it.effect("rejects mismatched, invalid and conflicting scopes before dispatching
       ).toMatchObject({ code: "organization_mismatch", status: 409, retryable: false })
       for (const input of [
         { ...listInput, personal: true as const },
+        { ...listInput, organizationID: "not-a-uuid" },
         { ...listInput, primaryRepo: `https://github.com/${PRIMARY}` },
         { ...listInput, page: 0 },
         { ...listInput, page: 101 },
@@ -421,30 +423,36 @@ it.effect("preserves every typed Cloud v7 environment failure with its status", 
     Effect.gen(function* () {
       for (const error of fixture.errors) {
         app.state.list = "ok"
-        app.state.fail = error
+        app.state.createFail = error
         const expected = workspaceEnvironmentFailure(error.message as Parameters<typeof workspaceEnvironmentFailure>[0])
+        const before = app.calls.filter((call) => call.path === "/trpc/createHostedWorkspace").length
         expect(yield* cloud.createWorkspace(createInput).pipe(Effect.flip)).toMatchObject({
           code: expected.code,
           reason: error.message,
           status: statuses[error.code],
           retryable: expected.retryable,
         })
+        expect(app.calls.filter((call) => call.path === "/trpc/createHostedWorkspace")).toHaveLength(before + 1)
       }
-      app.state.fail = fixture.errors[0]
+      app.state.createFail = undefined
+      app.state.listFail = fixture.errors[0]
       expect(yield* cloud.listWorkspaceEnvironments!(listInput).pipe(Effect.flip)).toMatchObject({
         reason: fixture.errors[0].message,
         status: 400,
       })
+      app.state.listFail = undefined
       for (const [message, retryable] of [
         ["creation_in_progress", true],
         ["operation_key_reuse_mismatch", false],
       ] as const) {
-        app.state.fail = { code: "CONFLICT", message }
+        app.state.createFail = { code: "CONFLICT", message }
+        const before = app.calls.filter((call) => call.path === "/trpc/createHostedWorkspace").length
         expect(yield* cloud.createWorkspace(createInput).pipe(Effect.flip)).toMatchObject({
           code: message,
           status: 409,
           retryable,
         })
+        expect(app.calls.filter((call) => call.path === "/trpc/createHostedWorkspace")).toHaveLength(before + 1)
       }
     }),
   ),

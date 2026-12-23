@@ -1031,7 +1031,7 @@ export const WorkspaceEnvironmentSelection = Schema.Struct({
 export type WorkspaceEnvironmentSelection = Schema.Schema.Type<typeof WorkspaceEnvironmentSelection>
 
 export const WorkspaceEnvironmentListInput = Schema.Struct({
-  organizationID: Schema.optional(OrganizationID),
+  organizationID: Schema.optional(Schema.String.check(Schema.isUUID())),
   personal: Schema.optional(Schema.Literal(true)),
   primaryRepo: GitHubRepositoryName,
   page: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),

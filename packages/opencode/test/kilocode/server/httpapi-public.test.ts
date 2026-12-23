@@ -241,6 +241,10 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       primaryRepo: true,
       page: false,
     })
+    expect(params.find((param) => param.name === "organizationID")?.schema).toMatchObject({
+      type: "string",
+      format: "uuid",
+    })
     expect(route?.requestBody).toBeUndefined()
     expect(route?.responses?.["403"]).toBeDefined()
     expect(route?.responses?.["503"]).toBeDefined()
