@@ -13,7 +13,7 @@ import {
   type ManagedPolicyReport,
   type VscodeResults,
 } from "@kilocode/kilo-e2e/managed-policy/report"
-import { RunnerError } from "./errors"
+import { RunnerError, SetupError } from "./errors"
 
 export type CaseResult = {
   id: string
@@ -108,6 +108,61 @@ export function exitCode(
   return managedPolicyExitCode(effective, { allowBlocked: options.allowBlocked, interrupted: options.interrupted })
 }
 
+export function containerExitCode(input: {
+  report?: ManagedPolicyReport
+  containerCode: number
+  interrupted: boolean
+  allowBlocked?: boolean
+}): number {
+  if (input.interrupted) return MANAGED_POLICY_EXIT_CODES.interrupted
+  if (!input.report) {
+    return input.containerCode === 0 ? MANAGED_POLICY_EXIT_CODES.failed : normalizeContainerFailure(input.containerCode)
+  }
+  const reportCode = exitCode(input.report, { allowBlocked: input.allowBlocked })
+  if (input.containerCode === 0) return reportCode
+  const failure = normalizeContainerFailure(input.containerCode)
+  if (failure === MANAGED_POLICY_EXIT_CODES.usage || failure === MANAGED_POLICY_EXIT_CODES.consent) return failure
+  return reportCode === MANAGED_POLICY_EXIT_CODES.passed ? failure : reportCode
+}
+
+function normalizeContainerFailure(code: number): number {
+  if (code === MANAGED_POLICY_EXIT_CODES.usage) return code
+  if (code === MANAGED_POLICY_EXIT_CODES.consent) return code
+  if (code === MANAGED_POLICY_EXIT_CODES.interrupted) return code
+  return MANAGED_POLICY_EXIT_CODES.failed
+}
+
+export function assertReportMatchesRun(
+  report: ManagedPolicyReport,
+  expected: { commit: string; selector: string[]; cliSha: string; vsixSha: string },
+): void {
+  if (report.client !== "vscode") {
+    throw new SetupError(`Container report client ${report.client} does not match vscode`)
+  }
+  if (report.commit !== expected.commit) {
+    throw new SetupError(`Container report commit ${report.commit ?? "(none)"} does not match ${expected.commit}`)
+  }
+  if (report.provenance.digests.cli !== expected.cliSha) {
+    throw new SetupError(
+      `Container report CLI digest ${report.provenance.digests.cli} does not match ${expected.cliSha}`,
+    )
+  }
+  if (report.provenance.digests.vsix !== expected.vsixSha) {
+    throw new SetupError(
+      `Container report VSIX digest ${report.provenance.digests.vsix} does not match ${expected.vsixSha}`,
+    )
+  }
+  const selected = report.selector
+  if (
+    selected.length !== expected.selector.length ||
+    selected.some((value, index) => value !== expected.selector[index])
+  ) {
+    throw new SetupError(
+      `Container report selector ${selected.join(", ") || "(all)"} does not match ${expected.selector.join(", ") || "(all)"}`,
+    )
+  }
+}
+
 export function errorExitCode(error: unknown): number {
   if (error instanceof DockerError) {
     return error.code === "unavailable" ? MANAGED_POLICY_EXIT_CODES.failed : MANAGED_POLICY_EXIT_CODES.usage
@@ -124,8 +179,14 @@ export function mergeCleanup(a: ManagedPolicyCleanup, b: ManagedPolicyCleanup): 
     return detail ? { status: "failed", detail } : { status: "failed" }
   }
   if (a.status === "skipped" || b.status === "skipped") {
-    const detail = a.status === "skipped" ? a.detail : b.status === "skipped" ? b.detail : undefined
-    return detail ? { status: "skipped", detail } : { status: "skipped" }
+    const details = [
+      ...new Set(
+        [a.status === "skipped" ? a.detail : undefined, b.status === "skipped" ? b.detail : undefined].filter(
+          (detail): detail is string => Boolean(detail),
+        ),
+      ),
+    ]
+    return details.length ? { status: "skipped", detail: details.join("; ") } : { status: "skipped" }
   }
   return { status: "clean" }
 }

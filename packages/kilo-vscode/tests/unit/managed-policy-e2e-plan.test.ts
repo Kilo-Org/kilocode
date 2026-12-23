@@ -1,7 +1,11 @@
 import { describe, expect, it } from "bun:test"
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { DockerError } from "@kilocode/kilo-e2e/docker"
 import { SetupError, UsageError } from "../../tests/managed-policy-e2e/errors"
 import {
+  assertDockerHost,
   assertTargetBinary,
   containerArgs,
   containerEnv,
@@ -10,6 +14,7 @@ import {
   imageBuildPlan,
   imageArgs,
   linuxBuildSteps,
+  prepareArtifactsRoot,
   resolveTarget,
   VSCODE_COMMIT,
   VSCODE_SHA256,
@@ -49,6 +54,49 @@ describe("VS Code managed-policy target selection", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(DockerError)
       expect((error as DockerError).code).toBe("plan")
+    }
+  })
+
+  it("rejects Windows hosts with a native fallback hint", () => {
+    expect(() => assertDockerHost("win32")).toThrow(UsageError)
+    try {
+      assertDockerHost("win32")
+    } catch (error) {
+      expect((error as Error).message).toContain("--native")
+    }
+    expect(() => assertDockerHost("darwin")).not.toThrow()
+    expect(() => assertDockerHost("linux")).not.toThrow()
+  })
+
+  it("validates and secures the artifact directory", () => {
+    const parent = mkdtempSync(join(tmpdir(), "kilo-artifacts-test-"))
+    try {
+      const fresh = join(parent, "fresh")
+      const resolved = prepareArtifactsRoot(fresh)
+      expect(resolved).toBe(realpathSync(fresh))
+      const stat = lstatSync(fresh)
+      expect(stat.isDirectory()).toBe(true)
+      expect(stat.mode & 0o077).toBe(0)
+
+      const existing = join(parent, "existing")
+      mkdirSync(existing)
+      chmodSync(existing, 0o755)
+      expect(prepareArtifactsRoot(existing)).toBe(realpathSync(existing))
+
+      if (process.platform !== "win32") {
+        const writable = join(parent, "writable")
+        mkdirSync(writable)
+        chmodSync(writable, 0o777)
+        expect(() => prepareArtifactsRoot(writable)).toThrow("group- or world-writable")
+
+        const target = join(parent, "target")
+        mkdirSync(target)
+        const link = join(parent, "link")
+        symlinkSync(target, link, "dir")
+        expect(() => prepareArtifactsRoot(link)).toThrow("must not be a symlink")
+      }
+    } finally {
+      rmSync(parent, { recursive: true, force: true })
     }
   })
 })
@@ -178,6 +226,10 @@ describe("VS Code Docker image and container arguments", () => {
     expect(args.slice(0, 4)).toEqual(["run", "--rm", "--init", "--name"])
     expect(args[args.indexOf("--name") + 1]).toBe("kilo-vscode-policy-test")
     expect(args[args.indexOf("--platform") + 1]).toBe("linux/arm64")
+    expect(args[args.indexOf("--network") + 1]).toBe("none")
+    expect(args).toContain("--cap-drop")
+    expect(args[args.indexOf("--cap-drop") + 1]).toBe("ALL")
+    expect(args[args.indexOf("--security-opt") + 1]).toBe("no-new-privileges")
     expect(args[args.indexOf("--user") + 1]).toBe("501:20")
     expect(args).toContain("/tmp/artifacts:/artifacts")
     expect(args).toContain("/tmp/bin:/opt/kilo/bin:ro")
@@ -189,8 +241,25 @@ describe("VS Code Docker image and container arguments", () => {
     expect(args).toContain("KILO_E2E_HOST_ARTIFACTS=/tmp/artifacts")
     expect(args).toContain("KILO_E2E_EXPECTED_VSCODE_VERSION=" + VSCODE_VERSION)
     expect(args).toContain("KILO_E2E_EXPECTED_VSCODE_COMMIT=" + VSCODE_COMMIT)
+    expect(args).toContain("KILO_E2E_EXPECTED_VSCODE_SHA=" + VSCODE_SHA256.arm64)
     expect(args).toContain("KILO_E2E_SELECTORS=BIN-01-neutral,CFG-01-byok")
     expect(args).toContain("KILO_E2E_ALLOW_BLOCKED=0")
+  })
+
+  it("passes the target-specific VS Code archive digest for amd64", () => {
+    const amd = resolveTarget("linux/amd64", "arm64")
+    const env = containerEnv({
+      target: amd,
+      hostArtifacts: "/tmp/artifacts",
+      vsix: "/tmp/artifacts/kilo-code-managed-policy.vsix",
+      cliSha: "a".repeat(64),
+      vsixSha: "b".repeat(64),
+      commit: "c".repeat(40),
+      selectors: [],
+      allowBlocked: true,
+    })
+    expect(env.KILO_E2E_EXPECTED_VSCODE_SHA).toBe(VSCODE_SHA256.x64)
+    expect(env.KILO_E2E_ALLOW_BLOCKED).toBe("1")
   })
 
   it("omits --user for rootless or userns-mapped daemons", () => {

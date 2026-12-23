@@ -3,7 +3,9 @@ import { DockerError } from "@kilocode/kilo-e2e/docker"
 import { ReportError } from "@kilocode/kilo-e2e/managed-policy/report"
 import { SetupError, UsageError } from "../../tests/managed-policy-e2e/errors"
 import {
+  assertReportMatchesRun,
   buildReport,
+  containerExitCode,
   errorExitCode,
   exitCode,
   legacyResults,
@@ -185,6 +187,18 @@ describe("VS Code runner exit codes and cleanup", () => {
       status: "skipped",
       detail: "retained",
     })
+    expect(mergeCleanup({ status: "skipped" }, { status: "skipped", detail: "host detail" })).toEqual({
+      status: "skipped",
+      detail: "host detail",
+    })
+    expect(mergeCleanup({ status: "skipped", detail: "first" }, { status: "skipped", detail: "second" })).toEqual({
+      status: "skipped",
+      detail: "first; second",
+    })
+    expect(mergeCleanup({ status: "skipped", detail: "same" }, { status: "skipped", detail: "same" })).toEqual({
+      status: "skipped",
+      detail: "same",
+    })
   })
 
   it("applies cleanup updates through validation", () => {
@@ -192,6 +206,33 @@ describe("VS Code runner exit codes and cleanup", () => {
     const updated = withCleanup(report, { status: "failed", detail: "VS Code did not exit" })
     expect(updated.cleanup).toEqual({ status: "failed", detail: "VS Code did not exit" })
     expect(report.cleanup).toEqual({ status: "clean" })
+  })
+
+  it("validates that a container report matches the current run provenance", () => {
+    const report = sample([result({ id: "a", result: "passed" })])
+    const expected = { commit, selector: ["BIN-01-neutral", "CFG-01-byok"], cliSha: cliDigest, vsixSha: vsixDigest }
+    expect(() => assertReportMatchesRun(report, expected)).not.toThrow()
+    expect(() => assertReportMatchesRun(report, { ...expected, commit: "b".repeat(40) })).toThrow(SetupError)
+    expect(() => assertReportMatchesRun(report, { ...expected, cliSha: "9".repeat(64) })).toThrow("CLI digest")
+    expect(() => assertReportMatchesRun(report, { ...expected, vsixSha: "9".repeat(64) })).toThrow("VSIX digest")
+    expect(() => assertReportMatchesRun(report, { ...expected, selector: ["BIN-01-neutral"] })).toThrow("selector")
+  })
+
+  it("maps container exit codes without letting a stale report hide failures", () => {
+    const passed = sample([result({ id: "a", result: "passed" })])
+    const failed = sample([result({ id: "a", result: "failed" })])
+    expect(containerExitCode({ containerCode: 0, interrupted: false })).toBe(1)
+    expect(containerExitCode({ containerCode: 2, interrupted: false })).toBe(2)
+    expect(containerExitCode({ containerCode: 137, interrupted: false })).toBe(1)
+    expect(containerExitCode({ report: passed, containerCode: 0, interrupted: false })).toBe(0)
+    expect(containerExitCode({ report: passed, containerCode: 1, interrupted: false })).toBe(1)
+    expect(containerExitCode({ report: passed, containerCode: 2, interrupted: false })).toBe(2)
+    expect(containerExitCode({ report: passed, containerCode: 137, interrupted: false })).toBe(1)
+    expect(containerExitCode({ report: failed, containerCode: 0, interrupted: false })).toBe(1)
+    expect(containerExitCode({ report: failed, containerCode: 1, interrupted: false })).toBe(1)
+    expect(containerExitCode({ report: failed, containerCode: 2, interrupted: false })).toBe(2)
+    expect(containerExitCode({ report: passed, containerCode: 0, interrupted: true })).toBe(130)
+    expect(containerExitCode({ containerCode: 130, interrupted: true })).toBe(130)
   })
 
   it("maps runner and Docker errors to shared exit codes", () => {

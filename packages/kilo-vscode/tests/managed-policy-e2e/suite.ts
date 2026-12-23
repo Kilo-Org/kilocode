@@ -99,31 +99,67 @@ export async function command(
     env?: Record<string, string | undefined>
     allowFailure?: boolean
     signal?: AbortSignal
+    timeout?: number
   } = {},
 ): Promise<CommandResult> {
+  const env: Record<string, string | undefined> = { ...process.env }
+  for (const [key, value] of Object.entries(options.env ?? {})) {
+    if (value === undefined) delete env[key]
+    else env[key] = value
+  }
   const child = Bun.spawn([executable, ...args], {
     cwd: options.cwd,
-    env: { ...process.env, ...options.env },
+    env,
     stdout: "pipe",
     stderr: "pipe",
   })
-  const kill = () => {
+  let killed = false
+  let escalate: ReturnType<typeof setTimeout> | undefined
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  const terminate = () => {
+    if (killed) return
+    killed = true
     try {
       child.kill("SIGTERM")
     } catch {
       void 0
     }
+    escalate = setTimeout(() => {
+      try {
+        child.kill("SIGKILL")
+      } catch {
+        void 0
+      }
+    }, 2_000)
   }
+  const onAbort = () => terminate()
   if (options.signal) {
-    if (options.signal.aborted) kill()
-    else options.signal.addEventListener("abort", kill, { once: true })
+    if (options.signal.aborted) onAbort()
+    else options.signal.addEventListener("abort", onAbort, { once: true })
   }
-  const [exit, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ])
-  options.signal?.removeEventListener("abort", kill)
+  if (options.timeout) deadline = setTimeout(terminate, options.timeout)
+  const exit = await child.exited.finally(() => {
+    if (escalate) clearTimeout(escalate)
+    if (deadline) clearTimeout(deadline)
+    options.signal?.removeEventListener("abort", onAbort)
+  })
+  const read = async (stream: ReadableStream<Uint8Array> | undefined) => {
+    if (!stream) return ""
+    const result = await Promise.race([
+      new Response(stream).text(),
+      Bun.sleep(killed ? 500 : 2_000).then(() => undefined),
+    ])
+    if (result === undefined) {
+      try {
+        await stream.cancel()
+      } catch {
+        void 0
+      }
+      return ""
+    }
+    return result
+  }
+  const [stdout, stderr] = await Promise.all([read(child.stdout), read(child.stderr)])
   if (exit !== 0 && !options.allowFailure) {
     throw new Error(`${executable} ${args.join(" ")} exited ${exit}\n${stdout}\n${stderr}`)
   }
@@ -466,6 +502,7 @@ async function cleanup(input: SessionCleanup) {
         cwd: input.workspace,
         env: input.fixture.env,
         allowFailure: true,
+        timeout: 5_000,
       })
     }
   } catch (error) {

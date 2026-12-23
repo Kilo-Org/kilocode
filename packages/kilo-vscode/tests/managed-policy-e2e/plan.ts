@@ -1,3 +1,4 @@
+import { lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { basename, join } from "node:path"
 import {
   containerRunArgs,
@@ -30,6 +31,29 @@ export function resolveTarget(platform?: string, arch: string = process.arch): D
   if (value === "linux/amd64" || value === "amd64" || value === "x64" || value === "linux/x64")
     return dockerTarget("x64")
   throw new UsageError(`Unsupported platform "${platform}"; use linux/arm64 or linux/amd64`)
+}
+
+export function assertDockerHost(platform: string = process.platform): void {
+  if (platform === "win32") {
+    throw new UsageError(
+      "The Docker runner is not supported on Windows hosts; use --native or run the Docker path from WSL/Linux.",
+    )
+  }
+}
+
+export function prepareArtifactsRoot(path: string): string {
+  const existing = lstatSync(path, { throwIfNoEntry: false })
+  if (!existing) mkdirSync(path, { recursive: true, mode: 0o700 })
+  const stat = lstatSync(path)
+  if (stat.isSymbolicLink()) throw new SetupError(`Artifact directory must not be a symlink: ${path}`)
+  if (!stat.isDirectory()) throw new SetupError(`Artifact path is not a directory: ${path}`)
+  if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+    throw new SetupError(`Artifact directory is not owned by the current user: ${path}`)
+  }
+  if ((stat.mode & 0o022) !== 0) {
+    throw new SetupError(`Artifact directory must not be group- or world-writable: ${path}`)
+  }
+  return realpathSync(path)
 }
 
 export type BuildStep = {
@@ -151,6 +175,9 @@ export function containerPlan(input: ContainerPlanInput): ContainerRunOptions {
     image: VSCODE_IMAGE,
     name: input.name,
     platform: input.target.platform,
+    network: "none",
+    capDrop: ["ALL"],
+    securityOpt: ["no-new-privileges"],
     securityOptions: input.securityOptions,
     uid: input.uid,
     gid: input.gid,
@@ -195,6 +222,7 @@ export function containerEnv(input: ContainerEnvInput): Record<string, string> {
     KILO_E2E_EXPECTED_VSIX_SHA: input.vsixSha,
     KILO_E2E_EXPECTED_VSCODE_VERSION: VSCODE_VERSION,
     KILO_E2E_EXPECTED_VSCODE_COMMIT: VSCODE_COMMIT,
+    KILO_E2E_EXPECTED_VSCODE_SHA: VSCODE_SHA256[input.target.arch],
     KILO_E2E_COMMIT: input.commit,
     KILO_E2E_SEED: CONTAINER_SEED,
     KILO_E2E_DRIVER_DIR: `${CONTAINER_ARTIFACTS}/driver`,

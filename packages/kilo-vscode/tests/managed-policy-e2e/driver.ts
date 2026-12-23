@@ -49,44 +49,48 @@ async function stopProcess(proc: Bun.Subprocess | undefined, name: string, failu
 }
 
 async function startDisplay(display: string, failures: string[]) {
-  const xvfb = Bun.spawn(["Xvfb", display, "-screen", "0", "1440x900x24", "-nolisten", "tcp", "-ac"], {
-    stdout: "ignore",
-    stderr: "ignore",
-  })
-  let xvfbExited = false
-  void xvfb.exited.then(() => {
-    xvfbExited = true
-  })
-  const deadline = Date.now() + 15_000
-  let ready = false
-  while (Date.now() < deadline) {
-    if (xvfbExited) throw new SetupError(`Xvfb exited before ${display} was ready`)
-    const probe = await command("xdpyinfo", ["-display", display], { allowFailure: true })
-    if (probe.exit === 0) {
-      ready = true
-      break
+  let xvfb: Bun.Subprocess | undefined
+  let openbox: Bun.Subprocess | undefined
+  try {
+    xvfb = Bun.spawn(["Xvfb", display, "-screen", "0", "1440x900x24", "-nolisten", "tcp", "-ac"], {
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    let xvfbExited = false
+    void xvfb.exited.then(() => {
+      xvfbExited = true
+    })
+    const deadline = Date.now() + 15_000
+    let ready = false
+    while (Date.now() < deadline) {
+      if (xvfbExited) throw new SetupError(`Xvfb exited before ${display} was ready`)
+      const probe = await command("xdpyinfo", ["-display", display], { allowFailure: true })
+      if (probe.exit === 0) {
+        ready = true
+        break
+      }
+      await Bun.sleep(200)
     }
-    await Bun.sleep(200)
-  }
-  if (!ready) {
+    if (!ready) throw new SetupError(`Xvfb did not serve display ${display}`)
+    openbox = Bun.spawn(["openbox"], {
+      env: { ...process.env, DISPLAY: display },
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    const status = await Promise.race([openbox.exited.then(() => "exited"), Bun.sleep(400).then(() => "running")])
+    if (status === "exited") throw new SetupError(`Openbox exited before managing display ${display}`)
+    const box = openbox
+    const screen = xvfb
+    return {
+      async stop() {
+        await stopProcess(box, "Openbox", failures)
+        await stopProcess(screen, "Xvfb", failures)
+      },
+    }
+  } catch (error) {
+    await stopProcess(openbox, "Openbox", failures)
     await stopProcess(xvfb, "Xvfb", failures)
-    throw new SetupError(`Xvfb did not serve display ${display}`)
-  }
-  const openbox = Bun.spawn(["openbox"], {
-    env: { ...process.env, DISPLAY: display },
-    stdout: "ignore",
-    stderr: "ignore",
-  })
-  const openboxStatus = await Promise.race([openbox.exited.then(() => "exited"), Bun.sleep(400).then(() => "running")])
-  if (openboxStatus === "exited") {
-    await stopProcess(xvfb, "Xvfb", failures)
-    throw new SetupError(`Openbox exited before managing display ${display}`)
-  }
-  return {
-    async stop() {
-      await stopProcess(openbox, "Openbox", failures)
-      await stopProcess(xvfb, "Xvfb", failures)
-    },
+    throw error
   }
 }
 
@@ -101,6 +105,7 @@ async function main(): Promise<number> {
   const expectedVsixSha = env("KILO_E2E_EXPECTED_VSIX_SHA")
   const expectedVscodeVersion = env("KILO_E2E_EXPECTED_VSCODE_VERSION")
   const expectedVscodeCommit = env("KILO_E2E_EXPECTED_VSCODE_COMMIT")
+  const expectedVscodeSha = env("KILO_E2E_EXPECTED_VSCODE_SHA")
   const commit = env("KILO_E2E_COMMIT")
   const allowBlocked = process.env.KILO_E2E_ALLOW_BLOCKED === "1"
   const platform = process.env.KILO_E2E_TARGET || `${process.platform}-${process.arch}`
@@ -161,6 +166,9 @@ async function main(): Promise<number> {
   const archiveDigest = readFileSync(archiveFile, "utf8").trim()
   if (!/^[0-9a-f]{64}$/.test(archiveDigest))
     throw new SetupError(`VS Code archive checksum is invalid: ${archiveDigest}`)
+  if (archiveDigest !== expectedVscodeSha) {
+    throw new SetupError(`VS Code archive digest ${archiveDigest} does not match pinned ${expectedVscodeSha}`)
+  }
 
   process.env.DISPLAY = display
   process.env.KILO_STDIO_MCP_FIXTURE = mcpFixture

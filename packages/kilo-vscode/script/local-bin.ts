@@ -387,6 +387,14 @@ async function stageRequestedTarget() {
   }
   log(`Staging CLI binary for ${tag}`)
   mkdirSync(targetBinDir, { recursive: true })
+  const ffmpegName = requested.target.os === "win32" ? "ffmpeg.exe" : "ffmpeg"
+  for (const name of ["kilo", "kilo.exe", "ffmpeg", "ffmpeg.exe"]) {
+    if (name === binName || name === ffmpegName) continue
+    rmSync(join(targetBinDir, name), { force: true })
+  }
+  for (const file of [".cli-version", ".ffmpeg-target"]) {
+    rmSync(join(targetBinDir, file), { force: true })
+  }
   rmSync(targetBinPath, { force: true })
   copyFileSync(source, targetBinPath)
   chmodSync(targetBinPath, 0o755)

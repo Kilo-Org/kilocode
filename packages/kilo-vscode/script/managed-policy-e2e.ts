@@ -12,27 +12,26 @@ import {
 } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, dirname, join, resolve } from "node:path"
-import {
-  MANAGED_POLICY_EXIT_CODES,
-  readManagedPolicyReport,
-  writeManagedPolicyReport,
-} from "@kilocode/kilo-e2e/managed-policy/report"
+import { readManagedPolicyReport, writeManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
 import { ensureDockerImage, requireDocker, runContainer, type DockerTarget } from "@kilocode/kilo-e2e/docker"
 import { verify } from "./verify-vsix"
 import { artifactsRoot, helpText, parseArgs, type Options } from "../tests/managed-policy-e2e/cli"
 import { RunnerError, SetupError } from "../tests/managed-policy-e2e/errors"
 import {
+  assertDockerHost,
   assertTargetBinary,
   containerEnv,
   containerName,
   containerPlan,
   imageBuildPlan,
   linuxBuildSteps,
+  prepareArtifactsRoot,
   resolveTarget,
 } from "../tests/managed-policy-e2e/plan"
 import {
+  assertReportMatchesRun,
+  containerExitCode,
   errorExitCode,
-  exitCode,
   mergeCleanup,
   summaryLines,
   summaryObject,
@@ -146,9 +145,9 @@ async function bundleDriver(dir: string): Promise<void> {
 async function runDocker(input: { options: Options; selection: Selection; outputRoot: string }): Promise<number> {
   const { options, selection, outputRoot } = input
   const target = resolveTarget(options.platform)
+  assertDockerHost()
   const probe = await requireDocker()
-  mkdirSync(outputRoot, { recursive: true })
-  const artifacts = realpathSync(outputRoot)
+  const artifacts = prepareArtifactsRoot(outputRoot)
   const vsix = join(artifacts, "kilo-code-managed-policy.vsix")
   const binDir = join(packageRoot, "bin")
   const binary = join(binDir, "kilo")
@@ -192,6 +191,10 @@ async function runDocker(input: { options: Options; selection: Selection; output
     selectors: selection.tokens,
     allowBlocked: options.allowBlocked,
   })
+  const reportFile = join(artifacts, "report.json")
+  const resultsFile = join(artifacts, "results.json")
+  rmSync(reportFile, { force: true })
+  rmSync(resultsFile, { force: true })
   const result = await runContainer(
     containerPlan({
       target,
@@ -205,14 +208,23 @@ async function runDocker(input: { options: Options; selection: Selection; output
     }),
   )
 
-  const reportFile = join(artifacts, "report.json")
-  const resultsFile = join(artifacts, "results.json")
   if (!existsSync(reportFile)) {
-    console.error(`[policy-e2e] container exited ${result.code} without writing report.json`)
-    if (result.interrupted) return MANAGED_POLICY_EXIT_CODES.interrupted
-    return result.code === 0 ? MANAGED_POLICY_EXIT_CODES.failed : result.code
+    console.error(
+      result.interrupted
+        ? "[policy-e2e] container interrupted before writing report.json"
+        : `[policy-e2e] container exited ${result.code} without writing report.json`,
+    )
+    return containerExitCode({
+      containerCode: result.code,
+      interrupted: result.interrupted,
+      allowBlocked: options.allowBlocked,
+    })
+  }
+  if (!existsSync(resultsFile)) {
+    throw new SetupError(`Container wrote report.json but not results.json; inspect ${artifacts}`)
   }
   const stored = await readManagedPolicyReport(reportFile)
+  assertReportMatchesRun(stored, { commit, selector: selection.tokens, cliSha, vsixSha })
   const merged = mergeCleanup(stored.cleanup, result.cleanup)
   const report =
     merged.status === stored.cleanup.status && merged.detail === stored.cleanup.detail
@@ -228,7 +240,12 @@ async function runDocker(input: { options: Options; selection: Selection; output
       `Managed policy E2E blocked: ${report.counts.blocked} scenario(s). Set KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1 to allow blocked cases.`,
     )
   }
-  return exitCode(report, { allowBlocked: options.allowBlocked, interrupted: result.interrupted })
+  return containerExitCode({
+    report,
+    containerCode: result.code,
+    interrupted: result.interrupted,
+    allowBlocked: options.allowBlocked,
+  })
 }
 
 async function main(argv: string[]): Promise<number> {

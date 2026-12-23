@@ -6,14 +6,13 @@ import { verify } from "../../script/verify-vsix"
 import type { Options } from "./cli"
 import { SetupError } from "./errors"
 import { installArgs } from "./launch"
+import { prepareArtifactsRoot } from "./plan"
 import { buildReport, exitCode, summaryLines, summaryObject, writeReports, type CaseResult } from "./report"
 import type { Selection } from "./selection"
 import { command, runSelection } from "./suite"
 
 function hostEnv(extra?: Record<string, string>): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env, ...extra }
-  delete env.KILO_LOCAL_BIN_TARGET
-  return env
+  return { ...process.env, ...extra, KILO_LOCAL_BIN_TARGET: undefined }
 }
 
 function digestFile(file: string, algorithm: "sha256" = "sha256") {
@@ -27,8 +26,8 @@ export async function runNative(input: {
   packageRoot: string
   repositoryRoot: string
 }): Promise<number> {
-  const { options, selection, outputRoot, packageRoot, repositoryRoot } = input
-  mkdirSync(outputRoot, { recursive: true })
+  const { options, selection, packageRoot, repositoryRoot } = input
+  const outputRoot = prepareArtifactsRoot(input.outputRoot)
   const vsix = join(outputRoot, "kilo-code-managed-policy.vsix")
   const binName = process.platform === "win32" ? "kilo.exe" : "kilo"
   const binary = join(packageRoot, "bin", binName)
