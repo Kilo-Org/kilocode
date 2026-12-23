@@ -19,7 +19,7 @@ Browser Use requires an advanced agentic model. It is typically most reliable wi
 Browser automation is built into the extension and requires no manual setup. Enable it from **Settings → Web Tools → Browser Automation** and Kilo handles the rest automatically.
 
 {% callout type="note" title="Integrated Browser Is Separate" %}
-The experimental **Integrated Browser** under **Settings → Experimental** is a different feature. It shows local application previews inside Agent Manager and does not replace Playwright browser automation. The two features have independent settings.
+The experimental **Integrated Browser** under **Settings → Experimental** is a different feature. It opens in a per-session editor tab for any session, previews local applications and public HTTPS pages, and is driven by the experimental `browser_open` tool. It does not replace Playwright browser automation or Playwright MCP. The two features have independent settings.
 {% /callout %}
 
 {% /tab %}
