@@ -1987,7 +1987,7 @@ const placeholder = {
   otherUrl: "http://127.0.0.1:1/mcp/other",
 }
 const uiAll = buildUiScenarios().map((scenario) => ({ id: scenario.id, group: "CFG", scenario }))
-const chatAll = buildChatScenarios(placeholder, { vscode: true })
+const chatAll = buildChatScenarios(placeholder)
 const reloadAll = reload.map((scenario) => ({ id: scenario.id, group: "RELOAD" as const }))
 validateSelector(tokens, [...uiAll, ...chatAll, ...reloadAll])
 const uiScenarios = filterScenarios(uiAll, tokens).map((entry) => entry.scenario)
@@ -2012,7 +2012,7 @@ for (const session of sessions) {
   if (ids.size)
     results.push(
       ...(await runChatScenarios(
-        (context) => buildChatScenarios(context, { vscode: true }),
+        (context) => buildChatScenarios(context),
         ids,
         executable,
         extensions,

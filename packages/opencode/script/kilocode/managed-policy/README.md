@@ -7,7 +7,7 @@ Reusable Docker + X11 terminal lab that runs the real Core v1 Kilo CLI TUI again
 - Cross-builds a local Core v1 CLI binary for the container platform (`linux-arm64` on Apple Silicon, `linux-x64` on x64, or the `--platform` target) with `packages/opencode/script/build.ts --target=<target>`. `--target` is a small Kilo addition that filters the existing build matrix to one target.
 - Bundles the container driver and the stdio MCP fixture with Bun, then uses the shared `@kilocode/kilo-e2e/docker` host runner helper (`requireDocker`, `ensureDockerImage`, `containerRunArgs`, `runContainer`) to cache/build the image, mount the CLI read-only and artifacts writable, handle rootful UID/GID versus rootless/userns user mapping, forward signals, clean up, and propagate exit codes.
 - Starts one Debian-based Docker container with Xvfb (1440×900), Openbox, xterm (DejaVu Sans Mono 11, fullscreen), tmux (159×46), xdotool and scrot.
-- Runs the shared `@kilocode/kilo-e2e` managed-policy fixture and 102-case Bash + 11-case zsh scenario catalogue inside the container against the real TUI binary. Each session uses an isolated synthetic home/workspace, loopback OAuth/profile/policy/model/MCP endpoints, a fake browser opener and no production credentials or network.
+- Runs the shared `@kilocode/kilo-e2e` managed-policy fixture and 106-case Bash + 11-case zsh scenario catalogue inside the container against the real TUI binary. Each session uses an isolated synthetic home/workspace, loopback OAuth/profile/policy/model/MCP endpoints, a fake browser opener and no production credentials or network.
 - Drives the TUI through tmux keys, asserts on tmux screen text, and captures the full display with `scrot` for every case.
 - Writes one validated normalized `report.json` via the shared report contract (`schemaVersion`, `client`, `commit`, `platform`, provenance versions/SHA-256 digests, selector, counts, normalized cases, artifacts, cleanup) while retaining the legacy top-level `run`, `counts`, `cases[].result`, screenshot/observation fields, and artifact layout current readers use.
 
@@ -18,7 +18,7 @@ The lab reuses the shared fixture and scenario catalog directly from `packages/k
 From the repository root:
 
 ```bash
-# List the shared 102-case Bash catalog without Docker or a build
+# List the shared 106-case Bash catalog without Docker or a build
 bun run e2e:cli -- --list
 
 # List the 11-case zsh group
@@ -50,7 +50,7 @@ bun script/kilocode/managed-policy/run.ts --no-build --zsh
 
 Options:
 
-- `--list`: print matching scenario IDs in catalog order and exit without Docker or a CLI build. Defaults to the 102-case Bash catalog; with `--zsh` (and no selectors) it prints the 11-case zsh group.
+- `--list`: print matching scenario IDs in catalog order and exit without Docker or a CLI build. Defaults to the 106-case Bash catalog; with `--zsh` (and no selectors) it prints the 11-case zsh group.
 - `--zsh`: run in zsh mode. With no selectors it runs `SHELL`, `BIN-04-`, `CFG-16-`, `RL-01-` (11 cases) with `SHELL=/bin/zsh` for the TUI session.
 - `--no-build`: reuse `packages/opencode/dist/@kilocode/cli-<target>/bin/kilo`.
 - `--artifacts <dir>`: store this run's output under `<dir>/policy-<id>/` instead of the default `packages/opencode/.artifacts/policy-<id>/`.

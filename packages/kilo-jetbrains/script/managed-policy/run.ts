@@ -45,8 +45,8 @@ export function select(args: string[]) {
     ...chats,
   ]
   check(
-    catalog.length === 102 && new Set(catalog.map((r) => r.id)).size === 102,
-    "The 102-case baseline changed; review before running",
+    catalog.length === 106 && new Set(catalog.map((r) => r.id)).size === 106,
+    "The 106-case baseline changed; review before running",
   )
   const plan = selectScenarios(catalog, parseSelector(args.join(","))).map((r) => r.id)
   return Object.groupBy(plan, (id) => {
