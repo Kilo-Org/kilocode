@@ -2,7 +2,7 @@ import { BackgroundProcess } from "@/kilocode/background-process"
 import { Tool } from "@/tool/tool"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Shell } from "@opencode-ai/core/shell"
-import { classifyShell } from "@/tool/shell"
+import { classifyShell, shellPatterns } from "@/tool/shell"
 import { containsPath } from "@/project/instance-context"
 import { InstanceState } from "@/effect/instance-state"
 import { KiloSession } from "@/kilocode/session"
@@ -232,6 +232,7 @@ const authorize = Effect.fn("BackgroundProcessTool.authorize")(function* (
   const inst = yield* InstanceState.context
   const shell = Shell.acceptable()
   const scan = yield* classifyShell(input.command, shell)
+  const decomposed = yield* shellPatterns(input.command, shell)
   const glob = (dir: string) => {
     const pattern = path.join(dir, "*")
     return process.platform === "win32" ? FSUtil.normalizePathPattern(pattern) : pattern
@@ -267,8 +268,11 @@ const authorize = Effect.fn("BackgroundProcessTool.authorize")(function* (
   }
   yield* ctx.ask({
     permission: "bash",
-    patterns: [input.command],
-    always: restart ? [] : [input.command.split(/\s+/, 1)[0] + " *"],
+    // Match each sub-command separately, like the bash tool: matching the
+    // whole string lets an allowed prefix (`echo *`) authorize everything
+    // chained after it (`echo hi; sh -c ...`) without a prompt.
+    patterns: decomposed.patterns.length ? decomposed.patterns : [input.command],
+    always: restart ? [] : decomposed.always,
     metadata: {
       command: input.command,
       description: input.description,
