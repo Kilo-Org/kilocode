@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@effect/language-service": "0.84.2",
+    "@kilocode/kilo-e2e": "workspace:*",
     "@octokit/webhooks-types": "7.6.1",
     "@opencode-ai/script": "workspace:*",
     "@opencode-ai/core": "workspace:*",

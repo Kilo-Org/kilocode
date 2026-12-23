@@ -1290,6 +1290,7 @@
     "@axe-core/playwright": "4.11.3",
     "@babel/core": "^7.28.4",
     "@babel/preset-typescript": "^7.27.1",
+    "@kilocode/kilo-e2e": "workspace:*",
     "@playwright/test": "1.64.1",
     "@storybook/addon-a11y": "10.6.2",
     "@storybook/addon-docs": "10.6.2",

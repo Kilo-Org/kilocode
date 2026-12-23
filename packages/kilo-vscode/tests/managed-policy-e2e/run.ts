@@ -23,7 +23,7 @@ import {
   sideEffect,
   startManagedPolicyFixture,
   type ManagedPolicyFixture,
-} from "./fixture"
+} from "@kilocode/kilo-e2e/managed-policy/fixture"
 import {
   buildChatScenarios,
   buildUiScenarios,
@@ -31,8 +31,8 @@ import {
   type ChatScenario,
   type ChatSession,
   type UiScenario,
-} from "./scenarios"
-import { filterScenarios, parseSelector, validateSelector } from "./selector"
+} from "@kilocode/kilo-e2e/managed-policy/scenarios"
+import { filterScenarios, parseSelector, validateSelector } from "@kilocode/kilo-e2e/managed-policy/selector"
 
 const packageRoot = resolve(import.meta.dir, "../..")
 const repositoryRoot = resolve(packageRoot, "../..")

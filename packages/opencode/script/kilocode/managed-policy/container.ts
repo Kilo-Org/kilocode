@@ -11,15 +11,15 @@ import {
   type ManagedPolicyFixture,
   type PolicyMode,
   type ProfileOptions,
-} from "../../../../kilo-vscode/tests/managed-policy-e2e/fixture"
+} from "@kilocode/kilo-e2e/managed-policy/fixture"
 import {
   buildChatScenarios,
   buildUiScenarios,
   type ChatScenario,
   type ChatSession,
   type UiScenario,
-} from "../../../../kilo-vscode/tests/managed-policy-e2e/scenarios"
-import { parseSelector, selectScenarios } from "../../../../kilo-vscode/tests/managed-policy-e2e/selector"
+} from "@kilocode/kilo-e2e/managed-policy/scenarios"
+import { parseSelector, selectScenarios } from "@kilocode/kilo-e2e/managed-policy/selector"
 
 const binary = process.env.KILO_BIN ?? "/opt/kilo/bin/kilo"
 const seedBundle = process.env.KILO_SEED ?? "/opt/kilo/driver/seed.js"
