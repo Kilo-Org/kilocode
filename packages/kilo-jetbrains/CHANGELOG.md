@@ -868,6 +868,13 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.26] - 2026-12-23
+
+### Changed
+- test(vscode): verify VS Code managed-policy matrix and diagnostics by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17582
+- release(jetbrains): v7.2.1-rc.25 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17583
+
+
 ## [7.2.1-rc.25] - 2026-12-23
 
 ### Added
