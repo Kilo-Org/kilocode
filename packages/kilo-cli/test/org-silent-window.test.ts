@@ -10,6 +10,7 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
+import { ManagedAccountError } from "../src/account/managed-shared"
 import { client, PolicyGrant, type ClientContextResult, type Grant } from "../src/account/uts"
 import { BrowserUnavailableError, OrganizationAccessBlockedError, type Challenge } from "../src/account/uts-loopback"
 import { scopeServeOrganization } from "../src/account/managed-window"
@@ -655,6 +656,51 @@ test("a silent switch opens no browser and never revokes or journals the primary
   expect(personal.organization).toBeNull()
   expect(fixture.revoked).toEqual([])
   expect(await account.organization()).toBeNull()
+})
+
+test.each(["organization read", "refused grant"])("a switch with an overlapping %s keeps only a valid profile", async (kind) => {
+  clearWindowEnv()
+  const fixture = setup()
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  fixture.store.seed({ phase: "active", grant: grantFor() })
+  let profiles = 0
+  const run = fixture.local.run
+  const account = createManagedAccount({
+    ...fixture.local,
+    run: (work) =>
+      run((store, oauth) =>
+        work(store, {
+          ...oauth,
+          profileSession: (...args) => {
+            profiles++
+            return oauth.profileSession(...args)
+          },
+          balance: async () => {
+            throw new ManagedAccountError("inactive")
+          },
+        }),
+      ),
+  })
+  await account.profile(signal)
+  expect(profiles).toBe(1)
+  const write = fixture.store.write.bind(fixture.store)
+  const overlapped = Promise.withResolvers<unknown>()
+  fixture.store.write = async (record) => {
+    if (kind === "refused grant") await account.balance(signal).catch(() => undefined)
+    const handle = await write(record)
+    if (kind === "organization read") {
+      overlapped.resolve(account.organization())
+      await Bun.sleep(20)
+    }
+    return handle
+  }
+  await account.setOrganization(org, signal).catch(() => undefined)
+  fixture.store.write = write
+  if (kind === "organization read") expect(await overlapped.promise).toBe(org)
+  await account.profile(signal)
+  expect(profiles).toBe(kind === "organization read" ? 1 : 2)
 })
 
 test("a silent access_denied aborts cleanly with zero browser opens and zero retries", async () => {

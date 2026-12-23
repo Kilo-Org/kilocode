@@ -590,6 +590,43 @@ test.each(["sign-in", "confirmed reconnect"])(
   },
 )
 
+test("a window can read the organization of a prompt while a confirmed reconnect resolves it", async () => {
+  const scope = process.env.KILO_ORGANIZATION_SCOPE
+  process.env.KILO_ORGANIZATION_SCOPE = "window"
+  try {
+    const { store, fake } = setup()
+    const resolving = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const account = createManagedAccount(
+      localTo(store, {
+        ...fake.oauth,
+        policy: undefined,
+        async organizations(grant, signal) {
+          resolving.resolve()
+          await release.promise
+          return fake.oauth.organizations!(grant, signal)
+        },
+        async silentPolicy() {
+          return undefined
+        },
+      }),
+    )
+    const authorization = await account.reconnect({ flow: "device" }, signal)
+    fake.gates[0]!.resolve()
+    await authorization.complete()
+    const confirmed = authorization.confirm!()
+    await resolving.promise
+    const read = account.verifiedOrganization().catch((error: unknown) => error)
+    await Bun.sleep(20)
+    release.resolve()
+    await confirmed
+    expect(await read).toBeNull()
+  } finally {
+    if (scope === undefined) delete process.env.KILO_ORGANIZATION_SCOPE
+    if (scope !== undefined) process.env.KILO_ORGANIZATION_SCOPE = scope
+  }
+})
+
 test("an organization read that starts before a sign-in is published keeps the published account", async () => {
   const scope = process.env.KILO_ORGANIZATION_SCOPE
   process.env.KILO_ORGANIZATION_SCOPE = "window"

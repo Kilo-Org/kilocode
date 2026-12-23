@@ -828,45 +828,19 @@ export function createManagedAccount(
     return revokePolicyGrants(pending, oauth, signal, acknowledge, primary)
   }
 
-  async function readOrganization(signal: AbortSignal): Promise<{ done: true; org: string | null } | { done: false }> {
-    const owner = current()
-    const version = generation
-    const observed = cached
-    const live = await local.handle()
-    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
-    if (live.revoking || live.handle === null) {
-      cachedFor(live)
-      return { done: true, org: null }
-    }
-    if (windowScope) await scope.ensure(signal, live.handle)
-    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
-    const warm = cachedFor(live)
-    if (warm) return { done: true, org: warm.policy?.org ?? null }
-    return snapshotOrganization(signal, owner, version, cached, live.handle)
-  }
-
-  async function snapshotOrganization(
-    signal: AbortSignal,
-    owner: Attempt,
-    version: number,
-    afterLookup: CachedAccount | undefined,
-    liveHandle: string,
-  ): Promise<{ done: true; org: string | null } | { done: false }> {
-    const { oauth, record, meta } = await snapshot(signal)
-    if (!ownsRead(owner, version) || afterLookup !== cached) return { done: false }
-    if (meta.revoking || record?.phase !== "active" || meta.handle === null) return { done: true, org: null }
-    const account = activeAccount(oauth, record.grant, meta.handle, record.policy)
-    if (meta.handle === liveHandle && cached === undefined) cached = account
-    return { done: true, org: account.policy?.org ?? null }
-  }
-
   const { organization, verifiedOrganization } = createOrganizationReads({
     handle: () => local.handle(),
     awaitingApproval: () => awaitingApproval,
-    readOrganization,
+    // Tells whether the attempt, the generation or the cached account changed since the call.
+    watch: () => {
+      const [owner, version, observed] = [current(), generation, cached]
+      return () => !ownsRead(owner, version) || observed !== cached
+    },
+    ensureScope: (signal, handle) => scope.ensure(signal, handle),
     cachedFor,
+    remember: (account) => (cached ??= account),
     snapshot,
-    policyOf: (oauth, record, handle) => activeAccount(oauth, record.grant, handle, record.policy).policy,
+    activeAccount,
     normalize,
   })
 
