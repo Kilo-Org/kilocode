@@ -40,6 +40,8 @@ export type Outbound = {
   normalizeStream?: (response: Response) => Response
   /** Rewrites a >=400 Gateway failure into its typed Kilo error before the client classifies it. */
   normalizeError?: (response: Response) => Promise<Response>
+  /** Runs once when the response headers arrive; fails if the account changed meanwhile. */
+  accept?: Effect.Effect<void>
   /** A 401/403 from the Gateway; evicts the exact minted bearer that authorized this request. */
   refused?: (status: number) => Effect.Effect<void>
 }

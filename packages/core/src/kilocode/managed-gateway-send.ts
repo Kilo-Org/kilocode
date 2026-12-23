@@ -13,12 +13,23 @@ export function send(
     const outbound = yield* sender(input, request)
     const { url, method } = outbound.request
     const response = yield* Effect.tryPromise({
-      try: (signal) => fetch(url, {
-        method, headers: outbound.headers, body: outbound.body, signal,
-        redirect: "error", timeout: false, verbose: false, tls: { rejectUnauthorized: true },
-      }),
-      catch: (error) => error instanceof Error ? error : new Error("Managed Gateway fetch failed"),
+      try: (signal) =>
+        fetch(url, {
+          method,
+          headers: outbound.headers,
+          body: outbound.body,
+          signal,
+          redirect: "error",
+          timeout: false,
+          verbose: false,
+          tls: { rejectUnauthorized: true },
+        }),
+      catch: (error) => (error instanceof Error ? error : new Error("Managed Gateway fetch failed")),
     })
+    if (outbound.accept)
+      yield* outbound.accept.pipe(
+        Effect.onError(() => Effect.promise(async () => response.body?.cancel()).pipe(Effect.ignore)),
+      )
     const target = HttpClientRequest.fromWeb(new Request(url, { method }))
     if (response.status >= 400) {
       // A Gateway refusal invalidates the exact minted bearer before the error reaches the client; the refusal is

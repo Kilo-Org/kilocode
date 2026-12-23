@@ -464,6 +464,13 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
             request,
             headers: authorization.headers,
             body,
+            accept: readStatusWithOrg.pipe(
+              Effect.flatMap((live) => {
+                const now = activeScope(live)?.identity
+                const crossed = prepared === ANONYMOUS ? now !== ANONYMOUS : now === ANONYMOUS
+                return crossed ? Effect.die(new Error(ACCOUNT_CHANGED)) : Effect.void
+              }),
+            ),
             normalizeStream: KiloStream.transformResponse,
             normalizeError: KiloErrors.rewriteHttpResponse,
             // A Gateway refusal invalidates the exact minted bearer for the next request; the refused request is

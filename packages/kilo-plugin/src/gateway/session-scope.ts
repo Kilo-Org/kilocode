@@ -2,8 +2,8 @@
 //
 // An organization's session never leaves outside the organization: it is not sent anonymously after a sign-out, not
 // even by a retry, a restart or finished background work, which core sends without the user. A personal session
-// continues anonymously. A session with Kilo history of unknown scope, which is older than these records or imported,
-// is not sent anonymously either. The records are durable. A session, its forks and its subagents share one scope.
+// continues anonymously. A session with history of unknown scope, which is older than these records or imported, is not
+// sent anonymously either. The records are durable. A session, its forks and its subagents share one scope.
 import type { Plugin } from "@opencode/plugin/effect/plugin"
 import { KiloHeaders } from "@kilocode/gateway-core"
 import { SessionStore } from "@opencode/core/session/store"
@@ -47,7 +47,7 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
     }
   })
 
-  // Decided once, before the first recorded request: Kilo output that is already there came from elsewhere.
+  // Decided once, at the first request to any provider: output that is already there has an unknown scope.
   const verified = Effect.fnUntraced(function* (id: string) {
     const recorded = yield* ctx.storage.get(historyKey(id))
     if (recorded !== undefined) return recorded === "verified"
@@ -62,22 +62,20 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
         ])).flat()
       : yield* ctx.session.context({ sessionID })
     const foreign = messages.some((message) => {
-      if (message.type === "assistant")
-        return (
-          message.model.providerID === "kilo" && (message.time.completed !== undefined || message.content.length > 0)
-        )
-      return message.type === "compaction" && message.status === "completed" && message.model?.providerID === "kilo"
+      if (message.type === "assistant") return message.time.completed !== undefined || message.content.length > 0
+      return message.type === "compaction" && message.status === "completed"
     })
     yield* ctx.storage.set(historyKey(id), foreign ? "unverified" : "verified")
     return !foreign
   })
 
   const refusal = Effect.fnUntraced(function* (id: string) {
-    const root = yield* rootOf(id)
-    if (yield* ctx.storage.get(organizationKey(root))) return ORGANIZATION_SESSION
-    if (!(yield* verified(id))) return UNVERIFIED_SESSION
-    // A subagent of an unverified session can receive its content.
-    if (root !== id && (yield* find(root)) && !(yield* verified(root))) return UNVERIFIED_SESSION
+    if (yield* ctx.storage.get(organizationKey(yield* rootOf(id)))) return ORGANIZATION_SESSION
+    let next: string | undefined = id
+    while (next !== undefined) {
+      if (!(yield* verified(next))) return UNVERIFIED_SESSION
+      next = (yield* find(next))?.parentID
+    }
   })
 
   // A fork copies the history of its source, so it takes over the decision about it too.
@@ -102,12 +100,12 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
     if (organizationID !== null) yield* ctx.storage.set(organizationKey(yield* rootOf(id)), true)
   })
 
-  // Work with the user's own provider belongs to the organization as well.
+  // Sessions with the user's own provider are recorded as well, so that they can switch to Kilo later.
   yield* ctx.session.hook("model.request", (event) =>
     Effect.gen(function* () {
       if (event.model.providerID === "kilo") return
       const { status, organizationID } = yield* live
-      if (status.state === "signed_in" && organizationID !== null) yield* record(event.sessionID, organizationID)
+      yield* record(event.sessionID, status.state === "signed_in" ? organizationID : null)
     }).pipe(Effect.orDie),
   )
 

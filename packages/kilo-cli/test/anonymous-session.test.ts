@@ -36,16 +36,16 @@ type Site = {
   respond: () => Response | Promise<Response>
 }
 
+const frames = (content: string) => [
+  ...[
+    { choices: [{ index: 0, delta: { role: "assistant", content } }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } },
+  ].map((frame) => `data: ${JSON.stringify({ id: "fixture", model: free.id, ...frame })}\n\n`),
+  "data: [DONE]\n\n",
+]
+
 const answer = (content = "ok") =>
-  new Response(
-    [
-      { choices: [{ index: 0, delta: { role: "assistant", content } }] },
-      { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } },
-    ]
-      .map((frame) => `data: ${JSON.stringify({ id: "fixture", model: free.id, ...frame })}\n\n`)
-      .join("") + "data: [DONE]\n\n",
-    { headers: { "content-type": "text/event-stream" } },
-  )
+  new Response(frames(content).join(""), { headers: { "content-type": "text/event-stream" } })
 
 // The real host, session runner and Gateway plugin; only the account driver and the HTTP peer are controlled.
 async function host(
@@ -184,6 +184,7 @@ for (const [name, before, after, bearer, message] of [
       await client.session.prompt({ sessionID: session.id, text: "Private prompt" })
       // Switch and republish the catalog, as a sign-in or sign-out does, within the two seconds before the retry.
       await failed.promise
+      while (!(await text(client, session.id)).includes('"retry"')) await Bun.sleep(10)
       site.account = after
       await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
       await client.session.wait({ sessionID: session.id })
@@ -366,6 +367,69 @@ test("a new session still works anonymously after a first prompt that was never 
 
 const refresh = (client: ReturnType<typeof OpenCode.make>, directory: string) =>
   client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+
+for (const [name, before, after] of [
+  ["signing out", personal, signedOut],
+  ["signing in", signedOut, personal],
+] as const)
+  test(`${name} before the response starts refuses it, and a started response finishes`, async () => {
+    await host({ account: before }, async (client, site, directory) => {
+      const session = await client.session.create({ title: "Headers", location: { directory }, model: free })
+      site.respond = () => {
+        site.account = after
+        return answer("late answer")
+      }
+      await say(client, session.id, "Hello")
+      expect(await text(client, session.id)).not.toContain("late answer")
+      expect(await text(client, session.id)).toContain("changed while this message was being sent")
+
+      site.account = before
+      await refresh(client, directory)
+      const next = await client.session.create({ title: "Stream", location: { directory }, model: free })
+      const started = Promise.withResolvers<void>()
+      const finish = Promise.withResolvers<void>()
+      site.respond = () => {
+        const [first, ...rest] = frames("streamed answer")
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              controller.enqueue(new TextEncoder().encode(first))
+              started.resolve()
+              await finish.promise
+              for (const frame of rest) controller.enqueue(new TextEncoder().encode(frame))
+              controller.close()
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      }
+      await client.session.prompt({ sessionID: next.id, text: "Hello" })
+      await started.promise
+      await Bun.sleep(200)
+      site.account = after
+      finish.resolve()
+      await client.session.wait({ sessionID: next.id })
+      expect(await text(client, next.id)).toContain("streamed answer")
+    })
+  }, 60_000)
+
+test("a refused subagent does not let its own subagents run anonymously", async () => {
+  const state = { sessionID: "" }
+  await host(
+    { account: signedIn, restarted: signedOut, forget: true },
+    async (client, _site, directory) => {
+      const parent = await client.session.create({ title: "Parent", location: { directory }, model: free })
+      const child = await client.session.create({ parentID: parent.id, model: free })
+      state.sessionID = child.id
+      await say(client, child.id, "Child prompt")
+    },
+    async (client, site) => {
+      const grandchild = await client.session.create({ parentID: state.sessionID, model: free })
+      await say(client, grandchild.id, "Continue")
+      expect(site.turns).toEqual(["Bearer minted"])
+    },
+  )
+}, 60_000)
 
 test("nested forks share the organization of their family after a fork in between is deleted", async () => {
   await host({ account: signedOut }, async (client, site, directory) => {
