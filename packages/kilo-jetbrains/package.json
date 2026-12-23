@@ -5,6 +5,7 @@
     "build": "bun script/build.ts",
     "build:production": "bun script/build.ts --production",
     "e2e:driver": "bun script/e2e-driver.ts",
+    "e2e:jetbrains": "bun script/managed-policy/docker/run.ts",
     "e2e:smoke": "bun script/e2e-smoke.ts",
     "e2e:settings": "bun script/e2e-settings.ts",
     "e2e:session-open": "bun script/e2e-session-open.ts",
