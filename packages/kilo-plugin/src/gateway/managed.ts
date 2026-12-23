@@ -86,7 +86,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
 
     const config = yield* Effect.serviceOption(Config.Service)
     if (Option.isNone(config)) return yield* Effect.die(new Error("Kilo Gateway requires location config"))
-    const { readStatus, readStatusWithOrg } = liveAccount(account, config.value.entries())
+    const { readStatus, readStatusWithOrg, selectedOrganization } = liveAccount(account, config.value.entries())
 
     // D312: retry only the legacy row removal; the controller refuses when no verified active account exists, so
     // this never enrolls and never touches the managed grant.
@@ -375,7 +375,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           : undefined
         return typeof platform === "string" ? platform : undefined
       })
-    const scopes = yield* sessionScope(ctx, readStatusWithOrg)
+    const scopes = yield* sessionScope(ctx, selectedOrganization)
     const unregister = Transport.register(
       ctx.location,
       (input, request) =>

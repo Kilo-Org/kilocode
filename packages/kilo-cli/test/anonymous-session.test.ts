@@ -35,6 +35,8 @@ type Site = {
   /** Who each inference request ran as. CI masks bearer values in its log, so these are words. */
   turns: ("account" | "anonymous" | "unexpected")[]
   respond: () => Response | Promise<Response>
+  /** Replaces the read of the stored organization selection. */
+  organization?: () => Promise<string | null>
 }
 
 const frames = (content: string) => [
@@ -76,6 +78,7 @@ async function host(
     gatewayBase: () => `${gateway.url.origin}/api/v1`,
     status: unexpected,
     statusSnapshot: async () => site.account,
+    organization: () => site.organization?.() ?? Promise.resolve(site.account.organizationID),
     authorize: unexpected,
     reconnect: unexpected,
     profile: unexpected,
@@ -455,6 +458,31 @@ test("a prompt written under an organization stays with it when it was never sen
     expect(await text(client, session.id)).toContain(ORGANIZATION_SESSION)
   })
 }, 60_000)
+
+for (const [name, organization] of [
+  ["fails", () => Promise.reject(new Error("Store unavailable"))],
+  ["hangs", () => new Promise<null>(() => {})],
+] as const)
+  test(`a prompt is accepted when the organization read ${name}, but does not run anonymously later`, async () => {
+    await host({ account: signedIn }, async (client, site, directory) => {
+      const session = await client.session.create({ title: "Unresolved", location: { directory }, model: free })
+      site.organization = organization
+      const started = Date.now()
+      await client.session.prompt({ sessionID: session.id, text: "Organization prompt", resume: false })
+      expect(Date.now() - started).toBeLessThan(5_000)
+      site.organization = undefined
+      site.account = signedOut
+      await refresh(client, directory)
+      await say(client, session.id, "Continue")
+      expect(site.turns).toEqual([])
+      expect(await text(client, session.id)).toContain(UNVERIFIED_SESSION)
+
+      site.account = personal
+      await refresh(client, directory)
+      await say(client, session.id, "Continue with my account")
+      expect(site.turns).toEqual(["account"])
+    })
+  }, 60_000)
 
 test("a refused subagent does not let its own subagents or forks run anonymously", async () => {
   const state = { sessionID: "", parentID: "" }

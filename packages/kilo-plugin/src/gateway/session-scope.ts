@@ -9,7 +9,7 @@ import { KiloHeaders } from "@kilocode/gateway-core"
 import { SessionStore } from "@opencode/core/session/store"
 import { Session } from "@opencode/schema/session"
 import { Effect, Option, Schema, Stream } from "effect"
-import { ANONYMOUS, ORGANIZATION_PATH, ORGANIZATION_SIGN_IN, executionFence, type Live } from "./anonymous"
+import { ANONYMOUS, ORGANIZATION_PATH, ORGANIZATION_SIGN_IN, executionFence } from "./anonymous"
 import { ACCOUNT_CHANGED } from "./managed-helpers"
 
 export const ORGANIZATION_SESSION =
@@ -25,8 +25,12 @@ const notFound = Schema.is(Schema.Struct({ _tag: Schema.Literals(["Session.NotFo
 const organizationKey = (id: string) => `organization/${id}`
 const historyKey = (id: string) => `history/${id}`
 const rootKey = (id: string) => `root/${id}`
+const unresolvedKey = (id: string) => `unresolved/${id}`
 
-export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Effect.Effect<Live>) {
+export const sessionScope = Effect.fnUntraced(function* (
+  ctx: Context,
+  organization: Effect.Effect<string | null, unknown>,
+) {
   const fence = yield* executionFence(ctx.event)
   const store = yield* Effect.serviceOption(SessionStore.Service)
   const find = (id: string) =>
@@ -84,7 +88,9 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
   })
 
   const refusal = Effect.fnUntraced(function* (id: string) {
-    if (yield* ctx.storage.get(organizationKey(yield* rootOf(id)))) return ORGANIZATION_SESSION
+    const root = yield* rootOf(id)
+    if (yield* ctx.storage.get(organizationKey(root))) return ORGANIZATION_SESSION
+    if (yield* ctx.storage.get(unresolvedKey(root))) return UNVERIFIED_SESSION
     if (!(yield* lineageVerified(id))) return UNVERIFIED_SESSION
   })
 
@@ -111,18 +117,20 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
     if (organizationID !== null) yield* ctx.storage.set(organizationKey(yield* rootOf(id)), true)
   })
 
-  const recordLive = Effect.fnUntraced(function* (id: string) {
-    const { status, organizationID } = yield* live
-    yield* record(id, status.state === "signed_in" ? organizationID : null)
+  // While the organization cannot be read, the session is not known to be free of it.
+  const recordSelected = Effect.fnUntraced(function* (id: string) {
+    const selected = yield* organization.pipe(Effect.timeout("1 second"), Effect.option)
+    if (Option.isSome(selected)) return yield* record(id, selected.value)
+    yield* ctx.storage.set(unresolvedKey(yield* rootOf(id)), true)
+    yield* lineageVerified(id)
   })
 
-  // Before the first request, which can fail or be cut off and leave a prompt, a report or a notice in the session. A
-  // failure here only postpones the decision.
-  yield* ctx.session.hook("prompt", (event) => recordLive(event.sessionID).pipe(Effect.catchCause(() => Effect.void)))
+  // When a prompt is accepted: its request can fail, wait or be cut off, and the account can change until then.
+  yield* ctx.session.hook("prompt", (event) => recordSelected(event.sessionID).pipe(Effect.orDie))
 
   // Sessions with the user's own provider are recorded as well, so that they can switch to Kilo later.
   yield* ctx.session.hook("model.request", (event) =>
-    event.model.providerID === "kilo" ? Effect.void : recordLive(event.sessionID).pipe(Effect.orDie),
+    event.model.providerID === "kilo" ? Effect.void : recordSelected(event.sessionID).pipe(Effect.orDie),
   )
 
   /** Refuses a request prepared under one identity that must not be sent under the current one. */
@@ -142,7 +150,10 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
     }
     if (input.accountVersion === undefined || !fence.holds(id, input.accountVersion, current.identity))
       throw new Error(ACCOUNT_CHANGED)
-    if (current.identity !== ANONYMOUS && id !== null) yield* record(id, current.organizationID)
+    if (current.identity !== ANONYMOUS && id !== null) {
+      yield* record(id, current.organizationID)
+      yield* ctx.storage.remove(unresolvedKey(yield* rootOf(id)))
+    }
     return input.accountVersion
   })
   return { admit }
