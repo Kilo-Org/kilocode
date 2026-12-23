@@ -88,6 +88,7 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash ideuser \
     && chown -R ideuser:ideuser /state /lab /input
 
 COPY entrypoint.sh /lab/entrypoint.sh
+COPY consent.ts /lab/consent.ts
 COPY lab.ts /lab/lab.ts
 COPY HeadfulLab.kt /lab/HeadfulLab.kt
 COPY plugin.xml /lab/plugin.xml

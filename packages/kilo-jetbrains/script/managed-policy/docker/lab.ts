@@ -1,9 +1,27 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import {
+  consentAction,
+  consentPaths,
+  consentStatePresent,
+  consentStatus,
+  consentStep,
+  createConsentMarker,
+  FALLBACK_TIMEOUT,
+  firstRunWindow,
+  parseAgreementVersion,
+  parseUsageConsentVersion,
+  projectWindow,
+  readIdeaIdentity,
+  seedConsent,
+  writeConsentMarker,
+  type IdeaIdentity,
+} from "./consent"
 
 const STATE = process.env.KILO_LAB_STATE ?? "/state"
 const IDEA = "/opt/idea"
+const CONSENT_JAR = "/opt/idea/lib/intellij.platform.ide.impl.jar"
 const STEROID = "/opt/mcp-steroid"
 const LAB = "/lab"
 const WORK = "/work"
@@ -16,7 +34,12 @@ const SIZE = "1440x900"
 const POSIX = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 const log = (message: string) => console.log(`[kilo-policy-lab] ${message}`)
-class UsageError extends Error {}
+export class UsageError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "UsageError"
+  }
+}
 const check = (condition: unknown, message: string): asserts condition => {
   if (!condition) throw new Error(message)
 }
@@ -76,6 +99,8 @@ function paths() {
     project: join(STATE, "project"),
     run: join(STATE, "run"),
     evidence: join(STATE, "evidence.json"),
+    consent: join(STATE, "consent.json"),
+    shots: join(STATE, "consent"),
   }
 }
 
@@ -418,8 +443,9 @@ class Desktop {
 
 const commandOptions: Record<string, { values: string[]; flags: string[] }> = {
   install: { values: ["kilo-zip", "core-archive"], flags: [] },
+  consent: { values: ["timeout", "license-file"], flags: ["auto", "accept-consent"] },
   desktop: { values: ["timeout"], flags: [] },
-  matrix: { values: ["artifacts"], flags: ["zsh", "list"] },
+  matrix: { values: ["artifacts", "timeout", "license-file"], flags: ["zsh", "list", "accept-consent"] },
   evidence: { values: [], flags: [] },
   help: { values: [], flags: [] },
 }
@@ -457,6 +483,257 @@ export function parse(argv: string[]) {
   return { command, options, rest }
 }
 
+async function readConsentMetadata() {
+  const agreement = await must(["unzip", "-p", CONSENT_JAR, "eua.html"])
+  const consents = await must(["unzip", "-p", CONSENT_JAR, "consents.json"])
+  return { agreementVersion: parseAgreementVersion(agreement), consentVersion: parseUsageConsentVersion(consents) }
+}
+
+export function consentTimeout(options: Record<string, string>) {
+  const raw = options.timeout ?? process.env.KILO_LAB_VNC_FALLBACK_TIMEOUT
+  const value = raw ? Number(raw) : FALLBACK_TIMEOUT
+  if (!Number.isInteger(value) || value <= 0) throw new UsageError(`Invalid VNC fallback timeout: ${raw}`)
+  return value
+}
+
+export function licenseSupplied(options: Record<string, string>) {
+  const raw = options["license-file"] ?? process.env.KILO_LAB_LICENSE_FILE
+  if (!raw) return false
+  const path = resolve(raw)
+  if (!existsSync(path)) throw new UsageError("Supplied license file does not exist")
+  if (!statSync(path).isFile()) throw new UsageError("Supplied license file must be a regular file")
+  return true
+}
+
+async function listWindows(env: Record<string, string>) {
+  const result = await exec(["wmctrl", "-l"], { env, timeout: 5_000 })
+  if (result.code !== 0) return []
+  return result.out
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const match = /^\S+\s+\S+\s+\S+\s+(.*)$/.exec(line)
+      return match ? match[1]! : line
+    })
+}
+
+async function capture(env: Record<string, string>, path: string) {
+  await must(["scrot", "-o", path], { env, timeout: 10_000 })
+}
+
+async function tryCapture(env: Record<string, string>, path: string, label = "screenshot") {
+  try {
+    await capture(env, path)
+    return true
+  } catch (err) {
+    log(`Could not capture ${label}: ${err instanceof Error ? err.message : String(err)}`)
+    return false
+  }
+}
+
+async function stopIde(child: ReturnType<typeof Bun.spawn> | undefined) {
+  if (!child || child.exitCode != null || child.signalCode != null) return
+  child.kill("SIGTERM")
+  const exited = await Promise.race([child.exited.then(() => true), Bun.sleep(8_000).then(() => false)])
+  if (exited) return
+  child.kill("SIGKILL")
+  await child.exited.catch(() => 0)
+}
+
+async function holdVnc(env: Record<string, string>, seconds: number, stopped: () => boolean) {
+  log(`Keeping noVNC available for ${seconds}s for inspection/fallback`)
+  const end = Date.now() + seconds * 1000
+  let last = ""
+  while (Date.now() < end && !stopped()) {
+    const titles = await listWindows(env)
+    const key = titles.join(" | ")
+    if (key !== last) {
+      last = key
+      log(`windows: ${key || "none"}`)
+    }
+    await Bun.sleep(Math.min(1_000, Math.max(0, end - Date.now())))
+  }
+}
+
+type ConsentRun = {
+  layout: ReturnType<typeof paths>
+  idea: IdeaIdentity
+  auto: boolean
+  timeout: number
+  source: "consent" | "matrix"
+  license: boolean
+  artifacts?: string
+  reason?: string
+}
+
+async function recordBlocked(
+  input: ConsentRun,
+  layout: ReturnType<typeof paths>,
+  env: Record<string, string>,
+  shots: string[],
+  reason: string,
+  ide: ReturnType<typeof Bun.spawn> | undefined,
+) {
+  const path = join(layout.shots, "first-run.png")
+  if (!shots.includes(path) && (await tryCapture(env, path))) {
+    shots.push(path)
+    log(`screenshot: ${path}`)
+  }
+  log(`consent blocked: ${reason}`)
+  log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+  if (input.source === "matrix" && input.artifacts) {
+    mkdirSync(input.artifacts, { recursive: true })
+    const artifactShot = join(input.artifacts, "first-run.png")
+    if (await tryCapture(env, artifactShot, "artifact screenshot")) log(`screenshot: ${artifactShot}`)
+  }
+  log("Complete the dialog through noVNC or rerun with explicit --accept-consent / consent --auto.")
+  const titles = await listWindows(env)
+  log(`windows: ${titles.join(" | ") || "none"}`)
+  if (!ide || ide.exitCode != null || ide.signalCode != null) {
+    log("IDE is not running; inspect the noVNC desktop or container logs")
+  }
+}
+
+async function runConsent(input: ConsentRun) {
+  const { layout, auto, timeout } = input
+  mkdirSync(layout.shots, { recursive: true })
+  mkdirSync(layout.project, { recursive: true })
+  const marker = join(layout.project, "hello.txt")
+  if (!existsSync(marker)) writeFileSync(marker, "hello\n")
+  const desktop = new Desktop()
+  const halt = Promise.withResolvers<void>()
+  let halted = false
+  const stop = () => {
+    halted = true
+    halt.resolve()
+  }
+  process.once("SIGINT", stop)
+  process.once("SIGTERM", stop)
+  let ide: ReturnType<typeof Bun.spawn> | undefined
+  try {
+    const seeds = auto ? await readConsentMetadata() : undefined
+    if (seeds) {
+      seedConsent(layout.home, layout.config, {
+        ...seeds,
+        build: input.idea.build,
+        timestamp: Date.now(),
+      })
+      log(`Seeded User Agreement ${seeds.agreementVersion} and usage-data consent ${seeds.consentVersion}`)
+      log(`Consent state: ${consentPaths(layout.home).options}`)
+    }
+    await desktop.start()
+    const env = desktop.env(layout.home)
+    log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+    if (input.license) log("Using explicitly supplied read-only license file; it is not copied or reported")
+    cleanIdeaLocks()
+    ide = Bun.spawn([join(IDEA, "bin/idea"), layout.project], {
+      env,
+      cwd: layout.project,
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    const deadline = Date.now() + 180_000
+    const shots: string[] = []
+    let last = ""
+    let lastStatus = Date.now()
+    let step = 0
+    while (Date.now() < deadline && !halted) {
+      if (ide.exitCode != null || ide.signalCode != null) {
+        const exitShot = join(layout.shots, "ide-exit.png")
+        if (await tryCapture(env, exitShot, "exit screenshot")) log(`screenshot: ${exitShot}`)
+        throw new Error(`IntelliJ exited before opening the project (code=${ide.exitCode ?? ide.signalCode})`)
+      }
+      const titles = await listWindows(env)
+      const key = titles.join(" | ")
+      const hit = firstRunWindow(titles)
+      const open = projectWindow(titles, layout.project)
+      if (key !== last && titles.length > 0) {
+        last = key
+        log(`windows: ${key}`)
+        const path = join(layout.shots, hit ? "first-run.png" : open ? "project.png" : `window-${step}.png`)
+        step += 1
+        if (await tryCapture(env, path)) {
+          if (!shots.includes(path)) shots.push(path)
+          log(`screenshot: ${path}`)
+        }
+      }
+      const next = consentStep({ auto, hit, project: open, reason: input.reason })
+      if (next.step === "block") {
+        await recordBlocked(input, layout, env, shots, next.reason, ide)
+        await holdVnc(env, timeout, () => halted)
+        return halted ? 130 : 3
+      }
+      if (next.step === "ready") {
+        check(seeds, "Consent metadata is missing")
+        const path = join(layout.shots, "project.png")
+        if (!shots.includes(path) && (await tryCapture(env, path))) {
+          shots.push(path)
+          log(`screenshot: ${path}`)
+        }
+        check(shots.length > 0, "Consent marker requires at least one evidence screenshot")
+        const consent = createConsentMarker({
+          idea: input.idea,
+          agreementVersion: seeds.agreementVersion,
+          consentVersion: seeds.consentVersion,
+          screenshots: shots,
+        })
+        writeConsentMarker(layout.consent, consent)
+        log(`Usable project state reached: ${next.project}`)
+        log(`Consent marker: ${layout.consent}`)
+        log(`Consent decisions: ${consent.decisions.map((entry) => entry.action).join(", ")}`)
+        return 0
+      }
+      if (Date.now() - lastStatus > 5_000) {
+        lastStatus = Date.now()
+        log(`status: waiting for project window${titles.length ? ` (windows: ${titles.join(" | ")})` : ""}`)
+      }
+      await Bun.sleep(500)
+    }
+    if (halted) return 130
+    const titles = await listWindows(env)
+    await recordBlocked(
+      input,
+      layout,
+      env,
+      shots,
+      `Usable project window did not appear within 180s (windows: ${titles.join(" | ") || "none"})`,
+      ide,
+    )
+    await holdVnc(env, timeout, () => halted)
+    return halted ? 130 : 3
+  } finally {
+    process.off("SIGINT", stop)
+    process.off("SIGTERM", stop)
+    await stopIde(ide)
+    await desktop.stop()
+  }
+}
+
+async function consentCommand(options: Record<string, string>) {
+  const { layout } = requireEvidence()
+  const idea = readIdeaIdentity()
+  const timeout = consentTimeout(options)
+  const license = licenseSupplied(options)
+  const auto = options.auto === "true" || options["accept-consent"] === "true"
+  const status = consentStatus(layout.consent, idea)
+  const plan = consentAction({
+    status,
+    state: consentStatePresent(layout.home, layout.config, idea.build),
+    auto,
+  })
+  if (plan.action === "reuse") {
+    log(`Consent valid for IDEA ${idea.version} (${idea.build}); reusing ${layout.consent}`)
+    return 0
+  }
+  if (plan.action === "block") {
+    log(plan.reason === "Consent state files are missing" ? plan.reason : `Consent required: ${plan.reason}`)
+    log("Run lab.ts consent --auto (or matrix --accept-consent) for an explicit allowlisted acceptance.")
+    return 3
+  }
+  return runConsent({ layout, idea, auto: true, timeout, source: "consent", license })
+}
+
 async function desktopCommand(options: Record<string, string>) {
   const { layout } = requireEvidence()
   mkdirSync(layout.project, { recursive: true })
@@ -474,6 +751,9 @@ async function desktopCommand(options: Record<string, string>) {
       "Complete any JetBrains first-run agreement or licence dialog in the browser. This state is kept in the volume.",
     )
     log("When the IntelliJ project window is open, stop this container and rerun the matrix.")
+    log(
+      "Manual desktop does not write /state/consent.json; run consent --auto or matrix --accept-consent to record the allowlisted marker.",
+    )
     cleanIdeaLocks()
     const ide = Bun.spawn([join(IDEA, "bin/idea"), layout.project], {
       env: desktop.env(layout.home),
@@ -519,6 +799,39 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
     return await child.exited
   }
   const { layout, evidence } = requireEvidence()
+  const idea = readIdeaIdentity()
+  const timeout = consentTimeout(options)
+  const license = licenseSupplied(options)
+  const auto = options["accept-consent"] === "true"
+  const artifacts = options.artifacts ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
+  const status = consentStatus(layout.consent, idea)
+  const plan = consentAction({
+    status,
+    state: consentStatePresent(layout.home, layout.config, idea.build),
+    auto,
+  })
+  if (plan.action !== "reuse") {
+    log(
+      plan.action === "accept"
+        ? status.valid
+          ? "Consent state files are missing"
+          : `Consent required: ${status.reason}`
+        : `Consent required: ${plan.reason}`,
+    )
+    const code = await runConsent({
+      layout,
+      idea,
+      auto: plan.action === "accept",
+      timeout,
+      source: "matrix",
+      license,
+      artifacts,
+      reason: plan.action === "block" ? plan.reason : undefined,
+    })
+    if (code !== 0) return code
+  }
+  if (plan.action === "reuse" && auto)
+    log(`Reusing consent marker for IDEA ${idea.version} (${idea.build}): ${layout.consent}`)
   const desktop = new Desktop()
   const halt = Promise.withResolvers<void>()
   let halted = false
@@ -529,7 +842,6 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)
   let child: ReturnType<typeof Bun.spawn> | undefined
-  const artifacts = options.artifacts ?? join(WORK, "packages/kilo-jetbrains/.artifacts")
   const releaseLock = () => {
     const lock = join(artifacts, "policy-headful.lock")
     if (!child || !existsSync(lock)) return
@@ -580,6 +892,18 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
       releaseLock()
       return 130
     }
+    if (code === 3) {
+      const env = desktop.env(layout.home)
+      const shot = join(layout.shots, "first-run.png")
+      mkdirSync(layout.shots, { recursive: true })
+      await capture(env, shot).catch((err) => {
+        log(`Could not capture consent screenshot: ${err instanceof Error ? err.message : String(err)}`)
+      })
+      log(`JetBrains consent required (exit 3). Screenshot: ${shot}`)
+      log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+      await holdVnc(env, timeout, () => halted)
+      return halted ? 130 : 3
+    }
     return code ?? 1
   } finally {
     process.off("SIGINT", stop)
@@ -605,6 +929,7 @@ async function main() {
     await installPlugin(zip, archive)
     return 0
   }
+  if (command === "consent") return consentCommand(options)
   if (command === "desktop") return desktopCommand(options)
   if (command === "matrix") return matrixCommand(options, rest)
   if (command === "evidence") {
@@ -618,8 +943,9 @@ async function main() {
       "",
       "Commands:",
       "  install --kilo-zip <plugin.zip> [--core-archive <core.tar.gz>]  Install/verify plugin, lab plugin and Core cache",
+      "  consent [--auto|--accept-consent] [--timeout <seconds>] [--license-file <path>]  Seed/reuse consent evidence",
       "  desktop [--timeout <seconds>]                                   Start VNC/noVNC + persistent IDE for first-run setup",
-      "  matrix [--zsh] [--artifacts <dir>] [-- <scenario args>]         Run the managed-policy matrix headful",
+      "  matrix [--zsh] [--accept-consent] [--artifacts <dir>] [-- <scenario args>]  Run the managed-policy matrix headful",
       "  evidence                                                        Print installed version and digest evidence",
     ].join("\n"),
   )
