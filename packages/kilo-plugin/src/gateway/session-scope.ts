@@ -47,7 +47,7 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
     }
   })
 
-  // Decided once, at the first request to any provider: output that is already there has an unknown scope.
+  // Decided once, at the first prompt or request: output that is already there has an unknown scope.
   const verified = Effect.fnUntraced(function* (id: string) {
     const recorded = yield* ctx.storage.get(historyKey(id))
     if (recorded !== undefined) return recorded === "verified"
@@ -110,6 +110,15 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
     yield* lineageVerified(id)
     if (organizationID !== null) yield* ctx.storage.set(organizationKey(yield* rootOf(id)), true)
   })
+
+  // Before the first request, which can fail or be cut off and leave a report or a notice in a new session. A failure
+  // here only postpones the decision.
+  yield* ctx.session.hook("prompt", (event) =>
+    lineageVerified(event.sessionID).pipe(
+      Effect.catchCause(() => Effect.void),
+      Effect.asVoid,
+    ),
+  )
 
   // Sessions with the user's own provider are recorded as well, so that they can switch to Kilo later.
   yield* ctx.session.hook("model.request", (event) =>

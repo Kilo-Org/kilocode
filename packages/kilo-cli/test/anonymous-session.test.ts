@@ -33,7 +33,7 @@ const free = { providerID: "kilo", id: "kilo-auto/free" }
 type Site = {
   account: ManagedStatusSnapshot
   /** Who each inference request ran as. CI masks bearer values in its log, so these are words. */
-  turns: ("account" | "anonymous")[]
+  turns: ("account" | "anonymous" | "unexpected")[]
   respond: () => Response | Promise<Response>
 }
 
@@ -47,6 +47,8 @@ const frames = (content: string) => [
 
 const answer = (content = "ok") =>
   new Response(frames(content).join(""), { headers: { "content-type": "text/event-stream" } })
+
+const ran: Record<string, "account" | "anonymous"> = { "Bearer minted": "account", "Bearer anonymous": "anonymous" }
 
 // The real host, session runner and Gateway plugin; only the account driver and the HTTP peer are controlled.
 async function host(
@@ -63,7 +65,7 @@ async function host(
     fetch(request) {
       if (new URL(request.url).pathname === "/api/v1/models")
         return Response.json({ data: [{ id: free.id, name: "Free", context_length: 200000, isFree: true }] })
-      site.turns.push(request.headers.get("authorization") === "Bearer anonymous" ? "anonymous" : "account")
+      site.turns.push(ran[request.headers.get("authorization") ?? ""] ?? "unexpected")
       return site.respond()
     },
   })
@@ -423,6 +425,19 @@ test("the report of a new anonymous subagent wakes its parent anonymously", asyn
     for (let i = 0; i < 400 && site.turns.length < 2; i++) await Bun.sleep(25)
     await client.session.wait({ sessionID: parent.id })
     expect(site.turns).toEqual(["anonymous", "anonymous"])
+  })
+}, 60_000)
+
+test("a new session is not refused after its subagent or first request failed before it was sent", async () => {
+  await host({ account: signedOut }, async (client, site, directory) => {
+    const parent = await client.session.create({ title: "Parent", location: { directory }, model: free })
+    const child = await client.session.create({ parentID: parent.id, model: { providerID: "kilo", id: "missing" } })
+    await say(client, child.id, "Child prompt")
+    for (let i = 0; i < 400 && site.turns.length < 1; i++) await Bun.sleep(25)
+    await client.session.wait({ sessionID: parent.id })
+    const sent = site.turns.length
+    await say(client, parent.id, "Continue")
+    expect(site.turns).toEqual(Array(sent + 1).fill("anonymous"))
   })
 }, 60_000)
 
