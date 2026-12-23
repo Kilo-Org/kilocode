@@ -21,7 +21,7 @@ Sign in to your **Kilo account** to use frontier models, credits, and organizati
 
 Sign-in isn't complete until the account profile loads and organization access is ready. **Continue** is held while organization authorization is required, organization access is blocked, organization context is unavailable, or organization loading fails, so you can't continue onboarding with an account that can't run requests.
 
-- **Organization authorization required** — If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo prompts you to authorize it. Complete the prompt in your browser, or enter the confirmation code shown in Kilo when the flow uses a device code. Kilo shows the confirmation code, copy controls, a countdown, and **Cancel** while it waits for approval.
+- **Organization authorization required** — If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo prompts you to authorize it. By default, Kilo opens your browser to approve access through a loopback redirect. While it waits, the prompt shows **Copy link**, **Open browser**, and **Cancel**, with no confirmation code. If the browser can't reach the loopback redirect, Kilo falls back to a device code and shows the confirmation code, copy controls, a countdown, and **Cancel** until you approve it in your browser.
 - **Organization access blocked** — If the selected organization's access is blocked, Kilo shows a blocked access message and **Continue** stays unavailable.
 - **Organization context unavailable** — If Kilo can't load your organization context, select **Retry** to try again. You can also retry when loading fails.
 - **Loading fails** — If loading your profile or organization context fails, **Continue** stays unavailable until a retry succeeds.
@@ -202,6 +202,15 @@ By default, each tab group you open is added next to the others, and the tab gro
 Select {% svgIcon src="/docs/img/desktop/bot.svg" /%} **Agents** at the top right of a session to see its chats. **Open** lists chats that have a tab; select one to jump to it, or to its window if you popped it out. **Closed** lists chats whose tab you closed; select one to reopen it as a tab. Select **New agent** to start another chat.
 
 A tab's icon shows its status: pulsing blue while it works, amber when it needs you, and a yellow dot when it has finished while you were looking elsewhere.
+
+### Agent-opened tabs
+
+The agent can open other agent tabs in the current session without you opening them yourself:
+
+- **Open an agent tab without starting work** — the agent can open a new agent tab with an empty input, or with a draft message already in the input. The tab opens in a new side-by-side tab group by default, or as a tab in the active group.
+- **Start a peer agent tab** — the agent can ask to open and immediately start another agent tab with an initial prompt. Kilo Desktop asks for approval first. The approval card shows the proposed tab's initial prompt and where it will open (a new side-by-side tab group by default, or a tab in the active group). Select **Approve** to start it or **Cancel** to decline.
+
+Opening an agent tab doesn't move focus away from the chat you're working in by default. Use **Focus tab** to jump to the new agent tab. Each chat has a limit on how many agent tabs can be active at once, and the agent can't open more until you close one. Subagents and peer-agent tabs can't open or start further agent tabs.
 
 ### Save and reuse layouts
 

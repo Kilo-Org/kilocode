@@ -42,7 +42,16 @@ Every action Kilo takes — reading files, editing code, running shell commands,
 
 ### Runtime auto-approve toggle (VS Code)
 
-A shield button in the prompt controls lets you toggle auto-approve on and off at runtime without opening Settings. When enabled, pending permission prompts are approved automatically. The state stays synced across the sidebar and open Kilo tabs.
+A shield button in the prompt controls lets you toggle auto-approve on and off at runtime without opening Settings. When enabled, only eligible pending permission prompts are approved automatically. The state stays synced across the sidebar and open Kilo tabs.
+
+The shield never overrides organization policy or approves every request:
+
+- **Organization-policy approval requests** require a one-time approval and are never auto-approved.
+- **Organization-managed manual approvals** (when the organization disables auto-approve) block the control with the notice **Your organization requires manual approvals. Your saved setting is unchanged.** Organization-disabled automatic approval is never bypassed.
+- **Unverifiable permission policies** make the control unavailable with the notice **Auto-approve is unavailable until the permission policy can be verified.** Your saved preference is unchanged.
+- **Sandbox escalation prompts and skill shell requests** are excluded from automatic approval.
+
+See [Organization-managed permissions](/docs/code-with-ai/platforms/vscode#organization-managed-permissions) for the full member-facing behavior.
 
 **When to use:** Turn it on when working on a well-understood, low-risk task that does not need step-by-step review. Turn it off as soon as you want to pause and review the agent's next actions.
 
