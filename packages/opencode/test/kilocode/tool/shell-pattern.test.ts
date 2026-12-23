@@ -14,7 +14,7 @@ import { FSUtil } from "@opencode-ai/core/fs-util"
 import type { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { hardenExplore, patchAgents } from "../../../src/kilocode/agent"
 import { Permission } from "../../../src/permission"
-import { ShellPermission } from "../../../src/tool/shell"
+import { ShellPermission, shellPatterns } from "../../../src/tool/shell"
 import { SessionID, MessageID } from "../../../src/session/schema"
 import { disposeAllInstances, provideInstance, testInstanceStoreLayer, tmpdir } from "../../fixture/fixture"
 
@@ -216,4 +216,13 @@ describe("shell pattern masking", () => {
       expect(decide(found, ruleset.plan), command).toBe("deny")
     })
   }
+
+  test("shellPatterns splits compound commands per sub-command for background_process", async () => {
+    const found = await Effect.runPromise(shellPatterns("echo hi; sh -c 'printf x > canary.txt'", "bash"))
+    expect(found.patterns).toContain("echo hi")
+    expect(found.patterns.some((item) => item.startsWith("sh -c"))).toBe(true)
+    expect(found.patterns).not.toContain("echo hi; sh -c 'printf x > canary.txt'")
+    expect(found.always).toContain("echo *")
+    expect(found.always.some((item) => item.startsWith("sh"))).toBe(true)
+  })
 })
