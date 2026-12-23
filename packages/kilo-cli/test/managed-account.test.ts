@@ -526,6 +526,42 @@ test("the organization of a prompt is known at once while a sign-in waits for ap
   expect(await account.verifiedOrganization()).toBeNull()
 })
 
+test("the organization of a prompt is not skipped once a sign-in publishes one", async () => {
+  const { store, fake } = setup()
+  const locked = randomUUID()
+  const account = createManagedAccount(
+    localTo(store, {
+      ...fake.oauth,
+      policy: undefined,
+      async organizations(grant, signal) {
+        const context = await fake.oauth.organizations!(grant, signal)
+        if (context.state.status !== "available") throw new Error("Missing fixture context")
+        return {
+          ...context,
+          state: {
+            ...context.state,
+            organizations: [...context.state.organizations, { id: locked, managed: true }],
+            lockedOrganizationId: locked,
+            lockedOrganization: { name: "Required", status: "available" },
+          },
+        }
+      },
+      async silentPolicy(org, grant) {
+        return { ...grant, org }
+      },
+    }),
+  )
+  const entered = store.holdCleanup()
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await entered
+  // The record is published, but the sign-in has not returned yet.
+  const read = account.verifiedOrganization()
+  store.releaseCleanup()
+  await authorization.complete()
+  expect(await read).toBe(locked)
+})
+
 test("device authorization persists the acquired grant before the profile wait, then publishes it", async () => {
   const { store, fake, account } = setup()
   const entered = fake.holdProfile()

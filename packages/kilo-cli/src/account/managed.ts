@@ -277,8 +277,7 @@ export function createManagedAccount(
     let durable = false
     try {
       await store.write({ phase: "enrolling", key }, input.signal)
-      enrolling = true
-      awaitingApproval = true
+      enrolling = awaitingApproval = true
       const acquired = await oauth.acquire(
         input.flow === "loopback" ? "browser" : "device",
         key,
@@ -310,6 +309,7 @@ export function createManagedAccount(
         throw new ManagedAccountError("account_mismatch")
       if (!input.reconnect && (await legacyPresent?.())) throw new ManagedAccountError("account_mismatch")
       const login = await loginRecord(oauth, acquired, input.signal)
+      awaitingApproval = false // The record can carry an organization from here on.
       const handle = await store.write(login, input.signal, legacyCleanup)
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
