@@ -18,7 +18,7 @@ const placeholder = {
 }
 
 const uiEntries = buildUiScenarios().map((scenario) => ({ id: scenario.id, group: "CFG", scenario }))
-const chatScenarios = buildChatScenarios(placeholder, { vscode: true })
+const chatScenarios = buildChatScenarios(placeholder)
 const reloadEntries = reload.map((scenario) => ({ id: scenario.id, group: "RELOAD", scenario }))
 
 export type Selection = {
@@ -31,7 +31,7 @@ export type Selection = {
 
 export function listScenarios(tokens: string[] = []): ManagedPolicyCatalogEntry[] {
   try {
-    return listManagedPolicyScenarios(tokens, { vscode: true })
+    return listManagedPolicyScenarios(tokens)
   } catch (error) {
     throw new UsageError(error instanceof Error ? error.message : String(error))
   }
@@ -42,7 +42,7 @@ export function formatList(rows: readonly ManagedPolicyCatalogEntry[]): string {
 }
 
 export function resolveSelection(tokens: string[] = []): Selection {
-  const catalog = managedPolicyCatalog({ vscode: true })
+  const catalog = managedPolicyCatalog()
   try {
     validateSelector(tokens, catalog)
   } catch (error) {

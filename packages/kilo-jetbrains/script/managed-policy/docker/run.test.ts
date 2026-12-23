@@ -125,8 +125,8 @@ describe("JetBrains Docker lab wrapper argument parsing", () => {
     expect(() => parseArgs(["--auto"])).toThrow("Unknown option --auto for matrix")
   })
 
-  test("lists and validates selectors against the shared 102-case catalog", () => {
-    expect(listScenarios(parseArgs(["--list"]))).toHaveLength(102)
+  test("lists and validates selectors against the shared 106-case catalog", () => {
+    expect(listScenarios(parseArgs(["--list"]))).toHaveLength(106)
     expect(listScenarios(parseArgs(["--list", "BIN-01-neutral"]))).toEqual(["BIN-01-neutral"])
     expect(listScenarios(parseArgs(["--list", "CFG"]))).toHaveLength(18)
     expect(wrapperSelectors(parseArgs(["--zsh"]))).toEqual([...ZSH_SCENARIO_SELECTORS])

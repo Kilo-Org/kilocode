@@ -103,7 +103,7 @@ describe("CLI/TUI managed-policy argument parsing", () => {
     expect(chosenSelectors({ selectors: [], zsh: true })).toEqual([...ZSH_SCENARIO_SELECTORS])
 
     const all = resolveSelection({ selectors: [], zsh: false })
-    expect(all).toHaveLength(102)
+    expect(all).toHaveLength(106)
 
     const zsh = resolveSelection({ selectors: [], zsh: true })
     expect(zsh).toHaveLength(11)

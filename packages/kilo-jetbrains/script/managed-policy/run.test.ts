@@ -9,8 +9,8 @@ import { control, sandbox } from "./sandbox"
 test("the baseline selects each ID once and isolates incompatible account and Core configurations", () => {
   const rows = select([])
   const ids = Object.values(rows).flat()
-  expect(ids).toHaveLength(102)
-  expect(new Set(ids).size).toBe(102)
+  expect(ids).toHaveLength(106)
+  expect(new Set(ids).size).toBe(106)
   expect(rows["local-permissions"]).toContain("BIN-03-local-ask-org-allow")
   expect(rows["CFG-14-needs-organization"]).toEqual(["CFG-14-needs-organization"])
   expect(rows["CFG-16-org-switch-approve"]).toEqual(["CFG-16-org-switch-approve"])

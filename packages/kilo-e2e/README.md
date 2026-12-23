@@ -37,7 +37,7 @@ bun run schema:check
 | `src/process.ts` | Subprocess invocation with timeout and cancellation. |
 | `src/git.ts` | Deterministic git fixture. |
 | `src/docker.ts` | Host-side Docker runner contract: target/platform mapping, image cache, container args/mounts/ports/user, signals, cleanup, and exit propagation. |
-| `src/managed-policy/scenarios.ts` | Shared 102-case managed-policy catalog, 11-case zsh selectors, and list helpers. |
+| `src/managed-policy/scenarios.ts` | Shared 106-case managed-policy catalog, 11-case zsh selectors, and list helpers. |
 | `src/managed-policy/selector.ts` | Scenario selector parsing, validation, and filtering. |
 | `src/managed-policy/fixture.ts` | Loopback managed-policy account/policy/model/MCP fixture and workspace setup. |
 | `src/managed-policy/report.ts` | Normalized managed-policy `report.json` schema/validation, exit codes, and VS Code `results.json` compatibility. |
