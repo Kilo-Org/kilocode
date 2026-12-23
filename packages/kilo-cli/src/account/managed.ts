@@ -84,8 +84,7 @@ export function createManagedAccount(
   let generation = 0
   let cached: CachedAccount | undefined
   let retryAt = 0
-  // The sign-in that holds the store until the user approves it; no account is active meanwhile.
-  let awaitingApproval = false
+  let awaitingApproval = false // A sign-in holds the store until the user approves it; no account is active.
   let tail = Promise.resolve()
   // Window scope: this process's organization is the in-memory window policy (see managed-window.ts), bound to the
   // exact signed-in account; the shared store record is never rewritten by a window switch.
@@ -425,9 +424,9 @@ export function createManagedAccount(
             throw new ManagedAccountError("account_busy")
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
           const login = await loginRecord(oauth, awarded.grant, signal)
+          scope.drop() // Before the write, as in enroll().
           const published = await store.write(login, signal, awarded.legacyCleanup)
           if (attempt === awarded) {
-            scope.drop()
             const accountVersion = scope.version(published, login.policy)
             cached = {
               oauth,
@@ -840,6 +839,7 @@ export function createManagedAccount(
       return { done: true, org: null }
     }
     if (windowScope) await scope.ensure(signal, live.handle)
+    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
     const warm = cachedFor(live)
     if (warm) return { done: true, org: warm.policy?.org ?? null }
     return snapshotOrganization(signal, owner, version, cached, live.handle)

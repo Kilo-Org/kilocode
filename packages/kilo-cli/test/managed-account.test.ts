@@ -562,20 +562,85 @@ test("the organization of a prompt is not skipped once a sign-in publishes one",
   expect(await read).toBe(locked)
 })
 
-test("a window can read the organization of a prompt while a personal sign-in is published", async () => {
+test.each(["sign-in", "confirmed reconnect"])(
+  "a window can read the organization of a prompt while a personal %s is published",
+  async (kind) => {
+    const scope = process.env.KILO_ORGANIZATION_SCOPE
+    process.env.KILO_ORGANIZATION_SCOPE = "window"
+    try {
+      const { store, fake, account } = setup()
+      const entered = store.holdCleanup()
+      const reconnect = kind === "confirmed reconnect"
+      const authorization = reconnect
+        ? await account.reconnect({ flow: "device" }, signal)
+        : await account.authorize("device", signal)
+      fake.gates[0]!.resolve()
+      const completed = authorization.complete()
+      const published = reconnect ? completed.then(() => authorization.confirm!()) : completed
+      await entered
+      const read = account.verifiedOrganization().catch((error: unknown) => error)
+      await Bun.sleep(20)
+      store.releaseCleanup()
+      await published
+      expect(await read).toBeNull()
+    } finally {
+      if (scope === undefined) delete process.env.KILO_ORGANIZATION_SCOPE
+      if (scope !== undefined) process.env.KILO_ORGANIZATION_SCOPE = scope
+    }
+  },
+)
+
+test("an organization read that starts before a sign-in is published keeps the published account", async () => {
   const scope = process.env.KILO_ORGANIZATION_SCOPE
   process.env.KILO_ORGANIZATION_SCOPE = "window"
   try {
-    const { store, fake, account } = setup()
-    const entered = store.holdCleanup()
+    const { store, fake } = setup()
+    const locked = randomUUID()
+    const account = createManagedAccount(
+      localTo(store, {
+        ...fake.oauth,
+        policy: undefined,
+        async organizations(grant, signal) {
+          const context = await fake.oauth.organizations!(grant, signal)
+          if (context.state.status !== "available") throw new Error("Missing fixture context")
+          return {
+            ...context,
+            state: {
+              ...context.state,
+              organizations: [...context.state.organizations, { id: locked, managed: true }],
+              lockedOrganizationId: locked,
+              lockedOrganization: { name: "Required", status: "available" },
+            },
+          }
+        },
+        async silentPolicy(org, grant) {
+          return { ...grant, org }
+        },
+      }),
+    )
+    const writing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const write = store.write.bind(store)
+    store.write = async (...args: Parameters<typeof write>) => {
+      if (args[0].phase === "active") {
+        writing.resolve()
+        await release.promise
+      }
+      return write(...args)
+    }
     const authorization = await account.authorize("device", signal)
     fake.gates[0]!.resolve()
-    await entered
-    const read = account.verifiedOrganization().catch((error: unknown) => error)
+    const completed = authorization.complete()
+    await writing.promise
+    const read = account.verifiedOrganization()
     await Bun.sleep(20)
-    store.releaseCleanup()
-    await authorization.complete()
-    expect(await read).toBeNull()
+    release.resolve()
+    const result = await completed
+    expect(await read).toBe(locked)
+    const status = await account.status(signal)
+    if (status.state !== "signed_in") throw new Error("Expected a signed-in account")
+    expect(result).toEqual({ displayName: "Fixture", accountVersion: status.version! })
+    expect(fake.counts.profileSession).toBe(1)
   } finally {
     if (scope === undefined) delete process.env.KILO_ORGANIZATION_SCOPE
     if (scope !== undefined) process.env.KILO_ORGANIZATION_SCOPE = scope
