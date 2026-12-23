@@ -58,7 +58,7 @@ Each card saves its own changes independently. Owners, admins, and billing manag
 
 ### Advanced policies tab
 
-The **Advanced policies** tab contains the **New models** and **Request routing** cards. Owners and admins can edit these settings; members see a read-only view. Changes save immediately when you change them.
+The **Advanced policies** tab contains three cards, in order: **New models**, **Data collection**, and **Request routing**. Owners and admins can edit these settings; members see a read-only view. Changes save immediately when you change them.
 
 #### New models
 
@@ -67,6 +67,16 @@ The **New models** card has an **Enable new models by default** toggle.
 - When it is on, new models from enabled providers are enabled automatically.
 - When you turn it off, newly added models stay disabled until an owner or admin enables them on the **Models** tab. Each new model is recorded in the audit log, and existing enabled models remain enabled.
 
+#### Data collection
+
+The **Data collection** card sets the organization data collection policy. Choose one of three options:
+
+- **Kilo default** — use Kilo's default data collection behavior.
+- **Allow data collection** — allow providers to collect prompts and responses.
+- **Deny data collection** — deny data collection for requests.
+
+**Deny data collection** limits requests to providers marked **No training**; providers that may train on prompts are unavailable under this policy. Requests that use your own provider keys (BYOK) are exempt from this policy.
+
 #### Request routing
 
 The **Request routing** card controls where requests are routed and how OpenRouter is used.
@@ -74,6 +84,7 @@ The **Request routing** card controls where requests are routed and how OpenRout
 - **Inference region** selects where inference requests are routed: **Global**, **United States**, **European Union**, **Australia**, or **Japan**.
 - **Allow OpenRouter** controls whether requests can be routed through OpenRouter using Kilo credits. Selecting a specific inference region automatically disables **Allow OpenRouter**.
 - To route through OpenRouter with your organization's own OpenRouter key, add that key as a BYOK provider. Requests that use your own provider keys (BYOK) are exempt from these routing rules.
+- Kilo Auto and custom routers send prompt prefixes to a classifier through OpenRouter to select a model, regardless of the **Inference region** and **Allow OpenRouter** settings. Selecting a specific model instead of a router avoids this classifier request.
 - Routing through OpenRouter is required for these features:
   - Voice transcription
   - Per-request spending limits
