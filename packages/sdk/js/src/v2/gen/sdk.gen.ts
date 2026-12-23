@@ -456,6 +456,8 @@ import type {
   SessionHostGetWorkspaceStatusResponses,
   SessionHostListErrors,
   SessionHostListResponses,
+  SessionHostListWorkspaceEnvironmentsErrors,
+  SessionHostListWorkspaceEnvironmentsResponses,
   SessionHostListWorkspaceProfilesErrors,
   SessionHostListWorkspaceProfilesResponses,
   SessionHostListWorkspaceRepositoriesErrors,
@@ -10056,7 +10058,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * Create a hosted workspace
    *
-   * Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
+   * Create a hosted workspace and, optionally, its initial turn, explicit profile, saved environment, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty additional repository selection, send the organization and integrationID from the repository catalog; an environment cannot be combined with additional repositories. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
    */
   public createWorkspace<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -10171,6 +10173,44 @@ export class SessionHost extends HeyApiClient {
       ThrowOnError
     >({
       url: "/kilocode/session-host/workspace/repositories",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * List compatible saved workspace environments
+   *
+   * Passively list display-safe saved environments compatible with the selected personal or organization scope and primary repository. An unsupported, stale, or unauthorized contract fails closed without returning environment configuration or changing Cloud state.
+   */
+  public listWorkspaceEnvironments<ThrowOnError extends boolean = false>(
+    parameters: {
+      organizationID?: SessionHostOrganizationId
+      personal?: "true"
+      primaryRepo: string
+      page?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
+            { in: "query", key: "primaryRepo" },
+            { in: "query", key: "page" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionHostListWorkspaceEnvironmentsResponses,
+      SessionHostListWorkspaceEnvironmentsErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-host/workspace/environments",
       ...options,
       ...params,
     })

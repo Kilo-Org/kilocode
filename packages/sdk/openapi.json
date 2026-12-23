@@ -21483,7 +21483,7 @@
             }
           }
         },
-        "description": "Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.",
+        "description": "Create a hosted workspace and, optionally, its initial turn, explicit profile, saved environment, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty additional repository selection, send the organization and integrationID from the repository catalog; an environment cannot be combined with additional repositories. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.",
         "summary": "Create a hosted workspace",
         "requestBody": {
           "content": {
@@ -21880,6 +21880,145 @@
           {
             "lang": "js",
             "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.sessionHost.listWorkspaceRepositories({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/kilocode/session-host/workspace/environments": {
+      "get": {
+        "tags": ["session-host"],
+        "operationId": "sessionHost.listWorkspaceEnvironments",
+        "parameters": [
+          {
+            "name": "organizationID",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/SessionHostOrganizationID"
+            },
+            "required": false
+          },
+          {
+            "name": "personal",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true"]
+            },
+            "required": false
+          },
+          {
+            "name": "primaryRepo",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+$"
+            },
+            "required": true
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compatible saved workspace environments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionHostWorkspaceEnvironmentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "SessionHostPaymentRequiredError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionHostPaymentRequiredError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "UpstreamError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpstreamError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Passively list display-safe saved environments compatible with the selected personal or organization scope and primary repository. An unsupported, stale, or unauthorized contract fails closed without returning environment configuration or changing Cloud state.",
+        "summary": "List compatible saved workspace environments",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createKiloClient } from \"@kilocode/sdk\"\n\nconst client = createKiloClient()\nawait client.sessionHost.listWorkspaceEnvironments({\n  ...\n})"
           }
         ]
       }
@@ -49075,6 +49214,23 @@
         "required": ["id"],
         "additionalProperties": false
       },
+      "SessionHostWorkspaceEnvironmentSelection": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+            "format": "uuid"
+          },
+          "configurationRevision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["id", "configurationRevision"],
+        "additionalProperties": false
+      },
       "SessionHostAgent": {
         "type": "object",
         "properties": {
@@ -49105,6 +49261,9 @@
           },
           "profile": {
             "$ref": "#/components/schemas/SessionHostProfile"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/SessionHostWorkspaceEnvironmentSelection"
           },
           "prompt": {
             "type": "string",
@@ -49449,6 +49608,85 @@
           }
         },
         "required": ["hostedAdditionalRepositoriesVersion", "integrationID", "repositories"],
+        "additionalProperties": false
+      },
+      "SessionHostWorkspaceEnvironmentRepository": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": ["github", "gitlab", "bitbucket"]
+          },
+          "repoFullName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": ["platform", "repoFullName"],
+        "additionalProperties": false
+      },
+      "SessionHostWorkspaceEnvironmentSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "configurationRevision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionHostWorkspaceEnvironmentRepository"
+            },
+            "minItems": 1
+          }
+        },
+        "required": ["id", "name", "description", "configurationRevision", "repositories"],
+        "additionalProperties": false
+      },
+      "SessionHostWorkspaceEnvironmentPage": {
+        "type": "object",
+        "properties": {
+          "hostedEnvironmentsVersion": {
+            "type": "number",
+            "enum": [1]
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionHostWorkspaceEnvironmentSummary"
+            },
+            "maxItems": 50
+          },
+          "nextPage": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": ["hostedEnvironmentsVersion", "environments"],
         "additionalProperties": false
       },
       "SessionHostWorkspaceRepositoryCatalog": {

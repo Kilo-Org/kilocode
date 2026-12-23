@@ -48,9 +48,12 @@ const TOKEN = "kilo-test-bearer-value"
 const ORG = "22222222-2222-4222-8222-222222222222"
 const INTEGRATION = "44444444-4444-4444-8444-444444444444"
 const PRIMARY = "Kilo-Org/kilocode"
+const ENVIRONMENT = "55555555-5555-4555-8555-555555555555"
+const ENVIRONMENT_REVISION = 4
 const DISCOVERY = "/api/trpc/organizations.cloudAgentNext.listGitHubRepositories"
 const PERSONAL = "/api/trpc/cloudAgentNext.listGitHubRepositories"
 const REPOSITORIES = "/trpc/listHostedWorkspaceRepositories"
+const ENVIRONMENTS = "/trpc/listHostedWorkspaceEnvironments"
 const CREATE = "/trpc/createHostedWorkspace"
 const LIST = "/trpc/listHostedWorkspaces"
 const PRIVATE = "/private/provider/repository"
@@ -181,6 +184,38 @@ function changeFile(path: string, scope?: string) {
   }
 }
 
+const environmentPage = (next = false) => ({
+  hostedEnvironmentsVersion: 1 as const,
+  environments: [
+    {
+      id: ENVIRONMENT,
+      name: next ? "Second environment" : "Build environment",
+      description: next ? null : "Display only",
+      configurationRevision: ENVIRONMENT_REVISION + (next ? 1 : 0),
+      repositories: [{ platform: "github" as const, repoFullName: PRIMARY }],
+    },
+  ],
+  ...(next ? {} : { nextPage: 2 }),
+})
+
+const leakedEnvironmentPage = (next = false) => {
+  const page = environmentPage(next)
+  return {
+    ...page,
+    environments: page.environments.map((environment) => ({
+      ...environment,
+      secret: "SECRET_VALUE",
+      variables: { TOKEN: "PRIVATE_VALUE" },
+      targetUrl: PRIVATE,
+      repositories: environment.repositories.map((repository) => ({
+        ...repository,
+        controlToken: CONTROL,
+        cloneUrl: PRIVATE,
+      })),
+    })),
+  }
+}
+
 type Rejection = { status: number; code: string; reason: string }
 type Catalog = { data: unknown } | Rejection
 
@@ -210,6 +245,7 @@ type State = {
   personal?: Catalog
   organization?: Catalog
   repositories?: "legacy" | Rejection
+  environments?: "legacy" | "absent" | "version" | Rejection
   create?: "replay" | Rejection
   pr?: { summary?: unknown; refresh?: unknown; status?: number; raw?: string; workspaceID?: string }
 }
@@ -326,6 +362,19 @@ function harness(initial: Partial<State> = {}) {
           ],
         }
         return Response.json({ result: { data: state.discovery === "superjson" ? { json: data } : data } })
+      }
+      if (url.pathname === ENVIRONMENTS) {
+        if (state.environments === "absent") return Response.json({ error: "NOT_FOUND" }, { status: 404 })
+        if (typeof state.environments === "object") return rejected(state.environments)
+        if (state.environments === "legacy") {
+          const { hostedEnvironmentsVersion: _, ...page } = leakedEnvironmentPage(false)
+          return Response.json({ result: { data: page } })
+        }
+        if (state.environments === "version") {
+          return Response.json({ result: { data: { hostedEnvironmentsVersion: 2, environments: [] } } })
+        }
+        const input = Object(parse(url.searchParams.get("input") ?? "{}"))
+        return Response.json({ result: { data: leakedEnvironmentPage(input.page === 2) } })
       }
       if (url.pathname === REPOSITORIES) {
         if (typeof state.repositories === "object") return rejected(state.repositories)
@@ -786,6 +835,10 @@ const itIssuer = testEffect(layer(app.url, SessionHost.layer({
 })))
 const itSignedOut = testEffect(layer(app.url, SessionHost.layer({ env: testHostedEnv(app.url), account: testAccount(undefined) })))
 const itScoped = testEffect(layer(app.url, SessionHost.layer({ env: testHostedEnv(app.url, app.url, ORG), account })))
+const orgAccount = testAccount(CONTROL, "local-fixture-user", ORG)
+const itEnvironments = testEffect(
+  layer(app.url, SessionHost.layer({ env: testHostedEnv(app.url, app.url, ORG), account: orgAccount })),
+)
 const offline = harness()
 void offline.stop()
 const itOffline = testEffect(layer(offline.url))
@@ -833,6 +886,7 @@ afterEach(() => {
   app.state.remove = "ok"
   app.state.continuation = "ok"
   app.state.repositories = undefined
+  app.state.environments = undefined
   app.state.create = undefined
   app.state.personal = undefined
   repoEnv.KILO_ORG_ID = PROFILE
@@ -881,6 +935,13 @@ const repositoriesPath = (query: Record<string, string | undefined> = {}) => {
     if (value !== undefined) params.set(name, value)
   }
   return `${SessionHostPaths.workspaceRepositories}?${params}`
+}
+const environmentsPath = (query: Record<string, string | undefined> = {}) => {
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries({ ...scope, ...query })) {
+    if (value !== undefined) params.set(name, value)
+  }
+  return `${SessionHostPaths.workspaceEnvironments}?${params}`
 }
 
 const createWorkspace = (body: unknown) =>
@@ -2048,6 +2109,322 @@ describe("session host HttpApi", () => {
       }
       expect(app.calls).toHaveLength(before)
       expect(web.calls).toHaveLength(prior)
+    }),
+  )
+
+  itEnvironments.live(
+    "lists sanitized compatible environments in organization scope through the generated client",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* sdk
+        const before = app.calls.length
+        const first = yield* Effect.promise(() =>
+          client.sessionHost.listWorkspaceEnvironments({
+            organizationID: ORG,
+            primaryRepo: PRIMARY,
+            page: "1",
+          }),
+        )
+        expect(first.response?.status).toBe(200)
+        expect(first.data).toEqual(environmentPage(false))
+        const text = JSON.stringify(first.data)
+        for (const secret of ["SECRET_VALUE", "PRIVATE_VALUE", PRIVATE, CONTROL]) {
+          expect(text).not.toContain(secret)
+        }
+
+        const second = yield* Effect.promise(() =>
+          client.sessionHost.listWorkspaceEnvironments({
+            organizationID: ORG,
+            primaryRepo: PRIMARY,
+            page: "2",
+          }),
+        )
+        expect(second.response?.status).toBe(200)
+        expect(second.data).toEqual(environmentPage(true))
+
+        const calls = app.calls.slice(before).filter((call) => call.path === ENVIRONMENTS)
+        expect(calls).toHaveLength(2)
+        expect(calls[0]).toMatchObject({ method: "GET", auth: `Bearer ${CONTROL}`, org: ORG })
+        expect(parse(new URL(calls[0].search, app.url).searchParams.get("input") ?? "{}")).toEqual({
+          kilocodeOrganizationId: ORG,
+          repository: { type: "github", repo: PRIMARY },
+          page: 1,
+        })
+        expect(parse(new URL(calls[1].search, app.url).searchParams.get("input") ?? "{}")).toEqual({
+          kilocodeOrganizationId: ORG,
+          repository: { type: "github", repo: PRIMARY },
+          page: 2,
+        })
+      }),
+  )
+
+  itEnvironments.live("lists Personal environments without organization values and validates environment queries", () =>
+    Effect.gen(function* () {
+      const before = app.calls.length
+      const personal = yield* HttpClient.get(environmentsPath({ organizationID: undefined, personal: "true" }))
+      expect(personal.status).toBe(200)
+      expect(yield* personal.json).toEqual(environmentPage(false))
+      const call = app.calls.slice(before).find((item) => item.path === ENVIRONMENTS)
+      expect(call?.org).toBe(null)
+      expect(parse(new URL(call?.search ?? "", app.url).searchParams.get("input") ?? "{}")).toEqual({
+        repository: { type: "github", repo: PRIMARY },
+      })
+
+      const prior = app.calls.length
+      for (const query of [
+        { organizationID: ORG, personal: "true" },
+        { organizationID: "not-a-uuid" },
+        { primaryRepo: undefined },
+        { primaryRepo: `https://github.com/${PRIMARY}` },
+        { page: "0" },
+        { page: "101" },
+        { page: "1.5" },
+        { page: "invalid" },
+      ]) {
+        const response = yield* HttpClient.get(environmentsPath(query))
+        expect(response.status, JSON.stringify(query)).toBe(400)
+      }
+      expect(app.calls).toHaveLength(prior)
+    }),
+  )
+
+  itEnvironments.live("rejects environment scope mismatches and exclusivity conflicts before Cloud", () =>
+    Effect.gen(function* () {
+      const before = app.calls.length
+      const mismatch = yield* HttpClient.get(environmentsPath({ organizationID: PROFILE }))
+      expect(mismatch.status).toBe(400)
+      expect(JSON.stringify(yield* mismatch.json)).toContain("organization_mismatch")
+
+      const environment = { id: ENVIRONMENT, configurationRevision: ENVIRONMENT_REVISION }
+      const conflict = yield* createWorkspace({ ...selected, environment })
+      expect(conflict.status).toBe(400)
+      expect(JSON.stringify(yield* conflict.json)).toContain("hosted_workspace_environment_repository_conflict")
+      for (const invalid of [
+        { id: "not-a-uuid", configurationRevision: 4 },
+        { id: ENVIRONMENT, configurationRevision: 0 },
+        { id: ENVIRONMENT, configurationRevision: 1.5 },
+        { id: ENVIRONMENT },
+        { configurationRevision: 4 },
+      ]) {
+        const response = yield* createWorkspace({ ...create, environment: invalid })
+        expect(response.status, JSON.stringify(invalid)).toBe(400)
+      }
+      expect(app.calls).toHaveLength(before)
+    }),
+  )
+
+  itEnvironments.live("creates a promptless environment workspace with profile and keeps sibling sessions scoped", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const environment = { id: ENVIRONMENT, configurationRevision: ENVIRONMENT_REVISION }
+      const created = yield* Effect.promise(() =>
+        client.sessionHost.createWorkspace({
+          sessionHostCreateWorkspaceInput: {
+            ...create,
+            profile: { id: PROFILE },
+            environment,
+            organizationID: ORG,
+          },
+        }),
+      )
+      expect(created.response?.status).toBe(200)
+      expect(created.data).toMatchObject({
+        workspace: { providerID: "kilo-cloud", workspaceID: WORKSPACE },
+        session: { providerID: "kilo-cloud", sessionID: SESSION },
+        replayed: false,
+      })
+      expect(created.data?.messageID).toBeUndefined()
+
+      const calls = app.calls.slice(before)
+      expect(calls.map((call) => call.path)).toEqual([ENVIRONMENTS, CREATE])
+      expect(parse(new URL(calls[0].search, app.url).searchParams.get("input") ?? "{}")).toEqual({
+        kilocodeOrganizationId: ORG,
+        repository: create.repository,
+        page: 1,
+      })
+      expect(calls[0]).toMatchObject({ method: "GET", auth: `Bearer ${CONTROL}`, org: ORG })
+      expect(parse(calls[1].body)).toEqual({
+        operationKey: create.operationKey,
+        clientProvenance: "agent-manager",
+        repository: create.repository,
+        environment,
+        profile: { id: PROFILE },
+        agent: create.agent,
+        options: { kilocodeOrganizationId: ORG },
+      })
+
+      const workspace = { providerID: "kilo-cloud", workspaceID: WORKSPACE }
+      const siblingBefore = app.calls.length
+      const started = yield* Effect.promise(() =>
+        client.sessionHost.startWorkspaceSession({
+          ...workspace,
+          sessionHostWorkspaceSessionStartBody: {
+            prompt: "First turn",
+            agent: create.agent,
+            operationKey: ORG,
+            messageID: MESSAGE,
+            organizationID: ORG,
+          },
+        }),
+      )
+      expect(started.response?.status).toBe(200)
+      expect(started.data).toEqual({
+        workspace,
+        session: { providerID: "kilo-cloud", sessionID: OTHER },
+        messageID: MESSAGE,
+        replayed: false,
+      })
+      const sessionCall = app.calls
+        .slice(siblingBefore)
+        .find((call) => call.path === "/trpc/createHostedWorkspaceSession")
+      expect(parse(sessionCall?.body ?? "{}")).toEqual({
+        workspaceId: WORKSPACE,
+        operationKey: ORG,
+        clientProvenance: "agent-manager",
+        message: { prompt: "First turn", id: MESSAGE },
+        agent: create.agent,
+        kilocodeOrganizationId: ORG,
+      })
+      expect(JSON.stringify(parse(sessionCall?.body ?? "{}"))).not.toContain("environment")
+    }),
+  )
+
+  itEnvironments.live("preserves first prompt identity when creating with an environment", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const environment = { id: ENVIRONMENT, configurationRevision: ENVIRONMENT_REVISION }
+      const created = yield* Effect.promise(() =>
+        client.sessionHost.createWorkspace({
+          sessionHostCreateWorkspaceInput: {
+            ...create,
+            profile: { id: PROFILE },
+            environment,
+            prompt: "Build it",
+            messageID: MESSAGE,
+            organizationID: ORG,
+          },
+        }),
+      )
+      expect(created.response?.status).toBe(200)
+      expect(created.data).toMatchObject({
+        workspace: { providerID: "kilo-cloud", workspaceID: WORKSPACE },
+        session: { providerID: "kilo-cloud", sessionID: SESSION },
+        messageID: MESSAGE,
+        replayed: false,
+      })
+      const calls = app.calls.slice(before)
+      expect(calls.map((call) => call.path)).toEqual([ENVIRONMENTS, CREATE])
+      expect(parse(calls[1].body)).toMatchObject({
+        operationKey: create.operationKey,
+        environment,
+        profile: { id: PROFILE },
+        message: { prompt: "Build it", id: MESSAGE },
+        options: { kilocodeOrganizationId: ORG },
+      })
+    }),
+  )
+
+  itEnvironments.live("keeps explicit Personal environment creates free of organization values", () =>
+    Effect.gen(function* () {
+      const client = yield* sdk
+      const before = app.calls.length
+      const environment = { id: ENVIRONMENT, configurationRevision: ENVIRONMENT_REVISION }
+      const created = yield* Effect.promise(() =>
+        client.sessionHost.createWorkspace({
+          sessionHostCreateWorkspaceInput: { ...create, personal: true, environment },
+        }),
+      )
+      expect(created.response?.status).toBe(200)
+      const calls = app.calls.slice(before)
+      expect(calls.map((call) => call.path)).toEqual([ENVIRONMENTS, CREATE])
+      expect(parse(new URL(calls[0].search, app.url).searchParams.get("input") ?? "{}")).toEqual({
+        repository: create.repository,
+        page: 1,
+      })
+      expect(calls.every((call) => call.org === null)).toBe(true)
+      const body = parse(calls[1].body)
+      expect(body).toEqual({
+        operationKey: create.operationKey,
+        clientProvenance: "agent-manager",
+        repository: create.repository,
+        environment,
+        agent: create.agent,
+      })
+      expect(body).not.toHaveProperty("options")
+    }),
+  )
+
+  itEnvironments.live("preserves typed environment failures and never downgrades a selected create", () =>
+    Effect.gen(function* () {
+      const errors: Array<Rejection> = [
+        { status: 400, code: "BAD_REQUEST", reason: "hosted_workspace_environment_draft" },
+        { status: 400, code: "BAD_REQUEST", reason: "hosted_workspace_environment_incompatible" },
+        { status: 400, code: "BAD_REQUEST", reason: "hosted_workspace_environment_unsupported" },
+        { status: 400, code: "BAD_REQUEST", reason: "hosted_workspace_environment_repository_conflict" },
+        { status: 403, code: "FORBIDDEN", reason: "hosted_workspace_environment_foreign" },
+        { status: 404, code: "NOT_FOUND", reason: "hosted_workspace_environment_revoked" },
+        { status: 409, code: "CONFLICT", reason: "hosted_workspace_environment_stale" },
+        { status: 409, code: "CONFLICT", reason: "session_create_intent_conflict" },
+        { status: 503, code: "SERVICE_UNAVAILABLE", reason: "hosted_workspace_environment_catalog_unavailable" },
+      ]
+      for (const error of errors) {
+        app.state.environments = error
+        const listed = yield* HttpClient.get(environmentsPath())
+        expect(listed.status, error.reason).toBe(error.status)
+        expect(JSON.stringify(yield* listed.json)).toContain(error.reason)
+      }
+
+      for (const state of ["absent", "legacy", "version"] as const) {
+        app.state.environments = state
+        const listed = yield* HttpClient.get(environmentsPath())
+        expect(listed.status, state).toBe(503)
+        expect(JSON.stringify(yield* listed.json)).toContain("hosted_workspace_environment_unsupported")
+
+        const before = app.calls.length
+        const created = yield* createWorkspace({
+          ...create,
+          environment: { id: ENVIRONMENT, configurationRevision: ENVIRONMENT_REVISION },
+          organizationID: ORG,
+        })
+        expect(created.status, state).toBe(503)
+        expect(JSON.stringify(yield* created.json)).toContain("hosted_workspace_environment_unsupported")
+        expect(app.calls.slice(before).filter((call) => call.path === CREATE)).toHaveLength(0)
+      }
+
+      app.state.environments = undefined
+      for (const error of [
+        ...errors,
+        { status: 409, code: "CONFLICT", reason: "creation_in_progress" },
+        { status: 409, code: "CONFLICT", reason: "operation_key_reuse_mismatch" },
+      ]) {
+        app.state.create = error
+        const before = app.calls.length
+        const created = yield* createWorkspace({
+          ...create,
+          environment: { id: ENVIRONMENT, configurationRevision: ENVIRONMENT_REVISION },
+          organizationID: ORG,
+        })
+        expect(created.status, error.reason).toBe(error.status)
+        expect(JSON.stringify(yield* created.json)).toContain(error.reason)
+        expect(app.calls.slice(before).filter((call) => call.path === CREATE)).toHaveLength(1)
+      }
+    }),
+  )
+
+  itUnsupported.live("returns 503 without dispatching environment reads or creates to a provider without support", () =>
+    Effect.gen(function* () {
+      const listed = yield* HttpClient.get(environmentsPath())
+      expect(listed.status).toBe(503)
+      expect(JSON.stringify(yield* listed.json)).toContain("hosted_workspace_environment_unsupported")
+      const created = yield* createWorkspace({
+        ...create,
+        environment: { id: ENVIRONMENT, configurationRevision: ENVIRONMENT_REVISION },
+        organizationID: ORG,
+      })
+      expect(created.status).toBe(503)
+      expect(JSON.stringify(yield* created.json)).toContain("hosted_workspace_environment_unsupported")
     }),
   )
 

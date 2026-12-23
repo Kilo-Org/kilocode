@@ -37,6 +37,10 @@ import {
   WorkspaceChangesRefresh,
   WorkspaceChangeComparison,
   WorkspaceChangeFileResult,
+  WorkspaceEnvironmentFailureCode,
+  WorkspaceEnvironmentFailures,
+  WorkspaceEnvironmentListInput,
+  WorkspaceEnvironmentPage,
   WorkspacePullRequestDiff,
   WorkspacePullRequestDiffInput,
   WorkspacePullRequestDiffFileInput,
@@ -58,6 +62,8 @@ import {
   markDeletionDispatched,
   pullRequestFailure,
   refreshState,
+  workspaceEnvironmentFailure,
+  workspaceEnvironmentSelection,
   workspaceRepositoryFailure,
   workspaceRepositorySelection,
   type Attachment,
@@ -950,7 +956,43 @@ export function provider(options: Options): Provider {
       return yield* Effect.fail(failure(response, body))
     })
 
-  const mutation = (auth: CloudAuth.Hosted, procedure: string, input: unknown, repositories = false) =>
+  const environmentResponse = (response: Response, catalog = false) =>
+    Effect.gen(function* () {
+      if (response.ok) return yield* decodeBody(response).pipe(Effect.flatMap(data))
+      const body = yield* decodeErrorBody(response)
+      for (const candidate of errorCandidates(body)) {
+        if (
+          Schema.is(WorkspaceEnvironmentFailureCode)(candidate) &&
+          WorkspaceEnvironmentFailures[candidate] === response.status
+        ) {
+          return yield* Effect.fail(workspaceEnvironmentFailure(candidate))
+        }
+        if (
+          response.status === 409 &&
+          (candidate === "creation_in_progress" || candidate === "operation_key_reuse_mismatch")
+        ) {
+          return yield* Effect.fail(
+            new HostedFailure({
+              code: candidate,
+              message: candidate,
+              retryable: candidate === "creation_in_progress",
+              status: 409,
+            }),
+          )
+        }
+      }
+      if (catalog && response.status === 404) {
+        return yield* Effect.fail(workspaceEnvironmentFailure("hosted_workspace_environment_unsupported", 503))
+      }
+      return yield* Effect.fail(failure(response, body))
+    })
+
+  const mutation = (
+    auth: CloudAuth.Hosted,
+    procedure: string,
+    input: unknown,
+    selection?: "repository" | "environment",
+  ) =>
     request(auth, {
       method: "POST",
       path: `/trpc/${procedure}`,
@@ -958,7 +1000,11 @@ export function provider(options: Options): Provider {
       body: JSON.stringify(input),
     }).pipe(
       Effect.flatMap((response) =>
-        repositories ? repositoryResponse(response) : consume(response).pipe(Effect.flatMap(data)),
+        selection === "repository"
+          ? repositoryResponse(response)
+          : selection === "environment"
+            ? environmentResponse(response)
+            : consume(response).pipe(Effect.flatMap(data)),
       ),
     )
 
@@ -1039,6 +1085,43 @@ export function provider(options: Options): Provider {
       const auth = yield* resolve(input.organizationID)
       const pin = input.integrationID ?? (yield* discoverIntegration(auth, input))
       return yield* repositoryPage(auth, input, pin)
+    })
+
+  const environmentPage = (
+    auth: CloudAuth.Hosted,
+    repository: Record<string, unknown>,
+    page?: number,
+  ): Effect.Effect<WorkspaceEnvironmentPage, HostedFailure> =>
+    Effect.gen(function* () {
+      const payload = encodeURIComponent(
+        JSON.stringify({
+          ...(auth.organizationID === undefined ? {} : { kilocodeOrganizationId: auth.organizationID }),
+          repository,
+          ...(page === undefined ? {} : { page }),
+        }),
+      )
+      const response = yield* request(auth, {
+        method: "GET",
+        path: `/trpc/listHostedWorkspaceEnvironments?input=${payload}`,
+        headers: headers(auth),
+      })
+      const body = yield* environmentResponse(response, true)
+      const version = z.looseObject({ hostedEnvironmentsVersion: z.literal(1) }).safeParse(body)
+      if (!version.success) {
+        return yield* Effect.fail(workspaceEnvironmentFailure("hosted_workspace_environment_unsupported", 503))
+      }
+      return yield* decode(
+        WorkspaceEnvironmentPage,
+        version.data,
+        "Kilo Cloud returned an unsupported environment page",
+      )
+    })
+
+  const listWorkspaceEnvironments = (raw: WorkspaceEnvironmentListInput) =>
+    Effect.gen(function* () {
+      const input = yield* check(WorkspaceEnvironmentListInput, raw)
+      const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
+      return yield* environmentPage(auth, { type: "github", repo: input.primaryRepo }, input.page)
     })
 
   const listWorkspaceRepositoryCatalog = (raw: WorkspaceRepositoryCatalogInput) =>
@@ -1590,8 +1673,12 @@ export function provider(options: Options): Provider {
   const createWorkspace = (raw: CreateWorkspaceInput): Effect.Effect<CreateWorkspaceResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(CreateWorkspaceInput, raw)
+      const environment = yield* workspaceEnvironmentSelection(input)
       const selection = yield* workspaceRepositorySelection(input)
       const auth = yield* input.personal ? resolveToken : resolve(input.organizationID)
+      if (environment) {
+        yield* environmentPage(auth, repositoryPayload(input.repository), 1)
+      }
       if (selection) {
         yield* repositoryPage(auth, { ...selection, page: 1 }, selection.integrationID)
       }
@@ -1603,6 +1690,14 @@ export function provider(options: Options): Provider {
           ...(selection ? { githubIntegrationId: selection.integrationID } : {}),
         },
         ...(selection ? { additionalRepositoryIds: selection.ids } : {}),
+        ...(environment
+          ? {
+              environment: {
+                id: environment.id,
+                configurationRevision: environment.configurationRevision,
+              },
+            }
+          : {}),
         ...(input.profile === undefined ? {} : { profile: profilePayload(input.profile) }),
         ...(input.prompt === undefined || input.messageID === undefined
           ? {}
@@ -1610,7 +1705,12 @@ export function provider(options: Options): Provider {
         agent: agentPayload(input.agent),
         ...(auth.organizationID ? { options: { kilocodeOrganizationId: auth.organizationID } } : {}),
       }
-      const body = yield* mutation(auth, "createHostedWorkspace", payload, selection !== undefined)
+      const body = yield* mutation(
+        auth,
+        "createHostedWorkspace",
+        payload,
+        selection ? "repository" : environment ? "environment" : undefined,
+      )
       const parsed = WorkspaceCreate.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported workspace result"))
       if (input.messageID !== undefined && parsed.data.messageId !== input.messageID) {
@@ -1859,6 +1959,7 @@ export function provider(options: Options): Provider {
     deleteWorkspace,
     createWorkspace,
     listWorkspaceRepositories,
+    listWorkspaceEnvironments,
     listWorkspaceRepositoryCatalog,
     continueWorkspace,
     continuationAccount: resolveToken.pipe(Effect.map((auth) => auth.account)),
