@@ -4,18 +4,22 @@ import { ACCOUNT_VERSION_SETTING } from "@opencode/core/kilocode/managed-gateway
 import { Config } from "@opencode/core/config"
 import { Model as ModelService } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
 import { AbsolutePath } from "@opencode/core/schema"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
+import { Session } from "@opencode/schema/session"
 import { Document, Info } from "@opencode/schema/config"
 import { Effect, Exit, Schema, type Layer, type Scope } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { ACCOUNT_CHANGED, managedCatalogSnapshot, type ManagedStatusSnapshot } from "../src/gateway/managed-helpers"
+import { ORGANIZATION_SESSION } from "../src/gateway/session-scope"
 import { KiloManagedGatewayPlugin, ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 
 const it = testEffect(PluginTestLayer)
@@ -51,7 +55,16 @@ function fixture() {
         state.catalogs.push(authorization)
         if (authorization === "Bearer anonymous") await state.gate
         return Response.json({
-          data: [row("vendor/paid", false), row("vendor/free", true), row("kilo-auto/free", true)],
+          data: [
+            row("vendor/paid", false),
+            row("vendor/free", true),
+            row("kilo-auto/free", true),
+            {
+              ...row("vendor/image", false),
+              supported_parameters: ["temperature"],
+              architecture: { input_modalities: ["text"], output_modalities: ["image"] },
+            },
+          ],
         })
       }
       state.turns.push({
@@ -315,10 +328,40 @@ scenario("a project can reset the organization of the global config", {}, (site)
   }),
 )
 
+scenario("work with the user's own provider belongs to the organization too", {}, (site) =>
+  Effect.gen(function* () {
+    const { rpc, send } = yield* site.start
+    const hooks = yield* PluginHooks.Service
+    const own = (sessionID: string) =>
+      hooks.trigger("session", "model.request", {
+        sessionID: Session.ID.make(sessionID),
+        agent: Agent.ID.make("code"),
+        model: Model.Ref.make({ providerID: Provider.ID.make("byok"), id: Model.ID.make("echo") }),
+        kind: "primary",
+        baseURL: undefined,
+        headers: {},
+      })
+    const turn = Effect.fnUntraced(function* (sessionID: string) {
+      const headers = { "x-opencode-session-id": sessionID }
+      return yield* (yield* send("kilo-auto/free", undefined, headers))().pipe(Effect.exit)
+    })
+    yield* own("ses_before")
+    site.state.status = signedIn
+    yield* own("ses_organization")
+    site.state.status = signedOut
+    yield* rpc.models({})
+    const refused = yield* turn("ses_organization")
+    expect(Exit.isFailure(refused) && String(refused.cause)).toContain(ORGANIZATION_SESSION)
+    expect(Exit.isSuccess(yield* turn("ses_before"))).toBe(true)
+    expect(site.state.turns).toHaveLength(1)
+  }),
+)
+
 scenario("image generation needs an account", {}, (site) =>
   Effect.gen(function* () {
     const { rpc, host, models } = yield* site.start
     yield* rpc.models({})
+    expect(yield* rpc["models.images"]({})).toEqual([])
     const stamp = (yield* models.get(kilo, Model.ID.make("kilo-auto/free")))?.settings?.[ACCOUNT_VERSION_SETTING]
     const exit = yield* ManagedGatewaySend.send(
       {
@@ -332,6 +375,9 @@ scenario("image generation needs an account", {}, (site) =>
     ).pipe(Effect.exit)
     expect(Exit.isFailure(exit) && String(exit.cause)).toContain("Sign in to Kilo to generate images")
     expect(site.state.turns).toEqual([])
+    site.state.status = signedIn
+    yield* rpc.models({})
+    expect((yield* rpc["models.images"]({})).map((model) => model.id)).toEqual(["vendor/image"])
   }),
 )
 

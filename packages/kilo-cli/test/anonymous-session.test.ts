@@ -364,6 +364,83 @@ test("a new session still works anonymously after a first prompt that was never 
   })
 }, 60_000)
 
+const refresh = (client: ReturnType<typeof OpenCode.make>, directory: string) =>
+  client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+
+test("nested forks share the organization of their family after a fork in between is deleted", async () => {
+  await host({ account: signedOut }, async (client, site, directory) => {
+    const root = await client.session.create({ title: "Root", location: { directory }, model: free })
+    await say(client, root.id, "Hello")
+    const fork = await client.session.fork({ sessionID: root.id })
+    const nested = await client.session.fork({ sessionID: fork.id })
+    site.account = signedIn
+    await refresh(client, directory)
+    await say(client, root.id, "Organization prompt")
+    site.account = signedOut
+    await refresh(client, directory)
+    await client.session.remove({ sessionID: fork.id })
+    await say(client, nested.id, "Continue")
+    expect(site.turns).toEqual(["Bearer anonymous", "Bearer minted"])
+    expect(await text(client, nested.id)).toContain(ORGANIZATION_SESSION)
+  })
+}, 60_000)
+
+test("a session that is deleted and imported again is checked again", async () => {
+  await host({ account: signedOut }, async (client, site, directory) => {
+    const session = await client.session.create({ title: "Import", location: { directory }, model: free })
+    await say(client, session.id, "Hello")
+    const data = await client.experimental.session.export({ sessionID: session.id })
+    await client.session.remove({ sessionID: session.id })
+    await Bun.sleep(100)
+    await client.experimental.session.import({ ...data, location: { directory } })
+    await say(client, session.id, "Continue")
+    expect(site.turns).toEqual(["Bearer anonymous"])
+    expect(await text(client, session.id)).toContain(UNVERIFIED_SESSION)
+  })
+}, 60_000)
+
+test("an unrecorded session that only Kilo compacted is not sent anonymously", async () => {
+  const own = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => answer() })
+  const config = {
+    providers: {
+      byok: {
+        package: "@opencode/ai/providers/openai-compatible",
+        activation: "enabled",
+        settings: { baseURL: `${own.url.origin}/v1`, apiKey: "fixture" },
+        models: { echo: { name: "Echo" } },
+      },
+    },
+  }
+  const state = { sessionID: "" }
+  try {
+    await host(
+      { account: signedOut, restarted: signedOut, forget: true, config },
+      async (client, site, directory) => {
+        const model = { providerID: "byok", id: "echo" }
+        const session = await client.session.create({ title: "Older", location: { directory }, model })
+        state.sessionID = session.id
+        await say(client, session.id, "Private prompt")
+        expect(await text(client, session.id)).toContain('"succeeded"')
+        site.account = signedIn
+        await refresh(client, directory)
+        await client.session.switchModel({ sessionID: session.id, model: free })
+        site.respond = () => answer("## Objective\nPrivate summary.\n\n## Next Move\n1. Continue.")
+        await client.session.compact({ sessionID: session.id })
+        await client.session.wait({ sessionID: session.id })
+        expect(site.turns).toEqual(["Bearer minted"])
+        site.account = signedOut
+      },
+      async (client, site) => {
+        await say(client, state.sessionID, "Continue")
+        expect(site.turns).toEqual(["Bearer minted"])
+        expect(await text(client, state.sessionID)).toContain(UNVERIFIED_SESSION)
+      },
+    )
+  } finally {
+    own.stop(true)
+  }
+}, 60_000)
+
 test("an anonymous session continues after a compaction", async () => {
   await host({ account: signedOut }, async (client, site, directory) => {
     const session = await client.session.create({ title: "Compacted", location: { directory }, model: free })

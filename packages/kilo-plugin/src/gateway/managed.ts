@@ -384,7 +384,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           : undefined
         return typeof platform === "string" ? platform : undefined
       })
-    const scopes = yield* sessionScope(ctx)
+    const scopes = yield* sessionScope(ctx, readStatusWithOrg)
     const unregister = Transport.register(
       ctx.location,
       (input, request) =>
