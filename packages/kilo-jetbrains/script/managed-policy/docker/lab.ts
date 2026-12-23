@@ -18,6 +18,7 @@ import {
   writeConsentMarker,
   type IdeaIdentity,
 } from "./consent"
+import { VNC_CONTAINER_PORT, vncHostPort, vncUrl } from "./vnc"
 
 const STATE = process.env.KILO_LAB_STATE ?? "/state"
 const IDEA = "/opt/idea"
@@ -27,7 +28,7 @@ const LAB = "/lab"
 const WORK = "/work"
 const DISPLAY = ":99"
 const VNC = 5999
-const WEB = 6080
+const WEB = VNC_CONTAINER_PORT
 const MCP = 6315
 const PORT = 6335
 const SIZE = "1440x900"
@@ -421,7 +422,7 @@ class Desktop {
       env,
     )
     this.spawn("openbox", ["openbox", "--sm-disable"], env)
-    this.spawn("noVNC", ["websockify", "--web=/usr/share/novnc", String(WEB), `127.0.0.1:${VNC}`], env)
+    this.spawn("noVNC", ["websockify", "--web=/usr/share/novnc", `0.0.0.0:${WEB}`, `127.0.0.1:${VNC}`], env)
     await Bun.sleep(300)
   }
 
@@ -581,7 +582,7 @@ async function recordBlocked(
     log(`screenshot: ${path}`)
   }
   log(`consent blocked: ${reason}`)
-  log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+  log(`noVNC: ${vncUrl(vncHostPort())}`)
   if (input.source === "matrix" && input.artifacts) {
     mkdirSync(input.artifacts, { recursive: true })
     const artifactShot = join(input.artifacts, "first-run.png")
@@ -624,7 +625,7 @@ async function runConsent(input: ConsentRun) {
     }
     await desktop.start()
     const env = desktop.env(layout.home)
-    log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+    log(`noVNC: ${vncUrl(vncHostPort())}`)
     if (input.license) log("Using explicitly supplied read-only license file; it is not copied or reported")
     cleanIdeaLocks()
     ide = Bun.spawn([join(IDEA, "bin/idea"), layout.project], {
@@ -746,7 +747,7 @@ async function desktopCommand(options: Record<string, string>) {
   process.once("SIGTERM", stop)
   try {
     await desktop.start()
-    log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+    log(`noVNC: ${vncUrl(vncHostPort())}`)
     log(
       "Complete any JetBrains first-run agreement or licence dialog in the browser. This state is kept in the volume.",
     )
@@ -786,10 +787,7 @@ async function desktopCommand(options: Record<string, string>) {
 async function matrixCommand(options: Record<string, string>, rest: string[]) {
   const driver = join(WORK, "packages/kilo-jetbrains/script/managed-policy/docker/matrix.ts")
   check(existsSync(driver), `Missing matrix driver at ${driver}; mount the repository at ${WORK}`)
-  check(
-    existsSync("/work/packages/kilo-e2e/src/managed-policy/scenarios.ts"),
-    "Mounted repository is incomplete",
-  )
+  check(existsSync("/work/packages/kilo-e2e/src/managed-policy/scenarios.ts"), "Mounted repository is incomplete")
   if (options.list === "true") {
     const child = Bun.spawn(["bun", driver, ...(options.zsh ? ["--zsh"] : []), "--list", ...rest], {
       cwd: join(WORK, "packages/kilo-jetbrains"),
@@ -860,7 +858,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
   }
   try {
     await desktop.start()
-    log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+    log(`noVNC: ${vncUrl(vncHostPort())}`)
     const platform = `linux-${process.arch === "arm64" ? "arm64" : "x64"}`
     const binary = join(layout.system, "kilo/cli", evidence.cliVersion, platform, "bin/kilo")
     child = Bun.spawn(["bun", driver, ...(options.zsh ? ["--zsh"] : []), ...rest], {
@@ -874,6 +872,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
         KILO_LAB_ARTIFACTS: artifacts,
         KILO_LAB_MCP_PORT: String(MCP),
         KILO_LAB_VNC_PORT: String(WEB),
+        KILO_LAB_VNC_HOST_PORT: String(vncHostPort()),
       }),
       cwd: join(WORK, "packages/kilo-jetbrains"),
       stdout: "inherit",
@@ -900,7 +899,7 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
         log(`Could not capture consent screenshot: ${err instanceof Error ? err.message : String(err)}`)
       })
       log(`JetBrains consent required (exit 3). Screenshot: ${shot}`)
-      log(`noVNC: http://localhost:${WEB}/vnc.html?autoconnect=true&resize=off`)
+      log(`noVNC: ${vncUrl(vncHostPort())}`)
       await holdVnc(env, timeout, () => halted)
       return halted ? 130 : 3
     }

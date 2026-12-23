@@ -12,10 +12,12 @@ every matrix case.
 | `Dockerfile` | Debian 13 image with IntelliJ IDEA 2026.1, MCP Steroid 0.102.0, TigerVNC, Openbox, noVNC/websockify, scrot, xdotool, Bun 1.4.4, and the lab sources. |
 | `entrypoint.sh` | Container entrypoint that execs `bun /lab/lab.ts "$@"`. |
 | `consent.ts` | First-run consent helpers: window/action allowlist, declarative seed rendering, `/state/consent.json` validation/invalidation, and session propagation. |
+| `vnc.ts` | Shared loopback VNC port parsing and noVNC URL helper (`127.0.0.1:<port>/vnc.html`, default 6080) for the host wrapper and container logs. |
 | `lab.ts` | Container orchestrator: `install`, `consent`, `desktop`, `matrix`, `evidence`. Starts Xvnc/Openbox/dbus/websockify, installs the plugin ZIP and Core cache, and cleans stale IDE locks. |
 | `HeadfulLab.kt` + `plugin.xml` | Test-only IntelliJ plugin compiled at install time against the packaged Kilo modules. It exposes `127.0.0.1:6335` (`/ping`, `/cmd`) and drives the real tool window and the standard modal Settings dialog. |
-| `matrix.ts` | Matrix driver executed inside the container against `/work`. It starts one headful IDE per session group, runs the same shared scenario logic as the macOS headless runner, captures screenshots with `scrot`, and writes `report.json`. |
-| `run.ts` | Host wrapper for `docker build`/`docker run` with the state volume, worktree mount, plugin ZIP mount and port mapping. |
+| `matrix.ts` | Matrix driver executed inside the container against `/work`. It starts one headful IDE per session group, runs the same shared scenario logic as the macOS headless runner, captures screenshots with `scrot`, and writes a normalized `report.json`. |
+| `report.ts` | Pure builder that converts the matrix evidence and legacy rows into the shared `ManagedPolicyReport` contract (client `jetbrains`, provenance versions/digests, normalized counts, artifact paths, cleanup). |
+| `run.ts` | Host wrapper CLI built on the shared `@kilocode/kilo-e2e/docker` runner (platform, UID/rootless, mounts, loopback ports, builds, cleanup and exit propagation). Exposes the root `e2e:jetbrains` command plus `install`, `consent`, `desktop`, `matrix`, `evidence`, `shell`, and `build`. |
 | `compose.yaml` | Compose equivalent for CI or manual `docker compose` use. |
 
 ## Pinned inputs
@@ -32,7 +34,7 @@ every matrix case.
 
 ## First run, agreement and licence handling
 
-The lab is fail-closed by default. On a fresh or stale volume, `matrix` without explicit `--accept-consent` stops with exit code `3`, saves a screenshot, prints the noVNC URL and instructions, and keeps VNC (with the IDE dialog when present) available for the configured fallback timeout (`--timeout`, default `30` seconds, or container env `KILO_LAB_VNC_FALLBACK_TIMEOUT`). The fallback timeout env var is read inside the container; pass it with `-e KILO_LAB_VNC_FALLBACK_TIMEOUT=<seconds>` in a direct `docker run` or `docker compose run` invocation (the host `run.ts` wrapper does not forward it). Bare `consent` without `--auto`/`--accept-consent` only validates the marker: it returns `0` when the marker and required seed state are valid, and exits `3` immediately without starting VNC or waiting for the fallback timeout when consent is missing or stale. The VNC fallback hold applies to `consent --auto`, `consent --accept-consent`, and `matrix` runs.
+The lab is fail-closed by default. On a fresh or stale volume, `matrix` without explicit `--accept-consent` stops with exit code `3`, saves a screenshot, prints the noVNC URL and instructions, and keeps VNC (with the IDE dialog when present) available for the configured fallback timeout (`--timeout`, default `30` seconds, or container env `KILO_LAB_VNC_FALLBACK_TIMEOUT`). `--timeout` and host `KILO_LAB_VNC_FALLBACK_TIMEOUT` are forwarded by the host `run.ts` wrapper (and can also be passed directly with `-e KILO_LAB_VNC_FALLBACK_TIMEOUT=<seconds>` to `docker run`/`docker compose run`). Bare `consent` without `--auto`/`--accept-consent` only validates the marker: it returns `0` when the marker and required seed state are valid, and exits `3` immediately without starting VNC or waiting for the fallback timeout when consent is missing or stale. The VNC fallback hold applies to `consent --auto`, `consent --accept-consent`, and `matrix` runs.
 
 The pinned IDEA 2026.1 image only needs declarative first-run state for the safe path:
 
@@ -60,87 +62,107 @@ The marker records only allowlisted decisions and is reused only while the live 
 
 Matrix sessions receive the complete consent state, not only `consentOptions`: both `home/.local/share/JetBrains/consentOptions`, each session `XDG_DATA_HOME/JetBrains/consentOptions`, and the Java prefs XML under each session `HOME/.java`, with a session-specific `idea.vmoptions` setting `-Duser.home=<session home>` for isolation.
 
-An optional read-only licence file can be supplied as a container input with `--license-file <path>` or container env `KILO_LAB_LICENSE_FILE`. This is an acknowledgement-only input for environments that mount a read-only licence file: the lab validates that it exists as a regular file and never reads, logs, prints, copies, or records its path or contents in artifacts, `/state/consent.json`, or state. The lab does not activate a licence from this file; licence dialogs remain blocked/exit `3` with VNC fallback. Mount it read-only when invoking the container, for example `docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports -e KILO_LAB_LICENSE_FILE=/input/license.key -v /host/license.key:/input/license.key:ro lab consent --auto` (or the equivalent `docker run -e ... -v ...:ro`); the host `run.ts` wrapper does not forward this env var.
+An optional read-only licence file can be supplied through the wrapper with `--license-file <path>` or host env `KILO_LAB_LICENSE_FILE`, or directly as container input `--license-file <path>` / container env `KILO_LAB_LICENSE_FILE`. This is an acknowledgement-only input for environments that mount a read-only licence file: the host wrapper validates that the host file exists as a regular file and mounts it read-only at `/input/license.key`; the lab validates that it exists as a regular file and never reads, logs, prints, copies, or records its path or contents in artifacts, `/state/consent.json`, or state. The lab does not activate a licence from this file; licence dialogs remain blocked/exit `3` with VNC fallback. For direct container use, mount it read-only, for example `docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports -e KILO_LAB_LICENSE_FILE=/input/license.key -v /host/license.key:/input/license.key:ro lab consent --auto` (or the equivalent `docker run -e ... -v ...:ro`).
 
-1. Install the plugin and verify the Core archive (downloads the Core archive once into the state volume):
+1. Run the default matrix, or install the plugin and verify the Core archive first (builds the Docker image and plugin ZIP on demand, downloads the Core archive once into the state volume):
 
 ```sh
-cd packages/kilo-jetbrains
+# From the repository root: targeted run with consent bootstrap (auto-installs on a fresh volume)
+bun run e2e:jetbrains -- --accept-consent -- BIN-01-neutral
+
+# Or from packages/kilo-jetbrains/
 bun script/managed-policy/docker/run.ts install
 ```
 
 2. On a fresh state volume, run explicit consent bootstrap (writes `/state/consent.json` and `/state/consent/*.png`):
 
 ```sh
+bun run e2e:jetbrains -- consent --auto
+# or directly inside the container:
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab consent --auto
 ```
 
 3. For the manual fallback, start the persistent desktop and complete any dialog through noVNC (choose Don't Send for Data Sharing and free/Community mode if offered; do not start a trial unless intended):
 
 ```sh
-bun script/managed-policy/docker/run.ts desktop
+bun run e2e:jetbrains -- desktop --vnc-port 6080
 ```
 
-Open `http://localhost:6080/vnc.html?autoconnect=true&resize=off` in a browser, wait until the IntelliJ project window for `/state/project` is visible, then stop the container (`docker stop` or Ctrl+C). The accepted state is persisted in the `kilo-policy-lab-state` Docker volume: Java preferences under `/state/home/.java` (`-Duser.home=/state/home`), IDE config/system/log under `/state/config`, `/state/system` and `/state/log`, and `consentOptions` under `/state/home/.local/share/JetBrains`. `desktop` does not write `/state/consent.json`; after manual completion, run `consent --auto` (or use `matrix --accept-consent`) to record the allowlisted marker before plain matrix runs. If the volume is fresh (for example in CI), the matrix stops at the first-run dialog with exit code `3` unless `--accept-consent` is passed.
+Open `http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=off` in a browser, wait until the IntelliJ project window for `/state/project` is visible, then stop the container (`docker stop` or Ctrl+C). The accepted state is persisted in the `kilo-policy-lab-state` Docker volume: Java preferences under `/state/home/.java` (`-Duser.home=/state/home`), IDE config/system/log under `/state/config`, `/state/system` and `/state/log`, and `consentOptions` under `/state/home/.local/share/JetBrains`. `desktop` does not write `/state/consent.json`; after manual completion, run `consent --auto` (or use `matrix --accept-consent`) to record the allowlisted marker before plain matrix runs. If the volume is fresh (for example in CI), the matrix stops at the first-run dialog with exit code `3` unless `--accept-consent` is passed.
 
-To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state`, then rerun `bun script/managed-policy/docker/run.ts install` (this recreates `/state/evidence.json`, the installed plugin/lab JARs and the Core cache) and either `consent --auto` or `desktop` (followed by `consent --auto` to record the marker) for the one-time first-run setup.
+To reset the lab, remove the volume with `docker volume rm kilo-policy-lab-state`, then rerun `bun run e2e:jetbrains -- --accept-consent` (or `install` then `consent --auto`/`desktop`) for the one-time setup (this recreates `/state/evidence.json`, the installed plugin/lab JARs and the Core cache).
 
 ## Commands
 
-Run all commands from `packages/kilo-jetbrains/` (or adjust paths):
+The root command defaults to `matrix`. Options and selectors can be passed after `--`; selectors are validated against the shared catalog on the host, so unknown selectors exit `2` before Docker starts:
 
 ```sh
-# Build only (the wrapper also builds on demand; --no-build skips it)
+# Full Bash matrix from a fresh volume (builds image/ZIP and installs on demand)
+bun run e2e:jetbrains -- --accept-consent
+
+# Targeted cases / groups / ID prefixes
+bun run e2e:jetbrains -- --accept-consent -- BIN-01-neutral
+bun run e2e:jetbrains -- -- CFG-01- RL-01- BIN-04-ask
+
+# List selected scenario IDs on the host (no Docker needed)
+bun run e2e:jetbrains -- --list
+bun run e2e:jetbrains -- --list CFG
+
+# zsh group (11 cases; --zsh defaults to SHELL, BIN-04-, CFG-16-, RL-01- when no selectors are given)
+bun run e2e:jetbrains -- --zsh --accept-consent
+bun run e2e:jetbrains -- --zsh -- SHELL BIN-04- CFG-16- RL-01-
+
+# Custom loopback VNC port, artifacts dir, or Docker platform
+bun run e2e:jetbrains -- --accept-consent --vnc-port 6081 --artifacts .artifacts --platform linux/arm64 -- BIN-01-neutral
+
+# Reuse existing image/ZIP instead of building; actionable errors if missing
+bun run e2e:jetbrains -- --no-build --accept-consent -- BIN-01-neutral
+```
+
+From `packages/kilo-jetbrains/` (or via the root command above; paths in examples are relative to `packages/kilo-jetbrains/` when invoked through the root script):
+
+```sh
+# Force-rebuild the Docker image (the wrapper also builds it on demand; --no-build skips image/ZIP builds)
 bun script/managed-policy/docker/run.ts build
 
-# Install the latest build/distributions/kilo.jetbrains-*.zip (or pass --kilo-zip)
+# Install the built ZIP (builds the plugin ZIP on demand unless --no-build or --kilo-zip is passed)
 bun script/managed-policy/docker/run.ts install
-bun script/managed-policy/docker/run.ts install --kilo-zip build/distributions/kilo.jetbrains-7.2.1-rc.20.zip
-# Optionally pass a pre-downloaded Linux Core archive instead of downloading in the container
+bun script/managed-policy/docker/run.ts install --kilo-zip build/distributions/kilo.jetbrains-7.2.1-rc.24.zip
 bun script/managed-policy/docker/run.ts install --core-archive /path/kilo-linux-arm64.tar.gz
 
-# One-time first-run setup (noVNC on 127.0.0.1:6080)
+# Consent bootstrap through the wrapper
+bun script/managed-policy/docker/run.ts consent --accept-consent --timeout 10
+bun script/managed-policy/docker/run.ts consent --accept-consent --license-file /host/license.key
+
+# Manual first-run desktop (noVNC on 127.0.0.1:6080 unless --vnc-port is set)
 bun script/managed-policy/docker/run.ts desktop
+bun script/managed-policy/docker/run.ts desktop --timeout 60
 
-# Explicit container-side consent bootstrap on a fresh volume (also exposed as `consent --accept-consent`)
-docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab consent --auto
-
-# Matrix with explicit consent bootstrap on a fresh volume
-docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab matrix --accept-consent -- CFG-01-
-
-# Full Bash matrix (writes packages/kilo-jetbrains/.artifacts/policy-xxxxxx/)
-bun script/managed-policy/docker/run.ts matrix
-
-# zsh group (11 cases)
-bun script/managed-policy/docker/run.ts matrix --zsh -- SHELL BIN-04- CFG-16- RL-01-
-
-# Targeted cases / groups
+# Matrix (fresh volumes auto-install; --accept-consent seeds consent first)
+bun script/managed-policy/docker/run.ts matrix --accept-consent -- CFG-01-
 bun script/managed-policy/docker/run.ts matrix -- CFG-01- RL-01- BIN-04-ask
 bun script/managed-policy/docker/run.ts matrix --list
 
 # Installed versions and digests
 bun script/managed-policy/docker/run.ts evidence
+
+# Shell inside the lab container
+bun script/managed-policy/docker/run.ts shell
 ```
 
-`matrix`, `desktop` and `shell` publish noVNC on `127.0.0.1:6080`. MCP Steroid binds container
-loopback `127.0.0.1:6315`, so publishing `-p 127.0.0.1:6315:6315` from Docker cannot reach it; use
-`docker exec` inside the container, or run the container with host networking on Linux (and keep any
-host publication on `127.0.0.1`). The loopback lab channel is internal on `127.0.0.1:6335`. The
-worktree is mounted read-only at `/work`; only `packages/kilo-jetbrains/.artifacts` is mounted
-read-write.
+`consent`, `desktop`, `matrix` and `shell` publish noVNC on the configured loopback host port (`--vnc-port`, default `6080`) mapped to container port `6080`; websockify listens on `0.0.0.0:6080` inside the container so Docker port mapping works, while Xvnc stays loopback-only. The wrapper logs the host noVNC URL and container logs use the same host port (`KILO_LAB_VNC_HOST_PORT`). MCP Steroid binds container loopback `127.0.0.1:6315`, so publishing `-p 127.0.0.1:6315:6315` from Docker cannot reach it; use `docker exec` inside the container, or run the container with host networking on Linux (and keep any host publication on `127.0.0.1`). The loopback lab channel is internal on `127.0.0.1:6335`. The worktree is mounted read-only at `/work`; only `packages/kilo-jetbrains/.artifacts` (or `--artifacts`) is mounted read-write. The state volume, worktree mount, artifact ownership and existing `KILO_LAB_IMAGE`, `KILO_LAB_STATE_VOLUME`, `KILO_LAB_ARTIFACTS_DIR` and `KILO_LAB_PLATFORM` environment variables are preserved; `--timeout`/`KILO_LAB_VNC_FALLBACK_TIMEOUT` and `--license-file`/`KILO_LAB_LICENSE_FILE` are forwarded by the wrapper (the licence file is mounted read-only at `/input/license.key` and never logged). On rootful daemons the container runs as image `ideuser` (`1000:1000`); on rootless daemons the shared runner omits `--user` so artifacts remain host-owned through userns mapping.
 
-Compose equivalent (run from `packages/kilo-jetbrains/`; create `.artifacts` first; the repository mount is
-read-only and only that directory is writable):
+Compose equivalent (run from `packages/kilo-jetbrains/`; create `.artifacts` first; set `KILO_LAB_VNC_PORT` to change the loopback host port; the repository mount is read-only and only that directory is writable):
 
 ```sh
 mkdir -p .artifacts
-docker compose -f script/managed-policy/docker/compose.yaml run --rm lab install --kilo-zip /work/packages/kilo-jetbrains/build/distributions/kilo.jetbrains-7.2.1-rc.20.zip
+docker compose -f script/managed-policy/docker/compose.yaml run --rm lab install --kilo-zip /work/packages/kilo-jetbrains/build/distributions/kilo.jetbrains-7.2.1-rc.24.zip
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab desktop
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab matrix
+KILO_LAB_VNC_PORT=6081 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab matrix
 ```
 
-Native `linux/arm64` is used on Apple Silicon and native `linux/amd64` on x64 hosts. Override with
-`KILO_LAB_PLATFORM=linux/amd64` only if a Rosetta/emulated build is required.
+Native `linux/arm64` is used on Apple Silicon and native `linux/amd64` on x64 hosts. Override with `--platform linux/amd64` (or `KILO_LAB_PLATFORM=linux/amd64`) only if a Rosetta/emulated build is required.
 
 ## Lab behavior and capture flags
 
@@ -167,30 +189,16 @@ Native `linux/arm64` is used on Apple Silicon and native `linux/amd64` on x64 ho
   app-service organization-switch path, then the profile page flow completes in the modal dialog for
   result screenshots. `reload` calls the workspace service's suspend `reloadCoreSettings` overload so
   the live Settings page updates while the modal dialog is open.
-- Exit codes: `0` when every selected case is PASS/NOT_APPLICABLE, `1` when any case is FAIL or
-  UNAVAILABLE (supported cases still all run), `2` usage error, `3` JetBrains consent required or an
-  unsupported/unclear first-run dialog was detected. Expected baseline on Core 7.10.0: 95 PASS, 1 FAIL
-  (`RL-03`, unreleased fix), 4 UNAVAILABLE (`browser_open`, `notebook_read`, `cron_list`, `agent_manager`),
-  2 NOT_APPLICABLE (`list`, `todoread`); zsh 11 PASS. All selected cases still run and are recorded;
-  the process exits `1` afterward when any case is FAIL or UNAVAILABLE. Cleanup runs on SIGINT/SIGTERM
-  (IDE SIGTERM then SIGKILL, Core child cleanup, Xvnc/Openbox/websockify stop). On consent-required or
-  unsupported-dialog exit `3`, Xvnc/noVNC (and the dialog when available) stay up for the `--timeout`
-  fallback window before cleanup.
+- Exit codes follow the shared managed-policy contract: `0` when every selected case is passed/not_applicable and cleanup is clean, `1` when any case is failed/unavailable/blocked/not_run or Docker is unavailable/build/cleanup fails, `2` usage/setup error (invalid option, unknown selector, missing `--no-build` input), `3` JetBrains consent required or an unsupported/unclear first-run dialog was detected, `130` interrupted with container cleanup. Expected baseline on Core 7.10.0: 95 PASS, 1 FAIL (`RL-03`, unreleased fix), 4 UNAVAILABLE (`browser_open`, `notebook_read`, `cron_list`, `agent_manager`), 2 NOT_APPLICABLE (`list`, `todoread`); zsh 11 PASS. All selected cases still run and are recorded; the process exits `1` afterward when any case is FAIL or UNAVAILABLE. Cleanup runs on SIGINT/SIGTERM (IDE SIGTERM then SIGKILL, Core child cleanup, Xvnc/Openbox/websockify stop) and the shared runner removes the named container. On consent-required or unsupported-dialog exit `3`, Xvnc/noVNC (and the dialog when available) stay up for the `--timeout` fallback window before cleanup.
 
 ## Artifacts
 
-Raw artifacts stay gitignored under `packages/kilo-jetbrains/.artifacts/<run>/`:
+Raw artifacts stay gitignored under `packages/kilo-jetbrains/.artifacts/<run>/` (or `--artifacts`):
 
-- `report.json`: mode, plugin/Core/IDEA versions and sha256 digests, shell, counts, and per-case
-  `status`, `detail`, `shots`, request/tool/MCP/revision counters.
-- `img/<name>.png`: 1440x900 full-display originals; names match the M1 report naming plus `-zsh`
-  only when copied for the task-board zsh section.
+- `report.json`: normalized managed-policy report (`schemaVersion: 1`, `client: "jetbrains"`, `commit`, `platform`, `provenance.versions`/`digests`, `selector`, normalized `counts`, normalized `cases`, `artifacts` directory/report/screenshot/log paths, and `cleanup`). Matrix details are preserved: legacy top-level `mode`, evidence fields, `ide`, `shell`, `legacyCounts`, and each case's `title`, `shots`, `detail`, request/tool/MCP/revision counters alongside normalized `status`/`screenshots`. Artifact paths are mapped to host paths when invoked through the wrapper; consent/blocked runs also write a valid report with blocked/not-run cases.
+- `img/<name>.png`: 1440x900 full-display originals; names match the M1 report naming plus `-zsh` only when copied for the task-board zsh section.
 - `logs/<session>.log`: IDE launcher/stdout log for the session.
-- `first-run.png` / `ide-timeout.png`: captured when a session blocks on a first-run dialog or fails
-  to open a project.
-- `/state/consent.json` and `/state/consent/*.png`: explicit consent marker (IDEA version/build/sha,
-  allowlisted decisions, timestamp) and evidence screenshots tied to that IDEA identity. Blocked
-  matrix consent paths also copy the latest screenshot to `.artifacts/first-run.png`.
+- `first-run.png` / `ide-timeout.png`: captured when a session blocks on a first-run dialog or fails to open a project.
+- `/state/consent.json` and `/state/consent/*.png`: explicit consent marker (IDEA version/build/sha, allowlisted decisions, timestamp) and evidence screenshots tied to that IDEA identity. Blocked matrix consent paths also copy the latest screenshot to `.artifacts/first-run.png`.
 
-The rendered task-board document and its selected `img/` files live in the task-board repository,
-not in the worktree.
+The rendered task-board document and its selected `img/` files live in the task-board repository, not in the worktree.
