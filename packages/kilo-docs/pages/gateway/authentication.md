@@ -126,8 +126,10 @@ BYOK lets you use your own provider API keys with the Kilo AI Gateway. When a BY
 2. Keys are encrypted at rest using AES-256 encryption
 3. When you make a request for a model from that provider, the gateway automatically uses your key
 4. Usage is tracked but not billed to your Kilo balance (cost is set to $0)
-5. If a BYOK route answers with an error, the gateway retries the remaining configured BYOK routes that serve the model, in route order
-6. By default, a request does not fall back to Kilo credits when every BYOK route fails. Enable the **Fall back to Kilo credits** setting to route failed or unservable BYOK requests to Kilo's own providers instead, billed to your Kilo credits
+5. For chat requests, if a BYOK route answers with an upstream key error, the gateway retries the remaining configured BYOK routes that serve the model, in route order
+6. Connection-based billing routes (Claude billing and ChatGPT) do not fail over to later BYOK routes. They proceed to later routes only when **Fall back to Kilo credits** is enabled
+7. Non-chat endpoints, such as embeddings and transcriptions, do not retry upstream key errors. They return the selected key's upstream error directly
+8. By default, a chat request does not fall back to Kilo credits when every BYOK route fails. Enable the **Fall back to Kilo credits** setting to route failed or unservable chat BYOK requests to Kilo's own providers instead, billed to your Kilo credits
 
 You can enable **Fall back to Kilo credits** on your personal BYOK page or, for organization-level BYOK, on your organization's BYOK page. Changing organization-level **Fall back to Kilo credits** is restricted to owners and admins. Auto models always fall back to Kilo credits, and requests for models without an enabled BYOK route use Kilo credits.
 
