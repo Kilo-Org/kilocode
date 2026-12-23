@@ -220,6 +220,61 @@ describe("session.network", () => {
     })
   })
 
+  test("ask with a local baseURL restores when the provider TCP endpoint is reachable without public probes", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await provideTestInstance({
+      directory: tmp.path,
+      fn: async () => {
+        const hits: string[] = []
+        const orig = globalThis.fetch
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+          hits.push(url)
+          if (url.includes("kilo.ai") || url.includes("example.com") || url.includes("cloudflare.com")) {
+            throw new Error("public probe blocked")
+          }
+          return orig(input as RequestInfo, init)
+        }) as typeof fetch
+
+        const hold = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") })
+        const port = hold.port
+        hold.stop(true)
+
+        const abort = new AbortController()
+        const live = { stop: () => {} }
+        try {
+          const { promise } = await SessionNetwork.ask({
+            sessionID: SessionID.make("ses_test"),
+            message: "Connection refused",
+            abort: abort.signal,
+            baseURL: `http://127.0.0.1:${port}`,
+          })
+          const done = promise.catch(() => {})
+
+          const server = Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("ok") })
+          live.stop = () => server.stop(true)
+
+          const deadline = Date.now() + 12_000
+          while (Date.now() < deadline) {
+            if ((await SessionNetwork.list())[0]?.restored) break
+            await Bun.sleep(100)
+          }
+
+          expect((await SessionNetwork.list())[0]?.restored).toBe(true)
+          expect(hits.filter((url) => url.includes("kilo.ai") || url.includes("example.com") || url.includes("cloudflare.com"))).toEqual(
+            [],
+          )
+          abort.abort()
+          await done
+        } finally {
+          live.stop()
+          abort.abort()
+          globalThis.fetch = orig
+        }
+      },
+    })
+  }, 20_000)
+
   test("abort during pending ask rejects with AbortError and cleans up", async () => {
     await using tmp = await tmpdir({ git: true })
     await provideTestInstance({
