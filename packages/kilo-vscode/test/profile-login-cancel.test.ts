@@ -24,7 +24,11 @@ type Scope = {
     unavailable?: boolean
     managed?: KiloGatewayRpc.ManagedAuthStatus
     balance?: number
+    organizations?: Array<{ id: string; name: string }>
+    organizationID?: string | null
+    pendingOrganizationID?: string
   }
+  orgStarts: Array<string | null>
   connects: string[]
   cancels: Array<{ attemptID: string; resolve: () => void; reject: (error: Error) => void }>
   selectors: Array<boolean | undefined>
@@ -53,6 +57,7 @@ function scope(): Scope {
   let event: () => void = () => undefined
   let confirm: () => Promise<{ confirmationRequired: false } | void> = async () => {}
   const connects: string[] = []
+  const orgStarts: Array<string | null> = []
   const cancels: Scope["cancels"] = []
   const gates: Array<Promise<void>> = []
   let connectCalls = 0
@@ -70,17 +75,34 @@ function scope(): Scope {
       const snapshot = () => ({
         authenticated: account.signedIn,
         method: account.signedIn ? "oauth" : "none",
-        organizationID: null,
+        organizationID: account.organizationID ?? null,
         ...(account.legacy && {
           legacyAccount: true,
           uts:
             account.managed ??
             (account.signedIn
-              ? { state: "signed_in" as const, displayName: "Dev", version: account.version }
+              ? {
+                  state: "signed_in" as const,
+                  displayName: "Dev",
+                  version: account.version,
+                  ...(account.pendingOrganizationID ? { pendingOrganizationID: account.pendingOrganizationID } : {}),
+                }
               : { state: "signed_out" as const, version: null }),
         }),
-        ...(!account.legacy && account.signedIn && account.cleanupPending
-          ? { uts: { state: "signed_in" as const, displayName: "dev@example.test", cleanupPending: true } }
+        ...(!account.legacy && account.managed ? { uts: account.managed } : {}),
+        ...(!account.legacy &&
+        !account.managed &&
+        account.signedIn &&
+        (account.cleanupPending || account.pendingOrganizationID || account.version !== undefined)
+          ? {
+              uts: {
+                state: "signed_in" as const,
+                displayName: "dev@example.test",
+                ...(account.version !== undefined ? { version: account.version } : {}),
+                ...(account.cleanupPending ? { cleanupPending: true } : {}),
+                ...(account.pendingOrganizationID ? { pendingOrganizationID: account.pendingOrganizationID } : {}),
+              },
+            }
           : {}),
       })
       if (options?.signal?.aborted) throw options.signal.reason
@@ -103,9 +125,9 @@ function scope(): Scope {
       if (account.unavailable) throw new Error("profile unavailable")
       return {
         email: "dev@example.test",
-        organizations: [],
+        organizations: account.organizations ?? [],
         hasPersonalAccount: true,
-        organizationID: null,
+        organizationID: account.organizationID ?? null,
         ...(account.version !== undefined && { accountVersion: account.version }),
       }
     },
@@ -114,6 +136,15 @@ function scope(): Scope {
     kiloPass: async () => undefined,
     "auth.logout": async () => ({}),
     "organization.set": async () => ({}),
+    "organization.start": async (input: { organizationID: string | null }) => {
+      orgStarts.push(input.organizationID)
+      account.organizationID = input.organizationID
+      account.pendingOrganizationID = undefined
+      account.version = `v-${input.organizationID ?? "personal"}`
+      return { status: "completed" as const }
+    },
+    "organization.complete": async () => ({}),
+    "organization.cancel": async () => ({}),
   }
   const usage = { get: async () => undefined, refresh: async () => undefined }
   const fake = {
@@ -191,6 +222,7 @@ function scope(): Scope {
     v2,
     account,
     connects,
+    orgStarts,
     cancels,
     selectors,
     confirms,
@@ -1404,6 +1436,44 @@ describe("profile managed cleanup", () => {
       pending: undefined,
     })
   })
+  it("chains into organization.start once when login completes with a pending SSO organization", () =>
+    run(async (profile, site) => {
+      const ssoOrg = "11111111-aaaa-3333-bbbb-555555555555"
+      site.account.organizations = [{ id: ssoOrg, name: "Acme Corp" }]
+      // Opening the panel while already signed in (even with pendingOrganizationID) never auto-chains an SSO switch.
+      site.account.signedIn = true
+      site.account.version = "v-existing"
+      site.account.pendingOrganizationID = ssoOrg
+      profile.refresh()
+      await flush()
+      expect(profile.data()?.profile.organizationID).toBeNull()
+      expect(site.orgStarts).toEqual([])
+
+      // Sign out, then complete device login where the server reports a remembered SSO org still needing approval.
+      site.account.signedIn = false
+      site.account.version = undefined
+      site.account.pendingOrganizationID = undefined
+      site.account.managed = { state: "signed_out", version: null }
+      profile.refresh()
+      await flush()
+
+      site.statuses.set("attempt-1", { status: "complete", time })
+      site.account.signedIn = true
+      site.account.managed = undefined
+      site.account.version = "v-login"
+      site.account.pendingOrganizationID = ssoOrg
+      profile.login()
+      await flush()
+      expect(site.orgStarts).toEqual([ssoOrg])
+      expect(profile.data()?.profile.organizationID).toBe(ssoOrg)
+
+      // Subsequent manual refreshes never re-trigger the post-login chain even if pendingOrganizationID reappears.
+      site.account.organizationID = null
+      site.account.pendingOrganizationID = ssoOrg
+      profile.refresh()
+      await flush()
+      expect(site.orgStarts).toEqual([ssoOrg])
+    }))
 })
 
 describe("selectKiloOAuthMethod", () => {

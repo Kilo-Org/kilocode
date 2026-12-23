@@ -9,9 +9,14 @@ import type { IntegrationInfo } from "@opencode/client"
 import type { Integration } from "@opencode/schema"
 import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
-import { throttleCause } from "./oauth"
+import { errorText, readChallenge, throttleCause } from "./oauth"
 import { accountAction, readProfile, type ProfileData, type ProfileRead, type ProfileStatus } from "./profile-account"
-import { createOrganizationSwitch, selectionOf, type OrgSwitchState } from "./profile-organization"
+import {
+  createOrganizationSwitch,
+  pendingLoginOrganization,
+  selectionOf,
+  type OrgSwitchState,
+} from "./profile-organization"
 
 export type { ProfileData, ProfileStatus }
 
@@ -161,6 +166,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
   let connecting: { flow: number; done: Promise<void> } | undefined
   let cancelling: Promise<boolean> | undefined
   let signingOut: Promise<void> | undefined
+  let chainPendingOrg = false
 
   const authStatus = (options?: { signal?: AbortSignal }) => rpc.authStatus({}, { location, ...options })
   // Whether this server connection carries the managed issuer, as its last successful account read showed.
@@ -225,6 +231,9 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
     }
     if (phase.status === "success") setAuth({ status: "idle" })
     updateOffer(current)
+    const pending = chainPendingOrg && next.kind === "ok" ? pendingLoginOrganization(next.data, current) : undefined
+    chainPendingOrg = false
+    if (pending) void org.switchTo(pending).catch(v2.report)
   }
 
   const readSnapshot = async () => {
@@ -373,6 +382,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
 
   const complete = (flow: DeviceFlow) => {
     // This proves the attempt completed, not the identity of the independently current account.
+    chainPendingOrg = true
     setAuth(flow.mode === "reconnect" ? { status: "idle" } : { status: "success", flow: flow.flow, mode: flow.mode })
     loadUsage(true)
     void refresh().catch(v2.report)
@@ -424,7 +434,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
     } catch (error) {
       if (auth() !== pending) return
       if (isMissingAttempt(error, pending.attemptID))
-        return fail(pending, pending.mode === "login" ? { error: text(error) } : {})
+        return fail(pending, pending.mode === "login" ? { error: errorText(error) } : {})
       if (pending.mode === "reconnect") {
         // A transport failure is not a refusal: keep the exact attempt and its challenge, and continue from its status.
         return void recoverPoll({
@@ -438,7 +448,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
         })
       }
       void settle(pending.attemptID)
-      fail(pending, { error: text(error) })
+      fail(pending, { error: errorText(error) })
     }
   }
 
@@ -490,7 +500,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
     setUsageError(undefined)
     void (force ? usageRpc.refresh({}, { location }) : usageRpc.get({}, { location }))
       .then((result) => generation === usageGeneration && !disposed && setUsage(result))
-      .catch((error: unknown) => generation === usageGeneration && !disposed && setUsageError(text(error)))
+      .catch((error: unknown) => generation === usageGeneration && !disposed && setUsageError(errorText(error)))
       .finally(() => generation === usageGeneration && !disposed && setUsageLoading(false))
   }
 
@@ -671,6 +681,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
 
   const begin = (mode: DeviceMode) => {
     if (disposed) return
+    chainPendingOrg = false
     cancelCurrent()
     clearOffer()
     ++readGeneration
@@ -728,7 +739,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
       if (auth() !== phase) return
       const seconds = throttleCause(error)
       if (seconds !== undefined) return fail(phase, { rateLimitedSeconds: seconds })
-      fail(phase, mode === "login" ? { error: text(error) } : {})
+      fail(phase, mode === "login" ? { error: errorText(error) } : {})
       if (mode === "login") void refresh().catch(v2.report)
     })
   }
@@ -877,6 +888,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
     logout() {
       // The whole sign-out owns the state through its refresh: a second click never starts a parallel logout.
       if (leaving()) return
+      chainPendingOrg = false
       clearOffer()
       cancelCurrent()
       org.reset()
@@ -961,31 +973,4 @@ export type Profile = {
   cancelOrganization: () => void
   /** True while a sign-out is in flight; the account picker stays closed to new switches. */
   signingOut: () => boolean
-}
-
-// The generated Promise client does not validate response fields. Keep only the user-facing challenge.
-function readChallenge(result: {
-  url: string
-  instructions: string
-  time: { expires: number }
-}): Challenge | undefined {
-  if (
-    typeof result.url !== "string" ||
-    typeof result.instructions !== "string" ||
-    !Number.isFinite(result.time?.expires)
-  )
-    return
-  const fromURL = URL.canParse(result.url) ? new URL(result.url).searchParams.get("code") : null
-  return {
-    code: fromURL ?? result.instructions.match(/code:\s*(\S+)/i)?.[1],
-    verificationUrl: result.url,
-    expires: result.time.expires,
-  }
-}
-
-function text(error: unknown) {
-  if (error instanceof Error) return error.message
-  if (typeof error === "object" && error && "message" in error && typeof error.message === "string")
-    return error.message
-  return String(error)
 }

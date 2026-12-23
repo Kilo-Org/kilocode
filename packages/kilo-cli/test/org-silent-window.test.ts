@@ -318,6 +318,7 @@ class MemoryStore implements AccountStore {
   cache = new Map<string, PolicyGrant>()
   windowDefault: { sub: string; org: string | null } | undefined
   windowSessions = new Map<string, { sub: string; sid: string; org: string | null }>()
+  accountOrganizations = new Map<string, string | null>()
 
   async metadata() {
     return {
@@ -377,6 +378,14 @@ class MemoryStore implements AccountStore {
 
   clearWindowOrganization() {
     this.windowDefault = undefined
+  }
+
+  rememberedOrganization(sub: string) {
+    return this.accountOrganizations.has(sub) ? { org: this.accountOrganizations.get(sub)! } : undefined
+  }
+
+  rememberAccountOrganization(sub: string, org: string | null) {
+    this.accountOrganizations.set(sub, org)
   }
 
   windowSessionOrganization(window: string, sub: string, sid: string) {
@@ -453,6 +462,7 @@ class MemoryStore implements AccountStore {
 function issuerContext(input?: {
   enrolled?: { id: string; managed: boolean }[]
   profileOrgs?: string[]
+  selected?: string
   locked?: string
   hasPersonal?: boolean
 }): ClientContextResult {
@@ -476,6 +486,7 @@ function issuerContext(input?: {
         name: "Organization " + id,
         role: "member",
       })),
+      ...(input?.selected === undefined ? {} : { selectedOrganizationId: input.selected }),
       hasPersonalAccount,
     },
     account: "fixture-subject",
@@ -494,10 +505,13 @@ function setup() {
     silent: "member" | "required" | "denied"
     members: Set<string>
     contextError?: Error
+    loginSub?: string
   } = { context: issuerContext(), silent: "member", members: new Set() }
   const oauth: AccountClient = {
-    async acquire() {
-      throw new Error("unused fixture acquire")
+    async acquire(_kind, _key, display) {
+      if (!state.loginSub) throw new Error("unused fixture acquire")
+      display({ kind: "device", url: "https://uts.test/device", code: "BCDF-GHJK" })
+      return grantFor(state.loginSub)
     },
     async status() {
       return true
@@ -1151,17 +1165,238 @@ test("window defaults are bound to the account in SQLite and cleared atomically 
         expect(store.windowSessionOrganization(liveWin, grantB.sub, grantB.sid)).toEqual({ org: second })
         store.rememberWindowSessionOrganization(randomUUID(), grantA.sub, grantA.sid, first)
         expect(store.windowSessionOrganization(liveWin, grantB.sub, grantB.sid)).toBeUndefined()
-        // Sign-out clears both window_default and window_session.
+        // Sign-out clears both window_default and window_session, while keeping account_organization per subject.
         store.rememberWindowOrganization(grantB.sub, first)
         store.rememberWindowSessionOrganization(win, grantB.sub, grantB.sid, first)
+        store.rememberAccountOrganization(grantA.sub, first)
+        store.rememberAccountOrganization(grantB.sub, second)
         await store.clear()
         expect(store.windowOrganization(grantB.sub)).toBeUndefined()
         expect(store.windowSessionOrganization(win, grantB.sub, grantB.sid)).toBeUndefined()
+        expect(store.rememberedOrganization(grantA.sub)).toEqual({ org: first })
+        expect(store.rememberedOrganization(grantB.sub)).toEqual({ org: second })
+        // Explicit Personal is preserved as { org: null } and never leaks across subjects.
+        store.rememberAccountOrganization(grantA.sub, null)
+        expect(store.rememberedOrganization(grantA.sub)).toEqual({ org: null })
+        expect(store.rememberedOrganization(grantB.sub)).toEqual({ org: second })
+        expect(store.rememberedOrganization("sub-unknown")).toBeUndefined()
       },
       undefined,
       "file",
     )
+    // Existing stores that only had window_default from an earlier build backfill account_organization on open.
+    const upgradeRoot = await mkdtemp(join(tmpdir(), "kilo-v2-org-upgrade-"))
+    const upgradeDir = join(upgradeRoot, "store")
+    try {
+      await withAccountStore(
+        upgradeDir,
+        "development",
+        async (store) => {
+          await store.write({ phase: "active", grant: grantA })
+          store.rememberWindowOrganization(grantA.sub, first)
+        },
+        undefined,
+        "file",
+      )
+      await withAccountStore(
+        upgradeDir,
+        "development",
+        async (store) => {
+          expect(store.rememberedOrganization(grantA.sub)).toEqual({ org: first })
+          store.rememberAccountOrganization(grantA.sub, second)
+        },
+        undefined,
+        "file",
+      )
+      // Backfill uses INSERT OR IGNORE, so reopening never overwrites a newer remembered selection.
+      await withAccountStore(
+        upgradeDir,
+        "development",
+        async (store) => {
+          expect(store.rememberedOrganization(grantA.sub)).toEqual({ org: second })
+        },
+        undefined,
+        "file",
+      )
+    } finally {
+      await rm(upgradeRoot, { recursive: true, force: true })
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("re-login for the same account restores the remembered company organization and isolates other accounts", async () => {
+  const fixture = setup()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  fixture.state.members.add(orgA)
+  fixture.state.members.add(orgB)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: false },
+      { id: orgB, managed: false },
+    ],
+  })
+
+  // 1. User selects orgA in a VS Code window, signs out, and signs back in (even from a window with stale Personal env).
+  fixture.store.seed({ phase: "active", grant: grantFor("sub-a") })
+  windowEnv("personal", randomUUID())
+  const vscodeWindow = createManagedAccount(fixture.local)
+  await vscodeWindow.setOrganization(orgA, signal)
+  expect((await vscodeWindow.statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  await vscodeWindow.logout(signal)
+  // Simulate a fresh window starting while signed out with a stale KILO_ORGANIZATION_ID=personal before login.
+  windowEnv("personal", randomUUID())
+  const freshWindow = createManagedAccount(fixture.local)
+  fixture.state.loginSub = "sub-a"
+  await (await freshWindow.authorize("device", signal)).complete()
+  expect((await freshWindow.statusSnapshot(signal)).organizationID).toBe(orgA)
+  // A subsequent new window and a global CLI consumer both inherit the restored company org.
+  windowEnv(undefined, randomUUID())
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBe(orgA)
+  clearWindowEnv()
+  expect((await createManagedAccount(fixture.local).statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  // 2. A different account (sub-b) signing in never inherits sub-a's remembered organization.
+  await freshWindow.logout(signal)
+  fixture.state.loginSub = "sub-b"
+  await (await freshWindow.authorize("device", signal)).complete()
+  expect((await freshWindow.statusSnapshot(signal)).organizationID).toBeNull()
+
+  // 3. Explicit Personal selection for sub-a overrides backend selectedOrganizationId while personal is allowed.
+  await freshWindow.logout(signal)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: false },
+      { id: orgB, managed: false },
+    ],
+    selected: orgB,
+  })
+  fixture.state.loginSub = "sub-a"
+  await (await freshWindow.authorize("device", signal)).complete()
+  expect((await freshWindow.statusSnapshot(signal)).organizationID).toBe(orgA)
+  await freshWindow.setOrganization(null, signal)
+  await freshWindow.logout(signal)
+  await (await freshWindow.authorize("device", signal)).complete()
+  expect((await freshWindow.statusSnapshot(signal)).organizationID).toBeNull()
+
+  // 4. If the remembered org is no longer in the membership list, login falls back cleanly to backend default / Personal.
+  await freshWindow.setOrganization(orgA, signal)
+  await freshWindow.logout(signal)
+  fixture.state.context = issuerContext({ enrolled: [{ id: orgB, managed: false }], selected: orgB })
+  await (await freshWindow.authorize("device", signal)).complete()
+  expect((await freshWindow.statusSnapshot(signal)).organizationID).toBe(orgB)
+
+  // 5. Enterprise lock always overrides a different remembered org.
+  await freshWindow.setOrganization(orgB, signal)
+  await freshWindow.logout(signal)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: true },
+      { id: orgB, managed: false },
+    ],
+    locked: orgA,
+  })
+  await (await freshWindow.authorize("device", signal)).complete()
+  expect((await freshWindow.statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  // 6. An explicit `serve --org` startup scope (no KILO_ORGANIZATION_WINDOW) stays pinned after login and reconnect
+  // for both an organization UUID and explicit `personal`, while a VS Code window's stale `personal` startup override
+  // (with KILO_ORGANIZATION_WINDOW) is dropped on confirmed reconnect so the remembered organization restores.
+  await freshWindow.logout(signal)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: false },
+      { id: orgB, managed: false },
+    ],
+  })
+  fixture.store.rememberAccountOrganization("sub-a", orgA)
+  windowEnv(orgB)
+  const scopedServe = createManagedAccount(fixture.local)
+  fixture.state.loginSub = "sub-a"
+  await (await scopedServe.authorize("device", signal)).complete()
+  expect((await scopedServe.statusSnapshot(signal)).organizationID).toBe(orgB)
+
+  await scopedServe.logout(signal)
+  windowEnv("personal")
+  const personalServe = createManagedAccount(fixture.local)
+  await (await personalServe.authorize("device", signal)).complete()
+  expect((await personalServe.statusSnapshot(signal)).organizationID).toBeNull()
+
+  await personalServe.logout(signal)
+  windowEnv("personal", randomUUID())
+  const reconnectingWindow = createManagedAccount(fixture.local)
+  const reconnectAuth = await reconnectingWindow.reconnect({ flow: "device" }, signal)
+  expect(await reconnectAuth.complete()).toMatchObject({ confirmationRequired: true })
+  await reconnectAuth.confirm!()
+  expect((await reconnectingWindow.statusSnapshot(signal)).organizationID).toBe(orgA)
+
+  await reconnectingWindow.logout(signal)
+  windowEnv(orgB)
+  const reconnectingServe = createManagedAccount(fixture.local)
+  const serveReconnect = await reconnectingServe.reconnect({ flow: "device" }, signal)
+  expect(await serveReconnect.complete()).toMatchObject({ confirmationRequired: true })
+  await serveReconnect.confirm!()
+  expect((await reconnectingServe.statusSnapshot(signal)).organizationID).toBe(orgB)
+})
+
+test("re-login preserves active and revoking global policies across logout and clears pendingOrganizationID on explicit selection", async () => {
+  const fixture = setup()
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: true }] })
+
+  // Upgrade path 1: an existing active record with policy and no account_organization row preserves its org on logout.
+  const prior = grantFor("sub-a")
+  fixture.store.seed({ phase: "active", grant: prior, policy: { ...prior, org } })
+  clearWindowEnv()
+  const global = createManagedAccount(fixture.local)
+  await global.logout(signal)
+  expect(fixture.store.rememberedOrganization("sub-a")).toEqual({ org })
+
+  // Upgrade path 2: retrying logout on a revoking record carrying policy also preserves its org for re-login.
+  const revokingSub = "sub-revoking"
+  const revokingGrant = grantFor(revokingSub)
+  fixture.store.seed({ phase: "revoking", refresh: revokingGrant.refresh, policy: { ...revokingGrant, org } })
+  await global.logout(signal)
+  expect(fixture.store.rememberedOrganization(revokingSub)).toEqual({ org })
+
+  // Re-login when the remembered org requires SSO keeps Personal active and reports pendingOrganizationID.
+  fixture.state.silent = "required"
+  windowEnv(undefined, randomUUID())
+  const win = createManagedAccount(fixture.local)
+  fixture.state.loginSub = "sub-a"
+  await (await win.authorize("device", signal)).complete()
+  const snap = await win.statusSnapshot(signal)
+  expect(snap.state).toBe("signed_in")
+  if (snap.state === "signed_in") {
+    expect(snap.organizationID).toBeNull()
+    expect(snap.pendingOrganizationID).toBe(org)
+  }
+  const status = await win.status(signal)
+  expect(status.state === "signed_in" ? status.pendingOrganizationID : undefined).toBe(org)
+
+  // Completing the interactive switch clears pendingOrganizationID even after switching back to Personal.
+  await win.setOrganization(org, signal)
+  const after = await win.statusSnapshot(signal)
+  expect(after.state === "signed_in" ? after.organizationID : undefined).toBe(org)
+  expect(after.state === "signed_in" ? after.pendingOrganizationID : undefined).toBeUndefined()
+  await win.setOrganization(null, signal)
+  const backToPersonal = await win.statusSnapshot(signal)
+  expect(backToPersonal.state === "signed_in" ? backToPersonal.organizationID : undefined).toBeNull()
+  expect(backToPersonal.state === "signed_in" ? backToPersonal.pendingOrganizationID : undefined).toBeUndefined()
+
+  // Global-scope explicit Personal selection (when already on Personal) also clears pendingOrganizationID via onOrganizationSelected.
+  await win.logout(signal)
+  fixture.store.rememberAccountOrganization("sub-a", org)
+  clearWindowEnv()
+  const globalAfter = createManagedAccount(fixture.local)
+  await (await globalAfter.authorize("device", signal)).complete()
+  const pendingGlobal = await globalAfter.statusSnapshot(signal)
+  expect(pendingGlobal.state === "signed_in" ? pendingGlobal.pendingOrganizationID : undefined).toBe(org)
+  await globalAfter.setOrganization(null, signal)
+  const clearedGlobal = await globalAfter.statusSnapshot(signal)
+  expect(clearedGlobal.state === "signed_in" ? clearedGlobal.pendingOrganizationID : undefined).toBeUndefined()
 })

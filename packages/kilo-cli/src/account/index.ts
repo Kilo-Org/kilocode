@@ -248,6 +248,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
           const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
           // A silent live policy shares the primary refresh revoked below; never revoke it twice.
           const livePolicy = record.phase === "active" || record.phase === "revoking" ? record.policy : undefined
+          if (livePolicy && !store.rememberedOrganization(livePolicy.sub))
+            store.rememberAccountOrganization(livePolicy.sub, livePolicy.org)
           const policy = livePolicy?.refresh !== refresh ? livePolicy : undefined
           if (record.phase !== "revoking")
             await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
@@ -366,7 +368,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
           verifying = true
           cleanup = await verifyReconnect(expected, grant)
           signal.throwIfAborted()
-          login = await loginOutcome(oauth, grant, signal)
+          const preferred = store.rememberedOrganization(grant.sub)?.org
+          login = await loginOutcome(oauth, grant, signal, preferred)
           await store.write({ phase: "active", grant, policy: login.policy }, signal, cleanup)
         } catch (error) {
           if (verifying) await store.fenceRevocation().catch(() => undefined)

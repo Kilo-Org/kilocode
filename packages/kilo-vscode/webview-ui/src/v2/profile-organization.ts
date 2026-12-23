@@ -18,6 +18,20 @@ export const selectionOf = (profile: ProfileData["profile"] | undefined) => {
   return profile.hasPersonalAccount === false ? UNSELECTED_SELECTION : PERSONAL_SELECTION
 }
 
+/**
+ * The default or remembered SSO organization to authorize right after sign-in completes, or `undefined` when an
+ * organization is already active or the target is not offered by the profile.
+ */
+export function pendingLoginOrganization(
+  data: ProfileData,
+  status: KiloGatewayRpc.AuthStatus | undefined,
+): string | undefined {
+  if (data.profile.organizationID !== null || status?.uts?.state !== "signed_in") return undefined
+  const id = status.uts.pendingOrganizationID
+  if (!id) return undefined
+  return data.profile.organizations.some((item) => item.id === id) ? id : undefined
+}
+
 /** The account a request belongs to: its version when the issuer provides one, else its display email. */
 export type Owner = { email: string | undefined; version: string | undefined }
 

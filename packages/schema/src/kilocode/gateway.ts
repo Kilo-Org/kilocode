@@ -110,6 +110,8 @@ export const ManagedAuthStatus = Schema.Union([
     cleanupPending: optional(Schema.Boolean),
     /** This generation was published by a legacy Reconnect, so the client keeps the signed-in account. */
     reconnected: optional(Schema.Boolean),
+    /** Default or remembered organization from login that still needs interactive (SSO) approval. */
+    pendingOrganizationID: optional(Schema.String),
   }),
   Schema.Struct({
     state: Schema.Literal("failed"),

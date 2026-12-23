@@ -9,7 +9,21 @@ test("managed status distinguishes explicit absence from a missing version", () 
   expect(decode(signedOut)).toEqual(signedOut)
   expect(decode({ ...signedOut, version: null })).toEqual({ ...signedOut, version: null })
   expect(decode(signedIn)).toEqual(signedIn)
+  expect("pendingOrganizationID" in decode(signedIn)).toBe(false)
   expect(decode({ ...signedIn, version: "fixture-version" })).toEqual({ ...signedIn, version: "fixture-version" })
+  expect(decode({ ...signedIn, version: "fixture-version", pendingOrganizationID: "org-1" })).toEqual({
+    ...signedIn,
+    version: "fixture-version",
+    pendingOrganizationID: "org-1",
+  })
+  const encode = Schema.encodeSync(KiloGatewayRpc.ManagedAuthStatus)
+  const encodedOmitted = encode({ ...signedIn, pendingOrganizationID: undefined })
+  expect(encodedOmitted).toEqual(signedIn)
+  expect("pendingOrganizationID" in encodedOmitted).toBe(false)
+  expect(encode({ ...signedIn, pendingOrganizationID: "org-1" })).toEqual({
+    ...signedIn,
+    pendingOrganizationID: "org-1",
+  })
   expect(decode({ state: "pending" })).toEqual({ state: "pending" })
   expect(decode({ state: "failed", reason: "inactive" })).toEqual({ state: "failed", reason: "inactive" })
   expect(() => decode({ ...signedIn, version: null })).toThrow()

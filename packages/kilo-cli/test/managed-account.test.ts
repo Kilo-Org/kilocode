@@ -163,6 +163,16 @@ class MemoryStore implements AccountStore {
     return this.pointer
   }
 
+  accountOrganizations = new Map<string, string | null>()
+
+  rememberedOrganization(sub: string) {
+    return this.accountOrganizations.has(sub) ? { org: this.accountOrganizations.get(sub)! } : undefined
+  }
+
+  rememberAccountOrganization(sub: string, org: string | null) {
+    this.accountOrganizations.set(sub, org)
+  }
+
   seed(record: StoredAccountRecord) {
     this.record = record
     this.pointer = randomUUID()
@@ -500,6 +510,42 @@ test("confirmed reconnect honors the locked organization over a different profil
   await auth.confirm!()
   expect(mints).toEqual([locked])
   expect((await account.statusSnapshot(signal)).organizationID).toBe(locked)
+})
+
+test("confirmed reconnect restores a remembered non-SSO organization and surfaces pendingOrganizationID for an SSO one", async () => {
+  const { store, fake } = setup()
+  const remembered = fake.client.contextOrg
+  store.rememberAccountOrganization("fixture-subject", remembered)
+  let sso = false
+  const account = createManagedAccount(
+    localTo(store, {
+      ...fake.oauth,
+      policy: undefined,
+      async silentPolicy(org, grant) {
+        return sso ? undefined : { ...grant, org }
+      },
+    }),
+  )
+  const first = await account.reconnect({ flow: "device" }, signal)
+  fake.gates[0]!.resolve()
+  await first.complete()
+  await first.confirm!()
+  expect((await account.statusSnapshot(signal)).organizationID).toBe(remembered)
+
+  await account.logout(signal)
+  sso = true
+  // Unknown prior subject forces the held confirmHeld path again with SSO required on the remembered org.
+  store.accountId = null
+  const second = await account.reconnect({ flow: "device" }, signal)
+  fake.gates[1]!.resolve()
+  await second.complete()
+  await second.confirm!()
+  const snap = await account.statusSnapshot(signal)
+  expect(snap.state).toBe("signed_in")
+  if (snap.state === "signed_in") {
+    expect(snap.organizationID).toBeNull()
+    expect(snap.pendingOrganizationID).toBe(remembered)
+  }
 })
 
 test("unexpected organization lookup errors abort publication and revoke the new grant", async () => {
