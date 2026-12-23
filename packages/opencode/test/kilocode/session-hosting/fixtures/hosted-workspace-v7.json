@@ -1,0 +1,128 @@
+{
+  "contractVersion": 7,
+  "baseContractVersion": 6,
+  "procedures": {
+    "listHostedWorkspaceEnvironments": "query"
+  },
+  "requests": [
+    {
+      "procedure": "listHostedWorkspaceEnvironments",
+      "fields": ["kilocodeOrganizationId", "page", "repository"],
+      "example": {
+        "kilocodeOrganizationId": "11111111-1111-4111-8111-111111111111",
+        "repository": {
+          "type": "github",
+          "repo": "example/primary",
+          "githubIntegrationId": "22222222-2222-4222-8222-222222222222",
+          "branch": "main"
+        },
+        "page": 1
+      }
+    },
+    {
+      "procedure": "createHostedWorkspace",
+      "fields": [
+        "additionalRepositoryIds",
+        "agent",
+        "clientProvenance",
+        "environment",
+        "kiloSessionId",
+        "message",
+        "operationKey",
+        "options",
+        "profile",
+        "repository"
+      ],
+      "example": {
+        "operationKey": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "clientProvenance": "agent-manager",
+        "repository": {
+          "type": "github",
+          "repo": "example/primary",
+          "githubIntegrationId": "22222222-2222-4222-8222-222222222222",
+          "branch": "main"
+        },
+        "options": {
+          "kilocodeOrganizationId": "11111111-1111-4111-8111-111111111111"
+        },
+        "environment": {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "configurationRevision": 4
+        },
+        "profile": {
+          "id": "44444444-4444-4444-8444-444444444444"
+        },
+        "agent": {
+          "mode": "code",
+          "model": "anthropic/claude-sonnet-4"
+        }
+      }
+    }
+  ],
+  "responses": [
+    {
+      "procedure": "listHostedWorkspaceEnvironments",
+      "fields": ["environments", "hostedEnvironmentsVersion", "nextPage"],
+      "example": {
+        "hostedEnvironmentsVersion": 1,
+        "environments": [
+          {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "name": "Build environment",
+            "description": null,
+            "configurationRevision": 4,
+            "repositories": [
+              {
+                "platform": "github",
+                "repoFullName": "example/primary"
+              },
+              {
+                "platform": "github",
+                "repoFullName": "example/additional"
+              }
+            ]
+          }
+        ],
+        "nextPage": 2
+      }
+    }
+  ],
+  "errors": [
+    {
+      "code": "BAD_REQUEST",
+      "message": "hosted_workspace_environment_draft"
+    },
+    {
+      "code": "BAD_REQUEST",
+      "message": "hosted_workspace_environment_incompatible"
+    },
+    {
+      "code": "BAD_REQUEST",
+      "message": "hosted_workspace_environment_unsupported"
+    },
+    {
+      "code": "BAD_REQUEST",
+      "message": "hosted_workspace_environment_repository_conflict"
+    },
+    {
+      "code": "FORBIDDEN",
+      "message": "hosted_workspace_environment_foreign"
+    },
+    {
+      "code": "NOT_FOUND",
+      "message": "hosted_workspace_environment_revoked"
+    },
+    {
+      "code": "CONFLICT",
+      "message": "hosted_workspace_environment_stale"
+    },
+    {
+      "code": "CONFLICT",
+      "message": "session_create_intent_conflict"
+    },
+    {
+      "code": "SERVICE_UNAVAILABLE",
+      "message": "hosted_workspace_environment_catalog_unavailable"
+    }
+  ]
+}
