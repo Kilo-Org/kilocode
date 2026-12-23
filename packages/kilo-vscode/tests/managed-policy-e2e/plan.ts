@@ -50,7 +50,7 @@ export function prepareArtifactsRoot(path: string): string {
   if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
     throw new SetupError(`Artifact directory is not owned by the current user: ${path}`)
   }
-  if ((stat.mode & 0o022) !== 0) {
+  if (process.platform !== "win32" && (stat.mode & 0o022) !== 0) {
     throw new SetupError(`Artifact directory must not be group- or world-writable: ${path}`)
   }
   return realpathSync(path)

@@ -76,7 +76,7 @@ describe("VS Code managed-policy target selection", () => {
       expect(resolved).toBe(realpathSync(fresh))
       const stat = lstatSync(fresh)
       expect(stat.isDirectory()).toBe(true)
-      expect(stat.mode & 0o077).toBe(0)
+      if (process.platform !== "win32") expect(stat.mode & 0o077).toBe(0)
 
       const existing = join(parent, "existing")
       mkdirSync(existing)

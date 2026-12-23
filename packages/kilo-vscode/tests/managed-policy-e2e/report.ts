@@ -121,7 +121,7 @@ export function containerExitCode(input: {
   const reportCode = exitCode(input.report, { allowBlocked: input.allowBlocked })
   if (input.containerCode === 0) return reportCode
   const failure = normalizeContainerFailure(input.containerCode)
-  if (failure === MANAGED_POLICY_EXIT_CODES.usage || failure === MANAGED_POLICY_EXIT_CODES.consent) return failure
+  if (failure !== MANAGED_POLICY_EXIT_CODES.failed) return failure
   return reportCode === MANAGED_POLICY_EXIT_CODES.passed ? failure : reportCode
 }
 

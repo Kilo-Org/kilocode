@@ -221,7 +221,11 @@ async function runDocker(input: { options: Options; selection: Selection; output
     })
   }
   if (!existsSync(resultsFile)) {
-    throw new SetupError(`Container wrote report.json but not results.json; inspect ${artifacts}`)
+    if (result.interrupted || result.code !== 0) {
+      console.error("[policy-e2e] container report is missing results.json")
+    } else {
+      throw new SetupError(`Container wrote report.json but not results.json; inspect ${artifacts}`)
+    }
   }
   const stored = await readManagedPolicyReport(reportFile)
   assertReportMatchesRun(stored, { commit, selector: selection.tokens, cliSha, vsixSha })

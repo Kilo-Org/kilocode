@@ -13,7 +13,7 @@ import {
   sanitizeSandboxResources,
 } from "../src/services/cli-backend/cli-resources"
 import { currentBwrapTarget, ensureBwrapForTarget } from "./bwrap-helper"
-import { currentFfmpegTarget, ensureFfmpegForTarget } from "./ffmpeg-helper"
+import { currentFfmpegTarget, ensureFfmpegForTarget, packages as ffmpegPackages } from "./ffmpeg-helper"
 
 const forceRebuild = process.argv.includes("--force")
 const compiledOnly = process.argv.includes("--compiled")
@@ -388,8 +388,10 @@ async function stageRequestedTarget() {
   log(`Staging CLI binary for ${tag}`)
   mkdirSync(targetBinDir, { recursive: true })
   const ffmpegName = requested.target.os === "win32" ? "ffmpeg.exe" : "ffmpeg"
+  const hasFfmpeg = `${requested.target.os}-${requested.target.arch}` in ffmpegPackages
   for (const name of ["kilo", "kilo.exe", "ffmpeg", "ffmpeg.exe"]) {
-    if (name === binName || name === ffmpegName) continue
+    if (name === binName) continue
+    if (name === ffmpegName && hasFfmpeg) continue
     rmSync(join(targetBinDir, name), { force: true })
   }
   for (const file of [".cli-version", ".ffmpeg-target"]) {

@@ -113,6 +113,39 @@ export async function command(
     stdout: "pipe",
     stderr: "pipe",
   })
+  const streams = [child.stdout, child.stderr].map((stream) => {
+    if (!stream) return { done: Promise.resolve(), cancel: async () => undefined, text: () => "" }
+    const reader = stream.getReader()
+    const decoder = new TextDecoder()
+    let text = ""
+    let finished = false
+    const done = (async () => {
+      try {
+        while (true) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          if (chunk.value) text += decoder.decode(chunk.value, { stream: true })
+        }
+        text += decoder.decode()
+      } catch {
+        void 0
+      } finally {
+        finished = true
+      }
+    })()
+    return {
+      done,
+      text: () => text,
+      cancel: async () => {
+        if (finished) return
+        try {
+          await reader.cancel()
+        } catch {
+          void 0
+        }
+      },
+    }
+  })
   let killed = false
   let escalate: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
@@ -143,23 +176,20 @@ export async function command(
     if (deadline) clearTimeout(deadline)
     options.signal?.removeEventListener("abort", onAbort)
   })
-  const read = async (stream: ReadableStream<Uint8Array> | undefined) => {
-    if (!stream) return ""
-    const result = await Promise.race([
-      new Response(stream).text(),
-      Bun.sleep(killed ? 500 : 2_000).then(() => undefined),
+  const grace = killed ? 500 : 2_000
+  const collect = async (item: (typeof streams)[number]) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = await Promise.race([
+      item.done.then(() => false),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(true), grace)
+      }),
     ])
-    if (result === undefined) {
-      try {
-        await stream.cancel()
-      } catch {
-        void 0
-      }
-      return ""
-    }
-    return result
+    if (timer) clearTimeout(timer)
+    if (timedOut) await item.cancel()
+    return item.text()
   }
-  const [stdout, stderr] = await Promise.all([read(child.stdout), read(child.stderr)])
+  const [stdout, stderr] = await Promise.all(streams.map(collect))
   if (exit !== 0 && !options.allowFailure) {
     throw new Error(`${executable} ${args.join(" ")} exited ${exit}\n${stdout}\n${stderr}`)
   }
