@@ -111,22 +111,18 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
     if (organizationID !== null) yield* ctx.storage.set(organizationKey(yield* rootOf(id)), true)
   })
 
-  // Before the first request, which can fail or be cut off and leave a report or a notice in a new session. A failure
-  // here only postpones the decision.
-  yield* ctx.session.hook("prompt", (event) =>
-    lineageVerified(event.sessionID).pipe(
-      Effect.catchCause(() => Effect.void),
-      Effect.asVoid,
-    ),
-  )
+  const recordLive = Effect.fnUntraced(function* (id: string) {
+    const { status, organizationID } = yield* live
+    yield* record(id, status.state === "signed_in" ? organizationID : null)
+  })
+
+  // Before the first request, which can fail or be cut off and leave a prompt, a report or a notice in the session. A
+  // failure here only postpones the decision.
+  yield* ctx.session.hook("prompt", (event) => recordLive(event.sessionID).pipe(Effect.catchCause(() => Effect.void)))
 
   // Sessions with the user's own provider are recorded as well, so that they can switch to Kilo later.
   yield* ctx.session.hook("model.request", (event) =>
-    Effect.gen(function* () {
-      if (event.model.providerID === "kilo") return
-      const { status, organizationID } = yield* live
-      yield* record(event.sessionID, status.state === "signed_in" ? organizationID : null)
-    }).pipe(Effect.orDie),
+    event.model.providerID === "kilo" ? Effect.void : recordLive(event.sessionID).pipe(Effect.orDie),
   )
 
   /** Refuses a request prepared under one identity that must not be sent under the current one. */

@@ -441,6 +441,21 @@ test("a new session is not refused after its subagent or first request failed be
   })
 }, 60_000)
 
+test("a prompt written under an organization stays with it when it was never sent", async () => {
+  await host({ account: signedIn }, async (client, site, directory) => {
+    const model = { providerID: "kilo", id: "missing" }
+    const session = await client.session.create({ title: "Unsent", location: { directory }, model })
+    await say(client, session.id, "Organization prompt")
+    expect(site.turns).toEqual([])
+    site.account = signedOut
+    await refresh(client, directory)
+    await client.session.switchModel({ sessionID: session.id, model: free })
+    await say(client, session.id, "Continue")
+    expect(site.turns).toEqual([])
+    expect(await text(client, session.id)).toContain(ORGANIZATION_SESSION)
+  })
+}, 60_000)
+
 test("a refused subagent does not let its own subagents or forks run anonymously", async () => {
   const state = { sessionID: "", parentID: "" }
   await host(
