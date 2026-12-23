@@ -13,6 +13,8 @@ type MatrixRow = { runner: string; system?: string; target?: string; arch?: stri
 type Job = {
   "runs-on"?: string
   uses?: string
+  needs?: string[]
+  if?: string
   outputs?: Record<string, string>
   strategy?: { matrix?: { include?: MatrixRow[]; settings?: string } }
   steps?: Step[]
@@ -53,6 +55,11 @@ test("active workflows use Blacksmith and avoid upstream checkout in jobs and lo
   const violations: string[] = []
   const manifests = readdirSync(actions, { recursive: true }).filter((file) => manifestFile.test(file)).toSorted()
   const local = new Set(manifests.map((file) => `.github/actions/${file.replace(/\/action\.ya?ml$/, "")}`))
+  const reusable = new Set(
+    readdirSync(workflows)
+      .filter((file) => yamlFile.test(file))
+      .map((file) => `.github/workflows/${file}`),
+  )
   const inspectSteps = (location: string, steps?: Step[]) => {
     const checkoutRoots = new Set<string>()
     for (const { uses = "", with: options } of steps ?? []) {
@@ -63,6 +70,11 @@ test("active workflows use Blacksmith and avoid upstream checkout in jobs and lo
         (options.repository === undefined || options.repository === "Kilo-Org/kilocode")
       ) {
         checkoutRoots.add(`${options.path}/`)
+      }
+      if (/^(?:\.\/)?\.github\/workflows\/.+\.ya?ml$/.test(uses)) {
+        const target = uses.replace(/^\.\//, "")
+        if (!reusable.has(target)) violations.push(`${location} has unresolved local workflow ${uses}`)
+        continue
       }
       if (/^(?:[.$]\/|\.github\/actions\/)/.test(uses)) {
         const match = /^(?:\.\/(.+\/)?|\$\/)(\.github\/actions\/.+)$/.exec(uses)
@@ -165,4 +177,38 @@ test("docs publishing is keyless and confined to the publish job", () => {
   }
   const revision = jobs.publish.steps?.find((step) => step.id === "revision")?.run ?? ""
   expect(revision).toContain("package.json bun.lock turbo.json")
+})
+
+test("VS Code pilot verification gates publication and audits published releases", () => {
+  const publish = Bun.YAML.parse(readFileSync(new URL("publish.yml", workflows), "utf8")) as {
+    jobs: Record<string, Job>
+  }
+  expect(publish.jobs["validate-vscode-pilot"]?.uses).toBe("./.github/workflows/validate-vscode-pilot.yml")
+  expect(publish.jobs["validate-vscode-pilot"]?.needs).toEqual(
+    expect.arrayContaining(["release-draft", "build-vscode"]),
+  )
+  for (const name of ["release-push", "release-assets", "notify-approval"]) {
+    expect(publish.jobs[name]?.needs).toContain("validate-vscode-pilot")
+  }
+
+  const smoke = Bun.YAML.parse(readFileSync(new URL("validate-cli-smoke.yml", workflows), "utf8")) as {
+    on: { workflow_dispatch?: { inputs?: Record<string, unknown> } }
+    jobs: Record<string, Job>
+  }
+  expect(smoke.on.workflow_dispatch?.inputs?.release_tag).toBeDefined()
+  expect(smoke.jobs["vscode-pilot"]?.uses).toBe("./.github/workflows/validate-vscode-pilot.yml")
+
+  const gate = Bun.YAML.parse(readFileSync(new URL("validate-vscode-pilot.yml", workflows), "utf8")) as {
+    on: { workflow_call?: unknown; release?: { types?: string[] } }
+    permissions?: Record<string, string>
+    jobs: Record<string, Job>
+  }
+  expect(gate.on.workflow_call).toBeDefined()
+  expect(gate.on.release?.types).toEqual(["published"])
+  expect(gate.permissions).toEqual({ contents: "read" })
+  expect(gate.jobs.verify?.["runs-on"]).toBe("blacksmith-4vcpu-windows-2025")
+  const runs = (gate.jobs.verify?.steps ?? []).map((step) => step.run ?? "").join("\n")
+  expect(runs).toContain("verify-vscode-release.ts")
+  expect(runs).toContain("--target win32-x64")
+  expect(runs).toContain("release download")
 })

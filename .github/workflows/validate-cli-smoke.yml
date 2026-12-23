@@ -18,6 +18,21 @@ name: validate-cli-smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Published release tag to verify with the packaged VS Code pilot profile (blank runs compiled CLI smoke only)"
+        required: false
+        type: string
+      profile:
+        description: "Managed policy profile for the VS Code pilot verification"
+        required: false
+        default: customer-pilot
+        type: string
+      channel:
+        description: "Expected VS Code release channel for the published release"
+        required: false
+        default: latest
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,6 +44,7 @@ permissions:
 jobs:
   smoke:
     name: Compiled CLI validation (${{ matrix.target }})
+    if: inputs.release_tag == ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -143,3 +159,20 @@ jobs:
           Remove-Item Env:KILO_PLATFORM -ErrorAction SilentlyContinue
           bun test ./test/kilocode/uts-account-cli.test.ts -t "serves scoped v2 policy" --timeout 90000
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # kilocode_change start
+  # Verify an already published VS Code pilot artifact on native Windows through the same
+  # packaged-artifact gate publish.yml uses before approval. Dispatch with release_tag (for
+  # example v7.11.3) to run it without cutting a release.
+  vscode-pilot:
+    name: Verify published VS Code pilot artifact
+    if: github.repository == 'Kilo-Org/kilocode' && inputs.release_tag != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/validate-vscode-pilot.yml
+    with:
+      source: release
+      release_tag: ${{ inputs.release_tag }}
+      profile: ${{ inputs.profile }}
+      channel: ${{ inputs.channel }}
+  # kilocode_change end

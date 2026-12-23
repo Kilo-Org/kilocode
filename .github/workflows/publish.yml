@@ -1055,6 +1055,24 @@ jobs:
       vsix-sha256: ${{ steps.vsix.outputs.sha256 }}
     # kilocode_change end
 
+  # kilocode_change start - native Windows customer regression gate over the exact packaged
+  # VSIX built above. It consumes the kilo-vscode artifact without rebuilding and verifies
+  # archive/Core identity before publication can proceed.
+  validate-vscode-pilot:
+    name: Validate VS Code pilot artifact
+    needs:
+      - release-draft
+      - build-vscode
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/validate-vscode-pilot.yml
+    with:
+      source: artifact
+      version: ${{ needs.release-draft.outputs.version }}
+      channel: ${{ inputs.pre_release && 'rc' || 'latest' }}
+  # kilocode_change end
+
   # kilocode_change start - the version commit and tag of the release. This job runs the version bump,
   # which installs packages and runs `changeset version`, so it holds no secret and no OIDC
   # permission (only read access for the changelog's commit and pull request metadata). It packs the
@@ -1121,6 +1139,7 @@ jobs:
       - pack-signed-cli
       - validate-cli-unix
       - validate-cli-windows
+      - validate-vscode-pilot
       - release-commit
       - release-assets
     if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
@@ -1201,6 +1220,7 @@ jobs:
       - pack-signed-cli
       - validate-cli-unix
       - validate-cli-windows
+      - validate-vscode-pilot
       - release-commit
       - release-assets
     if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
@@ -1280,6 +1300,7 @@ jobs:
       - pack-signed-cli
       - validate-cli-unix
       - validate-cli-windows
+      - validate-vscode-pilot
     if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15

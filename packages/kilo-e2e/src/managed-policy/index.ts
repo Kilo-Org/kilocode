@@ -1,4 +1,5 @@
 export * from "./fixture"
+export * from "./profile"
 export * from "./report"
 export * from "./scenarios"
 export * from "./selector"

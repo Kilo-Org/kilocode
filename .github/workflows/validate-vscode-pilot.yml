@@ -1,0 +1,168 @@
+# kilocode_change - new file
+# Verify the packaged VS Code pilot artifact against its exact release identity on native
+# Windows PowerShell. The customer-pilot profile runs the selected approval, Git and
+# Get-Content scenarios through the installed VSIX and bundled Core on every selected OS,
+# without rebuilding the artifact or duplicating the policy evaluator.
+#
+# Called by publish.yml before approval/publication (source=artifact), automatically after a
+# published GitHub release, and manually from validate-cli-smoke.yml or workflow_dispatch for
+# an already published release (source=release).
+
+name: validate-vscode-pilot
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        description: "artifact consumes the caller's kilo-vscode artifact; release downloads published release assets"
+        required: false
+        default: release
+        type: string
+      version:
+        description: "Expected release version; derived from release_tag when omitted"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "Published release tag to verify for the release source"
+        required: false
+        default: ""
+        type: string
+      channel:
+        description: "Expected VS Code release channel (latest or rc)"
+        required: false
+        default: ""
+        type: string
+      profile:
+        description: "Managed policy profile"
+        required: false
+        default: customer-pilot
+        type: string
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Published release tag to verify (for example v7.11.3)"
+        required: true
+        type: string
+      channel:
+        description: "Expected VS Code release channel"
+        required: false
+        default: latest
+        type: string
+      profile:
+        description: "Managed policy profile"
+        required: false
+        default: customer-pilot
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: VS Code pilot artifact (windows-x64)
+    if: github.repository == 'Kilo-Org/kilocode'
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.sha }}
+
+      - uses: ./.github/actions/setup-bun
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.source == 'artifact'
+        with:
+          name: kilo-vscode
+          path: artifacts/vscode
+
+      - name: Resolve verification inputs
+        id: prepare
+        shell: bash
+        env:
+          SOURCE: ${{ inputs.source || 'release' }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          source="$SOURCE"
+          tag="$INPUT_TAG"
+          version="$INPUT_VERSION"
+          channel="$INPUT_CHANNEL"
+          source_commit=""
+          if [ -z "$channel" ] && [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+            if [ "$RELEASE_PRERELEASE" = "true" ]; then channel=rc; else channel=latest; fi
+          fi
+          if [ "$source" = "artifact" ]; then
+            [ -n "$version" ] || { echo "::error::version is required when consuming the build artifact"; exit 1; }
+            source_commit="$GITHUB_SHA"
+            dir="artifacts/vscode"
+          else
+            [ -n "$tag" ] || { echo "::error::release_tag is required"; exit 1; }
+            [ -n "$version" ] || version="${tag#v}"
+            dir="artifacts/release"
+            mkdir -p "$dir"
+            gh release download "$tag" --repo "$REPOSITORY" --dir "$dir" \
+              --pattern "kilo-vscode-win32-x64.vsix" \
+              --pattern "kilo-vscode-win32-x64.vsix.cdx.json" \
+              --pattern "vscode-sbom-evidence.json" \
+              --pattern "kilo-windows-x64.zip"
+          fi
+          {
+            echo "dir=$dir"
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "channel=$channel"
+            echo "source_commit=$source_commit"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify packaged VS Code pilot artifact
+        shell: bash
+        env:
+          DIR: ${{ steps.prepare.outputs.dir }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          CHANNEL: ${{ steps.prepare.outputs.channel }}
+          SOURCE_COMMIT: ${{ steps.prepare.outputs.source_commit }}
+          PROFILE: ${{ inputs.profile || 'customer-pilot' }}
+        run: |
+          set -euo pipefail
+          args=(
+            --profile "$PROFILE"
+            --vsix "$DIR/kilo-vscode-win32-x64.vsix"
+            --evidence "$DIR/vscode-sbom-evidence.json"
+            --sidecar "$DIR/kilo-vscode-win32-x64.vsix.cdx.json"
+            --version "$VERSION"
+            --target win32-x64
+            --out out/vscode-pilot
+          )
+          if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
+          if [ -n "$CHANNEL" ]; then args+=(--channel "$CHANNEL"); fi
+          if [ -n "$SOURCE_COMMIT" ]; then args+=(--source-commit "$SOURCE_COMMIT"); fi
+          if [ -f "$DIR/kilo-windows-x64.zip" ]; then args+=(--core-archive "$DIR/kilo-windows-x64.zip"); fi
+          bun run packages/kilo-vscode/script/verify-vscode-release.ts "${args[@]}"
+
+      - name: Publish verification summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f out/vscode-pilot/summary.md ]; then
+            cat out/vscode-pilot/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: vscode-pilot-evidence
+          path: out/vscode-pilot
+          if-no-files-found: warn
+          retention-days: 30

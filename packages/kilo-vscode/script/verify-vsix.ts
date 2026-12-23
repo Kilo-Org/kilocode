@@ -37,6 +37,57 @@ async function list(file: string) {
   return result.promise
 }
 
+export async function extract(input: { file: string; entry: string }) {
+  const entry = input.entry.toLowerCase()
+  const files = await read(input.file, (name) => name === entry)
+  const embedded = files.get(entry)
+  if (!embedded) throw new Error(`${basename(input.file)} does not contain ${input.entry}`)
+  return embedded
+}
+
+export async function digestEntry(input: { file: string; entry: string }) {
+  const embedded = await extract(input)
+  return createHash("sha256").update(embedded).digest("hex")
+}
+
+export type VsixIdentity = {
+  file: string
+  entry: string
+  version: string
+  vsixSha256: string
+  coreSha256: string
+}
+
+export async function inspect(input: { file: string; entry: string; manifest?: string }): Promise<VsixIdentity> {
+  const manifest = input.manifest ?? "extension/package.json"
+  const count = (await list(input.file)).filter((name) => name === input.entry).length
+  if (count !== 1) {
+    throw new Error(`${basename(input.file)} must contain exactly one ${input.entry}; found ${count}`)
+  }
+
+  const entry = input.entry.toLowerCase()
+  const manifestEntry = manifest.toLowerCase()
+  const files = await read(input.file, (name) => name === entry || name === manifestEntry)
+  const embedded = files.get(entry)
+  if (!embedded) throw new Error(`${basename(input.file)} does not contain ${input.entry}`)
+  const raw = files.get(manifestEntry)
+  if (!raw) throw new Error(`${basename(input.file)} does not contain ${manifest}`)
+  let version: unknown
+  try {
+    version = (JSON.parse(raw.toString("utf8")) as { version?: unknown }).version
+  } catch {
+    throw new Error(`${basename(input.file)} has an invalid ${manifest}`)
+  }
+  if (typeof version !== "string" || !version) {
+    throw new Error(`${basename(input.file)} ${manifest} has no version`)
+  }
+  const [vsixSha256, coreSha256] = await Promise.all([
+    Artifact.digest(input.file),
+    Promise.resolve(createHash("sha256").update(embedded).digest("hex")),
+  ])
+  return { file: input.file, entry: input.entry, version, vsixSha256, coreSha256 }
+}
+
 export async function verify(input: { file: string; binary: string; entry: string }) {
   const count = (await list(input.file)).filter((name) => name === input.entry).length
   if (count !== 1) {

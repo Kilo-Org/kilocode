@@ -61,6 +61,7 @@ const active = new Set([
   "typecheck.yml",
   "ui-browser-tests.yml",
   "validate-cli-smoke.yml",
+  "validate-vscode-pilot.yml",
   "v2-port-tracker.yml",
   "v2-upstream-release-notify.yml",
 ])
