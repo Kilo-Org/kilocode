@@ -309,12 +309,12 @@ export function createManagedAccount(
         throw new ManagedAccountError("account_mismatch")
       if (!input.reconnect && (await legacyPresent?.())) throw new ManagedAccountError("account_mismatch")
       const login = await loginRecord(oauth, acquired, input.signal)
+      scope.drop() // Not after the write: that would fail a read that already resolves the new account.
       awaitingApproval = false // The record can carry an organization from here on.
       const handle = await store.write(login, input.signal, legacyCleanup)
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
-      scope.drop()
       cached = {
         oauth,
         grant: acquired,

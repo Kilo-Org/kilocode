@@ -562,6 +562,26 @@ test("the organization of a prompt is not skipped once a sign-in publishes one",
   expect(await read).toBe(locked)
 })
 
+test("a window can read the organization of a prompt while a personal sign-in is published", async () => {
+  const scope = process.env.KILO_ORGANIZATION_SCOPE
+  process.env.KILO_ORGANIZATION_SCOPE = "window"
+  try {
+    const { store, fake, account } = setup()
+    const entered = store.holdCleanup()
+    const authorization = await account.authorize("device", signal)
+    fake.gates[0]!.resolve()
+    await entered
+    const read = account.verifiedOrganization().catch((error: unknown) => error)
+    await Bun.sleep(20)
+    store.releaseCleanup()
+    await authorization.complete()
+    expect(await read).toBeNull()
+  } finally {
+    if (scope === undefined) delete process.env.KILO_ORGANIZATION_SCOPE
+    if (scope !== undefined) process.env.KILO_ORGANIZATION_SCOPE = scope
+  }
+})
+
 test("device authorization persists the acquired grant before the profile wait, then publishes it", async () => {
   const { store, fake, account } = setup()
   const entered = fake.holdProfile()
