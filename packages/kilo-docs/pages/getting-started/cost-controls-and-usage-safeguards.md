@@ -47,7 +47,7 @@ A shield button in the prompt controls lets you toggle auto-approve on and off a
 The shield never overrides organization policy or approves every request:
 
 - **Organization-policy approval requests** require a one-time approval and are never auto-approved.
-- **Organization-managed manual approvals** (when the organization disables auto-approve) block the control with the notice **Your organization requires manual approvals. Your saved preference is unchanged.** Organization-disabled automatic approval is never bypassed.
+- **Organization-managed manual approvals** (when the organization disables auto-approve) block the control with the notice **Your organization requires manual approvals. Your saved setting is unchanged.** Organization-disabled automatic approval is never bypassed.
 - **Unverifiable permission policies** make the control unavailable with the notice **Auto-approve is unavailable until the permission policy can be verified.** Your saved preference is unchanged.
 - **Sandbox escalation prompts and skill shell requests** are excluded from automatic approval.
 

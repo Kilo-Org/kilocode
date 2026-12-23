@@ -100,7 +100,7 @@ describe("managed permission documentation", () => {
     expect(page).toContain("Organization-policy approval requests")
     expect(page).toContain("Organization-managed manual approvals")
     expect(page).toContain("Organization-disabled automatic approval is never bypassed.")
-    expect(page).toContain("Your organization requires manual approvals. Your saved preference is unchanged.")
+    expect(page).toContain("Your organization requires manual approvals. Your saved setting is unchanged.")
     expect(page).toContain("Unverifiable permission policies")
     expect(page).toContain("Auto-approve is unavailable until the permission policy can be verified.")
     expect(page).toContain("Your saved preference is unchanged.")
