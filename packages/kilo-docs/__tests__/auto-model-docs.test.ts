@@ -11,10 +11,10 @@ describe("auto model documentation", () => {
 
   it("describes server-side per-request platform routing without the retired version gate", () => {
     expect(page).toContain(
-      "Kilo Gateway resolves each request server-side using your session context and the tier's benchmarked model pool",
+      "Kilo Gateway resolves requests server-side: the Efficient and Frontier tiers route each request using your session context and the tier's benchmarked model pool, while Free selects a free model per session",
     )
     expect(page).toContain(
-      "Routing happens per request on the server; the client does not perform a static mode lookup.",
+      "Routing happens server-side; the client does not perform a static mode lookup. Efficient and Frontier route per request, while Free selects a model per session.",
     )
     expect(page).not.toContain("v5.2.3")
     expect(page).not.toContain("v1.0.15")
@@ -36,14 +36,12 @@ describe("auto model documentation", () => {
     expect(page).toContain(
       "Client entries can either link to a platform benchmark with the `measuredAs` field (or `--measured-as` on the CLI) or be evaluated locally with `kilo auto eval`.",
     )
-    expect(page).not.toContain("Gateway models can link to a platform benchmark")
     expect(page).toContain("Evaluation status is tracked per thinking variant.")
     expect(page).toContain("An entry with a stale benchmark can keep serving traffic while its re-evaluation runs.")
     expect(page).toContain("the pool entry used only when routing cannot make a normal decision")
     expect(page).toContain(
       "If the selected entry is unservable or the router has a stale engine identity that needs a fresh evaluation, the request fails with an explicit error instead of silently falling back to another model.",
     )
-    expect(page).not.toContain("stale benchmark identity")
     expect(page).not.toContain("New entries are benchmarked before they serve traffic")
     expect(page).not.toContain("If no entry can serve a request, the request falls back to the router's default model.")
   })

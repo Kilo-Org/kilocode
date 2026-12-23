@@ -5,7 +5,7 @@ description: "Smart model routing that selects an AI model for each Auto Model t
 
 # Auto Model
 
-Auto Model is a smart routing system that selects an underlying model for each request. Each tier uses its own routing strategy so you can balance cost and capability to fit your needs.
+Auto Model is a smart routing system that selects an underlying model for you. Each tier uses its own routing strategy so you can balance cost and capability to fit your needs.
 
 | Tier | Best For | Pricing |
 |---|---|---|
@@ -17,9 +17,9 @@ Auto Model is a smart routing system that selects an underlying model for each r
 
 1. Select an Auto Model tier (e.g. `kilo-auto/frontier`) in the model dropdown
 2. Work in any mode (Code, Architect, Debug, etc.)
-3. Kilo Gateway resolves each request server-side using your session context and the tier's benchmarked model pool
-
-That's it. No configuration needed. Routing happens per request on the server; the client does not perform a static mode lookup.
+3. Kilo Gateway resolves requests server-side: the Efficient and Frontier tiers route each request using your session context and the tier's benchmarked model pool, while Free selects a free model per session
+ 
+That's it. No configuration needed. Routing happens server-side; the client does not perform a static mode lookup. Efficient and Frontier route per request, while Free selects a model per session.
 
 You can see which underlying models are used, as well as the cost, in the expanded model picker. Model mapping information is also available on the [Gateway Model page](/docs/gateway/models-and-providers#kilo-autofrontier).
 
@@ -109,7 +109,7 @@ Select an Auto Model tier from the model dropdown in the Kilo Code chat interfac
 1. Open Kilo Code in VS Code or JetBrains
 2. Click the model selector dropdown
 3. Choose an Auto Model such as `kilo-auto/frontier` or `kilo-auto/efficient`
-4. Start chatting - Kilo Gateway selects the right model automatically for each request
+4. Start chatting - Kilo Gateway selects the right model automatically
 
 ## When to Use Auto Model
 
