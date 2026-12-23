@@ -66,7 +66,7 @@ For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit pers
 
 ## Auto models
 
-Auto virtual models select an underlying model using tier-specific routing. Frontier dynamically auto-routes each request using the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. Efficient classifies task difficulty in session context and falls back to a configured rolling-latest alias, `kilo-auto/balanced` is a compatibility alias for Efficient, Free selects from available candidates using weighted random selection with sticky session reuse, and Small uses account balance.
+Auto virtual models select an underlying model using tier-specific routing. Frontier dynamically auto-routes each request using the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. Efficient classifies task difficulty in session context and falls back to a configured rolling-latest alias; `kilo-auto/balanced` is a compatibility alias for Efficient; Free selects from available candidates using weighted random selection with sticky session reuse; and Small uses account balance.
 
 {% callout type="info" title="Underlying models can change" %}
 The mappings below reflect the current routing. The underlying models behind each `kilo-auto/*` tier are updated server-side as better options become available or as providers change pricing and availability — the tier IDs themselves remain stable.
