@@ -13,8 +13,13 @@ describe("model access controls documentation", () => {
     const advancedPolicies =
       "The **Advanced policies** tab contains three cards, in order: **New models**, **Data collection**, and **Request routing**."
     expect(page).toContain(advancedPolicies)
-    expect(page.indexOf("**New models**")).toBeLessThan(page.indexOf("**Data collection**"))
-    expect(page.indexOf("**Data collection**")).toBeLessThan(page.indexOf("**Request routing**"))
+
+    const newModelsHeading = page.indexOf("#### New models")
+    const dataCollectionHeading = page.indexOf("#### Data collection")
+    const requestRoutingHeading = page.indexOf("#### Request routing")
+    expect(newModelsHeading).toBeGreaterThanOrEqual(0)
+    expect(newModelsHeading).toBeLessThan(dataCollectionHeading)
+    expect(dataCollectionHeading).toBeLessThan(requestRoutingHeading)
 
     const start = page.indexOf("#### Data collection")
     const end = page.indexOf("\n#### Request routing", start)
