@@ -13,9 +13,16 @@ import {
 import { createRequire } from "node:module"
 import { basename, dirname, join, resolve } from "node:path"
 import { readManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
-import { ensureDockerImage, requireDocker, runContainer, type DockerTarget } from "@kilocode/kilo-e2e/docker"
+import {
+  DockerError,
+  ensureDockerImage,
+  requireDocker,
+  runContainer,
+  type DockerTarget,
+} from "@kilocode/kilo-e2e/docker"
 import { verify } from "./verify-vsix"
 import { artifactsRoot, helpText, parseArgs, type Options } from "../tests/managed-policy-e2e/cli"
+import { assertOwnership, cleanupMessage, outcomeMessage, verifyFailure } from "../tests/managed-policy-e2e/diagnostics"
 import { RunnerError, SetupError } from "../tests/managed-policy-e2e/errors"
 import {
   assertDockerHost,
@@ -27,6 +34,8 @@ import {
   linuxBuildSteps,
   prepareArtifactsRoot,
   resolveTarget,
+  VSCODE_COMMIT,
+  VSCODE_VERSION,
 } from "../tests/managed-policy-e2e/plan"
 import {
   assertReportMatchesRun,
@@ -79,7 +88,16 @@ function sha256File(file: string): string {
 }
 
 function assertStagedBinary(binary: string, target: DockerTarget): void {
-  const fd = openSync(binary, "r")
+  const fd = (() => {
+    try {
+      return openSync(binary, "r")
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new SetupError(
+        `Cannot read staged CLI binary at ${binary}: ${detail}; rerun without --no-build to rebuild it`,
+      )
+    }
+  })()
   try {
     const buffer = Buffer.alloc(64)
     const bytes = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0))
@@ -154,7 +172,7 @@ async function runDocker(input: { options: Options; selection: Selection; output
   const binary = join(binDir, "kilo")
   const entry = "extension/bin/kilo"
   const reuse = options.noBuild
-  if (!reuse || !existsSync(vsix) || !existsSync(binary)) {
+  if (!reuse) {
     for (const step of linuxBuildSteps({ target, opencodeDir, vscodeDir: packageRoot, vsix })) {
       console.log(`[policy-e2e] ${step.name}`)
       const exit = await run(step.command, step.args, { cwd: step.cwd, env: step.env })
@@ -162,13 +180,19 @@ async function runDocker(input: { options: Options; selection: Selection; output
     }
   }
   if (!existsSync(vsix)) {
-    throw new SetupError(`Packaged VSIX not found at ${vsix}; rerun without --no-build to build it`)
+    throw new SetupError(
+      `Packaged VSIX not found at ${vsix}${reuse ? "; rerun without --no-build to build it" : "; the build did not produce it"}`,
+    )
   }
   if (!existsSync(binary)) {
-    throw new SetupError(`Staged CLI binary not found at ${binary}; rerun without --no-build to build it`)
+    throw new SetupError(
+      `Staged CLI binary not found at ${binary}${reuse ? "; rerun without --no-build to build it" : "; the build did not produce it"}`,
+    )
   }
   assertStagedBinary(binary, target)
-  const cliSha = await verify({ file: vsix, binary, entry })
+  const cliSha = await verify({ file: vsix, binary, entry }).catch((error: unknown) => {
+    throw new SetupError(verifyFailure(vsix, error))
+  })
   const vsixSha = sha256File(vsix)
   console.log(`[policy-e2e] verified VSIX and ${target.target} CLI digest ${cliSha}`)
 
@@ -178,7 +202,14 @@ async function runDocker(input: { options: Options; selection: Selection; output
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new SetupError(`Could not resolve HEAD commit: ${commit}`)
 
   const image = imageBuildPlan({ target, dockerDir })
-  const built = await ensureDockerImage(image)
+  const built = await ensureDockerImage(image).catch((error: unknown) => {
+    if (error instanceof DockerError && error.code === "build") {
+      throw new SetupError(
+        `${error.message}. The image downloads pinned VS Code ${VSCODE_VERSION} (${VSCODE_COMMIT}) and verifies its SHA-256; check network or proxy access, or remove the cached image with \`docker rmi ${image.image}\` and retry.`,
+      )
+    }
+    throw error
+  })
   console.log(`[policy-e2e] docker image ${built.image}${built.built ? " built" : " cached"}`)
 
   const name = containerName(`${process.pid}-${Date.now().toString(36)}`)
@@ -212,8 +243,8 @@ async function runDocker(input: { options: Options; selection: Selection; output
   if (!existsSync(reportFile)) {
     console.error(
       result.interrupted
-        ? "[policy-e2e] container interrupted before writing report.json"
-        : `[policy-e2e] container exited ${result.code} without writing report.json`,
+        ? `[policy-e2e] container interrupted before writing report.json (cleanup: ${result.cleanup.status}); inspect diagnostics above and artifacts at ${artifacts}`
+        : `[policy-e2e] container exited ${result.code} without writing report.json (cleanup: ${result.cleanup.status}); inspect diagnostics above and artifacts at ${artifacts}`,
     )
     return containerExitCode({
       containerCode: result.code,
@@ -221,6 +252,7 @@ async function runDocker(input: { options: Options; selection: Selection; output
       allowBlocked: options.allowBlocked,
     })
   }
+  assertOwnership([artifacts, reportFile, resultsFile])
   const missingResults = !existsSync(resultsFile)
   if (missingResults) {
     if (result.interrupted || result.code !== 0) {
@@ -231,6 +263,7 @@ async function runDocker(input: { options: Options; selection: Selection; output
   }
   const stored = await readManagedPolicyReport(reportFile)
   assertReportMatchesRun(stored, { commit, selector: selection.tokens, cliSha, vsixSha })
+  assertOwnership([...stored.artifacts.screenshots, ...stored.artifacts.logs])
   const merged = mergeCleanup(stored.cleanup, result.cleanup)
   const report =
     merged.status === stored.cleanup.status && merged.detail === stored.cleanup.detail
@@ -240,12 +273,14 @@ async function runDocker(input: { options: Options; selection: Selection; output
   const paths = { report: reportFile, results: resultsFile }
   for (const line of summaryLines(report, paths)) console.log(line)
   console.log(JSON.stringify(summaryObject(report, paths)))
-  if (report.counts.failed > 0) console.error(`Managed policy E2E failed: ${report.counts.failed} scenario(s)`)
-  else if (report.counts.blocked > 0 && !options.allowBlocked) {
-    console.error(
-      `Managed policy E2E blocked: ${report.counts.blocked} scenario(s). Set KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1 to allow blocked cases.`,
-    )
-  }
+  const outcome = outcomeMessage({
+    failed: report.counts.failed,
+    blocked: report.counts.blocked,
+    allowBlocked: options.allowBlocked,
+  })
+  if (outcome) console.error(outcome)
+  const cleanupError = cleanupMessage(report.cleanup)
+  if (cleanupError) console.error(cleanupError)
   return containerExitCode({
     report,
     containerCode: result.code,

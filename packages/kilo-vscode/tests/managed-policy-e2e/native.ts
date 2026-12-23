@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path"
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } from "@vscode/test-electron"
 import { verify } from "../../script/verify-vsix"
 import type { Options } from "./cli"
+import { cleanupMessage, outcomeMessage, verifyFailure } from "./diagnostics"
 import { SetupError } from "./errors"
 import { installArgs } from "./launch"
 import { prepareArtifactsRoot } from "./plan"
@@ -33,7 +34,7 @@ export async function runNative(input: {
   const binary = join(packageRoot, "bin", binName)
   const entry = `extension/bin/${binName}`
   const reuse = options.noBuild
-  if (!reuse || !existsSync(vsix) || !existsSync(binary)) {
+  if (!reuse) {
     console.log("[policy-e2e] build bundled Core and extension")
     await command("bun", ["script/local-bin.ts", "--force", "--compiled"], {
       cwd: packageRoot,
@@ -46,12 +47,18 @@ export async function runNative(input: {
     })
   }
   if (!existsSync(vsix)) {
-    throw new SetupError(`Packaged VSIX not found at ${vsix}; rerun without --no-build to build it`)
+    throw new SetupError(
+      `Packaged VSIX not found at ${vsix}${reuse ? "; rerun without --no-build to build it" : "; the build did not produce it"}`,
+    )
   }
   if (!existsSync(binary)) {
-    throw new SetupError(`Staged CLI binary not found at ${binary}; rerun without --no-build to build it`)
+    throw new SetupError(
+      `Staged CLI binary not found at ${binary}${reuse ? "; rerun without --no-build to build it" : "; the build did not produce it"}`,
+    )
   }
-  const binaryDigest = await verify({ file: vsix, binary, entry })
+  const binaryDigest = await verify({ file: vsix, binary, entry }).catch((error: unknown) => {
+    throw new SetupError(verifyFailure(vsix, error))
+  })
   const vsixDigest = digestFile(vsix)
 
   const downloaded = await downloadAndUnzipVSCode("stable")
@@ -115,11 +122,13 @@ export async function runNative(input: {
   for (const line of summaryLines(report, paths)) console.log(line)
   console.log(JSON.stringify(summaryObject(report, paths)))
   if (!results.length) console.error("Managed policy E2E ran no scenarios")
-  else if (report.counts.failed > 0) console.error(`Managed policy E2E failed: ${report.counts.failed} scenario(s)`)
-  else if (report.counts.blocked > 0 && !options.allowBlocked) {
-    console.error(
-      `Managed policy E2E blocked: ${report.counts.blocked} scenario(s). Set KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1 to allow blocked cases.`,
-    )
-  }
+  const outcome = outcomeMessage({
+    failed: report.counts.failed,
+    blocked: report.counts.blocked,
+    allowBlocked: options.allowBlocked,
+  })
+  if (outcome) console.error(outcome)
+  const cleanupError = cleanupMessage(report.cleanup)
+  if (cleanupError) console.error(cleanupError)
   return exitCode(report, { allowBlocked: options.allowBlocked })
 }

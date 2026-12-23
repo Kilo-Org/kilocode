@@ -123,7 +123,7 @@ Selectors are exact scenario IDs, groups, or ID prefixes ending in "-".
 Options:
   --list               Print matching catalog entries (id, group, title) and exit
   --only <selectors>   Comma-separated scenario selectors (may be repeated)
-  --no-build           Reuse existing Linux CLI and VSIX build outputs
+  --no-build           Reuse existing Linux CLI and VSIX build outputs; fail if missing
   --artifacts <dir>    Artifact and report directory
   --platform <target>  Container/build platform: linux/arm64 or linux/amd64
   --native             Use the legacy native host runner instead of Docker

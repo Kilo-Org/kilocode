@@ -3,6 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync }
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { parseSelector } from "@kilocode/kilo-e2e/managed-policy/selector"
+import {
+  cleanupMessage,
+  displayPaths,
+  fallbackResults,
+  outcomeMessage,
+  processExitFailure,
+  staleDisplayFailure,
+} from "./diagnostics"
 import { SetupError } from "./errors"
 import { installArgs } from "./launch"
 import {
@@ -14,8 +22,19 @@ import {
   writeReports,
   type CaseResult,
 } from "./report"
-import { resolveSelection } from "./selection"
+import { listScenarios, resolveSelection } from "./selection"
 import { command, runSelection, type Runtime } from "./suite"
+
+const controller = new AbortController()
+const state = { interrupted: false }
+
+function onSignal() {
+  state.interrupted = true
+  controller.abort()
+}
+
+process.on("SIGINT", onSignal)
+process.on("SIGTERM", onSignal)
 
 function env(name: string): string {
   const value = process.env[name]
@@ -49,13 +68,18 @@ async function stopProcess(proc: Bun.Subprocess | undefined, name: string, failu
 }
 
 async function startDisplay(display: string, failures: string[]) {
+  const paths = displayPaths(display)
+  if (paths && (existsSync(paths.lock) || existsSync(paths.socket))) {
+    throw new SetupError(staleDisplayFailure({ display, ...paths }))
+  }
   let xvfb: Bun.Subprocess | undefined
   let openbox: Bun.Subprocess | undefined
   try {
     xvfb = Bun.spawn(["Xvfb", display, "-screen", "0", "1440x900x24", "-nolisten", "tcp", "-ac"], {
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
     })
+    const xvfbOutput = new Response(xvfb.stderr).text().catch(() => "")
     let xvfbExited = false
     void xvfb.exited.then(() => {
       xvfbExited = true
@@ -63,7 +87,18 @@ async function startDisplay(display: string, failures: string[]) {
     const deadline = Date.now() + 15_000
     let ready = false
     while (Date.now() < deadline) {
-      if (xvfbExited) throw new SetupError(`Xvfb exited before ${display} was ready`)
+      if (state.interrupted) throw new Error("Interrupted")
+      if (xvfbExited) {
+        const output = await Promise.race([xvfbOutput, Bun.sleep(500).then(() => "")])
+        throw new SetupError(
+          processExitFailure({
+            name: "Xvfb",
+            detail: `display ${display} was ready`,
+            code: xvfb.exitCode,
+            output,
+          }),
+        )
+      }
       const probe = await command("xdpyinfo", ["-display", display], { allowFailure: true })
       if (probe.exit === 0) {
         ready = true
@@ -71,14 +106,35 @@ async function startDisplay(display: string, failures: string[]) {
       }
       await Bun.sleep(200)
     }
-    if (!ready) throw new SetupError(`Xvfb did not serve display ${display}`)
+    if (!ready) {
+      const output = await Promise.race([xvfbOutput, Bun.sleep(500).then(() => "")])
+      throw new SetupError(
+        processExitFailure({
+          name: "Xvfb",
+          detail: `serving display ${display}`,
+          code: xvfb.exitCode,
+          output,
+        }),
+      )
+    }
     openbox = Bun.spawn(["openbox"], {
       env: { ...process.env, DISPLAY: display },
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
     })
+    const boxOutput = new Response(openbox.stderr).text().catch(() => "")
     const status = await Promise.race([openbox.exited.then(() => "exited"), Bun.sleep(400).then(() => "running")])
-    if (status === "exited") throw new SetupError(`Openbox exited before managing display ${display}`)
+    if (status === "exited") {
+      const output = await Promise.race([boxOutput, Bun.sleep(500).then(() => "")])
+      throw new SetupError(
+        processExitFailure({
+          name: "Openbox",
+          detail: `managing display ${display}`,
+          code: openbox.exitCode,
+          output,
+        }),
+      )
+    }
     const box = openbox
     const screen = xvfb
     return {
@@ -173,15 +229,6 @@ async function main(): Promise<number> {
   process.env.DISPLAY = display
   process.env.KILO_STDIO_MCP_FIXTURE = mcpFixture
   const cleanupFailures: string[] = []
-  const controller = new AbortController()
-  const state = { interrupted: false }
-  const onSignal = () => {
-    state.interrupted = true
-    controller.abort()
-  }
-  process.on("SIGINT", onSignal)
-  process.on("SIGTERM", onSignal)
-
   const sessionRoot = mkdtempSync(join(tmpdir(), "kmp-docker-"))
   const extensions = join(sessionRoot, "extensions")
   const installData = join(sessionRoot, "install-data")
@@ -189,8 +236,10 @@ async function main(): Promise<number> {
   mkdirSync(installData, { recursive: true })
 
   const logs: string[] = []
-  let results: CaseResult[] = []
+  const screenshots: string[] = []
+  const results: CaseResult[] = []
   let displayHandle: Awaited<ReturnType<typeof startDisplay>> | undefined
+  let fatal: unknown
   try {
     displayHandle = await startDisplay(display, cleanupFailures)
     await command(vscodeCli, ["--no-sandbox", ...installArgs({ vsix, extensions, userData: installData })])
@@ -213,9 +262,13 @@ async function main(): Promise<number> {
       headless: true,
       signal: controller.signal,
       logs,
+      screenshots,
       cleanupFailures,
+      results,
     }
-    results = await runSelection(selection, runtime)
+    await runSelection(selection, runtime)
+  } catch (error) {
+    fatal = error
   } finally {
     await displayHandle?.stop()
     try {
@@ -223,14 +276,28 @@ async function main(): Promise<number> {
     } catch (error) {
       cleanupFailures.push(`Container temp cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
     }
-    process.off("SIGINT", onSignal)
-    process.off("SIGTERM", onSignal)
   }
 
+  const interrupted = state.interrupted
+  if (fatal || interrupted) {
+    const seen = new Set(results.map((row) => row.id))
+    results.push(
+      ...fallbackResults({
+        rows: listScenarios(selection.tokens),
+        seen,
+        interrupted,
+        error: fatal ?? new Error("Interrupted"),
+      }),
+    )
+  }
+  if (interrupted) console.error("[policy-e2e] interrupted; remaining scenarios marked not_run")
+  if (fatal && !interrupted) {
+    console.error(`[policy-e2e] ${fatal instanceof Error ? fatal.message : String(fatal)}`)
+  }
   const cleanup = cleanupFailures.length
     ? { status: "failed" as const, detail: cleanupFailures.join("; ") }
     : { status: "clean" as const }
-  const displayPaths = {
+  const displayOutput = {
     report: join(hostArtifacts, "report.json"),
     results: join(hostArtifacts, "results.json"),
   }
@@ -242,22 +309,27 @@ async function main(): Promise<number> {
     selector: selection.tokens,
     results,
     directory: hostArtifacts,
-    report: displayPaths.report,
+    report: displayOutput.report,
     logs,
+    screenshots,
     vsix: join(hostArtifacts, basename(vsix)),
     cleanup,
   })
   await writeReports({ directory: artifactsDir, report })
-  for (const line of summaryLines(report, displayPaths)) console.log(line)
-  console.log(JSON.stringify(summaryObject(report, displayPaths)))
+  for (const line of summaryLines(report, displayOutput)) console.log(line)
+  console.log(JSON.stringify(summaryObject(report, displayOutput)))
   if (!results.length) console.error("Managed policy E2E ran no scenarios")
-  else if (report.counts.failed > 0) console.error(`Managed policy E2E failed: ${report.counts.failed} scenario(s)`)
-  else if (report.counts.blocked > 0 && !allowBlocked) {
-    console.error(
-      `Managed policy E2E blocked: ${report.counts.blocked} scenario(s). Set KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1 to allow blocked cases.`,
-    )
-  }
-  return exitCode(report, { allowBlocked, interrupted: state.interrupted })
+  const outcome = outcomeMessage({
+    failed: report.counts.failed,
+    blocked: report.counts.blocked,
+    allowBlocked,
+  })
+  if (outcome) console.error(outcome)
+  const cleanupError = cleanupMessage(report.cleanup)
+  if (cleanupError) console.error(cleanupError)
+  if (interrupted) return exitCode(report, { allowBlocked, interrupted: true })
+  if (fatal) return errorExitCode(fatal)
+  return exitCode(report, { allowBlocked })
 }
 
 main()
@@ -266,5 +338,5 @@ main()
   })
   .catch((error) => {
     console.error(`[policy-e2e] ${error instanceof Error ? error.message : String(error)}`)
-    process.exitCode = errorExitCode(error)
+    process.exitCode = state.interrupted ? 130 : errorExitCode(error)
   })
