@@ -17,13 +17,7 @@ import { KiloGatewayAccounts } from "./accounts"
 import { GatewayIdentity } from "./identity.js"
 import { GatewayRouters } from "./routers.js"
 import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
-import {
-  ANONYMOUS,
-  ORGANIZATION_SIGN_IN,
-  activeScope,
-  authorizeScope,
-  freeFirst,
-} from "./anonymous"
+import { ANONYMOUS, ORGANIZATION_SIGN_IN, activeScope, authorizeScope, freeFirst } from "./anonymous"
 import {
   ACCOUNT_CHANGED,
   CATALOG_FRESHNESS_MS,
@@ -251,11 +245,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
         const flags = yield* readFlags
         if (pending !== wanted) return catalog
         pending = undefined
-        if (
-          !current ||
-          current.identity !== identity ||
-          !(yield* usablePersonal(current.version, organizationID))
-        ) {
+        if (!current || current.identity !== identity || !(yield* usablePersonal(current.version, organizationID))) {
           catalog = undefined
           publish(undefined)
           yield* ctx.provider.reload()
@@ -299,7 +289,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
         return yield* blockCatalog(blockedCatalog(eligibility?.block ?? "organization"))
       snapshot = identity === ANONYMOUS ? undefined : { version, organizationID }
       // A signed-out client must not keep listing the previous account's catalog while the public one loads.
-      if (identity === ANONYMOUS && catalog && "identity" in catalog && catalog.identity !== identity) yield* dropCatalog
+      if (identity === ANONYMOUS && catalog && "identity" in catalog && catalog.identity !== identity)
+        yield* dropCatalog
       if (!catalog || !("identity" in catalog) || catalog.identity !== identity)
         return yield* loadFor(version, identity, organizationID)
       // A store rewrite of the same identity (token refresh, policy cache, another window) moves only the version
@@ -466,8 +457,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
             body,
             accept: readStatusWithOrg.pipe(
               Effect.flatMap((live) => {
-                const now = activeScope(live)?.identity
-                const crossed = prepared === ANONYMOUS ? now !== ANONYMOUS : now === ANONYMOUS
+                const crossed = prepared === ANONYMOUS ? activeScope(live)?.identity !== ANONYMOUS : live.signedOut
                 return crossed ? Effect.die(new Error(ACCOUNT_CHANGED)) : Effect.void
               }),
             ),
@@ -635,7 +625,6 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
         editor.method.update(item)
       }
     })
-
 
     // A signed-out controller answers `inactive` and an expired Gateway grant answers `reauthorize_required`:
     // both are authorization failures with their own fixed message. A destination that refuses UTS is a typed

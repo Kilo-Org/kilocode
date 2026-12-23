@@ -59,23 +59,33 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
       ? (yield* Effect.all([
           store.value.messages({ sessionID, type: "assistant", order: "asc" }),
           store.value.messages({ sessionID, type: "compaction", order: "asc" }),
+          store.value.messages({ sessionID, type: "synthetic", order: "asc" }),
         ])).flat()
       : yield* ctx.session.context({ sessionID })
     const foreign = messages.some((message) => {
       if (message.type === "assistant") return message.time.completed !== undefined || message.content.length > 0
+      // The report of a subagent, or a request that a restart cut off, is all that some sessions have.
+      if (message.type === "synthetic")
+        return message.metadata?.source === "subagent" || message.metadata?.notice === "restart"
       return message.type === "compaction" && message.status === "completed"
     })
     yield* ctx.storage.set(historyKey(id), foreign ? "unverified" : "verified")
     return !foreign
   })
 
-  const refusal = Effect.fnUntraced(function* (id: string) {
-    if (yield* ctx.storage.get(organizationKey(yield* rootOf(id)))) return ORGANIZATION_SESSION
+  // A subagent works on content of its parents.
+  const lineageVerified = Effect.fnUntraced(function* (id: string) {
     let next: string | undefined = id
     while (next !== undefined) {
-      if (!(yield* verified(next))) return UNVERIFIED_SESSION
+      if (!(yield* verified(next))) return false
       next = (yield* find(next))?.parentID
     }
+    return true
+  })
+
+  const refusal = Effect.fnUntraced(function* (id: string) {
+    if (yield* ctx.storage.get(organizationKey(yield* rootOf(id)))) return ORGANIZATION_SESSION
+    if (!(yield* lineageVerified(id))) return UNVERIFIED_SESSION
   })
 
   // A fork copies the history of its source, so it takes over the decision about it too.
@@ -84,7 +94,7 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
       const source = (yield* find(event.sessionID))?.fork?.sessionID
       if (!source) return
       yield* ctx.storage.set(rootKey(event.sessionID), yield* rootOf(source))
-      yield* ctx.storage.set(historyKey(event.sessionID), (yield* verified(source)) ? "verified" : "unverified")
+      yield* ctx.storage.set(historyKey(event.sessionID), (yield* lineageVerified(source)) ? "verified" : "unverified")
     }).pipe(Effect.orDie),
   )
 
@@ -96,7 +106,8 @@ export const sessionScope = Effect.fnUntraced(function* (ctx: Context, live: Eff
   )
 
   const record = Effect.fnUntraced(function* (id: string, organizationID: string | null) {
-    yield* verified(id)
+    // Parents too, before the report of this session reaches them.
+    yield* lineageVerified(id)
     if (organizationID !== null) yield* ctx.storage.set(organizationKey(yield* rootOf(id)), true)
   })
 

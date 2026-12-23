@@ -28,7 +28,7 @@ export function send(
     })
     if (outbound.accept)
       yield* outbound.accept.pipe(
-        Effect.onError(() => Effect.promise(async () => response.body?.cancel()).pipe(Effect.ignore)),
+        Effect.onError(() => Effect.tryPromise(async () => response.body?.cancel()).pipe(Effect.ignore)),
       )
     const target = HttpClientRequest.fromWeb(new Request(url, { method }))
     if (response.status >= 400) {

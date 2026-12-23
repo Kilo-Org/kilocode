@@ -32,7 +32,8 @@ const free = { providerID: "kilo", id: "kilo-auto/free" }
 
 type Site = {
   account: ManagedStatusSnapshot
-  turns: (string | null)[]
+  /** Who each inference request ran as. CI masks bearer values in its log, so these are words. */
+  turns: ("account" | "anonymous")[]
   respond: () => Response | Promise<Response>
 }
 
@@ -62,7 +63,7 @@ async function host(
     fetch(request) {
       if (new URL(request.url).pathname === "/api/v1/models")
         return Response.json({ data: [{ id: free.id, name: "Free", context_length: 200000, isFree: true }] })
-      site.turns.push(request.headers.get("authorization"))
+      site.turns.push(request.headers.get("authorization") === "Bearer anonymous" ? "anonymous" : "account")
       return site.respond()
     },
   })
@@ -157,21 +158,21 @@ const text = async (client: ReturnType<typeof OpenCode.make>, sessionID: string)
   JSON.stringify(await client.session.context({ sessionID }))
 
 const say = async (client: ReturnType<typeof OpenCode.make>, sessionID: string, text: string) => {
+  const turns = async () =>
+    (await client.session.context({ sessionID })).filter((message) => message.type === "idle").length
+  const before = await turns()
   await client.session.prompt({ sessionID, text })
   await client.session.wait({ sessionID })
+  // The end of the turn is stored, so closing the host cannot leave it to be recovered.
+  for (let i = 0; i < 400 && (await turns()) <= before; i++) await Bun.sleep(25)
+  expect(await turns()).toBeGreaterThan(before)
 }
 
 // A retry resolves the model again, so after an in-app switch it carries the identity of that moment.
 for (const [name, before, after, bearer, message] of [
-  ["signing out", signedIn, signedOut, "Bearer minted", ORGANIZATION_SESSION],
-  [
-    "signing out of a personal account",
-    personal,
-    signedOut,
-    "Bearer minted",
-    "changed while this message was being sent",
-  ],
-  ["signing in", signedOut, signedIn, "Bearer anonymous", "changed while this message was being sent"],
+  ["signing out", signedIn, signedOut, "account", ORGANIZATION_SESSION],
+  ["signing out of a personal account", personal, signedOut, "account", "changed while this message was being sent"],
+  ["signing in", signedOut, signedIn, "anonymous", "changed while this message was being sent"],
 ] as const)
   test(`${name} during a request does not resend its prompt under the other identity`, async () => {
     await host({ account: before }, async (client, site, directory) => {
@@ -205,7 +206,7 @@ test("an organization's session is not sent anonymously by a wake-up, a prompt o
   await host({ account: signedIn }, async (client, site, directory) => {
     const session = await client.session.create({ title: "Account", location: { directory }, model: free })
     await say(client, session.id, "Private prompt")
-    expect(site.turns).toEqual(["Bearer minted"])
+    expect(site.turns).toEqual(["account"])
     site.account = signedOut
     await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
 
@@ -215,18 +216,18 @@ test("an organization's session is not sent anonymously by a wake-up, a prompt o
     await say(client, session.id, "Continue")
     const fork = await client.session.fork({ sessionID: session.id })
     await say(client, fork.id, "Continue in a fork")
-    expect(site.turns).toEqual(["Bearer minted"])
+    expect(site.turns).toEqual(["account"])
     expect(await text(client, session.id)).toContain(ORGANIZATION_SESSION)
 
     const fresh = await client.session.create({ title: "Fresh", location: { directory }, model: free })
     await say(client, fresh.id, "Hello")
-    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous"])
+    expect(site.turns).toEqual(["account", "anonymous"])
 
     // Wanting a paid model is the reason to sign in, so an anonymous session continues with the account.
     site.account = signedIn
     await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
     await say(client, fresh.id, "Continue with my account")
-    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous", "Bearer minted"])
+    expect(site.turns).toEqual(["account", "anonymous", "account"])
   })
 }, 60_000)
 
@@ -251,7 +252,7 @@ test("restart recovery does not resend an organization's prompt after a sign-out
       for (let i = 0; i < 200 && !(await text(client, state.sessionID)).includes(ORGANIZATION_SESSION); i++)
         await Bun.sleep(25)
       expect(await text(client, state.sessionID)).toContain(ORGANIZATION_SESSION)
-      expect(site.turns).toEqual(["Bearer minted"])
+      expect(site.turns).toEqual(["account"])
     },
   )
 }, 60_000)
@@ -266,12 +267,12 @@ test("recaps and branch names of an organization's session are not generated ano
       client.rpc(KiloBranchNameRpc.Definition).generate({ sessionID: session.id, prompt: "" }, options)
     await recap()
     await branch()
-    expect(site.turns).toEqual(["Bearer minted", "Bearer minted", "Bearer minted"])
+    expect(site.turns).toEqual(["account", "account", "account"])
     site.account = signedOut
     await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, options)
     expect(await recap()).toBeNull()
     expect(await branch()).toEqual({ branch: null })
-    expect(site.turns).toEqual(["Bearer minted", "Bearer minted", "Bearer minted"])
+    expect(site.turns).toEqual(["account", "account", "account"])
   })
 }, 60_000)
 
@@ -291,9 +292,9 @@ test("a fork keeps the scope of its source after the source is deleted", async (
     await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
     const anonymous = await fork("Anonymous")
     await say(client, account, "Continue")
-    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous"])
+    expect(site.turns).toEqual(["account", "anonymous"])
     await say(client, anonymous, "Continue")
-    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous", "Bearer anonymous"])
+    expect(site.turns).toEqual(["account", "anonymous", "anonymous"])
   })
 }, 60_000)
 
@@ -318,7 +319,7 @@ for (const [name, respond] of [
         const child = await client.session.create({ parentID: state.sessionID, model: free })
         await say(client, child.id, "Child prompt")
         await say(client, state.sessionID, "Continue")
-        expect(site.turns).toEqual(["Bearer minted"])
+        expect(site.turns).toEqual(["account"])
         expect(await text(client, state.sessionID)).toContain(UNVERIFIED_SESSION)
       },
     )
@@ -335,7 +336,7 @@ test("a personal session, its wake-ups and forks continue anonymously after a si
     await say(client, session.id, "Continue")
     const fork = await client.session.fork({ sessionID: session.id })
     await say(client, fork.id, "Continue in a fork")
-    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous", "Bearer anonymous", "Bearer anonymous"])
+    expect(site.turns).toEqual(["account", "anonymous", "anonymous", "anonymous"])
   })
 }, 60_000)
 
@@ -347,7 +348,8 @@ test("a session belongs to the organization its subagent used", async () => {
     site.account = signedOut
     await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
     await say(client, parent.id, "Continue")
-    expect(site.turns).toEqual(["Bearer minted"])
+    // The report of the child can wake the parent before the sign-out.
+    expect(site.turns).not.toContain("anonymous")
     expect(await text(client, parent.id)).toContain(ORGANIZATION_SESSION)
   })
 }, 60_000)
@@ -361,7 +363,7 @@ test("a new session still works anonymously after a first prompt that was never 
     site.account = signedOut
     await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
     await say(client, session.id, "Hello again")
-    expect(site.turns).toEqual(["Bearer anonymous"])
+    expect(site.turns).toEqual(["anonymous"])
   })
 }, 60_000)
 
@@ -405,7 +407,7 @@ for (const [name, before, after] of [
       }
       await client.session.prompt({ sessionID: next.id, text: "Hello" })
       await started.promise
-      await Bun.sleep(200)
+      while (!(await text(client, next.id)).includes('"firstToken"')) await Bun.sleep(10)
       site.account = after
       finish.resolve()
       await client.session.wait({ sessionID: next.id })
@@ -413,23 +415,94 @@ for (const [name, before, after] of [
     })
   }, 60_000)
 
-test("a refused subagent does not let its own subagents run anonymously", async () => {
-  const state = { sessionID: "" }
+test("the report of a new anonymous subagent wakes its parent anonymously", async () => {
+  await host({ account: signedOut }, async (client, site, directory) => {
+    const parent = await client.session.create({ title: "Parent", location: { directory }, model: free })
+    const child = await client.session.create({ parentID: parent.id, model: free })
+    await say(client, child.id, "Child prompt")
+    for (let i = 0; i < 400 && site.turns.length < 2; i++) await Bun.sleep(25)
+    await client.session.wait({ sessionID: parent.id })
+    expect(site.turns).toEqual(["anonymous", "anonymous"])
+  })
+}, 60_000)
+
+test("a refused subagent does not let its own subagents or forks run anonymously", async () => {
+  const state = { sessionID: "", parentID: "" }
   await host(
     { account: signedIn, restarted: signedOut, forget: true },
     async (client, _site, directory) => {
       const parent = await client.session.create({ title: "Parent", location: { directory }, model: free })
       const child = await client.session.create({ parentID: parent.id, model: free })
       state.sessionID = child.id
+      state.parentID = parent.id
       await say(client, child.id, "Child prompt")
     },
     async (client, site) => {
       const grandchild = await client.session.create({ parentID: state.sessionID, model: free })
       await say(client, grandchild.id, "Continue")
-      expect(site.turns).toEqual(["Bearer minted"])
+      const unused = await client.session.create({ parentID: state.sessionID, model: free })
+      await say(client, unused.id, "Refused prompt")
+      const fork = await client.session.fork({ sessionID: unused.id })
+      await say(client, fork.id, "Continue in a fork")
+      expect(await text(client, fork.id)).toContain(UNVERIFIED_SESSION)
+      // The report of the child wakes the parent, which has no output of its own.
+      for (let i = 0; i < 400 && !(await text(client, state.parentID)).includes(UNVERIFIED_SESSION); i++)
+        await Bun.sleep(25)
+      expect(await text(client, state.parentID)).toContain(UNVERIFIED_SESSION)
+      expect(site.turns.filter((turn) => turn === "anonymous")).toEqual([])
     },
   )
 }, 60_000)
+
+test("signing out is noticed at the response when the config names an organization", async () => {
+  const config = { providers: { kilo: { settings: { kilocodeOrganizationId: signedIn.organizationID } } } }
+  await host({ account: signedIn, config }, async (client, site, directory) => {
+    const session = await client.session.create({ title: "Headers", location: { directory }, model: free })
+    site.respond = () => {
+      site.account = signedOut
+      return answer("late answer")
+    }
+    await say(client, session.id, "Hello")
+    expect(site.turns).toEqual(["account"])
+    expect(await text(client, session.id)).not.toContain("late answer")
+  })
+}, 60_000)
+
+for (const recorded of [true, false])
+  test(`a session with the user's own provider ${recorded ? "can switch" : "needs a record to switch"} to anonymous Kilo`, async () => {
+    const own = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => answer() })
+    const config = {
+      providers: {
+        byok: {
+          package: "@opencode/ai/providers/openai-compatible",
+          activation: "enabled",
+          settings: { baseURL: `${own.url.origin}/v1`, apiKey: "fixture" },
+          models: { echo: { name: "Echo" } },
+        },
+      },
+    }
+    const state = { sessionID: "" }
+    try {
+      await host(
+        { account: signedOut, forget: !recorded, config },
+        async (client, _site, directory) => {
+          const model = { providerID: "byok", id: "echo" }
+          const session = await client.session.create({ title: "Own", location: { directory }, model })
+          state.sessionID = session.id
+          await say(client, session.id, "Hello")
+          expect(await text(client, session.id)).toContain('"succeeded"')
+        },
+        async (client, site) => {
+          await client.session.switchModel({ sessionID: state.sessionID, model: free })
+          await say(client, state.sessionID, "Continue")
+          expect(site.turns).toEqual(recorded ? ["anonymous"] : [])
+          if (!recorded) expect(await text(client, state.sessionID)).toContain(UNVERIFIED_SESSION)
+        },
+      )
+    } finally {
+      own.stop(true)
+    }
+  }, 60_000)
 
 test("nested forks share the organization of their family after a fork in between is deleted", async () => {
   await host({ account: signedOut }, async (client, site, directory) => {
@@ -444,7 +517,7 @@ test("nested forks share the organization of their family after a fork in betwee
     await refresh(client, directory)
     await client.session.remove({ sessionID: fork.id })
     await say(client, nested.id, "Continue")
-    expect(site.turns).toEqual(["Bearer anonymous", "Bearer minted"])
+    expect(site.turns).toEqual(["anonymous", "account"])
     expect(await text(client, nested.id)).toContain(ORGANIZATION_SESSION)
   })
 }, 60_000)
@@ -458,7 +531,7 @@ test("a session that is deleted and imported again is checked again", async () =
     await Bun.sleep(100)
     await client.experimental.session.import({ ...data, location: { directory } })
     await say(client, session.id, "Continue")
-    expect(site.turns).toEqual(["Bearer anonymous"])
+    expect(site.turns).toEqual(["anonymous"])
     expect(await text(client, session.id)).toContain(UNVERIFIED_SESSION)
   })
 }, 60_000)
@@ -491,12 +564,12 @@ test("an unrecorded session that only Kilo compacted is not sent anonymously", a
         site.respond = () => answer("## Objective\nPrivate summary.\n\n## Next Move\n1. Continue.")
         await client.session.compact({ sessionID: session.id })
         await client.session.wait({ sessionID: session.id })
-        expect(site.turns).toEqual(["Bearer minted"])
+        expect(site.turns).toEqual(["account"])
         site.account = signedOut
       },
       async (client, site) => {
         await say(client, state.sessionID, "Continue")
-        expect(site.turns).toEqual(["Bearer minted"])
+        expect(site.turns).toEqual(["account"])
         expect(await text(client, state.sessionID)).toContain(UNVERIFIED_SESSION)
       },
     )
@@ -517,7 +590,7 @@ test("an anonymous session continues after a compaction", async () => {
     )
     const sent = site.turns.length
     await say(client, session.id, "Continue")
-    expect(site.turns).toEqual(Array(sent + 1).fill("Bearer anonymous"))
+    expect(site.turns).toEqual(Array(sent + 1).fill("anonymous"))
   })
 }, 60_000)
 
