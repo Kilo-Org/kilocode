@@ -92,6 +92,7 @@ import { cliErrorMessage, errorFormat } from "./util/error"
 import * as KiloApp from "@/kilocode/cli/cmd/tui/app" // kilocode_change
 import { kitty, resetTerminalState } from "@/kilocode/cli/cmd/tui/util/terminal" // kilocode_change
 import { hasDisplay } from "@/kilocode/cli/cmd/tui/util/display" // kilocode_change
+import { localAutoApproveBlock, localAutoApproveWarning, canPromptProviderConnect } from "./kilocode/policy" // kilocode_change
 
 registerOpencodeSpinner()
 
@@ -558,7 +559,12 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
 
   createEffect(
     on(
-      () => sync.status === "complete" && sync.data.provider.length === 0,
+      // kilocode_change start - skip provider prompt while policy is unavailable
+      () =>
+        sync.status === "complete" &&
+        sync.data.provider.length === 0 &&
+        canPromptProviderConnect(sync.data.permission_policy),
+      // kilocode_change end
       (isEmpty, wasEmpty) => {
         // only trigger when we transition into an empty-provider state
         if (!isEmpty || wasEmpty) return
@@ -982,10 +988,24 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
             : "Enable auto-approve for this TUI run",
         desc: "Auto-approve permission prompts until you exit the TUI, nothing is saved", // kilocode_change
         category: "System",
-        run: () => {
+        // kilocode_change start - block or warn when organization policy restricts local auto-approve
+        run: async () => {
+          const enabling = local.permission.mode !== "auto"
+          if (enabling) {
+            const blocked = localAutoApproveBlock(sync.data.permission_policy)
+            if (blocked) {
+              await DialogAlert.show(dialog, "Auto-approve unavailable", blocked)
+              return
+            }
+          }
           local.permission.toggle()
           dialog.clear()
+          if (enabling) {
+            const warning = localAutoApproveWarning(sync.data.permission_policy)
+            if (warning) toast.show({ variant: "warning", message: warning })
+          }
         },
+        // kilocode_change end
       },
     ].map((command) => ({
       namespace: "palette",

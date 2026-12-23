@@ -225,6 +225,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "Auto-approve is enabled. Permission prompts will be approved automatically.",
   "prompt.action.autoApprove.disabled": "Auto-approve is disabled. Click to approve permission prompts automatically.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox escalation prompts are always excluded.",
+  "prompt.action.autoApprove.managed": "Your organization requires manual approvals. Your saved setting is unchanged.",
+  "prompt.action.autoApprove.unavailable": "Auto-approve is unavailable until the permission policy can be verified.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Your organization does not allow unrestricted mode.",
   "prompt.action.sandbox.enable": "Enable sandbox",
   "prompt.action.sandbox.disable": "Disable sandbox",
   "prompt.action.sandbox.enabled":
@@ -299,6 +302,9 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "This runs the whole command with filesystem and network restrictions removed, for this command only. Git must write to .git, which is read-only in the sandbox and outside the worktree in a linked worktree. Bash allow rules and auto-approve never approve this prompt automatically.",
   "ui.permission.manageAutoApprove": "Manage Auto-Approve Rules",
+  "ui.permission.managedApproval": "Your organization requires a one-time approval for this action.",
+  "ui.permission.manualApproval":
+    "Your organization has disabled automatic approval, so this action needs your approval.",
   "ui.permission.reject": "Reject",
   "ui.permission.feedbackPlaceholder": "Tell Kilo what to do differently",
   "ui.permission.feedbackHint": "Enter to reject, Esc to cancel",
@@ -412,6 +418,8 @@ export const dict = {
   "settings.providers.connected.empty": "No connected providers",
   "settings.providers.section.popular": "Popular providers",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Your organization restricts local inference credentials. Select an organization model for this context.",
   "settings.providers.tag.environment": "Environment",
   "settings.providers.tag.config": "Config",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -546,6 +554,15 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Worktree",
   "session.cloud.repoOnly": "Only this repository",
+  "session.cloud.failure.retryable": "Cloud sessions are temporarily unavailable.",
+  "session.cloud.failure.signIn": "Sign in to Kilo to view cloud sessions.",
+  "session.cloud.failure.reconnect":
+    "Reconnect your Kilo account or reauthorize the selected organization to view cloud sessions.",
+  "session.cloud.failure.organization": "Authorize the selected organization to view cloud sessions.",
+  "session.cloud.failure.unsupported": "Update Kilo to a version that supports cloud sessions in this mode.",
+  "session.cloud.failure.denied": "This account does not have permission to view these cloud sessions.",
+  "session.cloud.failure.invalid": "Kilo returned invalid cloud session data. Update Kilo or contact support.",
+  "session.cloud.failure.notFound": "These cloud sessions are no longer available.",
   "session.cloud.import": "Import session",
   "feedback.button": "Feedback & Support",
   "feedback.dialog.message": "We'd love to hear your feedback or help with any issues you're experiencing.",
@@ -584,6 +601,7 @@ export const dict = {
   "deviceAuth.toast.errorCopied": "Error copied to clipboard",
   "deviceAuth.status.initiating": "Starting login...",
   "deviceAuth.title": "Sign in to Kilo Code",
+  "deviceAuth.title.reconnect": "Reconnecting your Kilo account",
   "deviceAuth.step1": "Step 1: Open this URL",
   "deviceAuth.action.copyUrl": "Copy URL",
   "deviceAuth.action.openBrowser": "Open Browser",
@@ -593,6 +611,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Waiting for authorization...",
   "deviceAuth.status.success": "Login successful!",
   "deviceAuth.status.failed": "Login failed",
+  "deviceAuth.error.rateLimited": "Too many sign-in attempts. Try again in {{delay}}.",
   "deviceAuth.status.cancelled": "Login cancelled",
   "deviceAuth.action.copyError": "Copy error",
   "deviceAuth.action.showDetails": "View details",
@@ -606,7 +625,15 @@ export const dict = {
 
   "profile.title": "Profile",
   "profile.notLoggedIn": "Not logged in",
+  "profile.expired": "Your Kilo login has expired or was revoked. Sign in again to continue.",
+  "profile.unavailable": "Couldn't load your Kilo profile. Kilo may be unreachable right now.",
+  "profile.stale": "Couldn't refresh your profile. Showing the last loaded details.",
   "profile.action.login": "Login with Kilo Code",
+  "profile.reconnect.confirm.title": "Is this your Kilo account?",
+  "profile.reconnect.confirm.description":
+    "Kilo could not verify the account saved on this device, so it checked the account you signed in with. Approving keeps that same account.",
+  "profile.reconnect.confirm.account": "Reconnect as {account}",
+  "profile.reconnect.cancel": "Cancel",
   "profile.balance.title": "Balance",
   "profile.balance.refresh": "Refresh balance",
   "profile.usage.title": "Plans & usage",
@@ -666,7 +693,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Make web search available to models from all providers.",
   "settings.checkpoints.title": "Checkpoints",
   "settings.display.title": "Display",
-  "settings.autocomplete.title": "Autocomplete",
   "settings.notifications.title": "Notifications",
   "settings.context.title": "Context",
   "settings.indexing.title": "Indexing",
@@ -755,6 +781,7 @@ export const dict = {
   "session.costAlert.continue": "Continue",
   "session.costAlert.question":
     "This session just went above your {{limit}} per-session alert threshold and cost {{cost}}. Keep going?",
+  "session.costAlert.question.hidden": "This session reached its cost alert threshold. Keep going?",
   "session.costAlert.stop": "Stop",
   "sidebar.topBar.label": "Kilo Code navigation",
   "sidebar.topBar.newTask": "New Task",
@@ -793,6 +820,8 @@ export const dict = {
 
   "dialog.model.noProviders": "No providers",
   "dialog.model.unavailable": "Kilo models unavailable",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) is unavailable. Reconnect the provider or choose another model.",
   "dialog.model.loadFailed": "Could not load providers for this project.",
 
   "prompt.placeholder.connecting": "Connecting to server...",
@@ -868,16 +897,6 @@ export const dict = {
   "settings.language.current": "Current:",
 
   "common.add": "Add",
-
-  "settings.autocomplete.model.title": "Autocomplete model",
-  "settings.autocomplete.model.description": "Select the model used for inline code completions",
-  "settings.autocomplete.autoTrigger.title": "Enable automatic inline completions",
-  "settings.autocomplete.autoTrigger.description": "Automatically show inline completion suggestions as you type",
-  "settings.autocomplete.smartKeybinding.title": "Enable smart inline task keybinding",
-  "settings.autocomplete.smartKeybinding.description": "Use a smart keybinding for triggering inline tasks",
-  "settings.autocomplete.chatAutocomplete.title": "Enable chat textarea autocomplete",
-  "settings.autocomplete.chatAutocomplete.description": "Show autocomplete suggestions in the chat textarea",
-  "settings.autocomplete.modelsHint": "To choose which model is used for autocompletions, see the Models settings.",
 
   "settings.notifications.sounds": "Sounds",
   "settings.notifications.enable.title": "Enable Sound Notifications",
@@ -1331,8 +1350,28 @@ export const dict = {
   "dialog.model.notSet": "Not set",
 
   "profile.personalAccount": "Personal Account",
+  "profile.policyOrganization": "Organization policy",
+  "profile.policyOrganization.hint":
+    "The selected organization determines local policy and which Kilo Gateway models are available. Kilo Gateway uses that organization for requests and billing. Hosted history stays unchanged.",
+  "profile.policyOrganization.switchFailed": "Could not confirm the organization policy change.",
+  "profile.policyOrganization.denied": "The organization policy change was not approved in your browser.",
+  "profile.policyOrganization.expired": "Browser approval expired. Try changing the organization policy again.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo could not open a browser to approve the organization change. Try again.",
+  "profile.policyOrganization.accountBusy": "Another Kilo account change is in progress. Try again in a moment.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo could not confirm that an earlier organization sign-in was revoked. Sign out of Kilo to finish.",
+  "profile.policyOrganization.rateLimited": "Too many organization changes. Try again shortly.",
+  "profile.policyOrganization.rateLimitedRetry": "Too many organization changes. Try again in {{seconds}} seconds.",
+  "profile.policyOrganization.challenge":
+    "Confirm this code on the page that opened in your browser to change the organization.",
+  "profile.policyOrganization.challengeExpires": "Code expires in {{time}}",
+  "profile.policyOrganization.browserChallenge": "Complete the organization change in your browser.",
+  "profile.policyOrganization.accountMismatch":
+    "Approve the change in your browser using the same Kilo account as in VS Code.",
   "profile.switchingAccount": "Switching account…",
   "profile.unavailableAccount": "Unavailable account",
+  "profile.selectOrganization": "Select an organization",
   "profile.switchFailed": "Could not confirm the account switch.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts

@@ -1,6 +1,9 @@
 import z from "zod"
 
 export namespace RemoteProtocol {
+  // The relay rejects a whole heartbeat above this many session rows.
+  export const MAX_HEARTBEAT_SESSIONS = 256
+
   // --- Shared ---
 
   export const SessionInfo = z.object({
@@ -81,6 +84,7 @@ export namespace RemoteProtocol {
     .optional()
   export const Heartbeat = z.object({
     type: z.literal("heartbeat"),
+    confirmationId: z.uuid().optional(),
     sessions: z.array(SessionInfo),
     protocolVersion: z.string().optional(), // lets relay detect CLI capabilities without probing commands
     instance: InstanceAdvertisement.optional(), // kilocode_change - K1 W1
@@ -140,8 +144,13 @@ export namespace RemoteProtocol {
 
   export const HeartbeatAck = z.object({
     type: z.literal("heartbeat_ack"),
+    confirmationId: z.uuid().optional(),
+    confirmedSessionIds: z.array(z.string()).max(MAX_HEARTBEAT_SESSIONS).optional(),
+    confirmedClaims: z.array(z.object({ sessionId: z.string(), fence: z.uuid() })).max(MAX_HEARTBEAT_SESSIONS).optional(),
   })
   export type HeartbeatAck = z.infer<typeof HeartbeatAck>
+
+  export const RosterInterrupt = z.object({ fence: z.uuid(), expiresAt: z.number().int().positive() })
 
   export const Inbound = z.discriminatedUnion("type", [Subscribe, Unsubscribe, Command, System, HeartbeatAck])
   export type Inbound = z.infer<typeof Inbound>

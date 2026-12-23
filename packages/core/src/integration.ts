@@ -189,9 +189,9 @@ export interface Interface extends State.Transformable<Draft> {
     readonly update: (
       credentialID: Credential.ID,
       updates: Partial<Pick<Credential.Info, "label">>,
-    ) => Effect.Effect<void>
+    ) => Effect.Effect<void, Credential.ManagedError> // kilocode_change
     /** Removes a stored credential connection. */
-    readonly remove: (credentialID: Credential.ID) => Effect.Effect<void>
+    readonly remove: (credentialID: Credential.ID) => Effect.Effect<void, Credential.ManagedError> // kilocode_change
   }
   readonly attempt: {
     /**
@@ -391,7 +391,7 @@ export const locationLayer = Layer.effect(
               const now = yield* Clock.currentTimeMillis
               if (stored?.value.type === "oauth" && stored.value.expires > now + refreshWindow) return stored.value
               const value = yield* run()
-              yield* credentials.update(credential.id, { value })
+              yield* authorize(credentials.update(credential.id, { value }))
               return value
             }).pipe(
               Effect.timeout(refreshTimeout),
@@ -544,11 +544,15 @@ export const locationLayer = Layer.effect(
             .integrations.get(input.integrationID)
             ?.methods.some((method) => method.type === "key")
           if (!method) return yield* Effect.die(`Key method not found: ${input.integrationID}`)
-          yield* credentials.create({
-            integrationID: input.integrationID,
-            label: input.label,
-            value: Credential.Key.make({ type: "key", key: input.key }),
-          })
+          // kilocode_change start - do not persist a raw credential for a managed integration
+          yield* authorize(
+            credentials.create({
+              integrationID: input.integrationID,
+              label: input.label,
+              value: Credential.Key.make({ type: "key", key: input.key }),
+            }),
+          )
+          // kilocode_change end
           yield* events.publish(Event.ConnectionUpdated, { integrationID: input.integrationID })
           yield* events.publish(Event.Updated, {})
         }),

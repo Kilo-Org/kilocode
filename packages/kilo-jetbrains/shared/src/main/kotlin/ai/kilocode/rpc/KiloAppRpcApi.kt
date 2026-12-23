@@ -130,13 +130,25 @@ interface KiloAppRpcApi : RemoteApi<Unit> {
      * Start the device auth login flow for Kilo Gateway.
      * Returns device auth details (verification URL and code) to show in the UI.
      */
-    suspend fun startLogin(directory: String?): DeviceAuthDto
+    suspend fun startLogin(directory: String?, reconnect: Boolean): DeviceAuthDto
 
     /**
      * Complete the device auth login flow. Blocks until the user completes authentication.
      * Returns the fresh profile, or the reason a follow-up profile read did not complete.
      */
-    suspend fun completeLogin(directory: String?): ProfileSyncDto
+    suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto
+
+    /**
+     * Approve the exact pending managed attempt the user was shown. A stale attempt publishes
+     * nothing and fails with the CLI's typed reason.
+     */
+    suspend fun confirmLogin(attemptID: String?): ProfileSyncDto
+
+    /**
+     * Cancel one pending managed sign-in attempt. Legacy attempts carry no attempt id and cancel
+     * nothing, so an older CLI keeps its current behaviour.
+     */
+    suspend fun cancelLogin(attemptID: String?): Boolean
 
     /** Log out from Kilo Gateway. */
     suspend fun logout(): Boolean
@@ -144,9 +156,11 @@ interface KiloAppRpcApi : RemoteApi<Unit> {
     /**
      * Switch the active account context.
      * Pass null for personal account, or an organization ID for org context.
-     * Returns the updated profile, or the reason a follow-up profile read did not complete.
+     * Emits an optional consent challenge followed by the confirmed profile or failure.
      */
-    suspend fun setOrganization(organizationId: String?): ProfileSyncDto
+    suspend fun setOrganization(organizationId: String?): Flow<ProfileSyncDto>
+
+    suspend fun cancelOrganization(attemptID: String): Boolean
 
     /** Fire-and-forget behavior telemetry routed through the CLI server. */
     suspend fun captureTelemetry(capture: TelemetryCaptureDto)

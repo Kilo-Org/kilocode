@@ -124,7 +124,6 @@ En savoir plus sur les [agents et agents personnalisés](https://kilo.ai/docs/co
 ### Fonctionnalités
 
 - **Génération de code** en langage naturel, sur plusieurs fichiers.
-- **Autocomplétion en ligne** avec suggestions ghost-text et Tab pour accepter.
 - **Auto-vérification** pour que l'agent relise et corrige son propre travail.
 - **Contrôle du terminal et du navigateur** pour exécuter des commandes et automatiser le web.
 - **Marketplace MCP** pour trouver et connecter des serveurs MCP qui étendent les capacités de l'agent.

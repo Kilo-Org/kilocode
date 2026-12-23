@@ -182,9 +182,22 @@ export namespace KiloSessionPromptQueue {
     const target = targets.get(sessionID)
     if (!target) return messages
 
+    // Imported sessions can carry fresh IDs that sort after an active client-minted
+    // messageID even though their historical timestamps precede it. Match MessageV2
+    // chronology (time.created, with id as tie-breaker) while always hiding messages
+    // explicitly waiting in or dropped from the queue.
+    const base = messages.find((item) => item.info.id === target.base)
+    const queued = waiting.get(sessionID)
+    const cancelled = dropped.get(sessionID)
+    const later = (item: MessageV2.WithParts) => {
+      if (queued?.includes(item.info.id) || cancelled?.has(item.info.id)) return true
+      if (item.info.id <= target.base) return false
+      if (base && item.info.time.created < base.info.time.created) return false
+      return true
+    }
     const hidden = new Set(
       messages
-        .filter((item) => item.info.role === "user" && item.info.id > target.base && !target.extras.has(item.info.id))
+        .filter((item) => item.info.role === "user" && !target.extras.has(item.info.id) && later(item))
         .map((item) => item.info.id),
     )
     const visible = messages.filter((item) => {

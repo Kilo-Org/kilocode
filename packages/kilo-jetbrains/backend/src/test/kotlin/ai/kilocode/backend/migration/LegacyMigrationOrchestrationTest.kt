@@ -30,7 +30,6 @@ class LegacyMigrationOrchestrationTest {
         settings = MigrationSettingsSelections(
             autoApproval = MigrationAutoApprovalSelections(false, false, false, false, false, false),
             language = false,
-            autocomplete = false,
         ),
     )
 
@@ -310,24 +309,6 @@ class LegacyMigrationOrchestrationTest {
         eng.migrate(sel, itemSink(items))
         assertEquals(listOf(MigrationItemProgressStatus.migrating, MigrationItemProgressStatus.error), items.map { it.status })
         assertEquals("Conversation file not found", items[1].message)
-    }
-
-    @Test
-    fun `migrate - autocomplete settings report success`() {
-        val (eng, _, _) = setup {
-            globalState["ghostServiceSettings"] = kotlinx.serialization.json.JsonObject(
-                mapOf(
-                    "enableAutoTrigger" to JsonPrimitive(true),
-                    "enableSmartInlineTaskKeybinding" to JsonPrimitive(true),
-                    "enableChatAutocomplete" to JsonPrimitive(true),
-                )
-            )
-        }
-        val sel = noSelections().copy(settings = noSelections().settings.copy(autocomplete = true))
-        val report = eng.migrate(sel)
-        val item = report.items.single { it.item == "Autocomplete settings" }
-        assertEquals(MigrationItemStatus.success, item.status)
-        assertEquals(null, item.message)
     }
 
     // -----------------------------------------------------------------------

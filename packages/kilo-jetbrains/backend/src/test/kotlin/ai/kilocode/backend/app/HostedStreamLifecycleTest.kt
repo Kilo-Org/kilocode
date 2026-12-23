@@ -888,6 +888,56 @@ class HostedStreamLifecycleTest {
     }
 
     @Test
+    fun `same context rebind reopens owned streams without another frontend subscription`() = runBlocking(Dispatchers.Default) {
+        mock.profile = """{"profile":{"email":"test@test.com","name":"Test"},"balance":null,"currentOrgId":"org_1"}"""
+        ready()
+        val systems = Channel<String>(Channel.UNLIMITED)
+        val received = Channel<ChatEventDto>(Channel.UNLIMITED)
+        val api = KiloSessionRpcApiImpl(appOverride = app, log = TestLog())
+        val systemJob = scope.launch {
+            app.hosted.systemEvents(HostedWorkspaceRefDto("cloud", "wrk_1"), "ses_cloud", "org_1").collect {
+                systems.send(it.sessionID)
+            }
+        }
+        val nativeJob = scope.launch {
+            api.events(session, HostedIDs.workspace("cloud", "wrk_1")).collect { received.send(it) }
+        }
+        try {
+            assertTrue(mock.awaitFeed(path), "initial native stream did not open")
+            assertTrue(mock.awaitFeed(system), "initial system stream did not open")
+            next(received) { it is ChatEventDto.Resnapshot && it.phase == "start" }
+            mock.pushFeed(path, """{"type":"session.status","properties":{"sessionID":"ses_cloud","status":{"type":"busy"}}}""")
+            assertEquals("busy", (next(received) { it is ChatEventDto.SessionStatusChanged } as ChatEventDto.SessionStatusChanged).status.type)
+            withTimeout(TIMEOUT) { app.hosted.statuses.first { it[session]?.type == "busy" } }
+
+            mock.hostedAttach = """{"attachmentID":"wrk_att_next","session":{"providerID":"cloud","sessionID":"ses_cloud"},"expiresAt":1}"""
+            app.hosted.rebindContext()
+
+            assertTrue(mock.awaitFeedClosed(path), "retired native stream stayed open")
+            assertTrue(mock.awaitFeedClosed(system), "retired system stream stayed open")
+            assertTrue(mock.awaitRequestCount("/kilocode/session-host/attachment/wrk_att_test", 1))
+            val native = "/event?workspace=wrk_att_next"
+            val cloud = "/cloud-agent/event?workspace=wrk_att_next"
+            assertTrue(mock.awaitFeed(native), "replacement native stream did not reopen")
+            assertTrue(mock.awaitFeed(cloud), "replacement system stream did not reopen")
+            assertEquals("busy", app.hosted.statuses.value[session]?.type)
+            next(received) { it is ChatEventDto.Resnapshot && it.phase == "start" }
+            mock.pushFeed(native, """{"type":"session.status","properties":{"sessionID":"ses_cloud","status":{"type":"idle"}}}""")
+            assertEquals("idle", (next(received) { it is ChatEventDto.SessionStatusChanged } as ChatEventDto.SessionStatusChanged).status.type)
+            mock.pushFeed(cloud, """{"type":"cloud.status","properties":{"sessionId":"ses_cloud","cloudStatus":{"type":"running"}}}""")
+            assertEquals(session, withTimeout(TIMEOUT) { systems.receive() })
+            assertEquals(2, mock.requestCount(attach))
+            assertTrue(mock.lastHostedAttachPath.orEmpty().contains("organizationID=org_1"))
+        } finally {
+            systemJob.cancel()
+            systemJob.join()
+            nativeJob.cancel()
+            nativeJob.join()
+        }
+        assertTrue(mock.awaitRequestCount("/kilocode/session-host/attachment/wrk_att_next", 1))
+    }
+
+    @Test
     fun `stop then start reopens streams for collectors that survived a CLI restart`() = runBlocking(Dispatchers.Default) {
         mock.profile = """{"profile":{"email":"test@test.com","name":"Test"},"balance":null,"currentOrgId":"org_1"}"""
         ready()
@@ -1007,6 +1057,105 @@ class HostedStreamLifecycleTest {
                 }
             }
         }.toString()
+
+    @Test
+    fun `conversation v2 source message and events project into the hosted transcript`() = runBlocking(Dispatchers.Default) {
+        ready()
+        open()
+        fence()
+        next { it is ChatEventDto.Resnapshot && it.phase == "complete" }
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.source","properties":{"sessionID":"ses_cloud","source":{"version":"v2","session":{"id":"ses_cloud","location":{"directory":"/w"},"time":{"created":1,"updated":1}}}}}""",
+        )
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_u1","type":"user","time":{"created":10},"text":"hello"}}}""",
+        )
+        val user = next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_u1" } as ChatEventDto.MessageUpdated
+        assertEquals(session, user.sessionID)
+        assertEquals("user", user.info.role)
+        val userText = next { it is ChatEventDto.PartUpdated && it.part.id == "msg_u1_000000" } as ChatEventDto.PartUpdated
+        assertEquals("hello", userText.part.text)
+        assertEquals(session, userText.sessionID)
+
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"id":"e1","type":"session.text.delta","data":{"assistantMessageID":"msg_a1","ordinal":0,"delta":"par"}}}}""",
+        )
+        // A delta before any message announces a minimal assistant message first.
+        next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_a1" }
+        val first = next { it is ChatEventDto.PartDelta && it.partID == "msg_a1_000000" } as ChatEventDto.PartDelta
+        assertEquals("par", first.delta)
+        assertEquals("text", first.field)
+        assertEquals(session, first.sessionID)
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"id":"e2","type":"session.text.delta","data":{"assistantMessageID":"msg_a1","ordinal":0,"delta":"tial"}}}}""",
+        )
+        val streamed = next { it is ChatEventDto.PartDelta && it.partID == "msg_a1_000000" } as ChatEventDto.PartDelta
+        assertEquals("tial", streamed.delta)
+
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_a1","type":"assistant","time":{"created":11,"completed":12},"content":[{"type":"text","text":"partial"}]}}}""",
+        )
+        val assistant = next { it is ChatEventDto.MessageUpdated && it.info.id == "msg_a1" } as ChatEventDto.MessageUpdated
+        assertEquals(session, assistant.sessionID)
+        assertEquals("assistant", assistant.info.role)
+        val settled = next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a1_000000" } as ChatEventDto.PartUpdated
+        assertEquals("partial", settled.part.text)
+    }
+
+    @Test
+    fun `conversation v2 rows from another hosted session never reach this transcript`() = runBlocking(Dispatchers.Default) {
+        ready()
+        open()
+        fence()
+        next { it is ChatEventDto.Resnapshot && it.phase == "complete" }
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.message.updated","properties":{"sessionID":"ses_other","message":{"id":"msg_x","type":"user","time":{"created":1},"text":"leak"}}}""",
+        )
+        mock.pushFeed(
+            path,
+            """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_keep","type":"user","time":{"created":2},"text":"mine"}}}""",
+        )
+        val kept = next {
+            assertFalse(it is ChatEventDto.MessageUpdated && it.info.id == "msg_x", "foreign session leaked into transcript")
+            assertFalse(it is ChatEventDto.PartUpdated && it.part.id == "msg_x_000000", "foreign part leaked into transcript")
+            it is ChatEventDto.PartUpdated && it.part.id == "msg_keep_000000"
+        }
+        assertEquals(session, (kept as ChatEventDto.PartUpdated).sessionID)
+    }
+
+    @Test
+    fun `conversation deltas before the fence materialize once before replay completes`() = runBlocking(Dispatchers.Default) {
+        ready()
+        open()
+        mock.pushFeed(path, """{"type":"conversation.message.updated","properties":{"sessionID":"ses_cloud","message":{"id":"msg_a","type":"assistant","time":{"created":1},"content":[{"type":"reasoning","text":"r"},{"type":"text","text":"par"}]}}}""")
+        next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a_000001" && it.part.text == "par" }
+        mock.pushFeed(path, """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"type":"session.text.delta","data":{"assistantMessageID":"msg_a","ordinal":0,"delta":"tial"}}}}""")
+        mock.pushFeed(path, """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"type":"session.reasoning.delta","data":{"assistantMessageID":"msg_a","ordinal":1,"delta":"new"}}}}""")
+        val seeded = next {
+            assertFalse(it is ChatEventDto.PartDelta, "delta escaped replay before the fence")
+            it is ChatEventDto.PartUpdated && it.part.id == "msg_a_000002"
+        } as ChatEventDto.PartUpdated
+        assertEquals("reasoning", seeded.part.type)
+        assertEquals("", seeded.part.text)
+        fence()
+        next {
+            assertFalse(it is ChatEventDto.PartDelta, "delta escaped replay before the fence")
+            assertFalse(it is ChatEventDto.Resnapshot && it.phase == "complete", "replay completed before the buffered part")
+            it is ChatEventDto.PartUpdated && it.part.id == "msg_a_000001" && it.part.text == "partial"
+        }
+        next { it is ChatEventDto.PartUpdated && it.part.id == "msg_a_000002" && it.part.text == "new" }
+        next { it is ChatEventDto.Resnapshot && it.phase == "complete" }
+        mock.pushFeed(path, """{"type":"conversation.event","properties":{"sessionID":"ses_cloud","event":{"type":"session.text.delta","data":{"assistantMessageID":"msg_a","ordinal":0,"delta":"!"}}}}""")
+        val delta = next { it is ChatEventDto.PartDelta } as ChatEventDto.PartDelta
+        assertEquals("msg_a_000001", delta.partID)
+        assertEquals("!", delta.delta)
+    }
 
     private fun snapshots(): List<String> = listOf(ATTEMPT) + (1..16).map {
         """{"type":"preparing","properties":{"preparation":{"version":2,"attemptId":"e718c48d-eae1-451a-a773-c84ddff94d59","triggerMessageId":"msg_01a1a792125boXEU3GPUHuh0eH","revision":$it,"timestamp":$it,"step":"cloning","message":"Preparation snapshot","action":"step_snapshot","stepId":"clone:$it","stepSnapshot":{"id":"clone:$it","key":"cloning","kind":"phase","label":"Clone step $it","status":"completed","revision":$it}}}}"""

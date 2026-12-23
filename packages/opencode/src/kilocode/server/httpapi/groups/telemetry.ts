@@ -7,6 +7,7 @@ import {
   WorkspaceRoutingQuery,
 } from "@/server/routes/instance/httpapi/middleware/workspace-routing"
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
+import { MessageID, SessionID } from "@/session/schema"
 
 const root = "/telemetry"
 
@@ -14,6 +15,9 @@ export const TelemetryCapturePayload = Schema.Struct({
   event: Schema.String.annotate({ description: "Event name" }),
   properties: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
     description: "Event properties",
+  }),
+  target: Schema.optional(Schema.Struct({ sessionID: SessionID, messageID: Schema.optional(MessageID) })).annotate({
+    description: "Local session or message to verify on the supplied directory and workspace route",
   }),
 })
 

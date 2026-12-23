@@ -7,6 +7,7 @@ import ai.kilocode.client.ui.tree.ActiveTreeColors
 import ai.kilocode.client.util.edtWait
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ui.UIUtil
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -81,21 +82,25 @@ class AgentManagerLayoutTest : BasePlatformTestCase() {
     fun `test section count badges follow the current rows without persisting counts`() = edtWait {
         val first = layout.create("First")
         val second = layout.create("Second")
-        fun counts(rows: List<Row> = items): List<String> = layout.nodes(rows).filter { it.branch }.map {
+        fun counts(rows: List<Row> = items) = layout.nodes(rows).filter { it.branch }.map {
             assertTrue(it.item.inlineBadges)
-            it.item.badges.single().text
+            it.item.badges.map { badge ->
+                assertEquals(UIUtil.getListBackground().rgb, badge.style.bg().rgb)
+                assertEquals(UIUtil.getListForeground().rgb, badge.style.fg().rgb)
+                badge.text
+            }
         }
 
-        assertEquals(listOf("0", "0"), counts())
+        assertEquals(listOf(emptyList<String>(), emptyList<String>()), counts())
         layout.move(local.key, first.key)
         layout.move(cloud.key, first.key)
-        assertEquals(listOf("2", "0"), counts())
+        assertEquals(listOf(listOf("2"), emptyList()), counts())
 
         layout.move(local.key, second.key)
-        assertEquals(listOf("1", "1"), counts())
-        assertEquals(listOf("0", "1"), counts(listOf(current, local)))
+        assertEquals(listOf(listOf("1"), listOf("1")), counts())
+        assertEquals(listOf(emptyList(), listOf("1")), counts(listOf(current, local)))
         assertEquals(first.key, layout.parent(cloud.key))
-        assertEquals(listOf("1", "1"), counts())
+        assertEquals(listOf(listOf("1"), listOf("1")), counts())
 
         // The rendered count lives on the header row, so the persisted section still matches by value.
         val header = layout.nodes(items).single { it.item.key == first.key }.item

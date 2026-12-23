@@ -34,9 +34,10 @@ import { TestCli } from "../../script/kilocode/test-cli" // kilocode_change
 const opencodeRoot = path.resolve(import.meta.dir, "../../")
 const cliEntry = path.join(opencodeRoot, "src/index.ts")
 // kilocode_change start - reuse the runner's once-built CLI graph instead of transpiling it in every child
-const cliArgs = process.env[TestCli.ENV]
-  ? ["run", process.env[TestCli.ENV]]
-  : ["run", "--conditions=browser", "--preload=@opentui/solid/preload", cliEntry]
+const cli = TestCli.command({
+  bin: "bun",
+  args: ["run", "--conditions=browser", "--preload=@opentui/solid/preload", cliEntry],
+})
 // kilocode_change end
 
 export const testModelID = "test/test-model"
@@ -233,7 +234,7 @@ export function withCliFixture<A, E>(
       // on `Bun.stdin.text()` (see src/cli/cmd/run.ts — non-TTY stdin is
       // consumed as the prompt). The old Process.run wrapper defaulted to
       // ignore; ChildProcess.make defaults to pipe, so we set it explicitly.
-      const command = ChildProcess.make("bun", [...cliArgs, ...args], {
+      const command = ChildProcess.make(cli.bin, [...cli.args, ...args], {
         cwd: home,
         env: { ...env, ...opts?.env },
         extendEnv: true,
@@ -310,8 +311,8 @@ export function withCliFixture<A, E>(
       const stdinMode = options?.stdin ?? "ignore"
       const proc = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          Bun.spawn(["bun", ...cliArgs, ...runArgs(message, opts)], {
-            // kilocode_change - cliArgs carries the solid preload
+          Bun.spawn([cli.bin, ...cli.args, ...runArgs(message, opts)], {
+            // kilocode_change - cli carries the native override or solid preload
             cwd: home,
             env: { ...process.env, ...env, ...options?.env },
             stdin: stdinMode,
@@ -367,7 +368,7 @@ export function withCliFixture<A, E>(
       // as a finalizer error during test teardown.
       const proc = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          Bun.spawn(["bun", ...cliArgs, ...argv], {
+          Bun.spawn([cli.bin, ...cli.args, ...argv], {
             cwd: home,
             env: { ...process.env, ...env, ...opts?.env },
             stdout: "pipe",
@@ -439,7 +440,7 @@ export function withCliFixture<A, E>(
       // Either way we await proc.exited so the test scope doesn't leak.
       const proc = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          Bun.spawn(["bun", ...cliArgs, ...argv], {
+          Bun.spawn([cli.bin, ...cli.args, ...argv], {
             cwd: opts?.cwd ?? home,
             env: { ...process.env, ...env, ...opts?.env },
             stdin: "pipe",

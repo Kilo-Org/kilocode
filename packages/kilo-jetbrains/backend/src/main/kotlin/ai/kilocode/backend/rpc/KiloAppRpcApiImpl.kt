@@ -2,6 +2,7 @@
 
 package ai.kilocode.backend.rpc
 
+import ai.kilocode.backend.app.AccountSuperseded
 import ai.kilocode.backend.app.KiloAppState
 import ai.kilocode.backend.app.KiloBackendAppService
 import ai.kilocode.backend.telemetry.KiloBackendTelemetry
@@ -43,12 +44,14 @@ import ai.kilocode.rpc.dto.SpeechResultDto
 import ai.kilocode.rpc.dto.TelemetryCaptureDto
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.writeAction
+import com.intellij.platform.ide.productMode.IdeProductMode
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.project.RootsChangeRescanningInfo
 import com.intellij.openapi.roots.ex.ProjectRootManagerEx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -252,15 +255,40 @@ class KiloAppRpcApiImpl internal constructor(
         })
     }
 
-    override suspend fun startLogin(directory: String?): DeviceAuthDto = app.startLogin(directory)
+    override suspend fun startLogin(directory: String?, reconnect: Boolean): DeviceAuthDto = app.startLogin(directory, reconnect)
 
-    override suspend fun completeLogin(directory: String?): ProfileSyncDto =
-        sync { app.completeLogin(directory) }
+    override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto = try {
+        val result = app.completeLogin(directory, attemptID)
+        val confirmation = result.confirmation
+        ProfileSyncDto(
+            profile = result.profile?.let(::profileDto),
+            confirmationRequired = confirmation?.required == true,
+            accountEmail = confirmation?.email,
+            accountName = confirmation?.name,
+        )
+    } catch (e: LoadFailure) {
+        ProfileSyncDto(error = error(e.error))
+    } catch (_: AccountSuperseded) {
+        ProfileSyncDto(superseded = true)
+    }
+
+    override suspend fun confirmLogin(attemptID: String?): ProfileSyncDto =
+        sync { app.confirmLogin(attemptID) }
+
+    override suspend fun cancelLogin(attemptID: String?): Boolean = app.cancelLogin(attemptID)
 
     override suspend fun logout(): Boolean = app.logout()
 
-    override suspend fun setOrganization(organizationId: String?): ProfileSyncDto =
-        sync { app.setOrganization(organizationId) }
+    override suspend fun setOrganization(organizationId: String?): Flow<ProfileSyncDto> = flow {
+        val result = sync {
+            app.setOrganization(organizationId, device = IdeProductMode.isBackend) {
+                emit(ProfileSyncDto(challenge = it))
+            }
+        }
+        emit(result)
+    }
+
+    override suspend fun cancelOrganization(attemptID: String) = app.cancelOrganization(attemptID)
 
     /**
      * Run one account step and report its outcome. A completed step reports the profile, null when
@@ -271,9 +299,13 @@ class KiloAppRpcApiImpl internal constructor(
         ProfileSyncDto(profile = step()?.let(::profileDto))
     } catch (e: LoadFailure) {
         ProfileSyncDto(error = error(e.error))
+    } catch (_: AccountSuperseded) {
+        ProfileSyncDto(superseded = true)
     }
 
     override suspend fun captureTelemetry(capture: TelemetryCaptureDto) {
+        val state = app.appState.value as? KiloAppState.Ready ?: return
+        if (!state.data.policy.telemetry) return
         service<KiloBackendTelemetry>().capture(app.http, app.port, capture.event, capture.properties)
     }
 
@@ -307,6 +339,10 @@ internal fun appStateDto(state: KiloAppState, backgroundSubagents: Boolean = fal
             ),
             config = state.data.config,
             profile = state.data.profile?.let(::profileDto),
+            profileSignedOut = state.data.profileSignedOut,
+            managedAccount = state.data.managedAccount,
+            managedReconnectEligible = state.data.managedReconnectEligible,
+            policy = state.data.policy,
             backgroundSubagents = backgroundSubagents,
         )
         is KiloAppState.Error -> KiloAppStateDto(
@@ -322,10 +358,9 @@ internal fun profileDto(p: KiloProfile200Response): ProfileDto = ProfileDto(
     organizations = p.profile.organizations.orEmpty().map { org ->
         ProfileOrganizationDto(id = org.id, name = org.name, role = org.role)
     },
-    // The pinned CLI release does not expose hasPersonalAccount yet, so default to
-    // showing the personal account. Flip back to p.profile.hasPersonalAccount once a
-    // CLI release ships the field.
-    hasPersonalAccount = true,
+    // The policy-scoped profile reports whether a personal account exists; older CLIs omit
+    // the field, and only then does the personal account stay visible by default.
+    hasPersonalAccount = p.profile.hasPersonalAccount ?: true,
     balance = p.balance?.balance?.let { ProfileBalanceDto(balance = it) },
     kiloPass = p.kiloPass?.let {
         val base = it.currentPeriodBaseCreditsUsd ?: return@let null

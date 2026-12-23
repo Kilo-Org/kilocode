@@ -67,6 +67,16 @@ describe("hosted attachments", () => {
     clock += Attachments.LEASE_MS - 1
     expect(store.lookup(entry.id).kind).toBe("found")
     expect(entry.expiresAt).toBe(9_999)
+    expect(entry.organizationID).toBeNull()
+
+    const organization = store.mint({
+      provider: fake.value,
+      session: hosted("alpha", "ses_00000000000000000000000003"),
+      organizationID: "22222222-2222-4222-8222-222222222222",
+      expiresAt: 5_000,
+    })
+    store.renew(organization, { expiresAt: 9_999 })
+    expect(organization.organizationID).toBe("22222222-2222-4222-8222-222222222222")
 
     expect(store.dispose(entry.id)).toBe(true)
     expect(store.lookup(entry.id).kind).toBe("disposed")

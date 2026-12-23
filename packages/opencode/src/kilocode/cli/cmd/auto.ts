@@ -3,7 +3,6 @@ import { Effect } from "effect"
 import { Auth } from "@/auth"
 import { Provider } from "@/provider/provider"
 import { ProviderV2 } from "@opencode-ai/core/provider"
-import { organization, token } from "@/kilocode/provider/catalog"
 import { cmd } from "@/cli/cmd/cmd"
 import { CliError, effectCmd, fail } from "@/cli/effect-cmd"
 import { UI } from "@/cli/ui"
@@ -25,6 +24,7 @@ import {
 import { clientEntry, linkChoice } from "@/kilocode/auto-routing/entries"
 import { KiloCustomRouter } from "@/kilocode/auto-routing/router"
 import { KiloAutoEval } from "@/kilocode/auto-routing/eval"
+import { operation as accountOperation } from "@/kilocode/auto-routing/client"
 
 export const AutoCommand = cmd({
   command: "auto",
@@ -55,7 +55,7 @@ export const AutoRouterListCommand = effectCmd({
     if (!creds) return
     const catalog = yield* providers()
     const list = yield* Effect.promise(() =>
-      fetchCustomRouters({ token: creds.token, organizationId: creds.organizationId }).catch((error) => {
+      fetchCustomRouters({ fetch: creds.fetch, organizationId: creds.organizationId }).catch((error) => {
         throw new Error(describeFailure(error, "Could not load custom auto routers"))
       }),
     )
@@ -112,7 +112,7 @@ export const AutoRouterAddCommand = effectCmd({
     const creds = yield* credentials()
     if (!creds) return
     const list = yield* Effect.promise(() =>
-      fetchCustomRouters({ token: creds.token, organizationId: creds.organizationId }).catch((error) => {
+      fetchCustomRouters({ fetch: creds.fetch, organizationId: creds.organizationId }).catch((error) => {
         throw new Error(describeFailure(error, "Could not load custom auto routers"))
       }),
     )
@@ -127,7 +127,7 @@ export const AutoRouterAddCommand = effectCmd({
         ? undefined
         : yield* Effect.promise(() =>
             fetchPlatformMeasurements({
-              token: creds.token,
+              fetch: creds.fetch,
               organizationId: creds.organizationId,
               baseRouter: router.baseRouter,
             }).catch((error) => {
@@ -159,7 +159,7 @@ export const AutoRouterAddCommand = effectCmd({
     })
     const response = yield* Effect.promise(() =>
       registerCustomRouterClientEntry({
-        token: creds.token,
+        fetch: creds.fetch,
         organizationId: creds.organizationId,
         scope: reference.scope,
         slug: reference.slug,
@@ -201,7 +201,7 @@ export const AutoRouterRemoveCommand = effectCmd({
     if (!creds) return
     const response = yield* Effect.promise(() =>
       removeCustomRouterClientEntry({
-        token: creds.token,
+        fetch: creds.fetch,
         organizationId: creds.organizationId,
         scope: reference.scope,
         slug: reference.slug,
@@ -257,7 +257,7 @@ export const AutoEvalCommand = effectCmd({
         concurrency: args.concurrency,
         debugConfig: args.debugConfig,
         cliVersion: args.cliVersion,
-        token: creds.token,
+        fetch: creds.fetch,
         organizationId: creds.organizationId,
         providers: catalog,
         auth: all,
@@ -306,16 +306,12 @@ function credentialsFailure(error: Auth.AuthError): CliError {
 }
 
 const credentials = Effect.fn("Cli.auto.credentials")(function* () {
-  const provider = yield* Provider.Service
-  const auth = yield* Auth.Service
-  const catalog = yield* provider.list()
-  const kilo = catalog[ProviderV2.ID.kilo]
-  if (!kilo) {
-    yield* fail("Sign in to Kilo to use custom auto routers. Run `kilo auth login`.")
+  const result = yield* Effect.tryPromise({ try: () => accountOperation(), catch: (error) => error }).pipe(Effect.result)
+  if (result._tag === "Failure") {
+    yield* fail(result.failure instanceof Error ? result.failure.message : "Could not read the Kilo account")
     return undefined
   }
-  const info = yield* auth.get(ProviderV2.ID.kilo).pipe(Effect.mapError(credentialsFailure))
-  return { token: token(kilo.options, info) ?? "", organizationId: organization(kilo.options, info) }
+  return result.success
 })
 
 const providers = Effect.fn("Cli.auto.providers")(function* () {

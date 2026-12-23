@@ -286,18 +286,22 @@ async function provisionVersion(
     await done
   }
   const span = timing.end()
-  host.capture("Agent Manager Session Started", {
-    source: PLATFORM,
-    sessionId: session.id,
-    worktreeId: wt.worktree.id,
-    branch: wt.result.branch,
-    multiVersion: true,
-    version: spec.index + 1,
-    totalVersions: spec.versions,
-    groupId: spec.groupId,
-    durationMs: span.total,
-    ...span.phases,
-  })
+  host.capture(
+    "Agent Manager Session Started",
+    {
+      source: PLATFORM,
+      sessionId: session.id,
+      worktreeId: wt.worktree.id,
+      branch: wt.result.branch,
+      multiVersion: true,
+      version: spec.index + 1,
+      totalVersions: spec.versions,
+      groupId: spec.groupId,
+      durationMs: span.total,
+      ...span.phases,
+    },
+    session,
+  )
   host.log(`Version ${spec.index + 1} worktree ready: session=${session.id}`)
 
   return result

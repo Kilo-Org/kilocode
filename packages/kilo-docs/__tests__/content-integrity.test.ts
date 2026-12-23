@@ -14,6 +14,7 @@ const removed = [
   "automate/extending/auto-launch",
   "code-with-ai/features/fast-edits",
   "ai-providers/claude-code",
+  "ai-providers/unbound",
   "ai-providers/glama",
   "ai-providers/human-relay",
   "ai-providers/virtual-quota-fallback",
@@ -113,6 +114,18 @@ describe("active documentation integrity", () => {
     const jetbrains = fs.readFileSync(path.join(root, "markdoc/partials/install-jetbrains.md"), "utf8")
     expect(jetbrains).toContain("{% #jetbrains-early-access %}")
     expect(fs.existsSync(path.join(pages, "code-with-ai/platforms/vscode/whats-new.md"))).toBe(true)
+  })
+
+  it("does not reference removed gateway FIM endpoint", () => {
+    const violations: string[] = []
+    for (const file of files) {
+      const content = fs.readFileSync(file, "utf8")
+      if (/\/fim\/completions|FIM completions/.test(content)) {
+        violations.push(path.relative(root, file))
+      }
+    }
+
+    expect(violations).toEqual([])
   })
 
   it("references existing local images, including PNG files", () => {

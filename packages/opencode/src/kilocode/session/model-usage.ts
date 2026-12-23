@@ -120,8 +120,7 @@ export namespace ModelUsage {
     },
   })
 
-  export const get = Effect.fn("ModelUsage.get")(function* (sessionID: SessionID) {
-    const { db } = yield* Database.Service
+  export const family = Effect.fn("ModelUsage.family")(function* (sessionID: SessionID, db: Database.Interface["db"]) {
     const anchor = yield* db
       .get<Anchor>(sql`SELECT project_id AS projectID FROM session WHERE id = ${sessionID}`)
       .pipe(Effect.orDie)
@@ -148,7 +147,7 @@ export namespace ModelUsage {
       .pipe(Effect.orDie)
     const ids = new Set(ancestors.map((item) => item.id))
     const rootID = ancestors.find((item) => !item.parentID || !ids.has(item.parentID))?.id ?? sessionID
-    const family = yield* db
+    return yield* db
       .all<{ id: SessionID; scoped: number }>(
         sql`
           WITH RECURSIVE family(id, scoped) AS (
@@ -168,8 +167,14 @@ export namespace ModelUsage {
           ORDER BY id`,
       )
       .pipe(Effect.orDie)
-    const sessionIDs = family.map((item) => item.id)
-    const subtree = family.filter((item) => item.scoped).map((item) => item.id)
+  })
+
+  export const get = Effect.fn("ModelUsage.get")(function* (sessionID: SessionID) {
+    const { db } = yield* Database.Service
+    const members = yield* family(sessionID, db)
+    if (!members) return undefined
+    const sessionIDs = members.map((item) => item.id)
+    const subtree = members.filter((item) => item.scoped).map((item) => item.id)
     const rows = sessionIDs.length === 0 ? [] : yield* db.all<Row>(usageSql(sessionIDs, subtree)).pipe(Effect.orDie)
     const totals = empty()
     const models = rows.map((row): Model => {

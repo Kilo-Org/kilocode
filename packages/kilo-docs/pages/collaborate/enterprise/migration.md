@@ -15,11 +15,9 @@ Switch to **Kilo Teams** or **Kilo Enterprise** from other AI coding tools and e
 
 **Kilo Teams** and **Kilo Enterprise** show you what each AI request costs. Model inference is charged at provider rates with no markup.
 
-### No Rate Limiting
+### Shared credits
 
-**Other tools** slow you down with rate limits and model switching when you need AI most.
-
-**Kilo Teams** and **Kilo Enterprise** never limit your usage - pay for what you use, use what you need.
+On seat-based Teams and Enterprise plans, members draw from the organization's shared balance without individual daily spending caps. [Gateway and provider rate limits](/docs/gateway/usage-and-billing#rate-limiting) still apply.
 
 ### True Team Management
 
@@ -32,7 +30,6 @@ Switch to **Kilo Teams** or **Kilo Enterprise** from other AI coding tools and e
 ### What You're Leaving Behind
 
 - **Opaque pricing** - Never knowing true AI costs
-- **Rate limiting** during peak usage periods
 - **Limited team visibility** into usage patterns
 - **Vendor lock-in** with proprietary systems
 - **Hidden model switching** that degrades quality
@@ -40,7 +37,7 @@ Switch to **Kilo Teams** or **Kilo Enterprise** from other AI coding tools and e
 ### What You Gain with Kilo Teams or Kilo Enterprise
 
 - **Transparent AI costs** - See exactly what providers charge
-- **No rate limiting** - Use AI when you need it most
+- **Shared credits** - Manage one balance for the team
 - **Comprehensive analytics** - Understand team usage patterns
 - **Open source extension** - No vendor lock-in
 - **Consistent quality** - No hidden model downgrades
@@ -58,7 +55,7 @@ Switch to **Kilo Teams** or **Kilo Enterprise** from other AI coding tools and e
 **Step 2: Kilo Setup**
 
 1. **Create organization** at [app.kilo.ai](https://app.kilo.ai)
-2. **Subscribe to Teams ($15/user/month)** or **Enterprise ([Contact Sales](https://kilo.ai/contact-sales))**
+2. **Subscribe to Teams ($15/user/month billed annually, or $18/user/month billed monthly)** or **Enterprise ($60/user/month billed annually, or $72/user/month billed monthly)** self-serve from the organization's **Subscriptions** page
 3. **Configure team settings** and usage policies
 4. **Purchase initial AI credits** based on usage estimates
 
@@ -217,7 +214,7 @@ Kilo Code also supports mode-specific rules (`.kilo/rules-{mode}/`), which Curso
 
 - Pay exactly what AI providers charge
 - See cost of every request in real-time
-- No rate limiting or usage restrictions
+- Track spending against a shared balance
 - Choose optimal models for each task
 
 ### ROI Calculation Framework
@@ -232,7 +229,7 @@ Kilo Code also supports mode-specific rules (`.kilo/rules-{mode}/`), which Curso
 **Kilo Benefits**
 
 1. **Transparent AI costs** (typically 30-50% lower)
-2. **Productivity gains** from no rate limiting
+2. **Spending visibility** with [spend alerts](/docs/getting-started/cost-controls-and-usage-safeguards#spend-alerts)
 3. **Better outcomes** from optimal model selection
 4. **Reduced management time** with comprehensive analytics
 

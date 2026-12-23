@@ -6,7 +6,7 @@ sidebar_label: DaoXE
 
 # Using DaoXE With Kilo Code
 
-[DaoXE](https://daoxe.com) is an AI gateway with native Claude protocol, verifiable routing, and one-key access to Claude, GPT, Gemini, and more. Kilo Code uses the `daoxe` provider ID and reads your API key from `DAOXE_API_KEY`.
+DaoXE is an AI gateway with native Claude protocol, verifiable routing, and one-key access to Claude, GPT, Gemini, and more. Kilo Code uses the `daoxe` provider ID and reads your API key from `DAOXE_API_KEY`.
 
 {% callout type="warning" %}
 DaoXE is not available in mainland China. Requests from mainland China may be blocked or rejected.
@@ -14,7 +14,7 @@ DaoXE is not available in mainland China. Requests from mainland China may be bl
 
 ## Before you begin
 
-1. Create an account at [daoxe.com](https://daoxe.com).
+1. Create an account at `daoxe.com`.
 2. Create an API key in your DaoXE dashboard.
 3. Choose an exact model ID available to your account. Model availability and pricing can change, so check the live catalog instead of copying an old model list.
 

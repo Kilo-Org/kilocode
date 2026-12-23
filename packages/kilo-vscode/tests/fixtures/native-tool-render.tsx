@@ -75,6 +75,12 @@ function part(
     state: { status: "completed", input, metadata, output, title: tool, time: { start: 1, end: 2 } },
   }
 }
+function failed(tool: string, input: Record<string, unknown>, error: string): ToolPart {
+  return {
+    ...part(tool, input),
+    state: { status: "error", input, metadata: {}, error, time: { start: 1, end: 2 } },
+  }
+}
 function mount(initial: ToolPart) {
   const [value, update] = createStore(initial)
   const root = document.createElement("div")
@@ -170,6 +176,31 @@ try {
   )
   await settle()
   assert.equal(checklist.root.querySelector('[data-completed="completed"]')?.textContent, "Verify the fixture")
+
+  for (const [tool, error] of [
+    ["bash", `Command "git diff" is blocked by your organization's policy.`],
+    ["catalog_private", `Tool "catalog_private" is blocked by your organization's policy.`],
+    ["lint_report", `Tool "lint_report" is blocked by your organization's fallback policy.`],
+    ["bash", "zsh is blocked by your organization's policy."],
+    [
+      "bash",
+      'The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules {"permission":"bash","pattern":"git push *","action":"deny"}',
+    ],
+    ["bash", "The user rejected permission to use this specific tool call."],
+  ]) {
+    const view = mount(failed(tool, { command: "fixture" }, error))
+    await settle()
+    assert.equal(view.root.querySelector('[data-slot="message-part-tool-error-message"]')?.textContent, error)
+  }
+
+  const command = mount(
+    failed("bash", { command: 'git commit -m "fix: thing"' }, "Command is blocked by your organization's policy."),
+  )
+  await settle()
+  assert.equal(
+    command.root.querySelector('[data-slot="message-part-tool-error-message"]')?.textContent,
+    "Command is blocked by your organization's policy.",
+  )
 } finally {
   for (const dispose of disposals) dispose()
   await win.happyDOM.cancelAsync()

@@ -98,8 +98,7 @@ class AgentManagerAddAction : ActionGroup(
 
         override fun update(e: AnActionEvent) {
             val hosted = e.project?.service<KiloHostedService>()
-            e.presentation.isEnabled = hosted?.enabled() == true &&
-                !hosted.state.value.repositoryUrl.isNullOrBlank() &&
+            e.presentation.isEnabled = hosted?.canCreateWorkspace() == true &&
                 e.getData(SidePanelKeys.WORKTREE_PANEL) != null
         }
 

@@ -119,7 +119,6 @@ The analytics track usage across different AI models, showing the specific model
 - `anthropic/claude-sonnet-4`
 - `openai/gpt-5`
 - `x-ai/grok-code-fast-1`
-- `mistralai/codestral-2508`
 
 ### User Attribution
 

@@ -747,14 +747,14 @@ class SessionMessageListPanel(
                 question?.hideView()
                 login?.hideView()
                 outcome?.hideView()
-                permission?.show(state.permission)
+                permission?.show(state.permission, model.workspace.automatic(model.app))
             }
             is SessionState.LoginRequired -> {
                 setHiddenQuestionTool(null)
                 question?.hideView()
                 permission?.hideView()
                 outcome?.hideView()
-                login?.show(state.message)
+                login?.show(state.message, state.signedOut)
             }
             is SessionState.Error -> {
                 setHiddenQuestionTool(null)

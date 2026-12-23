@@ -17,12 +17,14 @@ The file tree shows the files in your workspace. In a multi-folder workspace, ch
 
 The tree includes hidden and gitignored files, but excludes the root `.git` directory and stops after 25,000 entries. It doesn't follow directory symlinks.
 
+Right-click a file or folder in the tree for more actions: **Open**, **Open with** (an installed external editor), **Show in Finder** (macOS), **Show in File Explorer** (Windows), or **Show in File Manager** (Linux), **Add to chat** to mention it in the chat, **Copy path** or **Copy relative path**, **Rename…**, and **Delete**. Rename edits the name in place, and open tabs for the file keep any unsaved changes. Delete asks you to confirm, warns if unsaved changes would be lost, and moves the item to the Trash (the Recycle Bin on Windows), so you can restore it from there.
+
 ## Open and edit files
 
 Select a file to open it in the editor with syntax highlighting.
 
 - Notebook (`.ipynb`) files open in a [Notebook](/docs/desktop/features/notebooks) tab (requires sign-in).
-- Markdown (`.md`, `.markdown`, `.mdown`) files open as source. Select {% svgIcon src="/docs/img/desktop/eye.svg" /%} **Show rendered Markdown** for a preview, or {% svgIcon src="/docs/img/desktop/code.svg" /%} **Show Markdown source** to edit. Links to other workspace files are clickable in the preview.
+- Markdown (`.md`, `.markdown`, `.mdown`) files open as source. Select {% svgIcon src="/docs/img/desktop/eye.svg" /%} **Show rendered Markdown** for a preview, or {% svgIcon src="/docs/img/desktop/code.svg" /%} **Show Markdown source** to edit. Links to other workspace files are clickable in the preview. To read the preview full-window, hover a paragraph and select **Read from here**, or press ⌘⇧F (macOS) or Ctrl+Shift+F (Windows/Linux); see [Reading and Saved](/docs/desktop/features/reading).
 - Mermaid (`.mmd`, `.mermaid`) files open as a rendered diagram you can zoom and pan; switch to {% svgIcon src="/docs/img/desktop/code.svg" /%} source to edit them. A file opened at a specific line, such as from a link like `flow.mmd:12`, opens in the source view. Mermaid code blocks in Markdown files render as diagrams in the preview.
 - HTML (`.html`, `.htm`) files open rendered in a [Browser](/docs/desktop/features/browser) tab.
 - Images up to 10 MiB open in a preview you can zoom and pan, like the chat's [Viewer](/docs/desktop/quickstart#pages-and-diagrams-in-replies).
@@ -48,4 +50,4 @@ The agent can also open a file for you directly, jumping to the relevant line.
 
 ## Open in another editor
 
-Prefer your usual editor? Open the current file in a supported external editor, such as VS Code, Cursor, Zed, or a JetBrains IDE. Its command must be available on Desktop's `PATH`. Kilo Desktop remembers your preferred editor for next time.
+Prefer your usual editor? Open the current file in a supported external editor, such as VS Code, Cursor, Zed, or a JetBrains IDE. Kilo Desktop finds editors on your `PATH` and in their standard install locations, including JetBrains Toolbox installs. The menu also lists your file manager (Finder, File Explorer, or Files) to show the file there. Kilo Desktop remembers your preferred editor for next time.

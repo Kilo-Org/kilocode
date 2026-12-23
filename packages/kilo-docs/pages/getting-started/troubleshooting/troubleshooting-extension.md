@@ -1,11 +1,14 @@
 ---
 title: "Troubleshooting IDE Extensions"
-description: "How to capture console logs and report issues with Kilo Code"
+description: "How to capture logs and report issues with Kilo Code"
 ---
 
-# Capturing Console Logs
+# Capturing Logs
 
-Providing console logs helps us pinpoint exactly what's going wrong with your installation, network, or MCP setup. This guide walks you through capturing those logs in your IDE.
+Providing logs helps us pinpoint exactly what's going wrong with your installation, network, or MCP setup. This guide walks you through capturing those logs in your IDE.
+
+{% tabs %}
+{% tab label="VS Code" %}
 
 ## Opening Developer Tools
 
@@ -20,6 +23,19 @@ Once you have the Developer Tools console open:
 2. **Reproduce the issue**: Perform the action that was causing problems
 3. **Check for errors**: Look at the Console tab for error messages (usually shown in red). If you suspect connection issues, also check the **Network** tab
 4. **Copy the logs**: Right-click in the console and select "Save as..." or copy the relevant error messages
+
+{% /tab %}
+{% tab label="JetBrains" %}
+
+## Collecting JetBrains Logs
+
+1. **Reproduce the issue**: Perform the action that was causing problems before collecting logs, so the relevant events are recorded
+2. **Open the log directory**: In your JetBrains IDE, open **Help > Show Log in Explorer** (Windows), **Show Log in Finder** (macOS), or **Show Log in Files** (Linux)
+3. **Collect the logs**: Copy `idea.log`, Kilo's `kilo.log`, and any rotated `kilo.log.*` files from the log directory
+4. **Remove secrets**: Check the logs and remove any API keys, tokens, or other sensitive values before sharing them
+
+{% /tab %}
+{% /tabs %}
 
 ## SQLite database is malformed
 
@@ -73,6 +89,9 @@ pkill -f "kilo serve"
 mv ~/.local/share/kilo ~/.local/share/kilo.bak 2>/dev/null
 mv ~/.config/kilo ~/.config/kilo.bak 2>/dev/null
 mv ~/.cache/kilo ~/.cache/kilo.bak 2>/dev/null
+mv ~/.local/state/kilo ~/.local/state/kilo.bak 2>/dev/null
+mv ~/.local/state/kilo-sandbox-preference ~/.local/state/kilo-sandbox-preference.bak 2>/dev/null
+mv ~/.local/state/kilo-sandbox-policy ~/.local/state/kilo-sandbox-policy.bak 2>/dev/null
 ```
 
 Then reload VS Code or reconnect Remote SSH. Kilo Code recreates these directories the next time it starts.
@@ -105,9 +124,9 @@ If you use Kilo Code with VS Code on WSL and the extension repeatedly disconnect
 
 ## Contact Support
 
-If you're unable to resolve the issue, please inspect the console logs, remove any secrets, and send the logs to **[hi@kilocode.ai](mailto:hi@kilocode.ai)** along with the following:
+If you're unable to resolve the issue, please inspect the logs, remove any secrets, and send the logs to **[hi@kilo.ai](mailto:hi@kilo.ai)** along with the following:
 
-- The error messages from the console
+- The error messages from the logs
 - Steps to reproduce the issue
 - Screenshots or screen recordings of the issue
 - Your IDE and Kilo Code version

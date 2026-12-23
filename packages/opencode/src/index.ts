@@ -1,5 +1,5 @@
 import yargs from "yargs"
-import { hideBin } from "yargs/helpers"
+import { hideBin, Parser } from "yargs/helpers" // kilocode_change - Parser resolves the selected subcommand behind global options
 // kilocode_change - upstream account console intentionally omitted; KiloCli registers `kilo console` for local settings
 import { UI } from "./cli/ui"
 import { TuiThreadCommand } from "./cli/cmd/tui" // kilocode_change - yargs requires the default command builder eagerly
@@ -39,6 +39,25 @@ import {
 // kilocode_change end
 
 const args = hideBin(process.argv)
+
+// kilocode_change start - standing account commands resolve by verb, never by an issuer or wire selector
+const parsed = () =>
+  Parser.detailed(args, {
+    boolean: ["help", "h", "version", "v", "print-logs", "pure"],
+    string: ["log-level"],
+    alias: { help: ["h"], version: ["v"] },
+    configuration: { "populate--": true },
+  }).argv
+const command = () => parsed()._[0]
+if (command() === "account") {
+  // A v1 login after the move would land in a store Kilo v2 doesn't use; help still prints.
+  if (parsed().help !== true) KiloCli.moved()
+  const { runAccount } = await import("@/kilocode/account")
+  const start = args.indexOf("account")
+  process.exit(await runAccount(start === -1 ? args : args.slice(start), "kilo"))
+}
+// kilocode_change end
+
 const metadata = ensureProcessMetadata("main") // kilocode_change - correlate logs across the CLI and TUI worker
 
 if (await KiloCli.runner()) process.exit() // kilocode_change - run persistent process guardians before CLI bootstrap

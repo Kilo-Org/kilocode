@@ -5,6 +5,7 @@ import { NonNegativeInt } from "@opencode-ai/core/schema"
 import { Global } from "@opencode-ai/core/global"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Telemetry } from "@kilocode/kilo-telemetry" // kilocode_change
+import { isKiloAuthKey } from "@opencode-ai/core/kilocode/account-key" // kilocode_change
 
 export const OAUTH_DUMMY_KEY = "kilo-oauth-dummy-key" // kilocode_change
 
@@ -60,21 +61,38 @@ const layer = Layer.effect(
     const all = Effect.fn("Auth.all")(function* () {
       if (process.env.KILO_AUTH_CONTENT) {
         try {
-          return JSON.parse(process.env.KILO_AUTH_CONTENT)
+          const content = JSON.parse(process.env.KILO_AUTH_CONTENT) // kilocode_change
+          if (content && typeof content === "object" && !Array.isArray(content))
+            // kilocode_change
+            return Record.filterMap(content, decodeEntry) // kilocode_change
         } catch (err) {}
       }
 
-      const data = (yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => ({})))) as Record<string, unknown>
-      return Record.filterMap(data, (value) => Result.fromOption(decode(value), () => undefined))
+      const data = (yield* readFile) as Record<string, unknown> // kilocode_change
+      return Record.filterMap(data, decodeEntry) // kilocode_change
     })
 
+    // kilocode_change start
+    const readFile = fsys.readJson(file).pipe(Effect.orElseSucceed(() => ({})))
+    const decodeEntry = (value: unknown, key: string) =>
+      isKiloAuthKey(key) ? Result.fail(undefined) : Result.fromOption(decode(value), () => undefined)
+    const writable = Effect.fn("Auth.writable")(function* () {
+      const current = (yield* readFile) as Record<string, unknown>
+      return { ...Record.filter(current, (_, key) => isKiloAuthKey(key)), ...Record.filterMap(current, decodeEntry) }
+    })
+    // kilocode_change end
+
     const get = Effect.fn("Auth.get")(function* (providerID: string) {
+      if (isKiloAuthKey(providerID)) return undefined // kilocode_change
       return (yield* all())[providerID]
     })
 
     const set = Effect.fn("Auth.set")(function* (key: string, info: Info) {
       const norm = key.replace(/\/+$/, "")
-      const data = yield* all()
+      if (isKiloAuthKey(norm))
+        // kilocode_change
+        return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
+      const data = yield* writable() // kilocode_change
       if (norm !== key) delete data[key]
       delete data[norm + "/"]
       yield* fsys
@@ -84,16 +102,16 @@ const layer = Layer.effect(
 
     const remove = Effect.fn("Auth.remove")(function* (key: string) {
       const norm = key.replace(/\/+$/, "")
-      const data = yield* all()
+      if (isKiloAuthKey(norm))
+        // kilocode_change
+        return yield* new AuthError({ message: "not_available_in_this_mode" }) // kilocode_change
+      const data = yield* writable() // kilocode_change
       delete data[key]
       delete data[norm]
       yield* fsys.writeJson(file, data, 0o600).pipe(Effect.mapError(fail("Failed to write auth data")))
 
-      // kilocode_change start - Track logout and reset telemetry identity for Kilo
-      if (key === "kilo") {
-        yield* Effect.promise(() => Telemetry.updateIdentity(null))
-      }
-      Telemetry.trackAuthLogout(key)
+      // kilocode_change start - do not reattribute a removed Kilo account as personal
+      if (key !== "kilo") Telemetry.trackAuthLogout(key, Telemetry.neutral)
       // kilocode_change end
     })
 
@@ -102,6 +120,6 @@ const layer = Layer.effect(
 )
 
 export const node = LayerNode.make({ service: Service, layer: layer, deps: [FSUtil.node] })
-export const defaultLayer = layer.pipe(Layer.provide(FSUtil.defaultLayer)) // kilocode_change - legacy Kilo runtime compatibility
+export const defaultLayer = layer.pipe(Layer.provide(FSUtil.defaultLayer)) // kilocode_change
 
 export * as Auth from "."

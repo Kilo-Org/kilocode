@@ -5,6 +5,8 @@ import { clearModesCache } from "../api/modes.js"
 import { KILO_API_BASE } from "../api/constants.js"
 import type { KilocodeBalance, KilocodeProfile, KiloPassState } from "../types.js"
 import { buildKiloHeaders } from "../headers.js"
+import { z } from "zod"
+import { CloudSessionReadError, decodeCloudSessionResult } from "../cloud-sessions.js"
 
 export type KiloAuth =
   | { type: "api"; key: string }
@@ -99,6 +101,37 @@ export async function setOrganization(deps: OrganizationDeps, organizationId: st
   return true
 }
 
+const postgresTimestamp = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2})(?::?(\d{2}))?$/
+const date = z.union([z.string(), z.number().finite()])
+  .transform((value) => {
+    if (typeof value === "number") return new Date(value).toJSON()
+    return value.replace(postgresTimestamp, (_match, day: string, time: string, hours: string, minutes = "00") =>
+      `${day}T${time}${hours === "+00" && minutes === "00" ? "Z" : `${hours}:${minutes}`}`,
+    )
+  })
+  .pipe(z.iso.datetime({ offset: true }))
+const cloudSessionsPage = z.object({
+  cliSessions: z.array(z.object({
+    session_id: z.string().min(1),
+    title: z.string().nullish().transform((value) => value ?? null),
+    created_at: date,
+    updated_at: date,
+    version: z.number().int().nullish().transform((value) => value ?? 0),
+  })),
+  // The cursor is opaque: it is sent back to the receiver exactly as received.
+  nextCursor: z
+    .string()
+    .min(1)
+    .nullish()
+    .transform((value) => value ?? null),
+})
+
+export function normalizeCloudSessions(input: unknown) {
+  const page = cloudSessionsPage.safeParse(input)
+  if (!page.success) throw new CloudSessionReadError(422)
+  return page.data
+}
+
 export async function getCloudSessions(token: string, input: CloudSessionsInput) {
   const query: Record<string, unknown> = {}
   if (input.cursor) query.cursor = input.cursor
@@ -118,38 +151,11 @@ export async function getCloudSessions(token: string, input: CloudSessionsInput)
     },
   })
 
-  if (!response.ok) {
-    const text = await response.text()
-    console.error("[Kilo Gateway] cloud-sessions: tRPC request failed", {
-      status: response.status,
-      body: text.slice(0, 500),
-    })
-    throw new GatewayError(`Cloud sessions fetch failed: ${response.status}`, response.status)
+  const data: unknown = await response.json().catch(() => undefined)
+  try {
+    return normalizeCloudSessions(decodeCloudSessionResult({ status: response.status, data }))
+  } catch (error) {
+    if (error instanceof CloudSessionReadError) throw new GatewayError(error.message, error.status)
+    throw error
   }
-
-  const raw = await response.text()
-  const json = JSON.parse(raw)
-  const data = Array.isArray(json) ? json[0]?.result?.data : null
-  const result = data?.json ?? data
-  if (!result) return { cliSessions: [], nextCursor: null }
-
-  const cliSessions = (result.cliSessions ?? []).map((item: any) => ({
-    session_id: item.session_id,
-    title: item.title ?? null,
-    created_at:
-      typeof item.created_at === "string"
-        ? item.created_at
-        : item.created_at
-          ? new Date(item.created_at).toISOString()
-          : new Date().toISOString(),
-    updated_at:
-      typeof item.updated_at === "string"
-        ? item.updated_at
-        : item.updated_at
-          ? new Date(item.updated_at).toISOString()
-          : new Date().toISOString(),
-    version: item.version ?? 0,
-  }))
-
-  return { cliSessions, nextCursor: result.nextCursor ?? null }
 }

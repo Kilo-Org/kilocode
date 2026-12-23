@@ -15,8 +15,9 @@ function findMarkdownFiles(dir: string, baseDir: string = dir): string[] {
     const fullPath = path.join(dir, entry.name)
 
     if (entry.isDirectory()) {
-      // Skip api directory
+      // Skip api directory and unlisted preview sections
       if (entry.name === "api") continue
+      if (dir === baseDir && entry.name === "v2") continue
       files.push(...findMarkdownFiles(fullPath, baseDir))
     } else if (entry.name.endsWith(".md")) {
       files.push(fullPath)

@@ -43,6 +43,16 @@ History and CLI list searches do **not** search message content. To find a strin
 
 Local history actions also let you rename, export, or delete a session. Cloud history can be filtered to **Only this repository**.
 
+Cloud history requires a signed-in Kilo account with access to the sessions. If you are working in an organization, authorize the selected organization when prompted. Cloud sessions load in pages grouped by date. Select **Load more** to fetch the next page.
+
+If a Cloud page fails to load, Kilo shows the failure in the list and keeps any rows already loaded. Temporary failures show **Retry**, which retries the page without discarding the loaded rows. Other failures show an actionable message for the specific cause: sign in to Kilo, reconnect your account or reauthorize the organization, authorize the selected organization, update Kilo for cloud sessions in this mode, note that the account lacks permission to view them, update Kilo or contact support for invalid data, or note that the session is no longer available. Changing accounts, connections, or workspaces reloads the Cloud list and rechecks the repository filter.
+
+### Preview and import cloud sessions in VS Code
+
+Selecting a Cloud session opens a read-only preview of its transcript. Kilo does not create a local session until you send your first message. That first message clones the cloud session into a new local session, imports the full conversation, and sends your message on the local copy. If the account or workspace changes before the import finishes, Kilo shows an error, does not send the message, and restores your draft.
+
+You can also select **Import session** in the History view. Enter a `ses_...` session ID, a Kilo Cloud session URL, or a `kilo import` command. Kilo extracts the session ID and opens its read-only preview. Legacy IDs that contain only a UUID are rejected because they are no longer supported, and invalid input shows a format error.
+
 In Agent Manager, select a worktree before opening **History**. The **Worktree** source is selected by default and lists only sessions assigned to that worktree. When you open a worktree session, Agent Manager returns to its owning worktree. Select **Local** or **Cloud** to view another source.
 
 The History search is a fuzzy title search over the sessions currently loaded into the view. It does not search prompts or agent replies.
@@ -74,6 +84,8 @@ Type `@` in the chat input, select **Past chats**, and search by session title o
 5. Select a result to reopen it.
 
 You can rename or delete local sessions. In Cloud history, enable **Only this repository** to narrow the list.
+
+JetBrains imports a Cloud session into a local session as soon as you open it. If the import fails, the session view shows the error. This differs from VS Code, which previews a Cloud session read-only and clones it locally only on your first message.
 
 The JetBrains History search matches session titles, not chat content.
 
@@ -285,6 +297,6 @@ for (const session of result.data) {
 
 ## Local and cloud sessions
 
-Local sessions live in the SQLite database on the machine where Kilo runs. With VS Code Remote SSH, that means the remote host. Cloud sessions and shared-session copies are separate and are not available through local SQLite queries unless you import them locally.
+Local sessions live in the SQLite database on the machine where Kilo runs. With VS Code Remote SSH, that means the remote host. Cloud sessions and shared-session copies are separate and are not available through local SQLite queries unless you import them locally. In VS Code, previewing a Cloud session does not import it; sending your first message creates the local copy. In JetBrains, opening a Cloud session imports the local copy immediately.
 
 For database corruption or reset procedures, see [Troubleshooting IDE Extensions](/docs/getting-started/troubleshooting/troubleshooting-extension). Resetting the database removes local session history, so back it up before recovery work.

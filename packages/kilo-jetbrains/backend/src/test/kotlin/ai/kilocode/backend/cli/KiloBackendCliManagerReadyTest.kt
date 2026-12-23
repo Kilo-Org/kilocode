@@ -1,6 +1,7 @@
 package ai.kilocode.backend.cli
 
 import ai.kilocode.backend.testing.TestLog
+import ai.kilocode.rpc.dto.KiloCliExit
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -82,8 +83,28 @@ class KiloBackendCliManagerReadyTest {
 
         val err = assertIs<CliServer.State.Error>(state)
         assertEquals("CLI process exited with code 9 before announcing a port", err.message)
+        assertEquals(9, err.code)
         assertContains(err.details.orEmpty(), "bad db")
         assertContains(err.details.orEmpty(), "diag line")
+    }
+
+    @Test
+    fun `moved to v2 exit keeps the exit code and the CLI message`() = runBlocking {
+        val state = awaitReady(
+            stdout = ByteArrayInputStream(ByteArray(0)),
+            stderr = StringBuilder("You've moved to v2, please update"),
+            pwd = "pwd123",
+            timeoutMs = TIMEOUT_MS,
+            alive = { false },
+            pid = { 790L },
+            code = { KiloCliExit.MOVED_TO_V2 },
+            onTimeout = {},
+            diagnostics = { "" },
+        )
+
+        val err = assertIs<CliServer.State.Error>(state)
+        assertEquals(78, err.code)
+        assertEquals("You've moved to v2, please update", err.details)
     }
 
     @Test

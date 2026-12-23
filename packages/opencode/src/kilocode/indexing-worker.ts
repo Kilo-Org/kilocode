@@ -1,7 +1,16 @@
 import type { CodeIndexManager } from "@kilocode/kilo-indexing/engine"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { format } from "node:util"
-import type { Request, Result, Event, Log } from "./indexing-worker-protocol"
+import {
+  decodeError,
+  encodeError,
+  type Request,
+  type Message,
+  type EmbeddingInput,
+  type EmbeddingReply,
+  type EmbeddingResponse,
+  type Log,
+} from "./indexing-worker-protocol"
 import { parseQdrantWarning } from "./indexing-warning"
 
 type Entry = {
@@ -10,11 +19,15 @@ type Entry = {
   telemetry: { dispose(): void }
 }
 
+type Gate = PromiseWithResolvers<EmbeddingResponse | undefined>
+
 const managers = new Map<string, Entry>()
 const context = new AsyncLocalStorage<string>()
 const queues = new Map<string, Promise<void>>()
+const pending = new Map<number, Gate>()
+let next = 0
 
-function send(message: Result | Event) {
+function send(message: Message) {
   postMessage(message)
 }
 
@@ -42,6 +55,14 @@ async function dispose(key: string) {
   await entry.manager.dispose()
 }
 
+function dispatch(request: Extract<Request, { method: "init" }>, input: EmbeddingInput) {
+  const id = next++
+  const gate = Promise.withResolvers<EmbeddingResponse | undefined>()
+  pending.set(id, gate)
+  send({ type: "embedding", id, key: request.key, generation: request.input.generation, ...input })
+  return gate.promise
+}
+
 async function init(request: Extract<Request, { method: "init" }>) {
   await dispose(request.key)
   if (request.input.lancedbPath) process.env.KILO_LANCEDB_PATH = request.input.lancedbPath
@@ -53,6 +74,19 @@ async function init(request: Extract<Request, { method: "init" }>) {
     request.input.directory,
     request.input.root,
     request.input.baselineDirectory,
+    request.input.managed
+      ? {
+          async managed(body, validationTimeoutMs) {
+            const response = await dispatch(request, { body, validationTimeoutMs })
+            if (!response) throw new Error("Managed indexing transport did not return a response.")
+            return new Response(response.body, { status: response.status })
+          },
+        }
+      : {
+          async beforeEmbedding() {
+            await dispatch(request, {})
+          },
+        },
   )
   const progress = manager.onProgressUpdate.on(() => {
     send({ type: "event", key: request.key, event: "status", data: status.normalizeIndexingStatus(manager) })
@@ -83,13 +117,19 @@ async function handle(request: Request) {
 
     await init(request)
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err)
-    send({ type: "result", id: request.id, method: request.method, ok: false, error })
+    send({ type: "result", id: request.id, method: request.method, ok: false, error: encodeError(err) })
   }
 }
 
-onmessage = (event: MessageEvent<Request>) => {
+onmessage = (event: MessageEvent<Request | EmbeddingReply>) => {
   const request = event.data
+  if (request.type === "embedding-reply") {
+    const gate = pending.get(request.id)
+    pending.delete(request.id)
+    if (request.ok) gate?.resolve(request.response)
+    else gate?.reject(decodeError(request.error))
+    return
+  }
   const prior = queues.get(request.key) ?? Promise.resolve()
   const task = prior.then(() => context.run(request.key, () => handle(request)))
   const queued = task.finally(() => {

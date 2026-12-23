@@ -1,6 +1,6 @@
 ---
 title: "Git integration"
-description: "Review your uncommitted changes, commit and open pull requests, pick a branch, and run sessions in a new or existing worktree in Kilo Desktop."
+description: "Review your uncommitted and committed changes, commit and open pull requests, pick a branch, clone a repository into a workspace, and run sessions in a new or existing worktree in Kilo Desktop."
 ---
 
 # Git integration
@@ -9,7 +9,12 @@ Review your changes and manage branches for the chat's workspace without leaving
 
 ## Review changes
 
-The **Changes** tab shows staged, unstaged, and untracked work against the last commit without staging it. Files are labeled with their paths, status icons (added, modified, deleted, or renamed), and added and removed counts. Expand or collapse files with diff lines to review them.
+The **Changes** tab shows your work in one of two modes. Choose the mode from the selector at the top of the tab:
+
+- **Uncommitted** — the default. Shows staged, unstaged, and untracked work against the last commit, without staging it.
+- **Committed** — shows only the commits on the current branch, compared with the branch it was based on, without your uncommitted edits. For a worktree Kilo Desktop created, that's the worktree's base branch; otherwise it's the repository's default branch. On the default branch itself, it compares with the upstream branch, so you can review commits you haven't pushed yet.
+
+Files are labeled with their paths, status icons (added, modified, deleted, or renamed), and added and removed counts. Expand or collapse files with diff lines to review them.
 
 The diff refreshes automatically while the tab is visible, though changes outside watched workspace folders may be missed. Select **Refresh changes** to refresh it manually. In a multi-folder workspace, use the **Workspace folder** picker to choose a folder; you can also search the file tree. Ask the agent to open Changes or select a changed file for you, or press Ctrl+Shift+G to open it yourself.
 
@@ -25,7 +30,7 @@ Hover a file's header for **Copy path**, which copies its path in the repository
 
 The tab also handles the cases where there's nothing to show:
 
-- **No changes** — a clean working tree shows an empty state.
+- **No changes** — a clean working tree shows an empty state. In **Committed** mode, **No committed changes** means the branch has no commits that its base branch doesn't have.
 - **Not a git repository** — offers to [initialize git](#set-up-git-for-a-folder) for the folder.
 - **Diff too large** — Kilo Desktop shows the diff's size and pauses live updates. Select **Show anyway** to load the full diff, or **Reload** to check again.
 
@@ -40,7 +45,7 @@ The commit control in the top toolbar adapts to your branch's state, offering **
 
 Commit and PR text use the preferred model for new chats, or the server default if none is preferred. While an action runs, the button shows its progress (for example *Generating commit message...* or *Creating draft PR...*). If the button is disabled, hover it to see why (for example *Branch is behind its upstream. Pull or rebase first.*). Pushing or committing and pushing to the default branch asks for confirmation.
 
-If a push fails, the error opens in a dialog where you can read the full git output. Select **Fix in chat** to add the error to your chat draft so the agent can help.
+If a commit or push fails, for example because a pre-commit hook rejected it, the error opens in a dialog (**Unable to commit** or **Unable to push**) with the full git output, including hook output. Select **Fix in chat** to add the error to your chat draft without sending it, so the agent can help.
 
 ## Switch and create branches
 
@@ -63,6 +68,15 @@ On the New Session page, next to **Workspace**, the **Use** field sets where a n
 The field shows **Local repository**, **New worktree**, or the name of the worktree you picked. In an open chat, the line under the message box shows **Local** or the worktree's name. Kilo Desktop remembers whether you chose **Local repository** or **New worktree** for each workspace and uses it for that workspace's new sessions, including after a restart. An existing worktree applies only to the session you're starting. Desktop-managed worktrees share storage with the [VS Code extension](/docs/code-with-ai/platforms/vscode)'s Agent Manager, though linking the conversation is best-effort.
 
 When you delete the last session using a worktree, choose **Keep worktree** or **Delete both**. Deleting the worktree can lose uncommitted changes and unpushed commits. A session can also show its pull request; use the PR filter in the session list to find it.
+
+## Clone a repository into a new workspace
+
+Select **New workspace** in the sidebar's workspace filter or on the New Session page, then choose a source:
+
+- **GitHub repository** — lists the repositories your GitHub account can access. Search them, or enter `owner/name` for one that isn't listed. Kilo Desktop lists and clones repositories with the GitHub CLI (`gh`). If it isn't installed, select **Get GitHub CLI**; if it isn't signed in, run `gh auth login` in a terminal. Then select **Check again**. Select **Reload repositories** to refresh the list.
+- **Git URL** — enter an HTTPS or SSH **Repository URL**, such as `git@gitlab.com:owner/repo.git`. Kilo Desktop clones it with your own Git credentials.
+
+Then enter a **Workspace name** (also used as the folder name), choose an **Identity color** and a **Location**, and select **Create workspace**. The location defaults to the last one you used, or your Documents folder. The repository is cloned into a new folder there and opens as the active workspace. If a folder with that name already exists in that location, choose another name or location.
 
 ## Set up git for a folder
 

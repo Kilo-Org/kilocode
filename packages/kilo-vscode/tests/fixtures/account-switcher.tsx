@@ -390,6 +390,175 @@ try {
   assert.equal(trigger().disabled, false, "the next session starts interactive")
   assert.equal(alert(), null, "the next session must not carry the abandoned attempt")
   assert.equal(trigger().textContent?.includes("Org One"), true, "the next session shows its own account")
+
+  const base = profile("org-1", false)
+  const managed: ProfileData = {
+    ...base,
+    policyOrganization: true,
+    balance: { balance: 24.5 },
+    profile: { email: base.profile.email, organizations: base.profile.organizations },
+  }
+  await push({ type: "profileData", data: managed })
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Org One")
+  assert.equal(root.querySelector(".account-switcher-balance")?.textContent, "$24.50")
+  assert.equal(trigger().querySelector(".account-switcher-balance"), null, "balance is separate from the policy scope")
+  await open()
+  const list = root.querySelector('[role="listbox"][aria-label="Organization policy"]')
+  assert(list, "the managed menu must be described as a policy picker")
+  const hint = document.getElementById(list.getAttribute("aria-describedby") ?? "")
+  assert.match(hint?.textContent ?? "", /which Kilo Gateway models are available/)
+  assert.match(hint?.textContent ?? "", /Kilo Gateway uses that organization for requests and billing/)
+  assert.match(hint?.textContent ?? "", /Hosted history stays unchanged/)
+  assert.deepEqual(
+    rows().map((node) => node.querySelector(".account-switcher-item-name")?.textContent),
+    ["Org One", "Org Two"],
+  )
+
+  row("Org Two").click()
+  await settle()
+  const denied = switchPost(switchPosts().length - 1)
+  await push({
+    type: "organizationSwitchResult",
+    requestID: denied.requestID,
+    organizationId: denied.organizationId,
+    ok: false,
+    data: managed,
+    reason: "denied",
+  })
+  assert.match(alert()?.textContent ?? "", /not approved in your browser/)
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Org One")
+
+  retryButton().click()
+  await settle()
+  const cancelled = switchPost(switchPosts().length - 1)
+  await push({
+    type: "organizationSwitchResult",
+    requestID: cancelled.requestID,
+    organizationId: cancelled.organizationId,
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(trigger().disabled, false, "a cancellation must re-enable the managed selector")
+  assert.equal(alert(), null, "cancelling the approval is not a denial")
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Org One")
+
+  // 8. An organization-only account signed in again has no selection yet: it owes a pick, not an unavailable
+  //    account, and one click on its organization switches to it.
+  await push({ type: "profileData", data: { ...managed, currentOrgId: null } })
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Select an organization")
+  assert.equal(trigger().textContent?.includes("Unavailable account"), false)
+  assert.equal(trigger().disabled, false, "the picker stays usable without a selection")
+  await open()
+  assert.deepEqual(
+    rows().map((node) => node.querySelector(".account-switcher-item-name")?.textContent),
+    ["Org One", "Org Two"],
+  )
+  const picks = switchPosts().length
+  row("Org One").click()
+  await settle()
+  assert.equal(switchPosts().length, picks + 1, "one click on the organization posts the switch")
+  assert.equal(switchPost(picks).organizationId, "org-1")
+
+  // 9. A switch waiting on a device code shows it inline: Open Browser reopens the prefilled page and Cancel ends
+  //    exactly this request, which then settles as cancelled.
+  const waiting = switchPost(picks)
+  const card = () => root.querySelector(".org-device-challenge")
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: "another-request",
+    organizationId: "org-1",
+    kind: "device",
+    url: "https://kilo.test/device",
+    code: "WRONG-CODE",
+    expiresAt: Date.now() + 60_000,
+  })
+  assert.equal(card(), null, "a challenge for another request must not show")
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: waiting.requestID,
+    organizationId: "org-1",
+    kind: "device",
+    url: "https://kilo.test/device",
+    completeUrl: "https://kilo.test/device#user_code=BCDF-GHJK",
+    code: "BCDF-GHJK",
+    expiresAt: Date.now() + 90_000,
+  })
+  assert.equal(root.querySelector(".org-device-challenge-code")?.textContent, "BCDF-GHJK")
+  assert.match(root.querySelector(".org-device-challenge-expiry")?.textContent ?? "", /1:(29|30)/)
+  assert.equal(trigger().disabled, true, "the selector stays locked while the code is pending")
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-open")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "openExternal", url: "https://kilo.test/device#user_code=BCDF-GHJK" })
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-cancel")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "cancelOrganizationSwitch", requestID: waiting.requestID })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: waiting.requestID,
+    organizationId: "org-1",
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(card(), null, "the code leaves once the switch settles")
+  assert.equal(trigger().disabled, false, "a cancelled code re-enables the selector")
+  assert.equal(alert(), null, "cancelling is not a failure")
+
+  // 9b. A local browser challenge shows status, Open Browser, and Cancel with no device code.
+  await open()
+  row("Org One").click()
+  await settle()
+  const browserPending = switchPost(switchPosts().length - 1)
+  await push({
+    type: "organizationSwitchChallenge",
+    requestID: browserPending.requestID,
+    organizationId: "org-1",
+    kind: "browser",
+    url: "https://kilo.test/authorize",
+  })
+  assert.notEqual(card(), null)
+  assert.equal(root.querySelector(".org-device-challenge-code"), null)
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-open")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "openExternal", url: "https://kilo.test/authorize" })
+  root.querySelector<HTMLButtonElement>(".org-device-challenge-cancel")?.click()
+  await settle()
+  assert.deepEqual(posted.at(-1), { type: "cancelOrganizationSwitch", requestID: browserPending.requestID })
+  await push({
+    type: "organizationSwitchResult",
+    requestID: browserPending.requestID,
+    organizationId: "org-1",
+    ok: false,
+    data: null,
+    cancelled: true,
+  })
+  assert.equal(card(), null)
+  assert.equal(trigger().disabled, false)
+
+  // 10. Known refusals name what happened and what to do, never the generic policy failure.
+  for (const [reason, retryAfterSeconds, text] of [
+    ["browser_unavailable", undefined, /could not open a browser/],
+    ["rate_limited", 30, /Try again in 30 seconds/],
+    ["account_busy", undefined, /Another Kilo account change is in progress/],
+    ["revocation_pending", undefined, /Sign out of Kilo to finish/],
+  ] as const) {
+    await open()
+    row("Org One").click()
+    await settle()
+    const refused = switchPost(switchPosts().length - 1)
+    await push({
+      type: "organizationSwitchResult",
+      requestID: refused.requestID,
+      organizationId: "org-1",
+      ok: false,
+      data: null,
+      reason,
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+    })
+    assert.match(alert()?.textContent ?? "", text, reason)
+    assert.doesNotMatch(alert()?.textContent ?? "", /Could not confirm the organization policy change/, reason)
+  }
 } finally {
   dispose()
   root.remove()

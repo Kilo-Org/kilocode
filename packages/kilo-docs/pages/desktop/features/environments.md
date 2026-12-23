@@ -5,7 +5,7 @@ description: "Create, import, and manage conda environments and their packages f
 
 # Conda environments
 
-Manage conda environments and their packages from within the app, so you can set up the Python environment your work needs without dropping to a separate terminal. You'll find **Conda Environments** in [Settings](/docs/desktop/settings/general#conda-environments), under **General**.
+Manage conda environments and their packages from within the app, so you can set up the Python environment your work needs without dropping to a separate terminal. You'll find **Conda Environments** in [Settings](/docs/desktop/settings/general#conda-environments).
 
 {% callout type="info" %}
 Conda environments require a [Kilo account](/docs/desktop/settings/general#account). Sign in to create and manage them.
@@ -52,6 +52,26 @@ The agent can also add or remove conda channels for you, but only named channels
 
 Conda needs at least one channel to install from. An empty selection in the **Channels** control can fall back to your configured channels. If none are configured or supplied, the install fails with *No conda channels are configured, so there is nothing to install from.* Select a channel, ask the agent to use Anaconda's `defaults` channel, or add one to your conda settings.
 
+If your organization's package policy blocks a package, Kilo Desktop says so instead of reporting a generic failure. It lists each blocked package and version, the policy and organization, and the reason the policy gives. Choose a different version or package, or ask your organization's administrator. **Dependency conflict under your organization's policy** means the policy may have removed a package the change depends on.
+
+Some channels need an Anaconda account. If you're signed out, or your account can't use a channel, select **Sign in to Anaconda** in the error and try again. If you're signed in and still refused, your sign-in may have expired or your account may not have access; ask your organization's administrator.
+
+The same explanations appear in the chat when an install the agent runs is blocked, as a card with **Sign in to Anaconda** when signing in would help. The agent doesn't try to get around a policy by switching channels or installing with pip.
+
+Kilo Desktop's bundled conda sets `ssl_verify: truststore` in its `condarc.d` directory so conda trusts the certificates in your operating system's certificate store. Installs therefore work on networks that inspect HTTPS traffic once your organization's certificate is installed there. User-level `ssl_verify` settings in `~/.condarc`, through `CONDARC`, or through `CONDA_SSL_VERIFY` still take precedence over Desktop's default.
+
+{% callout type="warning" %}
+Because the bundled conda's `condarc.d` directory ranks above system-wide conda configuration directories (`/etc/conda` on macOS and Linux, `C:\ProgramData\conda` on Windows), Desktop's OS truststore default overrides machine-wide `ssl_verify` settings without notice. For example, it can replace a pinned CA bundle with every root certificate in the operating system's certificate store.
+{% /callout %}
+
+To keep a machine-wide `ssl_verify` setting, administrators can mark it final with `#!final`, for example:
+
+```yaml
+ssl_verify: /path/to/ca.pem  #!final
+```
+
+Alternatively, configure `ssl_verify` per user in `~/.condarc`, through `CONDARC` (a file named `.condarc`, `condarc`, or ending in `.yml` or `.yaml`), or through `CONDA_SSL_VERIFY`.
+
 ## Browse your conda environments
 
 The page lists existing conda environments by **name** and **prefix** (the full path on disk). Search by name or path and sort the list. Named environments have an {% svgIcon src="/docs/img/desktop/ellipsis.svg" /%} actions menu for **Clone** or **Delete**. Deleting an environment is irreversible. Select a row to work with its packages.
@@ -92,11 +112,19 @@ From an open environment, select **Add packages**. Search for a package and pick
 
 Review the **Dependency changes** preview for upgrades, downgrades, additions, removals, or rebuilds. Select **Install *N* packages** when available to apply the changes. A long-running install can be sent to **Run in background** so you can keep working.
 
+## Install packages from a link
+
+Some web pages offer a link that opens Kilo Desktop to install one or more conda packages. Kilo Desktop shows the packages (**Install *N* packages**) and asks where to install them: **Create new environment** or an existing environment. It then opens Create environment or Add packages with the packages selected, so you can review them before installing.
+
+If the link names a channel that isn't in your conda settings, Kilo Desktop asks first (**Channel not configured**). **Install once** uses the channel for this install only; **Add & install** also adds it to your conda channels. Packages can run scripts while they install, so only install from channels you trust.
+
 ## Choose a channel
 
-When you select packages, you choose which channels they install from with the {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} **Channels** control:
+When you select packages, you choose which channels they install from with the {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} **Channels** control. It offers the channels configured in your conda settings, in their configured order, and all of them are selected by default. Anaconda's channels are shown as **Anaconda** (**Main**).
 
-- **conda-forge** — community-maintained, open-source.
+If no channels are configured, it offers:
+
 - **Anaconda** (**Main**) — secure, vetted packages hosted by Anaconda.
+- **conda-forge** — community-maintained, open-source.
 
-Eligible custom channels from your conda settings are listed too; recognized Anaconda channels are grouped under **Anaconda**. Offered channels are selected by default. Review your sources before installing packages.
+When more than one selected channel has a package, conda installs it from the channel listed first. Turning a channel off and on again keeps its place. If Kilo Desktop can't read your channels, the dialog says *Couldn't load your conda channels* with **Try again**. Review your sources before installing packages.

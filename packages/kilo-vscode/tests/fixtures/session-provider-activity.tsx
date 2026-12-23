@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
+import type { UiI18nParams } from "@kilocode/kilo-ui/context"
 import { Window } from "happy-dom"
+import { handleImportAndSend, type CloudSessionContext } from "../../src/kilo-provider/handlers/cloud-session"
+import { parseMessageFiles } from "../../src/kilo-provider/message-files"
 import type { ModelSelection, WebviewMessage } from "../../webview-ui/src/types/messages"
 
 const window = new Window({ url: "http://localhost" })
@@ -70,7 +73,7 @@ const { PromptInput } = await import("../../webview-ui/src/components/chat/Promp
 const { IndexingProvider } = await import("../../webview-ui/src/context/indexing")
 const { MemoryProvider } = await import("../../webview-ui/src/context/memory")
 const { SpeechToTextModelsProvider } = await import("../../webview-ui/src/context/speech-to-text-models")
-const { drafts, imageDrafts, reviewDrafts, browserDrafts, savePromptDraft } = await import(
+const { drafts, imageDrafts, reviewDrafts, browserDrafts, contextDrafts, savePromptDraft } = await import(
   "../../webview-ui/src/utils/draft-store"
 )
 
@@ -99,11 +102,15 @@ const config = {
   saveConfig: () => {},
   discardConfig: () => {},
 }
+const warnings: (UiI18nParams | undefined)[] = []
 const language = {
   locale: () => "en",
   setLocale: () => {},
   userOverride: () => "",
-  t: (key: string) => key,
+  t: (key: string, params?: UiI18nParams) => {
+    if (key === "dialog.model.selectedUnavailable") warnings.push(params)
+    return key
+  },
 }
 
 const ref = { value: undefined as ReturnType<typeof useSession> | undefined }
@@ -646,6 +653,7 @@ try {
   assert.deepEqual(writes(), remembered)
   value.selectVariant(undefined, "selection")
   const captured = value.submission("selection")
+  assert(captured)
   assert.deepEqual(captured.model, recommended)
   assert.equal(captured.variant, "")
   assert(update.value)
@@ -715,8 +723,10 @@ try {
   assert(command?.type === "sendCommand")
   assert.equal(command.providerID, recommended.providerID)
   assert.equal(command.modelID, recommended.modelID)
-  assert.equal(command.agent, value.submission("selection").agent)
-  assert.equal(command.variant, value.submission("selection").variant)
+  const settings = value.submission("selection")
+  assert(settings)
+  assert.equal(command.agent, settings.agent)
+  assert.equal(command.variant, settings.variant)
   value.setCurrentSessionID("cloud:preview")
   assert.equal(value.sendMessage("cloud effective model"), true)
   const cloud = requests().at(-1)
@@ -1237,6 +1247,110 @@ try {
       assert.equal(imageDrafts.has(scope), !success)
       assert.equal(value.submitting(), false)
     }
+  }
+  {
+    await seed("Continue from the cloud preview", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    assert.equal(input().value, "")
+    let imports = 0
+    const client = {
+      kilo: {
+        cloud: {
+          session: {
+            import: async () => {
+              imports++
+              return { error: { error: "unavailable" }, response: { status: 503 } }
+            },
+          },
+        },
+      },
+    } as unknown as CloudSessionContext["client"]
+    await handleImportAndSend(
+      {
+        client,
+        current: () => true,
+        currentSession: null,
+        trackedSessionIds: new Set(),
+        connectionService: { recordMessageSessionId: () => {} },
+        postMessage: (message) => post(structuredClone(message)),
+        getWorkspaceDirectory: () => "/test",
+        gatherEditorContext: async () => ({}),
+      },
+      request.cloudSessionId,
+      request.text,
+      request.messageID,
+      request.providerID,
+      request.modelID,
+      request.agent,
+      request.variant,
+      parseMessageFiles(request.files),
+    )
+    await settle()
+    assert.equal(imports, 1)
+    assert.equal(value.currentSessionID(), "cloud:preview")
+    assert.equal(input().value, "Continue from the cloud preview")
+    assert(host.querySelector(`img[src="${image.dataUrl}"]`))
+  }
+  {
+    await seed("Continue after switching away", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    savePromptDraft("acceptance:session:other-composer", "Other conversation draft", [], [])
+    value.setCurrentSessionID("other-composer")
+    await settle()
+    assert.equal(input().value, "Other conversation draft")
+    await emit({
+      type: "sendMessageFailed",
+      error: "The account or workspace changed. Your message was not sent.",
+      text: request.text,
+      sessionID: "cloud:preview",
+      messageID: request.messageID,
+      files: request.files,
+    })
+    assert.equal(input().value, "Other conversation draft")
+    assert.equal(drafts.get("acceptance:session:cloud:preview"), "Continue after switching away")
+    assert.deepEqual(
+      imageDrafts.get("acceptance:session:cloud:preview")?.map((item) => item.dataUrl),
+      [image.dataUrl],
+    )
+    value.setCurrentSessionID("cloud:preview")
+    await settle()
+    assert.equal(input().value, "Continue after switching away")
+  }
+  {
+    await seed("Late failure must not win", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    value.setCurrentSessionID("other-composer")
+    await settle()
+    const cloudKey = "acceptance:session:cloud:preview"
+    const failure = {
+      type: "sendMessageFailed",
+      error: "The account or workspace changed. Your message was not sent.",
+      text: request.text,
+      sessionID: "cloud:preview",
+      messageID: request.messageID,
+      files: request.files,
+    }
+    savePromptDraft(cloudKey, "Newer cloud draft", [], [])
+    await emit(failure)
+    assert.equal(drafts.get(cloudKey), "Newer cloud draft")
+    assert.equal(imageDrafts.get(cloudKey)?.length ?? 0, 0)
+
+    const context = { id: "context", filePath: "/test/file.ts", startLine: 1, endLine: 2, text: "const kept = true" }
+    savePromptDraft(cloudKey, "", [], [], 0, [], [context])
+    assert.deepEqual(contextDrafts.get(cloudKey), [context])
+    await emit(failure)
+    assert.equal(drafts.get(cloudKey) ?? "", "")
+    assert.deepEqual(contextDrafts.get(cloudKey), [context])
+    assert.equal(imageDrafts.get(cloudKey)?.length ?? 0, 0)
   }
   for (const success of [false, true]) {
     for (const cancel of ["button", "escape"] as const) {
@@ -2309,7 +2423,7 @@ try {
     assert.equal(instance.currentVariant("pending:default-one"), undefined)
     instance.selectVariant("high", "pending:default-two")
     assert.equal(instance.currentVariant("pending:default-one"), undefined)
-    assert.equal(instance.submission("pending:default-one").variant, "")
+    assert.equal(instance.submission("pending:default-one")?.variant, "")
     assert.equal(instance.currentVariant("pending:default-two"), "high")
     untrack()
   }
@@ -2507,6 +2621,79 @@ try {
     assert.deepEqual(unwrap(value.allMessages()[sid]), messages)
     assert.equal(Object.keys(value.allMessages()).length, size + 1, "Only the promoted session cache should remain")
     await emit({ type: "sessionCommandCompleted", messageID: request.messageID })
+  }
+
+  {
+    const kilo = { providerID: "kilo", modelID: "openai/gpt-5" }
+    const openai = { providerID: "openai", modelID: "gpt-5" }
+    const id = "ses_same-display-model"
+    const name = "GPT-5"
+    const refresh = (status: "connected" | "disconnected" | "missing" = "connected") =>
+      emit({
+        type: "providersLoaded",
+        organizationId: "org-a",
+        providers: {
+          kilo: { id: "kilo", name: "Kilo", models: { [kilo.modelID]: { id: kilo.modelID, name } } },
+          openai: {
+            id: "openai",
+            name: "OpenAI",
+            models: status === "missing" ? {} : { [openai.modelID]: { id: openai.modelID, name } },
+          },
+        },
+        connected: status === "disconnected" ? ["kilo"] : ["kilo", "openai"],
+        defaults: { kilo: kilo.modelID },
+        defaultSelection: kilo,
+        authMethods: {},
+        authStates: {},
+      })
+    const dispatch = (pick: ModelSelection) => {
+      choice(value.selected(), pick)
+      const before = requests().length
+      assert.equal(value.sendMessage("send with selected provider"), true)
+      assert.equal(value.sendCommand("review", ""), true)
+      const [prompt, command] = requests().slice(before)
+      assert(prompt?.type === "sendMessage" && command?.type === "sendCommand")
+      for (const request of [prompt, command]) {
+        assert.equal(request.providerID, pick.providerID)
+        assert.equal(request.modelID, pick.modelID)
+      }
+    }
+
+    await refresh()
+    value.setCurrentSessionID(id)
+    for (const pick of [kilo, openai]) {
+      value.selectModel(pick.providerID, pick.modelID)
+      dispatch(pick)
+      await emit({ type: "providersLoading" })
+      await refresh()
+      dispatch(pick)
+    }
+
+    for (const status of ["disconnected", "missing"] as const) {
+      await refresh(status)
+      const count = sent.length
+      const notices = warnings.length
+      update.value("worktree", "project", id)
+      assert.equal(sent.length, count, `Update from base must not dispatch when OpenAI is ${status}`)
+      assert.deepEqual(warnings.slice(notices), [
+        { model: status === "missing" ? openai.modelID : name, provider: "OpenAI" },
+      ])
+      const before = requests().length
+      const prompt = value.sendMessage("do not fall back to Kilo")
+      const command = value.sendCommand("review", "do not fall back to Kilo")
+      assert.equal(requests().length, before, `Unavailable OpenAI model (${status}) must not dispatch`)
+      assert.equal(prompt, false)
+      assert.equal(command, false)
+      choice(value.selected(), openai)
+    }
+
+    await refresh()
+    dispatch(openai)
+    update.value("worktree", "project", id)
+    const request = sent.at(-1)
+    assert(request?.type === "agentManager.updateFromBase" && request.model)
+    assert.equal(request.sessionId, id)
+    choice(request.model, openai)
   }
   assert.deepEqual(failures, [])
 } finally {

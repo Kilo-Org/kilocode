@@ -175,6 +175,9 @@ This documentation site is maintained with AI assistance. When reviewing or edit
 - Verify technical accuracy manually
 - Ensure examples actually work
 - Check that terminology is consistent
+- Explain why a flag or option is needed, not just that it exists
+- Link the relevant reference documentation when describing platform-specific actions or shortcuts so the mapping is obvious
+- State which plans and billing periods a fee applies to, including whether it covers annual plans, renewals, or only new monthly purchases
 - Don't accept generated content without review
 
 ## Terminology

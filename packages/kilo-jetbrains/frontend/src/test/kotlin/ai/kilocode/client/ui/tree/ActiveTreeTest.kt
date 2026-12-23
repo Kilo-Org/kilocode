@@ -617,7 +617,8 @@ class ActiveTreeTest : BasePlatformTestCase() {
         val child = view.hierarchy.entries.getValue("a")
         assertEquals("first", view.pickable(body(view, "first")))
 
-        view.over("first", body(view, "c"))
+        val point = body(view, "d")
+        repeat(2) { view.over("first", point) }
 
         assertEquals(listOf("second", "first"), keys(view.hierarchy.root))
         assertEquals(listOf("a", "b"), keys(first))

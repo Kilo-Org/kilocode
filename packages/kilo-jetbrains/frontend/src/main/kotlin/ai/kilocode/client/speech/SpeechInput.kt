@@ -65,6 +65,12 @@ internal class SpeechInput(
     }
 
     @RequiresEdt
+    fun peak(): Float {
+        if (state != SpeechInputState.RECORDING) return 0f
+        return id?.let(capture::peak) ?: 0f
+    }
+
+    @RequiresEdt
     fun start() {
         if (state != SpeechInputState.IDLE) return
         cap = null

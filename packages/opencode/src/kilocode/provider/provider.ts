@@ -26,9 +26,6 @@ import {
   vertexEndpointDerived,
 } from "@opencode-ai/core/kilocode/provider-endpoint"
 import type { Provider } from "@/provider/provider"
-import type { Auth } from "@/auth"
-import type { Config } from "@/config/config"
-import { organization, token } from "./catalog"
 
 /** Default timeout (ms) for provider HTTP requests (connection phase). */
 export const REQUEST_TIMEOUT_MS = 300_000 // 5 minutes
@@ -172,24 +169,6 @@ function shouldUseCopilotResponsesApi(modelID: string): boolean {
 
 function useLanguageModel(sdk: any) {
   return sdk.responses === undefined && sdk.chat === undefined
-}
-
-export function patchKiloProviderPrivacy(provider: { options?: Record<string, any> } | undefined, config: any) {
-  if (!provider || config.hide_prompt_training_models !== true) return
-  provider.options = { ...provider.options, dataCollection: "deny" }
-}
-
-export function patchKiloProviderAuth(
-  provider: Provider.Info | undefined,
-  config: Config.Info,
-  info: Auth.Info | undefined,
-) {
-  if (!provider) return
-  const options = config.provider?.kilo?.options
-  const key = token(options, info)
-  const org = organization(options, info)
-  if (key !== undefined) provider.options.kilocodeToken = key
-  if (org !== undefined) provider.options.kilocodeOrganizationId = org
 }
 
 export function publicKiloProvider(provider: Provider.Info): Provider.Info {
@@ -344,20 +323,14 @@ export function kiloSmallModelPriority(providerID: string): string[] | undefined
 }
 
 /**
- * True when the user has kilo credentials: a KILO_API_KEY env var, a stored
- * auth entry, or an apiKey in the kilo provider config. Mirrors the hasKey
- * check in the kilo custom loader. The kilo provider is autoloaded with an
- * anonymous key even without credentials, so this gates the cloud
- * kilo-auto/small fallback to users who can actually reach it.
+ * Kilo credentials come only from the managed account. No environment variable, stored auth entry or provider
+ * config key is treated as a Kilo credential.
  */
 export function hasKiloCredentials(
-  cfg: { provider?: Record<string, { options?: { apiKey?: string } } | null> },
-  auth: unknown,
-  env: Record<string, string | undefined>,
+  _cfg: { provider?: Record<string, { options?: { apiKey?: string } } | null> },
+  _auth: unknown,
+  _env: Record<string, string | undefined>,
 ) {
-  if (env.KILO_API_KEY) return true
-  if (auth) return true
-  if (cfg.provider?.["kilo"]?.options?.apiKey) return true
   return false
 }
 

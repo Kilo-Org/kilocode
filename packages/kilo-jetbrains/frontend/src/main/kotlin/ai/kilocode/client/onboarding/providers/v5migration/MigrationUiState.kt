@@ -24,7 +24,6 @@ data class MigrationAutoApprovalUiSelections(
 data class MigrationSettingsUiSelections(
     val autoApproval: MigrationAutoApprovalUiSelections = MigrationAutoApprovalUiSelections(),
     val language: Boolean = false,
-    val autocomplete: Boolean = false,
 )
 
 data class MigrationUiSelections(

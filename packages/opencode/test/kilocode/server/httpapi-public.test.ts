@@ -86,6 +86,11 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       },
       {
         method: "get" as const,
+        path: SessionHostPaths.workspaceRepositoryCatalog,
+        id: "sessionHost.listWorkspaceRepositoryCatalog",
+      },
+      {
+        method: "get" as const,
         path: SessionHostPaths.workspaceProfiles,
         id: "sessionHost.listWorkspaceProfiles",
       },
@@ -212,7 +217,8 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
     })
     const sibling = schemas.SessionHostWorkspaceSessionStartBody
-    expect(sibling?.properties).toBeDefined()
+    expect(sibling?.properties?.personal).toMatchObject({ type: "boolean", enum: [true] })
+    expect(sibling?.required).not.toContain("personal")
     expect(sibling?.properties).not.toHaveProperty("integrationID")
     expect(sibling?.properties).not.toHaveProperty("additionalRepositoryIDs")
   })
@@ -610,7 +616,16 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       return body?.content?.["application/json"]?.schema
     }
 
-    const profile = response(KiloGatewayPaths.profile)?.properties
+    const context = {
+      clientContext: { $ref: "#/components/schemas/KiloClientContext" },
+      workDenied: { $ref: "#/components/schemas/KiloWorkDenied" },
+    }
+    const schema = response(KiloGatewayPaths.profile)
+    const profile = schema?.properties
+    expect(profile?.clientContext).toEqual(context.clientContext)
+    expect(profile?.workDenied).toEqual(context.workDenied)
+    expect(schema?.required).not.toContain("clientContext")
+    expect(schema?.required).not.toContain("workDenied")
     expect(profile?.balance).toEqual({ anyOf: [expect.objectContaining({ type: "object" }), { type: "null" }] })
     expect(profile?.kiloPass).toEqual({ anyOf: [expect.objectContaining({ type: "object" }), { type: "null" }] })
     expect(profile?.profile?.properties?.selectedOrganizationId).toEqual({ type: "string" })
@@ -619,12 +634,21 @@ describe("Kilo PublicApi OpenAPI contract", () => {
     expect(pass?.nextBillingAt).toEqual({ anyOf: [{ type: "string" }, { type: "null" }] })
     expect(profile?.currentOrgId).toEqual({ anyOf: [{ type: "string" }, { type: "null" }] })
 
-    const auth = response(KiloGatewayPaths.authStatus)?.properties
-    expect(auth).toEqual({
+    const auth = response(KiloGatewayPaths.authStatus)
+    const { uts, ...fields } = auth?.properties ?? {}
+    expect(fields).toEqual({
       authenticated: { type: "boolean" },
       type: { type: "string", enum: ["api", "oauth"] },
       organizationId: { type: "string" },
+      legacyAccount: { type: "boolean" },
+      ...context,
     })
+    expect(auth?.required).toEqual(["authenticated"])
+    expect(uts?.anyOf?.map((variant) => variant.properties?.state?.enum?.[0])).toEqual([
+      "pending", "signed_in", "signed_out", "failed",
+    ])
+    expect(uts?.anyOf?.[1]?.properties?.displayName).toEqual({ type: "string" })
+    expect(uts?.anyOf?.[3]?.properties?.reason?.enum).toContain("revocation_pending")
 
     const sessions = response(KiloGatewayPaths.cloudSessions)?.properties
     expect(sessions?.cliSessions?.items?.properties?.title).toEqual({

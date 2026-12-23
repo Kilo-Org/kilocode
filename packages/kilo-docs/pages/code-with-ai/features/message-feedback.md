@@ -43,9 +43,10 @@ Your feedback is the most direct way to tell us what's working and what isn't. W
 
 When you rate a response, here's what gets sent:
 
-- That you rated a response thumbs up or thumbs down.
+- The rating itself: thumbs up, thumbs down, or cleared, along with the previous rating when you change or clear it.
 - The provider and model ID that produced the response (for example, `anthropic` and `claude-sonnet-4-5`).
-- For responses that came through Kilo Gateway, the request ID so we can match the rating back to the session.
+- The model variant, when one was used.
+- For responses that came through Kilo Gateway, the session ID, message ID, and parent message ID so we can match the rating back to the response.
 
 No further information is included in the rating feedback. For more information on telemetry, see [PRIVACY.md](https://github.com/Kilo-Org/kilocode/blob/main/PRIVACY.md).
 

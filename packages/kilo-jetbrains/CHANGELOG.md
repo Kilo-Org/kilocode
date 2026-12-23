@@ -1,5 +1,109 @@
 # Changelog
 
+## 7.11.0
+
+### Minor Changes
+
+- [#17483](https://github.com/Kilo-Org/kilocode/pull/17483) [`c3746bf`](https://github.com/Kilo-Org/kilocode/commit/c3746bf166ef063e99ecab92611254f13524620e) - Show organization restrictions in JetBrains settings and chat, and require one-time approval for managed tool requests, including after reconnecting.
+
+- [#17266](https://github.com/Kilo-Org/kilocode/pull/17266) [`363e4e1`](https://github.com/Kilo-Org/kilocode/commit/363e4e1e7eebad6a7b2834f735e5c0b8709956f6) Thanks [@fpliger](https://github.com/fpliger)! - Stop Kilo v1 once Kilo v2 has taken over the machine, with a "You've moved to v2, please update" message and a link to the steps for going back to v1.
+
+### Patch Changes
+
+- [#17344](https://github.com/Kilo-Org/kilocode/pull/17344) [`b36972f`](https://github.com/Kilo-Org/kilocode/commit/b36972ffe7524da4ab2bd8461d784e926e84b866) - Let Cloud workspace creation reauthorize a selected organization when its hosted-session access expires.
+
+- [#17327](https://github.com/Kilo-Org/kilocode/pull/17327) [`9487c70`](https://github.com/Kilo-Org/kilocode/commit/9487c70231df0e5e4454296116e680ccb755f4ff) - Expand chat toolbar popups to show all items, cap them at two-thirds of the IDE frame, and hide completed to-do progress when a new prompt starts.
+
+- [#17506](https://github.com/Kilo-Org/kilocode/pull/17506) [`12a37d5`](https://github.com/Kilo-Org/kilocode/commit/12a37d5f8fe4e63721163e5ff5d5ecf3580cd321) - Keep the New Cloud Workspace connection banner visible while loading and when connected, keep the account switcher aligned beside connection messages during loading, warnings, and errors, require an organization to be selected when policy disables personal access before loading profiles or creating workspaces, gate creation until saved profile and additional-repository preferences are applied, remember those preferences for the next workspace, show Cloud workspace startup status as standard progress in the Agent Manager, and style the additional-repositories Reset and Load more actions as toolbar text buttons.
+
+- [#17506](https://github.com/Kilo-Org/kilocode/pull/17506) [`9b12723`](https://github.com/Kilo-Org/kilocode/commit/9b127234d0eaedb6fc621fb4157eeffc4f07f2be) - Show a `public` hint for public repositories in the Cloud workspace repository picker instead of lock icons, and open the active personal or organization profile settings from the Manage profiles link.
+
+- [#17498](https://github.com/Kilo-Org/kilocode/pull/17498) [`c08acc1`](https://github.com/Kilo-Org/kilocode/commit/c08acc16dc941ad73917de07d6f648f2705cfac7) - Show the active to-do title in the JetBrains chat toolbar only while the session is working, so a finished session with unfinished items keeps the progress ring and count without reading as live work.
+
+## 7.9.4
+
+### Patch Changes
+
+- [#17283](https://github.com/Kilo-Org/kilocode/pull/17283) [`37c41e3`](https://github.com/Kilo-Org/kilocode/commit/37c41e33a65578c2d701c3ea176590f606ec2c42) - Move background agents and to-do progress to the chat toolbar and open their details in native IntelliJ popups.
+
+## 7.10.0
+
+### Minor Changes
+
+- [#16879](https://github.com/Kilo-Org/kilocode/pull/16879) [`7f3e8bf`](https://github.com/Kilo-Org/kilocode/commit/7f3e8bf955a6c879fe049ccab0ef2067f529e94c) - Add a Copy Link Address action to the JetBrains chat context menu when right-clicking a Markdown link.
+
+### Patch Changes
+
+- [#16879](https://github.com/Kilo-Org/kilocode/pull/16879) [`7f3e8bf`](https://github.com/Kilo-Org/kilocode/commit/7f3e8bf955a6c879fe049ccab0ef2067f529e94c) - Prevent opening chat links when invoking their context menu.
+
+- [#17219](https://github.com/Kilo-Org/kilocode/pull/17219) [`f7d336c`](https://github.com/Kilo-Org/kilocode/commit/f7d336c342d41f31b7780124d162ce97f0228f67) - Prevent valid managed-account profile metadata from blocking JetBrains plugin startup.
+
+- [#17196](https://github.com/Kilo-Org/kilocode/pull/17196) [`58fc5fb`](https://github.com/Kilo-Org/kilocode/commit/58fc5fb27a6a36487a3d904ebadc6b3b09cf7bd4) - Deleting a worktree in the JetBrains Agent Manager no longer reloads the app or interrupts agents running in other worktrees.
+
+## 7.9.0
+
+### Minor Changes
+
+- [#16701](https://github.com/Kilo-Org/kilocode/pull/16701) [`20edb8b`](https://github.com/Kilo-Org/kilocode/commit/20edb8b4cd2dd326bb2e8bf73be834e1b959b92c) - Select additional GitHub repositories from a searchable badge dropdown when creating an organization Cloud workspace in JetBrains. The project repository stays fixed as the primary. Open Cloud profile management from the same dialog.
+
+- [#16786](https://github.com/Kilo-Org/kilocode/pull/16786) [`877567e`](https://github.com/Kilo-Org/kilocode/commit/877567e5944141d6ca6e1a71dd196b9a26545425) - See a live waveform and stop button while recording a voice prompt, followed by a transcription status. Hover over Stop to see the keyboard shortcut. The voice banner returns after a connection banner clears if recording or transcription is still active.
+
+- [#16560](https://github.com/Kilo-Org/kilocode/pull/16560) [`0dafc32`](https://github.com/Kilo-Org/kilocode/commit/0dafc3233ee9a381f55a6f9ea80205bf6b5ae216) - Run IntelliJ Shell Script and Compound configurations from Agent Manager worktrees. Shell scripts use the Run tool window so you can view output and stop processes without opening the worktree in a new frame.
+
+### Patch Changes
+
+- [#16705](https://github.com/Kilo-Org/kilocode/pull/16705) [`937642e`](https://github.com/Kilo-Org/kilocode/commit/937642e11b41dc62125b94f2b9d5e8e94c0a67a8) - Drop Agent Manager sections and their contents before or after other sections using the entire group as a drop target. Use the IDE's list colors for item count badges.
+
+- [#16700](https://github.com/Kilo-Org/kilocode/pull/16700) [`9dfad30`](https://github.com/Kilo-Org/kilocode/commit/9dfad306050234246400b804a29dd68a0978638c) - Restore Cloud v2 session transcripts in the JetBrains Agent Manager so opening, reloading, streaming, and reconnecting a hosted session fills and updates the transcript instead of dropping its native events.
+
+  Show the same running indicator for Cloud and local workspaces, keep Cloud status badges only during startup in the tree, and hide unavailable or empty Cloud change summaries.
+
+- [#16811](https://github.com/Kilo-Org/kilocode/pull/16811) [`d6b0333`](https://github.com/Kilo-Org/kilocode/commit/d6b03331e68996935056346464c75da0a0f63a71) - Hide count badges on empty Agent Manager sections.
+
+- [#16674](https://github.com/Kilo-Org/kilocode/pull/16674) [`286c1cc`](https://github.com/Kilo-Org/kilocode/commit/286c1cc5963b8c36c1888c6145d5b07bfbb04375) - Show the correct provider when OpenAI and Kilo Gateway offer the same model, and restore the saved provider when reopening a chat.
+
+- [#16800](https://github.com/Kilo-Org/kilocode/pull/16800) [`7b7f85e`](https://github.com/Kilo-Org/kilocode/commit/7b7f85ea37e484c95d582bf790d7478e37d6fc9e) - Restore the solid, theme-aware background on Agent Manager section headers.
+
+## 7.8.32
+
+### Patch Changes
+
+- [#16443](https://github.com/Kilo-Org/kilocode/pull/16443) [`1eb4d10`](https://github.com/Kilo-Org/kilocode/commit/1eb4d10391f5feac464db99ed479dcdc72d51fd7) - Keep the current account visible when the details cannot be loaded right after signing in or switching organization, and show a notice with a Refresh action that retries. The notice stays available while the details are still unavailable, and a read that brings the account clears it. A switch made from the session account switcher reports the same outcome with an action that opens the account settings.
+
+- [#16527](https://github.com/Kilo-Org/kilocode/pull/16527) [`b12e612`](https://github.com/Kilo-Org/kilocode/commit/b12e612bd3ad9c4073ea57caaf0197fad7f98d63) - Show Cloud workspace compute status, such as Active or Sleeping, only in the workspace editor instead of duplicating it in the Agent Manager tree. The status remains available in the tree row tooltip.
+
+- [#16393](https://github.com/Kilo-Org/kilocode/pull/16393) [`3dee754`](https://github.com/Kilo-Org/kilocode/commit/3dee7548532ba622b6aa73f0450b85e063868da0) - Keep Agent Manager working when a worktree listing repeats the primary checkout. Previously the duplicate row could crash the list with "ActiveTree keys must be unique" during a refresh or worktree delete.
+
+- [#16528](https://github.com/Kilo-Org/kilocode/pull/16528) [`4008ac3`](https://github.com/Kilo-Org/kilocode/commit/4008ac3212f9276d8b0cbc777413b7effb925c5f) - Show workspace counts in Agent Manager section headers, match the IDE theme, and drag section headers to reorder them with their contents.
+
+- [#16413](https://github.com/Kilo-Org/kilocode/pull/16413) [`95c4008`](https://github.com/Kilo-Org/kilocode/commit/95c40086f8d301e84965dbd4f211fbee528d65cb) - Report backend fetch failures by resource, HTTP status and response size, and keep user-facing fetch errors short.
+
+- [#16454](https://github.com/Kilo-Org/kilocode/pull/16454) [`f29945c`](https://github.com/Kilo-Org/kilocode/commit/f29945c7c1fe565293430dd53f096c6703dd67ca) - Answering the plan follow-up question with **Start new session** now opens the new session it starts, so the saved plan carries over into it.
+
+- [#16501](https://github.com/Kilo-Org/kilocode/pull/16501) [`e8da38e`](https://github.com/Kilo-Org/kilocode/commit/e8da38e0ef343be28aee234ee2401287005235bd) - Cloud workspace sessions now follow the selected account context: each organization gets its own hosted attachment, and switching organization starts a fresh Cloud session state.
+
+- [#16471](https://github.com/Kilo-Org/kilocode/pull/16471) [`65c1564`](https://github.com/Kilo-Org/kilocode/commit/65c156489431d1eec47ca250d5ab39f2eaea3a58) - Keep a Cloud workspace permission card on Allow once and Reject, because a Cloud workspace stores no per-pattern allow rules.
+
+- [#16416](https://github.com/Kilo-Org/kilocode/pull/16416) [`f708f7b`](https://github.com/Kilo-Org/kilocode/commit/f708f7b69bca55d10e562603574099d6a60df71a) - Legacy custom modes now migrate to the same permission keys the CLI reads: only a command group grants shell commands, a browser group grants the Integrated Browser tool of the VS Code client, an MCP group grants the tools of each migrated server, and a file restriction becomes a wildcard glob that keeps the files it allowed. A migrated mode's MCP grant and the CLI's own MCP tool ids come from one definition, so the grant always names the tools the CLI registers and a server name outside the Basic Multilingual Plane yields the same key in the CLI and the plugin, and the grant covers every server the loader that ran the migration converted rather than only the ones a project file declared. A file restriction that alternates at the top level keeps the files of every alternative. A file restriction made only of digits is reported and asks instead of denying the allowed files, one whose translated arm resolves against the home directory is reported and asks, one that escapes a character the glob cannot carry literally, including backslash, `*` and `?`, is reported and asks, so the migrated rule always means what the legacy pattern meant, a migrated mode in the CLI keeps the default skill permission because no legacy group governs it, the JetBrains migration denies skill and states that in its report, and an MCP group is reported when a skipped store declared a server the migration can grant and that no converted server's permission key covers, even when other servers were migrated, while a disabled entry, a local entry with no command and a remote entry with no url are not reported. An empty alternative matches the empty string. A pattern whose empty alternative is its whole body matches every path; when the alternative sits inside a longer pattern, it matches that pattern's surrounding characters instead. With both anchors the empty alternative is dropped so the alternatives that name a path survive, and a pattern whose every alternative is empty is reported and asks. A mode that lists the same group more than once keeps the narrower rule and reports the repeat in the migration warnings when the rule differs. With auto-approval on and no command lists, the migration grants shell commands and leaves other tools at their defaults. A mode that writes a group with its options in flow style keeps the file restriction that group names, and a group whose options arrive as their own entry asks instead of widening to every file. A single-quoted scalar decodes a doubled quote to one quote, and a `#` after it stays part of the value instead of starting a comment.
+
+- [#16500](https://github.com/Kilo-Org/kilocode/pull/16500) [`a4021da`](https://github.com/Kilo-Org/kilocode/commit/a4021da903445358ce564b1fc99edb2065f22fc2) - Store a migrated provider credential in the shape its provider accepts: the Kilo gateway token keeps the OAuth-shaped envelope the CLI uses for Kilo sign-in, with the organization as the account id, and every other provider stores an api credential. A migrated provider config patch carries its base URL and no secret.
+
+- [#16450](https://github.com/Kilo-Org/kilocode/pull/16450) [`53b73eb`](https://github.com/Kilo-Org/kilocode/commit/53b73eb18b4c5ca1666a2707355a87aa79e70ae1) - Report legacy provider profiles whose provider is unsupported or unrecognised as a migration result, and migrate credentials only for a provider the import can identify.
+
+- [#16406](https://github.com/Kilo-Org/kilocode/pull/16406) [`b686b98`](https://github.com/Kilo-Org/kilocode/commit/b686b987a82c641be6651087dfde973f8e9a7141) - Report when a permission or question answer is not accepted, and keep the card on screen with the answers already given so it can be sent again.
+
+- [#16408](https://github.com/Kilo-Org/kilocode/pull/16408) [`92b19f9`](https://github.com/Kilo-Org/kilocode/commit/92b19f9da9db71d19f372df9f5da7b25680d86fa) - Keep the Kilo Gateway entry managed by the gateway login flow in Provider Settings, and turn a provider back on in every configuration file that lists it as turned off when you enable it.
+
+- [#16393](https://github.com/Kilo-Org/kilocode/pull/16393) [`3dee754`](https://github.com/Kilo-Org/kilocode/commit/3dee7548532ba622b6aa73f0450b85e063868da0) - Keep JetBrains responsive when questions appear or are answered in long conversations by updating only the linked question card instead of rebuilding the transcript.
+
+- [#16393](https://github.com/Kilo-Org/kilocode/pull/16393) [`3dee754`](https://github.com/Kilo-Org/kilocode/commit/3dee7548532ba622b6aa73f0450b85e063868da0) - Reduce JetBrains chat freezes by keeping the transcript footer attached when session state or messages change.
+
+- [#16503](https://github.com/Kilo-Org/kilocode/pull/16503) [`0e6ad52`](https://github.com/Kilo-Org/kilocode/commit/0e6ad52d2a386a4a457fefee1378c839203770e2) - Report when a manual session cleanup cannot switch automatic cleanup back off, and offer a retry from the Checkpoints settings page.
+
+- [#16409](https://github.com/Kilo-Org/kilocode/pull/16409) [`cede8c3`](https://github.com/Kilo-Org/kilocode/commit/cede8c3136eec6ec1cdbf787597e1503c28edf20) - Signing out of Kilo Gateway now also clears Cloud workspace session state, so the IDE returns to a clean signed-out state and the next sign-in starts fresh.
+
+- [#16556](https://github.com/Kilo-Org/kilocode/pull/16556) [`05c9710`](https://github.com/Kilo-Org/kilocode/commit/05c971024306d992e3dea8567695fbb2f51150a5) - Show a clear "signed out" message with a sign-in action when Kilo rejects your login, instead of a generic error. The CLI points to `/connect` and `kilo auth login`. In VS Code, the Sign in button starts login in the Kilo Profile tab. JetBrains opens User Profile and resends your message once you are signed in again.
+
 ## 7.9.0
 
 ### Minor Changes
@@ -757,6 +861,199 @@
 - [#12059](https://github.com/Kilo-Org/kilocode/pull/12059) [`8ea3f10`](https://github.com/Kilo-Org/kilocode/commit/8ea3f10495e28c8a131b805d51f8f7524895148b) - Increase spacing before non-initial user prompts in the JetBrains session transcript.
 
 ## [Unreleased]
+
+## [7.2.1-rc.24] - 2026-12-22
+
+### Added
+
+- JetBrains now honors organization-managed permissions, including one-time approvals for actions your organization requires you to approve each time. Organization policy notices explain managed permissions, disabled personal access, restricted local credentials, disabled optional telemetry, and organizations that disallow unrestricted mode or require manual approvals, and automatic mode selection is blocked when your organization does not allow it.
+- Organization policy is reflected in the plugin's policy profile selection, account switcher, and Cloud workspace dialog. Unavailable policy profiles block opening a Cloud workspace, and session dollar amounts are hidden when your organization's policy does not allow showing them.
+- The org-switch flow shows clear browser and device approval steps and specific messages for cancelled, expired, denied, rate-limited, or interrupted organization changes.
+- The bundled Kilo Core CLI now applies organization policy in the TUI, including managed permissions and one-time approvals.
+
+### Fixed
+
+- Cloud sessions saved before v7.9.0 now stay with the managed account that owns them, and remote Cloud session clones use the managed account for authentication.
+- The Cloud workspace repository picker now marks public repositories explicitly and the Manage profiles link opens the profile settings for the account you are signed in to.
+- The chat toolbar highlights the active to-do title only while a turn is working.
+- Signing in now retires inactive local Kilo grants instead of leaving the account stuck active, and account profile refresh and recovery handle failures more reliably.
+- Managed-account records created on v7.9.0 with required organizations are repaired and background account refreshes no longer wipe legacy `auth.json` entries needed by other open editor windows.
+- Remote viewer sessions are re-advertised to attached viewers after remote access is re-enabled or reconnects.
+- Commit-message generation now forwards the active model, and expected notification `403` responses are no longer logged as errors.
+
+### Changed
+
+- Bundled Kilo Core CLI updated to 7.10.0.
+
+## [7.2.1-rc.23] - 2026-12-22
+
+Republishes 7.2.1-rc.22 with no code changes.
+
+## [7.2.1-rc.22] - 2026-12-22
+
+### Added
+
+- JetBrains now honors organization-managed permissions, including one-time approvals for actions your organization requires you to approve each time. Organization policy notices explain managed permissions, disabled personal access, restricted local credentials, disabled optional telemetry, and organizations that disallow unrestricted mode or require manual approvals, and automatic mode selection is blocked when your organization does not allow it.
+- Organization policy is reflected in the plugin's policy profile selection, account switcher, and Cloud workspace dialog. Unavailable policy profiles block opening a Cloud workspace, and session dollar amounts are hidden when your organization's policy does not allow showing them.
+- The org-switch flow shows clear browser and device approval steps and specific messages for cancelled, expired, denied, rate-limited, or interrupted organization changes.
+- The bundled Kilo Core CLI now applies organization policy in the TUI, including managed permissions and one-time approvals.
+
+### Fixed
+
+- Cloud sessions saved before v7.9.0 now stay with the managed account that owns them, and remote Cloud session clones use the managed account for authentication.
+- The Cloud workspace repository picker now marks public repositories explicitly and the Manage profiles link opens the profile settings for the account you are signed in to.
+- The chat toolbar highlights the active to-do title only while a turn is working.
+- Signing in now retires inactive local Kilo grants instead of leaving the account stuck active, and account profile refresh and recovery handle failures more reliably.
+- Managed-account records created on v7.9.0 with required organizations are repaired and background account refreshes no longer wipe legacy `auth.json` entries needed by other open editor windows.
+- Remote viewer sessions are re-advertised to attached viewers after remote access is re-enabled or reconnects.
+- Commit-message generation now forwards the active model, and expected notification `403` responses are no longer logged as errors.
+
+### Changed
+
+- Bundled Kilo Core CLI updated to 7.10.0.
+
+## [7.2.1-rc.21] - 2026-12-21
+
+### Added
+
+- JetBrains now honors organization-managed permissions, including one-time approvals for actions your organization requires you to approve each time. Organization policy notices explain managed permissions, disabled personal access, restricted local credentials, disabled optional telemetry, and organizations that disallow unrestricted mode or require manual approvals, and automatic mode selection is blocked when your organization does not allow it.
+- Organization policy is reflected in the plugin's policy profile selection, account switcher, and Cloud workspace dialog. Unavailable policy profiles block opening a Cloud workspace, and session dollar amounts are hidden when your organization's policy does not allow showing them.
+- The org-switch flow shows clear browser and device approval steps and specific messages for cancelled, expired, denied, rate-limited, or interrupted organization changes.
+- The bundled Kilo Core CLI now applies organization policy in the TUI, including managed permissions and one-time approvals.
+
+### Fixed
+
+- The Cloud workspace repository picker now marks public repositories explicitly and the Manage profiles link opens the profile settings for the account you are signed in to.
+- The chat toolbar highlights the active to-do title only while a turn is working.
+- Signing in now retires inactive local Kilo grants instead of leaving the account stuck active, and account profile refresh and recovery handle failures more reliably.
+- Managed-account records created on v7.9.0 with required organizations are repaired and background account refreshes no longer wipe legacy `auth.json` entries needed by other open editor windows.
+- Remote viewer sessions are re-advertised to attached viewers after remote access is re-enabled or reconnects.
+- Commit-message generation now forwards the active model, and expected notification `403` responses are no longer logged as errors.
+
+### Changed
+
+- Bundled Kilo Core CLI updated to 7.10.0.
+
+## [7.2.1-rc.20] - 2026-12-20
+
+### Added
+
+- A banner lets you renew organization access directly from a hosted session.
+
+### Fixed
+
+- To-do and background-agent popups now use available IDE space to show longer titles and more items.
+- Completed to-dos now clear when the session accepts your next prompt, including queued prompts.
+
+### Changed
+
+- Updated Kilo Core from 7.9.3 to 7.10.0, with clearer explanations when organization policies block an action.
+
+## [7.2.1-rc.19] - 2026-12-18
+
+### Fixed
+
+- Enforce organization-managed MCP policy in experimental code mode, so scripted MCP calls are evaluated per call at the same permission boundary as direct calls instead of refusing all scripts.
+- Retry DPoP-authenticated account requests once when the server responds with a `DPoP-Nonce` challenge (RFC 9449).
+
+## [7.2.1-rc.17] - 2026-12-17
+
+### Added
+
+- Use organization-bound credentials for organization-scoped Cloud sessions and workspaces.
+
+### Fixed
+
+- New windows open the organization you last selected while each workspace keeps its own selection, and switching organizations right after sign-in no longer fails while sign-in is finishing.
+- Keep organization sign-in failures visible instead of treating them as a successful or silent sign-in.
+- Allow Windows built-in Administrator and elevated administrator accounts to open the local account store when SQLite or credential files are owned by `BUILTIN\Administrators` under an owner-only DACL.
+
+### Changed
+
+- Enforce your organization's Bash and PowerShell rules. Refuse disabled shells and ask for approval or block execution when Kilo cannot safely analyze a command.
+- Apply organization shell rules to PowerShell built-in aliases and their cmdlets without treating explicit executable names as aliases, preserving argument case across aliases.
+
+## [7.2.1-rc.16] - 2026-12-16
+
+### Fixed
+
+- Load managed account profiles after the Kilo Core 7.9.0 response adds `clientContext` metadata, so signed-in JetBrains users no longer hit a core startup error.
+- Scope worktree deletion so only the deleted directory's CLI instance is disposed; agents in other worktrees keep running and Agent Manager no longer flashes a global loading state.
+- Keep sessions in a required organization blocked with an update prompt when the policy endpoint serves an unsupported managed version, instead of treating the account as personal.
+- Restore signed-out anonymous Kilo Gateway access to `kilo-auto/free` and other free models after the 7.9.0 regression.
+
+## [7.2.1-rc.15] - 2026-12-16
+
+### Added
+
+- Copy Markdown link addresses directly from the JetBrains chat context menu.
+
+### Fixed
+
+- Keep Kilo sign-in active with managed, short-lived credentials instead of the legacy device bearer that could repeatedly require reauthorization.
+- Preserve the selected and default organization after sign-in, across silent organization switches, and independently in each IDE window.
+- Show the correct personal or organization balance and selected account throughout profile, status, and account flows.
+- Surface account authorization, keyring, and login failures with their useful server-provided details.
+- Use signed macOS Kilo Core binaries to avoid runtime verification failures after download.
+
+### Changed
+
+- Update the pinned Kilo Core runtime from 7.8.40 to 7.9.0, including the managed account and UTS-only authentication architecture.
+
+## [7.2.1-rc.14] - 2026-12-03
+
+### Fixed
+
+- Hide badges on empty Agent Manager sections.
+
+## [7.2.1-rc.13] - 2026-12-03
+
+### Fixed
+
+- Restore solid, theme-matched backgrounds for Agent Manager section headers so they remain easy to distinguish from worktree rows, whether expanded or collapsed.
+
+### Changed
+
+## [7.2.1-rc.12] - 2026-12-03
+
+### Added
+
+- Voice input now shows a live microphone waveform and a Stop button above the prompt in chat and Agent Manager. After you stop recording, the prompt shows when transcription is in progress and inserts the transcript into your draft without sending it.
+
+## [7.2.1-rc.11] - 2026-12-02
+
+### Fixed
+
+- Keep Cloud workspace status up to date during refreshes. Older refreshes no longer override newer requests, and open sessions keep receiving live updates.
+- Prevent stale Cloud workspace activity from reappearing in Agent Manager after sign-out.
+- Prevent in-flight HTTP requests from lingering when the plugin closes a backend connection.
+
+## [7.2.1-rc.10] - 2026-12-02
+
+### Added
+
+- Run IntelliJ Shell Script and Compound configurations directly from Agent Manager worktrees, without reopening the project.
+- Add authorized GitHub repositories to eligible organization Cloud workspaces from a searchable picker. The project repository remains the primary repository.
+
+### Fixed
+
+- Restore saved chat history and live responses in Cloud v2 sessions.
+- Prevent IDE freezes during chat question updates and errors when deleting worktrees from Agent Manager.
+- Keep the selected model provider when reopening a chat, even if more than one provider offers the same model.
+- Switch to the correct new session after answering a plan follow-up, instead of opening an unrelated session.
+- Show rejected permission or question replies and let users retry without losing their answers. Cloud permission cards now offer Allow Once and Reject without trying to save rules that Cloud workspaces do not support.
+- Clear Cloud session state when signing out and keep workspace connections scoped to the selected organization.
+- Prompt users to sign in again when Kilo rejects their login. If a profile refresh fails temporarily after sign-in or an organization switch, keep the current account visible and offer a retry.
+- Clear provider disables across editable scopes when re-enabling a provider. Preserve provider keys, MCP permissions, and file restrictions more accurately when migrating legacy settings.
+- Keep automatic session cleanup off after a one-off cleanup if it was disabled before.
+- Apply configured permissions to workflow and subagent tool calls, and include moved-file destinations in edit approvals.
+- Finish shell tool calls when the foreground command exits, even if a background process keeps its output pipes open. Preserve active responses when another Kilo process recovers a failed turn.
+- Fix Gemini tool schemas that use multiple allowed types, and improve endpoint and credential handling for Google Vertex AI, Azure, and Cloudflare AI Gateway.
+
+### Changed
+
+- Show session counts in Agent Manager sections, make expanded sections easier to reorder, and simplify Cloud workspace status badges.
+- Update the Kilo Core CLI from `7.8.31` to `7.8.40`.
 
 ## [7.2.1-rc.9] - 2026-11-19
 

@@ -17,18 +17,18 @@ The extension prompts you to sign in when you first open Kilo Code in VS Code. C
 {% /tab %}
 {% tab label="CLI" %}
 
-Run the auth command and follow the browser-based sign-in flow:
+Run the account login command and follow the browser-based sign-in flow:
 
 ```bash
-kilo auth login
+kilo account login
 ```
 
 This may open your browser to complete authentication. Once signed in, your credentials are stored locally and used for all future sessions.
 
-To verify your auth status:
+To verify your account status:
 
 ```bash
-kilo auth list
+kilo account status
 ```
 
 {% /tab %}
@@ -46,14 +46,127 @@ You can use your Claude account to sign in to Kilo. Signing in does not change w
 [Add credits to your account](https://app.kilo.ai/profile), or sign up for [Kilo Pass](https://kilo.ai/pricing/kilo-pass).
 {% /callout %}
 
+## Sign in from a remote or headless machine
+
+The CLI opens your browser by default. It automatically uses a device code instead when it cannot show a browser:
+
+- Standard input or output is not a TTY, such as in a script or CI job.
+- The session runs over SSH (`SSH_CONNECTION` or `SSH_TTY` is set).
+- Kilo runs on Linux without `DISPLAY` or `WAYLAND_DISPLAY`.
+- Launching the browser fails.
+
+To force the device-code flow even when a browser is available, pass `--device`:
+
+```bash
+kilo account login --device
+```
+
+Kilo prints a verification URL and a code. Open the URL in a browser on any device, sign in with the same Kilo account, and enter the code.
+
+In VS Code, the sign-in card shows a code and verification URL that you approve in your browser. Remote VS Code windows (SSH, containers, Codespaces) use device-code authorization and forward approval links to your local browser.
+
+If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo may prompt you to complete your organization's SSO during or right after sign-in. See [SSO](/docs/collaborate/enterprise/sso) for organization setup.
+
+- When you run `kilo account login`, you must authorize a required organization to finish signing in.
+- In VS Code and the TUI, sign-in completes in a fail-closed organization-required state until you select and authorize the organization in the VS Code **Profile** selector, the TUI sign-in prompt, or `/teams`.
+- If authorization of an optional default organization is not completed, the CLI remains signed in to your personal account and prints the command to authorize the organization later.
+
+## Switch organizations
+
+If you belong to one or more Kilo organizations, you can choose which organization Kilo Gateway uses for requests, billing, and organization policy. Your selection also determines local organization policy and which models are available. Your account's rules always apply over a selection: a required organization cannot be left, and a disabled personal account cannot be selected.
+
+### VS Code
+
+1. Open your Kilo account **Profile** view.
+2. Use the organization selector. When organization policy applies to your account, the selector is labeled **Organization policy**; otherwise it is labeled **Account**. The current value shows the organization name or **Personal Account**. If a required selection is still missing, the selector shows **Select an organization**; if a saved selection is no longer listed, it shows **Unavailable account**.
+3. Select an organization or **Personal Account** when your account allows it. Selecting **Personal Account**, or switching to an organization whose policy grant is cached (or can be minted silently), completes without opening your browser. Only organizations that need fresh authorization require approval in the browser.
+
+When approval is required, an inline challenge card shows the status and provides **Open Browser** and **Cancel**. For a device-code challenge, the card also shows a copyable code and a countdown. Remote VS Code windows use device-code authorization and forward approval links to your local browser.
+
+The selector remembers the organization for the current workspace so that workspace's CLI restores it the next time it starts. Signing out clears the workspace choice. A new window or workspace without a saved choice starts from the account's last selected window organization. Organizations you switch away from are cached locally, so returning to an organization you already authorized does not open the browser again.
+
+### CLI
+
+Use `kilo account` to check your account and switch organizations:
+
+| Command | Purpose |
+|---|---|
+| `kilo account status` | Show the signed-in account and selected organization |
+| `kilo account select-organization <id>` | Select an organization by its UUID |
+| `kilo account select-organization <id> --device` | Select an organization using a device code |
+| `kilo account personal` | Switch to your personal account |
+| `kilo account profile` | Print your account profile as JSON |
+| `kilo account logout` | Sign out and revoke your Kilo account credentials |
+
+After sign-in, the CLI lists available organizations and prints the command to select one. `kilo account select-organization <id>` opens your browser to approve the organization, or falls back to a device code under the same conditions as sign-in. `kilo account select-organization personal` is equivalent to `kilo account personal`. If your account is restricted to a required organization, `kilo account status` reports it and shows the command to select it.
+
+### TUI
+
+In an interactive CLI session, run `/teams` to choose an organization or your personal account from your membership list. Your choice is saved for future sessions. See [Using the CLI in an Organization](/docs/code-with-ai/platforms/cli#using-the-cli-in-an-organization) for how non-interactive runs resolve the organization.
+
+## Credential storage
+
+Kilo stores account metadata and credentials under a per-platform account directory:
+
+| Platform | Directory |
+|---|---|
+| Linux | `$XDG_DATA_HOME/kilo-uts` (or `~/.local/share/kilo-uts`) |
+| macOS | `~/Library/Application Support/kilo-uts` |
+| Windows | `%LOCALAPPDATA%\kilo-uts` |
+
+By default, Kilo keeps a vault key in the operating system's credential store—macOS Keychain, Windows Credential Manager, or Linux Secret Service through `gdbus` and `secret-tool`—and stores account credentials encrypted in an owner-only vault in the account directory.
+
+When Kilo cannot use a native credential store during a new sign-in, for example on a Linux system without a Secret Service or in a container or SSH session without a usable keyring, it automatically falls back to owner-only credential files in the account directory. Kilo pins the storage backend to the account when the first sign-in is saved, so later sessions resolve the same backend even if a keyring is temporarily unavailable.
+
+On Linux, you can choose file custody for a new sign-in even when a keyring is available by setting `KILO_ACCOUNT_BACKEND=file`:
+
+```bash
+KILO_ACCOUNT_BACKEND=file kilo account login --device
+```
+
+`KILO_ACCOUNT_BACKEND=file` applies only on Linux and only when no storage backend has been saved yet. To move an existing Linux sign-in from keyring custody to file custody for SSH or headless use, sign out in a session where the keyring is available, then sign in with `KILO_ACCOUNT_BACKEND=file`:
+
+```bash
+kilo account logout
+KILO_ACCOUNT_BACKEND=file kilo account login --device
+```
+
 ## Kilo Gateway API Key
 
-If you're using the [Kilo AI Gateway](/docs/gateway/) outside of the Kilo Code extension (for example, with the Vercel AI SDK or OpenAI SDK), you'll need an API key:
+If you're using the [Kilo AI Gateway](/docs/gateway/) outside of the Kilo Code extension (for example, with the Vercel AI SDK or OpenAI SDK), you'll need an API key. Kilo supports two current key types, personal access tokens and organization bot keys, plus a legacy compatibility key.
 
-1. Go to [app.kilo.ai](https://app.kilo.ai)
-2. Go to **Your Profile** on your **personal account** (not in an organization)
-3. Scroll to the bottom of the page
-4. Copy your API key
+### Personal access tokens
+
+Personal access tokens (`kilo_pat_...`) are the recommended credential for personal and organization-scoped access. To create one:
+
+1. Go to [app.kilo.ai/profile](https://app.kilo.ai/profile) and open **Personal access tokens**.
+2. Click **New token**.
+3. Enter a name (1–100 characters) and choose an expiration from 1 to 365 days. The default is 90 days, with 30d, 90d, 180d, and 1y presets.
+4. Select a context: **Personal account** or an organization you belong to. Personal-context tokens reject the `X-KiloCode-OrganizationId` header. Organization-context tokens bill only that organization.
+5. Select scopes. `kilo-gateway:inference` is selected by default. When sandbox access is enabled for the selected context, you can also grant `cloud-agent-next:sandboxes.v1.read`, `cloud-agent-next:sandboxes.v1.use`, and `cloud-agent-next:sandboxes.v1.config`. You cannot edit scopes after creation.
+6. Create the token and copy it. It is shown only once.
+
+You can revoke a token individually from **Personal access tokens** without signing out. Each account can have up to 100 active personal access tokens.
+
+### Organization bot keys
+
+Organization bot keys (`kilo_bot_...`) are inference-only keys for shared organization workloads. Organization owners and admins can mint them:
+
+1. Go to `https://app.kilo.ai/organizations/<org-id>/service-accounts` (replace `<org-id>` with your organization ID), or open your organization in [app.kilo.ai](https://app.kilo.ai) and select **Service Accounts**.
+2. Open the Service Account card and find **API Keys (`kilo_bot_`)**.
+3. Click **Mint Bot Key**.
+4. Choose an expiration from 1 to 365 days. The default is 90 days.
+5. Copy the key. It is shown only once.
+
+Bot keys are scoped to `kilo-gateway:inference` and can be revoked individually. An organization can have up to 100 active bot keys. Keys bill to the organization under the Service Account's daily and monthly spend limits, which block further paid inference requests when exceeded without suspending the Service Account. Because keys belong to the Service Account, they keep working if the admin who created them leaves the organization. See [Organization Service Accounts](/docs/gateway/oauth#organization-service-accounts).
+
+### Legacy API key
+
+{% callout type="warning" title="Legacy API key" %}
+The **Legacy API key** in the **Support** card on [app.kilo.ai/profile](https://app.kilo.ai/profile) is a 30-day compatibility JWT retained for older Kilo clients. Prefer a personal access token for new integrations.
+
+**Reset API Token** revokes all personal access tokens, all unexpired legacy API keys, and signs out every session. It does not rotate a single key.
+{% /callout %}
 
 ## Using Another API Provider
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
-import type { Config } from "@kilocode/sdk/v2/client"
+import type { Config, PermissionManagedState } from "@kilocode/sdk/v2/client"
 import type { AuthContext } from "../../src/kilo-provider/handlers/auth"
+import { withAccountTransition } from "../../src/kilo-provider/account-generation"
 import { createCatalogRetry } from "../../src/kilo-provider/catalog-retry"
 
 const { KiloProvider } = await import("../../src/KiloProvider")
@@ -37,6 +38,7 @@ type Internals = {
 function setup(list: () => Promise<ReturnType<typeof catalog>>, org: () => string) {
   const client = {
     provider: { list, auth: async () => ({ data: {} }) },
+    permission: { policy: async (): Promise<{ data: PermissionManagedState }> => ({ data: { status: "personal" } }) },
     kilo: { authStatus: async () => ({ data: { authenticated: true, type: "oauth", organizationId: org() } }) },
     config: {
       get: async (): Promise<{ data: Config }> => ({ data: {} }),
@@ -57,6 +59,8 @@ function setup(list: () => Promise<ReturnType<typeof catalog>>, org: () => strin
     fetchAndSendCommands: async () => {},
     fetchAndSendIndexingStatus: async () => {},
     fetchAndSendNotifications: async () => {},
+    seedSessionStatusMap: async () => {},
+    seedSessionWakeups: async () => {},
   })
   const reloads: Promise<void>[] = []
   const reload = internal.reloadAfterAuthChange.bind(internal)
@@ -71,6 +75,40 @@ function setup(list: () => Promise<ReturnType<typeof catalog>>, org: () => strin
 }
 
 describe("KiloProvider catalog refresh", () => {
+  it("drops the old policy and catalog together on organization change", async () => {
+    const pending = Promise.withResolvers<{ data: PermissionManagedState }>()
+    let org = "old"
+    const { internal, messages, client } = setup(
+      async () => catalog(org),
+      () => org,
+    )
+    await internal.fetchAndSendProviders()
+    client.permission.policy = () => pending.promise
+    const first = internal.fetchAndSendProviders()
+    await withAccountTransition(async () => {
+      expect(internal.cachedProvidersMessage).toBeNull()
+      expect(messages.at(-1)).toEqual({ type: "providersReset" })
+      org = "new"
+    })
+    pending.resolve({
+      data: {
+        status: "active",
+        organization: "old",
+        revision: 1,
+        unrestricted: false,
+        client_configuration: { disable_client_byok: true },
+      },
+    })
+    await first
+    client.permission.policy = async () => ({ data: { status: "personal" } })
+    await internal.fetchAndSendProviders()
+    expect(messages.filter((msg) => msg.type === "providersLoaded").map((msg) => msg.organizationId)).toEqual([
+      "old",
+      "new",
+    ])
+    expect(messages.at(-1)).toMatchObject({ organizationId: "new", byokRestricted: false })
+  })
+
   it("invalidates cached Kilo data before another account refresh", async () => {
     const { internal, messages } = setup(
       async () => catalog("org"),

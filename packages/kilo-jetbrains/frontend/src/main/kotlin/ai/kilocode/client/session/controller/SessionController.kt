@@ -34,6 +34,7 @@ import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.SessionRef
 import ai.kilocode.client.telemetry.Telemetry
 import ai.kilocode.client.settings.profile.accountErrorToken
+import ai.kilocode.client.settings.base.problem
 import ai.kilocode.client.util.UiTimer
 import ai.kilocode.client.util.UiTimerSource
 import ai.kilocode.client.util.UiTimers
@@ -45,6 +46,7 @@ import ai.kilocode.rpc.dto.ConfigWarningDto
 import ai.kilocode.rpc.dto.EditorContextDto
 import ai.kilocode.rpc.dto.PartDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloCliExit
 import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.MessageDto
@@ -68,6 +70,8 @@ import ai.kilocode.rpc.dto.SessionActivityDto
 import ai.kilocode.rpc.dto.SessionActivityKindDto
 import ai.kilocode.rpc.dto.SessionDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -254,6 +258,9 @@ class SessionController(
     private var lastProfile: ProfileDto? = null
     private var target: OrganizationTarget? = null
     private var loginRetry: PromptDto? = null
+
+    /** A rejected login whose account is still held; cleared once that account reads signed out. */
+    private var stale = false
     private var followup: Followup? = null
     private var agentTime: Double? = null
     private var prefModel: String? = null
@@ -272,9 +279,23 @@ class SessionController(
     private var replay: MutableList<ChatEventDto>? = null
     private var epoch = 0L
     private var hydration: Job? = null
+    // Latest visibility decision fetch; older responses and timers are dropped by sequence.
+    private var visibilitySeq = 0L
+    private var visibilityTimer: UiTimer? = null
 
     val ready: Boolean get() = model.isReady()
-    val autoApprove: Boolean get() = KiloPluginSettings.getAutoApprove()
+    val automatic: Boolean get() = workspace.state.value.automatic(app.state.value)
+    val autoApprove: Boolean get() = automatic && KiloPluginSettings.getAutoApprove()
+    val restriction: String?
+        get() {
+            val policy = workspace.state.value.policy
+            val global = app.state.value.policy
+            return policy.problem() ?: global.problem() ?: when {
+                policy.disableAutoApprove || global.disableAutoApprove -> KiloBundle.message("policy.automatic")
+                !policy.unrestricted || !global.unrestricted -> KiloBundle.message("policy.unrestricted")
+                else -> null
+            }
+        }
     internal val blank: Boolean get() = ref == null && model.isEmpty() && !model.showSession
     internal val id: String? get() = sid
     internal val sessionDirectory: String get() = model.session?.directory ?: (ref as? SessionRef.Local)?.session?.directory ?: directory
@@ -444,20 +465,26 @@ class SessionController(
                 if (created.submitted == null || created.submitted != optimistic?.messageID) send(created.id)
                 capture("Conversation Message", sessionProps(created.id) + mapOf("source" to data.source, "hasExistingSession" to data.exists.toString()) + props)
                 LOG.debug { "${ChatLogSummary.sid(created.id)} kind=${data.kind} dispatched=true" }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 capture("Session Error", sessionProps(sid ?: ref?.key ?: data.start) + mapOf("context" to data.kind, "errorClass" to e::class.java.name))
                 LOG.warn("${ChatLogSummary.sid(sid ?: ref?.key ?: data.start)} kind=${data.kind} dir=${ChatLogSummary.dir(directory)} failed message=${e.message}", e)
                 edt {
                     if (disposed) return@edt
-                    val msg = e.message ?: KiloBundle.message("session.error.prompt")
                     updateModel {
                         optimistic?.messageID?.let(model::removeOptimistic)
-                        model.setState(SessionState.Error(msg))
+                        model.setState(e.promptError())
                     }
                 }
             }
         }
     }
+
+    private fun Exception.promptError() = SessionState.Error(
+        message ?: KiloBundle.message("session.error.prompt"),
+        policy = this is MessageErrorDto.Refusal && error.policy,
+    )
 
     private fun addOptimistic(prompt: PromptDto) {
         val id = prompt.messageID ?: return
@@ -519,6 +546,7 @@ class SessionController(
                 hostedStarted = true
                 updateModel { model.setHostedTitle((hosted as? SessionRef.Hosted)?.title) }
                 showSession()
+                refreshVisibility()
             }
             if (disposed) return null
             runEdt {
@@ -537,6 +565,7 @@ class SessionController(
             updateModel {
                 model.setSession(session)
             }
+            refreshVisibility()
         }
         if (disposed) return null
         val meta = if (LOG.isDebugEnabled) ChatLogSummary.dir(directory) else "kind=session"
@@ -573,8 +602,10 @@ class SessionController(
         }
     }
 
+    @RequiresEdt
     fun setAutoApprove(value: Boolean) {
         assertEdt()
+        if (!automatic) return
         KiloPluginSettings.setAutoApprove(value)
         capture("Auto Approve Toggled", mapOf("enabled" to value.toString()))
         if (!value) {
@@ -583,11 +614,8 @@ class SessionController(
             return
         }
         val current = model.state
-        // Clear the local queue before re-surfacing the visible card. approve() may synchronously
-        // re-enqueue a skill-shell card via show() (skill-shell asks always need a human), so that
-        // enqueue must be the last writer — otherwise a trailing clear() would drop it and leave a
-        // ghost card that is not in pending, which a later Stop/idle purge could not clear.
-        pending.clear()
+        // Reconcile ordinary requests from Core, but keep human-only cards even if the drain fails.
+        pending.entries.removeIf { !it.value.manual }
         val skip = if (current is SessionState.AwaitingPermission) {
             approve(current.permission)
             setOf(current.permission.id)
@@ -747,7 +775,7 @@ class SessionController(
                 LOG.warn("${ChatLogSummary.sid(id)} kind=retry dir=${ChatLogSummary.dir(directory)} failed message=${e.message}", e)
                 edt {
                     if (disposed) return@edt
-                    model.setState(SessionState.Error(e.message ?: KiloBundle.message("session.error.prompt")))
+                    model.setState(e.promptError())
                 }
             }
         }
@@ -815,7 +843,7 @@ class SessionController(
                     // Keep the replacement prompt when the removed tail was optimistic. Otherwise
                     // the failed retry would erase the only user text and disable further retries.
                     if (!tailOptimistic) prompt.messageID?.let(model::removeOptimistic)
-                    model.setState(SessionState.Error(e.message ?: KiloBundle.message("session.error.prompt")))
+                    model.setState(e.promptError())
                 }
             }
         }
@@ -1045,25 +1073,36 @@ class SessionController(
         }
     }
 
+    @RequiresEdt
     fun retryConnection() {
         assertEdt()
         LOG.debug {
-            "${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=connection-retry app=${model.app.status} workspace=${model.workspace.status}"
+            "${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=connection-retry " +
+                "app=${model.app.status} workspace=${model.workspace.status}"
         }
         capture("Connection Retry Clicked", connectionProps())
         setConnectionTargetState(SessionControllerEvent.ConnectionChanged.ShowConnecting)
         setVisibleConnectionState(SessionControllerEvent.ConnectionChanged.ShowConnecting)
         // App retry policy is backend-owned and may escalate from lightweight refresh to restart.
-        if (model.app.status != KiloAppStatusDto.READY || model.app.status == KiloAppStatusDto.ERROR) {
+        if (model.app.status != KiloAppStatusDto.READY) {
             app.retryAsync()
             return
         }
-        if (model.workspace.warnings.isNotEmpty()) {
-            workspace.reload()
+        if (!model.app.policy.available) {
+            cs.launch {
+                val result = runCatching { app.retry() }
+                // An unchanged policy doesn't emit another app snapshot, even on a failed refresh.
+                edt { if (!disposed) syncConnectionState() }
+                result.onFailure { err ->
+                    if (err !is Exception || err is CancellationException) throw err
+                    LOG.warn("Policy retry failed", err)
+                }
+            }
             return
         }
         // Pure workspace failures stay scoped to workspace reload.
-        if (model.workspace.status == KiloWorkspaceStatusDto.ERROR) {
+        val state = model.workspace
+        if (!state.policy.available || state.warnings.isNotEmpty() || state.status == KiloWorkspaceStatusDto.ERROR) {
             workspace.reload()
         }
     }
@@ -1187,11 +1226,19 @@ class SessionController(
 
     // ------ permission / question resolution ------
 
+    @RequiresEdt
     fun replyPermission(requestId: String, reply: PermissionReplyDto, rules: PermissionAlwaysRulesDto? = null) {
         assertEdt()
+        val permission = (model.state as? SessionState.AwaitingPermission)?.permission
+            ?.takeIf { it.id == requestId }
+            ?.takeUnless { it.managed != null && it.state == PermissionRequestState.RESPONDING } ?: return
+        if (!permission.accepts(reply, rules != null, automatic)) {
+            updatePermission(requestId, PermissionRequestState.ERROR, KiloBundle.message("session.permission.refused"))
+            return
+        }
         promptRevision++
-        LOG.debug { "${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=permission rid=$requestId reply=${reply.reply}" }
-        val current = model.state as? SessionState.AwaitingPermission
+        val context = "${ChatLogSummary.sid(permission.sessionId)} kind=permission rid=$requestId reply=${reply.reply}"
+        LOG.debug { context }
         updatePermission(requestId, PermissionRequestState.RESPONDING)
         cs.launch {
             try {
@@ -1202,16 +1249,18 @@ class SessionController(
                 sessions.replyPermission(requestId, directory, reply)
                 capture("Approval Answered", sessionProps() + mapOf(
                     "requestId" to requestId,
-                    "tool" to (current?.permission?.name ?: "unknown"),
+                    "tool" to permission.name,
                     "reply" to reply.reply,
                     "hasRules" to (rules != null).toString(),
-                    "hasDiffs" to (current?.permission?.meta?.fileDiffs?.isNotEmpty() == true).toString(),
-                    "diffCount" to (current?.permission?.meta?.fileDiffs?.size ?: 0).toString(),
+                    "hasDiffs" to permission.meta.fileDiffs.isNotEmpty().toString(),
+                    "diffCount" to permission.meta.fileDiffs.size.toString(),
                 ))
-                LOG.debug { "${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=permission rid=$requestId ok=true" }
+                LOG.debug { "$context ok=true" }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 capture("Session Error", sessionProps() + mapOf("context" to "permission", "errorClass" to e::class.java.name))
-                LOG.warn("${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=permission rid=$requestId reply=${reply.reply} dir=${ChatLogSummary.dir(directory)} failed message=${e.message}", e)
+                LOG.warn("$context failed", e)
                 edt {
                     updatePermission(
                         requestId,
@@ -1223,42 +1272,23 @@ class SessionController(
         }
     }
 
-    private fun approve(request: PermissionRequestDto) {
-        approve(request.id) { toPermission(request, isHosted) }
-    }
-
+    @RequiresEdt
     private fun approve(permission: Permission) {
-        approve(permission.id) { permission }
-    }
-
-    private fun approve(id: String, restore: () -> Permission) {
         assertEdt()
-        LOG.debug { "${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=permission-auto rid=$id" }
-        // Sensitive permissions must be answered by a human: the server refuses non-interactive
-        // approvals, so show the card (its manual reply sets interactive=true) rather than send a
-        // machine reply. Decide and enqueue synchronously on the EDT so back-to-back asks keep
-        // arrival (FIFO) order, matching asked()'s non-auto path; only the RPC needs a coroutine.
-        if (!autoApprove || manual(restore().meta.raw)) {
-            show(restore())
+        // Enqueue human prompts synchronously so back-to-back requests retain their arrival order.
+        if (!autoApprove || permission.manual) {
+            show(permission)
             return
         }
-        updateModel { model.setState(SessionState.Busy(KiloBundle.message("session.status.considering"))) }
+        val current = model.state
+        if (current !is SessionState.AwaitingQuestion &&
+            (current !is SessionState.AwaitingPermission || current.permission.id == permission.id)
+        ) {
+            updateModel { model.setState(SessionState.Busy(KiloBundle.message("session.status.considering"))) }
+        }
         cs.launch {
-            try {
-                sessions.replyPermission(id, directory, PermissionReplyDto("once"))
-                capture("Permission Auto Approved", sessionProps() + mapOf("tool" to restore().name, "source" to "single"))
-                LOG.debug { "${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=permission-auto rid=$id ok=true" }
-            } catch (e: Exception) {
-                LOG.warn("${ChatLogSummary.sid(sid ?: ref?.key ?: "pending")} kind=permission-auto rid=$id dir=${ChatLogSummary.dir(directory)} failed message=${e.message}", e)
-                edt {
-                    // Queue the error card too, so pending stays the single source of truth and a
-                    // later Stop / TurnClose / idle purge can clear it instead of stranding it.
-                    show(restore().copy(
-                        state = PermissionRequestState.ERROR,
-                        message = e.message ?: KiloBundle.message("session.permission.error"),
-                    ))
-                }
-            }
+            val card = attempt(permission, "single") ?: return@launch
+            edt { if (!disposed && (card.sessionId == sid || card.sessionId in childIds)) show(card) }
         }
     }
 
@@ -1271,12 +1301,8 @@ class SessionController(
         drainJob = cs.launch {
             try {
                 val permissions = sessions.pendingPermissions(directory).filter { it.sessionID in ids && it.id !in skip }
-                val batch = replyAll(permissions)
-                // Sensitive requests are skipped by replyAll; queue all of them so they aren't
-                // stranded (never machine-approved, never shown) or overwritten by later cards.
-                // A refused reply is not approved, so it gets an ERROR card like approve() does.
-                val cards = leftovers(batch, permissions)
-                if (batch.approved == 0 && cards.isEmpty()) return@launch
+                if (permissions.isEmpty()) return@launch
+                val cards = replyAll(permissions)
                 runEdt {
                     if (disposed) return@runEdt
                     if (cards.isNotEmpty()) {
@@ -1294,8 +1320,7 @@ class SessionController(
                     // Never transition it to Busy here or the preserved sensitive card vanishes
                     // with no reply path left.
                     if (current is SessionState.AwaitingPermission &&
-                        current.permission.sessionId in ids &&
-                        current.permission.id !in skip
+                        !current.permission.manual && permissions.any { it.id == current.permission.id }
                     ) {
                         model.setState(SessionState.Busy(KiloBundle.message("session.status.considering")))
                     }
@@ -1308,80 +1333,38 @@ class SessionController(
         }
     }
 
-    /** Outcome of an auto-approval batch: accepted replies, and refused requests with their message. */
-    private data class Batch(val approved: Int, val refused: List<Pair<PermissionRequestDto, String>>)
+    /** Keep every unanswered card in request order, including refusals and mid-drain opt-outs. */
+    private suspend fun replyAll(permissions: List<PermissionRequestDto>) =
+        permissions.mapNotNull { attempt(toPermission(it, isHosted), "drain") }
 
-    /**
-     * Replies "once" to every ordinary request in the batch under auto-approve.
-     *
-     * Sensitive requests need a human, so they are skipped and left to the caller's card. A refused
-     * reply does not stop the batch: it is collected in the result so the caller can surface an
-     * ERROR card for it, and it is never counted as approved.
-     */
-    private suspend fun replyAll(permissions: List<PermissionRequestDto>): Batch {
-        var approved = 0
-        val refused = mutableListOf<Pair<PermissionRequestDto, String>>()
-        for (request in permissions) {
-            if (!autoApprove) break
-            // Sensitive permissions need a human; skip them here (callers surface the card).
-            if (manual(request.metadata)) continue
-            try {
-                sessions.replyPermission(request.id, directory, PermissionReplyDto("once"))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LOG.warn("${ChatLogSummary.sid(request.sessionID)} kind=permission-auto rid=${request.id} dir=${ChatLogSummary.dir(directory)} failed message=${e.message}", e)
-                refused.add(request to (e.message ?: KiloBundle.message("session.permission.error")))
-                continue
-            }
-            capture("Permission Auto Approved", sessionProps(request.sessionID) + mapOf("tool" to request.permission, "source" to "drain"))
-            approved++
-        }
-        return Batch(approved, refused)
-    }
-
-    /** ERROR card for a refused reply, mirroring the card approve() shows on failure. */
-    private fun errorCard(request: PermissionRequestDto, message: String): Permission =
-        toPermission(request, isHosted).copy(state = PermissionRequestState.ERROR, message = message)
-
-    /**
-     * Cards the batch still owes a human, in request order.
-     *
-     * A skipped sensitive request keeps its plain card. A refused reply becomes an ERROR card that
-     * reports the failure, so it is never silently dropped.
-     */
-    private fun leftovers(batch: Batch, permissions: List<PermissionRequestDto>): List<Permission> {
-        val failure = batch.refused.associate { (request, message) -> request.id to message }
-        return permissions.mapNotNull { request ->
-            failure[request.id]?.let { message -> errorCard(request, message) }
-                ?: if (manual(request.metadata)) toPermission(request, isHosted) else null
-        }
-    }
-
-    // Sensitive requests are never machine-approved; after draining, callers must surface one as a
-    // card so a human can answer.
-    private fun card(permissions: List<PermissionRequestDto>): PermissionRequestDto? =
-        permissions.lastOrNull { manual(it.metadata) }
-
-    private fun manual(metadata: Map<String, String>): Boolean =
-        metadata["skillShell"] == "true" || metadata["sandboxEscalation"] == "true"
-
-    private fun updatePermission(id: String, state: PermissionRequestState, message: String? = null) {
-        assertEdt()
-        pending[id]?.let { perm ->
-            pending[id] = perm.copy(
-                state = state,
-                message = message ?: perm.message,
+    private suspend fun attempt(permission: Permission, source: String): Permission? {
+        if (!autoApprove || permission.manual) return permission
+        return try {
+            sessions.replyPermission(permission.id, directory, PermissionReplyDto("once"))
+            capture("Permission Auto Approved", sessionProps(permission.sessionId) + mapOf(
+                "tool" to permission.name,
+                "source" to source,
+            ))
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LOG.warn("${ChatLogSummary.sid(permission.sessionId)} kind=permission-auto rid=${permission.id} failed", e)
+            permission.copy(
+                state = PermissionRequestState.ERROR,
+                message = e.message ?: KiloBundle.message("session.permission.error"),
             )
         }
-        val current = model.state
-        if (current !is SessionState.AwaitingPermission) return
-        if (current.permission.id != id) return
-        val perm = current.permission.copy(
-            state = state,
-            message = message ?: current.permission.message,
-        )
-        updateModel { model.setState(SessionState.AwaitingPermission(perm)) }
+    }
+
+    @RequiresEdt
+    private fun updatePermission(id: String, state: PermissionRequestState, message: String? = null) {
+        assertEdt()
+        val current = (model.state as? SessionState.AwaitingPermission)?.permission
+        val perm = pending[id] ?: current?.takeIf { it.id == id } ?: return
+        val next = perm.copy(state = state, message = message ?: perm.message)
+        pending[id] = next
+        if (current?.id == id) updateModel { model.setState(SessionState.AwaitingPermission(next)) }
     }
 
     @RequiresEdt
@@ -1507,13 +1490,16 @@ class SessionController(
                         recoverOnReconnect()
                     }
                     if (state.status == KiloAppStatusDto.READY) seenReady = true
+                    val refreshed = model.app.policy != state.policy
                     model.app = state
                     model.version = app.version
-                    if (model.state is SessionState.LoginRequired && state.profile != null) {
+                    if (state.profile == null) stale = false
+                    if (model.state is SessionState.LoginRequired && state.profile != null && !stale) {
                         resumeAfterLogin()
                     }
                     syncModelSelection()
-                    syncConnectionState()
+                    syncConnectionState(refreshed)
+                    if (refreshed || prevStatus != state.status) refreshVisibility()
                     refreshAccountOverlay()
                 }
             }
@@ -1532,8 +1518,10 @@ class SessionController(
                 val prevStatus = lastWorkspaceStatus
                 lastWorkspaceStatus = state.status
                 fire(SessionControllerEvent.WorkspaceChanged) {
+                    val refreshed = model.workspace.policy != state.policy || model.workspace.status != state.status
                     model.workspace = state
-                    syncConnectionState()
+                    syncConnectionState(refreshed)
+                    if (refreshed) refreshVisibility()
 
                     if (state.status != KiloWorkspaceStatusDto.READY) return@fire
 
@@ -1638,6 +1626,7 @@ class SessionController(
                         if (session != null) this@SessionController.model.setSession(session)
                         restoreInitial()
                     }
+                    refreshVisibility()
                 }
                 recoverPending(id, revision)
                 seedRevertDiff(id)
@@ -1769,6 +1758,7 @@ class SessionController(
                         syncHistoryAgent(items)
                         this@SessionController.model.setSession(session)
                     }
+                    refreshVisibility()
                 }
                 recoverPending(session.id, revision)
                 seedRevertDiff(session.id)
@@ -1984,12 +1974,12 @@ class SessionController(
         }
     }
 
-    /** Hide finished background-agent rows [jobs] locally. Never deletes the child session or job record. */
+    /** Hide terminal background-agent rows locally without deleting their sessions or job records. */
     @RequiresEdt
-    fun dismissBackgroundAgents(jobs: Set<String>) {
+    fun clearBackgroundAgents(jobs: Set<String>) {
         assertEdt()
         if (jobs.isEmpty()) return
-        updateModel { model.dismissBackgroundAgents(jobs) }
+        updateModel { model.clearBackgroundAgents(jobs) }
     }
 
     /**
@@ -2028,10 +2018,7 @@ class SessionController(
             val permissions = sessions.pendingPermissions(directory).filter { it.sessionID == child }
             if (permissions.isEmpty()) return
             LOG.debug { "${ChatLogSummary.sid(sid ?: "pending")} kind=child-recovery child=$child permissions=${permissions.size}" }
-            // Under auto-approve, replyAll approves ordinary permissions and skips sensitive ones.
-            // Queue the skipped sensitive cards and an ERROR card for every refused reply, so a
-            // refusal stays visible instead of being stranded. Otherwise queue every pending one.
-            val cards = if (autoApprove) leftovers(replyAll(permissions), permissions) else permissions.map { toPermission(it, isHosted) }
+            val cards = replyAll(permissions)
             if (cards.isEmpty()) return
             runEdt {
                 if (disposed) return@runEdt
@@ -2080,10 +2067,53 @@ class SessionController(
     @RequiresEdt
     private fun recoverOnReconnect() {
         val id = sid ?: return
+        refreshVisibility()
         if (sessionLoadState !is SessionLoadState.Idle) return
         val revision = promptRevision
         reconnectRecoveryJob?.cancel()
         reconnectRecoveryJob = cs.launch { recoverPending(id, revision, trigger = "reconnect") }
+    }
+
+    /**
+     * Re-read Core's scoped decision for showing dollar amounts. Amounts stay hidden while the
+     * decision is unknown, restricted, unavailable or expired; a visible decision refreshes at its
+     * expiry instead of trusting it past then.
+     */
+    @RequiresEdt
+    private fun refreshVisibility() {
+        assertEdt()
+        val seq = ++visibilitySeq
+        visibilityTimer?.stop()
+        visibilityTimer = null
+        val id = sid
+        if (id == null) {
+            model.setDollarsVisible(false)
+            return
+        }
+        model.setDollarsVisible(false)
+        val dir = directory
+        cs.launch {
+            val result = runCatching { sessions.visibility(id, dir) }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                LOG.warn("${ChatLogSummary.sid(id)} kind=visibility failed message=${e.message}")
+                SessionVisibilityDto(SessionVisibilityStatusDto.UNAVAILABLE)
+            }
+            edt { applyVisibility(seq, id, result) }
+        }
+    }
+
+    @RequiresEdt
+    private fun applyVisibility(seq: Long, id: String, result: SessionVisibilityDto) {
+        if (disposed || visibilitySeq != seq || sid != id) return
+        val now = timers.now()
+        val expires = result.expiresAt?.takeIf { result.status == SessionVisibilityStatusDto.VISIBLE }
+        val visible = result.status == SessionVisibilityStatusDto.VISIBLE && (expires == null || expires > now)
+        model.setDollarsVisible(visible)
+        if (!visible || expires == null) return
+        val wait = (expires - now).coerceIn(1L, Int.MAX_VALUE.toLong())
+        visibilityTimer = timers.timer(wait.toInt(), repeats = false) {
+            if (!disposed && visibilitySeq == seq && sid == id) refreshVisibility()
+        }.also { it.start() }
     }
 
     /**
@@ -2149,17 +2179,12 @@ class SessionController(
             val permissions = sessions.pendingPermissions(directory).filter { it.sessionID == id && it.id !in resolved }
             val questions = sessions.pendingQuestions(directory).filter { it.sessionID == id && it.id !in resolved }
             val status = sessions.statuses.value[id]
-            // replyAll auto-approves ordinary permissions and skips sensitive ones. A sensitive
-            // request must then fall through to a human card rather than go Busy.
-            val prompt = card(permissions)
             val current = withContext(Dispatchers.Main) {
                 !disposed && sid == id && promptRevision == revision && epoch == generation
             }
             if (!current) return
-            val batch = if (permissions.isNotEmpty() && autoApprove) replyAll(permissions) else null
-            // A refused reply is not approved: it still needs a card, so never go Busy and swallow
-            // it. Only a batch with no refused request and no sensitive card may skip the queue.
-            if (batch != null && batch.approved > 0 && batch.refused.isEmpty() && prompt == null) {
+            val queue = replyAll(permissions)
+            if (permissions.isNotEmpty() && queue.isEmpty()) {
                 runEdt {
                     if (disposed) return@runEdt
                     if (sid != id) return@runEdt
@@ -2169,10 +2194,6 @@ class SessionController(
                 }
                 return
             }
-            // After auto-approve only skipped sensitive permissions and refused replies still need a
-            // human card; queue those. Otherwise queue the whole pending set so each request is
-            // resolved in turn.
-            val queue = if (batch != null) leftovers(batch, permissions) else permissions.map { toPermission(it, isHosted) }
             // An "idle" status is still a status. It means no live work, not "nothing to recover", so it
             // must not shadow the transcript: a session reopened after a failed turn is idle on the
             // server and would otherwise recover as if it had never failed.
@@ -2517,6 +2538,7 @@ class SessionController(
             events.filterIsInstance<ChatEventDto.SessionUpdated>().lastOrNull()?.let { model.setSession(it.session) }
             if (sessionLoadState is SessionLoadState.Loading) setSessionLoadState(SessionLoadState.Idle)
             showSession()
+            refreshVisibility()
             promptRevision++
             val revision = promptRevision
             cs.launch { recoverPending(id, revision, "hosted-fence", resolved) }
@@ -2544,6 +2566,7 @@ class SessionController(
                         tail.forEach(::handle)
                     }
                     showSession()
+                    refreshVisibility()
                 }
                 recoverPending(id, revision, "hosted-reconnect")
             } catch (e: Exception) {
@@ -2632,14 +2655,23 @@ class SessionController(
         partType = null
         tool = null
         val err = event.error
-        if (isPaidModelAuthRequired(err)) {
+        val signedOut = isSignedOut(err)
+        if (signedOut || isPaidModelAuthRequired(err)) {
             loginRetry = retryPrompt()
             if (reveal) showSession()
             capture("Account Overlay Shown", sessionProps(event.sessionID) + mapOf(
                 "surface" to "session",
-                "reason" to "paid_model_auth",
+                "reason" to loginReason(signedOut),
             ))
-            model.setState(SessionState.LoginRequired(KiloBundle.message("session.login.required.description")))
+            if (signedOut) {
+                // The account still held looks signed in, so User Profile would offer no login and
+                // the next app update would resend into the same rejection. Re-read it, and hold
+                // the resume until it has cleared.
+                stale = model.app.profile != null
+                app.refreshProfileAsync()
+            }
+            val key = if (signedOut) "session.login.signedOut.description" else "session.login.required.description"
+            model.setState(SessionState.LoginRequired(KiloBundle.message(key), signedOut))
             return
         }
         if (err != null && err.aborted) {
@@ -2648,7 +2680,7 @@ class SessionController(
             return
         }
         val msg = err?.message ?: err?.type ?: KiloBundle.message("session.error.unknown")
-        model.setState(SessionState.Error(msg, err?.type))
+        model.setState(SessionState.Error(msg, err?.type, policy = err?.policy == true))
     }
 
     /**
@@ -2702,12 +2734,7 @@ class SessionController(
 
     private fun asked(event: ChatEventDto.PermissionAsked) {
         promptRevision++
-        if (autoApprove) {
-            approve(event.request)
-            reapplyBackgroundAgents()
-            return
-        }
-        show(toPermission(event.request, isHosted))
+        approve(toPermission(event.request, isHosted))
         reapplyBackgroundAgents()
     }
 
@@ -2754,8 +2781,15 @@ class SessionController(
             ?: if (idle) SessionState.Idle else SessionState.Busy(KiloBundle.message("session.status.considering"))
     }
 
+    @RequiresEdt
     private fun enqueue(perm: Permission) {
+        // Core can upgrade a pending request in place. A late machine refusal must not undo it.
+        if (pending[perm.id]?.managed != null && perm.managed == null) return
         pending[perm.id] = perm
+        val current = model.state as? SessionState.AwaitingPermission ?: return
+        if (current.permission.id == perm.id && current.permission.managed != perm.managed) {
+            model.setState(SessionState.AwaitingPermission(perm))
+        }
     }
 
     private fun promote() {
@@ -2999,8 +3033,7 @@ class SessionController(
                 LOG.warn("${ChatLogSummary.sid(id)} kind=login-resume dir=${ChatLogSummary.dir(directory)} failed message=${e.message}", e)
                 edt {
                     if (disposed) return@edt
-                    val msg = e.message ?: KiloBundle.message("session.error.prompt")
-                    model.setState(SessionState.Error(msg))
+                    model.setState(e.promptError())
                 }
             }
         }
@@ -3231,12 +3264,20 @@ class SessionController(
     fun selectOrganization(org: String?) {
         assertEdt()
         val next = OrganizationTarget(org)
-        if (target == next) return
+        if (target != null) return
         target = next
         refreshAccountOverlay()
         cs.launch {
             try {
                 val result = app.setOrganization(org)
+                if (result.superseded) {
+                    edt {
+                        if (disposed || target != next) return@edt
+                        target = null
+                        refreshAccountOverlay()
+                    }
+                    return@launch
+                }
                 val error = result.error
                 if (error != null) {
                     capture("Account Connect Failed", mapOf("stage" to "organization", "errorClass" to accountErrorToken(error)))
@@ -3247,7 +3288,8 @@ class SessionController(
                         refreshAccountOverlay()
                         // The switch finished, so reverting the picker is right; without this the
                         // overlay would quietly show the previous account with no way to find out why.
-                        reportSwitchFailure()
+                        // A refused switch carries its own reason and shows that instead.
+                        reportSwitchFailure(error.takeIf { it.resource == "organization" }?.detail)
                     }
                     return@launch
                 }
@@ -3272,9 +3314,9 @@ class SessionController(
      * The switch itself finished, so the previous account stays on screen. The balloon names that
      * outcome and its action opens the page that can re-read the details.
      */
-    private fun reportSwitchFailure() {
+    private fun reportSwitchFailure(detail: String? = null) {
         notifyAction(
-            KiloBundle.message("profile.notice.switchUnavailable"),
+            detail ?: KiloBundle.message("profile.notice.switchUnavailable"),
             null,
             KiloBundle.message("profile.action.accountSettings"),
         ) {
@@ -3357,12 +3399,12 @@ class SessionController(
 
     fun dismissLoginRequired() {
         assertEdt()
-        val active = model.state is SessionState.LoginRequired
+        val current = model.state as? SessionState.LoginRequired
         loginRetry = null
-        if (active) {
+        if (current != null) {
             capture("Account Overlay Dismissed", sessionProps() + mapOf(
                 "surface" to "session",
-                "reason" to "paid_model_auth",
+                "reason" to loginReason(current.signedOut),
             ))
             updateModel { model.setState(SessionState.Idle) }
         }
@@ -3533,8 +3575,13 @@ class SessionController(
         }
     }
 
-    private fun syncConnectionState() {
+    @RequiresEdt
+    private fun syncConnectionState(refreshed: Boolean = false) {
         assertEdt()
+        // Only transient admission failures clear on a confirmed refresh. Never erase historical
+        // tool failures or automatically resubmit a rejected operation.
+        val recovered = refreshed && model.app.policy.available && model.workspace.policy.available
+        if (recovered && model.isReady() && (model.state as? SessionState.Error)?.policy == true) dismissError()
         setConnectionTargetState(resolveConnectionState())
     }
 
@@ -3552,6 +3599,14 @@ class SessionController(
         assertEdt()
         val app = model.app
         val workspace = model.workspace
+
+        if (app.status == KiloAppStatusDto.ERROR && app.errors.any { it.resource == "connection" && it.status == KiloCliExit.MOVED_TO_V2 }) {
+            return SessionControllerEvent.ConnectionChanged.ShowError(
+                KiloBundle.message("session.connection.movedToV2"),
+                app.errors.toErrorText() ?: app.error,
+                restore = true,
+            )
+        }
 
         if (app.status == KiloAppStatusDto.ERROR) {
             return SessionControllerEvent.ConnectionChanged.ShowError(
@@ -3592,15 +3647,16 @@ class SessionController(
             )
         }
 
-        if (app.status == KiloAppStatusDto.READY && workspace.status == KiloWorkspaceStatusDto.READY && workspace.warnings.isNotEmpty()) {
+        if (app.status == KiloAppStatusDto.READY && workspace.status == KiloWorkspaceStatusDto.READY) {
+            val problem = workspace.policy.problem() ?: app.policy.problem()
+            if (problem != null) {
+                return SessionControllerEvent.ConnectionChanged.ShowWarning(KiloBundle.message("policy.title"), problem)
+            }
+            if (workspace.warnings.isEmpty()) return SessionControllerEvent.ConnectionChanged.Hide
             return SessionControllerEvent.ConnectionChanged.ShowWarning(
                 summary(workspace.warnings.size),
                 workspace.warnings.toWarningText(),
             )
-        }
-
-        if (app.status == KiloAppStatusDto.READY && workspace.status == KiloWorkspaceStatusDto.READY) {
-            return SessionControllerEvent.ConnectionChanged.Hide
         }
 
         return SessionControllerEvent.ConnectionChanged.ShowConnecting
@@ -3663,6 +3719,8 @@ class SessionController(
             replay = null
             hydration?.cancel()
             hydration = null
+            visibilityTimer?.stop()
+            visibilityTimer = null
             cancelHostedFallback()
             connectionDelay.dispose()
             cancelSubscriptions()
@@ -3898,7 +3956,7 @@ private fun ConfigWarningDto.toDetailLine(): String {
 
 private fun toPermission(dto: PermissionRequestDto, hosted: Boolean): Permission {
     val ref = dto.tool?.let { ToolCallRef(it.messageID, it.callID) }
-    val state = dto.metadata["state"]?.let { raw ->
+    val state = dto.metadata["state"]?.takeIf { dto.managed == null }?.let { raw ->
         PermissionRequestState.values().firstOrNull { item -> item.name.equals(raw, ignoreCase = true) }
     } ?: PermissionRequestState.PENDING
     val diffs = dto.fileDiffs.map {
@@ -3940,6 +3998,7 @@ private fun toPermission(dto: PermissionRequestDto, hosted: Boolean): Permission
         tool = ref,
         state = state,
         hosted = hosted,
+        managed = dto.managed,
     )
 }
 

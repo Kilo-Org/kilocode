@@ -9,55 +9,88 @@ The Kilo seats dashboard is the first screen that comes up when you visit [the K
 
 {% image src="/docs/img/teams/dashboard.png" alt="Invite your team members" width="700" /%}
 
-## Dashboard Navigation
+## Dashboard navigation
 
-The dashboard is organized into tabs, each serving specific management needs:
+The organization sidebar groups navigation into **Dashboard**, **Cloud**, and **Account** sections, plus a **KiloClaw** section that appears only when KiloClaw is available to your organization. Pages that require a specific plan or role appear only when your organization and role qualify, and individual actions within a page can have tighter restrictions.
 
-- **Organization** - Team composition and quick actions
-- **Usage** - Real-time analytics and cost tracking
-- **Billing** - Financial management and invoicing
-- **Subscriptions** - Plan management and seat allocation
-- **Providers and models** (Enterprise Only) - Model availability and management
-- **Single Sign-On (SSO)** (Enterprise Only) - Add or modify SSO settings
+### Dashboard section
 
-## Organization Tab
+- **Welcome** (organizations created within the last week) - Getting started tasks for new organizations.
+- **Organization** - Your organization overview, team management, and organization settings cards, including SSO. See [Team management](/docs/collaborate/teams/team-management) and [Single Sign-On (SSO)](/docs/collaborate/enterprise/sso).
+- **Usage** - Usage analytics and cost tracking. See [Analytics](/docs/collaborate/teams/analytics).
+- **Request Logs** (Owners, Admins, and Billing Managers) - Inspect individual Kilo Gateway requests. See [Analytics](/docs/collaborate/teams/analytics#request-logs).
+- **Sub-organizations** (Owners, Admins, and Billing Managers; parent organizations with sub-organizations) - Manage people, usage, credits, models, and permissions across business units. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
+
+### Cloud section
+
+- **Cloud Agent** - Start and manage organization Cloud Agent sessions. See [Cloud Agent](/docs/code-with-ai/platforms/cloud-agent).
+- **Sessions** - Browse organization Cloud Agent sessions.
+- **Webhooks / Triggers** - Configure webhook and scheduled triggers for organization sessions.
+- **Code Reviewer** - Configure automated code reviews for the organization. See [Code Reviews](/docs/automate/code-reviews/overview).
+- **Security Agent** - Review dependency vulnerability findings for the organization. See [Security Agent](/docs/deploy-secure/security-reviews).
+
+### Account section
+
+- **Groups / Policies** (Enterprise only) - Organize members into groups and attach policies such as model access. See [Groups](/docs/collaborate/enterprise/groups).
+- **Subscriptions** (Owners, Admins, and Billing Managers) - Manage your plan and seat allocation. See [Subscriptions and seats](#subscriptions-and-seats).
+- **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, and DoltHub for organization workflows. See [Integrations](/docs/automate/integrations).
+- **Service Accounts** (Owners and Admins) - Create dedicated accounts for background inference, shared integrations, and CI/CD pipelines. See [Service Accounts](/docs/collaborate/teams/service-accounts).
+- **Model Access** (Enterprise only; Owners and Admins can edit the **Models**, **Providers**, and **Advanced policies** tabs; Owners, Admins, and Billing Managers can edit **Auto routing**; Billing Managers have read-only access to the **Models**, **Providers**, and **Advanced policies** tabs, and Members have read-only access throughout) - Control which models and providers your team can use. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **Auto routing** (Teams only; Owners, Admins, and Billing Managers can edit; Members have read-only access) - Configure **Platform routing mode** and **Custom routers** for your organization. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls#auto-routing-tab).
+- **Custom Modes** - Share organization-specific modes with your team. See [Custom Modes for Organizations](/docs/collaborate/teams/custom-modes-org).
+- **Audit Logs** (Enterprise only; Owners) - Review timestamped organization activity. See [Audit Logs](/docs/collaborate/enterprise/audit-logs).
+- **Invoices** (Owners, Admins, and Billing Managers) - View and download billing history and invoices. See [Billing](/docs/collaborate/teams/billing).
+- **Bring Your Own Key (BYOK)** - Store shared provider API keys for your team; pasted organization keys are managed by Owners and Admins. See [Bring Your Own Key (BYOK)](/docs/getting-started/byok).
+
+### KiloClaw section
+
+The **KiloClaw** section appears only when your organization has an active KiloClaw subscription and instance. It opens a submenu with **Chat**, **Settings**, and **What's New**, plus **Agents** for Kilo admins.
+
+## Organization overview
 
 Your central hub for team management and organization overview.
 
-### Key Information Display
+### Key information display
 
 - **Organization name** and creation date
 - **Current seat usage** (e.g., "8 of 10 seats used")
 - **Active members count** with role breakdown
 - **Data collection policy** status
 
-### Team Member List
+### Team member list
 
 View all team members with:
 
 - Name and email address
-- Current role (Owner, Admin, Member)
+- Current role (Owner, Admin, Billing Manager, Member)
 - Last activity timestamp
 
-### Quick Actions
+### Management cards
 
-- **Buy Credits** - Direct link to credit purchase
+The organization overview includes cards for common management tasks:
+
+- **Sub-organizations** - Open **Manage Sub-Organizations** to manage people, usage, credits, models, and permissions across business units. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
+- **Single Sign-On** - Select **Set up SSO** to configure Single Sign-On for your organization. See [SSO](/docs/collaborate/enterprise/sso).
+- **Providers & Models** (Enterprise only) - Configure model access and data-sharing controls. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **Auto routing** (Teams only) - Configure **Platform routing mode** and **Custom routers** for your organization. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls#auto-routing-tab).
+
+### Quick actions
+
+- **Buy More Credits** - Direct link to credit purchase
 - **Invite Member** - Send team invitations
-- **Manage Seats** - Adjust subscription size
-- **Policy Settings** - Configure data collection preferences
+- **Add Seats** - Add seats to your subscription
+- **Remove Seats** - Remove unused seats from your subscription
 
-### Data Collection Controls
+### Data collection controls
 
-Toggle organization-wide policies:
+- **Teams** - Use the **Data Collection Policy** selector to allow data collection, deny it, or use the extension's setting. See [Data collection controls](/docs/gateway/usage-and-billing#data-collection-controls).
+- **Enterprise** - Manage provider data-sharing controls in **Providers & Models**. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 
-- **Code training opt-out** - Prevent AI providers from using your code for training
-- **Usage analytics** - Control internal usage tracking
-
-## Usage Tab
+## Usage and analytics
 
 Real-time visibility into your team's AI consumption and costs.
 
-### Overview Metrics
+### Overview metrics
 
 - **Total spend** (current billing period)
 - **Request count** (successful AI requests)
@@ -65,7 +98,7 @@ Real-time visibility into your team's AI consumption and costs.
 - **Token usage** (input/output breakdown)
 - **Active users** (users with activity in last 7 days)
 
-### Model Popularity
+### Model popularity
 
 Visual breakdown showing:
 
@@ -74,7 +107,7 @@ Visual breakdown showing:
 - Provider usage patterns
 - Model performance metrics
 
-### Time-Based Analytics
+### Time-based analytics
 
 Interactive graphs displaying:
 
@@ -82,13 +115,13 @@ Interactive graphs displaying:
 - **Weekly patterns** - Understand team workflows
 - **Monthly comparisons** - Track growth and optimization
 
-### User-Level Insights
+### User-level insights
 
-- Individual usage statistics (Owners and Admins only)
+- Individual usage statistics (Owners, Admins, and Billing Managers)
 - Top users by request volume
 - Usage distribution across team members
 
-## Billing Tab
+## Billing and invoices
 
 Complete financial management for your Kilo Teams subscription.
 
@@ -98,75 +131,69 @@ Complete financial management for your Kilo Teams subscription.
 - **Primary payment method** on file
 - **Payment history** with transaction details
 
-### Purchase History
+### Purchase history
 
 - **Credit purchases** with timestamps
 - **Subscription changes** (seat additions/removals)
 - **Refunds and adjustments** (if any)
 - **Promotional credits** applied
 
-## Subscriptions Tab
+## Subscriptions and seats
 
 Manage your Kilo Teams plan and seat allocation.
 
-### Current Plan Details
+### Current plan details
 
 - **Plan type** (Kilo Teams)
-- **Monthly cost** per seat ($15/user/month)
+- **Cost** per seat ($15/user/month billed annually, or $18/user/month billed monthly)
 - **Billing cycle** dates and next charge
 - **Plan benefits** and included features
 
-### Seat Management
+### Seat management
 
 - **Current seat count** and utilization
 - **Available seats** for new team members
 - **Seat history** showing additions and removals
 - **Cost impact** of seat changes with pro-rating
 
-### Quick Actions
+### Quick actions
 
 - **Add seats** for team growth
 - **Remove unused seats** to optimize costs
 - **Change billing frequency** (if available)
 - **Cancel subscription** (with confirmation)
 
-### Billing Cycle Information
+### Billing cycle information
 
 - **Next billing date** and amount
 - **Pro-rating calculations** for mid-cycle changes
 - **Renewal settings** and automatic billing
 - **Cancellation policy** and effective dates
 
-## Providers and Models (Enterprise Only)
+## Model Access (Enterprise only)
 
-- Enable/disable models and providers
-- Filter by model Data Policy:
-  - Allows Training
-  - Retains Prompts
-  - Can Publish
-- Extensive other filters:
-  - Location
-  - Input/Output Modalities
-  - Context Length
-  - Pricing
+- Enable or disable models and providers
+- Filter the **Models** and **Providers** tabs with **Search** and **Show enabled only**
+- Filter the **Providers** tab further by **No training**, **ZDR**, and **Provider location**
+- Enable or disable all shown models or providers with the bulk actions
 
-### Gateway availability
+### Model and provider details
 
-Open a model's details to see a read-only **Gateway availability** table at the bottom of the dialog. It shows whether Vercel AI Gateway and OpenRouter serve the model, and for Vercel the inference regions the model is served from (US, EU, AU, JP). OpenRouter requests are not pinned to a region, so its region cell shows a dash.
+In a model's or provider's details dialog, the listing table includes a **Regions** column with inference-region flags such as US, EU, AU, and JP. A listing without region data shows a dash. Listings that require OpenRouter carry an **OpenRouter required** tag.
 
-The table appears only when the organization's gateway settings feature is enabled; otherwise the dialog ends after the provider table.
+Model Access is Enterprise-only; organizations on other plans cannot open the **Providers & Models** page. Teams organizations can configure **Platform routing mode** and **Custom routers** from their **Auto routing** page. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 
-## Single Sign-On (SSO) (Enterprise Only)
+## Single Sign-On (SSO) (Enterprise only)
 
-- Set up SSO if not already configured
+- Set up SSO if not already configured. See [SSO](/docs/collaborate/enterprise/sso).
 
-## Audit Logs (Enterprise Only)
+## Audit Logs (Enterprise only)
 
-- View timestamped user activities across the Organization
+- View timestamped user activities across the organization
 - View total events within dated periods
 - Filter by action time, user, and date
 
-## Next Steps
+## Next steps
 
 - [Learn about team management](/docs/collaborate/teams/team-management)
 - [Understand billing and credits](/docs/collaborate/teams/billing)

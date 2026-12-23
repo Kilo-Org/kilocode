@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Fake [KiloWorkspaceRpcApi] for testing.
@@ -37,6 +38,8 @@ class FakeWorkspaceRpcApi : KiloWorkspaceRpcApi {
     val coreReloads = CopyOnWriteArrayList<String>()
     var coreReloadResult = true
     var models = ModelsWorkspaceDto()
+    @Volatile var modelsError: Exception? = null
+    val modelsCalls = AtomicInteger()
     var config = ConfigDto()
     var configCalls = 0
         private set
@@ -111,7 +114,9 @@ class FakeWorkspaceRpcApi : KiloWorkspaceRpcApi {
 
     override suspend fun models(directory: String): ModelsWorkspaceDto {
         assertNotEdt("models")
+        modelsCalls.incrementAndGet()
         modelsGate?.await()
+        modelsError?.let { throw it }
         return models
     }
 

@@ -7,6 +7,7 @@ import ai.kilocode.backend.app.KiloBackendAppService
 import ai.kilocode.rpc.KiloHostedRpcApi
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedDeleteResultDto
+import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedMutationResultDto
 import ai.kilocode.rpc.dto.HostedProfileDefaultDto
 import ai.kilocode.rpc.dto.HostedProviderDto
@@ -22,6 +23,8 @@ import ai.kilocode.rpc.dto.HostedWorkspaceListDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
 import com.intellij.openapi.components.service
 import kotlinx.coroutines.flow.Flow
@@ -71,6 +74,13 @@ class KiloHostedRpcApiImpl internal constructor(
     override suspend fun workspaceProfiles(organizationID: String?): HostedWorkspaceProfileListDto {
         app.requireReady()
         return app.hosted.workspaceProfiles(organizationID ?: organization())
+    }
+
+    override suspend fun workspaceRepositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto {
+        app.requireReady()
+        scopeFailure(request.account, request.organizationID)?.let { return HostedWorkspaceRepositoryPageDto(failure = it) }
+        val result = app.hosted.workspaceRepositories(request)
+        return scopeFailure(request.account, request.organizationID)?.let { HostedWorkspaceRepositoryPageDto(failure = it) } ?: result
     }
 
     override suspend fun workspacePullRequest(
@@ -141,7 +151,20 @@ class KiloHostedRpcApiImpl internal constructor(
 
     override suspend fun createWorkspace(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
         app.requireReady()
-        return app.hosted.createWorkspace(request.copy(organizationID = request.organizationID ?: organization()))
+        if (request.personal && (request.organizationID != null || request.additionalRepositoryIDs.isNotEmpty())) {
+            return HostedMutationResultDto(
+                failure = HostedFailureDto(
+                    "hosted_workspace_repository_scope_required",
+                    "Personal creation cannot specify an organization or additional repositories",
+                ),
+            )
+        }
+        if (!request.personal && request.account == null && request.additionalRepositoryIDs.isEmpty()) {
+            return app.hosted.createWorkspace(request.copy(organizationID = request.organizationID ?: organization()))
+        }
+        fun scope() = scopeFailure(request.account, request.organizationID, personal = request.personal)
+        val result = app.hosted.createWorkspace(request, ::scope)
+        return scope()?.let { HostedMutationResultDto(failure = it) } ?: result
     }
 
     override suspend fun startWorkspaceSession(
@@ -174,4 +197,21 @@ class KiloHostedRpcApiImpl internal constructor(
 
     private fun organization(): String? =
         (app.appState.value as? KiloAppState.Ready)?.data?.profile?.currentOrgId
+
+    private fun scopeFailure(account: String?, org: String?, personal: Boolean = false): HostedFailureDto? {
+        val profile = (app.appState.value as? KiloAppState.Ready)?.data?.profile
+            ?: return HostedFailureDto(
+                "signed_out",
+                if (personal) "Sign in to access Personal Cloud" else "Sign in to access Cloud workspaces",
+            )
+        return when {
+            account.isNullOrBlank() || !personal && org.isNullOrBlank() -> HostedFailureDto(
+                "hosted_workspace_repository_scope_required",
+                if (personal) "An explicit Personal account is required" else "An explicit account and organization are required",
+            )
+            account != profile.profile.email -> HostedFailureDto("account_mismatch", "The signed-in account has changed")
+            org != profile.currentOrgId -> HostedFailureDto("organization_mismatch", "The active organization has changed")
+            else -> null
+        }
+    }
 }

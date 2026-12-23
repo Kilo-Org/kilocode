@@ -1,405 +1,385 @@
 import {
-  GatewayError,
-  fetchCloudSession,
+  CloudSessionReadError,
+  decodeCloudSessionDiff,
+  decodeCloudSessionExport,
+  decodeCloudSessionResult,
   fetchKiloImageModels,
   fetchKiloTranscriptionModels,
-  getCloudSessions,
-  getOrganizationId,
-  getToken,
+  normalizeCloudSessions,
 } from "@kilocode/kilo-gateway"
-import {
-  HEADER_FEATURE,
-  resolveKiloGatewayUrl,
-  clearModesCache,
-  fetchBalance,
-  fetchKilocodeNotifications,
-  fetchKiloPassState,
-  fetchOrganizationModes,
-  fetchProfile,
-} from "@kilocode/kilo-gateway"
-import { DIRECT_FIM_ENV, requestMistralFim, resolveFimTarget } from "@kilocode/kilo-gateway/fim"
-import { buildKiloHeaders } from "@kilocode/kilo-gateway"
 import { Effect, Schema } from "effect"
-import * as Stream from "effect/Stream"
-import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
+import { HttpServerRequest } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
-import * as Log from "@opencode-ai/core/util/log"
-import { Flag } from "@opencode-ai/core/flag/flag"
-import { Database } from "@opencode-ai/core/database/database"
-import { KilocodeConfig } from "@/kilocode/config/config"
-import { ClaudeMigration } from "@/kilocode/config/claude-migration"
-import { Auth } from "@/auth"
-import { Config } from "@/config/config"
-import { organization as catalogOrganization } from "@/kilocode/provider/catalog"
-import { EventV2Bridge } from "@/event-v2-bridge"
-import { Storage } from "@/storage/storage"
-import { Instance } from "@/kilocode/instance"
-import { InstanceStore } from "@/project/instance-store"
-import { ModelCache } from "@/provider/model-cache"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
-import { AudioTranscriptionsBody, CloudSessionImportError, FimBody } from "../groups/kilo-gateway"
+import {
+  AudioTranscriptionsBody,
+  CloudSessionData,
+  CloudSessionImportError,
+  CloudSessionInvalidResponse,
+} from "../groups/kilo-gateway"
+import { CloudSessionImportInProcess } from "../../import-cloud-session-in-process"
+import type { SessionReadRequest } from "@/kilocode/account/uts"
+import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
+import { serveAccount, accountFailure } from "@/kilocode/account/serve"
+import { isLocalAccountPeer } from "@/kilocode/account/local-peer"
+import { openAccountBrowser } from "@/kilocode/account/browser"
+import { legacyKiloPresent } from "@/kilocode/account/legacy-presence"
+import { AccountUnavailable, ManagedAccountApiError } from "@/kilocode/account/wire"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
+import { gatewayBase } from "@/kilocode/provider/uts-gateway"
+import {
+  accountContextFailureReason,
+  catalogFailureReason,
+  failureReasonForError,
+  trackClientFlowFailure,
+} from "@/kilocode/client-flow-telemetry"
+import { disconnect } from "@/kilocode/server/sse"
+import z from "zod"
 
-const FIM_TIMEOUT_MS = 30_000
-const log = Log.create({ service: "kilo-gateway" })
+const orgId = z.guid()
+const listQuery = z.object({
+  cursor: z.string().min(1).max(256).optional(),
+  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(200)).optional(),
+  // Remotes may be URLs, scp-style addresses or local paths; the receiver matches them as opaque text.
+  gitUrl: z.string().min(1).max(2048).optional(),
+})
+const sessionID = z.string().min(1)
 
-function jsonError(error: string, status: number) {
-  return HttpServerResponse.jsonUnsafe({ error }, { status })
+function readSessions(queries: readonly SessionReadRequest[]) {
+  return managedAccountOperation((account, signal) => account.readSessions(queries, signal)).pipe(
+    Effect.mapError((error) => error.error === "inactive" ? new HttpApiError.Unauthorized({}) : error),
+  )
 }
 
-function logError(route: string, err: unknown) {
-  log.error("unhandled error", { route, err })
+function organizationFailure(error: unknown) {
+  if (error instanceof AccountContextError) {
+    trackClientFlowFailure("org_switch", accountContextFailureReason(error.reason), 409)
+    return error
+  }
+  const failure = accountFailure(error)
+  trackClientFlowFailure("org_switch", failure.reason, failure.reason === "inactive" ? 401 : 409)
+  if (failure.reason === "inactive") return new HttpApiError.Unauthorized({})
+  return new ManagedAccountApiError({ error: failure.reason, retryAfterSeconds: failure.retryAfterSeconds })
+}
+
+/** Organization selection governs the local credential store: only a policy-scoped call from a local peer may run it. */
+const localPolicyPeer = Effect.fn("KiloGatewayHttpApi.localPolicyPeer")(function* (scope: "policy" | undefined) {
+  if (scope !== "policy") return yield* new AccountUnavailable({ error: "not_available_in_this_mode" })
+  const req = yield* HttpServerRequest.HttpServerRequest
+  if (!isLocalAccountPeer(req)) return yield* new HttpApiError.Forbidden({})
+  return req
+})
+
+function decode<T>(run: () => T) {
+  return Effect.try({
+    try: run,
+    catch: (error) => {
+      const status = error instanceof CloudSessionReadError ? error.status : 422
+      if (status === 401) return new HttpApiError.Unauthorized({})
+      if (status === 403) return new HttpApiError.Forbidden({})
+      if (status === 404) return new HttpApiError.NotFound({})
+      if (status === 429) return new ManagedAccountApiError({ error: "rate_limited" })
+      if (status >= 500) return new ManagedAccountApiError({ error: "unavailable" })
+      return new CloudSessionInvalidResponse({ error: "invalid_cloud_session_response" })
+    },
+  })
 }
 
 export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo", (handlers) =>
   Effect.gen(function* () {
-    const auth = yield* Auth.Service
-    const config = yield* Config.Service
-    const store = yield* InstanceStore.Service
-    const cache = yield* ModelCache.Service
-    const events = yield* EventV2Bridge.Service
-    const database = yield* Database.Service
-    const storage = yield* Storage.Service
-
-    const profile = Effect.fn("KiloGatewayHttpApi.profile")(function* () {
-      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
-      if (!info || info.type !== "oauth") return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-
-      const currentOrgId = info.accountId ?? null
-      const [profile, balance, kiloPass] = yield* Effect.tryPromise({
-        try: () =>
-          Promise.all([
-            fetchProfile(info.access),
-            fetchBalance(info.access, currentOrgId ?? undefined, log),
-            fetchKiloPassState(info.access),
-          ]),
-        catch: () => new HttpApiError.BadRequest({}),
-      })
-      return { profile, balance, kiloPass, currentOrgId }
-    })
-
-    const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* () {
-      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
-      const cfg = yield* config.get()
-      const organizationId = catalogOrganization(cfg.provider?.kilo?.options, info)
-      const type = getToken(info) && (info?.type === "api" || info?.type === "oauth") ? info.type : undefined
-      return {
-        authenticated: !!type,
-        ...(type ? { type } : {}),
-        ...(organizationId == null ? {} : { organizationId }),
-      }
-    })
-
-    const proxyAuth = Effect.fn("KiloGatewayHttpApi.proxyAuth")(function* () {
-      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
-      return {
-        auth: info,
-        token: getToken(info),
-        organizationId: getOrganizationId(info),
-      }
-    })
-
-    const modes = Effect.fn("KiloGatewayHttpApi.modes")(function* () {
-      const info = yield* auth.get("kilo").pipe(Effect.catch(() => Effect.succeed(undefined)))
-      if (!info || info.type !== "oauth" || !info.access || !info.accountId) return { modes: [] }
-
-      const org = info.accountId
-      return yield* Effect.promise(() => fetchOrganizationModes(info.access, org)).pipe(
-        Effect.map((modes) => ({ modes })),
-        Effect.catch(() => Effect.succeed({ modes: [] })),
-      )
-    })
-
-    const fim = Effect.fn("KiloGatewayHttpApi.fim")(function* (ctx: { payload: typeof FimBody.Type }) {
-      const target = resolveFimTarget(ctx.payload.provider, ctx.payload.model)
-      const info = target.provider === "kilo" ? yield* proxyAuth() : undefined
-      const token = yield* Effect.gen(function* () {
-        if (target.provider === "kilo") return info?.token
-        const item = yield* auth.get(target.provider).pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
-        if (item?.type === "api") return item.key
-        return DIRECT_FIM_ENV[target.provider].map((key) => process.env[key]).find(Boolean)
-      })
-
-      if (target.provider === "kilo" && !info?.auth) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-      if (!token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-
-      const request = yield* HttpServerRequest.HttpServerRequest
-      const signal =
-        request.source instanceof Request
-          ? AbortSignal.any([request.source.signal, AbortSignal.timeout(FIM_TIMEOUT_MS)])
-          : AbortSignal.timeout(FIM_TIMEOUT_MS)
-      const response = yield* Effect.promise(async () => {
-        try {
-          const run = async (url: string): Promise<Response> => {
-            console.info(`[FIM] request provider=${target.provider} model=${target.model} url=${url}`)
-            return fetch(url, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
-                ...(target.provider === "kilo"
-                  ? buildKiloHeaders(undefined, { kilocodeOrganizationId: info?.organizationId })
-                  : {}),
-                ...(target.provider === "kilo" ? { [HEADER_FEATURE]: "autocomplete" } : {}),
-              },
-              signal,
-              body: JSON.stringify({
-                model: target.model,
-                prompt: ctx.payload.prefix,
-                suffix: ctx.payload.suffix,
-                max_tokens: ctx.payload.maxTokens ?? 256,
-                temperature: ctx.payload.temperature ?? 0.2,
-                stream: true,
-              }),
-            })
-          }
-          if (target.provider === "mistral") return requestMistralFim(run)
-          return run(target.url)
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "TimeoutError")
-            return Response.json({ error: "FIM request timed out" }, { status: 504 })
-          if (signal.aborted) return Response.json({ error: "FIM request canceled" }, { status: 499 })
-          throw err
+    const profile = Effect.fn("KiloGatewayHttpApi.profile")(function* (ctx: {
+      query: { refresh?: boolean; scope?: "policy" }
+    }) {
+      const result = yield* managedAccountOperation(async (account, signal) => {
+        if (ctx.query.scope === "policy") return account.profile(ctx.query.refresh === true, signal)
+        return {
+          ...(await account.read(true, ctx.query.refresh === true)),
+          context: undefined,
+          organization: undefined,
         }
-      })
-      if (!response.ok) {
-        const text = yield* Effect.promise(() => response.text())
-        return HttpServerResponse.jsonUnsafe(
-          { error: `FIM request failed: ${response.status} ${text}` },
-          { status: response.status },
+      }).pipe(
+        Effect.mapError((error) => {
+          trackClientFlowFailure(
+            "profile_load",
+            failureReasonForError(error.error),
+            error.error === "not_available_in_this_mode" ? 403 : 409,
+          )
+          return error.error === "not_available_in_this_mode"
+            ? new AccountUnavailable({ error: error.error })
+            : error
+        }),
+      )
+      if (!("profile" in result)) {
+        if (
+          result.state.state === "signed_out" ||
+          (result.state.state === "failed" && result.state.reason === "inactive")
+        ) {
+          trackClientFlowFailure(
+            "profile_load",
+            result.state.state === "signed_out" ? "signed_out" : "inactive",
+            401,
+          )
+          return yield* new HttpApiError.Unauthorized({})
+        }
+        if (result.state.state === "failed" && result.state.reason === "not_available_in_this_mode") {
+          trackClientFlowFailure("profile_load", result.state.reason, 403)
+          return yield* new AccountUnavailable({ error: result.state.reason })
+        }
+        const state = result.state
+        if (state.state === "failed") trackClientFlowFailure("profile_load", state.reason, 409)
+        if (state.state === "pending") trackClientFlowFailure("profile_load", "sign_in_in_progress", 409)
+        return yield* new ManagedAccountApiError(
+          state.state === "pending"
+            ? { error: "pending" }
+            : { error: state.reason, retryAfterSeconds: state.retryAfterSeconds },
         )
       }
-      if (!response.body) return HttpServerResponse.raw(null, { status: response.status })
-
-      return HttpServerResponse.stream(
-        Stream.fromReadableStream({
-          evaluate: () => response.body!,
-          onError: (err) => err,
-        }),
-        {
-          contentType: "text/event-stream",
-          headers: {
-            "Cache-Control": "no-cache",
-            Connection: "keep-alive",
-          },
+      const data = {
+        profile: {
+          email: result.profile.email,
+          ...(result.profile.name == null ? {} : { name: result.profile.name }),
         },
-      )
-    })
-
-    const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (ctx: {
-      payload: typeof AudioTranscriptionsBody.Type
-    }) {
-      const info = yield* proxyAuth()
-      if (!info.auth) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-      if (!info.token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-
-      const request = yield* HttpServerRequest.HttpServerRequest
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          fetch(resolveKiloGatewayUrl("audio/transcriptions"), {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${info.token}`,
-              ...buildKiloHeaders(undefined, { kilocodeOrganizationId: info.organizationId }),
-              [HEADER_FEATURE]: "vscode-extension",
-            },
-            signal: request.source instanceof Request ? request.source.signal : undefined,
-            body: JSON.stringify(ctx.payload),
-          }),
-        catch: () => new HttpApiError.BadRequest({}),
-      })
-      const text = yield* Effect.promise(() => response.text())
-      return HttpServerResponse.raw(text, {
-        status: response.status,
-        contentType: response.headers.get("Content-Type") ?? "application/json",
-      })
-    })
-
-    const notifications = Effect.fn("KiloGatewayHttpApi.notifications")(function* () {
-      // Locally-detected notice about leftover opencode config; appended so it reuses each client's dismissal path.
-      const notice = KilocodeConfig.opencodeConfigNotification({
-        directory: Instance.directory,
-        worktree: Instance.worktree,
-        scanProject: !Flag.KILO_DISABLE_PROJECT_CONFIG,
-      })
-      const claude = yield* Effect.promise(() => ClaudeMigration.notification())
-      const append = <T>(list: T[]) => [...list, ...(notice ? [notice] : []), ...(claude ? [claude] : [])]
-
-      const info = yield* auth.get("kilo").pipe(Effect.catch(() => Effect.succeed(undefined)))
-      const token = getToken(info)
-      if (!token) return append([])
-
-      const cloud = yield* Effect.promise(() =>
-        fetchKilocodeNotifications({
-          kilocodeToken: token,
-          kilocodeOrganizationId: getOrganizationId(info),
-        }),
-      )
-      return append(cloud)
-    })
-
-    const organization = Effect.fn("KiloGatewayHttpApi.organization")(function* (ctx) {
-      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
-      if (!info || info.type !== "oauth") return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-
-      yield* auth
-        .set("kilo", {
-          type: "oauth",
-          refresh: info.refresh,
-          access: info.access,
-          expires: info.expires,
-          ...(ctx.payload.organizationId && { accountId: ctx.payload.organizationId }),
-        })
-        .pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
-
-      yield* cache.clear("kilo")
-      clearModesCache()
-      yield* store.disposeAll().pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
-      return true
-    })
-
-    const cloudSessions = Effect.fn("KiloGatewayHttpApi.cloudSessions")(function* (ctx) {
-      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
-      const token = getToken(info)
-      if (!token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-
-      const query = {
-        ...ctx.query,
-        limit: ctx.query.limit === undefined ? undefined : Number(ctx.query.limit),
+        balance: result.balance === undefined ? null : { balance: result.balance },
+        ...(result.balanceScope === undefined ? {} : { balanceScope: result.balanceScope }),
+        kiloPass: null,
+        currentOrgId: null,
+        accountVersion: result.state.version,
       }
-
-      return yield* Effect.tryPromise({
-        try: () => getCloudSessions(token, query),
-        catch: (err) => err,
-      }).pipe(
-        Effect.match({
-          onFailure: (err) => {
-            if (err instanceof GatewayError) return jsonError(err.message, err.status)
-            logError("cloud-sessions", err)
-            return jsonError("Internal error", 500)
-          },
-          onSuccess: (result) => result,
-        }),
-      )
-    })
-
-    const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (ctx) {
-      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})))
-      const token = getToken(info)
-      if (!token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-
-      const result = yield* Effect.tryPromise({
-        try: () => fetchCloudSession(token, ctx.params.id),
-        catch: (err) => err,
-      }).pipe(
-        Effect.catch((err) =>
-          Effect.sync(() => {
-            logError("cloud/session/get", err)
-            return undefined
-          }),
-        ),
-      )
-      if (!result) return jsonError("Internal error", 500)
-      if (!result.ok) return jsonError(result.error, result.status)
-      return result.data
-    })
-
-    const cloudSessionImport = Effect.fn("KiloGatewayHttpApi.cloudSessionImport")(function* (ctx) {
-      // Load the helper lazily: a static top-level import pulls the HTTP
-      // handler graph into the remote-sender module graph and breaks the
-      // create_session test's module init. Run the helper's Effect on the
-      // request Effect (yield*) so the request-scoped InstanceRef/WorkspaceRef
-      // reach the persistence path instead of the AppRuntime default context.
-      const { CloudSessionImportInProcess } = yield* Effect.promise(
-        () => import("@/kilocode/server/import-cloud-session-in-process"),
-      )
-      const outcome = yield* CloudSessionImportInProcess.importSession(ctx.payload.sessionId).pipe(
-        Effect.provideService(Auth.Service, auth),
-        Effect.provideService(EventV2Bridge.Service, events),
-        Effect.provideService(Database.Service, database),
-        Effect.provideService(Storage.Service, storage),
-        Effect.match({
-          onFailure: (err) => {
-            if (err instanceof CloudSessionImportInProcess.Unauthorized) return { tag: "unauthorized" as const }
-            if (err instanceof CloudSessionImportInProcess.Upstream) {
-              return { tag: "upstream" as const, error: err.error, status: err.status }
-            }
-            if (err instanceof CloudSessionImportInProcess.BadRequest) return { tag: "badrequest" as const }
-            return { tag: "internal" as const }
-          },
-          onSuccess: (session) => ({ tag: "ok" as const, session }),
-        }),
-      )
-      switch (outcome.tag) {
-        case "unauthorized":
-          return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-        case "upstream":
-          return jsonError(outcome.error, outcome.status)
-        case "badrequest":
-          return yield* Effect.fail(new HttpApiError.BadRequest({}))
-        case "internal":
-          return yield* Effect.fail(new CloudSessionImportError({ error: "Internal error" }))
-        case "ok":
-          return outcome.session
+      if (!result.context) return data
+      const scope = result.context.state
+      const options =
+        scope.status !== "available"
+          ? []
+          : scope.lockedOrganizationId !== null
+            ? scope.lockedOrganization.status === "available"
+              ? [
+                  {
+                    id: scope.lockedOrganizationId,
+                    name: scope.lockedOrganization.name,
+                    role:
+                      result.context.profile?.organizations?.find((org) => org.id === scope.lockedOrganizationId)
+                        ?.role ?? "member",
+                  },
+                ]
+              : []
+            : (result.context.profile?.organizations?.filter((org) =>
+                scope.organizations.some((item) => item.id === org.id),
+              ) ?? [])
+      return {
+        ...data,
+        profile: {
+          ...data.profile,
+          organizations: options,
+          hasPersonalAccount:
+            scope.status === "available" && scope.lockedOrganizationId === null && scope.hasPersonalAccount,
+        },
+        currentOrgId: result.organization ?? null,
+        policyOrganization: true as const,
+        clientContext: scope,
       }
+    })
+
+    const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* (ctx: { query: { refresh?: boolean } }) {
+      const result = yield* managedAccountOperation(async (account) => {
+        const read = await account.read(false, ctx.query.refresh === true)
+        return { state: read.state, organization: "profile" in read ? read.organization : undefined }
+      }).pipe(
+        Effect.orElseSucceed(() => ({
+          state: { state: "failed", reason: "unavailable" } as const,
+          organization: undefined,
+        })),
+      )
+      const uts = result.state
+      // Presence only: the host can prompt the user to sign in without using the legacy credential.
+      const legacyAccount = legacyKiloPresent()
+      if (uts.state === "signed_in")
+        return {
+          authenticated: true,
+          type: "oauth" as const,
+          ...(result.organization ? { organizationId: result.organization } : {}),
+          uts,
+          legacyAccount,
+        }
+      const noActive = uts.state === "signed_out" || (uts.state === "failed" && uts.reason === "inactive")
+      return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
+    })
+
+    const managedCatalog = Effect.fn("KiloGatewayHttpApi.managedCatalog")(function* (
+      kind: "image" | "transcription",
+    ) {
+      const { state } = yield* Effect.promise(() => serveAccount.read())
+      if (state.state !== "signed_in" || state.version === undefined) {
+        trackClientFlowFailure("model_catalog", catalogFailureReason(state), 401)
+        return yield* Effect.fail(new HttpApiError.Unauthorized({}))
+      }
+      const version = state.version
+      const result = yield* Effect.promise(() => {
+        const managed = {
+          baseURL: gatewayBase(),
+          fetch: (url: string, init: RequestInit) => serveAccount.gateway(version, String(url), init ?? {}),
+        }
+        return kind === "image" ? fetchKiloImageModels({ managed }) : fetchKiloTranscriptionModels({ managed })
+      })
+      if (result.error) {
+        trackClientFlowFailure(
+          "model_catalog",
+          result.error.kind === "unauthorized" ? "unauthorized" : "catalog_unavailable",
+          result.error.kind === "unauthorized" ? 401 : 400,
+        )
+        return yield* Effect.fail(
+          result.error.kind === "unauthorized" ? new HttpApiError.Unauthorized({}) : new HttpApiError.BadRequest({}),
+        )
+      }
+      return result.models
     })
 
     const imageModels = Effect.fn("KiloGatewayHttpApi.imageModels")(function* () {
-      const info = yield* proxyAuth()
-      if (!info.auth) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-      if (!info.token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-
-      const result = yield* Effect.tryPromise({
-        try: () =>
-          fetchKiloImageModels({
-            kilocodeToken: info.token,
-            kilocodeOrganizationId: info.organizationId,
-          }),
-        catch: () => new HttpApiError.BadRequest({}),
-      })
-
-      if (result.error) {
-        const err =
-          result.error.kind === "unauthorized" ? new HttpApiError.Unauthorized({}) : new HttpApiError.BadRequest({})
-        return yield* Effect.fail(err)
-      }
-
-      return result.models
+      return yield* managedCatalog("image")
     })
 
     const transcriptionModels = Effect.fn("KiloGatewayHttpApi.transcriptionModels")(function* () {
-      const info = yield* proxyAuth()
-      if (!info.auth) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
-      if (!info.token) return yield* Effect.fail(new HttpApiError.Unauthorized({}))
+      return yield* managedCatalog("transcription")
+    })
 
-      const result = yield* Effect.tryPromise({
-        try: () =>
-          fetchKiloTranscriptionModels({
-            kilocodeToken: info.token,
-            kilocodeOrganizationId: info.organizationId,
-          }),
-        catch: () => new HttpApiError.BadRequest({}),
+    // UTS has no receiver for these legacy Gateway surfaces, so they keep the typed refusal instead of legacy data.
+    const modes = Effect.fn("KiloGatewayHttpApi.modes")(function* () {
+      return yield* denyUnsupportedKiloOperation
+    })
+
+    const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (_ctx: {
+      payload: typeof AudioTranscriptionsBody.Type
+    }) {
+      return yield* denyUnsupportedKiloOperation
+    })
+
+    const notifications = Effect.fn("KiloGatewayHttpApi.notifications")(function* () {
+      return yield* denyUnsupportedKiloOperation
+    })
+
+    const organization = Effect.fn("KiloGatewayHttpApi.organization")(function* (ctx: {
+      query: { scope?: "policy" }
+      payload: { organizationId: string | null }
+    }) {
+      const req = yield* localPolicyPeer(ctx.query.scope)
+      const id = ctx.payload.organizationId
+      const org = id === null ? null : orgId.safeParse(id).data?.toLowerCase()
+      if (org === undefined) return yield* new HttpApiError.BadRequest({})
+      return yield* Effect.tryPromise({
+        try: (signal) => serveAccount.organization(org, openAccountBrowser, signal),
+        catch: organizationFailure,
+      }).pipe(
+        Effect.raceFirst(disconnect(req).pipe(Effect.andThen(new ManagedAccountApiError({ error: "cancelled" })))),
+      )
+    })
+
+    const organizationStart = Effect.fn("KiloGatewayHttpApi.organizationStart")(function* (ctx: {
+      query: { scope?: "policy" }
+      payload: { organizationId: string | null; flow?: "auto" | "browser" | "device" }
+    }) {
+      const req = yield* localPolicyPeer(ctx.query.scope)
+      const id = ctx.payload.organizationId
+      const org = id === null ? null : orgId.safeParse(id).data?.toLowerCase()
+      if (org === undefined) return yield* new HttpApiError.BadRequest({})
+      const flow = ctx.payload.flow ?? "auto"
+      return yield* Effect.tryPromise({
+        try: (signal) => serveAccount.startOrganization(org, flow, openAccountBrowser, signal),
+        catch: organizationFailure,
+      }).pipe(
+        Effect.raceFirst(disconnect(req).pipe(Effect.andThen(new ManagedAccountApiError({ error: "cancelled" })))),
+      )
+    })
+
+    const organizationComplete = Effect.fn("KiloGatewayHttpApi.organizationComplete")(function* (ctx: {
+      query: { scope?: "policy" }
+      payload: { attemptID: string }
+    }) {
+      const req = yield* localPolicyPeer(ctx.query.scope)
+      const attemptID = ctx.payload.attemptID
+      return yield* Effect.tryPromise({
+        try: (signal) => serveAccount.completeOrganization(attemptID, signal),
+        catch: organizationFailure,
+      }).pipe(
+        Effect.raceFirst(disconnect(req).pipe(Effect.andThen(new ManagedAccountApiError({ error: "cancelled" })))),
+      )
+    })
+
+    const organizationCancel = Effect.fn("KiloGatewayHttpApi.organizationCancel")(function* (ctx: {
+      query: { scope?: "policy"; attemptID?: string }
+    }) {
+      yield* localPolicyPeer(ctx.query.scope)
+      return serveAccount.cancelOrganization(ctx.query.attemptID)
+    })
+
+    const cloudSessions = Effect.fn("KiloGatewayHttpApi.cloudSessions")(function* (ctx: {
+      query: { cursor?: string; limit?: string; gitUrl?: string }
+    }) {
+      const input = listQuery.safeParse(ctx.query)
+      if (!input.success) return yield* new HttpApiError.BadRequest({})
+      const { results: [page] } = yield* readSessions([{ procedure: "cliSessionsV2.list", input: input.data }])
+      return yield* decode(() => normalizeCloudSessions(decodeCloudSessionResult(page)))
+    })
+
+    const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (ctx: {
+      params: { id: string }
+    }) {
+      const id = sessionID.safeParse(ctx.params.id)
+      if (!id.success) return yield* new HttpApiError.BadRequest({})
+      const { results: [messages] } = yield* readSessions([
+        { procedure: "cliSessionsV2.getSessionMessages", input: { session_id: id.data } },
+      ])
+      return yield* decode(() => {
+        const data = decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data)
+        const created = data.info.time?.created ?? 0
+        // A snapshot may omit the title and timestamps the local session schema requires.
+        return Schema.decodeUnknownSync(CloudSessionData)({
+          ...data,
+          info: {
+            ...data.info,
+            title: typeof data.info.title === "string" ? data.info.title : "",
+            time: { ...data.info.time, created, updated: data.info.time?.updated ?? created },
+          },
+        })
       })
+    })
 
-      if (result.error) {
-        const err =
-          result.error.kind === "unauthorized" ? new HttpApiError.Unauthorized({}) : new HttpApiError.BadRequest({})
-        return yield* Effect.fail(err)
-      }
-
-      return result.models
+    const cloudSessionImport = Effect.fn("KiloGatewayHttpApi.cloudSessionImport")(function* (ctx: {
+      payload: { sessionId: string }
+    }) {
+      const id = sessionID.safeParse(ctx.payload.sessionId)
+      if (!id.success) return yield* new HttpApiError.BadRequest({})
+      const input = { session_id: id.data }
+      const { results: [messages, diff], organization, owner, check } = yield* readSessions([
+        { procedure: "cliSessionsV2.getSessionMessages", input },
+        { procedure: "cliSessionsV2.getSessionDiff", input },
+      ])
+      const data = yield* decode(() => ({
+        ...decodeCloudSessionExport(decodeCloudSessionResult(messages), id.data),
+        sessionDiff: decodeCloudSessionDiff(decodeCloudSessionResult(diff)),
+      }))
+      return yield* CloudSessionImportInProcess.importSession(data, organization, check, owner).pipe(
+        Effect.mapError((error) => {
+          if (error instanceof CloudSessionImportInProcess.Unauthorized) return new HttpApiError.Unauthorized({})
+          if (error instanceof CloudSessionImportInProcess.AccountChanged)
+            return new ManagedAccountApiError({ error: "account_mismatch" })
+          if (error instanceof CloudSessionImportInProcess.BadRequest)
+            return new CloudSessionInvalidResponse({ error: "invalid_cloud_session_response" })
+          return new CloudSessionImportError({ error: "cloud_session_import_failed" })
+        }),
+      )
     })
 
     return handlers
       .handle("profile", profile)
       .handle("authStatus", authStatus)
       .handle("modes", modes)
-      .handle("fim", fim)
       .handle("audioTranscriptions", audioTranscriptions)
       .handle("imageModels", imageModels)
       .handle("transcriptionModels", transcriptionModels)
       .handle("notifications", notifications)
       .handle("organization", organization)
+      .handle("organizationStart", organizationStart)
+      .handle("organizationComplete", organizationComplete)
+      .handle("organizationCancel", organizationCancel)
       .handle("cloudSessions", cloudSessions)
       .handle("cloudSession", cloudSession)
       .handle("cloudSessionImport", cloudSessionImport)

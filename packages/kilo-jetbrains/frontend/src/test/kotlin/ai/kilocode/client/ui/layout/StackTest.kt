@@ -374,6 +374,26 @@ class StackTest : BasePlatformTestCase() {
         assertBounds(45, 0, 0, 50, c)
     }
 
+    fun `test fit horizontal shrinks the middle item before clipping trailing controls`() {
+        val left = child(pref = 10 x 5)
+        val middle = child(min = 8 x 5, pref = 60 x 5)
+        val right = child(pref = 20 x 5)
+        val stack = Stack.fitHorizontal(gap = 3, shrink = middle).next(left).next(middle).next(right)
+
+        stack.setSize(70, 20)
+        stack.doLayout()
+        assertBounds(13, 0, 34, 20, middle)
+        assertBounds(50, 0, 20, 20, right)
+
+        right.isVisible = false
+        stack.doLayout()
+        assertBounds(13, 0, 57, 20, middle)
+
+        stack.setSize(100, 20)
+        stack.doLayout()
+        assertBounds(13, 0, 60, 20, middle)
+    }
+
     fun `test vertical measures preferred height after width probe`() {
         val a = object : JBLabel("x") {
             override fun getMinimumSize() = Dimension(0, 0)

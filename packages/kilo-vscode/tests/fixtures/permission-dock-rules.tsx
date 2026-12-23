@@ -152,6 +152,7 @@ type Mode =
   | "namedOtherFile"
   | "homeWorkspace"
   | "homeUnknown"
+  | "managed"
 type Call = { response: string; approved: string[]; denied: string[]; removed: string[]; feedback?: string }
 
 // The dock reads `homeDir` beside the four config scopes, and the unresolved-prefix case
@@ -175,6 +176,7 @@ const cases: Array<{ mode: Mode; ctx: Ctx; request?: PermissionRequest }> = [
   { mode: "namedOtherFile", ctx: namedOtherFileAllow, request: broaderRequest },
   { mode: "homeWorkspace", ctx: homeWorkspace, request: homeWorkspaceRequest },
   { mode: "homeUnknown", ctx: homeUnknown, request: homeWorkspaceRequest },
+  { mode: "managed", ctx: savedAllow },
 ]
 
 for (const item of cases) {
@@ -182,13 +184,14 @@ for (const item of cases) {
   const root = document.createElement("div")
   document.body.append(root)
   const calls: Call[] = []
+  const [live, setLive] = createSignal(item.request ?? request)
   const dispose = render(
     () => (
       <SessionContext.Provider value={session as never}>
         <LanguageContext.Provider value={language as never}>
           <ConfigContext.Provider value={ctx as never}>
             <PermissionDock
-              request={item.request ?? request}
+              request={live()}
               responding={false}
               onDecide={(_id, response, approved, denied, removed, feedback) => {
                 calls.push({ response, approved, denied, removed, feedback })
@@ -213,6 +216,16 @@ for (const item of cases) {
   }
   const row = () => root.querySelector('[data-slot="permission-rule-row"]')
   try {
+    if (mode === "managed") {
+      click('[aria-label="ui.permission.rule.addToDenied"]')
+      setLive({ ...request, always: [], args: { rules: ["*"] }, managed: { revision: 7 } })
+
+      assert.equal(row(), null, "A same-ID managed update must remove saved-rule controls")
+      assert(root.textContent?.includes("ui.permission.managedApproval"))
+      click('[data-slot="permission-actions"] button:first-child')
+      assert.deepEqual(calls, [{ response: "once", approved: [], denied: [], removed: [], feedback: undefined }])
+      continue
+    }
     // Removing a saved rule and answering without feedback are the plain paths.
     const plain = [
       "once",

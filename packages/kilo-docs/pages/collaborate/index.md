@@ -23,8 +23,8 @@ Sessions are your platform-agnostic interaction with Kilo. They remember your re
 Kilo Code's paid plans provide powerful team management features:
 
 - [**About Plans**](/docs/collaborate/teams/about-plans) — Compare Teams and Enterprise plans
-- **Teams ($15/user/month)** — Inference at provider rates with no markup, centralized billing, team analytics
-- **Enterprise ([Contact Sales](https://kilo.ai/contact-sales))** — Model controls, audit logs, SSO, dedicated support
+- **Teams ($15/user/month billed annually, or $18/user/month billed monthly)** — Inference at provider rates with no markup, centralized billing, team analytics
+- **Enterprise ($60/user/month billed annually, or $72/user/month billed monthly)** — Self-serve checkout from the organization's Subscriptions page, with model controls, audit logs, SSO, and dedicated support
 
 ### Team Management
 
@@ -34,6 +34,7 @@ Kilo Code's paid plans provide powerful team management features:
 - [**Analytics**](/docs/collaborate/teams/analytics) — Usage insights and trends
 - [**Billing**](/docs/collaborate/teams/billing) — Manage payments and invoices
 - [**Custom Modes for Organizations**](/docs/collaborate/teams/custom-modes-org) — Share custom modes across your team
+- [**Service Accounts**](/docs/collaborate/teams/service-accounts) — Create dedicated accounts for background inference, integrations, and CI/CD
 
 ## Enterprise
 

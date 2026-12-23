@@ -11,6 +11,7 @@ import type {
   MessageLoadMode,
   ProjectSessionInfo,
   SessionCloseReason,
+  SessionDollarTarget,
   SessionInfo,
   SessionModelUsage,
   SessionUpdate,
@@ -48,7 +49,7 @@ export interface BackgroundJobInfo {
   }
 }
 import type { QuestionRequest, SuggestionRequest, TodoItem } from "./questions"
-import type { ModelSelection, ModelUsageMap, Provider, ProviderAuthState } from "./providers"
+import type { ManagedPolicySummary, ModelSelection, ModelUsageMap, Provider, ProviderAuthState } from "./providers"
 import type { SpeechToTextModelDef } from "../../../../src/speech-to-text/models"
 import type { AgentInfo, SkillInfo, SlashCommandInfo } from "./agents"
 import type {
@@ -150,6 +151,7 @@ export interface ErrorMessage {
 export interface SendMessageFailedMessage {
   type: "sendMessageFailed"
   error: string
+  reason?: string
   text: string
   sessionID?: string
   draftID?: string
@@ -287,6 +289,21 @@ export interface SessionModelUsageLoadedMessage {
   sessionID: string
   requestID: string
   data?: SessionModelUsage
+  dollarScope?: string
+}
+
+export type SessionDollarsLoadedMessage = SessionDollarTarget & {
+  type: "sessionDollarsLoaded"
+  requestID: string
+  scope?: string
+  route?: string
+  data?: import("@kilocode/sdk/v2").SessionDollarVisibility
+}
+
+export interface SessionDollarsInvalidatedMessage {
+  type: "sessionDollarsInvalidated"
+  local?: true
+  blocked?: boolean
 }
 
 export interface SessionModelUsageChangedMessage {
@@ -310,8 +327,26 @@ export interface SessionsLoadedMessage {
 
 export interface CloudSessionsLoadedMessage {
   type: "cloudSessionsLoaded"
+  requestID: string
   sessions: CloudSessionInfo[]
   nextCursor: string | null
+}
+
+export type CloudSessionFailure =
+  | "retryable"
+  | "sign_in"
+  | "reconnect"
+  | "organization_auth"
+  | "unsupported"
+  | "denied"
+  | "invalid"
+  | "not_found"
+
+export interface CloudSessionsFailedMessage {
+  type: "cloudSessionsFailed"
+  requestID: string
+  failure: CloudSessionFailure
+  reset?: true
 }
 
 export interface GitRemoteUrlLoadedMessage {
@@ -322,6 +357,8 @@ export interface GitRemoteUrlLoadedMessage {
 export interface CloudSessionDataLoadedMessage {
   type: "cloudSessionDataLoaded"
   cloudSessionId: string
+  requestID: string
+  scope: string
   title: string
   messages: Message[]
 }
@@ -335,6 +372,7 @@ export interface CloudSessionImportedMessage {
 export interface CloudSessionImportFailedMessage {
   type: "cloudSessionImportFailed"
   cloudSessionId: string
+  requestID?: string
   error: string
 }
 
@@ -449,6 +487,15 @@ export interface ProfileDataMessage {
 }
 
 /**
+ * What the latest profile read means when it returned no profile: Kilo rejected
+ * the stored login, or the read could not complete. A later `profileData` clears it.
+ */
+export interface ProfileStatusMessage {
+  type: "profileStatus"
+  status: "expired" | "unavailable"
+}
+
+/**
  * Outcome of one `setOrganization` request, correlated by `requestID`.
  * `data` is the profile read after the attempt, when that read succeeded.
  */
@@ -458,23 +505,72 @@ export interface OrganizationSwitchResultMessage {
   organizationId: string | null
   ok: boolean
   data: ProfileData | null
+  cancelled?: true
+  reason?:
+    | "denied"
+    | "expired"
+    | "account_mismatch"
+    | "browser_unavailable"
+    | "rate_limited"
+    | "account_busy"
+    | "revocation_pending"
+  retryAfterSeconds?: number
   error?: string
 }
 
+/**
+ * The browser or device challenge an organization switch waits on, for the `setOrganization` request `requestID`.
+ * The host (or CLI for local browser flow) already opened the approval page; the webview shows status, Open Browser,
+ * and Cancel (plus code and countdown for device flow) until the correlated result arrives.
+ */
+export type OrganizationSwitchChallengeMessage =
+  | {
+      type: "organizationSwitchChallenge"
+      requestID: string
+      organizationId: string | null
+      kind: "device"
+      url: string
+      completeUrl?: string
+      code: string
+      /** Epoch milliseconds after which the code no longer works. */
+      expiresAt: number
+    }
+  | {
+      type: "organizationSwitchChallenge"
+      requestID: string
+      organizationId: string | null
+      kind: "browser"
+      url: string
+    }
+
 export interface DeviceAuthStartedMessage {
   type: "deviceAuthStarted"
+  attemptID?: string
   code?: string
   verificationUrl: string
   expiresIn: number
+  /** Set when this card belongs to Reconnect Kilo, so its copy stays about the existing account. */
+  kind?: "reconnect"
 }
 
 export interface DeviceAuthCompleteMessage {
   type: "deviceAuthComplete"
 }
 
-export interface DeviceAuthFailedMessage {
-  type: "deviceAuthFailed"
-  error: string
+export type DeviceAuthFailedMessage =
+  | { type: "deviceAuthFailed"; error: string; reason?: string }
+  | { type: "deviceAuthFailed"; retryAfterSeconds: number; reason?: string }
+
+/**
+ * The CLI verified no prior account and holds the fresh grant. The user must
+ * approve the account it shows before anything is published.
+ */
+export interface ReconnectConfirmRequiredMessage {
+  type: "reconnectConfirmRequired"
+  attemptID: string
+  account?: { email: string; name?: string }
+  displayName?: string
+  error?: string
 }
 
 export interface DeviceAuthCancelledMessage {
@@ -575,6 +671,9 @@ export interface ProvidersLoadedMessage {
   defaultSelection: ModelSelection
   authMethods: Record<string, ProviderAuthMethod[]>
   authStates: Record<string, ProviderAuthState>
+  byokRestricted?: boolean
+  /** Summary of the current permission policy so transient policy errors can clear when resolved. */
+  policy?: ManagedPolicySummary
   /** The organization's Kilo catalog failed to load, so Kilo has no models to pick. */
   kiloUnavailable?: boolean
   /** Typed reasons providers failed to load, so the UI can explain why instead of hiding them. */
@@ -598,25 +697,6 @@ export interface SkillsLoadedMessage {
 export interface CommandsLoadedMessage {
   type: "commandsLoaded"
   commands: SlashCommandInfo[]
-}
-
-export interface AutocompleteSettingsLoadedMessage {
-  type: "autocompleteSettingsLoaded"
-  settings: {
-    enableAutoTrigger: boolean
-    enableSmartInlineTaskKeybinding: boolean
-    enableChatAutocomplete: boolean
-    /** `null` means "no explicit setting — use the resolved default." */
-    provider: string | null
-    /** `null` means "no explicit setting — use the resolved default." */
-    model: string | null
-  }
-}
-
-export interface ChatCompletionResultMessage {
-  type: "chatCompletionResult"
-  text: string
-  requestId: string
 }
 
 export interface SpeechToTextResultMessage {
@@ -732,6 +812,8 @@ export interface QuestionErrorMessage {
 export interface SessionCostAlertMessage {
   type: "sessionCostAlert"
   sessionID: string
+  alertID: string
+  route?: string
   limit: number
   cost: string
 }
@@ -739,7 +821,7 @@ export interface SessionCostAlertMessage {
 export interface SessionCostAlertResolvedMessage {
   type: "sessionCostAlertResolved"
   sessionID: string
-  limit: number
+  alertID: string
 }
 
 export interface SuggestionRequestMessage {
@@ -1200,6 +1282,9 @@ export interface AgentManagerKeybindingsMessage {
 export interface AutoApproveStateMessage {
   type: "autoApproveState"
   active: boolean
+  sessionID?: string
+  blocked?: "managed" | "unavailable"
+  unrestricted?: boolean
 }
 
 export interface SandboxStatusMessage {
@@ -1906,19 +1991,25 @@ export type ExtensionMessage =
   | MessagesLoadedMessage
   | SessionModelUsageLoadedMessage
   | SessionModelUsageChangedMessage
+  | SessionDollarsLoadedMessage
+  | SessionDollarsInvalidatedMessage
   | ModelUsageLoadedMessage
   | MessageCreatedMessage
   | SessionsLoadedMessage
   | CloudSessionsLoadedMessage
+  | CloudSessionsFailedMessage
   | GitRemoteUrlLoadedMessage
   | ActionMessage
   | ProfileDataMessage
+  | ProfileStatusMessage
   | OrganizationSwitchResultMessage
+  | OrganizationSwitchChallengeMessage
   | ProviderUsageLoadedMessage
   | DeviceAuthStartedMessage
   | DeviceAuthCompleteMessage
   | DeviceAuthFailedMessage
   | DeviceAuthCancelledMessage
+  | ReconnectConfirmRequiredMessage
   | NavigateMessage
   | AgentManagerSettingsLoadedMessage
   | AgentManagerSettingsBranchesLoadedMessage
@@ -1934,8 +2025,6 @@ export type ExtensionMessage =
   | AgentsLoadedMessage
   | SkillsLoadedMessage
   | CommandsLoadedMessage
-  | AutocompleteSettingsLoadedMessage
-  | ChatCompletionResultMessage
   | SpeechToTextStartedMessage
   | SpeechToTextCancelledMessage
   | SpeechToTextResultMessage

@@ -1,264 +1,209 @@
-import { Auth } from "@/auth"
-import { provider as kiloCloud } from "@/kilocode/session-hosting/kilo-cloud"
-import { SessionV1 } from "@opencode-ai/core/v1/session"
+import {
+  AccountError,
+  HostedOrganizationRepositoryScope,
+  HostedScopes,
+  type HostedCredentialScope,
+} from "@/kilocode/account/uts"
+import { provider } from "@/kilocode/session-hosting/kilo-cloud"
 import { expect } from "bun:test"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer } from "effect"
 import { testEffect } from "../../lib/effect"
+import { testAccount, testHostedEnv } from "./hosted-account-fixture"
 
 const it = testEffect(Layer.empty)
+const worker = "http://127.0.0.1:8794"
+const web = "http://127.0.0.1:3000"
+const org = "22222222-2222-4222-8222-222222222222"
 
-const SESSION = "ses_00000000000000000000000001"
-const CLOUD = "workspace_12345678-1234-1234-1234-123456789abc"
-const SOURCE = "kilo-source-bearer-value"
-const CONTROL = "kilo-control-token-value"
-const ORG = "22222222-2222-4222-8222-222222222222"
-const OPERATION = "11111111-1111-4111-8111-111111111111"
-const MESSAGE = "msg_018f1e2d3c4bAbCdEfGhIjKlMn"
-
-type Recorded = { method: string; path: string; auth: string | null; org: string | null; body: string }
-
-function sessionInfo(id: string) {
-  return Schema.decodeUnknownSync(SessionV1.SessionInfo)({
-    id,
-    slug: id,
-    projectID: "cloud-agent",
-    directory: `/cloud-agent/sessions/${id}`,
-    title: `Hosted ${id}`,
-    version: "cloud-agent",
-    time: { created: 100, updated: 200 },
+function client(mint: (scope: HostedCredentialScope) => Promise<string>, organizationID?: string, selected?: string) {
+  const calls: Array<{ url: string; auth: string | null; organization: string | null }> = []
+  const loads: Array<{ personal?: boolean }> = []
+  const cloud = provider({
+    env: testHostedEnv(worker, web, organizationID),
+    account: async (options) => {
+      loads.push(options ?? {})
+      return {
+        userID: "fixture",
+        ...(!options?.personal && selected ? { organizationID: selected } : {}),
+        ingestOwner: "fixture-owner",
+        signal: new AbortController().signal,
+        check() {},
+        hold: () => () => {},
+        credential: mint,
+      }
+    },
+    fetch: Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const h = new Headers(init?.headers)
+      calls.push({ url: String(url), auth: h.get("authorization"), organization: h.get("x-kilocode-organizationid") })
+      return String(url).startsWith(web)
+        ? Response.json({ result: { data: { integrationInstalled: false, repositories: [] } } })
+        : Response.json([])
+    }, { preconnect() {} }),
   })
+  return { cloud, calls, loads }
 }
 
-function harness() {
-  const issuer: Recorded[] = []
-  const worker: Recorded[] = []
-  let now = 1_000_000
-  const state = {
-    issue: "ok" as "ok" | "deny" | "unavailable" | "throttled",
-    token: CONTROL,
-  }
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(request) {
-      const url = new URL(request.url)
-      const body = request.method === "POST" ? await request.text() : ""
-      const recorded: Recorded = {
-        method: request.method,
-        path: url.pathname,
-        auth: request.headers.get("authorization"),
-        org: request.headers.get("x-kilocode-organizationid"),
-        body,
-      }
-      if (url.pathname === "/api/cloud-agent-next/token") {
-        issuer.push(recorded)
-        if (state.issue === "deny") return Response.json({ error: "denied" }, { status: 401 })
-        if (state.issue === "unavailable") return Response.json({ error: "disabled" }, { status: 503 })
-        if (state.issue === "throttled") return Response.json({ error: "limited" }, { status: 429 })
-        return Response.json({ token: state.token, expiresAt: new Date(now + 600_000).toISOString() })
-      }
-      worker.push(recorded)
-      if (url.pathname === "/kilo/session") return Response.json([sessionInfo(SESSION)])
-      if (url.pathname === "/trpc/start") {
-        const input = Object(JSON.parse(body))
-        return Response.json({
-          result: {
-            data: {
-              cloudAgentSessionId: CLOUD,
-              kiloSessionId: SESSION,
-              messageId: input.message?.id,
-              delivery: "queued",
-              replayed: false,
-            },
-          },
-        })
-      }
-      return Response.json({ error: "KILO_SESSION_NOT_FOUND" }, { status: 404 })
-    },
-  })
-  return {
-    url: `http://127.0.0.1:${server.port}`,
-    issuer,
-    worker,
-    state,
-    clock: () => now,
-    advance: (ms: number) => {
-      now += ms
-    },
-    stop: () => server.stop(true),
-  }
-}
-
-function authStore(initial: string | undefined = SOURCE) {
-  const writes = { set: 0, remove: 0 }
-  let info: Auth.Info | undefined = initial ? new Auth.Api({ type: "api", key: initial }) : undefined
-  return {
-    writes,
-    rotate(value: string | undefined) {
-      info = value ? new Auth.Api({ type: "api", key: value }) : undefined
-    },
-    interface: {
-      get: (id: string) => Effect.succeed(id === "kilo" ? info : undefined),
-      all: () => Effect.succeed<Record<string, Auth.Info>>(info ? { kilo: info } : {}),
-      set: () => {
-        writes.set += 1
-        return Effect.void
+it.effect("sends the Worker read and Web repository credentials only to their own audience", () =>
+  Effect.gen(function* () {
+    const { cloud, calls } = client(async (scope) => scope)
+    expect(yield* cloud.list()).toEqual({ items: [] })
+    const repo = yield* cloud.listWorkspaceRepositoryCatalog!({ personal: true })
+    expect(repo.repositories).toEqual([])
+    expect(calls).toEqual([
+      { url: `${worker}/kilo/session`, auth: `Bearer ${HostedScopes.read}`, organization: null },
+      {
+        url: `${web}/api/trpc/cloudAgentNext.listGitHubRepositories?input=%7B%22forceRefresh%22%3Afalse%7D`,
+        auth: `Bearer ${HostedScopes.repositories}`,
+        organization: null,
       },
-      remove: () => {
-        writes.remove += 1
-        return Effect.void
-      },
-    } satisfies Auth.Interface,
-  }
-}
+    ])
+  }),
+)
 
-function client(app: ReturnType<typeof harness>, store: ReturnType<typeof authStore>) {
-  return kiloCloud({
-    auth: store.interface,
-    env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: app.url },
-    clock: app.clock,
-  })
-}
+it.effect("binds matching organizations, rejects mismatches, and preserves explicit Personal", () =>
+  Effect.gen(function* () {
+    const minted: HostedCredentialScope[] = []
+    const mint = async (scope: HostedCredentialScope) => {
+      minted.push(scope)
+      return scope
+    }
+    // The organization selected by configuration, then by the request itself.
+    for (const [{ cloud, calls, loads }, input] of [
+      [client(mint, org, org), {}],
+      [client(mint, undefined, org), { organizationID: org }],
+    ] as const) {
+      expect(yield* cloud.list(input)).toEqual({ items: [] })
+      expect(loads).toEqual([{ personal: false }])
+      expect(calls.map((call) => [call.auth, call.organization])).toEqual([[`Bearer ${HostedScopes.read}`, org]])
+    }
+    expect(minted).toEqual([HostedScopes.read, HostedScopes.read])
 
-it.effect("exchanges the source once and reads the Worker with the control token only", () => {
-  const app = harness()
-  const store = authStore()
-  const cloud = client(app, store)
-  return Effect.gen(function* () {
-    yield* cloud.list({})
-    yield* cloud.list({})
-
-    expect(app.issuer).toHaveLength(1)
-    expect(app.issuer[0]).toMatchObject({ path: "/api/cloud-agent-next/token", auth: `Bearer ${SOURCE}`, body: "{}" })
-    expect(app.worker.map((call) => call.path)).toEqual(["/kilo/session", "/kilo/session"])
-    expect(app.worker.every((call) => call.auth === `Bearer ${CONTROL}`)).toBe(true)
-    expect(app.worker.some((call) => call.auth === `Bearer ${SOURCE}`)).toBe(false)
-    // The exchange never writes to the user's credential store.
-    expect(store.writes).toEqual({ set: 0, remove: 0 })
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
-})
-
-it.effect("scopes both the exchange and the Worker call to the selected organization", () => {
-  const app = harness()
-  const store = authStore()
-  const cloud = client(app, store)
-  return Effect.gen(function* () {
-    yield* cloud.list({ organizationID: ORG })
-
-    expect(app.issuer[0]).toMatchObject({ org: ORG, body: JSON.stringify({ organizationId: ORG }) })
-    expect(app.worker[0].org).toBe(ORG)
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
-})
-
-it.effect("reports a denied exchange and never dispatches the Worker", () => {
-  const app = harness()
-  const store = authStore()
-  const cloud = client(app, store)
-  app.state.issue = "deny"
-  return Effect.gen(function* () {
-    const error = yield* cloud.list({}).pipe(Effect.flip)
-    expect(error).toMatchObject({ code: "unauthorized", retryable: false })
-    expect(app.worker).toHaveLength(0)
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
-})
-
-it.effect("keeps issuer outages retryable before reads and keyless starts", () => {
-  const app = harness()
-  const store = authStore()
-  const cloud = client(app, store)
-  app.state.issue = "unavailable"
-  return Effect.gen(function* () {
-    const error = yield* cloud.list({}).pipe(Effect.flip)
-    expect(error).toMatchObject({ code: "unavailable", retryable: true })
-    const start = yield* cloud
-      .start({
-        repository: { type: "github", repo: "Kilo-Org/kilocode" },
-        prompt: "hello",
-        agent: { mode: "build", model: "test/fake" },
-      })
-      .pipe(Effect.flip)
-    expect(start).toMatchObject({ code: "unavailable", retryable: true })
-    expect(app.issuer).toHaveLength(2)
-    expect(app.worker).toHaveLength(0)
-    expect(store.writes).toEqual({ set: 0, remove: 0 })
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
-})
-
-it.effect("reports issuer throttling as retryable without dispatching the Worker", () => {
-  const app = harness()
-  const store = authStore()
-  const cloud = client(app, store)
-  app.state.issue = "throttled"
-  return Effect.gen(function* () {
-    const error = yield* cloud.list({}).pipe(Effect.flip)
-    expect(error).toMatchObject({ code: "unavailable", retryable: true })
-    expect(app.issuer).toHaveLength(1)
-    expect(app.worker).toHaveLength(0)
-    expect(store.writes).toEqual({ set: 0, remove: 0 })
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
-})
-
-it.effect("keeps a keyless start retryable when the issuer transport fails", () => {
-  const app = harness()
-  const store = authStore()
-  const cloud = kiloCloud({
-    auth: store.interface,
-    env: { CLOUD_AGENT_NEXT_BASE_URL: app.url, KILO_WEB_APP_URL: "http://127.0.0.1:1" },
-  })
-  return Effect.gen(function* () {
-    const error = yield* cloud
-      .start({
-        repository: { type: "github", repo: "Kilo-Org/kilocode" },
-        prompt: "hello",
-        agent: { mode: "build", model: "test/fake" },
-      })
-      .pipe(Effect.flip)
-    expect(error).toMatchObject({
-      code: "unavailable",
-      message: "Kilo control token could not be issued",
-      retryable: true,
+    const other = "33333333-3333-4333-8333-333333333333"
+    const mismatch = client(mint, undefined, org)
+    expect(yield* mismatch.cloud.list({ organizationID: other }).pipe(Effect.flip)).toMatchObject({
+      code: "organization_mismatch",
+      retryable: false,
+      message: expect.stringContaining(`Requested organization ${other}`),
     })
-    expect(app.issuer).toHaveLength(0)
-    expect(app.worker).toHaveLength(0)
-    expect(store.writes).toEqual({ set: 0, remove: 0 })
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
-})
+    expect({ calls: mismatch.calls, loads: mismatch.loads }).toEqual({ calls: [], loads: [{ personal: false }] })
+    expect(minted).toEqual([HostedScopes.read, HostedScopes.read])
 
-it.effect("re-exchanges after the cached control token expires or the source rotates", () => {
-  const app = harness()
-  const store = authStore()
-  const cloud = client(app, store)
-  return Effect.gen(function* () {
-    yield* cloud.list({})
-    expect(app.issuer).toHaveLength(1)
-
-    app.advance(600_000)
-    yield* cloud.list({})
-    expect(app.issuer).toHaveLength(2)
-
-    store.rotate("rotated-source")
-    yield* cloud.list({})
-    expect(app.issuer).toHaveLength(3)
-    expect(app.issuer[2].auth).toBe("Bearer rotated-source")
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
-})
-
-it.effect("dispatches one mutation with the control token and no automatic retry", () => {
-  const app = harness()
-  const store = authStore()
-  const cloud = client(app, store)
-  return Effect.gen(function* () {
-    yield* cloud.start({
-      repository: { type: "github", repo: "Kilo-Org/kilocode" },
-      prompt: "hello",
-      agent: { mode: "build", model: "test/fake" },
-      operationKey: OPERATION,
-      messageID: MESSAGE,
+    const personal = client(mint, org, org)
+    expect(yield* personal.cloud.listWorkspaceRepositoryCatalog!({ personal: true })).toMatchObject({
+      repositories: [],
     })
+    expect(personal.loads).toEqual([{ personal: true }])
+    expect(personal.calls.map((call) => [call.auth, call.organization])).toEqual([
+      [`Bearer ${HostedScopes.repositories}`, null],
+    ])
 
-    const starts = app.worker.filter((call) => call.path === "/trpc/start")
-    expect(starts).toHaveLength(1)
-    expect(starts[0].auth).toBe(`Bearer ${CONTROL}`)
-    expect(app.issuer).toHaveLength(1)
-  }).pipe(Effect.ensuring(Effect.sync(() => app.stop())))
-})
+    const repositories = client(mint, org, org)
+    expect(yield* repositories.cloud.listWorkspaceRepositoryCatalog!({})).toMatchObject({ repositories: [] })
+    expect(repositories.calls.map((call) => [call.auth, call.organization])).toEqual([
+      [`Bearer ${HostedOrganizationRepositoryScope}`, org],
+    ])
+  }),
+)
+
+it.effect("prompts for managed sign-in without sending a configured legacy key", () =>
+  Effect.gen(function* () {
+    const cloud = provider({
+      env: { ...testHostedEnv(worker, web), KILO_API_KEY: "legacy" },
+      account: testAccount(undefined),
+      fetch: Object.assign(async () => { throw new Error("must not dispatch") }, { preconnect() {} }),
+    })
+    expect(yield* cloud.list().pipe(Effect.flip)).toMatchObject({
+      code: "signed_out", retryable: false, message: expect.stringContaining("Sign in to Kilo"),
+    })
+  }),
+)
+
+it.effect("keeps requested organizations signed out when the managed account is inactive or expired", () =>
+  Effect.gen(function* () {
+    for (const reason of ["inactive", "expired"] as const) {
+      const calls: string[] = []
+      const cloud = provider({
+        env: testHostedEnv(worker, web),
+        account: async () => {
+          throw new AccountError("Kilo managed account operation failed", reason)
+        },
+        fetch: Object.assign(async (request: RequestInfo | URL) => {
+          calls.push(String(request))
+          return Response.json([])
+        }, { preconnect() {} }),
+      })
+      expect(yield* cloud.list({ organizationID: org }).pipe(Effect.flip)).toMatchObject({
+        code: "signed_out",
+        retryable: false,
+        message: "Sign in to Kilo to use hosted sessions",
+      })
+      expect(calls).toEqual([])
+    }
+  }),
+)
+
+it.effect("maps a wrong-organization credential binding to a terminal mismatch", () =>
+  Effect.gen(function* () {
+    const { cloud, calls } = client(async () => {
+      throw new AccountError("Kilo issued a hosted credential for a different organization", "account_mismatch")
+    }, undefined, org)
+    expect(yield* cloud.list({ organizationID: org }).pipe(Effect.flip)).toMatchObject({
+      code: "organization_mismatch",
+      retryable: false,
+      status: 409,
+    })
+    expect(calls).toEqual([])
+  }),
+)
+
+it.effect("preserves nested repository organization mismatches without masking ordinary forbidden access", () =>
+  Effect.gen(function* () {
+    for (const [message, expected] of [
+      ["organization_mismatch", { code: "organization_mismatch", status: 403 }],
+      [
+        "Forbidden",
+        {
+          code: "unauthorized",
+          reason: "hosted_workspace_repository_access_denied",
+          status: 403,
+        },
+      ],
+    ] as const) {
+      const cloud = provider({
+        env: testHostedEnv(worker, web),
+        account: testAccount(HostedOrganizationRepositoryScope, "local-fixture-user", org),
+        fetch: Object.assign(
+          async () => Response.json({ error: { message, data: { code: "FORBIDDEN" } } }, { status: 403 }),
+          { preconnect() {} },
+        ),
+      })
+      expect(yield* cloud.listWorkspaceRepositoryCatalog!({ organizationID: org }).pipe(Effect.flip)).toMatchObject(
+        expected,
+      )
+    }
+  }),
+)
+
+it.effect("a temporary mint failure can retry without dispatching with a stale credential", () =>
+  Effect.gen(function* () {
+    let attempts = 0
+    const { cloud, calls } = client(async (scope) => {
+      if (++attempts === 1) throw new AccountError("issuer unavailable")
+      return scope
+    })
+    expect(yield* cloud.list().pipe(Effect.flip)).toMatchObject({ code: "auth_unavailable", retryable: true })
+    expect(calls).toEqual([])
+    expect(yield* cloud.list()).toEqual({ items: [] })
+    expect(calls.map((call) => call.auth)).toEqual([`Bearer ${HostedScopes.read}`])
+  }),
+)
+
+it.effect("a refused scope tells the caller to check access without dispatching", () =>
+  Effect.gen(function* () {
+    const { cloud, calls } = client(async () => { throw new AccountError("refused", "denied") })
+    expect(yield* cloud.list().pipe(Effect.flip)).toMatchObject({
+      code: "unauthorized", retryable: false, message: expect.stringContaining("permissions"),
+    })
+    expect(calls).toEqual([])
+  }),
+)

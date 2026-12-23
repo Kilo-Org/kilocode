@@ -9,6 +9,10 @@ description: "Using Kilo Code in JetBrains IDEs"
 
 {% partial file="install-jetbrains.md" /%}
 
+## Kilo v1 after moving to Kilo v2
+
+Once Kilo v2 takes over your machine, the Kilo v1 JetBrains plugin no longer starts and shows a connection error saying you have moved to Kilo v2. Click **Open restore steps**, next to **Try again**, to open [Go back to Kilo v1](/docs/getting-started/restore-v1). Restoring Kilo v1 requires the backup Kilo v2 made when you moved and the steps on that page; the v1 plugin does not run again without them.
+
 ## Settings
 
 Open **Settings → Tools → Kilo Code** to configure the plugin. Shared agent settings use the same `kilo.jsonc` files as the CLI and VS Code extension; IDE-specific options such as GitHub integration and worktree indexing stay in the plugin. See [Settings](/docs/getting-started/settings) for config file locations and precedence.
@@ -18,10 +22,28 @@ Open **Settings → Tools → Kilo Code** to configure the plugin. Shared agent 
 - **Agent Behavior → Skills** — inspect loaded skills, add extra skill sources (local paths or remote URLs), edit or remove custom skills, and open skill files in the editor. See [Skills](/docs/customize/skills) for the skill format and discovery rules.
 - **Integrations** - enable or disable the GitHub integration for pull request badges and imports. It requires the GitHub CLI (`gh`) to be installed and authenticated.
 - **Advanced → Index agent worktrees** - include `.kilo/worktrees` in the containing project's index. Worktrees are excluded by default to avoid duplicate search results. Files opened from an excluded worktree in the main IDE window lack code resolution and inspections; open the worktree as its own project for full indexing.
+- **Advanced → Privacy → Send usage data** - control Kilo product telemetry. Turning it off saves `experimental.openTelemetry: false` in the shared global `kilo.jsonc`, applies immediately to the running Kilo backend, and also applies to the standalone CLI.
+
+## Organization-managed policies
+
+If your organization enforces [managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies), the JetBrains plugin applies them to settings and chat. Organization rules take precedence over local configuration: you can tighten local rules to further restrict access, but local settings cannot relax or override organization restrictions. When the plugin cannot verify the active policy, it fails closed and applies the restrictive behavior until the policy loads successfully.
+
+- **Managed permissions** — on the **Auto-Approve** settings page, a notice explains that your organization manages permissions and local rules can further restrict access. In chat, a tool request that needs organization approval shows a one-time approval notice and offers only **Allow once** and **Reject**. Local auto-approve, saved allow rules, and **Allow always** cannot approve the request. Pending managed requests stay queued and actionable after you reconnect until you approve or reject them.
+- **Manual approvals and unrestricted mode** — if your organization requires manual approvals, the chat auto-approve toggle is disabled and a notice explains that your saved setting is unchanged. If your organization disallows unrestricted mode, the plugin disables that mode too and reports that local rules cannot override its restrictions. The **Auto-Approve** settings page shows the applicable notice while keeping local tool rules editable; saved settings resume when the organization policy no longer blocks them.
+- **Telemetry** — if your organization disables optional telemetry, **Settings → Tools → Kilo Code → Advanced → Privacy** shows a notice, turns off **Send usage data**, and disables the toggle. Product telemetry stays off for the plugin and its backend. See [Product telemetry and crash reports](/docs/getting-started/settings/product-telemetry#jetbrains) for the standard controls.
+- **Client BYOK** — if your organization sets **Disable client BYOK**, **Settings → Tools → Kilo Code → Providers** and **Models** show a notice that your organization restricts local inference credentials. The plugin hides add-provider and credential actions, shows only already-connected providers as read-only, and blocks connecting or using custom providers and other client-local credentials. Your saved local credentials are unchanged. See [Local credentials and organization policy](/docs/getting-started/byok#local-credentials-and-organization-policy) for the shared behavior.
+- **Organization-only profiles** — if your organization disables personal access and your account has no personal profile, the plugin hides **Personal Account** and shows that organization policy applies and personal access is disabled. Until you select an organization, organization-scoped features such as creating a Cloud workspace are blocked and show **Select an organization** or an organization policy notice.
+- **Unverifiable policies** — if the plugin cannot load or validate the policy, chat shows an **Organization policy** warning and settings show an error banner explaining the cause. Examples include an unreachable policy service, an unauthorized account, an invalid policy, or an outdated plugin that needs an update. The plugin applies the restrictive outcome rather than continuing unrestricted, and clears the message after a successful refresh or reconnect.
+
+{% callout type="warning" %}
+Organization-managed rules cannot be relaxed locally or bypassed with auto-approve or saved allow rules. When a permission card shows the organization one-time approval notice, a person must choose **Allow once** or **Reject**.
+{% /callout %}
 
 ## Product telemetry
 
-Product telemetry is currently always on in the JetBrains plugin. See [Product telemetry and crash reports](/docs/getting-started/settings/product-telemetry#jetbrains).
+Product telemetry is enabled by default. To turn it off, open **Settings > Tools > Kilo Code > Advanced**, turn off **Send usage data** under **Privacy**, and click **Apply** or **OK**. This saves `experimental.openTelemetry: false` in the global `kilo.jsonc`, which the standalone CLI shares, and takes effect immediately without restarting the IDE.
+
+To disable telemetry for the plugin and its managed CLI backend through the environment instead, set `KILO_TELEMETRY_LEVEL=off` in the environment used to launch the IDE and restart the IDE. The JetBrains IDE's own data-sharing and usage statistics settings do not control Kilo product telemetry. See [Product telemetry and crash reports](/docs/getting-started/settings/product-telemetry#jetbrains) for details and precedence.
 
 ## Chat and worktrees
 

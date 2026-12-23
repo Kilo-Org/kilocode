@@ -28,33 +28,34 @@ Use your provider API key to route matching models through your account:
 
 - Anthropic
 - AWS Bedrock
-- Azure Foundry (experimental)
+- Azure Foundry
+- Cohere
 - DeepSeek
 - Fireworks
 - Google AI Studio
-- Inception
-- Minimax
+- Google Vertex AI
+- MiniMax
 - Mistral AI
-- Moonshot AI (Kimi)
+- Moonshot AI
 - Nebius Token Factory
-- Novita
-- OpenAI
-- Xiaomi
+- Novita AI
+- OpenAI API key
 - SpaceXAI
-- Z.ai
+- Xiaomi (pay as you go)
+- Z.ai (pay as you go)
 
 ### Subscription and direct provider plans
 
 These providers offer coding-focused subscriptions or dedicated endpoints. Bring the API key issued by your plan to use its included models through the Kilo Gateway:
 
+- Alibaba Token Plan (Singapore)
 - BytePlus Coding Plan
 - Chutes BYOK
-- CrofAI
 - Inceptron BYOK
 - Kimi Code
-- Martian
+- Morph BYOK
 - Neuralwatt
-- NVIDIA
+- NVIDIA BYOK
 - Ollama Cloud
 - OpenCode Go
 - OrcaRouter
@@ -62,6 +63,14 @@ These providers offer coding-focused subscriptions or dedicated endpoints. Bring
 - Xiaomi Token Plan (Europe)
 - Xiaomi Token Plan (Singapore)
 - Z.ai Coding Plan
+
+### Multi-provider gateways
+
+Connect another gateway to route its models through the Kilo Gateway:
+
+- Eden AI
+- OpenRouter
+- Vercel AI Gateway
 
 ## Connect a ChatGPT subscription
 
@@ -120,7 +129,7 @@ Your IAM user or role must have the following permissions:
 
 ### Azure Foundry configuration
 
-Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourceName` for the subdomain of your endpoint, such as `my-resource` from `my-resource.openai.azure.com`:
+Select **Azure Foundry** and enter JSON credentials. Use `resourceName` for the subdomain of your endpoint only, such as `my-resource` from `https://my-resource.openai.azure.com`, not the full URL:
 
 ```json
 {
@@ -129,7 +138,16 @@ Select **Azure Foundry (experimental)** and enter JSON credentials. Use `resourc
 }
 ```
 
-If your deployment names differ from the gateway model IDs, add `modelMappings` to map each model to its Azure deployment:
+Before you add the key:
+
+- Keep key-based (local) authentication enabled on the Azure resource. Kilo authenticates with the API key.
+- Deploy the models you want to use on that resource. Not every model is available in every Azure region or deployment type, so check Microsoft's [model region availability](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) before you create the resource. Newer models are the most likely to be missing from a region. For example, as of December 2026 the GPT-6.2 models can't be deployed in East US 2 or North Europe. Treat the Microsoft page as the source of truth.
+
+#### Deployment names
+
+Without a mapping, Kilo calls the Azure deployment named after the Kilo model ID without the `openai/` prefix. For example, `openai/gpt-6.2-sol` calls the deployment `gpt-6.2-sol`. If you name each deployment exactly after the model, you don't need `modelMappings`.
+
+If your deployment names differ from the model names, add `modelMappings` to map each model to its Azure deployment:
 
 ```json
 {
@@ -137,12 +155,71 @@ If your deployment names differ from the gateway model IDs, add `modelMappings` 
   "resourceName": "my-resource",
   "modelMappings": [
     {
-      "gatewayModelSlug": "openai/gpt-5.4-nano",
-      "customModelId": "my-gpt-5-4-nano-deployment"
+      "gatewayModelSlug": "openai/gpt-6.2-sol",
+      "customModelId": "my-sol-deployment"
     }
   ]
 }
 ```
+
+| Field | Description |
+|---|---|
+| `gatewayModelSlug` | The Kilo model ID |
+| `customModelId` | Your Azure deployment name |
+
+Models without a mapping still use the default deployment name when other models in the same credential are mapped. To change mappings later, update the key and paste the full JSON again.
+
+To confirm that traffic uses your key, open the resource in Azure Monitor, go to **Metrics**, and split **Azure OpenAI Requests** by deployment.
+
+#### Troubleshooting
+
+If a request fails with this error, Azure found no deployment with the requested name on your resource:
+
+```text
+[BYOK] The API deployment for this resource does not exist. If you created the deployment within the last 5 minutes, please wait a moment and try again.
+```
+
+Kilo returns Azure's error and doesn't fall back to Kilo's keys. Check these causes:
+
+- **The model isn't deployed.** For example, `gpt-6.2-sol` is deployed but `gpt-6.2-astra` is selected. Deploy the model or select the deployed one.
+- **The deployment has a custom name.** Add a `modelMappings` entry, or rename the deployment to the model name.
+- **`resourceName` points to a different resource.** Correct it.
+- **The resource is in a region where the model isn't available.** Create the resource in a supported region.
+- **The deployment is new.** Wait about 5 minutes and retry.
+
+To list the deployment names on a resource, run:
+
+```bash
+az cognitiveservices account deployment list -n <resource> -g <resource-group> --query "[].{deployment:name, model:properties.model.name}" -o table
+```
+
+### Google Vertex AI configuration
+
+Select **Google Vertex AI** and enter JSON credentials with your Google Cloud project, location, and service account key:
+
+```json
+{
+  "project": "my-gcp-project",
+  "location": "us-central1",
+  "googleCredentials": {
+    "clientEmail": "kilo-byok@my-gcp-project.iam.gserviceaccount.com",
+    "privateKey": "<service-account-private-key>"
+  }
+}
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `project` | Yes | Your Google Cloud project ID |
+| `location` | Yes | The Vertex AI location, such as `us-central1` or `global` |
+| `googleCredentials.clientEmail` | Yes | The service account email from your JSON key |
+| `googleCredentials.privateKey` | Yes | The private key from your JSON key, including the `BEGIN` and `END` lines |
+
+Before you add the key:
+
+- Enable the Vertex AI API on your Google Cloud project.
+- Grant the service account permission to use Vertex AI, such as the Vertex AI User role.
+- Create a JSON key for the service account. See [Google Vertex AI](/docs/ai-providers/vertex) for the GCP setup steps and model access requirements.
 
 ## How Bring Your Own Key works
 
@@ -152,6 +229,12 @@ These rules apply to saved API keys. Eligible requests use a connected ChatGPT s
 - If a matching BYOK key exists and the request is not served by a connected subscription like ChatGPT or a Claude billing link, the request is routed using your key.
 - If the key is invalid, the request fails. It does not fall back to using Kilo's keys.
 - Subscription-based providers (such as the Z.ai Coding Plan or Kimi Code) only expose the models included in that plan. Select one of those models to route traffic through your subscription.
+
+## Local credentials and organization policy
+
+BYOK keys saved on your Kilo account or organization are stored on Kilo and applied server-side by Kilo Gateway. They remain subject to organization model access policies.
+
+Client-local credentials are configured directly in the client, such as local provider profiles, custom providers, direct provider API keys, and custom voice transcription endpoints. When an organization **Client configuration** policy sets **Disable client BYOK**, the extension and CLI block local provider, custom provider, and direct-key requests. In VS Code, custom voice transcription requests are also blocked, although the Speech to Text Base URL and API key fields remain visible in **Settings** > **Models**. Enforcement is fail-closed: if the client cannot verify the active policy, those credentials stay blocked. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
 
 ## Using BYOK in the Extensions and CLI
 

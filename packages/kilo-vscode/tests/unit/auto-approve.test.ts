@@ -4,7 +4,8 @@ import { join } from "node:path"
 import * as vscode from "vscode"
 import { registerToggleAutoApprove, type AutoApproveController } from "../../src/commands/toggle-auto-approve"
 import { createAutoApproveBridge } from "../../src/kilo-provider/auto-approve"
-import type { Event, KiloClient } from "@kilocode/sdk/v2/client"
+import type { Event, KiloClient, PermissionManagedState } from "@kilocode/sdk/v2/client"
+import { withAccountTransition } from "../../src/kilo-provider/account-generation"
 import type { KiloConnectionService } from "../../src/services/cli-backend/connection-service"
 
 const ROOT = join(import.meta.dir, "..", "..")
@@ -13,7 +14,17 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as 
 }
 
 type ConfigEvent = { affectsConfiguration(key: string): boolean }
-type Permission = { id: string }
+type Approval = {
+  provenance: "organization_policy" | "organization_manual" | "local"
+  capabilities: { always: boolean; automatic: boolean }
+  revalidation?: { revision: number }
+}
+type Permission = {
+  id: string
+  managed?: { revision: number }
+  approval?: Approval
+  metadata?: Record<string, unknown>
+}
 
 function defer<T>() {
   const state = {} as { resolve: (value: T) => void; reject: (err: unknown) => void }
@@ -135,6 +146,7 @@ function connection(client: KiloClient | null, dirs = new Map<string, string>())
 }
 
 function client(opts: {
+  policy?: (dir: string) => Promise<PermissionManagedState>
   list?: (dir: string) => Promise<{ data: Permission[] }>
   reply?: (
     args: { requestID: string; directory: string; reply: "once" },
@@ -143,6 +155,9 @@ function client(opts: {
 }) {
   return {
     permission: {
+      policy: async (args: { directory: string }) => ({
+        data: opts.policy ? await opts.policy(args.directory) : { status: "personal" },
+      }),
       list: async (args: { directory: string }) => opts.list?.(args.directory) ?? { data: [] },
       reply: async (
         args: { requestID: string; directory: string; reply: "once" },
@@ -235,6 +250,133 @@ describe("registerToggleAutoApprove", () => {
     expect(ctrl.active()).toBe(true)
     expect(await ctrl.approve(asked("perm_1"))).toBe(true)
     expect(replies).toEqual([{ requestID: "perm_1", directory: "/workspace", reply: "once" }])
+  })
+
+  it("skips managed requests in both the enable drain and live events", async () => {
+    const env = config({ globalValue: false })
+    const replies: unknown[] = []
+    const event = asked("managed")
+    event.properties.managed = { revision: 3 }
+    const conn = connection(
+      client({
+        list: async () => ({ data: [{ id: "managed", managed: { revision: 3 } }, { id: "ordinary" }] }),
+        reply: async (args) => replies.push(args),
+      }),
+    )
+    const ctrl = registerToggleAutoApprove(
+      context(),
+      conn.svc,
+      () => "/workspace",
+      () => ["/workspace"],
+    )
+
+    await ctrl.toggle()
+    expect(await ctrl.approve(event)).toBe(false)
+    expect(replies).toEqual([{ requestID: "ordinary", directory: "/workspace", reply: "once" }])
+    expect(env.layers.globalValue).toBe(true)
+  })
+
+  it("allows local revalidation approvals while skipping organization-policy and manual-only approvals", async () => {
+    const env = config({ globalValue: false })
+    const replies: unknown[] = []
+    const policy = {
+      provenance: "organization_policy" as const,
+      capabilities: { always: false, automatic: false },
+      revalidation: { revision: 4 },
+    }
+    const manual = {
+      provenance: "organization_manual" as const,
+      capabilities: { always: true, automatic: false },
+      revalidation: { revision: 4 },
+    }
+    const local = {
+      provenance: "local" as const,
+      capabilities: { always: true, automatic: true },
+      revalidation: { revision: 4 },
+    }
+    const manualEvent = asked("manual")
+    manualEvent.properties.managed = { revision: 4 }
+    manualEvent.properties.approval = manual
+    const policyEvent = asked("policy")
+    policyEvent.properties.managed = { revision: 4 }
+    policyEvent.properties.approval = policy
+    const localEvent = asked("local-live")
+    localEvent.properties.approval = local
+    const conn = connection(
+      client({
+        list: async () => ({
+          data: [
+            { id: "manual", managed: { revision: 4 }, approval: manual },
+            { id: "policy", managed: { revision: 4 }, approval: policy },
+            { id: "local", approval: local },
+            { id: "pure" },
+          ],
+        }),
+        reply: async (args) => replies.push(args),
+      }),
+    )
+    const ctrl = registerToggleAutoApprove(
+      context(),
+      conn.svc,
+      () => "/workspace",
+      () => ["/workspace"],
+    )
+
+    await ctrl.toggle()
+    expect(await ctrl.approve(manualEvent)).toBe(false)
+    expect(await ctrl.approve(policyEvent)).toBe(false)
+    expect(await ctrl.approve(localEvent)).toBe(true)
+    expect(replies).toEqual([
+      { requestID: "local", directory: "/workspace", reply: "once" },
+      { requestID: "pure", directory: "/workspace", reply: "once" },
+      { requestID: "local-live", directory: "/workspace", reply: "once" },
+    ])
+    expect(env.layers.globalValue).toBe(true)
+  })
+
+  it("displays scoped restrictions without rewriting the saved preference", async () => {
+    const env = config({ globalValue: true })
+    const org = { status: "active", organization: "org", revision: 1, unrestricted: false } as const
+    const conn = connection(
+      client({
+        policy: async (dir) => {
+          if (dir === "/managed") return { ...org, client_configuration: { disable_auto_approve: true } }
+          if (dir === "/limited") return org
+          return { status: "personal" }
+        },
+      }),
+    )
+    const ctrl = registerToggleAutoApprove(
+      context(),
+      conn.svc,
+      () => undefined,
+      () => ["/managed"],
+    )
+
+    expect(await ctrl.state("/managed")).toEqual({ active: false, blocked: "managed", unrestricted: false })
+    expect(await ctrl.state("/limited")).toEqual({ active: true, unrestricted: false })
+    expect(await ctrl.state("/personal")).toEqual({ active: true, unrestricted: true })
+    expect(await ctrl.toggle("/managed")).toBe(false)
+    expect(env.updates).toEqual([])
+    expect(env.layers.globalValue).toBe(true)
+  })
+
+  it("discards a permission-state answer from before an organization switch", async () => {
+    config({ globalValue: true })
+    const { promise, resolve } = Promise.withResolvers<PermissionManagedState>()
+    const conn = connection(client({ policy: () => promise }))
+    const ctrl = registerToggleAutoApprove(
+      context(),
+      conn.svc,
+      () => undefined,
+      () => ["/workspace"],
+    )
+
+    const pending = ctrl.state()
+    await withAccountTransition(async () => undefined)
+    resolve({ status: "personal" })
+
+    expect(await pending).toEqual({ active: false, blocked: "unavailable" })
   })
 
   it("turns on through the user setting while another layer holds a value", async () => {
@@ -558,6 +700,7 @@ describe("createAutoApproveBridge", () => {
     const state = { active: false }
     const ctrl: AutoApproveController = {
       active: () => state.active,
+      state: async () => ({ active: state.active }),
       approve: async () => false,
       toggle: async () => {
         state.active = !state.active
@@ -583,16 +726,14 @@ describe("createAutoApproveBridge", () => {
     expect(await bridge.handle({ type: "toggleAutoApprove" })).toBeNull()
     expect(await bridge.handle({ type: "other" })).toEqual({ type: "forwarded" })
 
-    expect(posts).toEqual([
-      { type: "autoApproveState", active: false },
-      { type: "autoApproveState", active: false },
-      { type: "autoApproveState", active: true },
-    ])
+    expect(posts.at(0)).toMatchObject({ type: "autoApproveState", active: false })
+    expect(posts.at(-1)).toMatchObject({ type: "autoApproveState", active: true })
     expect(forwarded).toEqual([{ type: "webviewReady" }, { type: "other" }])
 
+    const count = posts.length
     bridge.dispose()
     state.active = false
     for (const listener of listeners) listener(state.active)
-    expect(posts).toHaveLength(3)
+    expect(posts).toHaveLength(count)
   })
 })

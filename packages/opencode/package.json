@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "version": "7.8.32",
+  "version": "7.11.2",
   "name": "@kilocode/cli",
   "type": "module",
   "license": "MIT",
@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@effect/language-service": "0.84.2",
+    "@kilocode/kilo-e2e": "workspace:*",
     "@octokit/webhooks-types": "7.6.1",
     "@opencode-ai/script": "workspace:*",
     "@opencode-ai/core": "workspace:*",
@@ -178,6 +179,7 @@
     "tree-sitter-bash": "0.25.0",
     "tree-sitter-powershell": "0.25.10",
     "tree-sitter-wasms": "^0.1.12",
+    "tree-sitter-zsh": "0.64.3",
     "turndown": "7.2.0",
     "ulid": "catalog:",
     "venice-ai-sdk-provider": "2.1.1",

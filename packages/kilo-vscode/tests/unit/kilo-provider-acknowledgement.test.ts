@@ -121,18 +121,19 @@ describe("pending completion replay", () => {
       properties: { sessionID: "s1", status: { type: "idle" } },
     })
     const editor = attach(connection, false)
-    const ready = editor.provider.waitForReady()
+    const ready = editor.provider.waitForReady().then(() => editor.sent.slice(0, 3))
     const receive = await editor.receive
     editor.provider.setStreamVisibility(true)
     expect(editor.sent).toEqual([])
 
-    await receive({ type: "webviewReady" })
-    await ready
+    const handled = receive({ type: "webviewReady" })
 
-    expect(editor.sent.slice(0, 2)).toEqual([
+    expect(await ready).toEqual([
+      expect.objectContaining({ type: "sessionDollarsInvalidated" }),
       { type: "sessionTurnClosed", sessionID: "s1", parentID: "parent", eventID: "evt-001", reason: "completed" },
       { type: "webviewActiveChanged", active: true },
     ])
+    await handled
     expect(connection.getPendingCompletions()).toEqual([event])
   })
 
@@ -148,7 +149,11 @@ describe("pending completion replay", () => {
     await receive({ type: "webviewReady" })
 
     expect(connection.getPendingCompletions()).toEqual([])
-    expect(editor.sent.at(0)).toEqual({ type: "webviewActiveChanged", active: false })
+    expect(editor.sent.slice(0, 2)).toEqual([
+      expect.objectContaining({ type: "sessionDollarsInvalidated" }),
+      { type: "webviewActiveChanged", active: false },
+    ])
+    expect(editor.sent).not.toContainEqual(expect.objectContaining({ type: "sessionTurnClosed" }))
   })
 
   it("keeps the newer completion after a stale acknowledgement or close event", () => {

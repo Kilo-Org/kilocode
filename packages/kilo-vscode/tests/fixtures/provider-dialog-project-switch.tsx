@@ -55,7 +55,9 @@ const { VSCodeProvider } = await import("../../webview-ui/src/context/vscode")
 const { ProviderProvider } = await import("../../webview-ui/src/context/provider")
 const { ConfigProvider } = await import("../../webview-ui/src/context/config")
 const { LanguageContext } = await import("../../webview-ui/src/context/language")
+const { ServerProvider } = await import("../../webview-ui/src/context/server")
 const { default: CustomProviderDialog } = await import("../../webview-ui/src/components/settings/CustomProviderDialog")
+const { default: ProvidersTab } = await import("../../webview-ui/src/components/settings/ProvidersTab")
 const { dict } = await import("../../webview-ui/src/i18n/en")
 const { post } = await import("../../webview-ui/src/utils/webview-message")
 
@@ -135,10 +137,13 @@ const dispose = render(
       <DialogProvider>
         <ConfigProvider>
           <LanguageContext.Provider value={language as never}>
-            <ProviderProvider>
-              <Probe />
-              <ProviderProbe />
-            </ProviderProvider>
+            <ServerProvider>
+              <ProviderProvider>
+                <Probe />
+                <ProviderProbe />
+                <ProvidersTab />
+              </ProviderProvider>
+            </ServerProvider>
           </LanguageContext.Provider>
         </ConfigProvider>
       </DialogProvider>
@@ -209,6 +214,65 @@ try {
   check("providersLoading keeps the open dialog", () => {
     assert.ok(node(), "the plain probe dialog is still rendered")
     assert.ok(probe().active(), "the dialog stack still holds the plain probe dialog")
+  })
+
+  const catalog = {
+    type: "providersLoaded",
+    providers: {
+      kilo: { id: "kilo", name: "Kilo Gateway", models: {} },
+      anthropic: { id: "anthropic", name: "Anthropic", source: "api", models: {} },
+      openai: { id: "openai", name: "OpenAI", models: {} },
+    },
+    connected: ["kilo", "anthropic"],
+    defaults: {},
+    defaultSelection: { providerID: "kilo", modelID: "kilo-auto" },
+    authMethods: {},
+    authStates: { kilo: "oauth" },
+    byokRestricted: false,
+  }
+  const text = (key: keyof typeof dict) => host.textContent?.includes(dict[key])
+  post(catalog)
+  await settle()
+  check("unrestricted settings offer local provider connections", () => {
+    assert.ok(text("settings.providers.section.popular"))
+    assert.ok(text("dialog.provider.viewAll"))
+    assert.ok(text("settings.providers.action.changeApiKey"))
+  })
+
+  providerUi.value?.open()
+  await settle()
+  post({ ...catalog, byokRestricted: true })
+  await wait()
+  check("restricted settings hide local connection actions and close the open form", () => {
+    assert.ok(text("settings.providers.byokRestricted"))
+    assert.ok(host.textContent?.includes("Kilo Gateway"))
+    assert.ok(text("common.disconnect"), "local credentials can still be removed")
+    assert.ok(!text("settings.providers.section.popular"))
+    assert.ok(!text("dialog.provider.viewAll"))
+    assert.ok(!text("settings.providers.action.changeApiKey"))
+    assert.equal(probe().active(), false)
+  })
+
+  post({ type: "providersLoading" })
+  await settle()
+  check("refresh does not expose local connection actions again", () => {
+    assert.ok(text("settings.providers.byokRestricted"))
+    assert.ok(!text("settings.providers.section.popular"))
+  })
+
+  post({ ...catalog, byokRestricted: undefined })
+  await settle()
+  check("an unverified refresh does not lift a known restriction", () => {
+    assert.ok(text("settings.providers.byokRestricted"))
+    assert.ok(!text("settings.providers.section.popular"))
+  })
+
+  post(catalog)
+  await settle()
+  check("lifting the restriction restores local provider connections", () => {
+    assert.ok(!text("settings.providers.byokRestricted"))
+    assert.ok(text("settings.providers.section.popular"))
+    assert.ok(text("settings.providers.action.changeApiKey"))
   })
 
   check("no window errors", () => {

@@ -276,7 +276,7 @@ export const kiloScenarios: Scenario[] = [
     }))
     .json(200, (body) => check(body === null, "missing worktree diff detail should return null")),
   http.protected.get("/indexing/status", "indexing.status").json(200, object),
-  http.protected.get("/indexing/models", "indexing.models").json(200, object),
+  http.protected.get("/indexing/models", "indexing.models").status(401),
   http.protected.get("/indexing/warnings", "indexing.warnings").json(200, array),
   http.protected
     .put("/indexing/consent", "indexing.consent")
@@ -422,19 +422,11 @@ export const kiloScenarios: Scenario[] = [
       check(body.state.enabled === false, "disable should turn memory off")
     }),
   http.protected.get("/kilo/profile", "kilo.profile").probe({ path: "/path" }).status(401),
-  http.protected.get("/kilo/auth-status", "kilo.authStatus").json(200, (body) => {
-    object(body)
-    check(body.authenticated === false, "Kilo auth status should report signed out")
-    check(body.type === undefined, "Kilo auth status should not expose a credential type while signed out")
-  }),
-  http.protected.get("/kilo/modes", "kilo.modes").json(200, (body) => {
-    object(body)
-    array(body.modes)
-  }),
   http.protected
-    .post("/kilo/fim", "kilo.fim")
-    .at((ctx) => ({ path: "/kilo/fim", headers: ctx.headers(), body: { prefix: "const value = ", suffix: "\n" } }))
+    .get("/kilo/auth-status", "kilo.authStatus")
+    .at((ctx) => ({ path: "/kilo/auth-status?refresh=true", headers: ctx.headers() }))
     .status(401),
+  http.protected.get("/kilo/modes", "kilo.modes").status(401),
   http.protected
     .post("/kilo/audio/transcriptions", "kilo.audio.transcriptions")
     .at((ctx) => ({
@@ -443,12 +435,24 @@ export const kiloScenarios: Scenario[] = [
       body: { model: "whisper-1", input_audio: { data: "", format: "wav" } },
     }))
     .status(401),
-  http.protected.get("/kilo/notifications", "kilo.notifications").json(200, array),
+  http.protected.get("/kilo/notifications", "kilo.notifications").status(401),
   http.protected.get("/kilo/models/images", "kilo.models.images").probe({ path: "/path" }).status(401),
   http.protected.get("/kilo/models/transcriptions", "kilo.models.transcriptions").probe({ path: "/path" }).status(401),
   http.protected
     .post("/kilo/organization", "kilo.organization.set")
     .at((ctx) => ({ path: "/kilo/organization", headers: ctx.headers(), body: { organizationId: null } }))
+    .status(401),
+  http.protected
+    .post("/kilo/organization/start", "kilo.organization.start")
+    .at((ctx) => ({ path: "/kilo/organization/start", headers: ctx.headers(), body: { organizationId: null } }))
+    .status(401),
+  http.protected
+    .post("/kilo/organization/complete", "kilo.organization.complete")
+    .at((ctx) => ({ path: "/kilo/organization/complete", headers: ctx.headers(), body: { attemptID: "missing" } }))
+    .status(401),
+  http.protected
+    .delete("/kilo/organization", "kilo.organization.cancel")
+    .at((ctx) => ({ path: "/kilo/organization", headers: ctx.headers() }))
     .status(401),
   http.protected.get("/kilo/cloud-sessions", "kilo.cloudSessions").probe({ path: "/path" }).status(401),
   http.protected
@@ -649,8 +653,8 @@ export const kiloScenarios: Scenario[] = [
         body.id.workspaceID === "worktree_00000000-0000-4000-8000-000000000001",
         "PR read should preserve the workspace identity",
       )
-      check(body.state === "signed_out", "PR read should distinguish missing local credentials from no PR")
-      check(body.pullRequest === null, "signed-out PR read should contain an explicit nullable projection")
+      check(body.state === "signed_out", "a signed-out PR read must report signed_out")
+      check(body.pullRequest === null, "a signed-out PR read must contain an explicit nullable projection")
       check(body.refresh === undefined, "passive PR read must not request a refresh")
     }),
   http.protected
@@ -674,9 +678,9 @@ export const kiloScenarios: Scenario[] = [
         body.id.workspaceID === "worktree_00000000-0000-4000-8000-000000000001",
         "PR refresh should preserve the workspace identity",
       )
-      check(body.state === "signed_out", "bodyless PR refresh should distinguish missing credentials from no PR")
-      check(body.pullRequest === null, "signed-out PR refresh should contain an explicit nullable projection")
-      check(body.refresh === undefined, "signed-out PR refresh must not fabricate an upstream refresh outcome")
+      check(body.state === "signed_out", "a signed-out PR refresh must report signed_out")
+      check(body.pullRequest === null, "a signed-out PR refresh must contain an explicit nullable projection")
+      check(body.refresh === undefined, "passive PR refresh must not request a refresh")
     }),
   http.protected
     .get("/kilocode/session-host/workspace/{providerID}/{workspaceID}/changes", "sessionHost.getWorkspaceChanges")
@@ -1264,17 +1268,11 @@ export const kiloScenarios: Scenario[] = [
   http.protected
     .get("/kilocode/provider-usage", "kilocode.providerUsage.get")
     .inProject({ git: true })
-    .json(200, (body) => {
-      object(body)
-      array(body.items)
-    }),
+    .status(401),
   http.protected
     .post("/kilocode/provider-usage/refresh", "kilocode.providerUsage.refresh")
     .inProject({ git: true })
-    .json(200, (body) => {
-      object(body)
-      array(body.items)
-    }),
+    .status(401),
   http.protected
     .post("/kilocode/agent/remove", "kilocode.removeAgent.duplicates")
     .inProject({ git: true, init: duplicates })
@@ -1478,6 +1476,31 @@ export const kiloScenarios: Scenario[] = [
       array(body.sessions)
       array(body.dropped)
     }),
+  http.protected.get("/permission/policy", "permission.policy.personal").json(200, (body) => {
+    check(
+      stable(body) === stable({ status: "personal" }),
+      "policy should report personal scope without an organization",
+    )
+  }),
+  http.protected
+    .get("/session/{sessionID}/visibility", "session.visibility.personal")
+    .seeded((ctx) => ctx.session({ title: "Personal visibility" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/visibility", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      check(stable(body) === stable({ status: "visible" }), "a new personal session should display dollar values")
+    }),
+  http.protected
+    .get("/kilocode/session-visibility/cloud/{sessionID}", "session.visibility.cloud.signedOut")
+    .at((ctx) => ({
+      path: route("/kilocode/session-visibility/cloud/{sessionID}", { sessionID: "ses_httpapi_cloud" }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      check(stable(body) === stable({ status: "unavailable" }), "unverified Cloud session scope must fail closed")
+    }),
   http.protected
     .post("/permission/{requestID}/always-rules", "permission.saveAlwaysRules")
     .at((ctx) => ({
@@ -1549,13 +1572,13 @@ export const kiloScenarios: Scenario[] = [
     }))
     .status(400),
   http.protected
-    .post("/telemetry/capture", "telemetry.capture")
+    .post("/telemetry/capture", "telemetry.capture.unrecognized")
     .at((ctx) => ({
       path: "/telemetry/capture",
       headers: ctx.headers(),
       body: { event: "httpapi_exercise", properties: { source: "httpapi" } },
     }))
-    .json(200, (body) => check(body === true, "telemetry capture should return true")),
+    .json(200, (body) => check(body === false, "unrecognized telemetry must not be captured")),
   http.protected
     .post("/telemetry/setEnabled", "telemetry.setEnabled")
     .mutating()

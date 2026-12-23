@@ -8,9 +8,14 @@ internal sealed interface LoginState {
     data class Pending(val auth: DeviceAuthDto, val started: Long) : LoginState
 
     /**
-     * An account step did not finish. [retry] names the action that recovers from it.
+     * An account step did not finish. [retry] names the action that recovers from it, and
+     * [reconnect] keeps a failed guided attempt on the reconnect flow instead of ordinary sign-in.
      */
-    data class Error(val message: String, val retry: Retry = Retry.SIGN_IN) : LoginState
+    data class Error(
+        val message: String,
+        val retry: Retry = Retry.SIGN_IN,
+        val reconnect: Boolean = false,
+    ) : LoginState
 
     enum class Retry {
         /** The sign-in itself failed, so retrying starts it again. */

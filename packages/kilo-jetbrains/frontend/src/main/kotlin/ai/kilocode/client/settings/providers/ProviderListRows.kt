@@ -62,27 +62,37 @@ internal fun providerListRows(state: ProviderSettingsDto, query: String, disable
     val q = query.trim()
     val ids = state.connected.toSet()
     val disabled = state.disabled.toSet()
+    val restricted = !state.policy.credentials
     val filtered = state.providers.filter { ModelSearch.matches(q, it.name) }
     val connected = filtered
         .filter { configured(it, state, ids) }
         .sortedWith(compareBy<ProviderSettingsProviderDto> { popularProviderIndex(it) }.thenBy { it.name.lowercase() }.thenBy { it.id })
-    val connectedIds = connected.mapTo(mutableSetOf()) { it.id }
-    val popular = filtered
-        .filter { it.id !in connectedIds }
-        .filter { it.id !in disabled }
-        .filter { !hiddenProvider(it) }
-        .filter { isPopularProvider(it) }
-        .sortedWith(compareBy<ProviderSettingsProviderDto> { popularProviderIndex(it) }.thenBy { it.name.lowercase() }.thenBy { it.id })
-    val popularIds = popular.mapTo(mutableSetOf()) { it.id }
-    val all = filtered
-        .filter { it.id !in connectedIds }
-        .filter { it.id !in popularIds }
-        .filter { !hiddenProvider(it) }
-        .sortedWith(compareBy<ProviderSettingsProviderDto> { it.name.lowercase() }.thenBy { it.id })
     val rows = mutableListOf<ProviderListRow>()
-    rows += connected.map { ProviderListRow(it, KiloBundle.message("settings.providers.connected"), providerActions(it, state, disabled), disabled = disabledRows) }
-    rows += popular.map { ProviderListRow(it, KiloBundle.message("settings.providers.popular"), providerActions(it, state, disabled), disabled = disabledRows) }
-    rows += all.map { ProviderListRow(it, KiloBundle.message("settings.providers.all"), providerActions(it, state, disabled), disabled = disabledRows) }
+    rows += connected.map {
+        ProviderListRow(
+            it,
+            KiloBundle.message("settings.providers.connected"),
+            if (restricted) emptyList() else providerActions(it, state, disabled),
+            disabled = disabledRows,
+        )
+    }
+    if (!restricted) {
+        val connectedIds = connected.mapTo(mutableSetOf()) { it.id }
+        val popular = filtered
+            .filter { it.id !in connectedIds }
+            .filter { it.id !in disabled }
+            .filter { !hiddenProvider(it) }
+            .filter { isPopularProvider(it) }
+            .sortedWith(compareBy<ProviderSettingsProviderDto> { popularProviderIndex(it) }.thenBy { it.name.lowercase() }.thenBy { it.id })
+        val popularIds = popular.mapTo(mutableSetOf()) { it.id }
+        val all = filtered
+            .filter { it.id !in connectedIds }
+            .filter { it.id !in popularIds }
+            .filter { !hiddenProvider(it) }
+            .sortedWith(compareBy<ProviderSettingsProviderDto> { it.name.lowercase() }.thenBy { it.id })
+        rows += popular.map { ProviderListRow(it, KiloBundle.message("settings.providers.popular"), providerActions(it, state, disabled), disabled = disabledRows) }
+        rows += all.map { ProviderListRow(it, KiloBundle.message("settings.providers.all"), providerActions(it, state, disabled), disabled = disabledRows) }
+    }
     return rows
 }
 

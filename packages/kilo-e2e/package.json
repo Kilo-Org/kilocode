@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@kilocode/kilo-e2e",
-  "version": "7.8.32",
+  "version": "7.11.2",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -12,7 +12,13 @@
     "./scenarios": "./src/scenarios.ts",
     "./coordinator": "./src/coordinator.ts",
     "./env": "./src/env.ts",
-    "./evidence": "./src/evidence.ts"
+    "./evidence": "./src/evidence.ts",
+    "./docker": "./src/docker.ts",
+    "./managed-policy": "./src/managed-policy/index.ts",
+    "./managed-policy/fixture": "./src/managed-policy/fixture.ts",
+    "./managed-policy/report": "./src/managed-policy/report.ts",
+    "./managed-policy/scenarios": "./src/managed-policy/scenarios.ts",
+    "./managed-policy/selector": "./src/managed-policy/selector.ts"
   },
   "files": [
     "src",

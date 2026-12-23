@@ -5,6 +5,35 @@ import { permissionSettled, respondToPermission } from "../../src/kilocode/permi
 const route = { requestID: "p1", directory: "/worktree" }
 
 describe("respondToPermission", () => {
+  it.each(["always-rules", "reply"])("reports a boolean refusal from %s without replaying it", async (endpoint) => {
+    const paths: string[] = []
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname
+        paths.push(path)
+        return Response.json(!path.endsWith(endpoint))
+      },
+    })
+    try {
+      const result = await respondToPermission(createKiloClient({ baseUrl: server.url.href }), {
+        ...route,
+        reply: "once",
+        approvedAlways: ["bun *"],
+        deniedAlways: [],
+      })
+      expect(result.refused).toBe(true)
+      expect(result.error).toBeInstanceOf(Error)
+      expect(paths).toEqual(
+        endpoint === "reply"
+          ? ["/permission/p1/always-rules", "/permission/p1/reply"]
+          : ["/permission/p1/always-rules"],
+      )
+    } finally {
+      await server.stop(true)
+    }
+  })
+
   it("saves rules then replies", async () => {
     const paths: string[] = []
     const server = Bun.serve({
