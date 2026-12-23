@@ -38,6 +38,10 @@ If you want to use a private/local inference source, you can:
 Logging out of Kilo Gateway does not stop all Kilo Gateway traffic: Kilo Code still loads the anonymous catalog and can use free Kilo Gateway models such as `kilo-auto/free`. To ensure no inference uses Kilo Gateway, disable the `kilo` provider with `"disabled_providers": ["kilo"]` (or restrict `"enabled_providers"`) in `kilo.jsonc`, or disable Kilo Gateway under **Settings → Providers** in VS Code. See [Disabling Built-in Providers](/docs/ai-providers#disabling-built-in-providers).
 {% /callout %}
 
+{% callout type="note" %}
+Local providers and direct BYOK provider keys are client-local credentials and can be restricted by your organization. When an organization policy sets **Disable client BYOK**, local providers, custom providers, and direct provider keys are blocked, and the client fails closed if it cannot verify the active policy. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies). BYOK keys saved on a Kilo account or organization are applied server-side by Kilo Gateway and remain subject to organization model access policies.
+{% /callout %}
+
 ## Check the Live Models List
 
 **[👉 See what's working today at kilo.ai/models](https://kilo.ai/models)**

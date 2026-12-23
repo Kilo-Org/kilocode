@@ -17,7 +17,16 @@ Review and accept Kilo's [terms of service](https://kilo.ai/terms). You need to 
 
 ### 2. Connect to Kilo
 
-Sign in to your **Kilo account** to use frontier models, credits, and organization settings through the [Kilo Gateway](/docs/gateway). You can skip this step and connect later from [Settings](/docs/desktop/settings/ai#ai-providers). 
+Sign in to your **Kilo account** to use frontier models, credits, and organization settings through the [Kilo Gateway](/docs/gateway). You can skip this step and connect later from [Settings](/docs/desktop/settings/ai#ai-providers).
+
+Sign-in isn't complete until the account profile loads and organization access is ready. **Continue** is held while organization authorization is required, organization access is blocked, organization context is unavailable, or organization loading fails, so you can't continue onboarding with an account that can't run requests.
+
+- **Organization authorization required** — If your account belongs to an organization that requires authorization or single sign-on (SSO), Kilo prompts you to authorize it. Complete the prompt in your browser, or enter the confirmation code shown in Kilo when the flow uses a device code. Kilo shows the confirmation code, copy controls, a countdown, and **Cancel** while it waits for approval.
+- **Organization access blocked** — If the selected organization's access is blocked, Kilo shows a blocked access message and **Continue** stays unavailable.
+- **Organization context unavailable** — If Kilo can't load your organization context, select **Retry** to try again. You can also retry when loading fails.
+- **Loading fails** — If loading your profile or organization context fails, **Continue** stays unavailable until a retry succeeds.
+
+**Skip** remains available while authorization isn't ready, so you can finish setup without a Kilo account and connect later.
 
 {% callout type="note" %}
 A Kilo account is also required to use [conda environments](/docs/desktop/features/environments) and [notebooks](/docs/desktop/features/notebooks). You can sign in during onboarding or later from the **Account** section in [Settings](/docs/desktop/settings/general#account).

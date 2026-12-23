@@ -54,6 +54,7 @@ const active = new Set([
   "source-check-links.yml",
   "stale-alerts-report.yml",
   "stale-bot-pr-notify.yml",
+  "sync-env-vars.yml",
   "test-jetbrains.yml",
   "test-vscode.yml",
   "test.yml",

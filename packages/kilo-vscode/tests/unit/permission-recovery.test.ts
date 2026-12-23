@@ -140,9 +140,14 @@ describe("recoveryDirs", () => {
 describe("handlePermissionResponse", () => {
   it("refreshes a refused permission from its recorded route without resolving it", async () => {
     const dir = "/workspace/.kilo/worktrees/feature"
+    const approval = {
+      provenance: "organization_manual" as const,
+      capabilities: { always: true, automatic: false },
+      revalidation: { revision: 3 },
+    }
     const { fake, sdk, messages, queries, replies, permDirs } = ctx({
       tracked: ["child"],
-      permsPerDir: { [dir]: [{ ...pending("p1", "child"), managed: { revision: 3 } }] },
+      permsPerDir: { [dir]: [{ ...pending("p1", "child"), managed: { revision: 3 }, approval }] },
     })
     permDirs.set("p1", dir)
     const reply = sdk.permission.reply
@@ -159,7 +164,7 @@ describe("handlePermissionResponse", () => {
       { type: "permissionError", permissionID: "p1" },
       expect.objectContaining({
         type: "permissionRequest",
-        permission: expect.objectContaining({ id: "p1", managed: { revision: 3 } }),
+        permission: expect.objectContaining({ id: "p1", managed: { revision: 3 }, approval }),
       }),
     ])
     expect(permDirs.get("p1")).toBe(dir)

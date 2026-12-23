@@ -382,16 +382,18 @@ internal class SettingsToolbarAction(
     description: String,
     icon: Icon,
     private val enabled: () -> Boolean,
+    private val visible: () -> Boolean = { true },
     private val action: () -> Unit,
 ) : DumbAwareAction(text, description, icon) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun actionPerformed(e: AnActionEvent) {
-        if (!enabled()) return
+        if (!visible() || !enabled()) return
         action()
     }
 
     override fun update(e: AnActionEvent) {
-        e.presentation.isEnabled = enabled()
+        e.presentation.isVisible = visible()
+        e.presentation.isEnabled = e.presentation.isVisible && enabled()
     }
 }

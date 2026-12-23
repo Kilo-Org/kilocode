@@ -37,6 +37,21 @@ The **Account** section manages the accounts Kilo Desktop signs in to.
 
 Your Anaconda account is separate from your Kilo account. Kilo Desktop stores your Anaconda credentials where conda and the Anaconda CLI read them, so signing in with `anaconda login` also signs you in here, and signing out here also signs out those tools.
 
+If Kilo can't load your profile, the **Account** section shows a profile-load failure with **Retry** to try again and **Sign out** to recover by signing in again.
+
+### Organization policy and account access
+
+The **Organization** selector (labeled **Organization policy** when organization policy applies to your account, otherwise **Account**) lists **Personal Account** only when personal access is enabled for your account. Each organization entry shows your role in that organization.
+
+- **Policy-locked organization** — If your account is restricted to a policy-locked organization and that organization is already active, the selector becomes disabled so you can't switch away. Locked organization matching is case-insensitive.
+- **Required authorization** — If you must select an organization, the selector shows **Select an organization** and you can't leave a required organization or choose **Personal Account** when personal access is disabled. Selecting the organization starts authorization.
+- **Blocked access** — If the active organization's access is blocked, Kilo shows a blocked access message instead of using that organization.
+- **Unavailable organization context** — If Kilo can't load your organization context, the selector shows an unavailable state with **Retry**. If a saved selection is no longer listed, the selector shows **Unavailable account**.
+
+When you switch organizations or choose **Personal Account**, Kilo may ask you to approve the change in your browser. While it waits, an authorization card shows the status, an **Open Browser** link, the confirmation code with copy controls when a device code is used, a countdown, and **Cancel** to stop the switch.
+
+If a switch fails, Kilo shows the error and offers **Retry** for retryable errors, such as a temporary account conflict, rate limit, or browser approval that expired or was denied. Non-retryable errors show the reason without a **Retry** action, and you can dismiss the message. Errors that need sign-out recovery, such as a pending revocation, tell you to sign out of Kilo.
+
 ## Appearance
 
 The **Appearance** section controls how the app looks:

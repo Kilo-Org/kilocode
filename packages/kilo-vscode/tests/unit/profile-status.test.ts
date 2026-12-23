@@ -10,7 +10,10 @@ const profile = {
   currentOrgId: null,
 }
 
-function client(status: number, auth?: { authenticated: boolean; type?: "api" | "oauth" }) {
+function client(
+  status: number,
+  auth?: { authenticated: boolean; type?: "api" | "oauth"; uts?: { state: string; reason?: string; version?: null } },
+) {
   const reply = (data: unknown, code: number) => ({ data, response: new Response(null, { status: code }) })
   return {
     kilo: {
@@ -38,8 +41,22 @@ describe("sendProfile", () => {
     ])
   })
 
+  it("reports an inactive managed UTS grant as expired", async () => {
+    expect(
+      await messages(
+        client(401, { authenticated: false, uts: { state: "failed", reason: "inactive", version: null } }),
+      ),
+    ).toEqual([
+      { type: "profileData", data: null },
+      { type: "profileStatus", status: "expired" },
+    ])
+  })
+
   it("reports nobody signed in as signed out", async () => {
     expect(await messages(client(401, { authenticated: false }))).toEqual([{ type: "profileData", data: null }])
+    expect(await messages(client(401, { authenticated: false, uts: { state: "signed_out", version: null } }))).toEqual([
+      { type: "profileData", data: null },
+    ])
   })
 
   it("does not call an API key login expired", async () => {

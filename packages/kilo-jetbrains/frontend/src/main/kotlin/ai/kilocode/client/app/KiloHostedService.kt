@@ -70,6 +70,7 @@ internal fun KiloAppStateDto.hostedScope(): HostedScope? {
     if (status != KiloAppStatusDto.READY || progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) return null
     val profile = profile ?: return null
     if (profile.email.isBlank() || profile.currentOrgId?.isBlank() == true) return null
+    if (profile.currentOrgId == null && !profile.hasPersonalAccount) return null
     return HostedScope(profile.email, profile.currentOrgId)
 }
 
@@ -474,7 +475,6 @@ class KiloHostedService internal constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log.warn("hosted profiles load failed", e)
         HostedWorkspaceProfileListDto(error = failure(e, "Cloud profiles unavailable"))
     }
 
@@ -492,7 +492,6 @@ class KiloHostedService internal constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log.warn("hosted repository catalog unavailable", e)
         HostedWorkspaceRepositoryPageDto(failure = failure(e, "Cloud repository catalog unavailable"))
     }
 
@@ -1025,7 +1024,9 @@ class KiloHostedService internal constructor(
     }
 
     private fun failure(e: Exception, message: String) =
-        HostedFailureDto("unavailable", e.message ?: message, retryable = true)
+        HostedFailureDto("unavailable", message, retryable = true).also {
+            log.warn("hosted request failed: $message", e)
+        }
 
     private fun scopeFailure() = HostedFailureDto("scope_changed", KiloBundle.message("hosted.workspace.create.scopeChanged"))
 

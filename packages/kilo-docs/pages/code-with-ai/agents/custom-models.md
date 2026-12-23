@@ -13,6 +13,10 @@ Kilo Code ships with a curated list of models for each provider, but you can use
 - Connecting to a self-hosted model through a custom API endpoint
 - Configuring model-specific options like token limits, pricing, or reasoning settings
 
+{% callout type="note" %}
+Your organization's managed permission policy can restrict client-local credentials. When the active policy sets **Disable client BYOK**, VS Code hides custom provider controls, and both VS Code and the CLI block custom provider requests. Clients fail closed if they cannot verify the active policy. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
+{% /callout %}
+
 ## Defining a Custom Model
 
 Add custom models under the `provider.<provider_id>.models` key in your config file. The model key becomes the model ID you reference elsewhere.

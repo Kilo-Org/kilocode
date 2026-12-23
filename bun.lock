@@ -38,7 +38,7 @@
     },
     "packages/client": {
       "name": "@opencode-ai/client",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@opencode-ai/protocol": "workspace:*",
         "@opencode-ai/schema": "workspace:*",
@@ -62,7 +62,7 @@
     },
     "packages/codemode": {
       "name": "@opencode-ai/codemode",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "acorn": "8.15.0",
         "effect": "catalog:",
@@ -76,7 +76,7 @@
     },
     "packages/core": {
       "name": "@opencode-ai/core",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "bin": {
         "opencode": "./bin/opencode",
       },
@@ -175,7 +175,7 @@
     },
     "packages/effect-drizzle-sqlite": {
       "name": "@opencode-ai/effect-drizzle-sqlite",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "drizzle-orm": "catalog:",
         "effect": "catalog:",
@@ -189,7 +189,7 @@
     },
     "packages/effect-sqlite-node": {
       "name": "@opencode-ai/effect-sqlite-node",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "effect": "catalog:",
       },
@@ -201,7 +201,7 @@
     },
     "packages/http-recorder": {
       "name": "@opencode-ai/http-recorder",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@effect/platform-node": "4.0.0-beta.83",
         "@effect/platform-node-shared": "4.0.0-beta.83",
@@ -222,7 +222,7 @@
     },
     "packages/httpapi-codegen": {
       "name": "@opencode-ai/httpapi-codegen",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "effect": "catalog:",
         "prettier": "3.6.2",
@@ -235,7 +235,7 @@
     },
     "packages/kilo-console": {
       "name": "@kilocode/kilo-console",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@kilocode/kilo-indexing": "workspace:*",
         "@kilocode/kilo-web-ui": "workspace:*",
@@ -257,7 +257,7 @@
     },
     "packages/kilo-docs": {
       "name": "@kilocode/kilo-docs",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@docsearch/css": "^4",
         "@docsearch/js": "^4",
@@ -287,7 +287,7 @@
     },
     "packages/kilo-e2e": {
       "name": "@kilocode/kilo-e2e",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "zod": "catalog:",
       },
@@ -299,7 +299,7 @@
     },
     "packages/kilo-gateway": {
       "name": "@kilocode/kilo-gateway",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@ai-sdk/anthropic": "3.0.82",
         "@ai-sdk/openai": "3.0.88",
@@ -333,7 +333,7 @@
     },
     "packages/kilo-i18n": {
       "name": "@kilocode/kilo-i18n",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "devDependencies": {
         "@tsconfig/node22": "catalog:",
         "@types/bun": "catalog:",
@@ -343,7 +343,7 @@
     },
     "packages/kilo-indexing": {
       "name": "@kilocode/kilo-indexing",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@aws-sdk/client-bedrock-runtime": "3.1005.0",
         "@aws-sdk/credential-provider-ini": "3.972.31",
@@ -379,7 +379,7 @@
     },
     "packages/kilo-memory": {
       "name": "@kilocode/kilo-memory",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "effect": "catalog:",
         "zod": "catalog:",
@@ -393,7 +393,7 @@
     },
     "packages/kilo-sandbox": {
       "name": "@kilocode/sandbox",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@anthropic-ai/sandbox-runtime": "catalog:",
         "effect": "catalog:",
@@ -408,7 +408,7 @@
     },
     "packages/kilo-telemetry": {
       "name": "@kilocode/kilo-telemetry",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@kilocode/kilo-gateway": "workspace:*",
         "posthog-node": "4.4.0",
@@ -422,7 +422,7 @@
     },
     "packages/kilo-ui": {
       "name": "@kilocode/kilo-ui",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@kilocode/sdk": "workspace:*",
         "@kobalte/core": "0.13.11",
@@ -450,7 +450,7 @@
         "storybook": "10.6.2",
         "storybook-solidjs-vite": "10.0.9",
         "typescript": "catalog:",
-        "vite": "7.3.7",
+        "vite": "7.3.8",
         "vite-plugin-solid": "2.11.10",
       },
       "peerDependencies": {
@@ -460,7 +460,7 @@
     },
     "packages/kilo-vscode": {
       "name": "kilo-code",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@anthropic-ai/sdk": "^0.39.0",
         "@kilocode/kilo-gateway": "workspace:*",
@@ -502,6 +502,7 @@
         "@axe-core/playwright": "4.11.3",
         "@babel/core": "^7.28.4",
         "@babel/preset-typescript": "^7.27.1",
+        "@kilocode/kilo-e2e": "workspace:*",
         "@playwright/test": "1.64.1",
         "@storybook/addon-a11y": "10.6.2",
         "@storybook/addon-docs": "10.6.2",
@@ -529,13 +530,13 @@
         "ts-morph": "27.0.2",
         "typescript": "^5.9.3",
         "typescript-eslint": "^8.54.0",
-        "vite": "7.3.7",
+        "vite": "7.3.8",
         "vite-plugin-solid": "2.11.10",
       },
     },
     "packages/kilo-web-ui": {
       "name": "@kilocode/kilo-web-ui",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@kilocode/kilo-ui": "workspace:*",
         "@kobalte/core": "catalog:",
@@ -552,7 +553,7 @@
     },
     "packages/llm": {
       "name": "@opencode-ai/llm",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@opencode-ai/schema": "workspace:*",
         "@smithy/eventstream-codec": "4.2.14",
@@ -571,7 +572,7 @@
     },
     "packages/opencode": {
       "name": "@kilocode/cli",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "bin": {
         "kilo": "./bin/kilo",
         "kilocode": "./bin/kilo",
@@ -705,6 +706,7 @@
       "devDependencies": {
         "@babel/core": "7.29.6",
         "@effect/language-service": "0.84.2",
+        "@kilocode/kilo-e2e": "workspace:*",
         "@octokit/webhooks-types": "7.6.1",
         "@opencode-ai/core": "workspace:*",
         "@opencode-ai/http-recorder": "workspace:*",
@@ -741,7 +743,7 @@
     },
     "packages/plugin": {
       "name": "@kilocode/plugin",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@ai-sdk/provider": "3.0.8",
         "@kilocode/sdk": "workspace:*",
@@ -770,7 +772,7 @@
     },
     "packages/plugin-atomic-chat": {
       "name": "@kilocode/plugin-atomic-chat",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@kilocode/plugin": "workspace:*",
       },
@@ -784,7 +786,7 @@
     },
     "packages/protocol": {
       "name": "@opencode-ai/protocol",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@opencode-ai/schema": "workspace:*",
         "effect": "catalog:",
@@ -797,7 +799,7 @@
     },
     "packages/schema": {
       "name": "@opencode-ai/schema",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "effect": "catalog:",
       },
@@ -809,7 +811,7 @@
     },
     "packages/script": {
       "name": "@opencode-ai/script",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "semver": "^7.6.3",
       },
@@ -820,7 +822,7 @@
     },
     "packages/sdk-next": {
       "name": "@opencode-ai/sdk-next",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@opencode-ai/client": "workspace:*",
         "@opencode-ai/core": "workspace:*",
@@ -835,7 +837,7 @@
     },
     "packages/sdk/js": {
       "name": "@kilocode/sdk",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "cross-spawn": "catalog:",
       },
@@ -850,7 +852,7 @@
     },
     "packages/server": {
       "name": "@opencode-ai/server",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@opencode-ai/core": "workspace:*",
         "@opencode-ai/protocol": "workspace:*",
@@ -865,7 +867,7 @@
     },
     "packages/session-ui": {
       "name": "@opencode-ai/session-ui",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@kilocode/sdk": "workspace:*",
         "@kobalte/core": "catalog:",
@@ -907,7 +909,7 @@
     },
     "packages/storybook": {
       "name": "@opencode-ai/storybook",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "devDependencies": {
         "@opencode-ai/session-ui": "workspace:*",
         "@opencode-ai/ui": "workspace:*",
@@ -932,7 +934,7 @@
     },
     "packages/tui": {
       "name": "@opencode-ai/tui",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@kilocode/plugin": "workspace:*",
         "@kilocode/sdk": "workspace:*",
@@ -957,7 +959,7 @@
     },
     "packages/ui": {
       "name": "@opencode-ai/ui",
-      "version": "7.10.0",
+      "version": "7.11.2",
       "dependencies": {
         "@kilocode/sdk": "workspace:*",
         "@kobalte/core": "catalog:",
@@ -1198,7 +1200,7 @@
       "minimatch": "^11.0.1",
     },
     "toml": ">=5.0.1",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vite-plugin-icons-spritesheet": {
       "glob": "^14.0.2",
     },
@@ -1263,7 +1265,7 @@
     "typescript": "5.8.2",
     "ulid": "3.0.1",
     "virtua": "0.49.1",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vite-plugin-solid": "2.11.10",
     "zod": "4.6.6",
   },
@@ -4838,7 +4840,7 @@
 
     "virtua": ["virtua@0.49.1", "", { "peerDependencies": { "react": ">=16.14.0", "react-dom": ">=16.14.0", "solid-js": ">=1.0", "svelte": ">=5.0", "vue": ">=3.2" }, "optionalPeers": ["react", "react-dom", "solid-js", "svelte", "vue"] }, "sha512-6f79msqg3jzNFdqJiS0FSzhRN1EHlDhR7EvW7emp6z5qQ22VdsReiDHflkpMEMhoAyUuYr69nwT0aagiM7NrUg=="],
 
-    "vite": ["vite@7.3.7", "", { "dependencies": { "esbuild": "^0.27.0 || ^0.28.0", "fdir": "^6.5.0", "picomatch": "^4.0.3", "postcss": "^8.5.6", "rollup": "^4.43.0", "tinyglobby": "^0.2.15" }, "optionalDependencies": { "fsevents": "~2.3.3" }, "peerDependencies": { "@types/node": "^20.19.0 || >=22.12.0", "jiti": ">=1.21.0", "less": "^4.0.0", "lightningcss": "^1.21.0", "sass": "^1.70.0", "sass-embedded": "^1.70.0", "stylus": ">=0.54.8", "sugarss": "^5.0.0", "terser": "^5.16.0", "tsx": "^4.8.1", "yaml": "^2.4.2" }, "optionalPeers": ["@types/node", "jiti", "less", "lightningcss", "sass", "sass-embedded", "stylus", "sugarss", "terser", "tsx", "yaml"], "bin": { "vite": "bin/vite.js" } }, "sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA=="],
+    "vite": ["vite@7.3.8", "", { "dependencies": { "esbuild": "^0.27.0 || ^0.28.0", "fdir": "^6.5.0", "picomatch": "^4.0.3", "postcss": "^8.5.6", "rollup": "^4.43.0", "tinyglobby": "^0.2.15" }, "optionalDependencies": { "fsevents": "~2.3.3" }, "peerDependencies": { "@types/node": "^20.19.0 || >=22.12.0", "jiti": ">=1.21.0", "less": "^4.0.0", "lightningcss": "^1.21.0", "sass": "^1.70.0", "sass-embedded": "^1.70.0", "stylus": ">=0.54.8", "sugarss": "^5.0.0", "terser": "^5.16.0", "tsx": "^4.8.1", "yaml": "^2.4.2" }, "optionalPeers": ["@types/node", "jiti", "less", "lightningcss", "sass", "sass-embedded", "stylus", "sugarss", "terser", "tsx", "yaml"], "bin": { "vite": "bin/vite.js" } }, "sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw=="],
 
     "vite-plugin-icons-spritesheet": ["vite-plugin-icons-spritesheet@3.0.1", "", { "dependencies": { "chalk": "^5.4.1", "glob": "^11.0.1", "node-html-parser": "^7.0.1", "tinyexec": "^0.3.2" }, "peerDependencies": { "vite": ">=5.2.0" } }, "sha512-Cr0+Z6wRMwSwKisWW9PHeTjqmQFv0jwRQQMc3YgAhAgZEe03j21el0P/CA31KN/L5eiL1LhR14VTXl96LetonA=="],
 

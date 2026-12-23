@@ -99,6 +99,8 @@ describe("previous-docs-redirects", () => {
       ["/docs/providers", "/docs/ai-providers"],
       ["/docs/providers/:path*", "/docs/ai-providers/:path*"],
       ["/docs/providers/openai-codex", "/docs/ai-providers/openai-chatgpt-plus-pro"],
+      ["/docs/ai-providers/unbound", "/docs/ai-providers"],
+      ["/docs/providers/unbound", "/docs/ai-providers"],
       ["/docs/basic-usage/using-modes", "/docs/code-with-ai/agents/using-agents"],
       ["/docs/features/slash-commands", "/docs/customize/workflows"],
       ["/docs/features/slash-commands/workflows", "/docs/customize/workflows"],
@@ -123,6 +125,7 @@ describe("previous-docs-redirects", () => {
       "/docs/providers/virtual-quota-fallback",
       "/docs/providers/vscode-lm",
       "/docs/providers/openai-codex",
+      "/docs/providers/unbound",
     ]
 
     expect(wildcard).toBeGreaterThan(-1)

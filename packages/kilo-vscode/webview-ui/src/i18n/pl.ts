@@ -312,6 +312,8 @@ export const dict = {
     "Spowoduje to uruchomienie całego polecenia bez ograniczeń systemu plików i sieci, tylko dla tego polecenia. Git musi zapisywać w .git, który jest tylko do odczytu w sandboxie i znajduje się poza drzewem roboczym w połączonym worktree. Reguły zezwoleń Bash i automatyczne zatwierdzanie nigdy nie zatwierdzają tego żądania automatycznie.",
   "ui.permission.manageAutoApprove": "Zarządzaj regułami automatycznego zatwierdzania",
   "ui.permission.managedApproval": "Twoja organizacja wymaga jednorazowego zatwierdzenia tej operacji.",
+  "ui.permission.manualApproval":
+    "Twoja organizacja wyłączyła automatyczne zatwierdzanie, więc ta operacja wymaga Twojego zatwierdzenia.",
   "ui.permission.reject": "Odrzuć",
   "ui.permission.feedbackPlaceholder": "Powiedz Kilo, co zrobić inaczej",
   "ui.permission.feedbackHint": "Enter, aby odrzucić, Esc, aby anulować",

@@ -56,6 +56,10 @@ With a base URL set:
 
 Leave the base URL empty to go back to Kilo Gateway.
 
+{% callout type="note" %}
+A custom transcription base URL is a client-local credential endpoint. When your organization policy sets **Disable client BYOK**, custom transcription requests are blocked, including both the model catalog and audio upload. Enforcement is fail-closed: if the client cannot verify the active policy, custom endpoints remain unavailable. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
+{% /callout %}
+
 {% callout type="warning" %}
 The API key is stored as plain text in your Kilo config file. For a local server that needs no credentials, leave the key empty.
 {% /callout %}
@@ -106,5 +110,5 @@ Voice transcription has these requirements:
 - Requires an active internet connection, unless your custom base URL points at a local service
 - Requires a local VS Code window. In remote windows audio capture runs on the remote machine, which usually has no microphone
 - On Linux and Windows, requires the bundled FFmpeg helper or a system `ffmpeg` binary on `PATH`
-- Requires Kilo Gateway access through your Kilo account, or a custom OpenAI-compatible base URL with an explicit `experimental.speech_to_text_model` value
+- Requires Kilo Gateway access through your Kilo account, or a custom OpenAI-compatible base URL with an explicit `experimental.speech_to_text_model` value when organization policy allows client-local credentials
 - Transcription accuracy depends on audio quality and speech clarity

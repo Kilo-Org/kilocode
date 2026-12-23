@@ -12579,6 +12579,12 @@
                   },
                   "language": {
                     "type": "string"
+                  },
+                  "providerID": {
+                    "type": "string"
+                  },
+                  "modelID": {
+                    "type": "string"
                   }
                 },
                 "required": ["path"],
@@ -36101,6 +36107,44 @@
         "required": ["content", "status", "priority"],
         "additionalProperties": false
       },
+      "PermissionRequestApproval": {
+        "type": "object",
+        "properties": {
+          "provenance": {
+            "type": "string",
+            "enum": ["organization_policy", "organization_manual", "local"]
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "always": {
+                "type": "boolean",
+                "description": "Whether a persistent local approval rule may be saved for this request."
+              },
+              "automatic": {
+                "type": "boolean",
+                "description": "Whether a non-interactive automatic approval reply is permitted for this request."
+              }
+            },
+            "required": ["always", "automatic"],
+            "additionalProperties": false
+          },
+          "revalidation": {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["revision"],
+            "additionalProperties": false,
+            "description": "Organization policy revision that must still match before execution."
+          }
+        },
+        "required": ["provenance", "capabilities"],
+        "additionalProperties": false
+      },
       "Event.tui.prompt.append": {
         "type": "object",
         "properties": {
@@ -39117,7 +39161,10 @@
                         },
                         "required": ["revision"],
                         "additionalProperties": false,
-                        "description": "Requires an interactive, one-time approval under the organization policy."
+                        "description": "Requires an interactive human approval under the organization policy."
+                      },
+                      "approval": {
+                        "$ref": "#/components/schemas/PermissionRequestApproval"
                       }
                     },
                     "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],
@@ -43157,7 +43204,10 @@
             },
             "required": ["revision"],
             "additionalProperties": false,
-            "description": "Requires an interactive, one-time approval under the organization policy."
+            "description": "Requires an interactive human approval under the organization policy."
+          },
+          "approval": {
+            "$ref": "#/components/schemas/PermissionRequestApproval"
           }
         },
         "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],
@@ -56020,7 +56070,10 @@
                 },
                 "required": ["revision"],
                 "additionalProperties": false,
-                "description": "Requires an interactive, one-time approval under the organization policy."
+                "description": "Requires an interactive human approval under the organization policy."
+              },
+              "approval": {
+                "$ref": "#/components/schemas/PermissionRequestApproval"
               }
             },
             "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],
@@ -64763,7 +64816,10 @@
                 },
                 "required": ["revision"],
                 "additionalProperties": false,
-                "description": "Requires an interactive, one-time approval under the organization policy."
+                "description": "Requires an interactive human approval under the organization policy."
+              },
+              "approval": {
+                "$ref": "#/components/schemas/PermissionRequestApproval"
               }
             },
             "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],
@@ -68592,7 +68648,10 @@
                 },
                 "required": ["revision"],
                 "additionalProperties": false,
-                "description": "Requires an interactive, one-time approval under the organization policy."
+                "description": "Requires an interactive human approval under the organization policy."
+              },
+              "approval": {
+                "$ref": "#/components/schemas/PermissionRequestApproval"
               }
             },
             "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],

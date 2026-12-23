@@ -1,0 +1,37 @@
+vars:
+  FREE_TIER_AMOUNT:
+    description: Public displayed free-tier credit amount for the docs site.
+    production: '$5'
+    targets:
+      - vercel:docs
+  NEXT_PUBLIC_ALGOLIA_API_KEY:
+    description: Public Algolia DocSearch search-only API key embedded in the docs client bundle.
+    production: e19933d7eecaa346a68ace60c24397a4
+    targets:
+      - vercel:docs
+  NEXT_PUBLIC_ALGOLIA_APP_ID:
+    description: Public Algolia DocSearch application ID for the docs site.
+    production: WCON6D8NRP
+    targets:
+      - vercel:docs
+  NEXT_PUBLIC_ALGOLIA_ASSISTANT_ID:
+    description: Public Algolia DocSearch Ask AI assistant ID for the docs site.
+    production: BhWeagjNL10u
+    targets:
+      - vercel:docs
+  NEXT_PUBLIC_ALGOLIA_INDEX_NAME:
+    description: Public Algolia DocSearch index name for the docs site.
+    production: Kilo Code Docs
+    targets:
+      - vercel:docs
+  NEXT_PUBLIC_AXIOM_INGEST_ENDPOINT:
+    description: Public Axiom Web Vitals ingest endpoint configured by the Vercel Axiom integration for docs.
+    production: https://us-east-1.aws.edge.axiom.co/v1/integrations/vercel/ingest?configurationId=icfg_ONtsxHa52UW4ItaWLUzsvR5a&projectId=ef74ba90-f841-4cdb-b4ff-0ce79b514fd5&type=web-vitals
+    targets:
+      - vercel:docs
+  POSTHOG_API_KEY:
+    description: Public PostHog project client key (phc_) configured on the docs Vercel project.
+    production: phc_GK2Pxl0HPj5ZPfwhLRjXrtdz8eD7e9MKnXiFrOqnB6z
+    targets:
+      - vercel:docs
+    allowPublicName: Public PostHog project client key (phc_); verified not a secret.

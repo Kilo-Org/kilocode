@@ -15,6 +15,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionID } from "@/session/schema" // kilocode_change - used by AllowEverythingInput
 // kilocode_change start
 import { ConfigProtection } from "@/kilocode/permission/config-paths"
+import { reconcile } from "@/kilocode/permission/approval"
 import { KiloHeadless } from "@/kilocode/permission/headless"
 import { drainCovered } from "@/kilocode/permission/drain"
 import { ReadPermission } from "@/kilocode/permission/read"
@@ -108,7 +109,10 @@ interface PendingEntry {
   ruleset: Ruleset
   hardRuleset?: Ruleset
   saved?: boolean
-  check: () => Effect.Effect<{ stamp: string; revision?: number }, Managed.Refused>
+  check: () => Effect.Effect<
+    { stamp: string; approval: PermissionV1.RequestApproval; always: readonly string[] },
+    Managed.Refused
+  >
   pin: { stamp: string; scope: string }
   // kilocode_change end
   deferred: Deferred.Deferred<void, RejectedError | CorrectedError | Managed.Refused> // kilocode_change
@@ -253,13 +257,26 @@ const layer = Layer.effect(
         const exact = localRule(policy.operation, pattern, rules, session, policy.manual)
         return exact.action === "allow" ? base : exact
       }
+      // kilocode_change start - protect config access while honoring explicit global skill trust
+      const isProtected = ConfigProtection.isRequest(request)
+      const skill = ConfigProtection.globalSkillPattern(request)
+      const blocked =
+        (isProtected && skill === undefined) || request.metadata?.[ConfigProtection.DISABLE_ALWAYS_KEY] === true
+      // kilocode_change end
       const check = Effect.fnUntraced(function* (approvedOnce?: boolean, mode: "cached" | "reload" = "cached") {
         const next = yield* authorize(request, mode)
         const stamp = Managed.stamp(next.state)
         if (Managed.scope(next.state) !== pin.scope || (approvedOnce !== undefined && stamp !== pin.stamp)) {
           return yield* Managed.refusal("changed")
         }
-        const result = { stamp, revision: Managed.revision(next.state, next.ask || next.manual || !!next.operation) }
+        // kilocode_change start
+        const proposal = Managed.approval(next.state, next, blocked)
+        const result = {
+          stamp,
+          approval: proposal,
+          always: proposal.capabilities.always ? (skill ? [skill] : request.always) : [],
+        }
+        // kilocode_change end
         if (approvedOnce === false && next.ask) return yield* Managed.refusal("changed")
         if (next.state.status !== "active" || (request.managedFallback && !next.enforced)) return result
         const latest = reload ? yield* reload() : { ruleset, hardRuleset }
@@ -279,8 +296,6 @@ const layer = Layer.effect(
       let approvedRule: Rule | undefined // kilocode_change - remember the rule that auto-approved
 
       // kilocode_change start - protect config access while honoring explicit global skill trust
-      const isProtected = ConfigProtection.isRequest(request)
-      const skill = ConfigProtection.globalSkillPattern(request)
       const trusted =
         skill && !initial.manual
           ? (() => {
@@ -337,7 +352,8 @@ const layer = Layer.effect(
         } // kilocode_change
 
       // kilocode_change start - headless subagent asks fail instead of queuing for a reply that never comes (#11903)
-      const revision = Managed.revision(initial.state, initial.ask || initial.manual || !!initial.operation)
+      const proposal = Managed.approval(initial.state, initial, blocked)
+      const revision = proposal.revalidation?.revision
       if (yield* KiloHeadless.denies(request.sessionID).pipe(Effect.provideService(Database.Service, database))) {
         if (revision !== undefined) return yield* Managed.refusal("interactive-required", request.permission)
         return yield* new DeniedError({ ruleset: subset(request.permission, ruleset) })
@@ -354,14 +370,15 @@ const layer = Layer.effect(
         metadata: {
           ...request.metadata,
           ...(skill ? { rules: [skill] } : {}),
-          ...(revision !== undefined ? { [ConfigProtection.DISABLE_ALWAYS_KEY]: true } : {}),
+          ...(!proposal.capabilities.always ? { [ConfigProtection.DISABLE_ALWAYS_KEY]: true } : {}),
           ...(isProtected && skill === undefined
             ? { [ConfigProtection.DISABLE_ALWAYS_KEY]: true, [ConfigProtection.CONFIG_PROTECTED_KEY]: true }
             : {}),
         },
         // kilocode_change end
-        always: revision !== undefined ? [] : skill ? [skill] : request.always, // kilocode_change
-        ...(revision !== undefined ? { managed: { revision } } : {}), // kilocode_change
+        always: proposal.capabilities.always ? (skill ? [skill] : request.always) : [], // kilocode_change
+        ...(!proposal.capabilities.automatic && revision !== undefined ? { managed: { revision } } : {}), // kilocode_change
+        approval: proposal, // kilocode_change
         tool: request.tool,
       }
       yield* Effect.logInfo("asking", { id, permission: info.permission, patterns: info.patterns })
@@ -386,6 +403,23 @@ const layer = Layer.effect(
     })
 
     // kilocode_change start
+    const same = (left?: PermissionV1.RequestApproval, right?: PermissionV1.RequestApproval) =>
+      left !== undefined &&
+      right !== undefined &&
+      left.provenance === right.provenance &&
+      left.capabilities.always === right.capabilities.always &&
+      left.capabilities.automatic === right.capabilities.automatic &&
+      left.revalidation?.revision === right.revalidation?.revision
+
+    const automatic = (status: string | { approval: PermissionV1.RequestApproval }) =>
+      typeof status === "object" && status.approval.capabilities.automatic
+
+    const persistent = (status: string | { approval: PermissionV1.RequestApproval }) =>
+      typeof status === "object" && status.approval.capabilities.always
+
+    const local = (status: string | { approval: PermissionV1.RequestApproval }) =>
+      typeof status === "object" && status.approval.provenance === "local"
+
     const current = Effect.fn("Permission.pendingAuthorization")(function* (
       pending: State["pending"],
       entry: PendingEntry,
@@ -393,18 +427,23 @@ const layer = Layer.effect(
       const check = yield* entry.check().pipe(Effect.result)
       if (pending.get(entry.info.id) !== entry) return "gone" as const
       if (check._tag === "Success") {
-        if (check.success.revision !== undefined && !entry.info.managed) {
-          entry.pin.stamp = check.success.stamp
-          entry.info = {
-            ...entry.info,
-            always: [],
-            managed: { revision: check.success.revision },
-            metadata: { ...entry.info.metadata, [ConfigProtection.DISABLE_ALWAYS_KEY]: true },
-          }
+        const next = check.success
+        const stored = entry.info.approval
+        const changed = !same(stored, next.approval)
+        if (changed && stored?.revalidation === undefined && next.approval.revalidation !== undefined) {
+          entry.pin.stamp = next.stamp
+          entry.info = reconcile(entry.info, next)
           yield* events.publish(Event.Asked, entry.info)
           return "updated" as const
         }
-        if (check.success.stamp === entry.pin.stamp) return entry.info.managed ? ("manual" as const) : ("ok" as const)
+        if (next.stamp === entry.pin.stamp) {
+          if (changed) {
+            entry.info = reconcile(entry.info, next)
+            yield* events.publish(Event.Asked, entry.info)
+            return "updated" as const
+          }
+          return { approval: next.approval }
+        }
       }
       pending.delete(entry.info.id)
       yield* events.publish(Event.Replied, {
@@ -434,8 +473,12 @@ const layer = Layer.effect(
         const approval = yield* current(pending, existing)
         if (approval === "gone") return true
         if (approval === "updated") return false
-        if (approval === "manual" && (input.reply !== "once" || input.interactive !== true)) {
-          yield* Effect.logWarning("Managed permission requires an interactive one-time reply", { id: input.requestID })
+        if (input.reply === "always" && !persistent(approval) && !(local(approval) && automatic(approval))) {
+          yield* Effect.logWarning("Managed permission requires a one-time reply", { id: input.requestID })
+          return false
+        }
+        if (!automatic(approval) && input.interactive !== true) {
+          yield* Effect.logWarning("Managed permission requires an interactive human reply", { id: input.requestID })
           return false
         }
       }
@@ -506,7 +549,7 @@ const layer = Layer.effect(
         pending,
         approved,
         (data) => Effect.asVoid(events.publish(Event.Replied, data)),
-        (entry) => current(pending, entry).pipe(Effect.map((status) => status === "ok")),
+        (entry) => current(pending, entry).pipe(Effect.map(automatic)),
       ) // kilocode_change - drain publishes replies through the same EventV2Bridge channel
 
       if (!existing.saved) {
@@ -545,7 +588,7 @@ const layer = Layer.effect(
       ) {
         return false
       }
-      if ((yield* current(s.pending, existing)) !== "ok") return false
+      if (!persistent(yield* current(s.pending, existing))) return false
 
       if (ConfigProtection.isRequest(existing.info) && !ConfigProtection.isGlobalSkillRequest(existing.info))
         return false
@@ -616,7 +659,7 @@ const layer = Layer.effect(
         s.pending,
         s.approved,
         (data) => Effect.asVoid(events.publish(Event.Replied, data)),
-        (entry) => current(s.pending, entry).pipe(Effect.map((status) => status === "ok")),
+        (entry) => current(s.pending, entry).pipe(Effect.map(automatic)),
         input.requestID,
       )
       return true
@@ -651,7 +694,7 @@ const layer = Layer.effect(
           entry &&
           ok &&
           (!input.sessionID || entry.info.sessionID === input.sessionID) &&
-          (yield* current(s.pending, entry)) === "ok"
+          automatic(yield* current(s.pending, entry))
         ) {
           s.pending.delete(input.requestID)
           yield* events.publish(Event.Replied, {
@@ -666,7 +709,7 @@ const layer = Layer.effect(
       for (const [id, entry] of s.pending) {
         if (input.sessionID && entry.info.sessionID !== input.sessionID) continue
         if (!covered(entry, s.approved, s.session[entry.info.sessionID] ?? [])) continue
-        if ((yield* current(s.pending, entry)) !== "ok") continue
+        if (!automatic(yield* current(s.pending, entry))) continue
         s.pending.delete(id)
         yield* events.publish(Event.Replied, {
           sessionID: entry.info.sessionID,

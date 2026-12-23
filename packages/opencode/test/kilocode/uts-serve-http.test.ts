@@ -1041,14 +1041,20 @@ async function enrollWithLegacy(reconnect: boolean) {
       expect(completed).toBe(true)
     }
     expect(await Bun.file(file).json()).toEqual({ another: auth.another })
+    // A co-running pre-7.9 editor writing a legacy Kilo row to auth.json after enrollment must not have its
+    // credential wiped on background managed-account refreshes, and managed serve must still ignore it.
+    const coRunning = { ...persisted, another: auth.another }
+    await writeFile(file, JSON.stringify(coRunning), { mode: 0o600 })
     const status = await host("/kilo/auth-status?refresh=true", "GET")
     expect(status.status).toBe(200)
     const body = await status.json()
     expect(body).toMatchObject({
       authenticated: true,
       type: "oauth",
+      legacyAccount: true,
       uts: { state: "signed_in", displayName: `${sub}@example.invalid`, version: expect.any(String) },
     })
+    expect(await Bun.file(file).json()).toEqual(coRunning)
     const plain = await host("/kilo/profile", "GET")
     expect(plain.status).toBe(200)
     const personal = await plain.json()
@@ -1070,6 +1076,7 @@ async function enrollWithLegacy(reconnect: boolean) {
       clientContext: { ...context, hasPersonalAccount: true },
     })
     expect(projection.profile.organizations).toEqual([verified])
+    expect(await Bun.file(file).json()).toEqual(coRunning)
     expect(body).not.toHaveProperty("clientContext")
     expect(body).not.toHaveProperty("policyOrganization")
     expect(body).not.toHaveProperty("workDenied")

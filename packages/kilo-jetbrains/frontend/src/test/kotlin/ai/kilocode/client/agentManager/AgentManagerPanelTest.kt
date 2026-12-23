@@ -3343,7 +3343,8 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             .single { (it.element as? AgentManagerElement.Cloud)?.dto?.ref == ref }
         // Starting is work in progress; the row wears the same spinner local running sessions use.
         assertSame(SpinnerIcon.icon, row.icon)
-        assertEquals("Starting", row.badges.single().text)
+        assertEquals("Starting", row.progress)
+        assertEmpty(row.badges)
     }
 
     fun `test cloud create is retired after repeated successful omissions`() {

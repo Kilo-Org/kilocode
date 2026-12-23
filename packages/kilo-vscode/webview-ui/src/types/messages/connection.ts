@@ -31,7 +31,7 @@ export type DeviceAuthState =
       expiresIn?: number
     }
   | { status: "success"; kind?: "reconnect" }
-  | { status: "error"; kind?: "reconnect"; error?: string; retryAfterSeconds?: number }
+  | { status: "error"; kind?: "reconnect"; error?: string; retryAfterSeconds?: number; reason?: string }
   | { status: "cancelled"; kind?: "reconnect" }
 
 export type DeviceAuthStatus = DeviceAuthState["status"]

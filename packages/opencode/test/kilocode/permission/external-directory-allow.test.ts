@@ -74,11 +74,7 @@ const config = path.resolve(Global.Path.config)
 const configFile = path.join(config, "hello.txt")
 const configGlob = glob(path.join(config, "*"))
 const bus = Bus.layer
-const env = Layer.mergeAll(
-  AppNodeBuilder.build(Permission.node),
-  bus,
-  AppNodeBuilder.build(CrossSpawnSpawner.node),
-)
+const env = Layer.mergeAll(AppNodeBuilder.build(Permission.node), bus, AppNodeBuilder.build(CrossSpawnSpawner.node))
 const it = testEffect(env)
 
 const ask = (input: Permission.AskInput) =>
@@ -200,6 +196,38 @@ describe("external_directory allow config protection", () => {
     ),
   )
 
+  it.live("downgrades always replies for protected global config requests without persisting rules", () =>
+    provideTmpdirInstance(
+      () =>
+        Effect.gen(function* () {
+          const input = {
+            sessionID: SessionID.make("session_bash_external_always"),
+            permission: "external_directory",
+            patterns: [configGlob],
+            metadata: { command: `rm ${quote(configFile)}` },
+            always: [configGlob],
+            ruleset,
+          } as const
+          const firstID = PermissionV1.ID.make("permission_bash_external_always")
+          const first = yield* ask({ ...input, id: firstID }).pipe(Effect.forkScoped)
+          const requests = yield* wait(1)
+          expect(requests[0]).toMatchObject({ id: firstID, always: [], approval: { capabilities: { always: false } } })
+          expect(yield* saveAlwaysRules({ requestID: firstID, approvedAlways: [configGlob] })).toBe(false)
+          expect(yield* reply({ requestID: firstID, reply: "always" })).toBe(true)
+          yield* Fiber.join(first)
+
+          const secondID = PermissionV1.ID.make("permission_bash_external_always_again")
+          const second = yield* ask({ ...input, id: secondID }).pipe(Effect.forkScoped)
+          const again = yield* wait(1)
+          expect(again[0]?.id).toBe(secondID)
+          yield* reply({ requestID: secondID, reply: "reject" })
+          const exit = yield* Fiber.await(second)
+          expect(Exit.isFailure(exit)).toBe(true)
+        }),
+      { git: true },
+    ),
+  )
+
   for (const pattern of variants(configGlob)) {
     test(`detects unknown bash external_directory requests for global config paths [${pattern}]`, () => {
       expect(
@@ -230,6 +258,8 @@ describe("external_directory allow config protection", () => {
           expect(requests[0]).toMatchObject({
             id: PermissionV1.ID.make("permission_bash_external_write"),
             permission: "external_directory",
+            always: [],
+            approval: { provenance: "local", capabilities: { always: false, automatic: true } },
             metadata: { disableAlways: true, configProtected: true },
           })
 

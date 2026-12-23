@@ -172,7 +172,12 @@ describe("startKiloOrganizationSwitch", () => {
 
 describe("organizationSwitchError & ambiguity detection", () => {
   test("maps managed error codes, HTTP 401 inactive status, and preserves explicit AccountContextError messages", () => {
-    expect(organizationSwitchError({ error: "denied" }, "fallback")).toContain("denied")
+    expect(organizationSwitchError({ error: "denied" }, "fallback")).toBe(
+      "The organization policy change was not approved in your browser.",
+    )
+    expect(organizationSwitchError({ error: "denied", message: "Kilo denied access" }, "fallback")).toBe(
+      "The organization policy change was not approved in your browser.",
+    )
     expect(organizationSwitchError({ error: "expired" }, "fallback")).toContain("expired")
     expect(organizationSwitchError({ error: "browser_unavailable" }, "fallback")).toContain("browser")
     expect(organizationSwitchError({ error: "account_mismatch" }, "fallback")).toContain("same Kilo account")

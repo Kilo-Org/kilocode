@@ -4,6 +4,7 @@ import {
   indexProvidersById,
   filterVisibleAgents,
   buildSettingPath,
+  mapPermission,
   mapSSEEventToWebviewMessage,
   isEventFromForeignProject,
   mapCloudSessionMessageToWebviewMessage,
@@ -535,6 +536,35 @@ describe("mapSSEEventToWebviewMessage", () => {
     expect(mapSSEEventToWebviewMessage(event, "s1")).toMatchObject({
       type: "permissionRequest",
       permission: { id: "p1", managed: { revision: 3 } },
+    })
+  })
+
+  it("forwards approval provenance and capabilities for live and recovered requests", () => {
+    const approval = {
+      provenance: "organization_manual" as const,
+      capabilities: { always: true, automatic: false },
+      revalidation: { revision: 4 },
+    }
+    const event: EventPermissionAsked = {
+      type: "permission.asked",
+      properties: {
+        id: "p2",
+        sessionID: "s1",
+        permission: "bash",
+        patterns: ["git status"],
+        metadata: { rules: ["git *"] },
+        always: ["git *"],
+        managed: { revision: 4 },
+        approval,
+      },
+    }
+    expect(mapSSEEventToWebviewMessage(event, "s1")).toMatchObject({
+      type: "permissionRequest",
+      permission: { id: "p2", managed: { revision: 4 }, approval },
+    })
+    expect(mapPermission(event.properties)).toMatchObject({
+      type: "permissionRequest",
+      permission: { id: "p2", managed: { revision: 4 }, approval },
     })
   })
 

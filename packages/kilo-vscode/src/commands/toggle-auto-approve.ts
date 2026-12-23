@@ -3,6 +3,7 @@ import type { Event, KiloClient } from "@kilocode/sdk/v2/client"
 import { replyOnce } from "../kilo-provider/handlers/permission-handler"
 import { accountScope } from "../kilo-provider/account-generation"
 import { policyScope, readPolicy } from "../kilo-provider/managed-policy"
+import { permissionApproval } from "../shared/permission-approval"
 import { retry } from "../services/cli-backend/retry"
 import type { KiloConnectionService } from "../services/cli-backend/connection-service"
 
@@ -141,7 +142,11 @@ export function registerToggleAutoApprove(
         const { data: pending } = await retry(() => client.permission.list({ directory: dir }, { throwOnError: true }))
         for (const req of pending) {
           if (!current()) break
-          if (req.managed || req.metadata?.["sandboxEscalation"] === true || req.metadata?.["skillShell"] === true)
+          if (
+            !permissionApproval(req).capabilities.automatic ||
+            req.metadata?.["sandboxEscalation"] === true ||
+            req.metadata?.["skillShell"] === true
+          )
             continue
           await replyOnce(client, req.id, dir, current)
         }
@@ -187,7 +192,7 @@ export function registerToggleAutoApprove(
     const client = tryGetClient(connectionService)
     if (!client || scope === undefined) return false
     if (
-      event.properties.managed ||
+      !permissionApproval(event.properties).capabilities.automatic ||
       event.properties.metadata?.["sandboxEscalation"] === true ||
       event.properties.metadata?.["skillShell"] === true
     )

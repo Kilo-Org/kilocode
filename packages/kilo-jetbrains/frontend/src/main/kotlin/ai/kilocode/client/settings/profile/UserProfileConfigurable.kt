@@ -29,6 +29,8 @@ class UserProfileConfigurable : KiloReadyConfigurable() {
     private var watchJob: Job? = null
     private var focus = false
 
+    override fun scrollReadyShell(): Boolean = false
+
     override fun getId(): String = ID
 
     override fun getDisplayName(): String = KiloBundle.message("settings.profile.displayName")

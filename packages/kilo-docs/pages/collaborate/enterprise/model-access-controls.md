@@ -6,7 +6,7 @@ description: "Control which AI models your team can access"
 # Model Access Controls
 
 {% callout type="info" %}
-This is an **Enterprise-only** feature. Organizations on other plans have unrestricted access to all models and providers.
+Blocking models and providers and configuring the **Advanced policies** tab are **Enterprise-only**. Organizations on other plans have unrestricted access to all models and providers. Teams organizations can still configure **Auto routing** and **Custom routers** from their **Auto routing** page.
 {% /callout %}
 
 **Model Access Controls** let organization owners and admins block specific AI models or providers for all team members. The system uses a **blocklist** approach: everything is allowed by default, and admins explicitly block what should not be accessible.
@@ -25,9 +25,9 @@ By default, newly added models and providers are automatically available to your
 
 ## Managing Model Access
 
-Navigate to your organization's **Providers & Models** page to configure access controls.
+On Enterprise plans, open **Model Access** in your organization's sidebar. The page title is **Providers & Models**, and the page has four tabs, in order: **Models**, **Providers**, **Auto routing**, and **Advanced policies**.
 
-The page has four tabs, in order: **Models**, **Providers**, **Auto routing**, and **Advanced policies**.
+On Teams plans, open **Auto routing** in your organization's sidebar. It opens only the Auto routing settings, with the **Platform routing mode** and **Custom routers** cards. Teams organizations cannot block models or providers or configure **Advanced policies**.
 
 ### Models Tab
 
@@ -42,21 +42,21 @@ Lists all available models across all providers. For each model you can:
 Lists all providers. For each provider you can:
 
 - Toggle the entire provider on or off (blocks all current and future models from that provider)
-- Filter by data policy (trains on data, retains prompts)
+- Filter by provider privacy policy using **No training** and **ZDR**
 - Filter by provider location / datacenter region
 
 When you toggle a provider off, all models it offers become unavailable to team members. Re-enabling the provider restores access to all its models.
 
-### Auto routing Tab
+### Auto routing tab
 
-The **Auto routing** tab contains two cards: **Platform routing mode** and **Custom routers**.
+The **Auto routing** tab on Enterprise plans—and the **Auto routing** page on Teams plans—contains two cards: **Platform routing mode** and **Custom routers**.
 
 - **Platform routing mode** controls how `kilo-auto/efficient` and `kilo-auto/frontier` are routed.
 - **Custom routers** (`kilo-auto/custom/org/<slug>`) hold pools of model and thinking-variant pairs.
 
 Each card saves its own changes independently. Owners, admins, and billing managers can edit these settings; members see a read-only view. See [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and [Custom routers](/docs/code-with-ai/agents/auto-model#custom-routers) for how each setting is applied and routed.
 
-### Advanced policies Tab
+### Advanced policies tab
 
 The **Advanced policies** tab contains the **New models** and **Request routing** cards. Owners and admins can edit these settings; members see a read-only view. Changes save immediately when you change them.
 
@@ -132,8 +132,8 @@ Use filters to find the models or providers you want to block:
 |---|---|---|
 | **Search** | Models & Providers | Filter by name, ID, or provider slug |
 | **Show enabled only** | Models & Providers | Show only currently allowed items |
-| **Trains on data** | Providers | Filter by whether the provider trains on user prompts |
-| **Retains prompts** | Providers | Filter by whether the provider retains user prompts |
+| **No training** | Providers | Filter by whether the provider reports no training on user prompts (**All**, **Reported**, or **Not guaranteed**) |
+| **ZDR** | Providers | Filter by whether the provider reports zero data retention (**All**, **Reported**, or **Not guaranteed**) |
 | **Provider location** | Providers | Filter by provider headquarters or datacenter country |
 
 ## Example Use Cases
@@ -146,7 +146,7 @@ Use filters to find the models or providers you want to block:
 
 ## Notes
 
-- **Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs.
+- On Enterprise plans, **Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs.
 - **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Members** have read-only access.
 - Individual users cannot override organization-level restrictions.
 - Blocking a provider blocks all its models, including models added by that provider in the future.

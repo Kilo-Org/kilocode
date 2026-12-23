@@ -4,6 +4,7 @@ import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.session.SessionRef
 import ai.kilocode.client.session.model.PermissionFileDiff
 import ai.kilocode.client.session.model.PermissionMeta
+import ai.kilocode.client.session.model.PermissionRequestState
 import ai.kilocode.client.session.model.PermissionRuleDecision
 import ai.kilocode.client.session.model.SessionState
 import ai.kilocode.client.session.model.Tool
@@ -12,6 +13,8 @@ import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.ConfigDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.ManagedPermissionDto
+import ai.kilocode.rpc.dto.MessageErrorDto
 import ai.kilocode.rpc.dto.MessageWithPartsDto
 import ai.kilocode.rpc.dto.ModelDto
 import ai.kilocode.rpc.dto.PartDto
@@ -22,6 +25,7 @@ import ai.kilocode.rpc.dto.PermissionFileDiffDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
 import ai.kilocode.rpc.dto.PermissionRequestDto
 import ai.kilocode.rpc.dto.PermissionRuleDecisionDto
+import ai.kilocode.rpc.dto.PolicyDto
 import ai.kilocode.rpc.dto.ProviderDto
 import ai.kilocode.rpc.dto.PromptPartDto
 import ai.kilocode.rpc.dto.QuestionInfoDto
@@ -273,6 +277,112 @@ class PromptLifecycleTest : SessionControllerTestBase() {
             """,
             m,
         )
+    }
+
+    fun `test policy refresh clears only a typed admission failure without replaying the denied message`() {
+        val (m, _, _) = prompted()
+        val blocked = PolicyDto("unavailable", reason = "update-required")
+        projectRpc.state.value = workspaceReady().copy(policy = blocked)
+        rpc.refusal = MessageErrorDto("KiloAccountContextError", "Update required", reason = "policy_update_required")
+        edt { m.prompt("blocked") }
+        flush()
+        assertEquals(2, rpc.prompts.size)
+        assertEquals("Update required", (m.model.state as SessionState.Error).message)
+        appRpc.state.value = appRpc.state.value.copy(policy = PolicyDto("active", "org", 4))
+        flush()
+        assertTrue(m.model.state is SessionState.Error)
+        projectRpc.state.value = workspaceReady().copy(policy = PolicyDto("active", "org", 4))
+        flush()
+        assertEquals(SessionState.Idle, m.model.state)
+        assertEquals(2, rpc.prompts.size)
+        rpc.refusal = rpc.refusal!!.copy(reason = "session_scope_changed")
+        edt { m.prompt("cannot continue here") }
+        flush()
+        projectRpc.state.value = workspaceReady()
+        flush()
+        assertTrue(m.model.state is SessionState.Error)
+    }
+
+    fun `test organization restrictions suppress the saved automatic preference only while effective`() {
+        val (m, _, _) = prompted()
+        edt { KiloPluginSettings.setAutoApprove(true) }
+        val policy = PolicyDto("active", "org", 12, disableAutoApprove = true)
+        projectRpc.state.value = workspaceReady().copy(policy = policy)
+        flush()
+        emit(ChatEventDto.PermissionAsked("ses_test", permission("manual")))
+        edt {
+            assertFalse(m.automatic)
+            assertFalse(m.autoApprove)
+            m.setAutoApprove(false)
+            assertTrue(KiloPluginSettings.getAutoApprove())
+            assertEquals("manual", (m.model.state as SessionState.AwaitingPermission).permission.id)
+        }
+        assertTrue(rpc.permissionReplyAttempts.isEmpty())
+        emit(ChatEventDto.PermissionReplied("ses_test", "manual"))
+        projectRpc.state.value = workspaceReady().copy(policy = PolicyDto("unavailable", reason = "update-required"))
+        flush()
+        edt { assertTrue(m.restriction.orEmpty().contains("Update Kilo")) }
+        projectRpc.state.value = workspaceReady()
+        flush()
+        edt { assertTrue(m.autoApprove) }
+        emit(ChatEventDto.PermissionAsked("ses_test", permission("ordinary")))
+        assertEquals(listOf("ordinary"), rpc.permissionReplyAttempts)
+    }
+
+    fun `test managed promotion prevents stale rule saves and only accepts human approvals`() {
+        val (m, _, _) = prompted()
+        val request = permission("perm1").copy(metadata = emptyMap(), always = listOf("*"))
+        emit(ChatEventDto.PermissionAsked("ses_test", request))
+        val managed = request.copy(managed = ManagedPermissionDto(0))
+        emit(ChatEventDto.PermissionAsked("ses_test", managed))
+        assertEquals(0L, (m.model.state as SessionState.AwaitingPermission).permission.managed?.revision)
+
+        edt {
+            m.replyPermission(request.id, PermissionReplyDto("once"), PermissionAlwaysRulesDto(listOf("*")))
+            m.replyPermission(request.id, PermissionReplyDto("always"))
+            m.replyPermission(request.id, PermissionReplyDto("once"))
+            m.setAutoApprove(true)
+        }
+        flush()
+        assertTrue(rpc.permissionReplyAttempts.isEmpty())
+        assertTrue(rpc.permissionRulesSaved.isEmpty())
+        val once = PermissionReplyDto("once", interactive = true)
+        rpc.acceptPermission = false
+        edt { m.replyPermission(request.id, once) }
+        flush()
+        val failed = (m.model.state as SessionState.AwaitingPermission).permission
+        assertEquals(PermissionRequestState.ERROR, failed.state)
+        assertEquals(managed.managed, failed.managed)
+        assertFalse(appRpc.telemetry.any { it.event == "Approval Answered" })
+        rpc.acceptPermission = true
+        edt {
+            m.replyPermission(request.id, once)
+            m.replyPermission(request.id, once)
+        }
+        flush()
+        assertEquals(once, rpc.permissionReplies.single().third)
+    }
+
+    fun `test managed cards stay actionable alongside ordinary auto approvals during recovery and live delivery`() {
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, config = ConfigDto(model = "kilo/gpt-5"))
+        projectRpc.state.value = workspaceReady()
+        val managed = permission("perm1").copy(managed = ManagedPermissionDto(24))
+        rpc.pendingPermissionList.addAll(listOf(managed, permission("ordinary")))
+        edt { KiloPluginSettings.setAutoApprove(true) }
+        val m = controller("ses_test")
+        flush()
+        emit(ChatEventDto.PermissionAsked("ses_test", managed.copy(id = "perm2")))
+        emit(ChatEventDto.PermissionAsked("ses_test", permission("live")))
+        assertEquals(listOf("ordinary", "live"), rpc.permissionReplyAttempts)
+        assertTrue(rpc.permissionReplies.none { it.third.interactive })
+        val first = (m.model.state as SessionState.AwaitingPermission).permission
+        assertEquals("perm1", first.id)
+        assertEquals(PermissionRequestState.PENDING, first.state)
+        edt { m.replyPermission(first.id, PermissionReplyDto("reject")) }
+        flush()
+        assertEquals("reject", rpc.permissionReplies.last().third.reply)
+        emit(ChatEventDto.PermissionReplied("ses_test", first.id))
+        assertEquals("perm2", (m.model.state as SessionState.AwaitingPermission).permission.id)
     }
 
     fun `test auto approve does not machine-reply a skill shell batch`() {

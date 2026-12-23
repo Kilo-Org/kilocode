@@ -89,6 +89,9 @@ pkill -f "kilo serve"
 mv ~/.local/share/kilo ~/.local/share/kilo.bak 2>/dev/null
 mv ~/.config/kilo ~/.config/kilo.bak 2>/dev/null
 mv ~/.cache/kilo ~/.cache/kilo.bak 2>/dev/null
+mv ~/.local/state/kilo ~/.local/state/kilo.bak 2>/dev/null
+mv ~/.local/state/kilo-sandbox-preference ~/.local/state/kilo-sandbox-preference.bak 2>/dev/null
+mv ~/.local/state/kilo-sandbox-policy ~/.local/state/kilo-sandbox-policy.bak 2>/dev/null
 ```
 
 Then reload VS Code or reconnect Remote SSH. Kilo Code recreates these directories the next time it starts.

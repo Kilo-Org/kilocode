@@ -310,7 +310,8 @@ class KiloHostedRoutingTest {
         api.messages(session, ref.key)
         assertEquals("per_1", api.pendingPermissions(ref.key).single().id)
 
-        api.replyPermission("per_1", ref.key, PermissionReplyDto(reply = "once", interactive = true))
+        mock.permissionAccepted = false
+        assertEquals(false, api.replyPermission("per_1", ref.key, PermissionReplyDto(reply = "once", interactive = true)))
 
         assertEquals(1, mock.requestCount("/permission/per_1/reply"))
         assertTrue(mock.paths.any { it.startsWith("/permission/per_1/reply") && it.contains("workspace=wrk_att_test") })

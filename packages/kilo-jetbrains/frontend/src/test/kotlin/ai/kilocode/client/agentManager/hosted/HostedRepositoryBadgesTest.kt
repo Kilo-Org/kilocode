@@ -94,6 +94,38 @@ class HostedRepositoryBadgesTest : BasePlatformTestCase() {
             coroutines.close()
         }
     }
+
+    fun `test repository rows have no icons and mark public repositories on the right`() {
+        val private = HostedWorkspaceRepositoryDto(1, "owner/private", true)
+        val public = HostedWorkspaceRepositoryDto(2, "owner/public", false)
+        val scope = HostedWorkspaceRepositoryRequestDto("owner@example.com", "org", "owner/project")
+        val coroutines = TestCoroutines()
+        try {
+            val view = edtWait {
+                val picker = HostedRepositoryPicker(
+                    current = { scope },
+                    load = { HostedWorkspaceRepositoryPageDto(listOf(private, public), "installation") },
+                    jobs = coroutines.scope,
+                    ui = { block -> SwingUtilities.invokeLater { block() } },
+                    changed = {},
+                    draft = null,
+                )
+                picker.checkScope()
+                val popup = picker.component.createPopup()
+                Disposer.register(testRootDisposable, popup)
+                AdditionalRepositoryPopup(popup)
+            }
+            assertTrue(coroutines.pumpUntil { edtWait { view.options() == listOf(private, public) } })
+            edtWait {
+                assertEquals(emptyList<String>(), view.icons(private))
+                assertEquals(emptyList<String>(), view.icons(public))
+                assertEquals(listOf("public"), view.hints(public))
+                assertEquals(emptyList<String>(), view.hints(private))
+            }
+        } finally {
+            coroutines.close()
+        }
+    }
 }
 
 internal class AdditionalRepositoryPopup @RequiresEdt constructor(popup: JBPopup) {
@@ -110,6 +142,23 @@ internal class AdditionalRepositoryPopup @RequiresEdt constructor(popup: JBPopup
     fun checked() = options().filterIndexed { index, repo ->
         val cell = list.cellRenderer.getListCellRendererComponent(list, repo, index, list.isSelectedIndex(index), false)
         UIUtil.uiTraverser(cell).filter(JBLabel::class.java).any { it.icon === PickerListRenderer.checkedIcon }
+    }
+
+    @RequiresEdt
+    fun icons(repo: HostedWorkspaceRepositoryDto): List<Int> {
+        val index = options().indexOf(repo)
+        val cell = list.cellRenderer.getListCellRendererComponent(list, repo, index, false, false)
+        return UIUtil.uiTraverser(cell).filter(JBLabel::class.java)
+            .filter { it.icon !== PickerListRenderer.emptyIcon }
+            .mapNotNull { it.icon?.iconWidth }
+    }
+
+    @RequiresEdt
+    fun hints(repo: HostedWorkspaceRepositoryDto): List<String> {
+        val index = options().indexOf(repo)
+        val cell = list.cellRenderer.getListCellRendererComponent(list, repo, index, false, false)
+        return UIUtil.uiTraverser(cell).filter(JBLabel::class.java)
+            .mapNotNull { it.text?.takeIf { text -> text.isNotBlank() && text != repo.fullName } }
     }
 
     @RequiresEdt

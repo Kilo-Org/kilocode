@@ -1048,6 +1048,26 @@ export type Todo = {
   priority: string
 }
 
+export type PermissionRequestApproval = {
+  provenance: "organization_policy" | "organization_manual" | "local"
+  capabilities: {
+    /**
+     * Whether a persistent local approval rule may be saved for this request.
+     */
+    always: boolean
+    /**
+     * Whether a non-interactive automatic approval reply is permitted for this request.
+     */
+    automatic: boolean
+  }
+  /**
+   * Organization policy revision that must still match before execution.
+   */
+  revalidation?: {
+    revision: number
+  }
+}
+
 export type EventTuiPromptAppend = {
   id: string
   type: "tui.prompt.append"
@@ -1964,11 +1984,12 @@ export type GlobalEvent = {
             callID: string
           }
           /**
-           * Requires an interactive, one-time approval under the organization policy.
+           * Requires an interactive human approval under the organization policy.
            */
           managed?: {
             revision: number
           }
+          approval?: PermissionRequestApproval
         }
       }
     | {
@@ -3300,11 +3321,12 @@ export type PermissionRequest = {
     callID: string
   }
   /**
-   * Requires an interactive, one-time approval under the organization policy.
+   * Requires an interactive human approval under the organization policy.
    */
   managed?: {
     revision: number
   }
+  approval?: PermissionRequestApproval
 }
 
 export type PermissionNotFoundError = {
@@ -7225,11 +7247,12 @@ export type EventPermissionAsked = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number
     }
+    approval?: PermissionRequestApproval
   }
 }
 
@@ -10075,11 +10098,12 @@ export type PermissionAsked = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number
     }
+    approval?: PermissionRequestApproval
   }
 }
 
@@ -11362,11 +11386,12 @@ export type EventPermissionAsked1 = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number
     }
+    approval?: PermissionRequestApproval
   }
 }
 
@@ -16976,6 +17001,8 @@ export type CommitMessageGenerateData = {
     selectedFiles?: Array<string>
     previousMessage?: string
     language?: string
+    providerID?: string
+    modelID?: string
   }
   path?: never
   query?: {

@@ -105,6 +105,9 @@ class Tool(id: String, val name: String, var kind: ToolKind) : Content(id) {
     var time: PartTimeDto? = null
     var todos: List<TodoDto> = emptyList()
     var todoView: TodoViewDto? = null
+
+    val denial: String?
+        get() = error?.takeIf { state == ToolExecState.ERROR && "managedPermission" in metadata && it.isNotBlank() }
 }
 
 data class ToolApproval(

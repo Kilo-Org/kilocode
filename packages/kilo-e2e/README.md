@@ -36,8 +36,27 @@ bun run schema:check
 | `src/protocol.ts` | Atomic private JSON request/result file helpers. |
 | `src/process.ts` | Subprocess invocation with timeout and cancellation. |
 | `src/git.ts` | Deterministic git fixture. |
+| `src/docker.ts` | Host-side Docker runner contract: target/platform mapping, image cache, container args/mounts/ports/user, signals, cleanup, and exit propagation. |
+| `src/managed-policy/scenarios.ts` | Shared 102-case managed-policy catalog, 11-case zsh selectors, and list helpers. |
+| `src/managed-policy/selector.ts` | Scenario selector parsing, validation, and filtering. |
+| `src/managed-policy/fixture.ts` | Loopback managed-policy account/policy/model/MCP fixture and workspace setup. |
+| `src/managed-policy/report.ts` | Normalized managed-policy `report.json` schema/validation, exit codes, and VS Code `results.json` compatibility. |
 | `schema/*.v<version>.json` | Generated draft-2020-12 JSON Schema for non-TypeScript consumers. |
 | `fixtures/` | Fake provider and driver processes used by the demo and tests. |
+
+## Managed-policy contract
+
+`@kilocode/kilo-e2e/managed-policy` owns the shared managed-policy scenario catalog, selector parsing/filtering, loopback fixture, and report/result types consumed by the CLI/TUI, VS Code, and JetBrains labs. `@kilocode/kilo-e2e/docker` owns the host-side Docker runner helpers (`dockerTarget`, `containerRunArgs`, `imageBuildArgs`, `dockerPreflight`, `ensureDockerImage`, `runContainer`) with injectable runtimes so planning and lifecycle logic is testable without Docker.
+
+`report.json` follows `ManagedPolicyReport`: `schemaVersion`, `client`, `commit`, `platform`, `provenance` (`versions` and SHA-256 `digests`), `selector`, `counts`, per-case `id`/`status`/`detail`/`screenshots`, `artifacts` paths, and `cleanup` outcome. Loose objects preserve legacy client fields while required normalized fields, counts, duplicate IDs, and secret material are validated. VS Code's legacy `results.json` is supported through `normalizeVscodeResults` and `toVscodeResults`.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Passed or not applicable. |
+| `1` | Failed, unavailable, blocked, or not-run cases; Docker unavailable. |
+| `2` | Usage or setup error. |
+| `3` | Consent required. |
+| `130` | Interrupted by SIGINT/SIGTERM after cleanup. |
 
 ## Provider and driver protocol
 

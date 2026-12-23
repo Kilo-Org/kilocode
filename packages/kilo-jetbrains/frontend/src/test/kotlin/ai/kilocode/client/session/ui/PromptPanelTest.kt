@@ -1876,6 +1876,37 @@ class PromptPanelTest : BasePlatformTestCase() {
         assertSame(icon, button.icon)
     }
 
+    fun `test auto approve shield keeps its state and action when restrictions change`() {
+        val panel = PromptPanel(project = project, onSend = { _, _ -> }, onAbort = {})
+        val button = autoApproveButton(panel)
+        val enable = KiloBundle.message("prompt.action.autoApprove.enable")
+        val manual = KiloBundle.message("policy.automatic")
+
+        panel.setAutoApprove(false, enabled = false, reason = manual)
+        assertFalse(button.isEnabled)
+        assertFalse(button.isSelected)
+        assertEquals("Auto-approve is disabled. $manual", button.toolTipText)
+        assertEquals("$enable. $manual", button.accessibleContext.accessibleName)
+
+        val limit = KiloBundle.message("policy.unrestricted")
+        val off = KiloBundle.message("prompt.action.autoApprove.disabled.tooltip")
+        panel.setAutoApprove(false, reason = limit)
+        assertTrue(button.isEnabled)
+        assertEquals("$off $limit", button.toolTipText)
+        assertEquals("$enable. $limit", button.accessibleContext.accessibleName)
+
+        val on = KiloBundle.message("prompt.action.autoApprove.enabled.tooltip")
+        val disable = KiloBundle.message("prompt.action.autoApprove.disable")
+        panel.setAutoApprove(true, reason = limit)
+        assertTrue(button.isSelected)
+        assertEquals("$on $limit", button.toolTipText)
+        assertEquals("$disable. $limit", button.accessibleContext.accessibleName)
+
+        panel.setAutoApprove(true)
+        assertEquals(on, button.toolTipText)
+        assertEquals(disable, button.accessibleContext.accessibleName)
+    }
+
     fun `test auto approve enhance separator and send buttons sit in order`() {
         val panel = PromptPanel(project = project, onSend = { _, _ -> }, onAbort = {}, onEnhance = { _, _ -> })
         val auto = autoApproveButton(panel)

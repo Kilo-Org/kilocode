@@ -1,6 +1,8 @@
 import path from "node:path"
 import { Cause, Effect, Exit, Schema } from "effect"
-import { Auth } from "@/auth"
+import { serveAccount } from "@/kilocode/account/serve"
+import { AccountError, type SessionReadRequest } from "@/kilocode/account/uts"
+import { writeIngestOwner } from "@/kilocode/session/ingest-owner"
 import { Database } from "@opencode-ai/core/database/database"
 import { Storage } from "@/storage/storage"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -12,9 +14,12 @@ import { MessageTable, PartTable } from "@opencode-ai/core/session/sql"
 import { Instance } from "@/kilocode/instance"
 import { Identifier } from "@/id/id"
 import {
+  CloudSessionReadError,
   SessionImportValidationError,
-  fetchCloudSessionForImport,
-  getToken,
+  cutSessionExport,
+  decodeCloudSessionDiff,
+  decodeCloudSessionExport,
+  decodeCloudSessionResult,
   prepareSessionImport,
   type CloudSessionExport,
   type CloudSessionDiff,
@@ -203,12 +208,8 @@ export namespace CloudSessionImportInProcess {
     },
   )
 
-  export const importSession = Effect.fn("CloudSessionImportInProcess.importSession")(function* (
-    data: CloudSessionExport & { sessionDiff: CloudSessionDiff },
-    organization: string | null,
-    check: () => void,
-  ) {
-    const checkCurrent = Effect.try({
+  function toAccountCheck(check: () => void) {
+    return Effect.try({
       try: check,
       // The managed account read reports a changed account, sign-out, or organization switch as `inactive`.
       catch: (error) =>
@@ -216,6 +217,15 @@ export namespace CloudSessionImportInProcess {
           ? new AccountChanged()
           : new Internal(),
     })
+  }
+
+  export const importSession = Effect.fn("CloudSessionImportInProcess.importSession")(function* (
+    data: CloudSessionExport & { sessionDiff: CloudSessionDiff },
+    organization: string | null,
+    check: () => void,
+    owner?: string,
+  ) {
+    const checkCurrent = toAccountCheck(check)
     const { session, diffs, directory } = yield* importSessionCore(data, Effect.succeed(organization), checkCurrent)
     const current = yield* Effect.exit(checkCurrent)
     if (Exit.isFailure(current)) {
@@ -223,29 +233,113 @@ export namespace CloudSessionImportInProcess {
       yield* sessions.remove(session.id).pipe(Effect.ignore)
       return yield* Effect.failCause(current.cause)
     }
+    // Bind personal ingest owner only after commit and post-commit account verification succeed
+    // so Session.Event.Created cannot start auto-sync for a rolled-back import.
+    if (owner && organization === null) {
+      const storage = yield* Storage.Service
+      yield* writeIngestOwner(storage, session.id, owner)
+    }
     yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
+    if (owner && organization === null) {
+      const storage = yield* Storage.Service
+      const shared = yield* storage
+        .read<{ ingestPath?: string }>(["session_share", session.id])
+        .pipe(Effect.orElseSucceed(() => undefined))
+      if (!shared?.ingestPath) {
+        // Capture Instance context synchronously inside the fiber so fullSync -> models() retains it
+        // across the async dynamic import (which breaks the cycle with kilo-sessions).
+        const start = Instance.bind((id: string) =>
+          import("@/kilo-sessions/kilo-sessions").then(({ KiloSessions }) => KiloSessions.create(id)),
+        )
+        void start(session.id).catch((err) => {
+          log.warn("imported session bootstrap failed", {
+            sessionID: session.id,
+            error: name(err),
+          })
+        })
+      }
+    }
     return session
   })
+
+  function readFailure(err: unknown) {
+    if (err instanceof AccountError) {
+      if (
+        err.reason === "inactive" ||
+        err.reason === "denied" ||
+        err.reason === "not_available_in_this_mode" ||
+        err.reason === "reconnect_required" ||
+        err.reason === "organization_access_blocked" ||
+        err.reason === "account_mismatch"
+      )
+        return new Unauthorized()
+    }
+    log.error("cloud session import failed", { route: "cloud/session/import", stage: "fetch", error: name(err) })
+    return new Internal()
+  }
 
   // Persist only: no workspace restore and no session_diff storage writes.
   export const importSessionWithoutRestore = Effect.fn("CloudSessionImportInProcess.importSessionWithoutRestore")(
     function* (sessionId: string, opts?: { upToMessageId?: string }) {
-      const auth = yield* Auth.Service
-      const info = yield* auth.get("kilo").pipe(Effect.mapError(() => new Unauthorized()))
-      const token = getToken(info)
-      if (!token) return yield* Effect.fail(new Unauthorized())
+      const cut = opts?.upToMessageId
+      const input = { session_id: sessionId }
+      const queries: readonly SessionReadRequest[] =
+        cut === undefined
+          ? [
+              { procedure: "cliSessionsV2.getSessionMessages", input },
+              { procedure: "cliSessionsV2.getSessionDiff", input },
+            ]
+          : [{ procedure: "cliSessionsV2.getSessionMessages", input }]
 
-      const fetched = yield* Effect.tryPromise({
-        try: () => fetchCloudSessionForImport(token, sessionId, opts),
+      const read = yield* Effect.tryPromise({
+        try: (signal) => serveAccount.readSessions(queries, signal),
+        catch: readFailure,
+      })
+
+      if (read.organization !== null) {
+        return yield* Effect.fail(
+          new Upstream({ status: 403, error: "Organization sessions cannot be cloned to the personal relay" }),
+        )
+      }
+
+      const messages = read.results.at(0)
+      const diff = read.results.at(1)
+      // Apply any upToMessageId cut before full export schema validation so a malformed
+      // post-cut message does not fail a valid cut clone.
+      const payload = yield* Effect.try({
+        try: () => {
+          const raw = decodeCloudSessionResult(messages)
+          const sliced = cut === undefined ? raw : cutSessionExport(raw, cut)
+          if (cut !== undefined && !sliced) {
+            // Surface 404 (empty snapshot) or 422 (malformed export) before reporting missing cut.
+            decodeCloudSessionExport(raw, sessionId)
+            throw new CutNotFound()
+          }
+          const base = decodeCloudSessionExport(sliced, sessionId)
+          if (cut !== undefined) return base
+          return { ...base, sessionDiff: decodeCloudSessionDiff(decodeCloudSessionResult(diff)) }
+        },
         catch: (err) => {
-          log.error("cloud session import failed", { route: "cloud/session/import", stage: "fetch", error: name(err) })
-          return new Internal()
+          if (err instanceof CutNotFound) return err
+          if (err instanceof CloudSessionReadError) {
+            if (err.status === 401) return new Unauthorized()
+            return new Upstream({ status: err.status, error: err.message })
+          }
+          return new BadRequest()
         },
       })
-      if (!fetched.ok && fetched.code === "clone_cut_not_found") return yield* Effect.fail(new CutNotFound())
-      if (!fetched.ok) return yield* Effect.fail(new Upstream({ status: fetched.status, error: fetched.error }))
-      if (!fetched.data?.info?.id) return yield* Effect.fail(new BadRequest())
-      return yield* importSessionCore(fetched.data, Visibility.cloudScope(sessionId, token))
+
+      const checkCurrent = toAccountCheck(read.check)
+      const result = yield* importSessionCore(payload, Effect.succeed(read.organization), checkCurrent)
+      const current = yield* Effect.exit(checkCurrent)
+      if (Exit.isFailure(current)) {
+        const sessions = yield* Session.Service
+        yield* sessions.remove(result.session.id).pipe(Effect.ignore)
+        return yield* Effect.failCause(current.cause)
+      }
+      const storage = yield* Storage.Service
+      yield* writeIngestOwner(storage, result.session.id, read.owner)
+      return result
     },
   )
 }
