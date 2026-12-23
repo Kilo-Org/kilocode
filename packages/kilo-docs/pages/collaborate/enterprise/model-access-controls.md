@@ -52,7 +52,7 @@ When you toggle a provider off, all models it offers become unavailable to team 
 The **Auto routing** tab on Enterprise plans—and the **Auto routing** page on Teams plans—contains two cards: **Platform routing mode** and **Custom routers**.
 
 - **Platform routing mode** controls how `kilo-auto/efficient` and `kilo-auto/frontier` are routed.
-- **Custom routers** (`kilo-auto/custom/org/<slug>`) hold pools of model and thinking-variant pairs.
+- **Custom routers** (`kilo-auto/custom/org/<slug>`) hold pools of up to 20 model entries, with thinking variants tracked and evaluated per entry.
 
 Each card saves its own changes independently. Owners, admins, and billing managers can edit these settings; members see a read-only view. See [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and [Custom routers](/docs/code-with-ai/agents/auto-model#custom-routers) for how each setting is applied and routed.
 
