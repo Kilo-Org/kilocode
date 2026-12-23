@@ -66,7 +66,7 @@ For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit pers
 
 ## Auto models
 
-Auto virtual models select an underlying model using tier-specific routing. Frontier dynamically auto-routes each request using the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. Efficient classifies task difficulty in session context and falls back to a fixed baseline model, Free uses deterministic affinity across available candidates, and Small uses account balance.
+Auto virtual models select an underlying model using tier-specific routing. Frontier dynamically auto-routes each request using the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. Efficient classifies task difficulty in session context and falls back to a configured rolling-latest alias, `kilo-auto/balanced` is a compatibility alias for Efficient, Free selects from available candidates using weighted random selection with sticky session reuse, and Small uses account balance.
 
 {% callout type="info" title="Underlying models can change" %}
 The mappings below reflect the current routing. The underlying models behind each `kilo-auto/*` tier are updated server-side as better options become available or as providers change pricing and availability — the tier IDs themselves remain stable.
@@ -74,19 +74,19 @@ The mappings below reflect the current routing. The underlying models behind eac
 
 ### `kilo-auto/frontier`
 
-Highest performance and capability for any task. Frontier dynamically auto-routes each request in session context against the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. There is no static mode lookup table or fixed reasoning or verbosity setting. If no usable routing decision is available, the request returns an `auto_routing_unavailable` error.
+Highest performance and capability for any task. Frontier dynamically auto-routes each request in session context against the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. There is no static mode lookup table or fixed reasoning or verbosity setting. If no usable routing decision is available, the request falls back to the configured rolling-latest fallback alias (`~openai/gpt-terra-latest`). It returns an `auto_routing_unavailable` error only when that fallback cannot resolve to a concrete model.
 
 ### `kilo-auto/efficient`
 
-Session-aware routing that classifies each request by difficulty and routes to the cheapest model proven accurate enough for the task. When no confident routing decision can be made, requests fall back to `deepseek/deepseek-v4.1-flash-1017`.
+Session-aware routing that classifies each request by difficulty and routes to the cheapest model proven accurate enough for the task. When no confident routing decision can be made, requests fall back to the configured rolling-latest alias `~deepseek/deepseek-flash-latest`.
 
 ### `kilo-auto/balanced`
 
-Balanced auto-routing for matching prompts to suitable models and budgets. The underlying model is resolved server-side.
+Compatibility alias for `kilo-auto/efficient`. It uses the same session-aware routing and fallback behavior as Efficient.
 
 ### `kilo-auto/free`
 
-Free with limited capability. No credits required. The resolved model is selected dynamically per session from a curated set of available free models; the mapping updates server-side as free model availability shifts.
+Free with limited capability. No credits required. The resolved model is selected per session from a curated set of available free models using weighted random selection, then reused for the session (sticky session reuse) while that model remains eligible. The mapping updates server-side as free model availability shifts.
 
 {% callout type="warning" title="Data handling for Auto Free" %}
 Auto Free may route your requests to providers that log prompts and outputs and use them to improve their services. Do not submit personal or confidential data when using Auto Free. In particular, it may route to NVIDIA's free endpoints (see NVIDIA Trial Terms of Service above).
