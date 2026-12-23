@@ -8,7 +8,15 @@ import { cleanupMessage, finalizeResults, outcomeMessage, verifyFailure } from "
 import { SetupError } from "./errors"
 import { installArgs } from "./launch"
 import { prepareArtifactsRoot } from "./plan"
-import { buildReport, errorExitCode, exitCode, summaryLines, summaryObject, writeReports, type CaseResult } from "./report"
+import {
+  buildReport,
+  errorExitCode,
+  exitCode,
+  summaryLines,
+  summaryObject,
+  writeReports,
+  type CaseResult,
+} from "./report"
 import { listScenarios, type Selection } from "./selection"
 import { command, runSelection } from "./suite"
 
