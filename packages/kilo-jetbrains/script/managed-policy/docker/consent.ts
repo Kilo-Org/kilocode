@@ -82,7 +82,8 @@ const FIRST_RUN = new RegExp(
 const METHODS = new Set<string>(["seed", "config", "default", "x11"])
 const ALLOWED = new Set<string>(ALLOWED_DECISIONS)
 const REQUIRED = new Set<AllowedDecision>(["accept-user-agreement", "decline-data-sharing"])
-const PROPERTY_COMPONENT = /<component\b[^>]*\bname="PropertyService"[^>]*>[\s\S]*?<\/component>/
+const PROPERTY_COMPONENT = /<component\b(?=[^>]*\bname="PropertyService")(?![^>]*\/\s*>)[^>]*>[\s\S]*?<\/component>/
+const EMPTY_PROPERTY_COMPONENT = /<component\b(?=[^>]*\bname="PropertyService")[^>]*\/\s*>/
 const CDATA = /(<!\[CDATA\[)([\s\S]*?)(\]\]>)/
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -202,8 +203,12 @@ function propertyData(existing: string | undefined): PropertyData {
   const cdata = component ? CDATA.exec(component[0]) : null
   const raw = cdata?.[2]?.trim()
   if (!raw) return {}
-  const parsed: unknown = JSON.parse(raw)
-  return record(parsed) ? { ...parsed } : {}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return record(parsed) ? { ...parsed } : {}
+  } catch {
+    return {}
+  }
 }
 
 export function renderOptionsOther(existing: string | undefined, build: string) {
@@ -220,6 +225,14 @@ export function renderOptionsOther(existing: string | undefined, build: string) 
       : `${open}<![CDATA[${json}]]></component>`
     return existing.slice(0, component.index) + next + existing.slice(component.index + component[0].length)
   }
+  if (existing) {
+    const empty = EMPTY_PROPERTY_COMPONENT.exec(existing)
+    if (empty?.index != null) {
+      const open = empty[0].replace(/\s*\/\s*>$/, ">")
+      const next = `${open}<![CDATA[${json}]]></component>`
+      return existing.slice(0, empty.index) + next + existing.slice(empty.index + empty[0].length)
+    }
+  }
   const block = `<component name="PropertyService"><![CDATA[${json}]]></component>`
   if (existing?.includes("</application>")) {
     return existing.replace("</application>", () => `  ${block}\n</application>`)
@@ -235,7 +248,7 @@ export function optionsReady(existing: string | undefined, build: string) {
 }
 
 function registryEntries(existing: string) {
-  const lines = existing.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n")
+  const lines = existing.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n")
   const map = new Map<string, string>()
   for (let index = 0; index + 1 < lines.length; index += 2) {
     const key = lines[index]

@@ -274,6 +274,33 @@ test("options rendering merges whitespace-formatted PropertyService components s
   expect(optionsReady(appended, "261.22158.277")).toBe(true)
 })
 
+test("propertyData tolerates malformed JSON and does not cross component boundaries", () => {
+  const build = "261.22158.277"
+  const malformed = '<application><component name="PropertyService"><![CDATA[{not-json]]></component></application>'
+  expect(optionsReady(malformed, build)).toBe(false)
+  expect(optionsReady(renderOptionsOther(malformed, build), build)).toBe(true)
+  const payload = JSON.stringify({
+    keyToString: {
+      "experimental.ui.on.first.startup": "true",
+      "experimental.ui.onboarding.proposed.version": build,
+      "experimental.ui.used.version": build,
+      "experimental.ui.switch": "false",
+      "show.new.ui.onboarding.on.start": "false",
+    },
+  })
+  const selfClosing = `<application>
+  <component name="PropertyService" custom="1" />
+  <component name="Other"><![CDATA[${payload}]]></component>
+</application>
+`
+  expect(optionsReady(selfClosing, build)).toBe(false)
+  const merged = renderOptionsOther(selfClosing, build)
+  expect(merged.match(/name="PropertyService"/g)).toHaveLength(1)
+  expect(merged).toContain('<component name="Other"><![CDATA[')
+  expect(merged).toContain('custom="1"')
+  expect(optionsReady(merged, build)).toBe(true)
+})
+
 test("early access registry upserts required flags while preserving existing entries", () => {
   expect(renderEarlyAccessRegistry()).toBe(EARLY_ACCESS_REGISTRY)
   const merged = renderEarlyAccessRegistry("i18n.locale\nen\nide.experimental.ui\nfalse\ncustom.key\nvalue\n")
@@ -283,6 +310,9 @@ test("early access registry upserts required flags while preserving existing ent
   expect(merged).toContain("custom.key\nvalue")
   expect(registryReady(merged)).toBe(true)
   expect(registryReady("ide.experimental.ui\nfalse\n")).toBe(false)
+  const trailing = renderEarlyAccessRegistry("a\nb\nc\n\n")
+  expect(trailing.startsWith("a\nb\nc\n\nide.experimental.ui\ntrue")).toBe(true)
+  expect(registryReady(trailing)).toBe(true)
 })
 
 test("consent state propagates into isolated session homes and vmoptions", () => {
@@ -316,6 +346,11 @@ test("consent state propagates into isolated session homes and vmoptions", () =>
     writeFileSync(
       join(config, "options/other.xml"),
       '<application><component name="PropertyService"><![CDATA[{}]]></component></application>',
+    )
+    expect(consentStatePresent(stateHome, config, "261.22158.277")).toBe(false)
+    writeFileSync(
+      join(config, "options/other.xml"),
+      '<application><component name="PropertyService"><![CDATA[{broken]]></component></application>',
     )
     expect(consentStatePresent(stateHome, config, "261.22158.277")).toBe(false)
     const files = propagateConsent(stateHome, { home: sessionHome, data })
