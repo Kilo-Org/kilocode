@@ -1,5 +1,4 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright-core"
@@ -18,6 +17,8 @@ import {
   type ChatSession,
   type UiScenario,
 } from "@kilocode/kilo-e2e/managed-policy/scenarios"
+import { allocatePort, cdpConfig, cdpTimeoutFailure, launchFailure } from "./diagnostics"
+import { SetupError } from "./errors"
 import { cdpUrl, launchArgs } from "./launch"
 import type { CaseResult } from "./report"
 import type { Selection } from "./selection"
@@ -34,7 +35,9 @@ export type Runtime = {
   headless?: boolean
   signal?: AbortSignal
   logs?: string[]
+  screenshots?: string[]
   cleanupFailures?: string[]
+  results?: CaseResult[]
 }
 
 let activeSignal: AbortSignal | undefined
@@ -197,32 +200,81 @@ export async function command(
 }
 
 async function port() {
-  const server = createServer()
-  await new Promise<void>((resolvePromise, reject) => {
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", resolvePromise)
-  })
-  const address = server.address()
-  if (!address || typeof address === "string") throw new Error("Could not allocate a VS Code debugging port")
-  await new Promise<void>((resolvePromise, reject) =>
-    server.close((error) => (error ? reject(error) : resolvePromise())),
-  )
-  return address.port
+  return await allocatePort(cdpConfig().port)
 }
 
-async function connect(debuggingPort: number) {
-  const deadline = Date.now() + 60_000
+type Launched = ReturnType<typeof launch>
+
+function captureStream(stream: ReadableStream<Uint8Array> | undefined) {
+  if (!stream) return { done: Promise.resolve(""), text: () => "" }
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let text = ""
+  const done = (async () => {
+    try {
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        if (chunk.value) text += decoder.decode(chunk.value, { stream: true })
+      }
+      text += decoder.decode()
+    } catch {
+      void 0
+    }
+    return text
+  })()
+  return { done, text: () => text }
+}
+
+async function connect(
+  debuggingPort: number,
+  options: { launched?: Launched; log?: string; signal?: AbortSignal } = {},
+) {
+  const config = cdpConfig()
+  const deadline = Date.now() + config.timeout
+  const halted = () => (options.signal ?? activeSignal)?.aborted === true
   let last: unknown
   while (Date.now() < deadline) {
-    if (stopped()) throw new Error("Interrupted")
+    if (halted()) throw new Error("Interrupted")
+    const status = options.launched?.status()
+    if (status?.exited) {
+      throw new SetupError(
+        launchFailure({
+          port: debuggingPort,
+          exit: status.code,
+          output: options.launched?.output(),
+          log: options.log,
+        }),
+      )
+    }
+    const remaining = Math.max(250, deadline - Date.now())
     try {
-      return await chromium.connectOverCDP(cdpUrl(debuggingPort))
+      return await chromium.connectOverCDP(cdpUrl(debuggingPort), { timeout: Math.min(5_000, remaining) })
     } catch (error) {
       last = error
       await Bun.sleep(250)
     }
   }
-  throw new Error(`Could not connect to VS Code debugging port: ${String(last)}`)
+  const status = options.launched?.status()
+  if (status?.exited) {
+    throw new SetupError(
+      launchFailure({
+        port: debuggingPort,
+        exit: status.code,
+        output: options.launched?.output(),
+        log: options.log,
+      }),
+    )
+  }
+  throw new SetupError(
+    cdpTimeoutFailure({
+      port: debuggingPort,
+      timeout: config.timeout,
+      error: last,
+      output: options.launched?.output(),
+      log: options.log,
+    }),
+  )
 }
 
 async function workbench(browser: Browser) {
@@ -359,22 +411,35 @@ async function waitForConnectedPrompt(prompt: Locator) {
 
 async function waitForModel(body: Locator) {
   const deadline = Date.now() + 60_000
+  let buttons: { label: string; disabled: boolean }[] = []
   while (Date.now() < deadline) {
-    const ready = await bounded(
+    buttons = await bounded(
       body
         .evaluate((element) =>
-          [...element.querySelectorAll<HTMLButtonElement>('button[aria-label^="Select model:"]')].some(
-            (button) => !button.disabled && button.getAttribute("aria-label")?.includes("No providers") === false,
-          ),
+          [...element.querySelectorAll<HTMLButtonElement>("button")].map((button) => ({
+            label: button.getAttribute("aria-label") ?? button.textContent?.trim().slice(0, 80) ?? "",
+            disabled: button.disabled,
+          })),
         )
-        .catch(() => false),
+        .catch(() => []),
       1_000,
-      false,
+      [],
     )
-    if (ready) return
+    if (
+      buttons.some(
+        (button) =>
+          !button.disabled && button.label.startsWith("Select model:") && !button.label.includes("No providers"),
+      )
+    ) {
+      return
+    }
     await Bun.sleep(100)
   }
-  throw new Error("Kilo did not load the local fixture model")
+  throw new Error(
+    `Kilo did not load the local fixture model; buttons: ${JSON.stringify(buttons.slice(0, 20))}; body: ${(
+      await bodyText(body)
+    ).slice(-1200)}`,
+  )
 }
 
 async function bodyText(body: Locator) {
@@ -521,6 +586,7 @@ async function cleanup(input: SessionCleanup) {
   }
   try {
     if (input.copyLogsFrom && input.copyLogsTo && existsSync(input.copyLogsFrom)) {
+      rmSync(input.copyLogsTo, { recursive: true, force: true })
       cpSync(input.copyLogsFrom, input.copyLogsTo, { recursive: true, force: true })
     }
   } catch (error) {
@@ -568,6 +634,17 @@ function writeSettings(userData: string) {
 
 function initialize(workspace: string, root: string) {
   prepareWorkspace(workspace, root)
+  const config = join(workspace, ".kilo")
+  mkdirSync(join(config, "node_modules"), { recursive: true })
+  writeFileSync(join(config, "package.json"), JSON.stringify({ name: "kilo-e2e-project", private: true }))
+  writeFileSync(
+    join(config, "package-lock.json"),
+    JSON.stringify({
+      name: "kilo-e2e-project",
+      lockfileVersion: 3,
+      packages: { "": { dependencies: { "@kilocode/plugin": "*" } } },
+    }),
+  )
   Bun.spawnSync(["git", "init", "-q", workspace], { stdout: "ignore", stderr: "ignore" })
 }
 function launch(
@@ -588,10 +665,20 @@ function launch(
     stdout: "pipe",
     stderr: "pipe",
   })
+  const stdout = captureStream(editor.stdout)
+  const stderr = captureStream(editor.stderr)
+  const exit: { code: number | null } = { code: null }
+  void editor.exited
+    .then((code) => {
+      exit.code = code
+    })
+    .catch(() => undefined)
   return {
     editor,
-    stdout: new Response(editor.stdout).text(),
-    stderr: new Response(editor.stderr).text(),
+    stdout: stdout.done,
+    stderr: stderr.done,
+    output: () => [stdout.text(), stderr.text()].filter(Boolean).join("\n"),
+    status: () => ({ exited: exit.code !== null, code: exit.code }),
   }
 }
 
@@ -830,8 +917,12 @@ async function runUiScenario(scenario: UiScenario, runtime: Runtime): Promise<Ca
     editor = launched.editor
     stdoutPromise = launched.stdout
     stderrPromise = launched.stderr
-    browser = await connect(debug)
     detach = bindAbort(runtime, editor, () => browser)
+    browser = await connect(debug, {
+      launched,
+      log: join(runtime.artifactDir, `${scenario.id}.log`),
+      signal: runtime.signal,
+    })
     const page = await workbench(browser)
     capture = page
     let chatTarget: Awaited<ReturnType<typeof chat>> | undefined
@@ -999,7 +1090,7 @@ async function runUiScenario(scenario: UiScenario, runtime: Runtime): Promise<Ca
       observed.push((await text()).slice(0, 1500))
       await shoot("-result")
     } else if (scenario.action === "turn") {
-      if (scenario.expect.cost) await waitForModel(chatTarget.body)
+      await waitForModel(chatTarget.body)
       const text = scenario.prompt ?? "Policy probe"
       await sendPrompt(chatTarget.prompt, chatTarget.body, `E2E ${scenario.id}: ${text}`)
       let after = ""
@@ -1121,6 +1212,10 @@ async function runUiScenario(scenario: UiScenario, runtime: Runtime): Promise<Ca
     }
   } catch (error) {
     await shoot("-failed")
+    if (error instanceof SetupError && !aborted(runtime)) {
+      if (shots.length) runtime.screenshots?.push(...shots)
+      throw error
+    }
     return {
       id: scenario.id,
       title: scenario.title,
@@ -1196,32 +1291,46 @@ async function modelPickerText(chatTarget: ChatTarget) {
 }
 
 async function openModelPicker(chatTarget: ChatTarget) {
-  const clicked = await bounded(
-    chatTarget.body.evaluate((element) => {
-      const button = [...element.querySelectorAll<HTMLButtonElement>('button[aria-label^="Select model:"]')].find(
-        (candidate) => !candidate.closest(".model-selector-popover"),
-      )
-      button?.click()
-      return Boolean(button)
-    }),
-    2_000,
-    false,
-  )
-  if (!clicked) throw new Error("Model picker trigger was not available")
-  await waitForValue(
-    async () =>
-      await bounded(
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    const opened = await bounded(
+      chatTarget.body
+        .locator(".model-selector-popover")
+        .count()
+        .catch(() => 0),
+      500,
+      0,
+    )
+    if (opened > 0) return
+    const clicked = await bounded(
+      chatTarget.body.evaluate((element) => {
+        const button = [...element.querySelectorAll<HTMLButtonElement>('button[aria-label^="Select model:"]')].find(
+          (candidate) =>
+            !candidate.closest(".model-selector-popover") &&
+            !candidate.disabled &&
+            candidate.getAttribute("aria-disabled") !== "true",
+        )
+        button?.click()
+        return Boolean(button)
+      }),
+      2_000,
+      false,
+    )
+    if (clicked) {
+      await Bun.sleep(500)
+      const count = await bounded(
         chatTarget.body
           .locator(".model-selector-popover")
           .count()
           .catch(() => 0),
         500,
         0,
-      ),
-    (count) => count > 0,
-    10_000,
-    "model picker to open",
-  )
+      )
+      if (count > 0) return
+    }
+    await Bun.sleep(250)
+  }
+  throw new Error("Timed out waiting for model picker to open")
 }
 
 async function closeModelPicker(chatTarget: ChatTarget) {
@@ -1264,6 +1373,25 @@ async function closeModelPicker(chatTarget: ChatTarget) {
   }
 }
 
+async function waitForModelPicker(
+  chatTarget: ChatTarget,
+  accept: (text: string) => boolean,
+  timeout: number,
+  label: string,
+) {
+  const deadline = Date.now() + timeout
+  let last = ""
+  while (Date.now() < deadline) {
+    await openModelPicker(chatTarget)
+    const text = await modelPickerText(chatTarget)
+    last = text
+    if (accept(text)) return text
+    await closeModelPicker(chatTarget)
+    await Bun.sleep(300)
+  }
+  throw new Error(`${label}; latest model picker text:\n${last.slice(0, 1200)}`)
+}
+
 async function headerStats(chatTarget: ChatTarget) {
   return await bounded(
     chatTarget.body.evaluate((element) => {
@@ -1304,7 +1432,7 @@ async function runChatScenarios(
   session: ChatSession = "default",
 ): Promise<CaseResult[]> {
   if (!selectedIds.size) return []
-  const results: CaseResult[] = []
+  const results = runtime.results ?? []
   let browser: Browser | undefined
   let editor: Bun.Subprocess | undefined
   let stdoutPromise: Promise<string> | undefined
@@ -1394,8 +1522,12 @@ async function runChatScenarios(
     editor = launched.editor
     stdoutPromise = launched.stdout
     stderrPromise = launched.stderr
-    browser = await connect(debug)
     detach = bindAbort(runtime, editor, () => browser)
+    browser = await connect(debug, {
+      launched,
+      log: join(runtime.artifactDir, "chat-matrix.log"),
+      signal: runtime.signal,
+    })
     const page = await workbench(browser)
     capture = page
     let chatTarget: Awaited<ReturnType<typeof chat>> | undefined
@@ -1633,6 +1765,14 @@ async function runChatScenarios(
       results.push(result)
     }
     return results
+  } catch (error) {
+    if (capture && !aborted(runtime)) {
+      const file = join(runtime.artifactDir, `chat-${session}-setup-failed.png`)
+      const shown = join(runtime.reportDir, `chat-${session}-setup-failed.png`)
+      await capture.screenshot({ path: file, animations: "disabled" }).catch(() => undefined)
+      if (existsSync(file)) runtime.screenshots?.push(shown)
+    }
+    throw error
   } finally {
     detach?.()
     runtime.logs?.push(join(runtime.reportDir, "chat-matrix.log"))
@@ -1655,7 +1795,7 @@ async function runChatScenarios(
 }
 
 async function runReloadScenarios(selectedIds: Set<string>, runtime: Runtime): Promise<CaseResult[]> {
-  const results: CaseResult[] = []
+  const results = runtime.results ?? []
   for (const scenario of reload) {
     if (!selectedIds.has(scenario.id)) continue
     if (aborted(runtime)) {
@@ -1760,8 +1900,12 @@ async function runReloadScenario(scenario: (typeof reload)[number], runtime: Run
     editor = launched.editor
     stdoutPromise = launched.stdout
     stderrPromise = launched.stderr
-    browser = await connect(debug)
     detach = bindAbort(runtime, editor, () => browser)
+    browser = await connect(debug, {
+      launched,
+      log: join(runtime.artifactDir, `${id}.log`),
+      signal: runtime.signal,
+    })
     const page = await workbench(browser)
     capture = page
     let chatTarget: ChatTarget | undefined
@@ -1843,16 +1987,12 @@ async function runReloadScenario(scenario: (typeof reload)[number], runtime: Run
       observed.push(`restricted: shield aria-label=${label}`)
       await shoot("restricted")
 
-      await openModelPicker(chatTarget)
-      const pickerRestricted = await waitForValue(
-        () => modelPickerText(chatTarget),
-        (text) => text.trim().length > 0,
-        10_000,
-        "model picker to open after policy reload",
+      await waitForModelPicker(
+        chatTarget,
+        (text) => /Managed Policy Model/i.test(text) && !/BYOK Fixture Model/i.test(text),
+        30_000,
+        "model picker hides BYOK fixture model under disable_client_byok",
       )
-      if (/BYOK Fixture Model/i.test(pickerRestricted)) {
-        throw new Error("Model picker still lists BYOK models under disable_client_byok")
-      }
       observed.push("restricted: model picker hides BYOK fixture model")
       await shoot("picker-restricted")
       await closeModelPicker(chatTarget)
@@ -1879,11 +2019,10 @@ async function runReloadScenario(scenario: (typeof reload)[number], runtime: Run
       )
       observed.push(`restored: shield aria-label=${restoredLabel}`)
 
-      await openModelPicker(chatTarget)
-      await waitForValue(
-        () => modelPickerText(chatTarget),
+      await waitForModelPicker(
+        chatTarget,
         (text) => /BYOK Fixture Model/i.test(text),
-        10_000,
+        30_000,
         "model picker to restore BYOK fixture model",
       )
       observed.push("restored: model picker lists BYOK fixture model again")
@@ -2051,6 +2190,10 @@ async function runReloadScenario(scenario: (typeof reload)[number], runtime: Run
   } catch (error) {
     await shoot("failed")
     const stopped = aborted(runtime)
+    if (error instanceof SetupError && !stopped) {
+      if (shots.length) runtime.screenshots?.push(...shots)
+      throw error
+    }
     return {
       id,
       title,
@@ -2097,7 +2240,8 @@ export async function runSelection(selection: Selection, runtime: Runtime): Prom
 }
 
 async function runSelected(selection: Selection, runtime: Runtime): Promise<CaseResult[]> {
-  const results: CaseResult[] = []
+  const results = runtime.results ?? []
+  runtime.results = results
   for (const scenario of selection.ui) {
     if (aborted(runtime)) {
       results.push(notRun(scenario.id, scenario.title, "CFG"))
@@ -2115,12 +2259,20 @@ async function runSelected(selection: Selection, runtime: Runtime): Promise<Case
     }
     const ids = new Set(rows.map((scenario) => scenario.id))
     try {
-      results.push(...(await runChatScenarios((context) => buildChatScenarios(context), ids, runtime, session)))
+      await runChatScenarios((context) => buildChatScenarios(context), ids, runtime, session)
     } catch (error) {
-      if (!aborted(runtime)) throw error
-      for (const scenario of rows) results.push(notRun(scenario.id, scenario.title, scenario.group))
+      if (aborted(runtime)) {
+        for (const scenario of rows) {
+          if (!results.some((row) => row.id === scenario.id)) {
+            results.push(notRun(scenario.id, scenario.title, scenario.group))
+          }
+        }
+        continue
+      }
+      const detail = error instanceof Error ? error.message : String(error)
+      throw error instanceof SetupError ? error : new SetupError(`Chat session "${session}" failed: ${detail}`)
     }
   }
-  results.push(...(await runReloadScenarios(selection.reload, runtime)))
+  await runReloadScenarios(selection.reload, runtime)
   return results
 }

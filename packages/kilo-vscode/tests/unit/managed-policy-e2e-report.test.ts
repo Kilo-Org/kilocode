@@ -96,6 +96,24 @@ describe("VS Code normalized report mapping", () => {
     expect(report.cases[0]?.title).toBe("Title passed")
   })
 
+  it("includes setup failure screenshots in report artifacts", () => {
+    const report = buildReport({
+      commit,
+      platform: "linux-arm64",
+      versions: { vscode: "1.151.1", cli: "7.11.2", bun: "1.4.4" },
+      digests: { vsix: vsixDigest, cli: cliDigest },
+      selector: ["BIN-01-neutral"],
+      results: [result({ id: "BIN-01-neutral", result: "failed", error: "setup failed" })],
+      directory: "/tmp/artifacts",
+      report: "/tmp/artifacts/report.json",
+      logs: ["/tmp/artifacts/chat-matrix.log"],
+      screenshots: ["/tmp/artifacts/chat-default-setup-failed.png"],
+      vsix: "/tmp/artifacts/kilo-code-managed-policy.vsix",
+      cleanup: { status: "clean" },
+    })
+    expect(report.artifacts.screenshots).toEqual(["/tmp/artifacts/chat-default-setup-failed.png"])
+  })
+
   it("writes normalized report.json and regenerates legacy results.json", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kilo-report-test-"))
     try {

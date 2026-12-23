@@ -42,6 +42,7 @@ export type ReportInput = {
   directory: string
   report: string
   logs?: string[]
+  screenshots?: string[]
   vsix: string
   cleanup?: ManagedPolicyCleanup
 }
@@ -59,7 +60,7 @@ export function toManagedPolicyCase(row: CaseResult): ManagedPolicyCase {
 
 export function buildReport(input: ReportInput): ManagedPolicyReport {
   const cases = input.results.map(toManagedPolicyCase)
-  const screenshots = [...new Set(cases.flatMap((row) => row.screenshots))]
+  const screenshots = [...new Set([...(input.screenshots ?? []), ...cases.flatMap((row) => row.screenshots)])]
   return createManagedPolicyReport({
     client: "vscode",
     commit: input.commit,
