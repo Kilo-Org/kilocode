@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -20,6 +20,8 @@ import {
   type UiScenario,
 } from "@kilocode/kilo-e2e/managed-policy/scenarios"
 import { parseSelector, selectScenarios } from "@kilocode/kilo-e2e/managed-policy/selector"
+import { managedPolicyExitCode, writeManagedPolicyReport } from "@kilocode/kilo-e2e/managed-policy/report"
+import { createTuiReport, type TuiCaseResult, type TuiRun } from "./report"
 
 const binary = process.env.KILO_BIN ?? "/opt/kilo/bin/kilo"
 const seedBundle = process.env.KILO_SEED ?? "/opt/kilo/driver/seed.js"
@@ -35,23 +37,7 @@ const display = process.env.DISPLAY ?? ":0"
 
 const decoder = new TextDecoder()
 
-type ResultStatus = "passed" | "failed" | "blocked" | "not_applicable" | "unavailable"
-
-type CaseResult = {
-  id: string
-  title: string
-  group: string
-  result: ResultStatus
-  attribution: string
-  expected?: string
-  screenshots: string[]
-  observed?: string
-  error?: string
-  missingTools?: string[]
-  mcpCalls?: number
-  toolResults?: string[]
-  policyFetches?: number[]
-}
+type CaseResult = TuiCaseResult
 
 type ReloadScenario = {
   id: string
@@ -1520,40 +1506,44 @@ async function main() {
   } finally {
     await stopDisplay()
   }
-  const counts = {
-    passed: cases.filter((item) => item.result === "passed").length,
-    failed: cases.filter((item) => item.result === "failed").length,
-    blocked: cases.filter((item) => item.result === "blocked").length,
-    unavailable: cases.filter((item) => item.result === "unavailable").length,
-    not_applicable: cases.filter((item) => item.result === "not_applicable").length,
-    total: cases.length,
+  const hostArtifacts = process.env.KILO_HOST_ARTIFACTS ?? outputRoot
+  const rawCommit = process.env.KILO_COMMIT ?? ""
+  const commit = /^[0-9a-f]{40}$/.test(rawCommit) ? rawCommit : null
+  const logs = readdirSync(logsDir)
+    .sort()
+    .map((name) => `logs/${name}`)
+  const runInfo: TuiRun = {
+    mode,
+    selectors,
+    startedAt: started,
+    finishedAt: new Date().toISOString(),
+    binaryVersion: version,
+    binarySha256: binarySha,
+    target,
+    platform: `${process.platform}/${process.arch}`,
+    bun: Bun.version,
+    image: imageName,
+    display: "1440x900",
+    terminal: "xterm DejaVu Sans Mono 11 fullscreen",
+    tmux: "159x46 default",
+    seedScript: seedBundle,
   }
-  const report = {
-    run: {
-      mode,
-      selectors,
-      startedAt: started,
-      finishedAt: new Date().toISOString(),
-      binaryVersion: version,
-      binarySha256: binarySha,
-      target,
-      platform: `${process.platform}/${process.arch}`,
-      bun: Bun.version,
-      image: imageName,
-      display: "1440x900",
-      terminal: "xterm DejaVu Sans Mono 11 fullscreen",
-      tmux: "159x46 default",
-      seedScript: seedBundle,
-    },
-    counts,
+  const report = createTuiReport({
+    run: runInfo,
     cases,
-  }
-  writeFileSync(join(outputRoot, "report.json"), JSON.stringify(report, null, 2))
-  console.log(`[policy-tui] results: ${JSON.stringify(counts)}`)
+    selector: selectors,
+    commit,
+    platform: target || undefined,
+    artifactsDir: hostArtifacts,
+    logs,
+    cleanup: { status: "skipped", detail: "Container cleanup is recorded by the host runner" },
+  })
+  await writeManagedPolicyReport(join(outputRoot, "report.json"), report)
+  console.log(`[policy-tui] results: ${JSON.stringify(report.counts)}`)
   console.log(`[policy-tui] report: ${join(outputRoot, "report.json")}`)
-  const failed = counts.failed > 0 || counts.blocked > 0
+  const code = managedPolicyExitCode(report)
   stopDisplaySync()
-  process.exit(failed ? 1 : 0)
+  process.exit(code)
 }
 
 await main()

@@ -1,0 +1,258 @@
+import { describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  MANAGED_POLICY_EXIT_CODES,
+  managedPolicyExitCode,
+  readManagedPolicyReport,
+  validateManagedPolicyReport,
+  writeManagedPolicyReport,
+} from "@kilocode/kilo-e2e/managed-policy/report"
+import { finalExitCode } from "../../../script/kilocode/managed-policy/run"
+import {
+  createTuiReport,
+  fallbackTuiCases,
+  finalizeTuiReport,
+  type TuiCaseResult,
+  type TuiReportInput,
+  type TuiRun,
+} from "../../../script/kilocode/managed-policy/report"
+
+const COMMIT = "1".repeat(40)
+const SHA = "a".repeat(64)
+
+function run(overrides: Partial<TuiRun> = {}): TuiRun {
+  return {
+    mode: "bash",
+    selectors: ["BIN-01-neutral", "CFG-01-byok"],
+    startedAt: "2026-12-23T04:00:00.000Z",
+    finishedAt: "2026-12-23T04:01:00.000Z",
+    binaryVersion: "7.11.2",
+    binarySha256: SHA,
+    target: "linux-arm64",
+    platform: "linux/arm64",
+    bun: "1.4.4",
+    image: "kilo-tui-policy-lab:local",
+    display: "1440x900",
+    terminal: "xterm DejaVu Sans Mono 11 fullscreen",
+    tmux: "159x46 default",
+    seedScript: "/artifacts/driver/seed.js",
+    ...overrides,
+  }
+}
+
+function cases(): TuiCaseResult[] {
+  return [
+    {
+      id: "BIN-01-neutral",
+      title: "Neutral baseline",
+      group: "BIN",
+      result: "passed",
+      attribution: "none",
+      expected: "Done",
+      screenshots: ["screenshots/bin-01.png"],
+      observed: "finished",
+      mcpCalls: 0,
+    },
+    {
+      id: "CFG-01-byok",
+      title: "BYOK restriction",
+      group: "CFG",
+      result: "failed",
+      attribution: "org",
+      expected: "restricted",
+      screenshots: ["screenshots/cfg-01.png"],
+      observed: "bad output",
+      error: "Expected restriction",
+      missingTools: ["fixture"],
+      toolResults: ["tool-result"],
+      policyFetches: [1, 2],
+    },
+    {
+      id: "SH-07-shell-rule-order-allow-then-deny",
+      title: "No TUI surface",
+      group: "SHELL",
+      result: "not_applicable",
+      attribution: "n/a",
+      screenshots: [],
+    },
+  ]
+}
+
+function input(overrides: Partial<TuiReportInput> = {}): TuiReportInput {
+  return {
+    run: run(),
+    cases: cases(),
+    selector: ["BIN-01-neutral", "CFG-01-byok"],
+    commit: COMMIT,
+    artifactsDir: "/tmp/policy-demo",
+    logs: ["logs/launch-x.txt"],
+    ...overrides,
+  }
+}
+
+describe("CLI/TUI managed-policy normalized report", () => {
+  test("maps legacy run/case fields into a validated normalized report", () => {
+    const report = createTuiReport(input())
+    const validated = validateManagedPolicyReport(report)
+    expect(validated.schemaVersion).toBe(1)
+    expect(validated.client).toBe("cli")
+    expect(validated.commit).toBe(COMMIT)
+    expect(validated.platform).toBe("linux-arm64")
+    expect(validated.provenance).toEqual({
+      versions: { cli: "7.11.2", bun: "1.4.4" },
+      digests: { cli: SHA },
+    })
+    expect(validated.selector).toEqual(["BIN-01-neutral", "CFG-01-byok"])
+    expect(validated.counts).toEqual({
+      total: 3,
+      passed: 1,
+      failed: 1,
+      blocked: 0,
+      unavailable: 0,
+      not_applicable: 1,
+      not_run: 0,
+    })
+    expect(validated.artifacts).toMatchObject({
+      directory: "/tmp/policy-demo",
+      report: "/tmp/policy-demo/report.json",
+      screenshots: ["screenshots/bin-01.png", "screenshots/cfg-01.png"],
+      logs: ["logs/launch-x.txt"],
+    })
+    expect(validated.cleanup).toEqual({
+      status: "skipped",
+      detail: "Container cleanup is recorded by the host runner",
+    })
+
+    expect(report).toMatchObject({ run: run() })
+    expect(report.cases.map((row) => row.status)).toEqual(["passed", "failed", "not_applicable"])
+
+    expect(report.cases.at(1)).toMatchObject({
+      id: "CFG-01-byok",
+      status: "failed",
+      detail: "Expected restriction",
+      result: "failed",
+      title: "BYOK restriction",
+      group: "CFG",
+      observed: "bad output",
+      error: "Expected restriction",
+      missingTools: ["fixture"],
+      toolResults: ["tool-result"],
+      policyFetches: [1, 2],
+      screenshots: ["screenshots/cfg-01.png"],
+    })
+    expect(report.cases.at(0)).toMatchObject({
+      status: "passed",
+      result: "passed",
+      detail: "finished",
+      mcpCalls: 0,
+    })
+    expect(report.cases.at(2)).toMatchObject({ status: "not_applicable", result: "not_applicable", detail: "" })
+  })
+
+  test("accepts a missing commit and rejects non-SHA provenance digests", () => {
+    const report = createTuiReport(input({ commit: null }))
+    expect(report.commit).toBeNull()
+    expect(() => createTuiReport(input({ run: run({ binarySha256: "not-a-digest" }) }))).toThrow()
+  })
+
+  test("round-trips normalized and legacy fields through report.json", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kilo-tui-report-"))
+    try {
+      const file = join(dir, "report.json")
+      await writeManagedPolicyReport(file, createTuiReport(input({ artifactsDir: dir })))
+      const loaded = await readManagedPolicyReport(file)
+      expect(loaded).toMatchObject({ run: run() })
+      expect(loaded.cases.map((row) => row.status)).toEqual(["passed", "failed", "not_applicable"])
+      expect(loaded.cases.map((row) => row.screenshots)).toEqual([
+        ["screenshots/bin-01.png"],
+        ["screenshots/cfg-01.png"],
+        [],
+      ])
+      expect(loaded.cleanup.status).toBe("skipped")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("finalizes cleanup on container reports and writes fallback reports when missing or invalid", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kilo-tui-report-"))
+    try {
+      const file = join(dir, "report.json")
+      const fallbackInput = input({
+        artifactsDir: dir,
+        cases: fallbackTuiCases(
+          [
+            { id: "BIN-01-neutral", title: "Neutral baseline", group: "BIN" },
+            { id: "CFG-01-byok", title: "BYOK restriction", group: "CFG" },
+          ],
+          "Run interrupted before this scenario completed",
+        ),
+        selector: ["BIN-01-neutral", "CFG-01-byok"],
+        logs: [],
+      })
+
+      const missing = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
+      expect(missing.source).toBe("fallback")
+      expect(missing.report.cases.map((row) => row.status)).toEqual(["not_run", "not_run"])
+      expect(missing.report.counts.not_run).toBe(2)
+      expect(missing.report.cleanup).toEqual({ status: "clean" })
+      expect(managedPolicyExitCode(missing.report)).toBe(MANAGED_POLICY_EXIT_CODES.failed)
+      expect(missing.report.cases.at(0)).toMatchObject({
+        observed: "Run interrupted before this scenario completed",
+      })
+
+      await writeManagedPolicyReport(file, createTuiReport(input({ artifactsDir: dir })))
+      const kept = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
+      expect(kept.source).toBe("container")
+      expect(kept.report.cleanup).toEqual({ status: "clean" })
+      expect(kept.report).toMatchObject({ run: run() })
+      expect(kept.report.counts).toMatchObject({ total: 3, passed: 1, failed: 1, not_applicable: 1 })
+
+      const failedCleanup = await finalizeTuiReport(file, fallbackInput, {
+        status: "failed",
+        detail: "docker rm failed",
+      })
+      expect(failedCleanup.source).toBe("container")
+      expect(failedCleanup.report.cleanup).toEqual({ status: "failed", detail: "docker rm failed" })
+      expect(finalExitCode(failedCleanup.report, { code: 0, interrupted: false })).toBe(
+        MANAGED_POLICY_EXIT_CODES.failed,
+      )
+
+      await Bun.write(file, "{ not valid json")
+      const repaired = await finalizeTuiReport(file, fallbackInput, { status: "clean" })
+      expect(repaired.source).toBe("fallback")
+      const loaded = await readManagedPolicyReport(file)
+      expect(loaded.cases.every((row) => row.status === "not_run")).toBe(true)
+      expect(loaded.cleanup).toEqual({ status: "clean" })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("maps report statuses, cleanup failures, container failures, and interrupts to shared exit codes", () => {
+    const make = (result: TuiCaseResult["result"], index: number): TuiCaseResult => ({
+      id: `CASE-${index}-${result}`,
+      title: result,
+      group: "BIN",
+      result,
+      attribution: "n/a",
+      screenshots: [],
+    })
+    const report = (...statuses: TuiCaseResult["result"][]) => createTuiReport(input({ cases: statuses.map(make) }))
+
+    const passing = report("passed", "not_applicable")
+    expect(managedPolicyExitCode(passing)).toBe(MANAGED_POLICY_EXIT_CODES.passed)
+    expect(finalExitCode(passing, { code: 0, interrupted: false })).toBe(0)
+    expect(finalExitCode(passing, { code: 1, interrupted: false })).toBe(1)
+    expect(finalExitCode(passing, { code: 0, interrupted: true })).toBe(130)
+    expect(finalExitCode(passing, { code: 130, interrupted: true })).toBe(130)
+
+    for (const status of ["failed", "blocked", "unavailable", "not_run"] as const) {
+      const failing = report("passed", status)
+      expect(managedPolicyExitCode(failing)).toBe(MANAGED_POLICY_EXIT_CODES.failed)
+      expect(finalExitCode(failing, { code: 0, interrupted: false })).toBe(1)
+    }
+  })
+})
