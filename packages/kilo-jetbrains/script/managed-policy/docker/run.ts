@@ -523,7 +523,7 @@ export function helpText() {
     "  --list                      List selected scenario IDs using the shared catalog (no Docker needed)",
     "  --zsh                       Use zsh (defaults to the 11-case zsh selector group when no selectors are given)",
     "  --no-build                  Reuse the existing Docker image and plugin ZIP; fail with guidance if missing",
-    "  --build                     Force-rebuild the Docker image and plugin ZIP before running",
+    "  --build                     Force-rebuild the Docker image and plugin ZIP, and reinstall, before running",
     "  --artifacts <dir>           Host artifacts directory (default: packages/kilo-jetbrains/.artifacts)",
     "  --platform <platform>       Docker platform: linux/arm64 or linux/amd64",
     "  --vnc-port <port>           Loopback noVNC host port (default: 6080)",
@@ -570,7 +570,7 @@ export async function execute(options: WrapperOptions, config: WrapperConfig, de
       options.command === "matrix"
     if (installs) {
       const explicit = Boolean(options.kiloZip || options.coreArchive)
-      const needed = options.command === "install" || explicit || !(await hasEvidence(active, runtime))
+      const needed = options.command === "install" || explicit || options.build || !(await hasEvidence(active, runtime))
       if (needed) {
         const zip = await resolvePluginZip(options, active, { build })
         const spec = installSpec(options, active, name("install"), zip, core)

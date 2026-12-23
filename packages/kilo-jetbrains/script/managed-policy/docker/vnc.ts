@@ -1,5 +1,6 @@
 export const VNC_CONTAINER_PORT = 6080
 export const VNC_LOOPBACK = "127.0.0.1"
+export const VNC_BIND_WILDCARD = "0.0.0.0"
 
 export function parseVncPort(value: string | number | undefined): number {
   if (value === undefined || value === "") return VNC_CONTAINER_PORT
@@ -16,4 +17,12 @@ export function vncHostPort(env: Record<string, string | undefined> = process.en
 
 export function vncUrl(port: number | string | undefined = VNC_CONTAINER_PORT): string {
   return `http://${VNC_LOOPBACK}:${parseVncPort(port)}/vnc.html?autoconnect=true&resize=off`
+}
+
+export function vncBindHost(env: Record<string, string | undefined> = process.env): string {
+  const host = env.KILO_LAB_VNC_BIND ?? VNC_BIND_WILDCARD
+  if (host !== VNC_BIND_WILDCARD && host !== VNC_LOOPBACK) {
+    throw new Error(`Invalid VNC bind host: ${host} (expected ${VNC_BIND_WILDCARD} or ${VNC_LOOPBACK})`)
+  }
+  return host
 }

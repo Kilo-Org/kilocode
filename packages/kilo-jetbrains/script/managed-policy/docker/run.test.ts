@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DockerCommandResult, DockerRuntime } from "../../../../kilo-e2e/src/docker"
@@ -18,7 +18,7 @@ import {
   UsageError,
   wrapperSelectors,
 } from "./run"
-import { parseVncPort, VNC_CONTAINER_PORT, vncHostPort, vncUrl } from "./vnc"
+import { parseVncPort, VNC_CONTAINER_PORT, vncBindHost, vncHostPort, vncUrl } from "./vnc"
 
 const COMMIT = "a".repeat(40)
 
@@ -245,6 +245,19 @@ describe("JetBrains Docker lab wrapper planning and ports", () => {
     expect(Object.values(env)).not.toContain("/host/lic")
   })
 
+  test("forwards host fallback timeout env when --timeout is omitted", () => {
+    const options = parseArgs(["--", "BIN-01-neutral"])
+    const config = resolveConfig(options, {
+      env: { KILO_LAB_VNC_FALLBACK_TIMEOUT: "9" },
+      cwd: "/host/work",
+      root: "/host/repo",
+      commit: null,
+    })
+    expect(containerEnv(options, config)).toMatchObject({ KILO_LAB_VNC_FALLBACK_TIMEOUT: "9" })
+    const explicit = parseArgs(["--timeout", "7"])
+    expect(containerEnv(explicit, config)).toMatchObject({ KILO_LAB_VNC_FALLBACK_TIMEOUT: "7" })
+  })
+
   test("omits --user on rootless daemons while preserving container UID metadata", () => {
     const options = parseArgs(["--", "BIN-01-neutral"])
     const config = resolveConfig(options, {
@@ -311,14 +324,17 @@ describe("JetBrains Docker lab wrapper inputs and execution", () => {
       expect(config.distributions).toBe(join(root, "packages/kilo-jetbrains/build/distributions"))
       expect(await resolvePluginZip(parseArgs(["--kilo-zip", zip]), config)).toBe(zip)
       expect(await resolvePluginZip(parseArgs(["--no-build"]), config)).toBe(zip)
-      expect(
-        await resolvePluginZip(parseArgs(["--no-build", "--build"]), config, {
-          build: async () => {
-            writeFileSync(zip, "rebuilt")
-            return 0
-          },
-        }),
-      ).toBe(zip)
+      const rebuilt = { count: 0 }
+      const rebuiltZip = await resolvePluginZip(parseArgs(["--no-build", "--build"]), config, {
+        build: async () => {
+          rebuilt.count += 1
+          writeFileSync(zip, "rebuilt")
+          return 0
+        },
+      })
+      expect(rebuiltZip).toBe(zip)
+      expect(rebuilt.count).toBe(1)
+      expect(readFileSync(zip, "utf8")).toBe("rebuilt")
       const empty = resolveConfig(parseArgs(["--no-build"]), {
         root: join(root, "empty"),
         cwd: root,
@@ -439,6 +455,59 @@ describe("JetBrains Docker lab wrapper inputs and execution", () => {
     }
   })
 
+  test("--build rebuilds the plugin ZIP and reinstalls on an existing volume", async () => {
+    const root = tempRoot()
+    try {
+      const zip = distributionZip(root)
+      const calls: string[][] = []
+      const runtime = fakeRuntime({
+        calls,
+        exec: (args) => {
+          if (args[0] === "info") return { code: 0, stdout: '["name=seccomp"]', stderr: "" }
+          if (args[0] === "image" && args[1] === "inspect") return { code: 0, stdout: "linux/arm64", stderr: "" }
+          if (args[0] === "run") return { code: 0, stdout: "", stderr: "" }
+          return { code: 0, stdout: "", stderr: "" }
+        },
+        spawn: () => 0,
+      })
+      const options = parseArgs(["--build", "--", "BIN-01-neutral"])
+      const config = resolveConfig(options, {
+        root,
+        cwd: root,
+        env: {},
+        arch: "arm64",
+        commit: COMMIT,
+        tty: false,
+      })
+      const builds = { count: 0 }
+      const code = await execute(options, config, {
+        runtime,
+        log: () => {},
+        error: () => {},
+        build: async () => {
+          builds.count += 1
+          writeFileSync(zip, "rebuilt-for-run")
+          return 0
+        },
+      })
+      expect(code).toBe(0)
+      expect(builds.count).toBe(1)
+      expect(readFileSync(zip, "utf8")).toBe("rebuilt-for-run")
+      const spawned = calls.filter((call) => call[0] === "spawn").map((call) => call.slice(1))
+      expect(spawned).toHaveLength(2)
+      expect(spawned[0]).toContain("install")
+      expect(spawned[0]!.join(" ")).toContain("/input/kilo.zip:ro")
+      expect(spawned[1]!.slice(spawned[1]!.indexOf("kilo-policy-lab:local"))).toEqual([
+        "kilo-policy-lab:local",
+        "matrix",
+        "--",
+        "BIN-01-neutral",
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test("auto-installs fresh volumes with the built ZIP and actionable no-build errors", async () => {
     const root = tempRoot()
     try {
@@ -538,6 +607,9 @@ describe("VNC helper contract", () => {
     expect(vncHostPort({ KILO_LAB_VNC_HOST_PORT: "6091", KILO_LAB_VNC_PORT: "6080" })).toBe(6091)
     expect(vncHostPort({ KILO_LAB_VNC_PORT: "6082" })).toBe(6082)
     expect(vncHostPort({})).toBe(6080)
+    expect(vncBindHost({})).toBe("0.0.0.0")
+    expect(vncBindHost({ KILO_LAB_VNC_BIND: "127.0.0.1" })).toBe("127.0.0.1")
+    expect(() => vncBindHost({ KILO_LAB_VNC_BIND: "192.168.1.10" })).toThrow("Invalid VNC bind host")
   })
 
   test("maps errors to shared exit codes", () => {

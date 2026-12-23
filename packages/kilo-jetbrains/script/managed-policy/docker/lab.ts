@@ -18,7 +18,7 @@ import {
   writeConsentMarker,
   type IdeaIdentity,
 } from "./consent"
-import { VNC_CONTAINER_PORT, vncHostPort, vncUrl } from "./vnc"
+import { VNC_CONTAINER_PORT, vncBindHost, vncHostPort, vncUrl } from "./vnc"
 
 const STATE = process.env.KILO_LAB_STATE ?? "/state"
 const IDEA = "/opt/idea"
@@ -422,7 +422,7 @@ class Desktop {
       env,
     )
     this.spawn("openbox", ["openbox", "--sm-disable"], env)
-    this.spawn("noVNC", ["websockify", "--web=/usr/share/novnc", `0.0.0.0:${WEB}`, `127.0.0.1:${VNC}`], env)
+    this.spawn("noVNC", ["websockify", "--web=/usr/share/novnc", `${vncBindHost()}:${WEB}`, `127.0.0.1:${VNC}`], env)
     await Bun.sleep(300)
   }
 
@@ -566,6 +566,7 @@ type ConsentRun = {
   license: boolean
   artifacts?: string
   reason?: string
+  onBlocked?: (reason: string) => void
 }
 
 async function recordBlocked(
@@ -582,6 +583,7 @@ async function recordBlocked(
     log(`screenshot: ${path}`)
   }
   log(`consent blocked: ${reason}`)
+  input.onBlocked?.(reason)
   log(`noVNC: ${vncUrl(vncHostPort())}`)
   if (input.source === "matrix" && input.artifacts) {
     mkdirSync(input.artifacts, { recursive: true })
@@ -784,6 +786,33 @@ async function desktopCommand(options: Record<string, string>) {
   return 0
 }
 
+async function writeBlockedMatrixReport(input: {
+  driver: string
+  zsh: boolean
+  rest: string[]
+  artifacts: string
+  evidence: string
+  reason: string
+}) {
+  const child = Bun.spawn(["bun", input.driver, ...(input.zsh ? ["--zsh"] : []), ...input.rest], {
+    env: {
+      ...process.env,
+      KILO_LAB_STATE: STATE,
+      KILO_LAB_WORK: WORK,
+      KILO_LAB_IDEA: IDEA,
+      KILO_LAB_EVIDENCE: input.evidence,
+      KILO_LAB_ARTIFACTS: input.artifacts,
+      KILO_LAB_BLOCKED_DETAIL: input.reason,
+      KILO_LAB_BLOCKED_SCREENSHOT: join(input.artifacts, "first-run.png"),
+    },
+    cwd: join(WORK, "packages/kilo-jetbrains"),
+    stdout: "inherit",
+    stderr: "inherit",
+  })
+  const code = await child.exited
+  if (code !== 0) log(`Could not write blocked matrix report (driver exited ${code})`)
+}
+
 async function matrixCommand(options: Record<string, string>, rest: string[]) {
   const driver = join(WORK, "packages/kilo-jetbrains/script/managed-policy/docker/matrix.ts")
   check(existsSync(driver), `Missing matrix driver at ${driver}; mount the repository at ${WORK}`)
@@ -808,6 +837,8 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
     state: consentStatePresent(layout.home, layout.config, idea.build),
     auto,
   })
+  let blockedReason =
+    plan.action === "block" ? plan.reason : status.valid ? "Consent state files are missing" : status.reason
   if (plan.action !== "reuse") {
     log(
       plan.action === "accept"
@@ -825,8 +856,23 @@ async function matrixCommand(options: Record<string, string>, rest: string[]) {
       license,
       artifacts,
       reason: plan.action === "block" ? plan.reason : undefined,
+      onBlocked: (reason) => {
+        blockedReason = reason
+      },
     })
-    if (code !== 0) return code
+    if (code !== 0) {
+      if (code === 3) {
+        await writeBlockedMatrixReport({
+          driver,
+          zsh: options.zsh === "true",
+          rest,
+          artifacts,
+          evidence: layout.evidence,
+          reason: blockedReason,
+        })
+      }
+      return code
+    }
   }
   if (plan.action === "reuse" && auto)
     log(`Reusing consent marker for IDEA ${idea.version} (${idea.build}): ${layout.consent}`)
