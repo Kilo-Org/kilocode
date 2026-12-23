@@ -251,9 +251,15 @@ Open a finished session and tap **Continue** to copy its conversation into a new
 
 The CLI must support importing sessions. If it does not, the app explains why and disables **Start** rather than creating an empty session. An unavailable model or repository also prevents starting until you choose an available option.
 
+Importing into a connected CLI has account and organization restrictions:
+
+- The connected CLI must be signed in to the Kilo account that owns the source session. If it is signed out or signed in to another account, the import fails with an access error.
+- A connected CLI imports personal sessions only. Organization sessions cannot be cloned to a connected CLI and are rejected by the personal relay.
+- Cloning to a Cloud Agent keeps the source session's account scope. A personal session clones to your personal account even when an organization is selected, and an organization session clones only within its source organization.
+
 ### Forking a session from a message
 
-Long-press a message in a Cloud Agent or remote CLI session and select **Fork from here** to start a new session cut at that point. This uses the same Continue screen described above, so you choose the destination and the model.
+Long-press a message in a Cloud Agent or remote CLI session and select **Fork from here** to start a new session cut at that point. This uses the same Continue screen described above, so you choose the destination and the model. Forking follows the same account and organization restrictions as Continue.
 
 - **Assistant message** — the fork keeps the transcript up to and including that message.
 - **User message** — the fork cuts before that message and puts its text in the new composer.
