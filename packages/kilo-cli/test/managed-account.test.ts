@@ -515,6 +515,17 @@ test("unexpected organization lookup errors abort publication and revoke the new
   expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
 })
 
+test("the organization of a prompt is known at once while a sign-in waits for approval", async () => {
+  const { account, fake } = setup()
+  const authorization = await account.authorize("device", signal)
+  const pending = Symbol("pending")
+  const read = await Promise.race([account.verifiedOrganization(), Bun.sleep(500).then(() => pending)])
+  expect(read).toBeNull()
+  fake.gates[0]!.resolve()
+  await authorization.complete()
+  expect(await account.verifiedOrganization()).toBeNull()
+})
+
 test("device authorization persists the acquired grant before the profile wait, then publishes it", async () => {
   const { store, fake, account } = setup()
   const entered = fake.holdProfile()

@@ -43,7 +43,7 @@ import {
 import { createOrganizationActions, loginRecord } from "./managed-organization"
 import { createOrganizationAttempts } from "./managed-organization-attempt"
 import { createGatewayActions } from "./managed-gateway"
-import { verifiedOrganization } from "./managed-verified"
+import { createOrganizationReads } from "./managed-verified"
 import { createWindowScope } from "./managed-window"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
 import { OAuthError, SignInRefusedError, TransportError } from "./uts-transport"
@@ -84,6 +84,8 @@ export function createManagedAccount(
   let generation = 0
   let cached: CachedAccount | undefined
   let retryAt = 0
+  // The sign-in that holds the store until the user approves it; no account is active meanwhile.
+  let awaitingApproval = false
   let tail = Promise.resolve()
   // Window scope: this process's organization is the in-memory window policy (see managed-window.ts), bound to the
   // exact signed-in account; the shared store record is never rewritten by a window switch.
@@ -276,6 +278,7 @@ export function createManagedAccount(
     try {
       await store.write({ phase: "enrolling", key }, input.signal)
       enrolling = true
+      awaitingApproval = true
       const acquired = await oauth.acquire(
         input.flow === "loopback" ? "browser" : "device",
         key,
@@ -367,6 +370,8 @@ export function createManagedAccount(
       if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle", failure: detail(failed) }
       challenge.reject(failed)
       throw failed
+    } finally {
+      awaitingApproval = false
     }
   }
 
@@ -855,20 +860,15 @@ export function createManagedAccount(
     return { done: true, org: account.policy?.org ?? null }
   }
 
-  async function organization(): Promise<string | null> {
-    const signal = AbortSignal.timeout(10_000)
-    try {
-      for (let tries = 0; tries < 3; tries++) {
-        const found = await readOrganization(signal)
-        if (found.done) return found.org
-      }
-      const { oauth, record, meta } = await snapshot(signal)
-      if (meta.revoking || record?.phase !== "active" || meta.handle === null) return null
-      return activeAccount(oauth, record.grant, meta.handle, record.policy).policy?.org ?? null
-    } catch (error) {
-      throw normalize(error, signal)
-    }
-  }
+  const { organization, verifiedOrganization } = createOrganizationReads({
+    handle: () => local.handle(),
+    awaitingApproval: () => awaitingApproval,
+    readOrganization,
+    cachedFor,
+    snapshot,
+    policyOf: (oauth, record, handle) => activeAccount(oauth, record.grant, handle, record.policy).policy,
+    normalize,
+  })
 
   function revocationTargets(record: StoredAccountRecord | undefined) {
     if (!record || record.phase === "enrolling") return { refresh: undefined, policy: undefined, fence: false }
@@ -988,7 +988,7 @@ export function createManagedAccount(
     authorizeGateway,
     gatewayFetch,
     organization,
-    verifiedOrganization: verifiedOrganization({ handle: () => local.handle(), organization, cachedFor, snapshot }),
+    verifiedOrganization,
     organizations,
     ...createOrganizationAttempts(setOrganization, logout),
     policyToken,

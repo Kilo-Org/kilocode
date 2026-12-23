@@ -604,6 +604,25 @@ test("a verified organization read fails for an account that is being removed or
       store.record = undefined
     }),
   ).toEqual({ plain: null, verified: "store_unavailable" })
+  // A failed sign-out leaves a revoking record without the flag.
+  expect(
+    await read((store) =>
+      store.seed({ phase: "revoking", refresh: grant.refresh, policy: { ...grant, org } } as StoredAccountRecord),
+    ),
+  ).toEqual({ plain: null, verified: "revocation_pending" })
+})
+
+test("a verified organization read finds the organization of a record that was missing at first", async () => {
+  clearWindowEnv()
+  const org = randomUUID()
+  const grant = grantFor()
+  const fixture = setup()
+  fixture.store.seed({ phase: "active", grant, policy: { ...grant, org } })
+  const { store } = fixture
+  const original = store.read.bind(store)
+  let reads = 0
+  store.read = async (...args: Parameters<typeof original>) => (reads++ === 0 ? undefined : original(...args))
+  expect(await createManagedAccount(fixture.local).verifiedOrganization()).toBe(org)
 })
 
 test("a silent switch opens no browser and never revokes or journals the primary grant", async () => {
