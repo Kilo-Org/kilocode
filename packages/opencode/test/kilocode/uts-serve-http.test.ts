@@ -393,7 +393,6 @@ async function fenced() {
     expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
     for (const [path, method, payload] of [
       ["/auth/kilo", "PUT", { type: "api", key: "no-write" }],
-      ["/kilo/audio/transcriptions", "POST", { model: "test", input_audio: { data: "", format: "wav" } }],
       ["/kilo/modes", "GET"],
       ["/indexing/models", "GET"],
       ["/kilo/notifications", "GET"],
@@ -414,6 +413,10 @@ async function fenced() {
     expect((await authenticated("/kilo/cloud-sessions")).status).toBe(401)
     expect((await authenticated("/kilo/models/images")).status).toBe(401)
     expect((await authenticated("/kilo/models/transcriptions")).status).toBe(401)
+    expect(
+      (await authenticated("/kilo/audio/transcriptions", "POST", { model: "test", input_audio: { data: "", format: "wav" } }))
+        .status,
+    ).toBe(401)
     const cancel = await authenticated("/provider/kilo/oauth", "DELETE")
     expect(cancel.status).toBe(409)
     expect(await cancel.json()).toEqual({ error: "invalid_request" })
@@ -514,6 +517,143 @@ test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
     }
   },
   15_000,
+)
+
+test.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+  "managed audio transcription signs Gateway requests with the UTS account",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-http-transcription-"))
+    const dir =
+      process.platform === "darwin"
+        ? join(root, "Library", "Application Support", "kilo-uts")
+        : join(root, "data", "kilo-uts")
+    const sub = "transcription-fixture"
+    const sid = randomUUID()
+    const refresh =
+      "kilo_rt_" +
+      Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url")
+    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+      .privateKey.export({ type: "pkcs8", format: "der" })
+      .toString("base64url")
+    const profileScope = "kilo-api:profile.read"
+    const gatewayScope = "kilo-gateway:inference"
+    let refuse = true
+    let reject = false
+    const issued = new Set<string>()
+    let forwarded:
+      | { auth: string | null; org: string | null; feature: string | null; body: unknown }
+      | undefined
+    using gateway = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const { origin, pathname } = new URL(req.url)
+        const claims = {
+          iss: origin,
+          env: "development",
+          sub,
+          sid,
+          client_id: "kilo-cli",
+          exp: Math.floor(Date.now() / 1000) + 600,
+        }
+        switch (pathname) {
+          case "/introspect": {
+            const form = await req.formData()
+            return Response.json(
+              form.get("token") === refresh
+                ? { ...claims, active: true, token_type: "refresh_token", scope: profileScope }
+                : { active: false },
+            )
+          }
+          case "/token": {
+            const form = await req.formData()
+            const scope = form.get("scope")
+            const audience = scope === profileScope ? "kilo-api" : scope === gatewayScope ? "kilo-gateway" : undefined
+            if (
+              !audience ||
+              form.get("resource") !== `urn:kilo:service:${audience}` ||
+              form.get("refresh_token") !== refresh
+            )
+              return Response.json({ error: "invalid_target" }, { status: 400 })
+            if (scope === gatewayScope && refuse) return Response.json({ error: "invalid_scope" }, { status: 400 })
+            const access =
+              "eyJ9." +
+              Buffer.from(JSON.stringify({ ...claims, aud: audience, scope })).toString("base64url") +
+              ".c2ln"
+            if (scope === gatewayScope) issued.add(`Bearer ${access}`)
+            const token = { access_token: access, scope, expires_in: 600, token_type: "Bearer" }
+            return Response.json({ ...token, issued_tokens: [{ ...token, audience }] })
+          }
+          case "/api/profile":
+            return Response.json({ user: { id: sub, email: `${sub}@example.invalid`, name: null } })
+          case "/api/v1/audio/transcriptions": {
+            forwarded = {
+              auth: req.headers.get("authorization"),
+              org: req.headers.get("x-kilocode-organizationid"),
+              feature: req.headers.get("x-kilocode-feature"),
+              body: await req.json(),
+            }
+            if (!issued.has(forwarded.auth ?? "")) return new Response(null, { status: 401 })
+            if (reject) return Response.json({ error: "model_not_found" }, { status: 400 })
+            return Response.json({ text: "dictated prompt", usage: { total_tokens: 3 } })
+          }
+          default:
+            return new Response(null, { status: 404 })
+        }
+      },
+    })
+    let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined
+    try {
+      await withAccountStore(
+        dir,
+        "development",
+        async (store) => {
+          store.verify(sub)
+          await store.write({ phase: "active", grant: { sub, sid, key, refresh } })
+        },
+        undefined,
+        async () => ({ name: "file", factory: fileCredentials(dir) }),
+      )
+      child = serve(root, {
+        KILO_SERVER_PASSWORD: password,
+        KILO_CLI_UTS_DEV_ISSUER: gateway.url.origin,
+        KILO_CLI_UTS_DEV_PROFILE: gateway.url.origin + "/api/profile",
+        KILO_CLI_UTS_DEV_GATEWAY: new URL("/api/v1", gateway.url).href,
+        KILOCODE_FEATURE: "jetbrains-plugin",
+      })
+      const base = await listening(child.stdout)
+      const transcribe = (payload: object) =>
+        request(base, root, "/kilo/audio/transcriptions", "POST", payload, basic(password))
+      const payload = {
+        model: "speech/model",
+        input_audio: { data: Buffer.from("fixture audio").toString("base64"), format: "wav" },
+        prompt: "Kilo prompt",
+        language: "en",
+      }
+      const refused = await transcribe(payload)
+      expect(refused.status).toBe(401)
+      expect(forwarded).toBeUndefined()
+      refuse = false
+      const ok = await transcribe(payload)
+      expect(ok.status).toBe(200)
+      expect(await ok.json()).toEqual({ text: "dictated prompt", usage: { total_tokens: 3 } })
+      expect(forwarded?.auth).toMatch(/^Bearer eyJ/)
+      expect(issued.has(forwarded?.auth ?? "")).toBe(true)
+      expect(forwarded?.org).toBeNull()
+      expect(forwarded?.feature).toBe("jetbrains-plugin")
+      expect(forwarded?.body).toEqual(payload)
+      reject = true
+      const rejected = await transcribe(payload)
+      expect(rejected.status).toBe(400)
+      expect(await rejected.json()).toEqual({ error: "model_not_found" })
+    } finally {
+      child?.kill()
+      await child?.exited
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  20_000,
 )
 
 linux(

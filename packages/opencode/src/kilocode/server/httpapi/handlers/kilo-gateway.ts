@@ -1,5 +1,6 @@
 import {
   CloudSessionReadError,
+  buildKiloHeaders,
   decodeCloudSessionDiff,
   decodeCloudSessionExport,
   decodeCloudSessionResult,
@@ -8,7 +9,7 @@ import {
   normalizeCloudSessions,
 } from "@kilocode/kilo-gateway"
 import { Effect, Schema } from "effect"
-import { HttpServerRequest } from "effect/unstable/http"
+import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import {
@@ -18,7 +19,7 @@ import {
   CloudSessionInvalidResponse,
 } from "../groups/kilo-gateway"
 import { CloudSessionImportInProcess } from "../../import-cloud-session-in-process"
-import type { SessionReadRequest } from "@/kilocode/account/uts"
+import { AccountError, GatewayReauthorizationRequired, type SessionReadRequest } from "@/kilocode/account/uts"
 import { denyUnsupportedKiloOperation, managedAccountOperation } from "@/kilocode/account/http"
 import { serveAccount, accountFailure } from "@/kilocode/account/serve"
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer"
@@ -49,6 +50,18 @@ function readSessions(queries: readonly SessionReadRequest[]) {
   return managedAccountOperation((account, signal) => account.readSessions(queries, signal)).pipe(
     Effect.mapError((error) => error.error === "inactive" ? new HttpApiError.Unauthorized({}) : error),
   )
+}
+
+function transcriptionFailure(error: unknown) {
+  if (error instanceof GatewayReauthorizationRequired) return new HttpApiError.Unauthorized({})
+  if (!(error instanceof AccountError)) return new HttpApiError.BadRequest({})
+  if (error.reason === "inactive" || error.reason === "reconnect_required" || error.reason === "revocation_pending")
+    return new HttpApiError.Unauthorized({})
+  if (error.reason === "not_available_in_this_mode")
+    return new AccountUnavailable({ error: "not_available_in_this_mode" })
+  if (error.reason === "organization_access_blocked")
+    return new AccountContextError({ reason: "organization_access_blocked", message: error.message })
+  return new HttpApiError.BadRequest({})
 }
 
 function organizationFailure(error: unknown) {
@@ -246,14 +259,40 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       return yield* denyUnsupportedKiloOperation
     })
 
-    const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (_ctx: {
-      payload: typeof AudioTranscriptionsBody.Type
-    }) {
+    const notifications = Effect.fn("KiloGatewayHttpApi.notifications")(function* () {
       return yield* denyUnsupportedKiloOperation
     })
 
-    const notifications = Effect.fn("KiloGatewayHttpApi.notifications")(function* () {
-      return yield* denyUnsupportedKiloOperation
+    const audioTranscriptions = Effect.fn("KiloGatewayHttpApi.audioTranscriptions")(function* (ctx: {
+      payload: typeof AudioTranscriptionsBody.Type
+    }) {
+      const { state } = yield* Effect.promise(() => serveAccount.read())
+      if (state.state !== "signed_in" || state.version === undefined) {
+        if (state.state === "failed" && state.reason === "not_available_in_this_mode")
+          return yield* new AccountUnavailable({ error: "not_available_in_this_mode" })
+        return yield* new HttpApiError.Unauthorized({})
+      }
+      const version = state.version
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const signal = request.source instanceof Request ? request.source.signal : undefined
+      const response = yield* Effect.tryPromise({
+        try: () =>
+          serveAccount.gateway(version, `${gatewayBase()}/audio/transcriptions`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...buildKiloHeaders(),
+            },
+            ...(signal !== undefined && { signal }),
+            body: JSON.stringify(ctx.payload),
+          }),
+        catch: transcriptionFailure,
+      })
+      const text = yield* Effect.promise(() => response.text())
+      return HttpServerResponse.raw(text, {
+        status: response.status,
+        contentType: response.headers.get("Content-Type") ?? "application/json",
+      })
     })
 
     const organization = Effect.fn("KiloGatewayHttpApi.organization")(function* (ctx: {
