@@ -1,22 +1,22 @@
 diff --git a/lib/dir.js b/lib/dir.js
-index 9f8a6e2d92..e26466d2e8 100644
+index 9f8a6e2d92..a9d719c204 100644
 --- a/lib/dir.js
 +++ b/lib/dir.js
-@@ -78,8 +78,12 @@ class DirFetcher extends Fetcher {
+@@ -1,4 +1,5 @@
+ const { resolve } = require('node:path')
++const { Readable } = require('node:stream')
+ const packlist = require('npm-packlist')
+ const runScript = require('@npmcli/run-script')
+ const tar = require('tar')
+@@ -78,7 +79,7 @@ class DirFetcher extends Fetcher {
          }
          return packlist(this.tree, { path: this.resolved, prefix, workspaces })
        })
 -      .then(files => tar.c(tarCreateOptions(this.package), files)
--        .on('error', er => stream.emit('error', er)).pipe(stream))
-+      .then(async files => {
-+        for await (const chunk of tar.c(tarCreateOptions(this.package), files)) {
-+          stream.write(chunk)
-+        }
-+        stream.end()
-+      })
++      .then(files => Readable.fromWeb(tar.c(tarCreateOptions(this.package), files))
+         .on('error', er => stream.emit('error', er)).pipe(stream))
        .catch(er => stream.emit('error', er))
      return stream
-   }
 diff --git a/lib/fetcher.js b/lib/fetcher.js
 index 4cf9b1a5d7..9d4d42416f 100644
 --- a/lib/fetcher.js

@@ -210,7 +210,8 @@
       "undici": "^6.29.1"
     },
     "node-gyp": {
-      "undici": "^6.29.1"
+      ".": "^13.2.0",
+      "undici": "^8.12.3"
     },
     "@effect/platform-node": {
       "undici": "^8.12.3"
