@@ -5,7 +5,7 @@ import { KiloBranchNameRpc } from "@opencode/schema/kilocode/branch-name"
 import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import { createEmbeddedRoutes } from "@opencode/server/routes"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
-import { ACCOUNT_SESSION } from "@kilocode/kilo-plugin/gateway/session-scope"
+import { ORGANIZATION_SESSION, UNVERIFIED_SESSION } from "@kilocode/kilo-plugin/gateway/session-scope"
 import { Database } from "bun:sqlite"
 import { expect, spyOn, test } from "bun:test"
 import { Context, Effect, Layer, References } from "effect"
@@ -27,6 +27,7 @@ const signedIn: ManagedStatusSnapshot = {
   identity: "identity-one",
   organizationID: "00000000-0000-4000-8000-000000000001",
 }
+const personal: ManagedStatusSnapshot = { ...signedIn, organizationID: null }
 const free = { providerID: "kilo", id: "kilo-auto/free" }
 
 type Site = {
@@ -35,10 +36,10 @@ type Site = {
   respond: () => Response | Promise<Response>
 }
 
-const answer = () =>
+const answer = (content = "ok") =>
   new Response(
     [
-      { choices: [{ index: 0, delta: { role: "assistant", content: "ok" } }] },
+      { choices: [{ index: 0, delta: { role: "assistant", content } }] },
       { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } },
     ]
       .map((frame) => `data: ${JSON.stringify({ id: "fixture", model: free.id, ...frame })}\n\n`)
@@ -54,7 +55,7 @@ async function host(
   after?: (client: ReturnType<typeof OpenCode.make>, site: Site, directory: string) => Promise<void>,
 ) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-anonymous-session-"))
-  const site: Site = { account: input.account, turns: [], respond: answer }
+  const site: Site = { account: input.account, turns: [], respond: () => answer() }
   const gateway = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -138,7 +139,9 @@ async function host(
       site.account = input.restarted ?? site.account
       if (input.forget) {
         using database = new Database(path.join(directory, "sessions.sqlite"))
-        expect(database.run("DELETE FROM kv WHERE key LIKE '%:account%'").changes).toBeGreaterThan(0)
+        expect(
+          database.run("DELETE FROM kv WHERE key LIKE '%:history/%' OR key LIKE '%:organization/%'").changes,
+        ).toBeGreaterThan(0)
       }
       await start(after, true)
     }
@@ -160,7 +163,14 @@ const say = async (client: ReturnType<typeof OpenCode.make>, sessionID: string, 
 
 // A retry resolves the model again, so after an in-app switch it carries the identity of that moment.
 for (const [name, before, after, bearer, message] of [
-  ["signing out", signedIn, signedOut, "Bearer minted", ACCOUNT_SESSION],
+  ["signing out", signedIn, signedOut, "Bearer minted", ORGANIZATION_SESSION],
+  [
+    "signing out of a personal account",
+    personal,
+    signedOut,
+    "Bearer minted",
+    "changed while this message was being sent",
+  ],
   ["signing in", signedOut, signedIn, "Bearer anonymous", "changed while this message was being sent"],
 ] as const)
   test(`${name} during a request does not resend its prompt under the other identity`, async () => {
@@ -183,14 +193,14 @@ for (const [name, before, after, bearer, message] of [
       // The refused retry never reached the account, so an anonymous session is still one.
       if (before !== signedOut) return
       site.account = signedOut
-      site.respond = answer
+      site.respond = () => answer()
       await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
       await say(client, session.id, "Again")
       expect(site.turns).toEqual([bearer, bearer])
     })
   }, 60_000)
 
-test("a session that used an account is not sent anonymously by a wake-up, a prompt or a fork", async () => {
+test("an organization's session is not sent anonymously by a wake-up, a prompt or a fork", async () => {
   await host({ account: signedIn }, async (client, site, directory) => {
     const session = await client.session.create({ title: "Account", location: { directory }, model: free })
     await say(client, session.id, "Private prompt")
@@ -205,7 +215,7 @@ test("a session that used an account is not sent anonymously by a wake-up, a pro
     const fork = await client.session.fork({ sessionID: session.id })
     await say(client, fork.id, "Continue in a fork")
     expect(site.turns).toEqual(["Bearer minted"])
-    expect(await text(client, session.id)).toContain(ACCOUNT_SESSION)
+    expect(await text(client, session.id)).toContain(ORGANIZATION_SESSION)
 
     const fresh = await client.session.create({ title: "Fresh", location: { directory }, model: free })
     await say(client, fresh.id, "Hello")
@@ -219,34 +229,33 @@ test("a session that used an account is not sent anonymously by a wake-up, a pro
   })
 }, 60_000)
 
-for (const forget of [false, true])
-  test(`restart recovery does not resend an account's prompt after a sign-out${forget ? ", also without marks" : ""}`, async () => {
-    const state = { sessionID: "" }
-    await host(
-      { account: signedIn, restarted: signedOut, forget },
-      async (client, site, directory) => {
-        const session = await client.session.create({ title: "Restart", location: { directory }, model: free })
-        state.sessionID = session.id
-        const sent = Promise.withResolvers<void>()
-        site.respond = () => {
-          sent.resolve()
-          return new Promise<Response>(() => {})
-        }
-        await client.session.prompt({ sessionID: session.id, text: "Private prompt" })
-        await sent.promise
-      },
-      async (client, site) => {
-        site.respond = answer
-        // Recovery runs in the background.
-        for (let i = 0; i < 200 && !(await text(client, state.sessionID)).includes(ACCOUNT_SESSION); i++)
-          await Bun.sleep(25)
-        expect(await text(client, state.sessionID)).toContain(ACCOUNT_SESSION)
-        expect(site.turns).toEqual(["Bearer minted"])
-      },
-    )
-  }, 60_000)
+test("restart recovery does not resend an organization's prompt after a sign-out", async () => {
+  const state = { sessionID: "" }
+  await host(
+    { account: signedIn, restarted: signedOut },
+    async (client, site, directory) => {
+      const session = await client.session.create({ title: "Restart", location: { directory }, model: free })
+      state.sessionID = session.id
+      const sent = Promise.withResolvers<void>()
+      site.respond = () => {
+        sent.resolve()
+        return new Promise<Response>(() => {})
+      }
+      await client.session.prompt({ sessionID: session.id, text: "Private prompt" })
+      await sent.promise
+    },
+    async (client, site) => {
+      site.respond = () => answer()
+      // Recovery runs in the background.
+      for (let i = 0; i < 200 && !(await text(client, state.sessionID)).includes(ORGANIZATION_SESSION); i++)
+        await Bun.sleep(25)
+      expect(await text(client, state.sessionID)).toContain(ORGANIZATION_SESSION)
+      expect(site.turns).toEqual(["Bearer minted"])
+    },
+  )
+}, 60_000)
 
-test("recaps and branch names of an account's session are not generated anonymously", async () => {
+test("recaps and branch names of an organization's session are not generated anonymously", async () => {
   await host({ account: signedIn }, async (client, site, directory) => {
     const session = await client.session.create({ title: "Derived", location: { directory }, model: free })
     await say(client, session.id, "Private prompt")
@@ -259,8 +268,8 @@ test("recaps and branch names of an account's session are not generated anonymou
     expect(site.turns).toEqual(["Bearer minted", "Bearer minted", "Bearer minted"])
     site.account = signedOut
     await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, options)
-    await recap().catch(() => {})
-    await branch().catch(() => {})
+    expect(await recap()).toBeNull()
+    expect(await branch()).toEqual({ branch: null })
     expect(site.turns).toEqual(["Bearer minted", "Bearer minted", "Bearer minted"])
   })
 }, 60_000)
@@ -287,12 +296,12 @@ test("a fork keeps the scope of its source after the source is deleted", async (
   })
 }, 60_000)
 
-// The first host runs before the marks exist: `forget` removes them, as for a database of an earlier version.
+// `forget` removes the records after the first host, as for an imported session or one of an earlier version.
 for (const [name, respond] of [
-  ["answered", answer],
+  ["answered", () => answer()],
   ["failed", () => Response.json({ error: { message: "Bad request" } }, { status: 400 })],
 ] as const)
-  test(`a session from before the marks with one ${name} request counts as an account's`, async () => {
+  test(`an unrecorded session with one ${name} request is not sent anonymously`, async () => {
     const state = { sessionID: "" }
     await host(
       { account: signedIn, restarted: signedOut, forget: true },
@@ -303,23 +312,68 @@ for (const [name, respond] of [
         await say(client, session.id, "Private prompt")
       },
       async (client, site) => {
-        site.respond = answer
+        site.respond = () => answer()
         // A new child must not vouch for its parent.
         const child = await client.session.create({ parentID: state.sessionID, model: free })
         await say(client, child.id, "Child prompt")
         await say(client, state.sessionID, "Continue")
         expect(site.turns).toEqual(["Bearer minted"])
-        expect(await text(client, state.sessionID)).toContain(ACCOUNT_SESSION)
+        expect(await text(client, state.sessionID)).toContain(UNVERIFIED_SESSION)
       },
     )
   }, 60_000)
+
+test("a personal session, its wake-ups and forks continue anonymously after a sign-out", async () => {
+  await host({ account: personal }, async (client, site, directory) => {
+    const session = await client.session.create({ title: "Personal", location: { directory }, model: free })
+    await say(client, session.id, "Hello")
+    site.account = signedOut
+    await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+    await client.session.synthetic({ sessionID: session.id, text: "Background work finished" })
+    await client.session.wait({ sessionID: session.id })
+    await say(client, session.id, "Continue")
+    const fork = await client.session.fork({ sessionID: session.id })
+    await say(client, fork.id, "Continue in a fork")
+    expect(site.turns).toEqual(["Bearer minted", "Bearer anonymous", "Bearer anonymous", "Bearer anonymous"])
+  })
+}, 60_000)
+
+test("a session belongs to the organization its subagent used", async () => {
+  await host({ account: signedIn }, async (client, site, directory) => {
+    const parent = await client.session.create({ title: "Parent", location: { directory }, model: free })
+    const child = await client.session.create({ parentID: parent.id, model: free })
+    await say(client, child.id, "Child prompt")
+    site.account = signedOut
+    await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+    await say(client, parent.id, "Continue")
+    expect(site.turns).toEqual(["Bearer minted"])
+    expect(await text(client, parent.id)).toContain(ORGANIZATION_SESSION)
+  })
+}, 60_000)
+
+test("a new session still works anonymously after a first prompt that was never sent", async () => {
+  await host({ account: signedOut }, async (client, site, directory) => {
+    const session = await client.session.create({ title: "Retry", location: { directory }, model: free })
+    site.account = { state: "pending", organizationID: null }
+    await say(client, session.id, "Hello")
+    expect(site.turns).toEqual([])
+    site.account = signedOut
+    await client.rpc(KiloGatewayRpc.Definition)["catalog.status"]({}, { location: { directory } })
+    await say(client, session.id, "Hello again")
+    expect(site.turns).toEqual(["Bearer anonymous"])
+  })
+}, 60_000)
 
 test("an anonymous session continues after a compaction", async () => {
   await host({ account: signedOut }, async (client, site, directory) => {
     const session = await client.session.create({ title: "Compacted", location: { directory }, model: free })
     await say(client, session.id, "Hello")
+    site.respond = () => answer("## Objective\nKeep testing.\n\n## Next Move\n1. Continue.")
     await client.session.compact({ sessionID: session.id })
     await client.session.wait({ sessionID: session.id })
+    expect(await client.session.context({ sessionID: session.id })).toContainEqual(
+      expect.objectContaining({ type: "compaction", status: "completed" }),
+    )
     const sent = site.turns.length
     await say(client, session.id, "Continue")
     expect(site.turns).toEqual(Array(sent + 1).fill("Bearer anonymous"))

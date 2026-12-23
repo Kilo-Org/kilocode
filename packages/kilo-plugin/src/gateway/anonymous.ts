@@ -61,8 +61,8 @@ export function organizationRequired(
 
 /**
  * Core resolves the model again for every retry and continuing step, and the new model carries the identity of that
- * moment. Remember who a session's execution started as, so signing in midway does not resend an anonymous prompt
- * under the account; `sessionScope` durably guards the other direction. Requests outside an execution, such as a new
+ * moment. Remember who a session's execution started as, so signing in or out midway does not resend its
+ * prompt across the anonymous boundary; `sessionScope` durably guards organization sessions. Requests outside an execution, such as a new
  * title, are decisions of their own.
  */
 export const executionFence = Effect.fnUntraced(function* (events: EventDomain) {

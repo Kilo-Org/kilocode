@@ -315,6 +315,26 @@ scenario("a project can reset the organization of the global config", {}, (site)
   }),
 )
 
+scenario("image generation needs an account", {}, (site) =>
+  Effect.gen(function* () {
+    const { rpc, host, models } = yield* site.start
+    yield* rpc.models({})
+    const stamp = (yield* models.get(kilo, Model.ID.make("kilo-auto/free")))?.settings?.[ACCOUNT_VERSION_SETTING]
+    const exit = yield* ManagedGatewaySend.send(
+      {
+        location: host.location,
+        ref: Model.Ref.make({ providerID: kilo, id: Model.ID.make("kilo-auto/free") }),
+        outboundModelID: "kilo-auto/free",
+        media: "image",
+        accountVersion: String(stamp),
+      },
+      new Request(`${site.server.url.origin}/api/v1/chat/completions`, { method: "POST", body: "{}" }),
+    ).pipe(Effect.exit)
+    expect(Exit.isFailure(exit) && String(exit.cause)).toContain("Sign in to Kilo to generate images")
+    expect(site.state.turns).toEqual([])
+  }),
+)
+
 scenario("refuses an anonymous turn that a model or variant binds to an organization", {}, (site) =>
   Effect.gen(function* () {
     const { rpc, send } = yield* site.start
