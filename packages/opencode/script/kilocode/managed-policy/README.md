@@ -56,7 +56,7 @@ Options:
 - `--artifacts <dir>`: store this run's output under `<dir>/policy-<id>/` instead of the default `packages/opencode/.artifacts/policy-<id>/`.
 - `--platform <value>`: override the Linux build/Docker target (`linux/arm64` or `linux/amd64`; `linux-arm64`, `linux-x64`, `arm64`, `x64` aliases accepted).
 - `--help`, `-h`: print usage, flags, selector syntax, and exit codes.
-- Selectors (bare or after `--`) match exact IDs, group names (`CFG`, `BIN`, `TOOL`, `SHELL`, `KEYS`, `MCP`, `CUSTOM`, `RELOAD`) or prefixes ending in `-`. Unknown selectors fail before any Docker/build work.
+- Selectors (bare or after `--`) match exact IDs, group names (`CFG`, `BIN`, `TOOL`, `SHELL`, `KEYS`, `MCP`, `CUSTOM`, `CUSTOMER`, `RELOAD`) or prefixes ending in `-`. Unknown selectors fail before any Docker/build work.
 
 The runner uses the shared exit codes: `0` passed or not-applicable, `1` failed/unavailable/blocked cases (or cleanup failure), `2` usage or setup error (bad flags/selectors, Docker unavailable, build/bundle failure, missing `--no-build` binary), and `130` interrupted by SIGINT/SIGTERM after container cleanup. CLI output prints the resolved selector, Docker image state, artifact directory, report path, and counts. All artifacts stay gitignored under `<artifacts>/policy-<id>/`:
 

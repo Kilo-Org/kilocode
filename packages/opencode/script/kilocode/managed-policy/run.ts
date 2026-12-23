@@ -66,7 +66,7 @@ export function usage() {
     "  --platform <value> Linux target: linux/arm64|linux/amd64 (also linux-arm64|linux-x64, arm64|x64)",
     "  --help, -h         Show this help",
     "",
-    "Selectors match exact scenario IDs, group names (CFG, BIN, TOOL, SHELL, KEYS, MCP, CUSTOM, RELOAD),",
+    "Selectors match exact scenario IDs, group names (CFG, BIN, TOOL, SHELL, KEYS, MCP, CUSTOM, CUSTOMER, RELOAD),",
     "or ID prefixes ending in '-' (for example BIN-04-). With no selectors the full 106-case Bash",
     "matrix runs. Use '--' to separate selectors from options.",
     "",
