@@ -30,7 +30,7 @@ An OpenAI API key uses your OpenAI Platform billing account, not your ChatGPT su
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add OpenAI and enter your API key.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -68,5 +68,6 @@ Then set your default model:
 
 ## Tips and Notes
 
+- **ChatGPT/Codex sign-in:** OpenAI limits how much instruction text you can send through the direct ChatGPT/Codex connection. If you see `Invalid 'instructions': string too long`, see [how to reduce instructions from custom agents, rules, and MCP servers](/docs/ai-providers/openai-chatgpt-plus-pro#troubleshooting).
 - **Pricing:** Refer to the [OpenAI Pricing](https://openai.com/pricing) page for details on model costs.
 - **Azure OpenAI Service:** Use Kilo Code's native `azure` provider for Azure OpenAI, especially GPT-5 deployments. Do not configure Azure GPT-5 through a generic [OpenAI-compatible](/docs/ai-providers/openai-compatible) custom provider.

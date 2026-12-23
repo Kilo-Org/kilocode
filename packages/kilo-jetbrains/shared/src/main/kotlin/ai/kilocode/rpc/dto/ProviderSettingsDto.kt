@@ -14,6 +14,7 @@ data class ProviderSettingsDto(
     val disabledScopes: Map<String, List<String>> = emptyMap(),
     val enabledScopes: Map<String, List<String>> = emptyMap(),
     val errors: List<LoadErrorDto> = emptyList(),
+    val policy: PolicyDto = PolicyDto(),
 )
 
 @Serializable
@@ -82,6 +83,14 @@ data class ProviderOAuthCallbackDto(
     val providerId: String,
     val method: String,
     val code: String? = null,
+    /** Managed CLI attempt to complete exactly; null for the legacy flow. */
+    val attemptID: String? = null,
+)
+
+@Serializable
+data class ProviderOAuthCancelDto(
+    val directory: String,
+    val attemptID: String,
 )
 
 @Serializable
@@ -90,6 +99,8 @@ data class ProviderOAuthReadyDto(
     val method: String = "auto",
     val instructions: String? = null,
     val error: String? = null,
+    /** Managed CLI attempt to cancel or complete exactly; null for the legacy flow. */
+    val attemptID: String? = null,
 )
 
 @Serializable
@@ -145,6 +156,8 @@ data class CustomModelFetchResultDto(
     val models: List<String> = emptyList(),
     val error: String? = null,
     val envMissing: Boolean = false,
+    /** The policy that blocked the request, if any. */
+    val policy: PolicyDto? = null,
 )
 
 @Serializable

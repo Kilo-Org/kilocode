@@ -1,7 +1,7 @@
 // Triage automation for community (non-maintainer) pull requests and issues.
 //
 //   label  Runs on PR/issue events (community-label.yml). Adds `community`,
-//          `needs-triage` and `area:*` labels.
+//          `needs-triage` and `area:*` labels. Uses public data only.
 //   sweep  Runs twice a week (community-sweep.yml). Derives each community PR's
 //          state, syncs status labels, closes stale ones and writes the digest.
 //
@@ -11,13 +11,13 @@ import { appendFileSync } from "node:fs"
 
 export const DAY = 24 * 60 * 60 * 1000
 export const WAIT_DAYS = 14
+
 const LIMIT = 15
 
 export const label = {
   community: "community",
   triage: "needs-triage",
   awaiting: "awaiting-contributor",
-  high: "high-value",
   keep: "keep-open",
   first: "first-time-contributor",
   quick: "quick-win",
@@ -86,8 +86,7 @@ export const labels = [
   { name: label.community, color: "0e8a16", description: "Opened by someone outside the Kilo team" },
   { name: label.triage, color: "fbca04", description: "Waiting for a maintainer to look" },
   { name: label.awaiting, color: "d4c5f9", description: "Waiting for the contributor to reply" },
-  { name: label.high, color: "5319e7", description: "We want this change. Never auto-closed. Set by hand." },
-  { name: label.keep, color: "bfdadc", description: "Never auto-close this PR. Set by hand." },
+  { name: label.keep, color: "bfdadc", description: "Never auto-closed. The team may adopt it. Set by hand." },
   { name: label.first, color: "fef2c0", description: "First contribution to this repo. Say hello!" },
   { name: label.quick, color: "bfd4f2", description: "Small, low-risk change. Quick to review." },
   ...priorities,
@@ -233,7 +232,7 @@ export type State =
   | { state: "awaiting"; since: number; days: number }
 
 // A hand-set label means a maintainer already looked at the PR.
-const triaged = (tags: string[]) => tags.includes(label.high) || tags.includes(label.keep)
+const triaged = (tags: string[]) => tags.includes(label.keep)
 
 // Whose turn it is. The latest maintainer reaction decides, unless the author
 // answered (comment, review reply or new commit) after it.
@@ -271,7 +270,6 @@ export type Row = {
   state: State
   failing: boolean
   adopt: boolean
-  closed: boolean
   first: boolean
   quick?: Quick
 }
@@ -287,7 +285,7 @@ export function parts(rows: Row[], mode: "md" | "slack", repo: string, now: numb
   }
   const age = (row: Row) => Math.floor((now - row.created) / DAY)
   const bold = (text: string) => (mode === "md" ? `**${text}**` : `*${text}*`)
-  const open = rows.filter((row) => !row.closed)
+  const open = rows
   const found: { short: string; count: number; text: string }[] = []
   const section = (name: string, short: string, list: Row[], note: (row: Row) => string) => {
     if (list.length === 0) return
@@ -301,7 +299,7 @@ export function parts(rows: Row[], mode: "md" | "slack", repo: string, now: numb
   const ci = (row: Row) => `${row.first ? ", first-time contributor" : ""}${row.failing ? ", CI failing" : ""}`
 
   section(
-    "Adopt: high-value, no reply in 14 days",
+    "Adopt: keep-open, no reply in 14 days",
     "Adopt",
     open.filter((row) => row.adopt),
     (row) => `${awaiting(row)?.days}d silent`,
@@ -325,13 +323,7 @@ export function parts(rows: Row[], mode: "md" | "slack", repo: string, now: numb
     "Waiting for contributor",
     "Waiting",
     state("awaiting").sort((a, b) => (awaiting(b)?.days ?? 0) - (awaiting(a)?.days ?? 0)),
-    (row) => `${awaiting(row)?.days}d of ${WAIT_DAYS}${ci(row)}`,
-  )
-  section(
-    "Closed in this run",
-    "Closed",
-    rows.filter((row) => row.closed),
-    () => `no reply in ${WAIT_DAYS} days`,
+    (row) => `${awaiting(row)?.days}d waiting${ci(row)}`,
   )
 
   const firsts = open.filter((row) => row.first).length
@@ -403,7 +395,7 @@ const trusted = new Set(["OWNER", "MEMBER", "COLLABORATOR"])
 
 // Logins that count as maintainers although they are not in the org: bot and
 // agent accounts, and people outside the org. The file is shared with other
-// tools. Org members are found with the member token, not listed here.
+// tools. Org members are found by the sweep with the member token, not listed here.
 export function parse(data: unknown) {
   const list = (data as { logins?: unknown } | null)?.logins
   const valid = (item: unknown) => typeof item === "string" && /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(item)
@@ -418,6 +410,13 @@ const listed = () =>
     .json()
     .then(parse))
 const cache = new Map<string, boolean>()
+
+// Maintainer by public data: what GitHub shows on the item, or the shared list.
+// The label job decides with this alone. GitHub shows private org members as
+// plain contributors here, so the sweep corrects them later.
+export function known(login: string, assoc: string, list: Set<string>) {
+  return trusted.has(assoc) || list.has(login.toLowerCase())
+}
 
 async function api(path: string, init?: RequestInit & { token?: string; ok?: number[] }) {
   const res = await fetch(`https://api.github.com${path}`, {
@@ -434,18 +433,18 @@ async function api(path: string, init?: RequestInit & { token?: string; ok?: num
 }
 
 // Without MEMBER_TOKEN every private org member looks like a community author.
-// Fail the run, so a missing secret is seen at once and does not label team PRs.
+// Fail the sweep, so a missing token is seen at once and team PRs keep no
+// community labels.
 export function needMember(value: string | undefined) {
   if (!value)
-    throw new Error(
-      "COMMUNITY_TRIAGE_MEMBER_TOKEN is not set. Without it, private org members are labeled as community authors.",
-    )
+    throw new Error("MEMBER_TOKEN is not set. Without it, private org members are labeled as community authors.")
 }
 
-// GITHUB_TOKEN cannot see private org members, so they show up as plain
-// contributors. MEMBER_TOKEN (read:org) fixes that.
+// Sweep only. GITHUB_TOKEN cannot see private org members, so they show up as
+// plain contributors. MEMBER_TOKEN (a Kilo Maintainer app token with
+// members: read) fixes that.
 async function maintainer(login: string, assoc: string) {
-  if (trusted.has(assoc) || (await listed()).has(login.toLowerCase())) return true
+  if (known(login, assoc, await listed())) return true
   const key = login.toLowerCase()
   const hit = cache.get(key)
   if (hit !== undefined) return hit
@@ -500,9 +499,6 @@ const drop = (num: number, list: string[]) =>
       api(`/repos/${repo}/issues/${num}/labels/${encodeURIComponent(item)}`, { method: "DELETE", ok: [404] }),
     ),
   )
-const comment = (num: number, body: string) =>
-  api(`/repos/${repo}/issues/${num}/comments`, { method: "POST", body: JSON.stringify({ body }) })
-
 async function files(num: number) {
   const out: string[] = []
   for (let page = 1; ; page++) {
@@ -514,8 +510,10 @@ async function files(num: number) {
   }
 }
 
-async function onevent() {
-  needMember(process.env.MEMBER_TOKEN)
+// Public data only: this job runs on fork PRs and issues and holds no org
+// credential. A private org member is labeled as community here, and the
+// next sweep removes the labels from their open PR or issue.
+export async function onevent() {
   const event = await Bun.file(process.env.GITHUB_EVENT_PATH!).json()
   const pr = event.pull_request
   const item = pr ?? event.issue
@@ -524,7 +522,7 @@ async function onevent() {
 
   // A reopened PR may already be triaged. The sweep decides its status.
   const fresh = event.action === "opened"
-  const community = !(await maintainer(login, item.author_association))
+  const community = !known(login, item.author_association, await listed())
   const tags = new Set<string>()
   if (community) tags.add(label.community)
   if (community && fresh) tags.add(label.triage)
@@ -547,6 +545,47 @@ async function onevent() {
   await add(item.number, next)
 }
 
+type Issue = {
+  number: number
+  user: { login: string; type: string } | null
+  author_association: string
+  labels: { name: string }[]
+  pull_request?: unknown
+}
+
+const ISSUE_PAGES = 10
+
+// Open issues labeled community whose author is a maintainer after all, such
+// as a private org member labeled by the label job. Same cleanup as for PRs.
+export async function sweepIssues() {
+  needMember(process.env.MEMBER_TOKEN)
+  // Read every page first: removing the label shifts later pages.
+  const issues: Issue[] = []
+  for (let page = 1; ; page++) {
+    const list: Issue[] = await (
+      await api(`/repos/${repo}/issues?state=open&labels=${label.community}&per_page=100&page=${page}`)
+    ).json()
+    issues.push(...list)
+    if (list.length < 100) break
+    if (page === ISSUE_PAGES) {
+      warn(
+        "Issue sweep stopped",
+        `read ${ISSUE_PAGES * 100} open community issues, the limit; the rest were not checked`,
+      )
+      break
+    }
+  }
+  for (const issue of issues) {
+    const login = issue.user?.login
+    // The issues API lists PRs too. The PR pass handles them.
+    if (issue.pull_request || !login || issue.user?.type === "Bot" || bots(login)) continue
+    if (!(await maintainer(login, issue.author_association))) continue
+    const wrong = cleanup(issue.labels.map((l) => l.name))
+    console.log(`#${issue.number} maintainer issue, removing [${wrong}]`)
+    await drop(issue.number, wrong)
+  }
+}
+
 type Actor = { login: string; __typename: string } | null
 type Node = { createdAt: string; authorAssociation: string; author: Actor; state?: string }
 type Pull = {
@@ -566,26 +605,6 @@ type Pull = {
   comments: { totalCount: number; nodes: Node[] }
   reviews: { totalCount: number; nodes: Node[] }
   reviewThreads: { totalCount: number; nodes: { comments: { nodes: Node[] } }[] }
-}
-
-type Reply = { user: { login: string } | null; created_at?: string; submitted_at?: string }
-
-// The query reads only the latest comments, reviews and replies. Before a PR
-// is closed or adopted, ask the API for everything since the maintainer's
-// last reaction, so a reply outside that window cannot be missed.
-async function replied(num: number, login: string, since: number) {
-  const iso = new Date(since).toISOString()
-  const get = async (path: string): Promise<Reply[]> => (await api(`/repos/${repo}/${path}`)).json()
-  const mine = (list: Reply[]) =>
-    list.some((x) => x.user?.login === login && Date.parse(x.created_at ?? x.submitted_at ?? "") > since)
-  if (mine(await get(`issues/${num}/comments?since=${iso}&per_page=100`))) return true
-  if (mine(await get(`pulls/${num}/comments?since=${iso}&per_page=100`))) return true
-  for (let page = 1; page <= 5; page++) {
-    const list = await get(`pulls/${num}/reviews?per_page=100&page=${page}`)
-    if (mine(list)) return true
-    if (list.length < 100) return false
-  }
-  return false
 }
 
 const query = `
@@ -631,9 +650,6 @@ async function quick(pr: Pull, ready: boolean) {
 async function sweep() {
   needMember(process.env.MEMBER_TOKEN)
   const now = Date.now()
-  const enabled = process.env.CLOSE_ENABLED === "true"
-  const cap = Number(process.env.MAX_COMMENTS ?? 20)
-  let spent = 0
   await ensure()
 
   const prs: Pull[] = []
@@ -689,12 +705,7 @@ async function sweep() {
       pr.reviews.totalCount > pr.reviews.nodes.length ||
       pr.reviewThreads.totalCount > pr.reviewThreads.nodes.length
     const first = classify(events, tags, now)
-    const state: State =
-      first.state === "triage" && cut
-        ? { state: "review" }
-        : first.state === "awaiting" && first.days >= WAIT_DAYS && (await replied(pr.number, login, first.since))
-          ? { state: "review" }
-          : first
+    const state: State = first.state === "triage" && cut ? { state: "review" } : first
     const failing = ["FAILURE", "ERROR"].includes(commit?.statusCheckRollup?.state ?? "")
     const plan = decide(tags, state)
     const more = [...(tags.includes(label.community) ? [] : [label.community])]
@@ -722,39 +733,17 @@ async function sweep() {
       state,
       failing,
       adopt: false,
-      closed: false,
       first: newcomer(pr.authorAssociation),
       quick: kind,
     }
 
-    if (state.state === "awaiting" && state.days >= WAIT_DAYS) {
-      if (tags.includes(label.high)) {
-        row.adopt = true
-      } else if (!tags.includes(label.keep)) {
-        if (!enabled) console.log(`[dry-run] would close #${pr.number} (${state.days}d without reply)`)
-        else if (spent < cap) {
-          spent++
-          await comment(
-            pr.number,
-            `Closing this pull request because a maintainer asked for changes on ${new Date(state.since).toISOString().slice(0, 10)} and we have not heard back in ${WAIT_DAYS} days. Feel free to reopen it when you have updates, or open a new one.`,
-          )
-          await api(`/repos/${repo}/pulls/${pr.number}`, { method: "PATCH", body: JSON.stringify({ state: "closed" }) })
-          row.closed = true
-          console.log(`closed #${pr.number}`)
-        }
-      }
-    } else if (state.state === "awaiting" && plan.add.includes(label.awaiting) && enabled && spent < cap) {
-      spent++
-      const due = new Date(state.since + WAIT_DAYS * DAY).toISOString().slice(0, 10)
-      await comment(
-        pr.number,
-        `Thanks for the contribution! A maintainer left feedback and is waiting for your reply. If we do not hear back by ${due}, this pull request will be closed. Push a fix or leave a comment to keep it open.`,
-      )
-    }
+    // A kept PR whose contributor stayed silent is for the team to adopt or let go.
+    // The sweep closes nothing. kilo-auto-close.yml is the only closer.
+    if (state.state === "awaiting" && state.days >= WAIT_DAYS && tags.includes(label.keep)) row.adopt = true
 
     console.log(`#${pr.number} ${state.state} +[${[...plan.add, ...more]}] -[${plan.remove}]`)
     await add(pr.number, [...plan.add, ...more])
-    await drop(pr.number, row.closed ? [] : plan.remove)
+    await drop(pr.number, plan.remove)
     rows.push(row)
   }
 
@@ -778,6 +767,12 @@ async function sweep() {
     }
   }
   console.log(digest(rows, "md", repo, now, Infinity))
+  // Last, so a failure here cannot cost the digest or the Slack post.
+  try {
+    await sweepIssues()
+  } catch (err) {
+    warn("Issue sweep failed", err)
+  }
 }
 
 if (import.meta.main) {

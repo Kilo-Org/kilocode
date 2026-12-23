@@ -95,14 +95,14 @@ kilo plugin my-plugin --global
 kilo plugin my-plugin --force
 ```
 
-The command resolves the package, reads its `package.json` for plugin entrypoints, and writes the entry into the appropriate config file (`.kilo/opencode.jsonc` / `.kilo/tui.jsonc` for local installs, or `~/.config/kilo/opencode.jsonc` / `~/.config/kilo/tui.jsonc` for `--global`) while preserving JSONC comments.
+The command resolves the package, reads its `package.json` for plugin entrypoints, and writes the entry into the appropriate config file (`.kilo/opencode.json` / `.kilo/tui.json` for local installs, or `~/.config/kilo/opencode.json` / `~/.config/kilo/tui.json` for `--global`). It checks for `${name}.json` first and uses an existing `${name}.jsonc` file as a fallback; when neither file exists, it creates the `.json` file. Existing JSONC comments are preserved.
 
 ### How plugins are installed
 
-- **npm plugins** are installed automatically at startup using Bun. Packages and their dependencies are cached under `packages/` in the current CLI XDG cache directory (`~/.cache/opencode/packages/` by default, or `$XDG_CACHE_HOME/opencode/packages/` when `XDG_CACHE_HOME` is set).
-- **Pinned npm versions** like `my-plugin@1.2.3` install that exact version and do not check for newer registry versions. Bare package names resolve to `latest` and can refresh when the cached copy becomes stale.
-- **Install scripts are disabled** for npm plugins. Kilo installs packages with lifecycle scripts such as `install` and `postinstall` blocked.
-- **Local plugins** are loaded directly from the plugin directory. If your plugin imports external packages, add a `package.json` to your config directory (see [Dependencies](#dependencies)) — Kilo runs `bun install` on startup so imports resolve.
+- **npm plugins** are installed automatically at startup. Packages and their dependencies are cached under `packages/` in the Kilo XDG cache directory (`~/.cache/kilo/packages/` by default, or `$XDG_CACHE_HOME/kilo/packages/` when `XDG_CACHE_HOME` is set).
+- **Pinned npm versions** like `my-plugin@1.2.3` install that exact version and do not check for newer registry versions. Bare package names resolve to `latest`.
+- **Install scripts are disabled** for npm plugins. Kilo installs packages with npm's Arborist resolver, with lifecycle scripts such as `install` and `postinstall` blocked.
+- **Local plugins** are loaded directly from the plugin directory. If your plugin imports external packages, add a `package.json` to your config directory (see [Dependencies](#dependencies)) — the same npm-based installer runs at startup so imports resolve.
 
 ### Load order
 
@@ -296,7 +296,7 @@ Local plugins and custom tools can use external npm packages. Add a `package.jso
 }
 ```
 
-Kilo runs `bun install` at startup so your plugins can import the packages:
+The same npm-based installer runs at startup so your plugins can import the packages:
 
 ```ts
 // .kilo/plugin/escape-bash.ts
@@ -628,9 +628,9 @@ Host slots include `home_prompt_right`, `session_prompt`, `session_prompt_right`
 
 - **Package installed but not active in one runtime** — make sure the package exposes the matching entrypoint. Server plugins need `exports["./server"]` or `main`; TUI plugins need `exports["./tui"]` or valid `oc-themes`. Packages that only support the other runtime are skipped with a warning instead of causing a fatal load error.
 
-- **Local plugin can't find an npm import** — add a `package.json` in the config directory so `bun install` picks up the dependency (see [Dependencies](#dependencies)).
-- **Plugin loads in dev but not in CI** — verify `KILO_PURE` is not set, and that npm-installed plugins are cached under `packages/` in the current CLI XDG cache directory (`~/.cache/opencode/packages/` by default, or `$XDG_CACHE_HOME/opencode/packages/` when `XDG_CACHE_HOME` is set). Run with `--log-level DEBUG` to see install output.
-- **Reset the plugin cache** — delete the plugin package folder under the CLI's `packages/` cache directory (or the `node_modules` cache under your config directory) and restart Kilo.
+- **Local plugin can't find an npm import** — add a `package.json` in the config directory so the installer picks up the dependency (see [Dependencies](#dependencies)).
+- **Plugin loads in dev but not in CI** — verify `KILO_PURE` is not set, and that npm-installed plugins are cached under `packages/` in the Kilo XDG cache directory (`~/.cache/kilo/packages/` by default, or `$XDG_CACHE_HOME/kilo/packages/` when `XDG_CACHE_HOME` is set). Run with `--log-level DEBUG` to see install output.
+- **Reset the plugin cache** — delete the plugin package folder under `~/.cache/kilo/packages/` (or `$XDG_CACHE_HOME/kilo/packages/`) or the `node_modules` cache under your config directory, then restart Kilo.
 
 ---
 

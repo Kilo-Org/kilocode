@@ -48,8 +48,8 @@ type Definition = {
 const DEFAULT_TIMEOUT = 30_000
 
 /**
- * How long to wait for the worker to announce itself. Overridable so the release PTY smoke can
- * fail faster than its own silence watchdog. Read per client so a caller can set it at startup.
+ * How long to wait for the worker to announce itself. Read per client so tests can
+ * exercise the failure path without waiting for the production deadline.
  * A malformed override falls back to the default: `Number("")` is 0 and `Number("x")` is NaN,
  * and either would fire the bound on the next tick and fail every call at startup.
  */

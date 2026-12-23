@@ -58,7 +58,7 @@ This returns model information including pricing, context window, and supported 
 
 Several models are available at no cost, subject to rate limits. Availability changes; check the [live model catalog](https://kilo.ai/models) for current free options and model IDs.
 
-Free models are available to both authenticated and anonymous users. Anonymous users are rate-limited to 200 requests per hour per IP address.
+[Free model rate limits](/docs/gateway/usage-and-billing#free-model-rate-limits) apply per account when you're signed in and per IP address when you're anonymous.
 
 {% callout type="warning" title="NVIDIA free endpoints" %}
 For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit personal or confidential data. Your use is logged for security purposes and to improve NVIDIA products and services. The logged session data for improvement purposes is not linked to your identity or any persistent identifier. For more information about our data processing practices, see our [Privacy Policy](https://www.nvidia.com/en-us/about-nvidia/privacy-policy/). By interacting with this endpoint, you consent to our collection, recording, and use of such information and the [NVIDIA API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf).
@@ -66,7 +66,7 @@ For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit pers
 
 ## Auto models
 
-Auto virtual models select an underlying model using tier-specific routing. Frontier uses the `x-kilocode-mode` request header. Efficient classifies task difficulty in session context and falls back to a fixed baseline model, Free uses deterministic affinity across available candidates, and Small uses account balance.
+Auto virtual models select an underlying model using tier-specific routing. Frontier dynamically auto-routes each request using the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. Efficient classifies task difficulty in session context and falls back to a configured rolling-latest alias; `kilo-auto/balanced` is a compatibility alias for Efficient; Free selects from available candidates using weighted random selection with sticky session reuse; and Small uses account balance.
 
 {% callout type="info" title="Underlying models can change" %}
 The mappings below reflect the current routing. The underlying models behind each `kilo-auto/*` tier are updated server-side as better options become available or as providers change pricing and availability — the tier IDs themselves remain stable.
@@ -74,21 +74,19 @@ The mappings below reflect the current routing. The underlying models behind eac
 
 ### `kilo-auto/frontier`
 
-Highest performance and capability for any task. Frontier requests are sent with medium reasoning effort and medium verbosity.
-
-| Mode | Resolved Model |
-|---|---|
-| `plan`, `general`, `architect`, `orchestrator`, `ask`, `debug` | `anthropic/claude-opus-4.7` |
-| `build`, `explore`, `code` | `anthropic/claude-sonnet-4.6` |
-| Default (no / unknown mode) | `anthropic/claude-sonnet-4.6` |
+Highest performance and capability for any task. Frontier dynamically auto-routes each request in session context against the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. There is no static mode lookup table or fixed reasoning or verbosity setting. If no usable routing decision is available, the request falls back to the configured rolling-latest fallback alias (`~openai/gpt-terra-latest`). It returns an `auto_routing_unavailable` error only when that fallback cannot resolve to a concrete model.
 
 ### `kilo-auto/efficient`
 
-Session-aware routing that classifies each request by difficulty and routes to the cheapest model proven accurate enough for the task. When no confident routing decision can be made, requests fall back to `z-ai/glm-5.3-flash`.
+Session-aware routing that classifies each request by difficulty and routes to the cheapest model proven accurate enough for the task. When no confident routing decision can be made, requests fall back to the configured rolling-latest alias `~deepseek/deepseek-flash-latest`.
+
+### `kilo-auto/balanced`
+
+Compatibility alias for `kilo-auto/efficient`. It uses the same session-aware routing and fallback behavior as Efficient.
 
 ### `kilo-auto/free`
 
-Free with limited capability. No credits required. The resolved model is selected dynamically per session from a curated set of available free models; the mapping updates server-side as free model availability shifts.
+Free with limited capability. No credits required. The resolved model is selected per session from a curated set of available free models using weighted random selection, then reused for the session (sticky session reuse) while that model remains eligible. The mapping updates server-side as free model availability shifts.
 
 {% callout type="warning" title="Data handling for Auto Free" %}
 Auto Free may route your requests to providers that log prompts and outputs and use them to improve their services. Do not submit personal or confidential data when using Auto Free. In particular, it may route to NVIDIA's free endpoints (see NVIDIA Trial Terms of Service above).
@@ -103,6 +101,17 @@ Automatically routes to a small, fast model for lightweight background tasks (se
 | Account has paid balance | `google/gemma-4-26b-a4b-it` |
 | No balance / free account | `google/gemma-4-26b-a4b-it:free` |
 
+### Custom routers
+
+Custom routers route across your own model pools. Select a router by its model ID:
+
+| Scope | Model ID |
+|---|---|
+| Personal | `kilo-auto/custom/<slug>` |
+| Organization | `kilo-auto/custom/org/<slug>` |
+
+Organization-scoped model catalogs serve organization custom routers with the `kilo-auto/custom/org/<slug>` form. See [Custom routers](/docs/code-with-ai/agents/auto-model#custom-routers) for configuration details.
+
 ### Example usage
 
 ```json
@@ -112,12 +121,11 @@ Automatically routes to a small, fast model for lightweight background tasks (se
 }
 ```
 
-With the mode header:
+For efficient auto-routing:
 
 ```bash
 curl -X POST "https://ai-gateway.kilo.ai/api/v1/chat/completions" \
   -H "Authorization: Bearer $KILO_API_KEY" \
-  -H "x-kilocode-mode: plan" \
   -H "Content-Type: application/json" \
   -d '{"model": "kilo-auto/efficient", "messages": [{"role": "user", "content": "Design a database schema"}]}'
 ```

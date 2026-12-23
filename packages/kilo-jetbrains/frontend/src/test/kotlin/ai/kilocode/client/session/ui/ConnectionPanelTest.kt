@@ -4,8 +4,8 @@ import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.session.controller.SessionController
 import ai.kilocode.client.session.controller.SessionControllerEvent
 import ai.kilocode.client.session.controller.SessionControllerTestBase
-import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.ui.UiStyle
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import java.awt.Dimension
 import javax.swing.border.CompoundBorder
@@ -14,13 +14,20 @@ import javax.swing.border.CompoundBorder
 class ConnectionPanelTest : SessionControllerTestBase() {
 
     private lateinit var panel: ConnectionPanel
+    private lateinit var banner: SessionBanner
     private lateinit var controller: SessionController
 
     override fun setUp() {
         super.setUp()
         controller = controller("ses_test")
-        panel = ConnectionPanel(parent, controller)
+        banner = SessionBanner()
+        panel = ConnectionPanel(parent, controller, banner)
         flush()
+    }
+
+    fun `test plain errors hide the restore steps`() {
+        edt { panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError("CLI startup failed", "stderr")) }
+        assertFalse(panel.restoreVisible())
     }
 
     fun `test loading hides retry and details`() {
@@ -28,7 +35,7 @@ class ConnectionPanelTest : SessionControllerTestBase() {
             panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowConnecting)
         }
 
-        assertTrue(panel.isVisible)
+        assertSame(banner, panel.parent)
         assertEquals("Loading...", panel.summaryText())
         assertEquals("", panel.detailsText())
         assertFalse(panel.toggleVisible())
@@ -41,7 +48,7 @@ class ConnectionPanelTest : SessionControllerTestBase() {
             panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowDownloading(42, "1.2.3", "darwin-arm64"))
         }
 
-        assertTrue(panel.isVisible)
+        assertSame(banner, panel.parent)
         assertEquals(KiloBundle.message("session.connection.downloading.version", "1.2.3", "darwin-arm64", 42), panel.summaryText())
         assertEquals("", panel.detailsText())
         assertFalse(panel.toggleVisible())
@@ -57,7 +64,7 @@ class ConnectionPanelTest : SessionControllerTestBase() {
             ))
         }
 
-        assertTrue(panel.isVisible)
+        assertSame(banner, panel.parent)
         assertEquals("CLI startup failed", panel.summaryText())
         assertEquals(UiStyle.Colors.errorLabelForeground(), panel.summaryColor())
         assertTrue(panel.toggleVisible())
@@ -80,12 +87,35 @@ class ConnectionPanelTest : SessionControllerTestBase() {
         assertFalse(panel.detailsVisible())
     }
 
+    fun `test moved to v2 error offers the restore steps beside retry`() {
+        edt {
+            panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError(
+                KiloBundle.message("session.connection.movedToV2"),
+                "You've moved to v2, please update",
+                restore = true,
+            ))
+        }
+
+        assertEquals("You've moved to v2, please update", panel.summaryText())
+        assertTrue(panel.restoreVisible())
+        assertEquals("Open restore steps", panel.restoreText())
+        assertTrue(panel.retryVisible())
+        assertEquals("https://kilo.ai/docs/getting-started/restore-v1", ConnectionPanel.RESTORE_URL)
+
+        edt { panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError("CLI startup failed", null)) }
+        assertFalse(panel.restoreVisible())
+
+        edt { panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError("moved", null, restore = true)) }
+        edt { panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowConnecting) }
+        assertFalse(panel.restoreVisible())
+    }
+
     fun `test workspace error shows retry without details`() {
         edt {
             panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError("Workspace failed", null))
         }
 
-        assertTrue(panel.isVisible)
+        assertSame(banner, panel.parent)
         assertEquals("Workspace failed", panel.summaryText())
         assertFalse(panel.toggleVisible())
         assertFalse(panel.detailsVisible())
@@ -118,7 +148,7 @@ class ConnectionPanelTest : SessionControllerTestBase() {
             ))
         }
 
-        assertTrue(panel.isVisible)
+        assertSame(banner, panel.parent)
         assertEquals("Configuration warnings", panel.summaryText())
         assertEquals(UiStyle.Colors.warningLabelForeground(), panel.summaryColor())
         assertTrue(panel.toggleVisible())
@@ -180,12 +210,25 @@ class ConnectionPanelTest : SessionControllerTestBase() {
             panel.onEvent(SessionControllerEvent.WorkspaceChanged)
         }
 
-        assertFalse(panel.isVisible)
+        assertNull(panel.parent)
     }
 
-    fun `test panel uses prompt background without separator`() {
+    fun `test connection events push and pull without discarding other banner content`() {
+        val content = JBLabel("Another banner")
+        banner.push(content)
+
+        panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowError("CLI startup failed", null))
+        assertSame(panel, banner.components.single())
+
+        panel.onEvent(SessionControllerEvent.ConnectionChanged.ShowConnecting)
+        assertSame(panel, banner.components.single())
+
+        panel.onEvent(SessionControllerEvent.ConnectionChanged.Hide)
+        assertSame(content, banner.components.single())
+    }
+
+    fun `test panel leaves background chrome to banner`() {
         assertFalse(panel.isOpaque)
-        assertEquals(SessionEditorStyle.current().editorScheme.defaultBackground.rgb, panel.background.rgb)
         assertFalse(panel.hasSeparator())
     }
 

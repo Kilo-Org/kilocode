@@ -3,13 +3,11 @@
 package ai.kilocode.client.onboarding.providers.v5migration
 
 import ai.kilocode.client.app.KiloAppService
-import ai.kilocode.client.autocomplete.KiloAutocompleteSettingsService
 import ai.kilocode.client.telemetry.Telemetry
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.KiloMigrationRpcApi
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
-import ai.kilocode.rpc.dto.LegacyAutocompleteSettingsDto
 import ai.kilocode.rpc.dto.LegacyCleanupTargetsDto
 import ai.kilocode.rpc.dto.LegacyMigrationEventDto
 import ai.kilocode.rpc.dto.LegacyMigrationResultItemDto
@@ -61,20 +59,13 @@ class KiloMigrationService internal constructor(
     private val cs: CoroutineScope,
     private val rpc: KiloMigrationRpcApi?,
     appState: StateFlow<KiloAppStateDto>?,
-    private val autocomplete: ((LegacyAutocompleteSettingsDto) -> Unit)?,
     private val capture: (String, Map<String, String>) -> Unit = { event, props -> Telemetry.send(event, props) },
 ) : MigrationUiController {
 
     /** Platform constructor — resolves RPC lazily. */
-    constructor(cs: CoroutineScope) : this(cs, null, service<KiloAppService>().state, null)
+    constructor(cs: CoroutineScope) : this(cs, null, service<KiloAppService>().state)
 
-    internal constructor(cs: CoroutineScope, rpc: KiloMigrationRpcApi?) : this(cs, rpc, null, null)
-
-    internal constructor(
-        cs: CoroutineScope,
-        rpc: KiloMigrationRpcApi?,
-        appState: StateFlow<KiloAppStateDto>?,
-    ) : this(cs, rpc, appState, null)
+    internal constructor(cs: CoroutineScope, rpc: KiloMigrationRpcApi?) : this(cs, rpc, null)
 
     companion object {
         private val LOG = KiloLog.create(KiloMigrationService::class.java)
@@ -121,7 +112,6 @@ class KiloMigrationService internal constructor(
 
         val dto = MigrationSelectionBuilder.toDto(selections)
         val initialProgress = buildInitialProgress(selections, current.detection)
-        applyAutocomplete(selections, current.detection)
 
         _state.value = current.copy(
             phase = MigrationUiPhase.migrating,
@@ -354,16 +344,6 @@ class KiloMigrationService internal constructor(
         )
     }
 
-    private fun applyAutocomplete(
-        selections: MigrationUiSelections,
-        detection: ai.kilocode.rpc.dto.LegacyMigrationDetectionDto,
-    ) {
-        if (!selections.settings.autocomplete) return
-        val settings = detection.settings?.autocomplete ?: return
-        val apply = autocomplete ?: { KiloAutocompleteSettingsService.getInstance().applyLegacy(it) }
-        apply(settings)
-    }
-
     private fun selectionSummary(selections: MigrationUiSelections): String =
         "providers=${selections.providers.size}:${selections.providers.joinToString(",")} mcp=${selections.mcpServers.size}:${selections.mcpServers.joinToString(",")} modes=${selections.customModes.size}:${selections.customModes.joinToString(",")} sessions=${selections.sessions.size} model=${selections.defaultModel} settings=${settingsSummary(selections.settings)} keepFile=${selections.keepLegacySettingsFile}"
 
@@ -377,7 +357,7 @@ class KiloMigrationService internal constructor(
     )
 
     private fun settingsSummary(settings: MigrationSettingsUiSelections): String =
-        "commandRules=${settings.autoApproval.commandRules},read=${settings.autoApproval.readPermission},write=${settings.autoApproval.writePermission},execute=${settings.autoApproval.executePermission},mcp=${settings.autoApproval.mcpPermission},task=${settings.autoApproval.taskPermission},language=${settings.language},autocomplete=${settings.autocomplete}"
+        "commandRules=${settings.autoApproval.commandRules},read=${settings.autoApproval.readPermission},write=${settings.autoApproval.writePermission},execute=${settings.autoApproval.executePermission},mcp=${settings.autoApproval.mcpPermission},task=${settings.autoApproval.taskPermission},language=${settings.language}"
 
     private fun detectionSummary(detection: ai.kilocode.rpc.dto.LegacyMigrationDetectionDto): String =
         "providers=${detection.providers.size} mcp=${detection.mcpServers.size} modes=${detection.customModes.size} sessions=${detection.sessions.size} model=${detection.defaultModel != null} settings=${detection.settings != null}"
@@ -408,7 +388,6 @@ class KiloMigrationService internal constructor(
             "defaultModelProvider" to (detection.defaultModel?.provider ?: ""),
             "defaultModelId" to (detection.defaultModel?.model ?: ""),
             "settingsLanguage" to (!settings?.language.isNullOrBlank()).toString(),
-            "settingsAutocomplete" to (settings?.autocomplete != null).toString(),
             "settingsAutoApproval" to (settings?.autoApprovalEnabled != null).toString(),
             "settingsAllowedCommands" to (settings?.allowedCommands?.size ?: 0).toString(),
             "settingsDeniedCommands" to (settings?.deniedCommands?.size ?: 0).toString(),
@@ -464,7 +443,6 @@ class KiloMigrationService internal constructor(
         if (ap.mcpPermission) list.add(MigrationItemUiProgress("MCP permission", MigrationItemCategoryDto.settings))
         if (ap.taskPermission) list.add(MigrationItemUiProgress("Task permission", MigrationItemCategoryDto.settings))
         if (selections.settings.language) list.add(MigrationItemUiProgress("Language preference", MigrationItemCategoryDto.settings))
-        if (selections.settings.autocomplete) list.add(MigrationItemUiProgress("Autocomplete settings", MigrationItemCategoryDto.settings))
         return list
     }
 

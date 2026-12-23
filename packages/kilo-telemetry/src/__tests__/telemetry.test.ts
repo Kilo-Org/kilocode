@@ -75,6 +75,13 @@ describe("TelemetryEvent", () => {
   test("MCP events are defined", () => {
     expect(TelemetryEvent.MCP_SERVER_CONNECTED).toBeDefined()
     expect(TelemetryEvent.MCP_SERVER_ERROR).toBeDefined()
+    // Reporting models select these names; renaming them breaks dashboards.
+    const names: string[] = Object.values(TelemetryEvent)
+    expect(names).toContain("MCP Auth Started")
+    expect(names).toContain("MCP Auth Completed")
+    // The editors sent these names before the CLI owned them; existing reports select them.
+    expect(names).toContain("Marketplace Item Installed")
+    expect(names).toContain("Marketplace Item Removed")
   })
 
   test("share events are defined", () => {
@@ -102,7 +109,7 @@ describe("Telemetry", () => {
   })
 
   test("includes host OS properties", () => {
-    const capture = spyOn(Client, "capture").mockImplementation(() => {})
+    const capture = spyOn(Client, "capture").mockReturnValue(true)
 
     Telemetry.track(TelemetryEvent.CLI_START)
 
@@ -118,7 +125,7 @@ describe("Telemetry", () => {
   })
 
   test("ignores a forwarded conda client ID", () => {
-    const capture = spyOn(Client, "capture").mockImplementation(() => {})
+    const capture = spyOn(Client, "capture").mockReturnValue(true)
     try {
       Telemetry.track(TelemetryEvent.CLI_START, { aauClientToken: "supplied" })
       expect(capture.mock.calls[0]?.[1]).not.toHaveProperty("aauClientToken")
@@ -141,13 +148,15 @@ describe("Telemetry", () => {
   })
 
   test("trackToolUsed sends Tool Used event with tool name and sessionId", () => {
-    const capture = spyOn(Client, "capture").mockImplementation(() => {})
+    const capture = spyOn(Client, "capture").mockReturnValue(true)
+    const scope = { ...Telemetry.neutral }
 
     try {
-      Telemetry.trackToolUsed("chart", "session-123")
+      Telemetry.trackToolUsed("chart", "session-123", scope)
       expect(capture).toHaveBeenCalledWith(
         TelemetryEvent.TOOL_USED,
         expect.objectContaining({ tool: "chart", sessionId: "session-123" }),
+        scope,
       )
     } finally {
       capture.mockRestore()
@@ -163,7 +172,8 @@ shell("uses conda's effective client ID in events", async () => {
   const exe = process.env.CONDA_EXE
   const token = "abcdefghijklmnopqrstuv"
   const conda = join(root, "conda")
-  const capture = spyOn(Client, "capture").mockImplementation(() => {})
+  const capture = spyOn(Client, "capture").mockReturnValue(true)
+  const machine = spyOn(Identity, "getMachineId").mockResolvedValue(undefined)
 
   try {
     await mkdir(join(root, ".conda"))
@@ -180,8 +190,18 @@ shell("uses conda's effective client ID in events", async () => {
 
     await Bun.write(conda, "#!/bin/sh\nprintf '%s\\n' '{\"user_agent\":\"conda/26.1\"}'\n")
     expect(await Conda.clientToken()).toBeUndefined()
+
+    Telemetry.setEnabled(false)
+    capture.mockClear()
+    Telemetry.trackCliStart()
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(capture.mock.calls.at(0)?.at(1)).not.toHaveProperty("aauClientToken")
   } finally {
+    // Clear conda properties while the client is still active; shutdown alone
+    // leaves them behind for tests that run later in randomized order.
+    Telemetry.setEnabled(false)
     capture.mockRestore()
+    machine.mockRestore()
     await Client.shutdown()
     if (home === undefined) delete process.env.HOME
     else process.env.HOME = home

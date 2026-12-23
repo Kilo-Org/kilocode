@@ -62,6 +62,13 @@ export type ModelUsageMap = Record<string, ModelUsage>
 
 export type ProviderAuthState = "api" | "oauth" | "wellknown"
 
+export type ManagedPolicySummary =
+  | { status: "personal" | "disabled" | "active" }
+  | {
+      status: "unavailable"
+      reason: "unavailable" | "unauthorized" | "invalid" | "update-required"
+    }
+
 export interface ProviderConfig {
   name?: string
   api_key?: string

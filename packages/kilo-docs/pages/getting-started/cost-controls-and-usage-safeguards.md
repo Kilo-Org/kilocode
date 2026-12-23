@@ -28,7 +28,7 @@ This page covers the controls currently available in Kilo Code. For a direct ove
 
 When the agent enters a repeated failure cycle — attempting the same action multiple times without making progress — Kilo pauses and asks for permission before continuing. This is controlled by the `doom_loop` permission, which defaults to `ask`.
 
-**Where to configure:** Settings → Auto Approve (VS Code) or the `permission.doom_loop` key in `kilo.jsonc` (CLI).
+**Where to configure:** Settings → Auto-Approve (VS Code) or the `permission.doom_loop` key in `kilo.jsonc` (CLI).
 
 **When to use:** Leave this at `ask` (the default) unless you are running fully unattended automation in a controlled environment. Setting it to `deny` blocks recovery entirely; `allow` lets loops continue without interruption.
 
@@ -36,46 +36,63 @@ When the agent enters a repeated failure cycle — attempting the same action mu
 
 Every action Kilo takes — reading files, editing code, running shell commands, launching sub-agents — is governed by the permission system. Each tool can be set to `allow`, `ask`, or `deny`. When set to `ask`, Kilo pauses before executing and you can approve or reject that specific action.
 
-**Where to configure:** Settings → Auto Approve (VS Code) or the `permission` section in `kilo.jsonc` (CLI). See [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) for the full list of available permissions.
+**Where to configure:** Settings → Auto-Approve (VS Code) or the `permission` section in `kilo.jsonc` (CLI). See [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) for the full list of available permissions.
 
 **When to use:** Keep `bash` set to `ask` by default for unfamiliar tasks. You can allow specific safe command prefixes (e.g. `git *`, `npm *`) while keeping everything else at `ask`. This prevents the agent from running expensive or destructive commands in a loop without oversight.
 
 ### Runtime auto-approve toggle (VS Code)
 
-A shield button in the prompt controls lets you toggle auto-approve on and off at runtime without opening Settings. When enabled, pending permission prompts are approved automatically. The state stays synced across the sidebar and open Kilo tabs.
+A shield button in the prompt controls lets you toggle auto-approve on and off at runtime without opening Settings. When enabled, only eligible pending permission prompts are approved automatically. The state stays synced across the sidebar and open Kilo tabs.
+
+The shield never overrides organization policy or approves every request:
+
+- **Organization-policy approval requests** require a one-time approval and are never auto-approved.
+- **Organization-managed manual approvals** (when the organization disables auto-approve) block the control with the notice **Your organization requires manual approvals. Your saved setting is unchanged.** Organization-disabled automatic approval is never bypassed.
+- **Unverifiable permission policies** make the control unavailable with the notice **Auto-approve is unavailable until the permission policy can be verified.** Your saved preference is unchanged.
+- **Sandbox escalation prompts and skill shell requests** are excluded from automatic approval.
+
+See [Organization-managed permissions](/docs/code-with-ai/platforms/vscode#organization-managed-permissions) for the full member-facing behavior.
 
 **When to use:** Turn it on when working on a well-understood, low-risk task that does not need step-by-step review. Turn it off as soon as you want to pause and review the agent's next actions.
 
-### Spending limits
+### Credit balance
 
-Individual accounts stop spending when their balance reaches zero — further requests to paid models return an error and prompt you to add credits. This acts as a hard ceiling on total spend.
+The gateway checks your balance before each request that uses Kilo credits. If your balance is zero or negative, you need to add credits before starting another paid request. Requests already in progress can still incur charges.
 
-Organization accounts can additionally configure **per-user daily spending limits**. When a member reaches their daily cap, subsequent requests are blocked until midnight UTC, when the limit resets.
+On seat-based plans, members draw from the [organization's shared balance](/docs/gateway/usage-and-billing#organization-accounts) without individual daily caps.
 
-**Where to configure:** Organization spending limits are managed in the organization dashboard at [app.kilo.ai](https://app.kilo.ai). Individual credit top-up is at Settings → Adding Credits.
+For individual accounts, top up at [app.kilo.ai/profile](https://app.kilo.ai/profile) or with the **Top up** button in the VS Code extension's Profile view. See [Adding Credits](/docs/getting-started/adding-credits) for all credit purchase options.
+
+### Session cost alert
+
+Set a per-session USD threshold to show a non-blocking alert when a session's cumulative cost crosses it. The alert does not stop the session: **Continue** dismisses it and suppresses further alerts for that threshold in the current session, while **Stop** aborts the session.
+
+- Enter a whole-dollar amount from 1 upward. Fractional positive values round up to the next whole dollar, and `0` or an empty value disables the alert.
+- **VS Code:** **Settings → Auto-Approve → Session Cost Alert** (`kilo-code.new.maxCost`).
+- **CLI TUI:** run `/cost-alert <amount|off>` (alias `/cost`). In the CLI TUI the threshold is shared across all sessions in the current TUI run and is not saved to `kilo.jsonc`, so `/cost-alert off` or `/cost-alert 0` disables the alert for the rest of the TUI run.
 
 ### Spend alerts
 
-A scope can notify its billing contacts when usage crosses a limit or runs far above its usual rate. Every account has a personal scope, and every organization has its own scope; each scope keeps its own alert settings.
+You can set up separate alerts for your personal account and each organization. Alerts notify you about spending without blocking requests.
 
 Two rule kinds are available, and you can switch each one on or off on its own:
 
-- **Spending limit** — fires when spend in a rolling 24-hour, 7-day, or 30-day window crosses the limit you set.
-- **Spend spike** — fires when one hour's spend runs a set multiple (1x to 50x) above the scope's usual rate, taken from the previous 14 days of hourly usage. The rule stays quiet until the scope has a day of history.
+- **Threshold crossing** — fires when spending in a rolling 24-hour, 7-day, or 30-day window crosses the amount you set.
+- **Hourly spike** — fires when one hour's spend exceeds a set multiple (1x to 50x) of the usual rate, based on the previous 14 days of hourly usage. The rule needs at least one day of history.
 
-Each rule can send by email to the scope's billing contacts and by push to a signed-in Kilo mobile app. Push needs the app installed and its **Spend alerts** notification category on; in the mobile app, spend alerts are their own category, so you can turn them off without silencing agent notifications.
+Each rule can email billing contacts and send push notifications to the Kilo mobile app. To receive push notifications, sign in to the app and enable **Spend alerts**. You can turn them off without silencing agent notifications.
 
 **Where to configure:** the spend view at [app.kilo.ai](https://app.kilo.ai), or the same view in the Kilo mobile app. For an organization, owners, admins, and billing managers can manage the alerts.
 
 ### Free model rate limits
 
-Requests to free models (`kilo-auto/free` and other free-tier models) are rate-limited to **200 requests per hour**. If you exceed this, requests return HTTP 429 and you must wait before continuing.
+[Free model rate limits](/docs/gateway/usage-and-billing#free-model-rate-limits) apply per account when you're signed in and per IP address for anonymous requests. If you reach the limit, the gateway returns HTTP 429. Wait before retrying or switch to a paid model.
 
 ### Practical recommendations
 
 - **Define a narrow scope before starting.** "Fix the null pointer in `processData`" generates far fewer steps than "keep fixing everything that looks wrong." Specificity reduces both steps and cost.
 - **Ask the agent to stop and report after a stage.** Phrases like "analyze the problem and summarize your findings before making any changes" let you review the plan and cost before committing to implementation.
-- **Review plans before allowing broad execution.** Use Architect mode (which cannot modify code) to get a plan first, then switch to Code mode to apply it incrementally.
+- **Review plans before allowing broad execution.** Use Plan mode (which cannot modify code) to get a plan first, then switch to Code mode to apply it incrementally.
 - **Monitor long-running or unattended tasks.** Check the per-request cost estimates in the chat history as the session progresses. If cost is climbing unexpectedly, pause and review what the agent is doing.
 - **Avoid open-ended prompts.** Prompts like "keep trying until it works" or "explore the whole codebase and clean it up" give the agent unlimited scope to continue generating steps.
 
@@ -103,9 +120,9 @@ Kilo automatically skips a set of directories including `node_modules`, `dist`, 
 {
   "permission": {
     "read": {
+      "*": "allow",
       "coverage/**": "deny",
-      ".next/**": "deny",
-      "*": "allow"
+      ".next/**": "deny"
     }
   }
 }
@@ -137,9 +154,24 @@ See [Context Condensing](/docs/customize/context/context-condensing) for full co
 
 ### Keep max output tokens conservative
 
-Every token you allocate to model output reduces how much conversation history can remain in the context window. For routine coding tasks, keep Code mode at **16k max output tokens or below**. Raise the limit only in Architect or Debug modes where extended reasoning is useful.
+Every token you allocate to model output reduces how much conversation history can remain in the context window. For routine coding tasks, keep the output limit at **16k tokens or below**. Raise the limit only for tasks where longer responses or extended reasoning are useful, such as Plan or Debug sessions.
 
-**Where to configure:** Model settings in the Kilo Code UI, or the `limit.output` key in custom model configuration.
+**Where to configure:** Set `provider.<id>.models.<model>.limit.output` in `kilo.jsonc`. Output is capped at 32,000 tokens by default; set the `KILO_EXPERIMENTAL_OUTPUT_TOKEN_MAX` environment variable to change that default ceiling. See [Token Limits](/docs/code-with-ai/agents/custom-models#token-limits-limit) for details.
+
+### Truncate large tool output
+
+When a tool response exceeds `tool_output.max_lines` (default `2000`) or `tool_output.max_bytes` (default `51200`, about 50 KB), Kilo writes the full output to disk and returns a truncated preview. Lower these limits to keep long test logs, search results, and file reads from crowding the context window.
+
+```jsonc
+{
+  "tool_output": {
+    "max_lines": 500,
+    "max_bytes": 10240
+  }
+}
+```
+
+See [Context Condensing](/docs/customize/context/context-condensing) for related context-management options.
 
 ### Use project instructions efficiently
 
@@ -169,8 +201,8 @@ Kilo has auto-models that can help you control costs; more information is availa
 | Quick questions, syntax lookups, simple formatting | `kilo-auto/efficient` or a lightweight model |
 | Routine edits, test generation, straightforward refactors | `kilo-auto/efficient` or a mid-tier model |
 | Complex debugging, tracing unexpected behavior | `kilo-auto/frontier` or a strong reasoning model; Debug mode |
-| Architecture planning, design decisions | `kilo-auto/frontier`; Architect mode |
-| Repository-wide analysis or search | A model with a large context window (256K+); Architect mode |
+| Architecture planning, design decisions | `kilo-auto/frontier`; Plan mode |
+| Repository-wide analysis or search | A model with a large context window (256K+); Plan mode |
 | Code review and summarization | `kilo-auto/efficient` or a cost-effective model |
 | Automated background tasks (CI, scripting) | `kilo-auto/efficient` or `kilo-auto/free` |
 
@@ -180,25 +212,27 @@ Use the **model selector dropdown** in the Kilo Code chat interface to switch mo
 
 ### Configuring a model per agent or mode
 
-You can set a default model for each agent (Code, Architect, Debug, Plan, or a custom subagent) independently:
+You can set a default model for each agent (Code, Plan, Debug, or a custom subagent) independently:
 
 - **VS Code:** Settings → Models → Model per Mode, or edit `kilo.jsonc` directly.
 - **CLI:** Set `agent.<name>.model` in `kilo.jsonc`.
 
 ```jsonc
 {
+  "subagent_model": "kilo-auto/efficient",
   "agent": {
     "code": {
-      "model": "kilo-auto/efficient"
+      "model": "kilo-auto/efficient",
+      "steps": 20
     },
-    "architect": {
+    "plan": {
       "model": "kilo-auto/frontier"
     }
   }
 }
 ```
 
-This lets you run cost-effective models for implementation while automatically routing planning tasks to a more capable model.
+This lets you run cost-effective models for implementation while automatically routing planning tasks to a more capable model. `subagent_model` sets the default model for all Task-tool subagents; if it is unset or unavailable, subagents inherit the calling agent's model. `agent.<name>.steps` caps how many agentic iterations an agent may take in a turn before it must return a text-only response, which bounds the cost of a single task.
 
 ### Organization-level model restrictions
 
@@ -214,7 +248,7 @@ The following controls are available to organizations and, where noted, are excl
 
 ### Model access controls (Enterprise only)
 
-Enterprise organization owners can block specific models or entire providers for all team members using the **Providers & Models** page in the dashboard. The system uses a blocklist approach — everything is allowed by default, and admins explicitly block what should not be accessible.
+Enterprise organization owners and admins can block specific models or entire providers for all team members using the **Providers & Models** page in the dashboard. The system uses a blocklist approach — everything is allowed by default, and admins explicitly block what should not be accessible.
 
 Blocking a provider blocks all current and future models from that provider. Filters are available for:
 
@@ -222,7 +256,7 @@ Blocking a provider blocks all current and future models from that provider. Fil
 - Provider location / datacenter region
 - Specific model ID
 
-Only **Owners** can modify model access controls. Individual members cannot override organization-level restrictions.
+**Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs. **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. Individual members cannot override organization-level restrictions.
 
 **Where to configure:** Dashboard → Providers and Models (Enterprise only). See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 
@@ -232,7 +266,7 @@ Only **Owners** can modify model access controls. Individual members cannot over
 
 All organization members draw from a single shared credit balance. Administrators can configure:
 
-- **Auto top-up:** Automatically replenish credits when the balance drops below a threshold (minimum $50 balance, minimum $100 purchase)
+- **Auto top-up:** Replenish credits when usage or a requested credit-funded service triggers a top-up below the threshold (minimum $50 balance, minimum $100 purchase). Expiration and balance viewing alone never trigger a charge
 - **Minimum balance alerts:** Email notifications when the balance drops below a configured amount
 
 **Where to configure:** Dashboard → Billing.
@@ -253,7 +287,7 @@ Sign in with ChatGPT requests are included. Filter **Usage → Provider → `ope
 
 ### Administrative permissions
 
-Dashboard administrative actions (model restrictions, spending limits, billing management) are gated by role. Only **Owners** can modify model access controls and organization-level settings. **Owners and Admins** can view per-user usage data.
+**Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs; **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Owners and Admins** can view per-user usage data.
 
 ---
 
@@ -264,7 +298,7 @@ Dashboard administrative actions (model restrictions, spending limits, billing m
 - Use `kilo-auto/efficient` as the default model
 - Switch to `kilo-auto/free` for low-stakes questions and exploration
 - Enable auto-compaction (on by default); set `compaction.threshold_percent: 80` to compact earlier
-- Set Code agent max output tokens to 16k or below
+- Set `limit.output` for your models to 16k tokens or below
 - Keep `doom_loop` permission at `ask`
 - Start a new session whenever you switch to an unrelated task
 - Use `@file` mentions with specific paths instead of `@folder` for whole directories
@@ -272,7 +306,7 @@ Dashboard administrative actions (model restrictions, spending limits, billing m
 
 ### Developer working on a large repository
 
-- Use Architect mode for initial codebase exploration — it cannot modify code, keeping exploration cost lower
+- Use Plan mode for initial codebase exploration — it cannot modify code, keeping exploration cost lower
 - Use `@file` mentions with specific paths instead of attaching whole directories
 - Add generated and build directories to permission deny rules (`coverage/**`, `.next/**`, etc.)
 - Configure a cheap model for compaction (`anthropic/claude-haiku-4-5` or equivalent)
@@ -282,7 +316,7 @@ Dashboard administrative actions (model restrictions, spending limits, billing m
 ### Team using multiple models
 
 - Assign `kilo-auto/efficient` to Code and Debug agents for everyday work
-- Assign `kilo-auto/frontier` to Architect (or Plan) agent for planning tasks
+- Assign `kilo-auto/frontier` to the Plan agent for planning tasks
 - Set `kilo-auto/efficient` as the compaction model for all agents
 - If on an Enterprise plan, use Providers & Models to block high-cost models that are not needed for your team's typical work
 
@@ -291,8 +325,8 @@ Dashboard administrative actions (model restrictions, spending limits, billing m
   "agent": {
     "code": { "model": "kilo-auto/efficient" },
     "debug": { "model": "kilo-auto/efficient" },
-    "architect": { "model": "kilo-auto/frontier" },
-    "compaction": { "model": "anthropic/claude-haiku-4-5" }
+    "plan": { "model": "kilo-auto/frontier" },
+    "compaction": { "model": "kilo-auto/efficient" }
   }
 }
 ```
@@ -302,7 +336,7 @@ Dashboard administrative actions (model restrictions, spending limits, billing m
 The snippet below is a ready-to-copy `kilo.jsonc` that turns on every available cost-control knob at its most restrictive setting. Drop it into your project root (or your global `~/.config/kilo/kilo.jsonc`) and adjust individual values upward as you get comfortable with how each one behaves.
 
 {% callout type="tip" %}
-This configuration uses only `kilo-auto/efficient`.
+This configuration combines `kilo-auto/efficient` for most agents with `kilo-auto/free` for exploration and background summarization.
 {% /callout %}
 
 ```jsonc
@@ -359,7 +393,7 @@ This configuration uses only `kilo-auto/efficient`.
   // Auto-compact aggressively to keep conversation history short and cheap.
   "compaction": {
     "auto": true,              // enable automatic compaction (default: true)
-    "threshold_percent": 50,   // compact when context reaches 50% full (default: ~80%)
+    "threshold_percent": 50,   // compact when context reaches 50% full (default: unset)
     "prune": true,             // prune old tool outputs to recover context space
     "tail_turns": 1,           // keep only 1 recent user-turn verbatim after compaction
     "preserve_recent_tokens": 2000, // cap on tokens preserved verbatim from recent turns
@@ -389,7 +423,7 @@ This configuration uses only `kilo-auto/efficient`.
 }
 ```
 
-Every field in this block is documented in the sections above. Use it as a starting point, then relax individual settings (for example, setting `permission.edit` to `"allow"` for a trusted project, or raising `compaction.threshold_percent` to `70` if compaction feels too aggressive) as you build confidence in how the agent behaves.
+Use it as a starting point, then relax individual settings (for example, setting `permission.edit` to `"allow"` for a trusted project, or raising `compaction.threshold_percent` to `70` if compaction feels too aggressive) as you build confidence in how the agent behaves. For the full option reference, see [Configuration](/docs/getting-started/settings), [Context Condensing](/docs/customize/context/context-condensing), [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions), and [Custom Subagents](/docs/customize/custom-subagents).
 
 ---
 

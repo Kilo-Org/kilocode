@@ -72,7 +72,10 @@ export function createCostAlertController(deps: {
       const info = nudge.clearLimit(sid)
       clearPrompt()
       toast.show({
-        message: sid ? `Cost alert disabled. Current cost ${nudge.formatCost(info.cost)}.` : "Cost alert disabled.",
+        message:
+          sid && info.cost !== undefined
+            ? `Cost alert disabled. Current cost ${nudge.formatCost(info.cost)}.`
+            : "Cost alert disabled.",
         variant: "success",
         duration: 4000,
       })
@@ -82,9 +85,10 @@ export function createCostAlertController(deps: {
     const info = nudge.setLimit(sid, command.value)
     clearPrompt()
     toast.show({
-      message: sid
-        ? `Cost alert set to ${nudge.formatCost(info.limit)}. Current cost ${nudge.formatCost(info.cost)}.`
-        : `Cost alert set to ${nudge.formatCost(info.limit)}.`,
+      message:
+        sid && info.cost !== undefined
+          ? `Cost alert set to ${nudge.formatCost(info.limit)}. Current cost ${nudge.formatCost(info.cost)}.`
+          : `Cost alert set to ${nudge.formatCost(info.limit)}.`,
       variant: "success",
       duration: 4000,
     })

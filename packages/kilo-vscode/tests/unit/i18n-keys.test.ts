@@ -362,10 +362,10 @@ async function findCliBackendMissing(): Promise<Missing[]> {
 // ── Extension host files ────────────────────────────────────────────────────
 
 async function findHostMissing(): Promise<Missing[]> {
-  const glob = new Glob("**/*.ts")
-  const dir = path.join(ROOT, "src/services/autocomplete")
-
-  const files = (await collectFiles(glob, dir)).filter((f) => !f.includes("/shims/"))
+  const files = [
+    ...(await collectFiles(new Glob("**/*.ts"), path.join(ROOT, "src/services/attention"))),
+    path.join(ROOT, "src/kilo-provider/mcp-oauth.ts"),
+  ]
 
   const missing: Missing[] = []
   for (const file of files) {
@@ -432,7 +432,7 @@ describe("i18n key validation — no missing translation keys", () => {
     expect(missing).toEqual([])
   })
 
-  it("extension host: autocomplete t() string literal keys exist in aggregate dictionary", async () => {
+  it("extension host: t() string literal keys exist in aggregate dictionary", async () => {
     const missing = await findHostMissing()
     if (missing.length > 0) {
       expect(

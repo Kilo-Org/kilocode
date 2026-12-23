@@ -61,7 +61,7 @@ Run the `kilo` command to start the interactive TUI (terminal user interface):
 kilo
 ```
 
-If this is your first time, run `kilo auth login` first to authenticate (see [Authentication](/docs/getting-started/setup-authentication)).
+If this is your first time, run `kilo account login` first to authenticate (see [Authentication](/docs/getting-started/setup-authentication)).
 
 ### Step 3: Type Your Task
 
@@ -91,7 +91,7 @@ For quick, non-interactive tasks, use `kilo run`:
 kilo run "add error handling to src/api.ts"
 ```
 
-Add `--auto` to auto-approve all permissions (use carefully):
+Add `--auto` to auto-approve permission prompts that are not explicitly denied (use carefully). It does not approve everything: managed permission requests, skill command batches, and sandbox escalations still require interactive approval and are rejected in non-interactive runs.
 
 ```bash
 kilo run --auto "fix the failing tests in test/auth.test.ts"
@@ -104,7 +104,6 @@ kilo run --auto "fix the failing tests in test/auth.test.ts"
 
 Now that you've completed your first task, try these capabilities:
 
-- **[Autocomplete](/docs/code-with-ai/features/autocomplete)** — Get inline code suggestions as you type in your editor
 - **[Agents](/docs/code-with-ai/agents/using-agents)** — Switch between specialized agents for coding, architecture, debugging, and more
 - **[Git](/docs/code-with-ai/features/git-commit-generation)** — Auto-generate commit messages from your changes
 

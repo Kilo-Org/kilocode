@@ -18,6 +18,7 @@ export interface ToolTask {
   prompt?: string
   name?: string
   branchName?: string
+  baseBranch?: string
   agent?: string
   model?: { providerID: string; modelID: string }
   variant?: string
@@ -54,6 +55,7 @@ export interface ToolDeps {
   waitReady: (context: string) => Promise<void>
   createWorktree: (opts: {
     groupId?: string
+    baseBranch?: string
     branchName?: string
     name?: string
     label?: string
@@ -76,7 +78,11 @@ export interface ToolDeps {
   notifyReady: (sid: string, result: CreateWorktreeResult, wid?: string) => void
   push: () => void
   post: (msg: unknown) => void
-  capture: (event: string, props?: Record<string, unknown>) => void
+  capture: (
+    event: string,
+    props?: Record<string, unknown>,
+    target?: Pick<Session, "id" | "directory" | "workspaceID">,
+  ) => void
   log: (...args: unknown[]) => void
   error: (msg: string) => void
 }
@@ -190,13 +196,17 @@ async function local(
   deps.getPanel()?.sessions.registerSession(session)
   if (wt) deps.post({ type: "agentManager.sessionAdded", sessionId: session.id, worktreeId: wt.id })
   await prompt(client, session.id, target, task, source)
-  deps.capture("Agent Manager Session Started", {
-    source: PLATFORM,
-    sessionId: session.id,
-    tool: true,
-    mode: "local",
-    worktreeId: wt?.id,
-  })
+  deps.capture(
+    "Agent Manager Session Started",
+    {
+      source: PLATFORM,
+      sessionId: session.id,
+      tool: true,
+      mode: "local",
+      worktreeId: wt?.id,
+    },
+    session,
+  )
   return true
 }
 
@@ -210,12 +220,13 @@ async function worktree(
   versions?: boolean,
   source?: ToolSource,
 ) {
-  const baseBranch = task.branchName ?? branch(task.name)
+  const seed = task.branchName ?? branch(task.name)
   const baseLabel = label(task.name) ?? label(task.branchName) ?? label(task.prompt)
-  const version = versionedName(baseBranch, versions ? index : 0, versions ? total : 1)
+  const version = versionedName(seed, versions ? index : 0, versions ? total : 1)
   const timing = Timing.start(`create ${version.branch ?? "worktree"}`, deps.log)
   const created = await deps.createWorktree({
     groupId,
+    baseBranch: clean(task.baseBranch),
     branchName: version.branch,
     name: version.branch,
     label: versionedLabel(baseLabel, versions ? index : 0, versions ? total : 1),
@@ -275,15 +286,19 @@ async function worktree(
     await prepared.done
   }
   const span = timing.end()
-  deps.capture("Agent Manager Session Started", {
-    source: PLATFORM,
-    sessionId: session.id,
-    worktreeId: created.worktree.id,
-    branch: created.result.branch,
-    tool: true,
-    durationMs: span.total,
-    ...span.phases,
-  })
+  deps.capture(
+    "Agent Manager Session Started",
+    {
+      source: PLATFORM,
+      sessionId: session.id,
+      worktreeId: created.worktree.id,
+      branch: created.result.branch,
+      tool: true,
+      durationMs: span.total,
+      ...span.phases,
+    },
+    session,
+  )
   return true
 }
 
@@ -371,7 +386,7 @@ function agent(value: unknown): Pick<ToolTask, "agent"> {
 function task(value: unknown): ToolTask | undefined {
   if (!record(value)) return undefined
   const out: ToolTask = { ...agent(value.agent) }
-  for (const key of ["prompt", "name", "branchName"] as const) {
+  for (const key of ["prompt", "name", "branchName", "baseBranch"] as const) {
     if (Object.hasOwn(value, key) && typeof value[key] === "string" && value[key].trim()) out[key] = value[key]
   }
   const hasModel = Object.hasOwn(value, "model")
@@ -398,7 +413,7 @@ export function parseToolRequest(value: unknown): ToolRequest | undefined {
   if (value.worktreeID != null) {
     if (typeof value.worktreeID !== "string" || !value.worktreeID.trim()) return undefined
     if (mode !== "local" || value.versions === true) return undefined
-    if (tasks.some((item) => record(item) && item.branchName != null)) return undefined
+    if (tasks.some((item) => record(item) && (item.branchName != null || item.baseBranch != null))) return undefined
   }
   const parsed = limited.map(task).filter((item): item is ToolTask => !!item)
   if (parsed.length !== limited.length) return undefined

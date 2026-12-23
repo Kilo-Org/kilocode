@@ -5,7 +5,7 @@ import {
   WorkspaceRoutingQuery,
 } from "@/server/routes/instance/httpapi/middleware/workspace-routing"
 import { described } from "@/server/routes/instance/httpapi/groups/metadata"
-import { ConflictError } from "@/server/routes/instance/httpapi/errors"
+import { ConflictError, ServiceUnavailableError } from "@/server/routes/instance/httpapi/errors"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 
@@ -20,13 +20,13 @@ export const InstanceReloadApi = HttpApi.make("instance-reload")
         HttpApiEndpoint.post("reload", ReloadPaths.reload, {
           query: WorkspaceRoutingQuery,
           success: described(Schema.Boolean, "Instance reloaded"),
-          error: ConflictError,
+          error: [ConflictError, ServiceUnavailableError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "instance.reload",
             summary: "Reload project",
             description:
-              "Atomically dispose and reboot every loaded instance of the project, reloading config, skills, agents, commands, and MCP prompts from disk. Returns 409 if any session in the project is actively running.",
+              "Dispose and reboot the project's loaded instances, reload configuration from disk, and revalidate the current organization policy. Returns 409 while a session is running and 503 if the policy could not be refreshed.",
           }),
         ),
       )

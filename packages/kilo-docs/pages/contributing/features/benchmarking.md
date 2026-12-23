@@ -6,7 +6,7 @@ description: "Current evaluation evidence and roadmap for benchmarking Kilo Code
 # Benchmarking
 
 {% callout type="info" title="Status" %}
-Partial - inspected repositories show a Harbor-facing smoke-eval workflow and cloud `model-eval-ingest` promotion sync. Broader Harbor adapters, ATIF traces, Opik workflows, and commands remain unverified roadmap items.
+Partial - inspected repositories show a cloud `model-eval-ingest` promotion sync. Broader Harbor adapters, ATIF traces, Opik workflows, and commands remain unverified roadmap items.
 {% /callout %}
 
 ## Overview
@@ -26,9 +26,6 @@ Benchmarking is separate from [production observability](/docs/contributing/feat
 
 | Capability | Status | Evidence and limits |
 |---|---|---|
-| Harbor-facing smoke eval | Current workflow | `.github/workflows/smoke-test.yml` checks out private `Kilo-Org/kilo-bench`, installs dependencies, and runs two smoke tasks through repository scripts |
-| CLI release smoke coverage | Current workflow | Workflow can test latest npm CLI or requested release asset before validating results |
-| Smoke result artifacts | Current workflow | Workflow uploads result, trajectory, and agent setup files for inspection |
 | Cloud model eval ingest | Current service | Static source inspection found `services/model-eval-ingest/` promotion sync surface |
 | Private `kilo-bench` internals | Not verified here | Private repository scripts, adapter behavior, and supported local commands are outside inspected docs scope |
 | Live production enablement | Not verified here | Static source does not prove deployment, rollout, retention, or vendor configuration |
@@ -43,18 +40,7 @@ Benchmarking is separate from [production observability](/docs/contributing/feat
 | Standard model comparison workflow | Planned | Compare quality, cost, and wall-clock time across models |
 | Standard agent comparison workflow | Planned | Compare agents or Kilo Code versions on same tasks |
 | Custom task-set template | Planned | Build focused regression or capability suites |
-| CI regression suite beyond smoke eval | Planned | Run stable subset before release |
-
-## Inspected smoke-eval workflow
-
-Current repository workflow runs small smoke evaluation after checking out private benchmark repository. It uses private repository script `./scripts/run_eval.sh`, validates output with `scripts/validate_smoke_test.py`, and uploads selected artifacts.
-
-| Task | Dataset selection | Expected scope recorded in workflow |
-|---|---|---|
-| `hello-world` | `hello-world` | Small smoke task |
-| `log-summary-date-ranges` | `terminal-bench-sample` with included task name | Small terminal benchmark sample |
-
-This evidence shows smoke coverage exists. It does not establish public Harbor adapter contract or contributor-ready local CLI.
+| CI regression suite | Planned | Run stable subset before release |
 
 ## Cloud model-eval-ingest evidence
 
@@ -101,7 +87,7 @@ Do not document `opik harbor run -a kilo`, `kilo --auto`, or `kilo run --auto` a
 - Define ATIF export fields and data-handling policy
 - Validate Opik ingestion path before publishing commands
 - Publish contributor workflow only after local reproduction succeeds
-- Expand smoke coverage into stable regression subset where cost and runtime allow
+- Add a stable regression subset when cost and runtime allow
 
 ## References
 

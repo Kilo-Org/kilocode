@@ -195,7 +195,7 @@ Remote HTTP proxy responses can include sync fence metadata. Router waits for ma
 | Cleanup | Terminates stale process when present, clears stale state, then starts replacement |
 | Opt-out | `KILO_NO_DAEMON` disables automatic attach by clients; explicit daemon commands still manage daemon |
 
-Daemon credentials differ from editor-spawned server credentials. Current daemon source stores username `kilo`, password `kilo`, and base64 Basic token in `daemon.json`. File permissions protect this local credential record. Editor clients generate random passwords per spawned server.
+Daemon credentials differ from editor-spawned server credentials. On each start, the daemon generates a random UUID password and stores username `kilo`, that generated password, and its base64 Basic token in `daemon.json` (mode `0600`). A legacy password of `kilo` is treated as a mismatch and forces a restart. Editor clients also generate random passwords per spawned server.
 
 ## Persistence
 

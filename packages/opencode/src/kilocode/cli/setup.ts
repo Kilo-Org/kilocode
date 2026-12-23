@@ -1,16 +1,18 @@
 import type { Argv } from "yargs"
-import type { Auth } from "@/auth"
 import * as Log from "@opencode-ai/core/util/log"
 import { InstallationBuildKind, InstallationVersion } from "@opencode-ai/core/installation/version"
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
+import { KiloMoved } from "@/kilocode/cli/moved"
 import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
 import {
+  AutoCommand,
   CloudCommand,
   ConfigCLICommand,
   DaemonCommand,
   DevAliasCommand,
   DevSetupCommand,
+  KiloAccountCommand,
   KiloConsoleCommand,
   ProfileCommand,
   PtySmokeCommand,
@@ -43,10 +45,12 @@ export namespace KiloCli {
   // upstream merges that add or remove commands keep working without touching this file.
   export function register<T>(cli: Argv<T>): Argv<T> {
     cli
+      .command(KiloAccountCommand)
       .command(KiloConsoleCommand)
       .command(CloudCommand)
       .command(RollCallCommand)
       .command(ProfileCommand)
+      .command(AutoCommand)
       .command(RemoteCommand)
       .command(DaemonCommand)
       .command(ConfigCLICommand)
@@ -60,6 +64,12 @@ export namespace KiloCli {
     return cli
   }
 
+  // Exits with KiloMoved.CODE once Kilo v2 has taken over this machine. bootstrap() calls it
+  // for every yargs command; index.ts calls it for `kilo account`, which returns before yargs.
+  export function moved() {
+    KiloMoved.check()
+  }
+
   export async function runner() {
     if (!process.argv.includes("__background-process-runner")) return false
     return (await import("@/kilocode/background-process/runner")).BackgroundProcessRunner.maybe()
@@ -70,6 +80,14 @@ export namespace KiloCli {
   export async function bootstrap(opts: { [key: string]: unknown }): Promise<void> {
     info = opts.help === true || opts.version === true
     if (info) return
+    // Before anything that writes Kilo files: once Kilo v2 has taken over this machine,
+    // the v1 CLI must not open kilo.db or migrate legacy storage. `kilo help` only prints, so
+    // after a move it skips the rest of bootstrap like --help instead of stopping.
+    if (Array.isArray(opts._) && opts._[0] === "help" && KiloMoved.detect()) {
+      info = true
+      return
+    }
+    moved()
     narrow = workerTui(opts)
 
     const { KiloLog } = await import("@/kilocode/log")
@@ -98,34 +116,23 @@ export namespace KiloCli {
       dataPath: Global.Path.data,
       version: InstallationVersion,
       enabled: cfg.experimental?.openTelemetry !== false,
+      async posthog(signal) {
+        if (runtime) return runtime.KiloCliBootstrapRuntime.posthog(signal)
+        const [{ Auth }, { Config }, telemetry] = await Promise.all([
+          import("@/auth"),
+          import("@/config/config"),
+          import("@/kilocode/telemetry"),
+        ])
+        return app!.AppRuntime.runPromise(
+          Auth.Service.use((auth) => Config.Service.use((cfg) => telemetry.posthog(auth, cfg))),
+          {
+            signal,
+          },
+        )
+      },
     })
 
-    const { migrateLegacyKiloAuth } = gateway
-    const getAuth = async () => {
-      if (runtime) return runtime.KiloCliBootstrapRuntime.getAuth()
-      const { Auth } = await import("@/auth")
-      return app!.AppRuntime.runPromise(Auth.Service.use((s) => s.get("kilo")))
-    }
-    const setAuth = async (auth: Auth.Info) => {
-      if (runtime) return runtime.KiloCliBootstrapRuntime.setAuth(auth)
-      const { Auth } = await import("@/auth")
-      return app!.AppRuntime.runPromise(Auth.Service.use((s) => s.set("kilo", auth)))
-    }
-
-    // Migrate legacy Kilo CLI auth (~/.kilocode/cli/config.json) into auth.json if present.
-    await migrateLegacyKiloAuth(
-      async () => (await getAuth()) !== undefined,
-      setAuth,
-    )
-
-    const auth = await getAuth()
-    if (auth) {
-      const token = auth.type === "oauth" ? auth.access : auth.key
-      const account = auth.type === "oauth" ? auth.accountId : undefined
-      await Telemetry.updateIdentity(token, account)
-    }
-
-    Telemetry.trackCliStart()
+    Telemetry.trackCliStart(Telemetry.neutral)
     // Overlap the event upload with command execution so exit is not delayed by
     // a network round trip (#10242).
     Telemetry.flushInBackground()
@@ -136,7 +143,7 @@ export namespace KiloCli {
     if (info) return
     const { Telemetry } = await import("@kilocode/kilo-telemetry")
     const code = typeof process.exitCode === "number" ? process.exitCode : undefined
-    Telemetry.trackCliExit(code)
+    Telemetry.trackCliExit(code, Telemetry.neutral)
     const { SessionExport } = await import("@/kilocode/session-export")
     try {
       await SessionExport.shutdown()

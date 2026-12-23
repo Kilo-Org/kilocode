@@ -4,7 +4,7 @@ import { Identifier } from "../../id/id"
 import { SessionID } from "../../session/schema"
 import { zod as toZod } from "@opencode-ai/core/effect-zod"
 import * as Log from "@opencode-ai/core/util/log"
-import { Telemetry } from "@kilocode/kilo-telemetry"
+import { Telemetry, type TelemetryScope } from "@kilocode/kilo-telemetry"
 import z from "zod"
 import { Schema } from "effect"
 import { KiloSessionPromptQueue } from "../session/prompt-queue"
@@ -117,18 +117,22 @@ export namespace Suggestion {
     string,
     {
       info: Request
+      permit: TelemetryScope | null
       resolve: (action: Action) => void
       reject: (error: any) => void
     }
   > = {}
 
-  export async function show(input: {
-    sessionID: string
-    text: string
-    actions: Action[]
-    blocking?: boolean
-    tool?: { messageID: string; callID: string }
-  }): Promise<Action> {
+  export async function show(
+    input: {
+      sessionID: string
+      text: string
+      actions: Action[]
+      blocking?: boolean
+      tool?: { messageID: string; callID: string }
+    },
+    permit: TelemetryScope | null = null,
+  ): Promise<Action> {
     // Auto-dismiss if a newer prompt is already queued on this session.
     // Synchronous check immediately before the pending set, so there's no
     // interleaving with dismissAll called from SessionPrompt.prompt.
@@ -153,20 +157,24 @@ export namespace Suggestion {
       }
       s.pending[id] = {
         info,
+        permit,
         resolve,
         reject,
       }
       info.actions.forEach((action, index) => {
         const cmd = parseReviewCommand(action.prompt)
         if (!cmd) return
-        Telemetry.trackSuggestionShown({
-          sessionId: info.sessionID,
-          requestId: info.id,
-          index,
-          tool: "suggest",
-          command: cmd,
-          actionCount: info.actions.length,
-        })
+        Telemetry.trackSuggestionShown(
+          {
+            sessionId: info.sessionID,
+            requestId: info.id,
+            index,
+            tool: "suggest",
+            command: cmd,
+            actionCount: info.actions.length,
+          },
+          permit,
+        )
       })
       Bus.publish(Instance.current, Event.Shown, { ...info, sessionID: SessionID.make(info.sessionID) })
     })
@@ -194,14 +202,17 @@ export namespace Suggestion {
 
     const cmd = parseReviewCommand(action.prompt)
     if (cmd) {
-      Telemetry.trackSuggestionAccepted({
-        sessionId: existing.info.sessionID,
-        requestId: existing.info.id,
-        index: input.index,
-        tool: "suggest",
-        command: cmd,
-        actionCount: existing.info.actions.length,
-      })
+      Telemetry.trackSuggestionAccepted(
+        {
+          sessionId: existing.info.sessionID,
+          requestId: existing.info.id,
+          index: input.index,
+          tool: "suggest",
+          command: cmd,
+          actionCount: existing.info.actions.length,
+        },
+        existing.permit,
+      )
     }
 
     Bus.publish(Instance.current, Event.Accepted, {

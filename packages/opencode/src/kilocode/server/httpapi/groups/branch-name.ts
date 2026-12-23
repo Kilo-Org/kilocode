@@ -1,6 +1,8 @@
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { SessionID } from "@/session/schema"
+import { ApiNotFoundError } from "@/server/routes/instance/httpapi/errors"
 import { Authorization } from "@/server/routes/instance/httpapi/middleware/authorization"
 import { InstanceContextMiddleware } from "@/server/routes/instance/httpapi/middleware/instance-context"
 import {
@@ -34,6 +36,7 @@ export const BranchNameApi = HttpApi.make("branch-name")
           query: WorkspaceRoutingQuery,
           payload: BranchNamePayload,
           success: described(BranchNameResponse, "Generated branch name or null when the task is not clear yet"),
+          error: [ApiNotFoundError, AccountContextError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "branchName.generate",

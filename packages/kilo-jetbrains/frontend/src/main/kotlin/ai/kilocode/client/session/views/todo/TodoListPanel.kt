@@ -147,7 +147,6 @@ class TodoListPanel(
             text.accessibleContext.accessibleName = KiloBundle.message(accessible(done), todo.content)
             text.accessibleContext.accessibleDescription = text.accessibleContext.accessibleName
             text.text = oneLine(todo.content)
-            text.strike = done
             text.font = style.regularFont
             text.foreground = when {
                 !done -> style.editorForeground
@@ -171,7 +170,7 @@ class TodoListPanel(
         }
     }
 
-    private class TodoCheckIcon(
+    internal data class TodoCheckIcon(
         val done: Boolean,
         val bg: Color = SessionUiStyle.View.Todo.checkBg(),
         val fg: Color = SessionUiStyle.View.Todo.checkFg(),

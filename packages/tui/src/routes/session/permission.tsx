@@ -16,6 +16,7 @@ import { getScrollAcceleration } from "../../util/scroll"
 import { useTuiConfig } from "../../config"
 // kilocode_change start
 import { ConfigProtection } from "@/kilocode/permission/config-paths"
+import { oneTimeApproval } from "../../kilocode/policy" // kilocode_change
 import { splitDiffHunks } from "@/kilocode/tui/diff"
 import { normalizeUrls } from "@/kilocode/util/url"
 import { MemoryPermissionRegistry } from "@/kilocode/cli/cmd/tui/routes/session/memory-permission"
@@ -149,6 +150,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
       requestID: props.request.id,
       directory: props.directory,
       workspace: project.workspace.current(),
+      interactive: true,
     })
   }
   // kilocode_change end
@@ -221,6 +223,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               directory: props.directory,
               message: message || undefined,
               workspace: project.workspace.current(),
+              interactive: true, // kilocode_change - human answered this prompt
             })
           }}
           onCancel={() => {
@@ -504,15 +507,22 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                 </box>
               </Show>
               {/* kilocode_change end */}
+              {/* kilocode_change start - organization one-time approval attribution */}
+              <Show when={props.request.managed}>
+                <box paddingLeft={4} flexShrink={0}>
+                  <text fg={theme.textMuted}>{oneTimeApproval}</text>
+                </box>
+              </Show>
+              {/* kilocode_change end */}
             </box>
           )
 
-          // kilocode_change start - skill shell batches are never persisted: only Allow / Reject
+          // kilocode_change start - protected requests are never persisted
           const options: Record<string, string> =
-            props.request.metadata?.["skillShell"] || props.request.metadata?.["sandboxEscalation"]
-              ? { once: "Allow", reject: "Reject" }
-              : props.request.metadata?.[ConfigProtection.DISABLE_ALWAYS_KEY]
-                ? { once: "Allow once", reject: "Reject" }
+            props.request.managed || props.request.metadata?.[ConfigProtection.DISABLE_ALWAYS_KEY]
+              ? { once: "Allow once", reject: "Reject" }
+              : props.request.metadata?.["skillShell"] || props.request.metadata?.["sandboxEscalation"]
+                ? { once: "Allow", reject: "Reject" }
                 : { once: "Allow once", always: "Allow always", reject: "Reject" }
           // kilocode_change end
 

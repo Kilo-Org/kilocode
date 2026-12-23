@@ -5,11 +5,15 @@ import ai.kilocode.client.session.controller.SessionControllerEvent.AccountOverl
 import ai.kilocode.client.session.controller.SessionControllerTestBase
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.ui.FilledBadgeIcon
+import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileOrganizationDto
 import com.intellij.icons.AllIcons
+import com.intellij.ui.awt.AnchoredPoint
+import java.awt.Point
+import javax.swing.JPanel
 
 @Suppress("UnstableApiUsage")
 class SessionAccountOverlayTest : SessionControllerTestBase() {
@@ -108,6 +112,22 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         }
     }
 
+    fun `test profile requiring an organization prompts for selection and enables the picker`() {
+        val acme = org("org_1", "Acme", "MEMBER")
+        val prof = profile(
+            email = "user@example.com",
+            organizations = listOf(acme),
+            currentOrgId = null,
+            hasPersonalAccount = false,
+        )
+        show(snap(prof))
+        edt {
+            assertEquals("Select an organization", panel.accountTitle())
+            assertTrue(panel.pickerEnabled())
+            assertEquals(1, panel.choiceCount())
+        }
+    }
+
     fun `test profile without personal account hides personal choice`() {
         val acme = org("org_1", "Acme", "MEMBER")
         val prof = profile(
@@ -177,9 +197,7 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         edt { assertTrue(panel.pickerEnabled()) }
     }
 
-    // --- test 6: switching with targetOrgId shows the target account title ---
-
-    fun `test switching with targetOrgId shows target account title`() {
+    fun `test switching to organization keeps the confirmed personal account until consent`() {
         val acme = org("org_1", "Acme")
         val prof = profile(
             email = "user@example.com",
@@ -194,12 +212,12 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         )
         show(switchingSnap)
         edt {
-            assertEquals("Acme", panel.accountTitle())
+            assertEquals("Personal Account", panel.accountTitle())
             assertFalse(panel.pickerEnabled())
         }
     }
 
-    fun `test switching to personal account shows personal account title`() {
+    fun `test switching to personal keeps the confirmed organization until consent`() {
         val acme = org("org_1", "Acme")
         val prof = profile(
             email = "user@example.com",
@@ -214,7 +232,7 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         )
         show(switchingSnap)
         edt {
-            assertEquals("Personal Account", panel.accountTitle())
+            assertEquals("Acme", panel.accountTitle())
             assertFalse(panel.pickerEnabled())
         }
     }
@@ -384,6 +402,42 @@ class SessionAccountOverlayTest : SessionControllerTestBase() {
         edt { p.activate(AccountChoice(null, "Personal Account")) }
 
         assertEquals(listOf<String?>(null), selected)
+    }
+
+    fun `test account popup grows left from the right aligned account control`() {
+        val anchor = JPanel()
+        anchor.setBounds(0, 0, 200, 30)
+        edt {
+            val point = panel.popupPoint(anchor, 120)
+            assertSame(anchor, point.originalComponent)
+            assertEquals(AnchoredPoint.Anchor.BOTTOM_RIGHT, point.anchor)
+            assertEquals(Point(-120, UiStyle.Gap.sm()), point.offset)
+            assertEquals(Point(80, 30 + UiStyle.Gap.sm()), point.getPoint())
+        }
+    }
+
+    fun `test open account popup refreshes choices and selection when profile changes`() {
+        val acme = org("org_1", "Acme")
+        val beta = org("org_2", "Beta")
+        show(snap(profile(organizations = listOf(acme), currentOrgId = null)))
+        try {
+            edt { panel.openAccountPopup() }
+            edt {
+                assertEquals(listOf("Personal Account", "Acme"), panel.accountPopupTitles())
+                assertEquals(0, panel.accountPopupSelectedIndex())
+            }
+            show(snap(profile(
+                organizations = listOf(acme, beta),
+                currentOrgId = "org_2",
+                hasPersonalAccount = false,
+            )))
+            edt {
+                assertEquals(listOf("Acme", "Beta"), panel.accountPopupTitles())
+                assertEquals(1, panel.accountPopupSelectedIndex())
+            }
+        } finally {
+            edt { panel.closeAccountPopup() }
+        }
     }
 
     fun `test activate same account does not call select callback`() {

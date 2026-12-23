@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onMount, Show } from "solid-js"
 import { useSync } from "../context/sync"
-import { map, pipe, sortBy } from "remeda"
+import { filter, map, pipe, sortBy } from "remeda" // kilocode_change - filter added
 import { DialogSelect } from "../ui/dialog-select"
 import { useDialog } from "../ui/dialog"
 import { useSDK } from "../context/sdk"
@@ -17,6 +17,7 @@ import { useConnected } from "./use-connected"
 import { useBindings } from "../keymap"
 import { errorMessage } from "@/util/error" // kilocode_change
 import { useClipboard } from "../context/clipboard"
+import { byok, byokMessage, providerAllowed } from "../kilocode/policy" // kilocode_change
 
 const PROVIDER_PRIORITY: Record<string, number> = KiloProvider.PROVIDER_PRIORITY // kilocode_change
 
@@ -104,8 +105,17 @@ export function createDialogProviderOptions() {
   }
 
   const options = createMemo(() => {
+    const policy = sync.data.permission_policy // kilocode_change
+    const managedProviders = sync.data.console_state.consoleManagedProviders // kilocode_change
     return pipe(
       providerOptions(sync.data.provider_next.all),
+      // kilocode_change start - hide local credential providers under organization policy
+      filter((provider) => {
+        if (byok(policy) !== "restricted") return true
+        if (provider.type === "custom") return false
+        return providerAllowed(provider.providerID, policy, managedProviders)
+      }),
+      // kilocode_change end
       map((provider) => {
         if (provider.type === "custom") {
           return {
@@ -180,11 +190,62 @@ export function createDialogProviderOptions() {
                 inputs = value
               }
 
+              // kilocode_change start - a managed server is recognizable from its own response, even
+              // when this client was not started with the opt-in (a legacy TUI attached to it).
+              // A leftover legacy credential makes this a reconnect: the server then holds the
+              // fresh grant for confirmation instead of publishing it as an ordinary sign-in.
+              const kiloDialog = providerID === "kilo" ? dialog.stack.at(-1) : undefined
+              const reconnect =
+                providerID === "kilo"
+                  ? await sdk.client.kilo
+                      .authStatus()
+                      .then((status) => status.data?.legacyAccount === true)
+                      .catch(() => false)
+                  : false
               const result = await sdk.client.provider.oauth.authorize({
                 providerID,
                 method: index,
                 inputs,
+                ...(reconnect ? { reconnect: true } : {}),
               })
+              if (providerID === "kilo") {
+                const attemptID = result.data?.attemptID
+                const failure = result.error !== undefined && KiloProvider.isManagedKiloFailure(result.error)
+                if (attemptID !== undefined || failure) {
+                  const current = dialog.stack.at(-1) === kiloDialog
+                  // Cancel exactly the attempt this request produced; never the dialog of another one.
+                  if (attemptID !== undefined && !current) {
+                    KiloProvider.cancelKiloDeviceAuthorization(sdk.client, attemptID)
+                    return
+                  }
+                  // The managed server refuses enrollment from a peer it cannot cancel or confirm for
+                  // (a remote or port-forwarded attach). Point the user at the server host instead,
+                  // but only the picker that asked may be cleared.
+                  if (result.error && KiloProvider.isNotAvailableInThisMode(result.error)) {
+                    toast.show({
+                      variant: "error",
+                      message: "Managed Kilo sign-in must run on the server host. Run `kilo account login` there.",
+                    })
+                    if (current) dialog.clear()
+                    return
+                  }
+                  // Picking Kilo Gateway while signed in is not an error: say how to switch teams instead.
+                  const signedIn = result.error && KiloProvider.alreadySignedInMessage(result.error)
+                  if (signedIn) {
+                    toast.show({ variant: "info", message: signedIn })
+                    if (current) dialog.clear()
+                    return
+                  }
+                  // A managed failure belongs only to the request that was refused. Once the
+                  // original picker is gone it must not clear the dialog that replaced it; a
+                  // sign-in-in-progress refusal also leaves the picker because another attempt owns it.
+                  if (result.error && (!current || KiloProvider.isSignInInProgress(result.error))) {
+                    toast.show({ variant: "error", message: errorMessage(result.error) })
+                    return
+                  }
+                }
+              }
+              // kilocode_change end
               if (result.error) {
                 toast.show({
                   variant: "error",
@@ -243,10 +304,30 @@ export function createDialogProviderOptions() {
   return options
 }
 
+// kilocode_change start - surface the organization BYOK restriction
 export function DialogProvider() {
+  const sync = useSync()
+  const { theme } = useTheme()
+  const notice = createMemo(() => byokMessage(sync.data.permission_policy))
   const options = createDialogProviderOptions()
-  return <DialogSelect title="Connect a provider" options={options()} />
+  return (
+    <DialogSelect
+      title="Connect a provider"
+      titleView={
+        <box flexDirection="column" flexShrink={1}>
+          <text fg={theme.text} attributes={TextAttributes.BOLD}>
+            Connect a provider
+          </text>
+          <Show when={notice()}>
+            <text fg={theme.warning}>{notice()}</text>
+          </Show>
+        </box>
+      }
+      options={options()}
+    />
+  )
 }
+// kilocode_change end
 
 interface AutoMethodProps {
   index: number

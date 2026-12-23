@@ -11,6 +11,7 @@ import { formatCompactCount } from "../../utils/format"
 interface TaskUsageProps {
   tokens: TokenSummary
   usage?: SessionModelUsage
+  showCosts?: boolean
   defaultOpen?: boolean
 }
 
@@ -79,7 +80,8 @@ export const TaskUsage: Component<TaskUsageProps> = (props) => {
                           {modelUsageName(model, provider.providers())}
                         </div>
                         <div class="task-header-usage-meta">
-                          {model.steps} {model.steps === 1 ? "step" : "steps"} · {cost(model.cost)}
+                          {model.steps} {model.steps === 1 ? "step" : "steps"}
+                          <Show when={props.showCosts}>{` · ${cost(model.cost)}`}</Show>
                         </div>
                         <div class="task-header-usage-meta">
                           In {count(model.tokens.input)} · Out {count(model.tokens.output)} · Reason{" "}

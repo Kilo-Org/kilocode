@@ -46,7 +46,9 @@ Custom models that do not declare a context window are not tracked, and auto-com
 
 ### Context Pruning
 
-Between turns, Kilo also runs a lighter **prune** pass. It walks completed tool outputs outside a 40,000-token recency window and replaces them with `"[Old tool result content cleared]"`. Pruning runs incrementally so large tool outputs don't consume space forever, even before full compaction is needed.
+Between turns, Kilo can also run a lighter **prune** pass. It is opt-in: set `compaction.prune` to `true` to enable it. When enabled, it walks completed tool outputs outside a 40,000-token recency window and replaces them with `"[Old tool result content cleared]"`. Pruning runs incrementally so large tool outputs don't consume space forever, even before full compaction is needed.
+
+Compaction and oversized-payload cleanup still clear old tool outputs even when between-turn pruning is off. Set `compaction.prune` to `false` to disable all pruning.
 
 ### Manual Compaction
 
@@ -62,9 +64,9 @@ You can trigger compaction at any time:
 |---|---|---|
 | `compaction.auto` | `true` | Automatically compact when the usable window is reached |
 | `compaction.threshold_percent` | unset | Compact when token usage reaches this percentage of the model window |
-| `compaction.prune` | `true` | Clear old tool outputs beyond the 40K recency window |
+| `compaction.prune` | unset | Opt in to clearing old tool outputs beyond the 40K recency window between turns; `false` disables all pruning |
 | `compaction.tail_turns` | `2` | Keep the most recent user turns and their responses verbatim when possible |
-| `compaction.preserve_recent_tokens` | 25% of usable context, clamped between 2,000 and 8,000 tokens | Token budget for the verbatim recent tail |
+| `compaction.preserve_recent_tokens` | 25% of usable context, clamped between 2,000 and 15,000 tokens | Token budget for the verbatim recent tail |
 | `compaction.reserved` | `min(20,000, model_max_output_tokens)` | Token headroom kept free for the next turn, and a safety trigger if reached before the threshold |
 
 ## Configuration
@@ -76,9 +78,9 @@ Compaction is configured in your `kilo.jsonc` file:
   "compaction": {
     "auto": true, // Enable or disable automatic compaction
     "threshold_percent": 80, // Optional trigger at 80% of the model window
-    "prune": true, // Enable pruning of old tool outputs beyond the recency window
+    "prune": true, // Opt in to pruning old tool outputs beyond the recency window between turns
     "tail_turns": 2, // Recent user turns to keep verbatim during compaction
-    "preserve_recent_tokens": 8000, // Maximum token budget for the recent tail
+    "preserve_recent_tokens": 15000, // Maximum token budget for the recent tail
     "reserved": 20000, // Token buffer kept free; smaller = later trigger, larger = earlier trigger
   },
 }
@@ -88,9 +90,9 @@ Compaction is configured in your `kilo.jsonc` file:
 |---|---|---|---|
 | `compaction.auto` | boolean | `true` | Enable or disable automatic compaction when the usable window is reached |
 | `compaction.threshold_percent` | number | unset | Optional percentage from 1 to 100. Auto-compaction runs when token usage reaches this share of the model input or context window, unless the reserved safety buffer triggers first. |
-| `compaction.prune` | boolean | `true` | Enable pruning of old tool outputs outside the 40K token recency window |
+| `compaction.prune` | boolean | unset | Opt in to between-turn pruning of old tool outputs outside the 40K token recency window. Set to `false` to disable all pruning, including compaction and oversized-payload cleanup. |
 | `compaction.tail_turns` | number | `2` | Number of recent user turns, including following assistant and tool responses, to keep verbatim during compaction |
-| `compaction.preserve_recent_tokens` | number | 25% of usable context, clamped between 2,000 and 8,000 tokens | Maximum token budget for recent turns kept verbatim after compaction |
+| `compaction.preserve_recent_tokens` | number | 25% of usable context, clamped between 2,000 and 15,000 tokens | Maximum token budget for recent turns kept verbatim after compaction |
 | `compaction.reserved` | number | `min(20000, model_max_output)` | Token headroom reserved for the next turn. Applies only to models that advertise a separate input limit; models with a single context window use their full output cap as the reserve instead. |
 
 ### Use a different model for compaction
@@ -148,7 +150,9 @@ How the buffer is chosen depends on what the model declares. When the model adve
 
 ### Context Pruning
 
-Between turns, Kilo also runs a lighter **prune** pass. It walks completed tool outputs outside a 40,000-token recency window and replaces them with `"[Old tool result content cleared]"`. Pruning runs incrementally so large tool outputs don't consume space forever, even before full compaction is needed.
+Between turns, Kilo can also run a lighter **prune** pass. It is opt-in: set `compaction.prune` to `true` to enable it. When enabled, it walks completed tool outputs outside a 40,000-token recency window and replaces them with `"[Old tool result content cleared]"`. Pruning runs incrementally so large tool outputs don't consume space forever, even before full compaction is needed.
+
+Compaction and oversized-payload cleanup still clear old tool outputs even when between-turn pruning is off. Set `compaction.prune` to `false` to disable all pruning.
 
 ### Manual Compaction
 
@@ -163,9 +167,9 @@ You can trigger compaction at any time:
 |---|---|---|
 | `compaction.auto` | `true` | Automatically compact when the usable window is reached |
 | `compaction.threshold_percent` | unset | Compact when token usage reaches this percentage of the model window |
-| `compaction.prune` | `true` | Clear old tool outputs beyond the 40K recency window |
+| `compaction.prune` | unset | Opt in to clearing old tool outputs beyond the 40K recency window between turns; `false` disables all pruning |
 | `compaction.tail_turns` | `2` | Keep the most recent user turns and their responses verbatim when possible |
-| `compaction.preserve_recent_tokens` | 25% of usable context, clamped between 2,000 and 8,000 tokens | Token budget for the verbatim recent tail |
+| `compaction.preserve_recent_tokens` | 25% of usable context, clamped between 2,000 and 15,000 tokens | Token budget for the verbatim recent tail |
 | `compaction.reserved` | `min(20,000, model_max_output_tokens)` | Token headroom kept free for the next turn, and a safety trigger if reached before the threshold |
 
 ## Configuration
@@ -177,9 +181,9 @@ Compaction is configured in your `kilo.jsonc` file:
   "compaction": {
     "auto": true, // Enable or disable automatic compaction
     "threshold_percent": 80, // Optional trigger at 80% of the model window
-    "prune": true, // Enable pruning of old tool outputs beyond the recency window
+    "prune": true, // Opt in to pruning old tool outputs beyond the recency window between turns
     "tail_turns": 2, // Recent user turns to keep verbatim during compaction
-    "preserve_recent_tokens": 8000, // Maximum token budget for the recent tail
+    "preserve_recent_tokens": 15000, // Maximum token budget for the recent tail
     "reserved": 20000, // Token buffer kept free; smaller = later trigger, larger = earlier trigger
   },
 }
@@ -189,9 +193,9 @@ Compaction is configured in your `kilo.jsonc` file:
 |---|---|---|---|
 | `compaction.auto` | boolean | `true` | Enable or disable automatic compaction when the usable window is reached |
 | `compaction.threshold_percent` | number | unset | Optional percentage from 1 to 100. Auto-compaction runs when token usage reaches this share of the model input or context window, unless the reserved safety buffer triggers first. |
-| `compaction.prune` | boolean | `true` | Enable pruning of old tool outputs outside the 40K token recency window |
+| `compaction.prune` | boolean | unset | Opt in to between-turn pruning of old tool outputs outside the 40K token recency window. Set to `false` to disable all pruning, including compaction and oversized-payload cleanup. |
 | `compaction.tail_turns` | number | `2` | Number of recent user turns, including following assistant and tool responses, to keep verbatim during compaction |
-| `compaction.preserve_recent_tokens` | number | 25% of usable context, clamped between 2,000 and 8,000 tokens | Maximum token budget for recent turns kept verbatim after compaction |
+| `compaction.preserve_recent_tokens` | number | 25% of usable context, clamped between 2,000 and 15,000 tokens | Maximum token budget for recent turns kept verbatim after compaction |
 | `compaction.reserved` | number | `min(20000, model_max_output)` | Token headroom reserved for the next turn. Applies only to models that advertise a separate input limit; models with a single context window use their full output cap as the reserve instead. |
 
 ### Use a different model for compaction

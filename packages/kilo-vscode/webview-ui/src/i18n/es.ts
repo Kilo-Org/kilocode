@@ -231,6 +231,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "La aprobación automática está desactivada. Haz clic para aprobar solicitudes de permisos automáticamente.",
   "prompt.action.autoApprove.sandboxExcluded": "Las solicitudes de escalado de la sandbox siempre se excluyen.",
+  "prompt.action.autoApprove.managed":
+    "Tu organización exige la aprobación manual. Tu configuración guardada no ha cambiado.",
+  "prompt.action.autoApprove.unavailable":
+    "La aprobación automática no está disponible hasta que se pueda verificar la política de permisos.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Tu organización no permite el modo sin restricciones.",
   "prompt.action.enhanceDescription":
     "El botón 'Mejorar el mensaje' ayuda a mejorar tu petición proporcionando contexto adicional, aclaraciones o reformulaciones. Intenta escribir una petición aquí y haz clic en el botón nuevamente para ver cómo funciona.",
   "prompt.action.indexing": "Configuración de indexación",
@@ -308,6 +313,9 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Esto ejecuta todo el comando con las restricciones de sistema de archivos y de red eliminadas, solo para este comando. Git debe escribir en .git, que es de solo lectura en la sandbox y está fuera del árbol de trabajo en un worktree vinculado. Las reglas de permiso de Bash y la aprobación automática nunca aprueban esta solicitud automáticamente.",
   "ui.permission.manageAutoApprove": "Gestionar reglas de aprobación automática",
+  "ui.permission.managedApproval": "Tu organización exige una aprobación válida solo para esta acción.",
+  "ui.permission.manualApproval":
+    "Tu organización ha desactivado la aprobación automática, así que esta acción necesita tu aprobación.",
   "ui.permission.reject": "Rechazar",
   "ui.permission.feedbackPlaceholder": "Dile a Kilo qué debe hacer de otra forma",
   "ui.permission.feedbackHint": "Enter para rechazar, Esc para cancelar",
@@ -317,6 +325,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Quitar de la lista de permitidos",
   "ui.permission.rule.addToDenied": "Añadir a la lista de denegados",
   "ui.permission.rule.removeFromDenied": "Quitar de la lista de denegados",
+  "ui.permission.rule.fromConfig": "Gestionada por un archivo de configuración",
   "ui.permission.toolLabel.read": "Leer",
   "ui.permission.toolLabel.edit": "Editar",
   "ui.permission.toolLabel.write": "Escribir",
@@ -334,6 +343,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Leer Todo",
   "ui.permission.toolLabel.todoWrite": "Escribir Todo",
   "ui.permission.toolLabel.codeSearch": "Búsqueda de Código",
+  "ui.permission.toolLabel.browserOpen": "Navegador integrado",
   "ui.permission.copyCommand": "Copiar",
   "ui.approval.auto": "Aprobado automáticamente",
   "ui.approval.manual": "Aprobado por ti",
@@ -493,6 +503,8 @@ export const dict = {
   "settings.providers.section.popular": "Proveedores populares",
   "settings.providers.select.placeholder": "Seleccionar proveedor...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Tu organización restringe el uso de credenciales locales para la inferencia. Selecciona un modelo de tu organización para este contexto.",
   "settings.providers.tag.environment": "Entorno",
   "settings.providers.tag.config": "Configuración",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -614,6 +626,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "Obtener contenido de una URL",
   "settings.permissions.tool.websearch.description": "Buscar en la web",
   "settings.permissions.tool.codesearch.description": "Buscar código en la web",
+  "settings.permissions.tool.browser_open.description": "Abrir una página en el Navegador integrado",
   "settings.permissions.tool.external_directory.description": "Acceder a archivos fuera del directorio del proyecto",
   "settings.permissions.tool.doom_loop.description": "Detectar llamadas a herramientas repetidas con entrada idéntica",
 
@@ -638,6 +651,15 @@ export const dict = {
   "session.tab.cloud": "Nube",
   "session.tab.worktree": "Árbol de trabajo",
   "session.cloud.repoOnly": "Solo este repositorio",
+  "session.cloud.failure.retryable": "Las sesiones en la nube no están disponibles temporalmente.",
+  "session.cloud.failure.signIn": "Inicia sesión en Kilo para ver las sesiones en la nube.",
+  "session.cloud.failure.reconnect": "Vuelve a conectar tu cuenta de Kilo o a autorizar la organización seleccionada.",
+  "session.cloud.failure.organization": "Autoriza la organización seleccionada para ver las sesiones en la nube.",
+  "session.cloud.failure.unsupported":
+    "Actualiza Kilo a una versión compatible con las sesiones en la nube en este modo.",
+  "session.cloud.failure.denied": "Esta cuenta no tiene permiso para ver estas sesiones en la nube.",
+  "session.cloud.failure.invalid": "Kilo recibió datos de sesión no válidos. Actualiza Kilo o contacta con soporte.",
+  "session.cloud.failure.notFound": "Estas sesiones en la nube ya no están disponibles.",
   "session.cloud.import": "Importar desde la nube",
   "feedback.button": "Comentarios y soporte",
   "feedback.dialog.message":
@@ -689,6 +711,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Esperando autorización...",
   "deviceAuth.status.success": "¡Inicio de sesión exitoso!",
   "deviceAuth.status.failed": "Error en el inicio de sesión",
+  "deviceAuth.error.rateLimited": "Demasiados intentos de inicio de sesión. Vuelve a intentarlo en {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detalles del error de inicio de sesión",
   "deviceAuth.status.cancelled": "Inicio de sesión cancelado",
   "deviceAuth.action.tryAgain": "Intentar de nuevo",
@@ -702,7 +725,17 @@ export const dict = {
 
   "profile.title": "Perfil",
   "profile.notLoggedIn": "No conectado",
+  "profile.expired":
+    "Tu inicio de sesión en Kilo ha caducado o se ha revocado. Vuelve a iniciar sesión para continuar.",
+  "profile.unavailable": "No se pudo cargar tu perfil de Kilo. Es posible que Kilo no esté disponible en este momento.",
+  "profile.stale": "No se pudo actualizar tu perfil. Se muestran los últimos datos cargados.",
   "profile.action.login": "Iniciar sesión con Kilo Code",
+  "profile.reconnect.confirm.title": "¿Es esta tu cuenta de Kilo?",
+  "profile.reconnect.confirm.description":
+    "Kilo no pudo verificar la cuenta guardada en este dispositivo, así que comprobó la cuenta con la que iniciaste sesión. Aprobarla mantiene esa misma cuenta.",
+  "profile.reconnect.confirm.account": "Volver a conectar como {account}",
+  "profile.reconnect.cancel": "Cancelar",
+  "deviceAuth.title.reconnect": "Volviendo a conectar tu cuenta de Kilo",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Actualizar saldo",
   "profile.usage.title": "Planes y uso",
@@ -762,9 +795,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Permite que los modelos de todos los proveedores usen la búsqueda web.",
   "settings.checkpoints.title": "Puntos de control",
   "settings.display.title": "Pantalla",
-  "settings.autocomplete.title": "Autocompletado",
-  "settings.autocomplete.model.title": "Modelo de autocompletado",
-  "settings.autocomplete.model.description": "Selecciona el modelo utilizado para el autocompletado de código en línea",
   "settings.notifications.title": "Notificaciones",
   "settings.context.title": "Contexto",
 
@@ -814,6 +844,7 @@ export const dict = {
   "session.costAlert.continue": "Continuar",
   "session.costAlert.question":
     "Esta sesión acaba de superar tu umbral de alerta por sesión de {{limit}} y cuesta {{cost}}. ¿Seguir?",
+  "session.costAlert.question.hidden": "Esta sesión ha alcanzado el umbral de alerta de coste. ¿Seguir?",
   "session.costAlert.stop": "Detener",
 
   "ui.sessionTurn.cancel": "Cancelar",
@@ -822,6 +853,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Sin proveedores",
   "dialog.model.unavailable": "Modelos de Kilo no disponibles",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) no está disponible. Vuelve a conectar el proveedor o elige otro modelo.",
+  "dialog.model.loadFailed": "No se pudieron cargar los proveedores de este proyecto.",
 
   "prompt.placeholder.connecting": "Conectando al servidor...",
   "prompt.placeholder.error": "Conexión fallida. Revisa el panel de salida o reinicia la extensión.",
@@ -874,8 +908,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetría",
   "settings.aboutKiloCode.telemetry.description":
-    'La telemetría está controlada por la configuración de telemetría integrada de VS Code. Para desactivarla, ve a Configuración > Telemetría > Nivel de telemetría y establécelo en "off". Reinicia VS Code para aplicar el cambio.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Abrir configuración de telemetría",
+    "Usa este interruptor para cambiar tu preferencia de telemetría en Kilo. La telemetría seguirá desactivada si VS Code o el entorno la desactivan.",
+  "settings.aboutKiloCode.telemetry.toggle": "Activar la telemetría",
+  "settings.aboutKiloCode.telemetry.saveFailed": "No se pudo actualizar la configuración de telemetría",
 
   "settings.agentBehaviour.subtab.agents": "Agentes",
   "settings.agentBehaviour.subtab.mcpServers": "Servidores MCP",
@@ -901,14 +936,6 @@ export const dict = {
 
   "common.add": "Añadir",
 
-  "settings.autocomplete.autoTrigger.title": "Habilitar completado en línea automático",
-  "settings.autocomplete.autoTrigger.description": "Mostrar automáticamente sugerencias de completado al escribir",
-  "settings.autocomplete.smartKeybinding.title": "Habilitar atajo inteligente de tarea en línea",
-  "settings.autocomplete.smartKeybinding.description": "Usar un atajo inteligente para activar tareas en línea",
-  "settings.autocomplete.chatAutocomplete.title": "Habilitar autocompletado del chat",
-  "settings.autocomplete.chatAutocomplete.description": "Mostrar sugerencias de autocompletado en el chat",
-  "settings.autocomplete.modelsHint":
-    "Para elegir qué modelo se usa para el autocompletado, consulta la configuración de Modelos.",
   "settings.notifications.sounds": "Sonidos",
   "settings.notifications.enable.title": "Activar las notificaciones sonoras",
   "settings.notifications.enable.description":
@@ -988,6 +1015,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Historial de prompts por conversación",
   "settings.experimental.conversationPromptHistory.description":
     "Mantén el historial de prompts (ArrowUp/ArrowDown) separado para cada conversación en lugar de compartir un único historial entre todas.",
+  "settings.experimental.agentManagerSplash.title": "Pantalla de bienvenida de Agent Manager",
+  "settings.experimental.agentManagerSplash.description":
+    "Prueba la nueva introducción de Agent Manager con ejemplos de flujos de trabajo. Se aplica al instante.",
   "settings.experimental.claudeMigration.title": "Migración de Claude Code",
   "settings.experimental.claudeMigration.description":
     "Importar una vez las instrucciones globales CLAUDE.md compatibles, habilidades simples y definiciones MCP desactivadas. Los archivos originales de Claude no se modifican; reinicia el backend después de activar.",
@@ -1197,6 +1227,8 @@ export const dict = {
     "Administrar lista de tareas. Permite leer y actualizar la lista de tareas interna.",
   "settings.autoApprove.tool.webfetch": "Obtener una URL. Permite recuperar contenido de una URL específica.",
   "settings.autoApprove.tool.websearch": "Buscar en la web. Permite realizar búsquedas externas en la web.",
+  "settings.autoApprove.tool.browser_open":
+    "Abrir páginas en el Navegador integrado. Es la vista previa integrada, no la automatización con Playwright.",
   "settings.autoApprove.tool.external_directory":
     "Acceder a archivos fuera del espacio de trabajo. Se activa al acceder a archivos fuera del directorio del proyecto actual.",
   "settings.autoApprove.tool.doom_loop":
@@ -1347,7 +1379,32 @@ export const dict = {
   "settings.providers.notSet": "No establecido (usar predeterminado del servidor)",
   "dialog.model.notSet": "No establecido",
   "profile.personalAccount": "Cuenta personal",
+  "profile.policyOrganization": "Política de la organización",
+  "profile.policyOrganization.hint":
+    "La organización seleccionada determina la política que se aplica localmente y qué modelos están disponibles en Kilo Gateway. Kilo Gateway usa esa organización para las solicitudes y la facturación. El historial en la nube no cambia.",
+  "profile.policyOrganization.switchFailed": "No se pudo confirmar el cambio de política de la organización.",
+  "profile.policyOrganization.denied": "El cambio de política de la organización no se aprobó en tu navegador.",
+  "profile.policyOrganization.expired":
+    "Ha vencido el plazo para aprobar el cambio en el navegador. Intenta cambiar la política de la organización de nuevo.",
+  "profile.policyOrganization.browserUnavailable":
+    "Kilo no pudo abrir un navegador para aprobar el cambio de organización. Inténtalo de nuevo.",
+  "profile.policyOrganization.accountBusy":
+    "Hay otro cambio de la cuenta de Kilo en curso. Inténtalo de nuevo en un momento.",
+  "profile.policyOrganization.revocationPending":
+    "Kilo no pudo confirmar que se revocó un inicio de sesión anterior de la organización. Cierra sesión en Kilo para terminar.",
+  "profile.policyOrganization.rateLimited": "Demasiados cambios de organización. Inténtalo de nuevo en breve.",
+  "profile.policyOrganization.rateLimitedRetry":
+    "Demasiados cambios de organización. Inténtalo de nuevo en {{seconds}} segundos.",
+  "profile.policyOrganization.challenge":
+    "Confirma este código en la página que se abrió en tu navegador para cambiar de organización.",
+  "profile.policyOrganization.challengeExpires": "El código caduca en {{time}}",
+  "profile.policyOrganization.browserChallenge": "Completa el cambio de organización en tu navegador.",
+  "profile.policyOrganization.accountMismatch":
+    "Aprueba el cambio en el navegador con la misma cuenta de Kilo que usas en VS Code.",
   "profile.switchingAccount": "Cambiando de cuenta…",
+  "profile.unavailableAccount": "Cuenta no disponible",
+  "profile.selectOrganization": "Selecciona una organización",
+  "profile.switchFailed": "No se pudo confirmar el cambio de cuenta.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/es.ts
 
   "question.summary": "{{n}} de {{total}} preguntas",
@@ -1432,6 +1489,9 @@ export const dict = {
   "settings.saveBar.cancel": "Cancelar",
   "settings.saveBar.saving": "Guardando…",
   "settings.saveBar.saveFailed": "No se pudieron guardar los ajustes",
+  "settings.saveBar.dismissError": "Descartar",
+  "settings.saveBar.unconfirmedWrite": "El host de la extensión no confirmó «{{name}}».",
+  "settings.saveBar.unconfirmedSave": "El host de la extensión no confirmó el guardado. Inténtalo de nuevo.",
   "notifications.action.next": "Siguiente",
   "notifications.action.close": "Cerrar",
   "notifications.action.tryModel": "Probar {{model}}",

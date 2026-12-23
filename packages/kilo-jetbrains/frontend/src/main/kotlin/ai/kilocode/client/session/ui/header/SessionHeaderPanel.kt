@@ -33,7 +33,6 @@ import java.awt.event.MouseWheelEvent
 import javax.swing.Box
 import javax.swing.BoxLayout
 import javax.swing.Icon
-import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JViewport
 import javax.swing.SwingUtilities
@@ -42,11 +41,11 @@ class SessionHeaderPanel(
     private val controller: SessionController,
     parent: Disposable,
     private val readonly: Boolean = false,
+    /** Whether this session host supports compaction, re-derived on every [update]. */
+    private val compactVisible: () -> Boolean = { true },
     /** Whether the shared agent board icon should show, re-derived on every [update]. */
     private val boardVisible: () -> Boolean = { false },
     private val onShowBoard: () -> Unit = {},
-    /** Opens a background agent's read-only transcript. See [ai.kilocode.client.session.SessionUi.openSubagent]. */
-    private val onOpenSubagent: (String, String) -> Unit = { _, _ -> },
     /** Scrolls the transcript to the step (message id, part id) behind a clicked timeline bar. */
     private val onJumpTimeline: (String, String) -> Unit = { _, _ -> },
 ) : BorderLayoutPanel(), SessionEditorStyleTarget {
@@ -72,20 +71,10 @@ class SessionHeaderPanel(
     }
     private val cost = JBLabel()
     private val context = JBLabel()
-    private val agentStrip = BackgroundAgentStrip(
-        readonly = readonly,
-        onOpen = onOpenSubagent,
-        onCancel = controller::cancelBackgroundAgent,
-        onCancelAll = { jobs -> jobs.forEach(controller::cancelBackgroundAgent) },
-        onDismiss = controller::dismissBackgroundAgents,
-        // Same source as the foreground task card's palette (all child sessions, not just the
-        // currently visible background rows), so a promoted agent keeps its hue.
-        avatarColor = { id -> ai.kilocode.client.session.AgentAvatarIdentity.palette(controller.model.childSessions())[id] },
-    )
-    private val todoStrip = TodoStrip()
     private val compact = HoverIcon().apply {
         icon = COMPRESS_ICON
         cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+        isVisible = !readonly && compactVisible()
         toolTipText = KiloBundle.message("session.header.compact.description")
         accessibleContext.accessibleName = KiloBundle.message("session.header.compact")
         addActionListener { controller.compact() }
@@ -170,15 +159,6 @@ class SessionHeaderPanel(
         add(tokens)
         add(bar)
     }
-    // Always visible regardless of [isExpanded] — background agents and to-dos must not require
-    // expanding the metrics body to be seen (they cannot scroll away). See [Strip].
-    private val strips = JPanel().apply {
-        isOpaque = false
-        layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        border = JBUI.Borders.empty(0, UiStyle.Gap.xl(), UiStyle.Gap.md(), UiStyle.Gap.xl())
-        add(agentStrip)
-        add(todoStrip)
-    }
     private var style = SessionEditorStyle.current()
     private var costValue = ""
 
@@ -190,9 +170,6 @@ class SessionHeaderPanel(
         top.add(title, BorderLayout.CENTER)
         top.add(right, BorderLayout.EAST)
         add(top, BorderLayout.NORTH)
-        // SOUTH, not stacked under `top`, so the expandable stats body (CENTER) opens directly
-        // below the title row and the strips stay pinned beneath it.
-        add(strips, BorderLayout.SOUTH)
         timeline.addMouseListener(object : MouseAdapter() {
             override fun mousePressed(event: MouseEvent) {
                 press = event.point
@@ -222,7 +199,6 @@ class SessionHeaderPanel(
         controller.model.addListener(parent) { event ->
             when (event) {
                 is SessionModelEvent.HeaderUpdated -> update(event.header)
-                is SessionModelEvent.BackgroundAgentsUpdated -> agentStrip.update(event.agents)
 
                 is SessionModelEvent.MessageAdded,
                 is SessionModelEvent.MessageUpdated,
@@ -237,6 +213,7 @@ class SessionHeaderPanel(
                 is SessionModelEvent.SessionUpdated,
                 is SessionModelEvent.RevertChanged,
                 is SessionModelEvent.QueueChanged,
+                is SessionModelEvent.BackgroundAgentsUpdated,
                 is SessionModelEvent.Compacted,
                 is SessionModelEvent.HistoryLoaded,
                 is SessionModelEvent.Cleared,
@@ -279,13 +256,8 @@ class SessionHeaderPanel(
         set(context, contextText(header.context))
         context.toolTipText = contextTip(header.context)
         setTokens(header.tokens)
-        todoStrip.update(header.todos.items)
-        // Driven from here as well as from BackgroundAgentsUpdated: the model suppresses a no-change
-        // event, so a session that never had a background agent would otherwise never sync the strip.
-        agentStrip.update(controller.model.backgroundAgents)
-
-        compact.isVisible = !readonly
-        compact.isEnabled = !readonly && header.canCompact
+        compact.isVisible = !readonly && compactVisible()
+        compact.isEnabled = compact.isVisible && header.canCompact
         board.isVisible = boardVisible()
         val appended = timeline.setItems(header.timeline)
         sizeTimeline()
@@ -314,8 +286,6 @@ class SessionHeaderPanel(
         cost.icon = null
         context.font = style.regularFont
         context.foreground = style.editorForeground
-        agentStrip.applyStyle(style)
-        todoStrip.applyStyle(style)
         tokenTitle.font = style.smallFont
         tokenTitle.foreground = style.editorForeground
         input.font = style.smallFont
@@ -340,31 +310,12 @@ class SessionHeaderPanel(
 
     internal fun contextText(): String = context.text
 
-    internal fun foregrounds() = listOf(title, cost, context).map { it.foreground } +
-        todoStrip.labelForeground() +
-        listOf(tokenTitle, input, output, cacheWrite, cacheRead).map { it.foreground }
+    internal fun foregrounds() = listOf(title, cost, context, tokenTitle, input, output, cacheWrite, cacheRead)
+        .map { it.foreground }
 
     internal fun tokenText(): String = listOf(tokenTitle, input, output, cacheWrite, cacheRead)
         .filter { it.isVisible }
         .joinToString(" ") { it.text }
-
-    // ------ background agents strip test accessors ------
-
-    internal fun agentStripPanel(): BackgroundAgentStrip = agentStrip
-
-    // ------ todo strip test accessors (delegate to TodoStrip; kept for existing tests) ------
-
-    internal fun todoText(): String = todoStrip.labelText()
-
-    internal fun todoVisible(): Boolean = todoStrip.isVisible
-
-    internal fun todoListVisible(): Boolean = todoStrip.bodyAttached()
-
-    internal fun todoRowPanel(): JComponent = todoStrip.rowPanel()
-
-    internal fun todoLabel(): JComponent = todoStrip.labelComponent()
-
-    internal fun todoListPanel(): TodoStrip = todoStrip
 
     internal fun tokenTip(): String = tokens.toolTipText
 

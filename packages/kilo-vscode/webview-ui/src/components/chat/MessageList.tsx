@@ -31,6 +31,7 @@ import { createRowHandoff } from "./transcript-row-handoff"
 import { RevertBanner } from "./RevertBanner"
 import { AccountSwitcher } from "../shared/AccountSwitcher"
 import { KiloNotifications } from "./KiloNotifications"
+import { ErrorDisplay, type ErrorDisplayProps } from "./ErrorDisplay"
 import { TurnOutcome } from "../shared/TurnOutcome"
 import { QuestionDock } from "./QuestionDock"
 import { Virtualizer, type VirtualizerHandle } from "virtua/solid"
@@ -116,6 +117,7 @@ export const MessageList: Component<MessageListProps> = (props) => {
   const server = useServer()
   const vscode = useVSCode()
   const language = useLanguage()
+  const transientErrors = () => session.transientErrors?.(props.sessionID?.()) ?? []
 
   const autoScroll = createAutoScroll({
     working: () => session.status() !== "idle",
@@ -878,6 +880,10 @@ export const MessageList: Component<MessageListProps> = (props) => {
         onScroll={handleScroll}
         class="message-list"
         data-slot="message-list"
+        // VS Code 1.143+ refocuses the last focused webview element before a
+        // native Copy when focus is on the body. Without a focusable transcript,
+        // that element is the prompt, so the selection collapses and Copy is empty.
+        tabIndex={-1}
         role={props.announce === false ? undefined : "log"}
         aria-live={props.announce === false ? undefined : "polite"}
         aria-busy={props.announce === false && session.status() !== "idle" ? "true" : undefined}
@@ -885,7 +891,7 @@ export const MessageList: Component<MessageListProps> = (props) => {
         <div
           ref={autoScroll.contentRef}
           data-slot="message-list-content"
-          class={isEmpty() ? "message-list-content-empty" : "message-list-content"}
+          class={`${isEmpty() ? "message-list-content-empty" : "message-list-content"}${transientErrors().length > 0 ? " has-transient-notices" : ""}`}
         >
           <Show when={session.loading()}>
             <div class="message-list-loading" role="status">
@@ -988,6 +994,23 @@ export const MessageList: Component<MessageListProps> = (props) => {
               <For each={props.questions?.()}>{(req) => <QuestionDock request={req} />}</For>
               <For each={props.suggestions?.()}>{(req) => <SuggestBar request={req} />}</For>
             </Show>
+          </Show>
+          <Show when={transientErrors().length > 0}>
+            <div class="chat-transient-notices">
+              <For each={transientErrors()}>
+                {(notice) => (
+                  <ErrorDisplay
+                    error={
+                      {
+                        name: notice.kind === "policy" ? "KiloAccountContextError" : "KiloModelUnavailableError",
+                        data: { message: notice.message, reason: notice.reason, source: notice.kind },
+                      } as unknown as ErrorDisplayProps["error"]
+                    }
+                    onLogin={server.goToLogin}
+                  />
+                )}
+              </For>
+            </div>
           </Show>
         </div>
       </div>

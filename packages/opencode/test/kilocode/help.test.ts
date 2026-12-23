@@ -23,6 +23,7 @@ import { ConfigCommand as ConfigCLICommand } from "../../src/cli/cmd/config"
 import { PluginCommand } from "../../src/cli/cmd/plug"
 import { DbCommand } from "../../src/cli/cmd/db"
 import { HelpCommand } from "../../src/kilocode/help-command"
+import { KiloAccountCommand } from "../../src/kilocode/cli/cmd/account"
 import { ProfileCommand } from "../../src/kilocode/cli/cmd/profile"
 import { DaemonCommand } from "../../src/kilocode/cli/cmd/daemon"
 import { KiloConsoleCommand } from "../../src/kilocode/cli/cmd/console"
@@ -73,6 +74,7 @@ const commands = [
   DbCommand,
   ConfigCLICommand,
   PluginCommand,
+  KiloAccountCommand,
   ProfileCommand,
   DaemonCommand,
   KiloConsoleCommand,
@@ -171,10 +173,11 @@ describe("kilo cloud help", () => {
     expect([...new Set(names)].sort()).toEqual(["result", "send", "start", "status"])
   })
 
-  test("documents start prompt stdin", async () => {
+  test("documents start prompt stdin and the optional exact message lookup", async () => {
     const output = await generateHelp({ command: "cloud", format: "md", commands })
     expect(output).toContain("kilo cloud start")
     expect(output).toContain("--prompt-stdin")
+    expect(output).toContain("--message-id")
   })
 })
 
@@ -197,7 +200,7 @@ describe("generateCommandTable", () => {
 
   test("contains rows for known commands", async () => {
     const output = await generateCommandTable({ commands })
-    for (const name of ["run", "auth", "debug", "mcp"]) {
+    for (const name of ["run", "auth", "account", "debug", "mcp"]) {
       expect(output).toContain(`kilo ${name}`)
     }
   })

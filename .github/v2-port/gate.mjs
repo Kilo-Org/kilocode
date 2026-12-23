@@ -24,7 +24,7 @@ import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { appendOutput, appendSummary, repo } from "../docs-sync/lib.mjs"
+import { appendOutput, appendSummary, repo } from "./lib.mjs"
 
 const OUT_DIR = "v2-port-out"
 const DIFF_CAP_BYTES = 200 * 1024

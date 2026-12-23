@@ -5,11 +5,13 @@ description: Learn how the semantic_search tool uses AI embeddings and vector se
 
 # semantic_search
 
-{% callout type="info" title="Setup Required" %}
-The `semantic_search` tool is part of the [Codebase Indexing](/docs/customize/context/codebase-indexing) feature. It requires additional setup including an embedding provider and vector database.
+{% callout type="info" title="Setup required" %}
+The `semantic_search` tool is part of the [Codebase Indexing](/docs/customize/context/codebase-indexing) feature. It requires an embedding provider and an enabled, built index. LanceDB is the default vector store and runs embedded, so it needs no separate server.
 {% /callout %}
 
-The `semantic_search` tool performs semantic searches across your entire codebase using AI embeddings. Unlike traditional text-based search, it understands the meaning of your queries and finds relevant code even when exact keywords don't match.
+The `semantic_search` tool performs semantic searches across your indexed codebase using AI embeddings. Unlike traditional text-based search, it understands the meaning of your queries and finds relevant code even when exact keywords don't match.
+
+Use it early for open-ended exploration, then follow up with `grep` and `read` once you know the likely files or symbols. Tool calls use JSON arguments, not XML tags.
 
 ---
 
@@ -17,14 +19,25 @@ The `semantic_search` tool performs semantic searches across your entire codebas
 
 The tool accepts these parameters:
 
-- `query` (required): Natural language search query describing what you're looking for
-- `path` (optional): Directory path to limit search scope to a specific part of your codebase
+- `query` (required): Natural language search query describing what you're looking for. Write the query in English.
+- `path` (optional): Subdirectory path, relative to the indexed root, to limit the search scope. Omit it to search the whole indexed root. Paths outside the workspace root are rejected.
+
+Example JSON arguments:
+
+```json
+{
+  "query": "user login and authentication logic",
+  "path": "src/api"
+}
+```
 
 ---
 
-## What It Does
+## What it does
 
 This tool searches through your indexed codebase using semantic similarity rather than exact text matching. It finds code blocks that are conceptually related to your query, even if they don't contain the exact words you searched for. Results include relevant code snippets with file paths, line numbers, and similarity scores.
+
+Only one workspace root is indexed: the project directory of the current session. In a multi-root editor workspace, files in other workspace folders are not searchable with `semantic_search`; use `read`, `grep`, or `glob` with an absolute path for those files. Those tools search the indexed root by default and may require `external_directory` approval beyond it.
 
 ---
 
@@ -36,179 +49,242 @@ This tool searches through your indexed codebase using semantic similarity rathe
 - When exploring unfamiliar codebases to understand how features are implemented
 - When finding related code that might be affected by changes or refactoring
 
+Avoid `semantic_search` when you already know an exact symbol or pattern (use `grep`), when finding files by name or extension (use `glob`), or when reading a known file (use `read`).
+
 ---
 
-## Key Features
+## Key features
 
-- **Semantic Understanding**: Finds code by meaning rather than exact keyword matches
-- **Cross-Project Search**: Searches across your entire indexed codebase, not just open files
-- **Contextual Results**: Returns code snippets with file paths and line numbers for easy navigation
-- **Similarity Scoring**: Results ranked by relevance with similarity scores (0-1 scale)
-- **Scope Filtering**: Optional path parameter to limit searches to specific directories
-- **Intelligent Ranking**: Results sorted by semantic relevance to your query
-- **UI Integration**: Results displayed with syntax highlighting and navigation links
-- **Performance Optimized**: Fast vector-based search with configurable result limits
+- **Semantic understanding**: Finds code by meaning rather than exact keyword matches
+- **Cross-project search**: Searches across the entire indexed root, not just open files
+- **Contextual results**: Returns code snippets with file paths and line ranges for easy lookup
+- **Similarity scoring**: Results ranked by relevance with similarity scores (0-1 scale)
+- **Scope filtering**: Optional `path` parameter to limit searches to a subdirectory of the indexed root
+- **Configurable results**: Tune the maximum number of results and minimum similarity score
+- **UI integration**: Structured result metadata is exposed to UI consumers, and the CLI TUI renders a compact inline "Codebase Search" summary showing the query, optional path, and result count when matches are found
+- **Empty-result diagnostics**: Explains the index state when nothing matches
 
 ---
 
 ## Requirements
 
-This tool is only available when the Codebase Indexing feature is properly configured:
+This tool is available only when Codebase Indexing is properly configured:
 
-- **Feature Configured**: Codebase Indexing must be configured in settings
-- **Embedding Provider**: OpenAI API key or Ollama configuration required
-- **Vector Database**: Qdrant instance running and accessible
-- **Index Status**: Codebase must be indexed (status: "Indexed" or "Indexing")
-
----
-
-## Limitations
-
-- **Requires Configuration**: Depends on external services (embedding provider + Qdrant)
-- **Index Dependency**: Only searches through indexed code blocks
-- **Result Limits**: Maximum of 50 results per search to maintain performance
-- **Similarity Threshold**: Only returns results above similarity threshold (default: 0.4, configurable)
-- **File Size Limits**: Limited to files under 1MB that were successfully indexed
-- **Language Support**: Effectiveness depends on Tree-sitter language support
+- **Feature enabled**: In VS Code, Codebase Indexing is enabled once you grant project consent for the current project; the `indexing.enabled` config switch is not consulted there. In the CLI, Codebase Indexing must be enabled globally or for the current project via config.
+- **Embedding provider**: Configure one of the supported embedding providers
+- **Vector store**: Use the default embedded LanceDB store, or configure an external Qdrant server. Qdrant is required on Intel Macs.
+- **Index state**: The workspace must have an index to search. Empty results explain whether indexing is disabled, failed, still building, inactive, complete, or unavailable.
 
 ---
 
-## How It Works
+## Vector stores
+
+| Store | Default | Notes |
+|---|---|---|
+| **LanceDB** | Yes | Embedded and file-based with no server to run. Stores data under your Kilo data directory by default, or under `indexing.lancedb.directory` when configured. |
+| **Qdrant** | No | Optional external server configured with `indexing.qdrant.url` and optional `indexing.qdrant.apiKey`. Required on Intel Macs because LanceDB does not support them. |
+
+See [Codebase Indexing](/docs/customize/context/codebase-indexing) for setup steps and Qdrant configuration.
+
+---
+
+## Embedding providers
+
+The tool supports 10 embedding providers. Configure the provider and its credentials under the `indexing` key in `kilo.jsonc` or in the indexing settings UI.
+
+| Provider | Config key | Notes |
+|---|---|---|
+| **Kilo** | `kilo` | Kilo-hosted embeddings configured with Kilo credentials or a Kilo API key. |
+| **OpenAI** | `openai` | Uses an OpenAI API key. |
+| **Ollama** | `ollama` | Local embedding server configured with a base URL. No API costs. |
+| **OpenAI-Compatible** | `openai-compatible` | Self-hosted or third-party OpenAI-compatible endpoint with a base URL and optional API key. |
+| **Gemini** | `gemini` | Uses a Google AI API key. |
+| **Mistral** | `mistral` | Uses a Mistral Studio API key. |
+| **Vercel AI Gateway** | `vercel-ai-gateway` | Routes embeddings through Vercel AI Gateway with an API key. |
+| **AWS Bedrock** | `bedrock` | Uses an AWS region, optional profile, and the AWS SDK credential chain. |
+| **OpenRouter** | `openrouter` | Uses an OpenRouter API key and an optional specific provider. |
+| **Voyage** | `voyage` | Uses a Voyage API key. `voyage-code-3` is tuned for code. |
+
+---
+
+## Limitations and tuning
+
+- **Requires configuration**: Depends on an embedding provider and an enabled index
+- **Index dependency**: Only searches through indexed code blocks
+- **Result limits**: `searchMaxResults` accepts a positive integer and defaults to 50
+- **Similarity threshold**: Only returns results above `searchMinScore` (configurable from 0 to 1; the default is the embedding model's threshold, falling back to 0.4)
+- **File size limits**: Limited to files under 1MB that were successfully indexed
+- **Language support**: Effectiveness depends on Tree-sitter language support
+- **Single root**: Searches only the one indexed workspace root; use `read`, `grep`, or `glob` with absolute paths for other workspace folders
+
+---
+
+## How it works
 
 When the `semantic_search` tool is invoked, it follows this process:
 
-1. **Availability Validation**:
-   - Verifies that the CodeIndexManager is available and initialized
-   - Confirms codebase indexing is enabled in settings
-   - Checks that indexing is properly configured (API keys, Qdrant URL)
-   - Validates the current index state allows searching
+1. **Availability validation**:
+   - Verifies that the code index manager is available and initialized
+   - Confirms codebase indexing is enabled and configured
+   - Checks that the current index state allows searching
 
-2. **Query Processing**:
+2. **Query processing**:
    - Takes your natural language query and generates an embedding vector
-   - Uses the same embedding provider configured for indexing (OpenAI or Ollama)
+   - Uses the same embedding provider configured for indexing
    - Converts the semantic meaning of your query into a mathematical representation
 
-3. **Vector Search Execution**:
-   - Searches the Qdrant vector database for similar code embeddings
+3. **Vector search execution**:
+   - Searches the configured vector store (LanceDB by default, or Qdrant) for similar code embeddings
    - Uses cosine similarity to find the most relevant code blocks
-   - Applies the minimum similarity threshold (default: 0.4, configurable) to filter results
-   - Limits results to 50 matches for optimal performance
+   - Applies the minimum similarity threshold (`searchMinScore`, default: the embedding model's threshold, falling back to 0.4) to filter results
+   - Limits results to `searchMaxResults` (positive integer, default 50)
 
-4. **Path Filtering** (if specified):
+4. **Path filtering** (if specified):
+   - Resolves the path relative to the indexed root and rejects paths outside it
    - Filters results to only include files within the specified directory path
-   - Uses normalized path comparison for accurate filtering
    - Maintains relevance ranking within the filtered scope
 
-5. **Result Processing and Formatting**:
+5. **Result processing and formatting**:
    - Converts absolute file paths to workspace-relative paths
    - Structures results with file paths, line ranges, similarity scores, and code content
-   - Formats for both AI consumption and UI display with syntax highlighting
+   - Formats the results as plain text returned to the model
 
-6. **Dual Output Format**:
-   - **AI Output**: Structured text format with query, file paths, scores, and code chunks
-   - **UI Output**: JSON format with syntax highlighting and navigation capabilities
+6. **Output and metadata**:
+   - **Model output**: Plain text containing a header with the query and searched scope, followed by numbered `path:startLine-endLine (score ...)` entries and their code chunks. When nothing matches, the output names the indexed root and scope along with the index state diagnostic.
+   - **Tool metadata**: Structured `results`, `root`, and (for empty results) index `state` data for UI consumers.
+   - **CLI TUI**: Renders a compact inline "Codebase Search" summary with the query, optional path, and result count (shown only when matches are found) instead of the full result list.
 
 ---
 
-## Search Query Best Practices
+## Workspace scoping
 
-### Effective Query Patterns
+`semantic_search` indexes and searches a single root: the current session's project directory. The optional `path` parameter narrows searches to a subdirectory of that root.
+
+- Relative paths are resolved from the indexed root, so `src/api` searches `<project>/src/api`.
+- Paths that resolve outside the indexed root are rejected.
+- In a multi-root workspace, only one root is indexed. Files in other workspace folders may appear as `@` mentions, but `semantic_search` cannot search them.
+- To inspect files outside the indexed root, use `read`, `grep`, or `glob` with an absolute path. Those tools search the indexed root by default and need `external_directory` approval to go beyond it.
+
+---
+
+## Empty results and index state
+
+An empty result is not proof that no matching code exists. When a search returns no matches, the output still names the indexed root and scope that were searched, then reports the index state:
+
+| Index state | Empty-result diagnostic |
+|---|---|
+| **Disabled** | Codebase indexing is disabled for the project, so nothing was searched. |
+| **Error** | Codebase indexing failed, so nothing was searched. Includes the reported error detail when available. |
+| **In Progress** | The index is still building, with progress percentage and processed/total files. Results are incomplete. |
+| **Standby** | The index is not active, so results are incomplete. Includes the reported detail when available. |
+| **Complete** | The index is up to date, so no semantically similar code exists in the searched scope. |
+| **Unavailable** | The index status could not be queried, so the empty result is not evidence that no matching code exists. |
+
+The output also notes that only the indexed root is covered. Files in other workspace folders are not searchable here, so reach them with `read`, `grep`, or `glob` on an absolute path.
+
+---
+
+## Search query best practices
+
+### Effective query patterns
 
 **Good: Conceptual and specific**
 
-```xml
-<semantic_search>
-<query>user authentication and password validation</query>
-</semantic_search>
+```json
+{
+  "query": "user authentication and password validation"
+}
 ```
 
 **Good: Feature-focused**
 
-```xml
-<semantic_search>
-<query>database connection pool setup</query>
-</semantic_search>
+```json
+{
+  "query": "database connection pool setup"
+}
 ```
 
 **Good: Problem-oriented**
 
-```xml
-<semantic_search>
-<query>error handling for API requests</query>
-</semantic_search>
+```json
+{
+  "query": "error handling for API requests"
+}
 ```
 
 **Less effective: Too generic**
 
-```xml
-<semantic_search>
-<query>function</query>
-</semantic_search>
+```json
+{
+  "query": "function"
+}
 ```
 
-### Query Types That Work Well
+### Query types that work well
 
-- **Functional Descriptions**: "file upload processing", "email validation logic"
-- **Technical Patterns**: "singleton pattern implementation", "factory method usage"
-- **Domain Concepts**: "user profile management", "payment processing workflow"
-- **Architecture Components**: "middleware configuration", "database migration scripts"
+- **Functional descriptions**: "file upload processing", "email validation logic"
+- **Technical patterns**: "singleton pattern implementation", "factory method usage"
+- **Domain concepts**: "user profile management", "payment processing workflow"
+- **Architecture components**: "middleware configuration", "database migration scripts"
 
 ---
 
-## Directory Scoping
+## Directory scoping
 
-Use the optional `path` parameter to focus searches on specific parts of your codebase:
+Use the optional `path` parameter to focus searches on specific parts of your codebase. Paths are relative to the indexed root and cannot escape it.
 
 **Search within API modules:**
 
-```xml
-<semantic_search>
-<query>endpoint validation middleware</query>
-<path>src/api</path>
-</semantic_search>
+```json
+{
+  "query": "endpoint validation middleware",
+  "path": "src/api"
+}
 ```
 
 **Search in test files:**
 
-```xml
-<semantic_search>
-<query>mock data setup patterns</query>
-<path>tests</path>
-</semantic_search>
+```json
+{
+  "query": "mock data setup patterns",
+  "path": "tests"
+}
 ```
 
 **Search specific feature directories:**
 
-```xml
-<semantic_search>
-<query>component state management</query>
-<path>src/components/auth</path>
-</semantic_search>
+```json
+{
+  "query": "component state management",
+  "path": "src/components/auth"
+}
 ```
 
 ---
 
-## Result Interpretation
+## Result interpretation
 
-### Similarity Scores
+### Similarity scores
 
 - **0.8-1.0**: Highly relevant matches, likely exactly what you're looking for
 - **0.6-0.8**: Good matches with strong conceptual similarity
 - **0.4-0.6**: Potentially relevant but may require review
-- **Below 0.4**: Filtered out as too dissimilar
+- **Below searchMinScore**: Filtered out as too dissimilar (default threshold is model-specific, falling back to 0.4)
 
-### Result Structure
+### Result structure
 
 Each search result includes:
 
-- **File Path**: Workspace-relative path to the file containing the match
-- **Score**: Similarity score indicating relevance (0.4-1.0)
-- **Line Range**: Start and end line numbers for the code block
-- **Code Chunk**: The actual code content that matched your query
+- **File path**: Workspace-relative path to the file containing the match
+- **Score**: Similarity score indicating relevance
+- **Line range**: Start and end line numbers for the code block
+- **Code chunk**: The actual code content that matched your query
+
+The model receives these results as plain text, formatted as a header followed by numbered `path:startLine-endLine (score ...)` entries and code chunks. The CLI TUI instead renders a compact inline "Codebase Search" summary showing the query, optional path, and result count when matches are found.
 
 ---
 
-## Examples When Used
+## Examples when used
 
 - When implementing a new feature, Kilo Code searches for "authentication middleware" to understand existing patterns before writing new code.
 - When debugging an issue, Kilo Code searches for "error handling in API calls" to find related error patterns across the codebase.
@@ -217,47 +293,47 @@ Each search result includes:
 
 ---
 
-## Usage Examples
+## Usage examples
 
 Searching for authentication-related code across the entire project:
 
-```xml
-<semantic_search>
-<query>user login and authentication logic</query>
-</semantic_search>
+```json
+{
+  "query": "user login and authentication logic"
+}
 ```
 
 Finding database-related code in a specific directory:
 
-```xml
-<semantic_search>
-<query>database connection and query execution</query>
-<path>src/data</path>
-</semantic_search>
+```json
+{
+  "query": "database connection and query execution",
+  "path": "src/data"
+}
 ```
 
 Looking for error handling patterns in API code:
 
-```xml
-<semantic_search>
-<query>HTTP error responses and exception handling</query>
-<path>src/api</path>
-</semantic_search>
+```json
+{
+  "query": "HTTP error responses and exception handling",
+  "path": "src/api"
+}
 ```
 
 Searching for testing utilities and mock setups:
 
-```xml
-<semantic_search>
-<query>test setup and mock data creation</query>
-<path>tests</path>
-</semantic_search>
+```json
+{
+  "query": "test setup and mock data creation",
+  "path": "tests"
+}
 ```
 
 Finding configuration and environment setup code:
 
-```xml
-<semantic_search>
-<query>environment variables and application configuration</query>
-</semantic_search>
+```json
+{
+  "query": "environment variables and application configuration"
+}
 ```

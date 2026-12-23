@@ -6,6 +6,14 @@ import { Database } from "@opencode-ai/core/database/database"
 import { SessionTable } from "@opencode-ai/core/session/sql"
 import { Project } from "@/project/project"
 import { InstanceRef } from "@/effect/instance-ref"
+// kilocode_change start
+import { Auth } from "@/auth"
+import { Config } from "@/config/config"
+import { Storage } from "@/storage/storage"
+import type { SessionID } from "@/session/schema"
+import * as Visibility from "@/kilocode/session/visibility"
+import { showsDollars, type SessionVisibility } from "@opencode-ai/core/kilocode/session-visibility"
+// kilocode_change end
 
 interface SessionStats {
   totalSessions: number
@@ -44,6 +52,7 @@ interface SessionStats {
   costPerDay: number
   tokensPerSession: number
   medianTokensPerSession: number
+  visibility?: SessionVisibility // kilocode_change
 }
 
 export const StatsCommand = effectCmd({
@@ -69,7 +78,14 @@ export const StatsCommand = effectCmd({
   handler: Effect.fn("Cli.stats")(function* (args) {
     const ctx = yield* InstanceRef
     if (!ctx) return
-    const stats = yield* aggregateSessionStats(args.days, args.project, ctx.project)
+    // kilocode_change start
+    const auth = yield* Auth.Service
+    const cfg = yield* Config.Service
+    const storage = yield* Storage.Service
+    const stats = yield* aggregateSessionStats(args.days, args.project, ctx.project, (ids) =>
+      Visibility.forSessions(ids, storage, auth, cfg),
+    )
+    // kilocode_change end
     let modelLimit: number | undefined
     if (args.models === true) {
       modelLimit = Infinity
@@ -91,6 +107,7 @@ export const aggregateSessionStats = Effect.fn("Cli.stats.aggregate")(function* 
   days?: number,
   projectFilter?: string,
   currentProject?: Project.Info,
+  visibility?: (ids: SessionID[]) => Effect.Effect<SessionVisibility>, // kilocode_change
 ) {
   const svc = yield* Session.Service
   const sessions = yield* getAllSessions()
@@ -152,6 +169,9 @@ export const aggregateSessionStats = Effect.fn("Cli.stats.aggregate")(function* 
     console.log(`Large dataset detected (${filteredSessions.length} sessions). This may take a while...`)
   }
 
+  if (visibility) stats.visibility = yield* visibility(filteredSessions.map((item) => item.id)) // kilocode_change
+  const dollars = !visibility || showsDollars(stats.visibility) // kilocode_change
+
   if (filteredSessions.length === 0) {
     stats.days = windowDays ?? 0
     return stats
@@ -185,12 +205,6 @@ export const aggregateSessionStats = Effect.fn("Cli.stats.aggregate")(function* 
 
         for (const message of messages) {
           if (message.info.role === "assistant") {
-            // kilocode_change start - count propagated subagent cost once but keep child model stats (#6321)
-            const parts = message.parts.filter((part) => part.type === "step-finish")
-            const cost = parts.length ? parts.reduce((sum, part) => sum + part.cost, 0) : message.info.cost || 0
-            if (!session.parentID) legacyCost += message.info.cost || 0
-            // kilocode_change end
-
             const modelKey = `${message.info.providerID}/${message.info.modelID}`
             if (!sessionModelUsage[modelKey]) {
               sessionModelUsage[modelKey] = {
@@ -200,7 +214,14 @@ export const aggregateSessionStats = Effect.fn("Cli.stats.aggregate")(function* 
               }
             }
             sessionModelUsage[modelKey].messages++
-            sessionModelUsage[modelKey].cost += cost // kilocode_change
+            // kilocode_change start - count propagated subagent cost once; don't aggregate hidden amounts
+            if (dollars) {
+              const parts = message.parts.filter((part) => part.type === "step-finish")
+              const cost = parts.length ? parts.reduce((sum, part) => sum + part.cost, 0) : message.info.cost || 0
+              sessionModelUsage[modelKey].cost += cost
+              if (!session.parentID) legacyCost += message.info.cost || 0
+            }
+            // kilocode_change end
 
             if (message.info.tokens) {
               if (!session.tokens) {
@@ -230,7 +251,7 @@ export const aggregateSessionStats = Effect.fn("Cli.stats.aggregate")(function* 
           messageCount: messages.length,
           // Persisted totals may reflect step costs while parent assistant
           // messages include propagated subagent cost. Keep the larger total.
-          sessionCost: session.parentID ? 0 : Math.max(session.cost ?? 0, legacyCost),
+          sessionCost: dollars && !session.parentID ? Math.max(session.cost ?? 0, legacyCost) : 0, // kilocode_change
           sessionTokens,
           sessionTotalTokens:
             sessionTokens.input +
@@ -309,6 +330,7 @@ export const aggregateSessionStats = Effect.fn("Cli.stats.aggregate")(function* 
 })
 
 export function displayStats(stats: SessionStats, toolLimit?: number, modelLimit?: number) {
+  const dollars = showsDollars(stats.visibility) // kilocode_change
   const width = 56
 
   function renderRow(label: string, value: string): string {
@@ -330,13 +352,23 @@ export function displayStats(stats: SessionStats, toolLimit?: number, modelLimit
 
   // Cost & Tokens section
   console.log("┌────────────────────────────────────────────────────────┐")
-  console.log("│                    COST & TOKENS                       │")
+  // kilocode_change start
+  console.log(
+    dollars
+      ? "│                    COST & TOKENS                       │"
+      : "│                         TOKENS                         │",
+  )
+  // kilocode_change end
   console.log("├────────────────────────────────────────────────────────┤")
-  const cost = isNaN(stats.totalCost) ? 0 : stats.totalCost
-  const costPerDay = isNaN(stats.costPerDay) ? 0 : stats.costPerDay
   const tokensPerSession = isNaN(stats.tokensPerSession) ? 0 : stats.tokensPerSession
-  console.log(renderRow("Total Cost", `$${cost.toFixed(2)}`))
-  console.log(renderRow("Avg Cost/Day", `$${costPerDay.toFixed(2)}`))
+  // kilocode_change start
+  if (dollars) {
+    const cost = isNaN(stats.totalCost) ? 0 : stats.totalCost
+    const costPerDay = isNaN(stats.costPerDay) ? 0 : stats.costPerDay
+    console.log(renderRow("Total Cost", `$${cost.toFixed(2)}`))
+    console.log(renderRow("Avg Cost/Day", `$${costPerDay.toFixed(2)}`))
+  }
+  // kilocode_change end
   console.log(renderRow("Avg Tokens/Session", formatNumber(Math.round(tokensPerSession))))
   const medianTokensPerSession = isNaN(stats.medianTokensPerSession) ? 0 : stats.medianTokensPerSession
   console.log(renderRow("Median Tokens/Session", formatNumber(Math.round(medianTokensPerSession))))
@@ -363,7 +395,7 @@ export function displayStats(stats: SessionStats, toolLimit?: number, modelLimit
       console.log(renderRow("  Output Tokens", formatNumber(usage.tokens.output)))
       console.log(renderRow("  Cache Read", formatNumber(usage.tokens.cache.read)))
       console.log(renderRow("  Cache Write", formatNumber(usage.tokens.cache.write)))
-      console.log(renderRow("  Cost", `$${usage.cost.toFixed(4)}`))
+      if (dollars) console.log(renderRow("  Cost", `$${usage.cost.toFixed(4)}`)) // kilocode_change
       console.log("├────────────────────────────────────────────────────────┤")
     }
     // Remove last separator and add bottom border

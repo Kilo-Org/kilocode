@@ -27,20 +27,45 @@ Two workflows do the work. Both use `script/kilocode/community-triage.ts`. A thi
 | Workflow | Runs | Does |
 |---|---|---|
 | `community-label.yml` | When a PR or issue opens or is edited | Adds `community`, `needs-triage` (new items only, not reopened ones), `first-time-contributor`, `area:*` and, for PRs, `priority:*` labels |
-| `community-sweep.yml` | Monday and Thursday, 17:00 UTC, or by hand | Syncs status labels, `first-time-contributor` and `quick-win`, adds a missing priority, closes stale PRs, posts the queue |
+| `community-sweep.yml` | Monday and Thursday, 17:00 UTC, or by hand | Syncs status labels, `first-time-contributor` and `quick-win`, adds a missing priority, posts the queue |
 | `community-triage-test.yml` | On PRs that change the script, its tests or the community workflows | Runs the unit tests |
 
 The sweep runs the evening before each maintainer slot. Andrea starts Friday and Bruno starts Tuesday with a fresh queue.
+
+## Closing
+
+Only one workflow closes PRs: `kilo-auto-close.yml`. The sweep and the label workflow close and remove nothing. They only add and remove labels, and the sweep posts the queue.
+
+`kilo-auto-close.yml` runs every day at 06:00 UTC and is controlled by the single variable `KILO_AUTO_CLOSE_ENABLED`:
+
+| PR | Closed when |
+|---|---|
+| Has `keep-open` | Never. Issues with `keep-open` are also skipped |
+| Has `awaiting-contributor` | No activity for 14 days. A reply or a push resets the clock |
+| Any other PR | No activity for 30 days |
+
+Issues with no activity for 60 days are closed too. A close comment explains the reason.
+
+- `KILO_AUTO_CLOSE_ENABLED` must be exactly `true` to close. Any other value makes the workflow log what it would close, and do nothing else. A manual run uses its "dryRun" box instead.
+- The sweep sets `awaiting-contributor`. `keep-open` is set by hand. The workflow reads both labels at run time, so a label that is a few days old does not close a PR that was active since.
+
+### Paused: opencode v2 migration
+
+The team is migrating to opencode v2, and community reviews are paused until further notice. A community PR must not be closed because nobody had time to answer it. So `KILO_AUTO_CLOSE_ENABLED` must be kept set to `false` while the pause lasts. If it is set to `true`, `kilo-auto-close.yml` closes PRs, and the `awaiting-contributor` rule closes them after 14 days with no warning. Any other value, including unset, closes nothing.
+
+- Labels, priorities and the queue keep working.
+- To resume, set the variable to `true` (`gh variable set KILO_AUTO_CLOSE_ENABLED --body true`) and remove this note.
+- To check what would be closed first, run "kilo-auto-close" by hand with "dryRun" ticked.
 
 ## Who is a maintainer
 
 An author or commenter is a maintainer when one of these is true:
 
 - GitHub shows them as `OWNER`, `MEMBER` or `COLLABORATOR`.
-- The secret `COMMUNITY_TRIAGE_MEMBER_TOKEN` (`read:org`) shows they are in the org.
 - Their login is in `.github/community-maintainers.json`.
+- The sweep only: a Kilo Maintainer app token with `members: read` shows they are in the org.
 
-The default token cannot see private org members. They look like normal contributors. The member token fixes that, so it is needed. If the secret is missing or empty, the label job and the sweep fail with a clear message, so team PRs are not labeled as community. Org members are never listed in the file.
+The label job uses only the first two. It runs on PRs from forks and on issues, so it holds no org credential. The default token cannot see private org members, so they look like normal contributors, and the label job labels their new PRs and issues as community. The next sweep finds them with the member token and removes `community`, `first-time-contributor`, `quick-win` and the status labels from their open PRs and open issues. A `priority:*` label stays. A PR or issue that is closed or merged before the next sweep keeps its labels. If the member token is missing, the sweep fails with a clear message. Org members are never listed in the file.
 
 Bots are ignored.
 
@@ -71,19 +96,18 @@ Set by the workflows:
 | `quick-win` | Small, low-risk PR. See [Quick wins](#quick-wins) |
 | `priority:p1`, `priority:p2`, `priority:p3` | Set from the title when a community PR opens. See [Priority](#priority) |
 | `needs-triage` | A maintainer should look: a new PR, or the contributor replied or pushed |
-| `awaiting-contributor` | A maintainer reacted last. The 14 day clock runs |
+| `awaiting-contributor` | A maintainer reacted last. After 14 days with no activity, `kilo-auto-close.yml` closes the PR, if closing is on |
 
 Set by hand:
 
 | Label | Meaning |
 |---|---|
-| `high-value` | We want this change. The sweep never closes it |
-| `keep-open` | The sweep never closes this PR |
+| `keep-open` | We want to keep this PR. It is never auto-closed. After 14 days of silence it shows in the digest under "Adopt" |
 | `priority:p0` to `priority:p3` | Change the priority by hand. P0 (critical) is only ever set by hand. The sweep never changes an existing priority |
 
 The sweep owns the status labels, `first-time-contributor` and `quick-win`. It adds and removes them on its own. Do not manage them by hand.
 
-The sweep also removes `community`, `first-time-contributor`, `quick-win` and the status labels from open PRs whose author is a maintainer. This fixes labels set before the maintainer list was known. It only handles PRs.
+The sweep also removes `community`, `first-time-contributor`, `quick-win` and the status labels from open PRs and open `community` issues whose author is a maintainer. This fixes labels set by the label job for private org members, and labels set before the maintainer list was known.
 
 `area:*` labels are only added, never removed. Fix a wrong one by hand. On every run the sweep also adds an area for a product name in the title of each open community PR.
 
@@ -102,16 +126,16 @@ stateDiagram-v2
     review --> awaiting: maintainer comments or requests changes
     review --> approved: maintainer approves
     approved --> review: contributor pushes again
-    awaiting --> closed: 14 days, not high-value
-    awaiting --> adopted: 14 days, high-value
+    awaiting --> closed: 14 days, not keep-open, closing on
+    awaiting --> adopted: 14 days, keep-open
     adopted --> [*]: team re-implements or fixes it
     closed --> [*]
 ```
 
 | State | Label | Rule |
 |---|---|---|
-| triage | `needs-triage` | No maintainer reaction yet, and no `high-value` or `keep-open` label |
-| review | `needs-triage` | The contributor acted after the last maintainer reaction, or a `high-value` or `keep-open` label exists |
+| triage | `needs-triage` | No maintainer reaction yet, and no `keep-open` label |
+| review | `needs-triage` | The contributor acted after the last maintainer reaction, or a `keep-open` label exists |
 | approved | none | The last maintainer reaction is an approval |
 | awaiting | `awaiting-contributor` | The last maintainer reaction asked for something and the contributor has not answered |
 
@@ -140,7 +164,7 @@ The first rule that fits decides the type:
 
 So a PR titled `Add docs for X` with the `documentation` label is docs, not a feature. P0 is never automatic.
 
-To change a priority, edit the label on GitHub. The sweep never changes an existing priority, even when the title changes. Priority does not mean the PR is triaged. A PR is triaged when a maintainer reacts, or when it has `high-value` or `keep-open`.
+To change a priority, edit the label on GitHub. The sweep never changes an existing priority, even when the title changes. Priority does not mean the PR is triaged. A PR is triaged when a maintainer reacts, or when it has `keep-open`.
 
 ## First-time contributors
 
@@ -174,21 +198,14 @@ The digest lists quick wins in their own section, right after "Adopt".
 
 ## The 14 day rule
 
-When a PR has been `awaiting-contributor` for 14 days:
+When a PR has been `awaiting-contributor` for 14 days with no activity:
 
 | PR | Result |
 |---|---|
-| Has `high-value` | Stays open and shows in the digest under "Adopt". Add it to the standup doc and pick an owner |
-| Has `keep-open` | Nothing happens |
-| Anything else | Closed with a comment |
+| Has `keep-open` | Stays open and shows in the digest under "Adopt". Add it to the standup doc and pick an owner |
+| Anything else | Closed by `kilo-auto-close.yml` with a comment, when closing is on. See [Closing](#closing) |
 
-Before the sweep closes or adopts a PR, it checks the full history for a contributor reply. This catches replies on long PRs.
-
-Closing is **off by default**. Until it is on, the sweep only logs what it would close. To turn it on, set the repo variable `COMMUNITY_AUTO_CLOSE_ENABLED` to `true`. To try it by hand, run the sweep from the Actions tab and tick "close".
-
-When a PR first gets `awaiting-contributor`, the sweep also posts one comment that gives the due date. That comment is also off until closing is on. The sweep posts at most 20 comments per run (`MAX_COMMENTS`).
-
-`kilo-auto-close.yml` is separate. It does not read these labels. It still closes any PR with no activity for 30 days, including `high-value` and `keep-open` PRs.
+The sweep itself closes nothing and posts no warning comment. The digest shows the days waiting, so a maintainer can still reply before day 14.
 
 ## The digest
 
@@ -196,15 +213,14 @@ Each sweep writes a queue to the job summary, and to [Slack](#slack). It lists t
 
 | Section | PRs |
 |---|---|
-| Adopt | `high-value` PRs with no contributor reply for 14 days. The team takes them over |
+| Adopt | `keep-open` PRs with no contributor reply for 14 days. The team adopts them or lets them go |
 | Quick wins | PRs with `quick-win` that are not waiting for the contributor |
 | Needs triage | No maintainer has reacted yet |
 | Contributor replied, needs review | The contributor answered after the last maintainer reaction |
 | Approved, ready to merge | The last maintainer reaction is an approval |
-| Waiting for contributor | Days waiting, out of 14. Longest wait first |
-| Closed in this run | PRs the sweep closed. Only when closing is on |
+| Waiting for contributor | Days waiting. Longest wait first |
 
-A PR can be in "Quick wins" and in its state section. The digest marks first-time contributors and PRs with failing checks next to the PR. Adopt and Quick wins follow the `high-value` and `quick-win` rules. The other sections use the same state rules as the status labels. `needs-triage` covers both "Needs triage" and "Contributor replied, needs review", because a maintainer should look in both cases.
+A PR can be in "Quick wins" and in its state section. The digest marks first-time contributors and PRs with failing checks next to the PR. Adopt and Quick wins follow the `keep-open` and `quick-win` rules. The other sections use the same state rules as the status labels. `needs-triage` covers both "Needs triage" and "Contributor replied, needs review", because a maintainer should look in both cases.
 
 ## The maintainer routine
 
@@ -212,7 +228,7 @@ Open the latest "Community sweep" run. The job summary has the queue. A copy goe
 
 1. **Adopt**: pick an owner and add the PR to the standup doc.
 2. **Quick wins**: review these first. They are the fastest way to clear the queue.
-3. **Needs triage**: decide. Comment on it, or add `high-value` or `keep-open`. Change the priority if it is wrong. Not sure? Put it in the standup doc.
+3. **Needs triage**: decide. Comment on it, or add `keep-open`. Change the priority if it is wrong. Not sure? Put it in the standup doc.
 4. **Needs review**: the contributor replied. Review again.
 5. **Approved**: merge.
 6. **Waiting for contributor**: nothing to do.
@@ -240,22 +256,26 @@ The sweep can post the queue to Slack. Slack is optional.
 
 ## Issues
 
-New issues get the `community` label, `needs-triage`, `first-time-contributor` for new authors and an `area:*` label. The area comes from the required "Component" dropdown in the bug and feature templates. If there is no answer, for example "Other / not sure" or an issue that skips the form, a product name in the title is used instead. The sweep only handles PRs, so older issues get their labels when they are edited, and `needs-triage` on an issue stays until you remove it by hand.
+New issues get the `community` label, `needs-triage`, `first-time-contributor` for new authors and an `area:*` label. The area comes from the required "Component" dropdown in the bug and feature templates. If there is no answer, for example "Other / not sure" or an issue that skips the form, a product name in the title is used instead. For issues, the sweep only removes the community labels when the author turns out to be a maintainer. Older issues get their labels when they are edited, and `needs-triage` on a community issue stays until you remove it by hand.
 
 ## Setup
 
 | Name | Kind | Needed | Purpose |
 |---|---|---|---|
-| `COMMUNITY_AUTO_CLOSE_ENABLED` | Variable | No | `true` turns on closing and comments |
-| `COMMUNITY_TRIAGE_MEMBER_TOKEN` | Secret | Yes | Token with `read:org`. Finds private org members |
-| `COMMUNITY_TRIAGE_SLACK_TOKEN` | Secret | No | Slack bot token (`xoxb-`, scope `chat:write`). Posts a summary and threads the lists. The bot must be in the channel |
-| `COMMUNITY_TRIAGE_SLACK_CHANNEL` | Secret | No | Channel ID (`C...`) for the bot token |
-| `COMMUNITY_TRIAGE_SLACK_WEBHOOK` | Secret | No | Posts the whole queue as one message. Used when there is no bot token, or when the bot post fails |
+| `KILO_AUTO_CLOSE_ENABLED` | Variable | No | `true` lets `kilo-auto-close.yml` close PRs and issues. Set to `false` while community reviews are paused |
+| `COMMUNITY_TRIAGE_SLACK_CHANNEL` | Variable | No | Channel ID (`C...`) for the bot token. When it is unset, the sweep posts through the webhook instead |
+
+The sweep mints a `members: read` installation token directly from Kilo STS via `.github/actions/sts-github-app-token` and reads the Slack credentials from the Kilo STS bundle of `ci-kilocode-community`, in the `automation` environment (see `.github/actions/kilo-credentials/README.md`), not from repository secrets:
+
+| Bundle key | Purpose |
+|---|---|
+| `KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN` | Slack bot token (`xoxb-`, scope `chat:write`). Posts a summary and threads the lists when the channel is set. The bot must be in the channel |
+| `KILOCODE_COMMUNITY_TRIAGE_SLACK_WEBHOOK` | Posts the whole queue as one message. Used when the channel is not set, or when the bot post fails |
 
 Labels are created by the workflows, and their color and description are kept in line with the list in the script. Run "Community sweep" once by hand after merge to create them and label the open PRs.
 
 ## Safety
 
-- `community-label.yml` uses `pull_request_target`. It checks out the base branch only. It never runs PR code.
-- The sweep never closes drafts, `high-value` PRs or `keep-open` PRs.
+- `community-label.yml` uses `pull_request_target`. It checks out the base branch only. It never runs PR code, and it uses only the job token.
+- The sweep and the label workflow close nothing. A test checks that the sweep script has no close call.
 - Closed PRs can be reopened by the contributor.

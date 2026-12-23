@@ -25,10 +25,20 @@ import { LanceDBRuntime } from "../src/kilocode/lancedb"
 import { KiloSandboxWorker } from "./kilocode/kilo-sandbox-worker"
 import { KiloSandboxNetwork } from "./kilocode/kilo-sandbox-network"
 import * as KiloSbom from "./kilocode/sbom"
-import * as KiloRelease from "../../../script/kilocode/release"
+import * as KiloBun from "../../../script/kilocode/bun"
+if (Bun.revision !== KiloBun.pin.revision) {
+  throw new Error(`Build the CLI with Bun ${KiloBun.pin.version} (${KiloBun.pin.revision}), not ${Bun.revision}`)
+}
 // kilocode_change end
 
 const singleFlag = process.argv.includes("--single")
+// kilocode_change start - reject missing/empty/duplicate --target values
+const targetArgs = process.argv.filter((arg) => arg === "--target" || arg.startsWith("--target="))
+if (targetArgs.length > 1) throw new Error("--target may only be passed once")
+const targetArg = targetArgs[0]
+const targetFlag = targetArg?.startsWith("--target=") ? targetArg.slice("--target=".length).trim() : undefined
+if (targetArg !== undefined && !targetFlag) throw new Error("Missing value for --target=<target>")
+// kilocode_change end
 const baselineFlag = process.argv.includes("--baseline")
 const skipInstall = process.argv.includes("--skip-install")
 const sourcemapsFlag = process.argv.includes("--sourcemaps")
@@ -238,26 +248,43 @@ const allTargets: {
   },
 ]
 
-const targets = singleFlag
-  ? allTargets.filter((item) => {
-      if (item.os !== process.platform || item.arch !== process.arch) {
-        return false
-      }
+// kilocode_change start - single-target cross builds for CI and the managed-policy TUI lab
+const targetKey = (item: (typeof allTargets)[number]) =>
+  [
+    item.os === "win32" ? "windows" : item.os,
+    item.arch,
+    item.avx2 === false ? "baseline" : undefined,
+    item.abi === undefined ? undefined : item.abi,
+  ]
+    .filter(Boolean)
+    .join("-")
 
-      // When building for the current platform, prefer a single native binary by default.
-      // Baseline binaries require additional Bun artifacts and can be flaky to download.
-      if (item.avx2 === false) {
-        return baselineFlag
-      }
+const targets = targetFlag
+  ? allTargets.filter((item) => targetKey(item) === targetFlag)
+  : singleFlag
+    ? allTargets.filter((item) => {
+        if (item.os !== process.platform || item.arch !== process.arch) {
+          return false
+        }
 
-      // also skip abi-specific builds for the same reason
-      if (item.abi !== undefined) {
-        return false
-      }
+        // When building for the current platform, prefer a single native binary by default.
+        // Baseline binaries require additional Bun artifacts and can be flaky to download.
+        if (item.avx2 === false) {
+          return baselineFlag
+        }
 
-      return true
-    })
-  : allTargets
+        // also skip abi-specific builds for the same reason
+        if (item.abi !== undefined) {
+          return false
+        }
+
+        return true
+      })
+    : allTargets
+if (targetFlag && targets.length === 0) {
+  throw new Error(`Unknown build target: ${targetFlag}`)
+}
+// kilocode_change end
 
 // kilocode_change start
 await $`rm -rf dist`
@@ -275,20 +302,20 @@ if (!skipInstall) {
   await $`bun install --os="*" --cpu="*" @ff-labs/fff-bun@${pkg.dependencies["@ff-labs/fff-bun"]}`
 }
 for (const item of targets) {
-  const name = [
-    pkg.name,
-    // changing to win32 flags npm for some reason
-    item.os === "win32" ? "windows" : item.os,
-    item.arch,
-    item.avx2 === false ? "baseline" : undefined,
-    item.abi === undefined ? undefined : item.abi,
-  ]
-    .filter(Boolean)
-    .join("-")
+  const name = [pkg.name, targetKey(item)].filter(Boolean).join("-") // kilocode_change - targetKey shared with --target
 
   console.log(`building ${name}`)
   await $`mkdir -p dist/${name}/bin`
   // kilocode_change start
+  // Nix already verifies its runtime with fetchurl and builds without network access.
+  const runtime =
+    process.env.NIX_BUILD_TOP &&
+    item.os === process.platform &&
+    item.arch === process.arch &&
+    !item.abi &&
+    item.avx2 !== false
+      ? process.execPath
+      : await KiloBun.stage(item)
   const bwrap =
     item.os === "linux" && process.env.KILO_SKIP_BUNDLED_BWRAP !== "1"
       ? await stageBubblewrap(item.arch, path.resolve(dir, `dist/${name}/bin`))
@@ -330,6 +357,7 @@ for (const item of targets) {
       autoloadPackageJson: true,
       target: name.replace(pkg.name, "bun") as any,
       // kilocode_change start
+      executablePath: runtime,
       outfile: `dist/${name}/bin/kilo`,
       execArgv: [`--user-agent=kilo/${Script.version}`, "--use-system-ca", "--"],
       // kilocode_change end
@@ -370,7 +398,8 @@ for (const item of targets) {
     await KiloSandboxNetwork.copy(kiloSandboxNetwork, path.resolve(dir, `dist/${name}/bin`), item.arch)
   }
 
-  if (item.os === "linux") {
+  // Preserve the loader from Nix's already-patched native runtime.
+  if (item.os === "linux" && runtime !== process.execPath) {
     const interpreters: Record<string, string> = {
       x64: "/lib64/ld-linux-x86-64.so.2",
       arm64: "/lib/ld-linux-aarch64.so.1",
@@ -454,34 +483,18 @@ for (const item of targets) {
 }
 
 if (Script.release) {
-  const archives: string[] = [] // kilocode_change
-  for (const key of Object.keys(binaries)) {
-    const archive = key.replace(pkg.name, "kilo") // kilocode_change
-    if (key.includes("linux")) {
-      // kilocode_change start
-      const out = path.resolve("dist", `${archive}.tar.gz`)
-      await $`tar -czf ${out} *`.cwd(`dist/${key}/bin`)
-      archives.push(out)
-      // kilocode_change end
-    } else {
-      // kilocode_change start
-      const out = path.resolve("dist", `${archive}.zip`)
-      await $`zip -r ${out} *`.cwd(`dist/${key}/bin`)
-      archives.push(out)
-      // kilocode_change end
-    }
+  // kilocode_change start - only Linux archives can be described before signing.
+  const linux = Object.keys(binaries).filter((name) => name.startsWith(`${pkg.name}-linux-`))
+  for (const key of linux) {
+    const archive = key.replace(pkg.name, "kilo")
+    const out = path.resolve("dist", `${archive}.tar.gz`)
+    await $`tar -czf ${out} *`.cwd(`dist/${key}/bin`)
   }
-  // kilocode_change start - CRA evidence: describe the exact archives that were
-  // just produced, then publish the sidecars with them so the release asset and
-  // its SBOM always land together.
-  const evidence = await KiloSbom.evidence({
+  await KiloSbom.evidence({
     dir: path.resolve(dir, "dist"),
     release: { version: Script.version, channel: Script.channel },
-    expected: targets.length,
+    expected: linux.length,
   })
-  // One `gh release upload` for the whole set cancels every in-flight upload as
-  // soon as a single transfer hiccups, so publish them one at a time instead.
-  await KiloRelease.upload({ tag: `v${Script.version}`, files: [...archives, ...evidence.files] })
   // kilocode_change end
 }
 

@@ -1,3 +1,8 @@
+.profile-policy-hint {
+  margin-block-end: 8px;
+  font-size: var(--kilo-font-size-12);
+}
+
 /* Provider Usage */
 .provider-usage-section {
   margin-top: 24px;

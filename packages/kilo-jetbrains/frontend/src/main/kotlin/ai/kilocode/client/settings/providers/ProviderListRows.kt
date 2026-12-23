@@ -2,9 +2,9 @@ package ai.kilocode.client.settings.providers
 
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.session.ui.model.ModelSearch
-import ai.kilocode.client.ui.list.ActiveListBadge
-import ai.kilocode.client.ui.list.ActiveListCell
-import ai.kilocode.client.ui.list.ActiveListItem
+import ai.kilocode.client.ui.active.ActiveBadge
+import ai.kilocode.client.ui.active.ActiveCell
+import ai.kilocode.client.ui.active.ActiveItem
 import ai.kilocode.rpc.dto.ProviderSettingsDto
 import ai.kilocode.rpc.dto.ProviderSettingsProviderDto
 import com.intellij.icons.AllIcons
@@ -24,19 +24,19 @@ internal data class ProviderListRow(
     override val section: String,
     val actions: List<ProviderListAction>,
     override val disabled: Boolean = false,
-) : ActiveListItem {
+) : ai.kilocode.client.ui.list.ActiveSection {
     override val key: String get() = provider.id
     override val title: String get() = provider.name
     override val description: String get() = providerDescription(provider)
     override val icon: Icon? get() = providerIcon(provider)
-    override val badges: List<ActiveListBadge>
+    override val badges: List<ActiveBadge>
         get() = when (provider.source) {
-            "env" -> listOf(ActiveListBadge(KiloBundle.message("settings.providers.badge.env")))
+            "env" -> listOf(ActiveBadge(KiloBundle.message("settings.providers.badge.env")))
             else -> emptyList()
         }
-    override val cells: List<ActiveListCell>
+    override val cells: List<ActiveCell>
         get() = actions.map { action ->
-            ActiveListCell(
+            ActiveCell(
                 action.name,
                 providerListActionText(action),
                 enabled(action),
@@ -62,27 +62,37 @@ internal fun providerListRows(state: ProviderSettingsDto, query: String, disable
     val q = query.trim()
     val ids = state.connected.toSet()
     val disabled = state.disabled.toSet()
+    val restricted = !state.policy.credentials
     val filtered = state.providers.filter { ModelSearch.matches(q, it.name) }
     val connected = filtered
         .filter { configured(it, state, ids) }
         .sortedWith(compareBy<ProviderSettingsProviderDto> { popularProviderIndex(it) }.thenBy { it.name.lowercase() }.thenBy { it.id })
-    val connectedIds = connected.mapTo(mutableSetOf()) { it.id }
-    val popular = filtered
-        .filter { it.id !in connectedIds }
-        .filter { it.id !in disabled }
-        .filter { !hiddenProvider(it) }
-        .filter { isPopularProvider(it) }
-        .sortedWith(compareBy<ProviderSettingsProviderDto> { popularProviderIndex(it) }.thenBy { it.name.lowercase() }.thenBy { it.id })
-    val popularIds = popular.mapTo(mutableSetOf()) { it.id }
-    val all = filtered
-        .filter { it.id !in connectedIds }
-        .filter { it.id !in popularIds }
-        .filter { !hiddenProvider(it) }
-        .sortedWith(compareBy<ProviderSettingsProviderDto> { it.name.lowercase() }.thenBy { it.id })
     val rows = mutableListOf<ProviderListRow>()
-    rows += connected.map { ProviderListRow(it, KiloBundle.message("settings.providers.connected"), providerActions(it, state, disabled), disabled = disabledRows) }
-    rows += popular.map { ProviderListRow(it, KiloBundle.message("settings.providers.popular"), providerActions(it, state, disabled), disabled = disabledRows) }
-    rows += all.map { ProviderListRow(it, KiloBundle.message("settings.providers.all"), providerActions(it, state, disabled), disabled = disabledRows) }
+    rows += connected.map {
+        ProviderListRow(
+            it,
+            KiloBundle.message("settings.providers.connected"),
+            if (restricted) emptyList() else providerActions(it, state, disabled),
+            disabled = disabledRows,
+        )
+    }
+    if (!restricted) {
+        val connectedIds = connected.mapTo(mutableSetOf()) { it.id }
+        val popular = filtered
+            .filter { it.id !in connectedIds }
+            .filter { it.id !in disabled }
+            .filter { !hiddenProvider(it) }
+            .filter { isPopularProvider(it) }
+            .sortedWith(compareBy<ProviderSettingsProviderDto> { popularProviderIndex(it) }.thenBy { it.name.lowercase() }.thenBy { it.id })
+        val popularIds = popular.mapTo(mutableSetOf()) { it.id }
+        val all = filtered
+            .filter { it.id !in connectedIds }
+            .filter { it.id !in popularIds }
+            .filter { !hiddenProvider(it) }
+            .sortedWith(compareBy<ProviderSettingsProviderDto> { it.name.lowercase() }.thenBy { it.id })
+        rows += popular.map { ProviderListRow(it, KiloBundle.message("settings.providers.popular"), providerActions(it, state, disabled), disabled = disabledRows) }
+        rows += all.map { ProviderListRow(it, KiloBundle.message("settings.providers.all"), providerActions(it, state, disabled), disabled = disabledRows) }
+    }
     return rows
 }
 

@@ -675,6 +675,89 @@ Options:
   --refresh  refresh the models cache from models.dev  [boolean]
 ```
 
+## kilo account
+
+```
+manage Kilo account sign-in and organizations
+
+Commands:
+  kilo account login                     sign in to your Kilo account
+  kilo account select-organization <id>  select a Kilo organization or personal account
+  kilo account personal                  switch to your Kilo personal account
+  kilo account status                    show Kilo account sign-in and organization status
+  kilo account profile                   print Kilo account profile JSON
+  kilo account logout                    sign out of your Kilo account
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo account login
+
+```
+sign in to your Kilo account
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+  --device   use device code flow  [boolean]
+```
+
+### kilo account select-organization
+
+```
+select a Kilo organization or personal account
+
+Positionals:
+  id  organization UUID or `personal`  [string]
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+  --device   use device code flow  [boolean]
+```
+
+### kilo account personal
+
+```
+switch to your Kilo personal account
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo account status
+
+```
+show Kilo account sign-in and organization status
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo account profile
+
+```
+print Kilo account profile JSON
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo account logout
+
+```
+sign out of your Kilo account
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
 ## kilo roll-call
 
 ```
@@ -703,6 +786,94 @@ Options:
   --help     Show help  [boolean]
   --version  Show version number  [boolean]
   --json     output profile as JSON  [boolean] [default: false]
+```
+
+## kilo auto
+
+```
+custom auto routers: register client models and run client evals
+
+Commands:
+  kilo auto router         manage custom auto router client entries
+  kilo auto eval <router>  run the missing client evals for a custom auto router locally in Docker
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo auto router
+
+```
+manage custom auto router client entries
+
+Commands:
+  kilo auto router list                     list custom auto routers, their entries, and per-entry eval status
+  kilo auto router add <router> <model>     register a client model as a custom auto router entry
+  kilo auto router remove <router> <model>  remove a client model entry from a custom auto router
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo auto router list
+
+```
+list custom auto routers, their entries, and per-entry eval status
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+  --json     print the raw router list as JSON  [boolean] [default: false]
+```
+
+### kilo auto router add
+
+```
+register a client model as a custom auto router entry
+
+Positionals:
+  router  router id or slug  [string]
+  model   <provider>/<model> resolved by this CLI  [string]
+
+Options:
+  --help         Show help  [boolean]
+  --version      Show version number  [boolean]
+  --measured-as  reuse the platform benchmark of this model  [string]
+  --link         suggest a platform benchmark link (--no-link skips it; a stored link stays until cleared in the web editor)  [boolean] [default: true]
+  --yes          accept a suggested platform benchmark link  [boolean] [default: false]
+```
+
+### kilo auto router remove
+
+```
+remove a client model entry from a custom auto router
+
+Positionals:
+  router  router id or slug  [string]
+  model   <provider>/<model>  [string]
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo auto eval
+
+```
+run the missing client evals for a custom auto router locally in Docker
+
+Positionals:
+  router  router id or slug  [string]
+
+Options:
+  --help          Show help  [boolean]
+  --version       Show version number  [boolean]
+  --yes           skip the plan confirmation  [boolean] [default: false]
+  --concurrency   number of cases to run in parallel  [number] [default: 1]
+  --cli-version   published @kilocode/cli version to install in the eval image (default: this CLI's version)  [string]
+  --debug-config  print the Docker command and the generated container config, then exit  [boolean] [default: false]
 ```
 
 ## kilo stats
@@ -789,9 +960,9 @@ manage pull requests
 
 Commands:
   kilo pr checkout <number>  fetch and checkout a GitHub PR branch, then run kilo
-  kilo pr link <url>         link the current worktree to a pull request
-  kilo pr unlink             clear the linked pull request
-  kilo pr status             show the linked pull request
+  kilo pr link <url>         link a session to a pull request
+  kilo pr unlink             clear a session's linked pull request
+  kilo pr status             show a session's linked pull request
 
 Options:
   --help     Show help  [boolean]
@@ -814,34 +985,37 @@ Options:
 ### kilo pr link
 
 ```
-link the current worktree to a pull request
+link a session to a pull request
 
 Positionals:
   url  PR URL to link  [string]
 
 Options:
-  --help     Show help  [boolean]
-  --version  Show version number  [boolean]
+      --help     Show help  [boolean]
+      --version  Show version number  [boolean]
+  -s, --session  session id to apply the PR link to  [string]
 ```
 
 ### kilo pr unlink
 
 ```
-clear the linked pull request
+clear a session's linked pull request
 
 Options:
-  --help     Show help  [boolean]
-  --version  Show version number  [boolean]
+      --help     Show help  [boolean]
+      --version  Show version number  [boolean]
+  -s, --session  session id to apply the PR link to  [string]
 ```
 
 ### kilo pr status
 
 ```
-show the linked pull request
+show a session's linked pull request
 
 Options:
-  --help     Show help  [boolean]
-  --version  Show version number  [boolean]
+      --help     Show help  [boolean]
+      --version  Show version number  [boolean]
+  -s, --session  session id to apply the PR link to  [string]
 ```
 
 ## kilo session
@@ -1037,8 +1211,8 @@ Options:
   --branch        repository branch  [string]
   --model         Cloud Agent model  [string]
   --mode          Cloud Agent mode  [string]
-  --org-id        Kilo organization ID  [string]
-  --stream        connect to the WebSocket stream and print events as JSONL  [boolean]
+  --org-id        Kilo organization ID; hosted Cloud Agent tasks are personal only  [string]
+  --stream        follow the session event feed and print events as JSONL  [boolean]
 ```
 
 ### kilo cloud send
@@ -1062,8 +1236,8 @@ show Cloud Agent task status
 Options:
   --help        Show help  [boolean]
   --version     Show version number  [boolean]
-  --session-id  Cloud Agent session ID  [string] [required]
-  --message-id  Cloud Agent message ID  [string] [required]
+  --session-id  Cloud Agent session ID, or the displayed web session ID  [string] [required]
+  --message-id  read this exact message instead of the latest submitted turn  [string]
 ```
 
 ### kilo cloud result
@@ -1074,8 +1248,8 @@ show a Cloud Agent task result
 Options:
   --help        Show help  [boolean]
   --version     Show version number  [boolean]
-  --session-id  Cloud Agent session ID  [string] [required]
-  --message-id  Cloud Agent message ID  [string] [required]
+  --session-id  Cloud Agent session ID, or the displayed web session ID  [string] [required]
+  --message-id  read this exact message instead of the latest submitted turn  [string]
 ```
 
 ## kilo db
@@ -1123,6 +1297,57 @@ Options:
 
 ```
 check configuration for warnings and errors
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+## kilo worktree
+
+```
+manage git worktrees
+
+Commands:
+  kilo worktree create <name>  create (or reuse) a git worktree by name
+  kilo worktree list           list git worktrees for the current project
+  kilo worktree remove <name>  remove a git worktree by name, deleting its branch too
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo worktree create
+
+```
+create (or reuse) a git worktree by name
+
+Positionals:
+  name  [string]
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo worktree list
+
+```
+list git worktrees for the current project
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo worktree remove
+
+```
+remove a git worktree by name, deleting its branch too
+
+Positionals:
+  name  [string]
 
 Options:
   --help     Show help  [boolean]

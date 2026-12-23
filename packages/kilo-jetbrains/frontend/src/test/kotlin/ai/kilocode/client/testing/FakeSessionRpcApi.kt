@@ -6,6 +6,7 @@ import ai.kilocode.rpc.dto.ChatEventDto
 import ai.kilocode.rpc.dto.CloudSessionDto
 import ai.kilocode.rpc.dto.CloudSessionListDto
 import ai.kilocode.rpc.dto.DiffFileDto
+import ai.kilocode.rpc.dto.MessageErrorDto
 import ai.kilocode.rpc.dto.MessageWithPartsDto
 import ai.kilocode.rpc.dto.ModelSelectionDto
 import ai.kilocode.rpc.dto.PermissionAlwaysRulesDto
@@ -23,6 +24,8 @@ import ai.kilocode.rpc.dto.SessionListDto
 import ai.kilocode.rpc.dto.SessionShareDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionTimeDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -55,6 +58,7 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
     val diffs = mutableMapOf<String, MutableList<DiffFileDto>>()
     val diffSides = mutableMapOf<String, DiffFileDto>()
     var historyGate: CompletableDeferred<Unit>? = null
+    var historyThrows: Exception? = null
     var historyCalls = 0
         private set
 
@@ -100,6 +104,7 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
      * fetch and its EDT commit, then release the gate to observe whether the stale snapshot won.
      */
     var pendingGate: CompletableDeferred<Unit>? = null
+    var pendingError: Exception? = null
     var pendingPermissionCalls = 0
         private set
     var pendingQuestionCalls = 0
@@ -139,6 +144,10 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
     val renames = mutableListOf<Triple<String, String, String>>()
     var renameThrows: Exception? = null
     val lists = mutableListOf<String>()
+    var listThrows: Exception? = null
+    val finds = mutableListOf<Pair<String, String>>()
+    val missing = mutableSetOf<String>()
+    var findThrows: Exception? = null
     val recentCalls = mutableListOf<Pair<String, Int>>()
     val cloudCalls = mutableListOf<CloudCall>()
     val imports = mutableListOf<Pair<String, String>>()
@@ -147,6 +156,7 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
 
     /** When set, [create] throws it after incrementing [creates] — simulates a paused backend. */
     var createThrows: Exception? = null
+    var createGate: CompletableDeferred<Unit>? = null
 
     /** Fork call tracking. [forked] is what [fork] returns; when null it derives one from the source. */
     val forks = java.util.concurrent.CopyOnWriteArrayList<ForkCall>()
@@ -168,6 +178,7 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
     override suspend fun create(directory: String): SessionDto {
         assertNotEdt("create")
         creates++
+        createGate?.await()
         createThrows?.let { throw it }
         return session
     }
@@ -184,6 +195,7 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
     override suspend fun list(directory: String): SessionListDto {
         assertNotEdt("list")
         lists.add(directory)
+        listThrows?.let { throw it }
         return SessionListDto(listed.toList(), emptyMap())
     }
 
@@ -201,6 +213,27 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
     override suspend fun get(id: String, directory: String): SessionDto {
         assertNotEdt("get")
         return session
+    }
+
+    override suspend fun find(id: String, directory: String): SessionDto? {
+        assertNotEdt("find")
+        finds.add(id to directory)
+        findThrows?.let { throw it }
+        return session.takeUnless { id in missing }
+    }
+
+    /** Decision returned by [visibility]; defaults to visible so existing header cost expectations hold. */
+    var visibility = SessionVisibilityDto(SessionVisibilityStatusDto.VISIBLE)
+    var visibilityThrows: Exception? = null
+    var visibilityGate: CompletableDeferred<Unit>? = null
+    val visibilityCalls = mutableListOf<Pair<String, String>>()
+
+    override suspend fun visibility(id: String, directory: String): SessionVisibilityDto {
+        assertNotEdt("visibility")
+        visibilityCalls.add(id to directory)
+        visibilityGate?.await()
+        visibilityThrows?.let { throw it }
+        return visibility
     }
 
     override suspend fun delete(id: String, directory: String) {
@@ -284,16 +317,20 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
         return enhanced
     }
 
-    override suspend fun prompt(id: String, directory: String, prompt: PromptDto) {
+    var refusal: MessageErrorDto? = null
+
+    override suspend fun prompt(id: String, directory: String, prompt: PromptDto): MessageErrorDto? {
         assertNotEdt("prompt")
         promptThrows?.let { throw it }
         prompts.add(Triple(id, directory, prompt))
+        return refusal
     }
 
-    override suspend fun command(id: String, directory: String, command: String, arguments: String, prompt: PromptDto) {
+    override suspend fun command(id: String, directory: String, command: String, arguments: String, prompt: PromptDto): MessageErrorDto? {
         assertNotEdt("command")
         commandThrows?.let { throw it }
         commands.add(CommandCall(id, directory, command, arguments, prompt))
+        return refusal
     }
 
     override suspend fun abort(id: String, directory: String) {
@@ -330,6 +367,7 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
         assertNotEdt("messages")
         historyCalls++
         historyGate?.await()
+        historyThrows?.let { throw it }
         return histories[id]?.toList() ?: history.toList()
     }
 
@@ -364,24 +402,45 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
 
     var replyPermissionThrows: Exception? = null
 
-    override suspend fun replyPermission(requestId: String, directory: String, reply: PermissionReplyDto) {
+    /** Restricts [replyPermissionThrows] to these request ids; empty means every request. */
+    var replyPermissionThrowsFor: Set<String> = emptySet()
+
+    /** Every reply attempt, including the refused ones, in call order. */
+    val permissionReplyAttempts = mutableListOf<String>()
+    var acceptPermission = true
+
+    override suspend fun replyPermission(requestId: String, directory: String, reply: PermissionReplyDto): Boolean {
         assertNotEdt("replyPermission")
-        replyPermissionThrows?.let { throw it }
-        permissionReplies.add(Triple(requestId, directory, reply))
+        permissionReplyAttempts.add(requestId)
+        replyPermissionThrows?.let { failure ->
+            if (replyPermissionThrowsFor.isEmpty() || requestId in replyPermissionThrowsFor) throw failure
+        }
+        if (acceptPermission) permissionReplies.add(Triple(requestId, directory, reply))
+        return acceptPermission
     }
 
-    override suspend fun savePermissionRules(requestId: String, directory: String, rules: PermissionAlwaysRulesDto) {
+    var permissionRulesThrows: Exception? = null
+
+    override suspend fun savePermissionRules(requestId: String, directory: String, rules: PermissionAlwaysRulesDto): Boolean {
         assertNotEdt("savePermissionRules")
+        permissionRulesThrows?.let { throw it }
         permissionRulesSaved.add(Triple(requestId, directory, rules))
+        return true
     }
+
+    var replyQuestionThrows: Exception? = null
 
     override suspend fun replyQuestion(requestId: String, directory: String, answers: QuestionReplyDto) {
         assertNotEdt("replyQuestion")
+        replyQuestionThrows?.let { throw it }
         questionReplies.add(Triple(requestId, directory, answers))
     }
 
+    var rejectQuestionThrows: Exception? = null
+
     override suspend fun rejectQuestion(requestId: String, directory: String) {
         assertNotEdt("rejectQuestion")
+        rejectQuestionThrows?.let { throw it }
         questionRejects.add(requestId to directory)
     }
 
@@ -389,6 +448,7 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
         assertNotEdt("pendingPermissions")
         pendingPermissionCalls++
         pendingGate?.await()
+        pendingError?.let { throw it }
         return pendingPermissionList.toList()
     }
 
@@ -396,6 +456,7 @@ class FakeSessionRpcApi : KiloSessionRpcApi {
         assertNotEdt("pendingQuestions")
         pendingQuestionCalls++
         pendingGate?.await()
+        pendingError?.let { throw it }
         return pendingQuestionList.toList()
     }
 

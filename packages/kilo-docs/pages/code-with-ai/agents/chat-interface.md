@@ -9,10 +9,6 @@ description: "Learn how to use the Kilo Code chat interface effectively"
 **Bottom line:** Kilo Code is an AI coding assistant. You chat with it in plain English, and it writes, edits, and explains code for you.
 {% /callout %}
 
-{% callout type="note" title="Prefer quick completions?" %}
-If you're typing code in the editor and want AI to finish your line or block, check out [Autocomplete](/docs/code-with-ai/features/autocomplete) instead. Chat is best for larger tasks, explanations, and multi-file changes.
-{% /callout %}
-
 ## Quick Setup
 
 {% tabs %}
@@ -46,12 +42,6 @@ Open your terminal and run `kilo` to launch the interactive terminal interface (
 - **Use @ mentions** - Reference files and code directly with `@filename`
 - **One task at a time** - Break complex work into manageable steps
 - **Include examples** - Show the style or format you want
-
-{% callout type="info" title="Chat vs Autocomplete" %}
-**Use chat** when you need to describe what you want, ask questions, or make changes across multiple files.
-
-**Use [autocomplete](/docs/code-with-ai/features/autocomplete)** when you're already typing code and want the AI to finish your thought inline.
-{% /callout %}
 
 ## The Chat Interface
 
@@ -95,15 +85,15 @@ Hover a session tab next to the active tab to see its shortcut. When the prompt 
 {% /tab %}
 {% tab label="CLI" %}
 
-**Essential controls:**
+**Essential keyboard controls:**
 
-- **Input prompt** - Type your requests and press Enter to send
-- **Action buttons** - Approve or reject proposed changes, answer questions
-- **Agent cycling** - Switch between agents using keybinds or slash commands
-- **Session management** - Start new sessions or [search and resume previous ones](/docs/code-with-ai/agents/session-history)
-- **New task** - Start a new task, available using the `+` button at the top or `New Task` button above the chat input
-- **Worktree** - Continue the current task with it's git state and session history in the Agent Manager in an isolated worktree
-- **File changes** - Shows the number of lines changed and opens a diff view
+- **Input prompt** - Type your requests and press `Enter` to send. Press `Escape` to interrupt the current response, and use `/editor` to write the prompt in your external editor.
+- **Permission and question prompts** - Approve or reject proposed changes and answer questions with the keyboard using the prompt's navigation and selection keys.
+- **Agent and model switching** - Press `Tab` or `Shift+Tab` to cycle agents, use `/agents` or `/models` to choose one, and press `Ctrl+P` to open the command palette.
+- **Session management** - Use `/new` to start a session or `/sessions` to [search and resume previous ones](/docs/code-with-ai/agents/session-history). `/resume` and `/continue` are aliases for `/sessions`.
+- **Diffs and modified files** - Use `/diff` to open the diff viewer. Press `Ctrl+X b` to toggle the sidebar, which shows **Modified Files** with line change counts.
+
+For the full list of commands, keybindings, and configuration, see the [CLI reference](/docs/code-with-ai/platforms/cli).
 
 **Providing context:**
 
@@ -137,7 +127,6 @@ Type `@` in the TUI to get file autocomplete suggestions, or mention file paths 
 | Assuming Kilo knows context | Use `@` to reference specific files |
 | Multiple unrelated tasks | Submit one focused request at a time |
 | Technical jargon overload | Clear, straightforward language works best |
-| Using chat for tiny code changes. | Use [autocomplete](/docs/code-with-ai/features/autocomplete) for inline completions |
 
 **Why it matters:** Kilo Code works best when you communicate like you're talking to a smart teammate who needs clear direction.
 
@@ -186,7 +175,7 @@ This feature streamlines the interaction when Kilo Code requires clarification, 
 {% tab label="CLI" %}
 
 {% callout type="tip" %}
-**Switch agents for different tasks.** Use `/agents`, press `Tab` to cycle agents, or use `Ctrl+X a` to open the agent picker. Each agent is tuned for a different type of task — see [Using Agents](/docs/code-with-ai/agents/using-agents) for details.
+**Switch agents and models for different tasks.** Use `/agents`, press `Tab` or `Shift+Tab` to cycle agents, or use `/models` to switch models. Press `Ctrl+P` to open the command palette. Each agent is tuned for a different type of task — see [Using Agents](/docs/code-with-ai/agents/using-agents) for details.
 {% /callout %}
 
 {% callout type="tip" %}

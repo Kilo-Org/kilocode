@@ -11,11 +11,11 @@ This guide covers how engineering managers and team leads can use the AI Adoptio
 
 ### The Organization View
 
-Disable the **"Only my usage"** toggle to see aggregated metrics across your entire team. This view shows:
+Use the **Scope** selector to choose your organization and see aggregated metrics across your entire team. This view shows:
 
 - **Overall AI Adoption Score** — Your single benchmark number
 - **Dimension breakdown** — Frequency, Depth, and Coverage contributions
-- **Week-over-week trends** — Direction and magnitude of change
+- **Trend indicators** — Direction and magnitude of change between the first and last active days in the selected range
 - **Historical timeline** — Score progression over days, weeks, or months
 
 ### Dimension Detail Panels
@@ -34,10 +34,11 @@ Switch between time filters to understand different patterns:
 
 | Filter | Best For |
 |---|---|
+| **Today** | Day-level activity and immediate changes |
+| **Yesterday** | Comparing the most recent complete day |
 | **Past Week** | Recent changes, sprint-level trends |
 | **Past Month** | Adoption initiative tracking, onboarding results |
 | **Past Year** | Long-term trends, seasonal patterns |
-| **All** | Historical baseline, major milestones |
 
 ---
 
@@ -45,19 +46,19 @@ Switch between time filters to understand different patterns:
 
 ### Low Coverage Signals
 
-A low Coverage score often indicates adoption gaps—pockets of your team that aren't using AI.
+A low Coverage score indicates adoption gaps—team members who are active on the platform aren't using AI broadly or consistently. Coverage is averaged across active users only, so team members who haven't logged in or aren't using the tool don't directly lower the score.
 
 **Questions to investigate:**
 
-- Are all team members logged in and active?
+- Are team members who are using AI doing so consistently throughout the week?
 - Are certain roles or squads under-represented?
 - Is usage concentrated on specific days (spiky pattern)?
 
 **Actions:**
 
-1. Check your Organization Dashboard for inactive seats
+1. Review your Organization Dashboard to see who is active and who has unused seats
 2. Look for patterns in who's not using AI (new hires? certain roles?)
-3. Consider targeted onboarding or pairing sessions
+3. Consider targeted onboarding or pairing sessions to bring inactive members into the active group
 
 ### Low Depth Signals
 
@@ -65,7 +66,6 @@ Low Depth indicates that developers may be trying AI but not trusting or shippin
 
 **Questions to investigate:**
 
-- Are acceptance rates low? (Developers rejecting suggestions)
 - Is AI-generated code being merged?
 - Are developers using AI across multiple stages (plan → build → review)?
 
@@ -89,7 +89,7 @@ Low Frequency suggests AI hasn't become a daily habit.
 
 1. Map AI to existing daily tasks (stand-ups, PRs, documentation)
 2. Ensure the CLI is installed for terminal workflows
-3. Run a "try autocomplete for a week" challenge
+3. Run a "try the CLI for a week" challenge
 
 ---
 
@@ -112,7 +112,7 @@ Use the score tiers as milestones:
 
 **For Frequency:**
 
-- "Autocomplete Week" — Everyone commits to using autocomplete daily
+- "Agent Week" — Everyone commits to using a coding agent daily
 - CLI onboarding session — 30-minute walkthrough of terminal AI
 - Daily AI tip in Slack — Share one use case per day
 
@@ -230,8 +230,7 @@ Additional views for comparing multiple teams within an organization are planned
 | Which dimension needs work | Trend indicators (look for negative trends) |
 | Specific improvement actions | Click dimension → detail panel |
 | Historical patterns | Timeline chart with time filter |
-| Your personal usage | Toggle "Only my usage" |
-| Week-over-week change | Metric cards at bottom |
+| Trend change (first vs. last active day) | Metric cards at bottom |
 
 ## Next Steps
 

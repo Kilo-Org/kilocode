@@ -12,6 +12,7 @@ import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Command } from "@/command"
 import { Permission } from "@/permission"
+import { enablesUnrestricted } from "@/kilocode/permission/managed" // kilocode_change
 import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
@@ -49,6 +50,7 @@ import {
 } from "../groups/session"
 import { InvalidRequestError, PermissionNotFoundError } from "../errors" // kilocode_change - InvalidRequestError carries a readable message for rejected attachments
 import * as SessionError from "./session-errors"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire" // kilocode_change
 
 const tryParseJson = (text: string) =>
   Effect.try({
@@ -179,6 +181,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: Session.CreateInput }) {
+      // kilocode_change start
+      if (enablesUnrestricted(ctx.payload?.permission) && !(yield* permissionSvc.canEnableUnrestricted())) {
+        return yield* new HttpApiError.BadRequest({})
+      }
+      // kilocode_change end
       return yield* shareSvc.create(ctx.payload)
     })
 
@@ -211,6 +218,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof UpdatePayload.Type
     }) {
       const current = yield* requireSession(ctx.params.sessionID)
+      // kilocode_change start
+      if (enablesUnrestricted(ctx.payload.permission) && !(yield* permissionSvc.canEnableUnrestricted())) {
+        return yield* new HttpApiError.BadRequest({})
+      }
+      // kilocode_change end
       if (ctx.payload.title !== undefined) {
         yield* session.setTitle({ sessionID: ctx.params.sessionID, title: ctx.payload.title })
       }
@@ -293,11 +305,18 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof SummarizePayload.Type
     }) {
-      yield* revertSvc.cleanup(yield* requireSession(ctx.params.sessionID))
+      // kilocode_change start
+      const info = yield* requireSession(ctx.params.sessionID)
+      const ticket = yield* promptSvc.checkpoint(ctx.params.sessionID)
+      yield* session.admit(ctx.params.sessionID)
+      if (!ticket.current()) return false
+      yield* revertSvc.cleanup(info)
+      // kilocode_change end
       const messages = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
       const defaultAgent = yield* agentSvc.defaultAgent()
       const currentAgent = messages.findLast((message) => message.info.role === "user")?.info.agent ?? defaultAgent
 
+      if (!ticket.current()) return false // kilocode_change
       yield* compactSvc.create({
         sessionID: ctx.params.sessionID,
         agent: currentAgent,
@@ -307,8 +326,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         },
         auto: ctx.payload.auto ?? false,
       })
-      yield* promptSvc.loop({ sessionID: ctx.params.sessionID })
-      return true
+      yield* promptSvc.loop({ sessionID: ctx.params.sessionID }, ticket) // kilocode_change
+      return ticket.current() // kilocode_change
     })
 
     // kilocode_change start - reject an undecodable attachment synchronously, before either prompt route
@@ -334,8 +353,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID } as unknown as SessionPrompt.PromptInput) // kilocode_change
         .pipe(
           // kilocode_change start - reject only typed user image validation defects as request errors
-          Effect.catchCause((cause) => {
+          Effect.catchCause((cause): Effect.Effect<never, InvalidRequestError | AccountContextError> => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
             const error = Cause.squash(cause)
+            if (error instanceof AccountContextError) return Effect.fail(error)
             if (
               error instanceof Image.InvalidDataUrlError ||
               error instanceof Image.DecodeError ||
@@ -357,8 +378,13 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* rejectBadAttachments(ctx.payload) // kilocode_change - synchronous 400 instead of a post-204 session.error
+      // kilocode_change start - do not return accepted for denied work or fork after Stop
+      const ticket = yield* promptSvc.checkpoint(ctx.params.sessionID)
+      yield* session.admit(ctx.params.sessionID)
+      if (!ticket.current()) return HttpApiSchema.NoContent.make()
+      // kilocode_change end
       yield* promptSvc
-        .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID } as unknown as SessionPrompt.PromptInput)
+        .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID } as unknown as SessionPrompt.PromptInput, ticket) // kilocode_change
         .pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.void // kilocode_change - Stop is not an error
@@ -382,7 +408,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
                 sessionID: ctx.params.sessionID,
                 error: busy
                   ? new NamedError.Unknown({ message: busyMessage }).toObject()
-                  : new NamedError.Unknown({ message: imageError?.message ?? Cause.pretty(cause) }).toObject(),
+                  : new NamedError.Unknown({
+                      message:
+                        error instanceof AccountContextError
+                          ? error.message
+                          : (imageError?.message ?? Cause.pretty(cause)),
+                    }).toObject(),
               })
               // kilocode_change end
             })
@@ -399,7 +430,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* requireSession(ctx.params.sessionID)
       return yield* promptSvc
         .command({ ...ctx.payload, sessionID: ctx.params.sessionID })
-        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+        // kilocode_change start
+        .pipe(
+          Effect.mapError((error) => (error instanceof AccountContextError ? error : new HttpApiError.BadRequest({}))),
+        )
+      // kilocode_change end
     })
 
     const shell = Effect.fn("SessionHttpApi.shell")(function* (ctx: {
@@ -428,7 +463,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof PermissionResponsePayload.Type
     }) {
       yield* requireSession(ctx.params.sessionID)
-      yield* permissionSvc.reply({ requestID: ctx.params.permissionID, reply: ctx.payload.response }).pipe(
+      // kilocode_change start - preserve the refused reply result
+      return yield* permissionSvc.reply({ requestID: ctx.params.permissionID, reply: ctx.payload.response }).pipe(
         Effect.catchTag("Permission.NotFoundError", (error) =>
           Effect.fail(
             new PermissionNotFoundError({
@@ -438,7 +474,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           ),
         ),
       )
-      return true
+      // kilocode_change end
     })
 
     const deleteMessage = Effect.fn("SessionHttpApi.deleteMessage")(function* (ctx: {
