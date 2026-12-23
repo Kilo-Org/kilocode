@@ -6,7 +6,7 @@ import { parseSelector } from "@kilocode/kilo-e2e/managed-policy/selector"
 import {
   cleanupMessage,
   displayPaths,
-  fallbackResults,
+  finalizeResults,
   outcomeMessage,
   processExitFailure,
   staleDisplayFailure,
@@ -280,15 +280,12 @@ async function main(): Promise<number> {
 
   const interrupted = state.interrupted
   if (fatal || interrupted) {
-    const seen = new Set(results.map((row) => row.id))
-    results.push(
-      ...fallbackResults({
-        rows: listScenarios(selection.tokens),
-        seen,
-        interrupted,
-        error: fatal ?? new Error("Interrupted"),
-      }),
-    )
+    finalizeResults({
+      rows: listScenarios(selection.tokens),
+      results,
+      interrupted,
+      error: fatal ?? new Error("Interrupted"),
+    })
   }
   if (interrupted) console.error("[policy-e2e] interrupted; remaining scenarios marked not_run")
   if (fatal && !interrupted) {

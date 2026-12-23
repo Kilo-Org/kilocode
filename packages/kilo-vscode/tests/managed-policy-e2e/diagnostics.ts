@@ -161,3 +161,21 @@ export function fallbackResults(input: {
           },
     )
 }
+
+export function finalizeResults(input: {
+  rows: readonly Row[]
+  results: CaseResult[]
+  interrupted: boolean
+  error?: unknown
+}): CaseResult[] {
+  const seen = new Set(input.results.map((row) => row.id))
+  input.results.push(
+    ...fallbackResults({
+      rows: input.rows,
+      seen,
+      interrupted: input.interrupted,
+      error: input.error,
+    }),
+  )
+  return input.results
+}

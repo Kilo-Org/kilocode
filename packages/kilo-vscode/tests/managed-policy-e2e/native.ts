@@ -4,12 +4,12 @@ import { dirname, join, resolve } from "node:path"
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } from "@vscode/test-electron"
 import { verify } from "../../script/verify-vsix"
 import type { Options } from "./cli"
-import { cleanupMessage, outcomeMessage, verifyFailure } from "./diagnostics"
+import { cleanupMessage, finalizeResults, outcomeMessage, verifyFailure } from "./diagnostics"
 import { SetupError } from "./errors"
 import { installArgs } from "./launch"
 import { prepareArtifactsRoot } from "./plan"
-import { buildReport, exitCode, summaryLines, summaryObject, writeReports, type CaseResult } from "./report"
-import type { Selection } from "./selection"
+import { buildReport, errorExitCode, exitCode, summaryLines, summaryObject, writeReports, type CaseResult } from "./report"
+import { listScenarios, type Selection } from "./selection"
 import { command, runSelection } from "./suite"
 
 function hostEnv(extra?: Record<string, string>): Record<string, string | undefined> {
@@ -85,21 +85,39 @@ export async function runNative(input: {
   const revision = (await command("git", ["rev-parse", "HEAD"], { cwd: repositoryRoot })).stdout.trim()
 
   const logs: string[] = []
+  const screenshots: string[] = []
   const cleanupFailures: string[] = []
-  const results: CaseResult[] = await runSelection(selection, {
-    artifactDir: outputRoot,
-    reportDir: outputRoot,
-    executable,
-    cli: binary,
-    extensions,
-    seed: {
-      command: "bun",
-      args: [join(import.meta.dir, "seed-needs-organization.ts")],
-      cwd: resolve(packageRoot, "../opencode"),
-    },
-    logs,
-    cleanupFailures,
-  })
+  const results: CaseResult[] = []
+  let fatal: unknown
+  try {
+    await runSelection(selection, {
+      artifactDir: outputRoot,
+      reportDir: outputRoot,
+      executable,
+      cli: binary,
+      extensions,
+      seed: {
+        command: "bun",
+        args: [join(import.meta.dir, "seed-needs-organization.ts")],
+        cwd: resolve(packageRoot, "../opencode"),
+      },
+      logs,
+      screenshots,
+      cleanupFailures,
+      results,
+    })
+  } catch (error) {
+    fatal = error
+  }
+  if (fatal) {
+    finalizeResults({
+      rows: listScenarios(selection.tokens),
+      results,
+      interrupted: false,
+      error: fatal,
+    })
+    console.error(`[policy-e2e] ${fatal instanceof Error ? fatal.message : String(fatal)}`)
+  }
   const cleanup = cleanupFailures.length
     ? { status: "failed" as const, detail: cleanupFailures.join("; ") }
     : { status: "clean" as const }
@@ -115,6 +133,7 @@ export async function runNative(input: {
     directory: outputRoot,
     report: join(outputRoot, "report.json"),
     logs,
+    screenshots,
     vsix,
     cleanup,
   })
@@ -130,5 +149,6 @@ export async function runNative(input: {
   if (outcome) console.error(outcome)
   const cleanupError = cleanupMessage(report.cleanup)
   if (cleanupError) console.error(cleanupError)
+  if (fatal) return errorExitCode(fatal)
   return exitCode(report, { allowBlocked: options.allowBlocked })
 }

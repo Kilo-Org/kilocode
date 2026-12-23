@@ -11,6 +11,7 @@ import {
   cleanupMessage,
   displayPaths,
   fallbackResults,
+  finalizeResults,
   launchFailure,
   outcomeMessage,
   ownershipFailure,
@@ -173,5 +174,39 @@ describe("VS Code managed-policy diagnostics", () => {
       ["a", "not_run", "Interrupted before completion"],
       ["b", "not_run", "Interrupted before completion"],
     ])
+  })
+
+  it("preserves completed results while finalizing missing selected scenarios", () => {
+    const rows = [
+      { id: "a", title: "A", group: "G" },
+      { id: "b", title: "B", group: "G" },
+    ]
+    const passed = {
+      id: "a",
+      title: "A",
+      group: "G",
+      result: "passed" as const,
+      attribution: "n/a",
+      expected: "",
+      screenshots: [],
+      observed: "ok",
+    }
+    const results = [passed]
+    const finalized = finalizeResults({
+      rows,
+      results,
+      interrupted: false,
+      error: new SetupError("native launch failed"),
+    })
+    expect(finalized).toBe(results)
+    expect(finalized).toHaveLength(2)
+    expect(finalized[0]).toBe(passed)
+    expect(finalized[1]).toMatchObject({
+      id: "b",
+      result: "failed",
+      attribution: "setup",
+      observed: "Did not run because setup failed",
+    })
+    expect(finalized[1]?.error).toContain("native launch failed")
   })
 })

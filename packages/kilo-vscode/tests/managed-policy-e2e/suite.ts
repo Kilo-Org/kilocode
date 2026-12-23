@@ -1989,7 +1989,7 @@ async function runReloadScenario(scenario: (typeof reload)[number], runtime: Run
 
       await waitForModelPicker(
         chatTarget,
-        (text) => text.trim().length > 0 && !/BYOK Fixture Model/i.test(text),
+        (text) => /Managed Policy Model/i.test(text) && !/BYOK Fixture Model/i.test(text),
         30_000,
         "model picker hides BYOK fixture model under disable_client_byok",
       )
