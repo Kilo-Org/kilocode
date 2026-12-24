@@ -367,7 +367,7 @@ describe("jetbrains-release-validate release approval", () => {
     expect(stillApproved).toEqual(["iscekic"])
   })
 
-  test("rejects approver who is not an active cloud-codeowners member", async () => {
+  test("rejects approver who is not an active review-team member", async () => {
     await expectRejects(
       verifyReleaseApproval({
         pr: "17404",
@@ -402,34 +402,32 @@ describe("jetbrains-release-validate release approval", () => {
     expect(approver).toBe("kirillk")
   })
 
-  test("rc: rejects self-approval when a human authored a commit on a bot-opened RC PR (requires independent approver)", async () => {
-    await expectRejects(
-      verifyReleaseApproval({
-        pr: "17535",
-        kind: "rc",
-        pull: {
-          author: { login: "kilo-maintainer[bot]", type: "Bot" },
-          mergedBy: { login: "kirillk", type: "User" },
-          headRefOid: HEAD_SHA,
-          commitCount: 2,
-        },
-        commits: [
-          commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
-          commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
-        ],
-        reviews: [review({ login: "kirillk", state: "APPROVED" })],
-        checkTeamMember: memberOf(["kirillk", "iscekic"]),
-      }),
-      "no independent approver",
-    )
-
-    // Independent approver who is distinct from the human commit author is accepted even if they merge.
+  test("rc: accepts self-approval when a human authored a commit on a bot-opened RC PR (PR #17583 regression)", async () => {
     const approver = await verifyReleaseApproval({
-      pr: "17535",
+      pr: "17583",
       kind: "rc",
       pull: {
         author: { login: "kilo-maintainer[bot]", type: "Bot" },
-        mergedBy: { login: "iscekic", type: "User" },
+        mergedBy: { login: "kirillk", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 2,
+      },
+      commits: [
+        commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+        commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
+      ],
+      reviews: [review({ login: "kirillk", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk", "iscekic"]),
+    })
+    expect(approver).toBe("kirillk")
+
+    // An independent approver is still accepted.
+    const independent = await verifyReleaseApproval({
+      pr: "17583",
+      kind: "rc",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: { login: "kirillk", type: "User" },
         headRefOid: HEAD_SHA,
         commitCount: 2,
       },
@@ -440,10 +438,27 @@ describe("jetbrains-release-validate release approval", () => {
       reviews: [review({ login: "iscekic", state: "APPROVED" })],
       checkTeamMember: memberOf(["kirillk", "iscekic"]),
     })
-    expect(approver).toBe("iscekic")
+    expect(independent).toBe("iscekic")
   })
 
-  test("rc: still requires active cloud-codeowners head approval and verified commits", async () => {
+  test("rc: accepts self-approval on a human-authored RC PR by an active team member", async () => {
+    const approver = await verifyReleaseApproval({
+      pr: "17584",
+      kind: "rc",
+      pull: {
+        author: { login: "kirillk", type: "User" },
+        mergedBy: { login: "kirillk", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 1,
+      },
+      commits: [commit({ author: { login: "kirillk", type: "User" } })],
+      reviews: [review({ login: "kirillk", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk"]),
+    })
+    expect(approver).toBe("kirillk")
+  })
+
+  test("rc: still requires active review-team head approval and verified commits", async () => {
     await expectRejects(
       verifyReleaseApproval({
         pr: "17536",
@@ -620,7 +635,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
       createTeamMembershipChecker({
         apiBaseUrl: "http://127.0.0.1:1",
         org: "Kilo-Org",
-        team: "cloud-codeowners",
+        teams: ["cloud-codeowners", "engineering"],
         memberToken: "",
       }),
     ).toThrow("MEMBER_TOKEN is required")
@@ -657,7 +672,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     const checker = createTeamMembershipChecker({
       apiBaseUrl: `http://127.0.0.1:${server.port}`,
       org: "Kilo-Org",
-      team: "cloud-codeowners",
+      teams: ["cloud-codeowners", "engineering"],
       memberToken: "test-member-token",
       retryBaseMs: 1,
       maxRetryDelayMs: 50,
@@ -668,6 +683,65 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     expect(attempts).toBe(2)
     expect(await checker("outsider")).toEqual({ kind: "not_member" })
     await expectRejects(checker("forbidden"), "HTTP 403")
+  })
+
+  test("resolves active and inactive membership across configured review teams", async () => {
+    const paths: string[] = []
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname
+        paths.push(path)
+        if (path === "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/cloud-only") {
+          return Response.json({ state: "active", role: "member" })
+        }
+        if (path === "/orgs/Kilo-Org/teams/engineering/memberships/eng-only") {
+          return Response.json({ state: "active", role: "member" })
+        }
+        if (path === "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/pending-then-active") {
+          return Response.json({ state: "pending", role: "member" })
+        }
+        if (path === "/orgs/Kilo-Org/teams/engineering/memberships/pending-then-active") {
+          return Response.json({ state: "active", role: "member" })
+        }
+        if (path === "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/pending-only") {
+          return Response.json({ state: "pending", role: "member" })
+        }
+        return new Response("not found", { status: 404 })
+      },
+    })
+    servers.push(server)
+
+    const checker = createTeamMembershipChecker({
+      apiBaseUrl: `http://127.0.0.1:${server.port}`,
+      org: "Kilo-Org",
+      teams: ["cloud-codeowners", "engineering"],
+      memberToken: "test-member-token",
+      retryBaseMs: 1,
+      maxRetryDelayMs: 50,
+      maxAttempts: 3,
+    })
+
+    expect(await checker("cloud-only")).toEqual({ kind: "active" })
+    expect(paths).toEqual(["/orgs/Kilo-Org/teams/cloud-codeowners/memberships/cloud-only"])
+    expect(await checker("eng-only")).toEqual({ kind: "active" })
+    expect(paths.slice(1)).toEqual([
+      "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/eng-only",
+      "/orgs/Kilo-Org/teams/engineering/memberships/eng-only",
+    ])
+    expect(await checker("outsider")).toEqual({ kind: "not_member" })
+    paths.length = 0
+    expect(await checker("pending-then-active")).toEqual({ kind: "active" })
+    expect(paths).toEqual([
+      "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/pending-then-active",
+      "/orgs/Kilo-Org/teams/engineering/memberships/pending-then-active",
+    ])
+    paths.length = 0
+    expect(await checker("pending-only")).toEqual({ kind: "inactive", state: "pending" })
+    expect(paths).toEqual([
+      "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/pending-only",
+      "/orgs/Kilo-Org/teams/engineering/memberships/pending-only",
+    ])
   })
 
   test("paginates both PR commits and reviews via Link headers and parses verification/parents", async () => {

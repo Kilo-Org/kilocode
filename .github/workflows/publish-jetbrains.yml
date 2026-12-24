@@ -135,7 +135,8 @@ jobs:
       # GITHUB_TOKEN cannot read private org team membership. STS mints a short-lived
       # read-only members token under ci-kilocode-release-jetbrains before any signing
       # or Marketplace secret is read, so jetbrains-release-validate.ts enforces
-      # @Kilo-Org/cloud-codeowners PR approval directly (two-person for stable, one-person for rc).
+      # @Kilo-Org/cloud-codeowners or @Kilo-Org/engineering PR approval directly
+      # (two-person independent for stable, single-person for rc).
       - name: Mint an org membership token
         id: member-token
         uses: ./.github/actions/sts-github-app-token
@@ -147,8 +148,8 @@ jobs:
       # Runs from the trusted checkout: release/ is only read through git and
       # file reads, so nothing in it (bunfig.toml, scripts) is executed.
       # Requires a merged, labeled release PR into main with an active
-      # @Kilo-Org/cloud-codeowners APPROVED review on its final head commit
-      # (two-person independent for stable, one-person for rc), whose merge
+      # @Kilo-Org/cloud-codeowners or @Kilo-Org/engineering APPROVED review on its final head commit
+      # (two-person independent for stable, single-person for rc), whose merge
       # commit and tag commit are both on main. Only that commit is built and
       # signed below.
       - name: Validate release PR and tag
