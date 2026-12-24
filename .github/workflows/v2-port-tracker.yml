@@ -44,7 +44,7 @@ permissions:
   contents: read
 
 env:
-  V2_PORT_MODEL: ${{ vars.V2_PORT_MODEL || 'kilo/anthropic/claude-sonnet-4.6' }}
+  V2_PORT_MODEL: ${{ vars.V2_PORT_MODEL || 'kilo/deepseek/deepseek-v4.1-flash-1214' }}
   V2_PORT_VARIANT: ${{ vars.V2_PORT_VARIANT || 'high' }}
 
 jobs:
@@ -169,7 +169,6 @@ jobs:
       - name: Draft the tracking issue
         if: steps.gate.outputs.qualifies == 'true'
         env:
-          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           KILO_CONFIG_CONTENT: |
             {
               "permission": {
