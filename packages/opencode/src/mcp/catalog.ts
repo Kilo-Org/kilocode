@@ -53,7 +53,7 @@ export function convertTool(mcpTool: MCPToolDef, client: Client, timeout?: numbe
 
   return dynamicTool({
     description: mcpTool.description ?? "",
-    inputSchema: validateInputSchema(inputSchema, mcpTool.inputSchema), // kilocode_change
+    inputSchema: validateInputSchema(inputSchema, mcpTool.inputSchema, mcpTool.inputSchema as JSONSchema7), // kilocode_change
     execute: async (args: unknown, options) => {
       const result = await client.callTool(
         {

@@ -146,6 +146,24 @@ describe("McpCatalog.convertTool input validation", () => {
     await expect(converted.execute?.({}, options)).resolves.toMatchObject({ content: [] })
   })
 
+  test("validates root anyOf arguments against the original MCP schema", async () => {
+    const converted = McpCatalog.convertTool(
+      {
+        name: "tool",
+        description: "Tool",
+        inputSchema: {
+          anyOf: [{ type: "object", properties: { a: { type: "string" } }, required: ["a"] }],
+        },
+      } as any,
+      clientReturning({ content: [] }),
+    )
+
+    const schema = asSchema(converted.inputSchema as any)
+
+    expect((await schema.validate?.({ a: "x" }))?.success).toBe(true)
+    expect((await schema.validate?.({ a: 1 }))?.success).toBe(false)
+  })
+
   test("reuses the compiled validator for an unchanged tool schema", async () => {
     const definition = mcpTool({ properties: { level: { type: "integer", enum: [1, 2] } } })
     const first = McpCatalog.convertTool(definition, clientReturning({ content: [] }))

@@ -72,12 +72,16 @@ function compile(schema: JSONSchema7) {
 
 const cached = new WeakMap<object, Tool["inputSchema"]>()
 
-export function inputSchema(schema: JSONSchema7, cacheKey?: object): Tool["inputSchema"] {
+export function inputSchema(
+  schema: JSONSchema7,
+  cacheKey?: object,
+  validationSchema: JSONSchema7 = schema,
+): Tool["inputSchema"] {
   if (cacheKey) {
     const existing = cached.get(cacheKey)
     if (existing) return existing
   }
-  const check = compile(schema)
+  const check = compile(validationSchema)
   const compiled: Tool["inputSchema"] = check
     ? jsonSchema(schema, {
         validate: (value) => {
