@@ -868,6 +868,12 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.27] - 2026-12-24
+
+### Fixed
+- fix(jetbrains): allow RC release self-approval by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17587
+
+
 ## [7.2.1-rc.25] - 2026-12-23
 
 ### Added
