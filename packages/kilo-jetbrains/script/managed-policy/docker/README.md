@@ -117,11 +117,11 @@ bun run e2e:jetbrains -- --zsh -- SHELL BIN-04- CFG-16- RL-01-
 # Custom loopback VNC port, artifacts dir, or Docker platform
 bun run e2e:jetbrains -- --accept-consent --vnc-port 6081 --artifacts .artifacts --platform linux/arm64 -- BIN-01-neutral
 
-# Reuse existing image/ZIP when an install is needed; actionable errors if missing
+# Reuse existing image/ZIP; --no-build checks the image (exit 2 if missing/mismatched) and reports a missing ZIP when an install is needed
 bun run e2e:jetbrains -- --no-build --accept-consent -- BIN-01-neutral
 ```
 
-After changing plugin, lab, or Dockerfile code, pass `--build`: the image bakes `entrypoint.sh`, `consent.ts`, `vnc.ts`, `lab.ts`, `HeadfulLab.kt`, and `plugin.xml` into `/lab`, so rebuilding the image is required for those lab sources (a fresh `--kilo-zip`/`--core-archive` or resetting the state volume only reinstalls plugin/Core artifacts and keeps the old image). `/work`-mounted driver files (`matrix.ts`, `report.ts`) and the host wrapper run directly from the worktree. On an existing state volume with `/state/evidence.json`, `matrix`, `consent`, and `desktop` skip the plugin build and install entirely even without `--no-build` (unless `--build` or an explicit `--kilo-zip`/`--core-archive` is passed), so a plain rerun can still execute the previously installed plugin against the new commit and a missing plugin ZIP is neither checked nor used; `--no-build` only fails with guidance when an install is actually needed.
+After changing plugin, lab, or Dockerfile code, pass `--build`: the image bakes `entrypoint.sh`, `consent.ts`, `vnc.ts`, `lab.ts`, `HeadfulLab.kt`, and `plugin.xml` into `/lab`, so rebuilding the image is required for those lab sources (a fresh `--kilo-zip`/`--core-archive` or resetting the state volume only reinstalls plugin/Core artifacts and keeps the old image). `/work`-mounted driver files (`matrix.ts`, `report.ts`) and the host wrapper run directly from the worktree. On an existing state volume with `/state/evidence.json`, `matrix`, `consent`, and `desktop` skip the plugin build and install entirely even without `--no-build` (unless `--build` or an explicit `--kilo-zip`/`--core-archive` is passed), so a plain rerun can still execute the previously installed plugin against the new commit and a missing plugin ZIP is neither checked nor used; `--no-build` still inspects the Docker image on every run (exit `2` if missing or platform-mismatched), while a missing plugin ZIP is reported (exit `2`) only when an install is actually needed.
 
 From `packages/kilo-jetbrains/` (the root command above delegates to the same wrapper; package shorthand `bun run e2e:jetbrains -- ...` also works):
 
