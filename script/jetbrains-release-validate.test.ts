@@ -367,7 +367,7 @@ describe("jetbrains-release-validate release approval", () => {
     expect(stillApproved).toEqual(["iscekic"])
   })
 
-  test("rejects approver who is not an active cloud-codeowners member", async () => {
+  test("rejects approver who is not an active review-team member", async () => {
     await expectRejects(
       verifyReleaseApproval({
         pr: "17404",
@@ -458,7 +458,7 @@ describe("jetbrains-release-validate release approval", () => {
     expect(approver).toBe("kirillk")
   })
 
-  test("rc: still requires active cloud-codeowners head approval and verified commits", async () => {
+  test("rc: still requires active review-team head approval and verified commits", async () => {
     await expectRejects(
       verifyReleaseApproval({
         pr: "17536",
@@ -635,7 +635,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
       createTeamMembershipChecker({
         apiBaseUrl: "http://127.0.0.1:1",
         org: "Kilo-Org",
-        team: "cloud-codeowners",
+        teams: ["cloud-codeowners", "engineering"],
         memberToken: "",
       }),
     ).toThrow("MEMBER_TOKEN is required")
@@ -672,7 +672,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     const checker = createTeamMembershipChecker({
       apiBaseUrl: `http://127.0.0.1:${server.port}`,
       org: "Kilo-Org",
-      team: "cloud-codeowners",
+      teams: ["cloud-codeowners", "engineering"],
       memberToken: "test-member-token",
       retryBaseMs: 1,
       maxRetryDelayMs: 50,
@@ -683,6 +683,44 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     expect(attempts).toBe(2)
     expect(await checker("outsider")).toEqual({ kind: "not_member" })
     await expectRejects(checker("forbidden"), "HTTP 403")
+  })
+
+  test("accepts active membership in either configured review team", async () => {
+    const paths: string[] = []
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname
+        paths.push(path)
+        if (path === "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/cloud-only") {
+          return Response.json({ state: "active", role: "member" })
+        }
+        if (path === "/orgs/Kilo-Org/teams/engineering/memberships/eng-only") {
+          return Response.json({ state: "active", role: "member" })
+        }
+        return new Response("not found", { status: 404 })
+      },
+    })
+    servers.push(server)
+
+    const checker = createTeamMembershipChecker({
+      apiBaseUrl: `http://127.0.0.1:${server.port}`,
+      org: "Kilo-Org",
+      teams: ["cloud-codeowners", "engineering"],
+      memberToken: "test-member-token",
+      retryBaseMs: 1,
+      maxRetryDelayMs: 50,
+      maxAttempts: 3,
+    })
+
+    expect(await checker("cloud-only")).toEqual({ kind: "active" })
+    expect(paths).toEqual(["/orgs/Kilo-Org/teams/cloud-codeowners/memberships/cloud-only"])
+    expect(await checker("eng-only")).toEqual({ kind: "active" })
+    expect(paths.slice(1)).toEqual([
+      "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/eng-only",
+      "/orgs/Kilo-Org/teams/engineering/memberships/eng-only",
+    ])
+    expect(await checker("outsider")).toEqual({ kind: "not_member" })
   })
 
   test("paginates both PR commits and reviews via Link headers and parses verification/parents", async () => {

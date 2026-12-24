@@ -113,9 +113,9 @@ The PR can change release metadata such as `packages/kilo-jetbrains/gradle.prope
 
 ## Merge and Publish
 
-Before merging, an active `@Kilo-Org/cloud-codeowners` member must approve the final PR head commit (all PR commits must be cryptographically verified). RC releases need one active member approval, and the same maintainer may approve and merge, including when they authored a changelog commit. Stable releases require two-person control: the approver must be distinct from the PR author, commit authors, and (on bot-opened PRs) the merger.
+Before merging, an active `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member must approve the final PR head commit (all PR commits must be cryptographically verified). RC releases need one active member approval, and the same maintainer may approve and merge, including when they authored a changelog commit. Stable releases require two-person control: the approver must be distinct from the PR author, commit authors, and (on bot-opened PRs) the merger.
 
-When the release PR is merged, the `publish-jetbrains` workflow dispatches a publish run of itself on `main` for that PR, titled `publish-jetbrains PR #<number>`. Publishing runs only from `main`, and so does `publish-jetbrains-bundled`. The publish run validates with the scripts on `main` that the PR targets `main`, carries that `@Kilo-Org/cloud-codeowners` approval (two-person independent for stable, single-person for RC) on its final head commit, that its merge commit and the tag commit are both on `main`, that `JetBrains-Commit` is the sole external parent commit of the PR's commits, and that the tag is not superseded:
+When the release PR is merged, the `publish-jetbrains` workflow dispatches a publish run of itself on `main` for that PR, titled `publish-jetbrains PR #<number>`. Publishing runs only from `main`, and so does `publish-jetbrains-bundled`. The publish run validates with the scripts on `main` that the PR targets `main`, carries that `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` approval (two-person independent for stable, single-person for RC) on its final head commit, that its merge commit and the tag commit are both on `main`, that `JetBrains-Commit` is the sole external parent commit of the PR's commits, and that the tag is not superseded:
 
 ```text
 jetbrains/v<version>

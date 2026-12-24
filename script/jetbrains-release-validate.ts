@@ -7,7 +7,7 @@ import { join } from "node:path"
 import semver from "semver"
 import { parseArgs } from "util"
 
-const REQUIRED_REVIEW_TEAM = "cloud-codeowners"
+const REQUIRED_REVIEW_TEAMS = ["cloud-codeowners", "engineering"] as const
 const ALLOWED_BOT_COMMIT_AUTHOR = "kilo-maintainer[bot]"
 const MAX_PR_COMMITS = 250
 const MAX_API_ATTEMPTS = 3
@@ -147,7 +147,8 @@ export function validateCommitsAndExcludedApprovers(
   // For two-person stable verification on bot-opened PRs (or PRs with no human author/committer),
   // exclude the merger so one account cannot approve and merge alone. RC releases pass
   // excludeMerger: false and do not apply the excluded-approver set at all: any active
-  // @Kilo-Org/cloud-codeowners approval is accepted, including from the PR/commit author or merger.
+  // @Kilo-Org/cloud-codeowners or @Kilo-Org/engineering approval is accepted, including from the
+  // PR/commit author or merger.
   const botOpenedPr = !pull.author || isBotActor(pull.author)
   if (excludeMerger && (botOpenedPr || !hasHumanAuthorOrCommitter)) {
     if (!pull.mergedBy || isBotActor(pull.mergedBy)) {
@@ -236,11 +237,11 @@ export async function verifyReleaseApproval(input: {
   reviews: readonly PullReview[]
   checkTeamMember: (login: string) => Promise<TeamMembershipResult>
   kind?: ReleaseKind
-  team?: string
+  teams?: readonly string[]
 }): Promise<string> {
   const kind: ReleaseKind = input.kind ?? "stable"
   const requireTwoPerson = kind === "stable"
-  const team = input.team ?? REQUIRED_REVIEW_TEAM
+  const teams = input.teams ?? REQUIRED_REVIEW_TEAMS
   if (!input.pull.headRefOid || !/^[0-9a-f]{40}$/i.test(input.pull.headRefOid)) {
     throw new Error(`PR #${input.pr} is missing a valid head commit SHA`)
   }
@@ -270,7 +271,7 @@ export async function verifyReleaseApproval(input: {
   }
 
   throw new Error(
-    `PR #${input.pr} has no ${requireTwoPerson ? "independent " : ""}approval from an active @${team} member on ${input.pull.headRefOid} (checked: ${eligible.join(", ")}).`,
+    `PR #${input.pr} has no ${requireTwoPerson ? "independent " : ""}approval from an active ${teams.map((team) => `@${team}`).join(" or ")} member on ${input.pull.headRefOid} (checked: ${eligible.join(", ")}).`,
   )
 }
 
@@ -468,14 +469,19 @@ async function fetchAllPages(
 export function createTeamMembershipChecker(input: {
   apiBaseUrl: string
   org: string
-  team: string
+  teams: readonly string[]
   memberToken: string
   retryBaseMs?: number
   maxRetryDelayMs?: number
   maxAttempts?: number
 }): (login: string) => Promise<TeamMembershipResult> {
   if (!input.memberToken.trim()) {
-    throw new Error(`MEMBER_TOKEN is required to verify @${input.org}/${input.team} membership before publishing.`)
+    throw new Error(
+      `MEMBER_TOKEN is required to verify ${input.teams.map((team) => `@${input.org}/${team}`).join(" or ")} membership before publishing.`,
+    )
+  }
+  if (input.teams.length === 0) {
+    throw new Error("At least one review team is required to verify release approval before publishing.")
   }
   const cache = new Map<string, TeamMembershipResult>()
   return async (login: string): Promise<TeamMembershipResult> => {
@@ -483,21 +489,25 @@ export function createTeamMembershipChecker(input: {
     const cached = cache.get(key)
     if (cached) return cached
 
-    const url = `${input.apiBaseUrl}/orgs/${encodeURIComponent(input.org)}/teams/${encodeURIComponent(input.team)}/memberships/${encodeURIComponent(login)}`
-    const res = await githubFetchJson(url, input.memberToken, {
-      allowNotFound: true,
-      retryBaseMs: input.retryBaseMs,
-      maxRetryDelayMs: input.maxRetryDelayMs,
-      maxAttempts: input.maxAttempts,
-    })
+    let result: TeamMembershipResult = { kind: "not_member" }
+    for (const team of input.teams) {
+      const url = `${input.apiBaseUrl}/orgs/${encodeURIComponent(input.org)}/teams/${encodeURIComponent(team)}/memberships/${encodeURIComponent(login)}`
+      const res = await githubFetchJson(url, input.memberToken, {
+        allowNotFound: true,
+        retryBaseMs: input.retryBaseMs,
+        maxRetryDelayMs: input.maxRetryDelayMs,
+        maxAttempts: input.maxAttempts,
+      })
 
-    let result: TeamMembershipResult
-    if (res.status === 404) {
-      result = { kind: "not_member" }
-    } else if (isObjectRecord(res.data) && typeof res.data.state === "string") {
-      result = res.data.state === "active" ? { kind: "active" } : { kind: "inactive", state: res.data.state }
-    } else {
-      throw new Error(`Unexpected team membership payload for ${login}`)
+      if (res.status === 404) continue
+      if (!isObjectRecord(res.data) || typeof res.data.state !== "string") {
+        throw new Error(`Unexpected team membership payload for ${login} in @${input.org}/${team}`)
+      }
+      if (res.data.state === "active") {
+        result = { kind: "active" }
+        break
+      }
+      result = { kind: "inactive", state: res.data.state }
     }
 
     cache.set(key, result)
@@ -617,6 +627,8 @@ async function main() {
     },
   })
 
+  const reviewTeams = REQUIRED_REVIEW_TEAMS.map((team) => `${owner}/${team}`)
+  const reviewTeamLabel = reviewTeams.map((team) => `@${team}`).join(" or ")
   if (values.help) {
     console.log(`
 Usage: bun script/jetbrains-release-validate.ts --pr <number> --merge <sha> [--dir <path>] [--dry]
@@ -624,7 +636,7 @@ Usage: bun script/jetbrains-release-validate.ts --pr <number> --merge <sha> [--d
 --dir is the checkout of that commit (default: the current directory). It is only read through git
 and file reads, so CI runs this script from a trusted checkout and points --dir at the release tree.
 
-Validates a merged JetBrains release PR, its @${owner}/${REQUIRED_REVIEW_TEAM} approval
+Validates a merged JetBrains release PR, its ${reviewTeamLabel} approval
 (two-person independent for stable, single-person for rc), and the pre-created immutable release tag.
 The PR must target main, and its merge commit and the tag commit must both be on origin/main.
 This helper never creates, moves, deletes, or pushes tags.
@@ -649,7 +661,7 @@ This helper never creates, moves, deletes, or pushes tags.
   const checkTeamMember = createTeamMembershipChecker({
     apiBaseUrl,
     org: owner,
-    team: REQUIRED_REVIEW_TEAM,
+    teams: REQUIRED_REVIEW_TEAMS,
     memberToken,
   })
 
@@ -717,12 +729,12 @@ This helper never creates, moves, deletes, or pushes tags.
     commits,
     reviews,
     checkTeamMember,
-    team: `${owner}/${REQUIRED_REVIEW_TEAM}`,
+    teams: reviewTeams,
   })
   console.error(
     kind === "stable"
-      ? `Verified independent @${owner}/${REQUIRED_REVIEW_TEAM} approval by ${approver} on PR #${pr}.`
-      : `Verified @${owner}/${REQUIRED_REVIEW_TEAM} approval by ${approver} on RC PR #${pr}.`,
+      ? `Verified independent ${reviewTeamLabel} approval by ${approver} on PR #${pr}.`
+      : `Verified ${reviewTeamLabel} approval by ${approver} on RC PR #${pr}.`,
   )
 
   await $`git -C ${dir} fetch origin --tags`
