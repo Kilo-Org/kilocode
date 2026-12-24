@@ -46,7 +46,7 @@ The pinned IDEA 2026.1 image only needs declarative first-run state for the safe
 
 The IDE opens `/state/project` directly in unlicensed free mode after those files are seeded; no licence dialog is offered on the pinned image. There is no X11 coordinate clicking in the default path.
 
-The explicit allowlist is limited to: accept the User Agreement, set Data Sharing to Don't Send, skip Import Settings/Welcome, and choose free/Community mode when offered. The lab never starts a trial, never signs in, and never accepts an unknown licence dialog. Any unsupported or unclear first-run window (including `License Activation`, `Activate License`, trial prompts, and sign-in screens) is captured as evidence, keeps VNC/IDE available for the fallback timeout, and exits `3`.
+The explicit allowlist is limited to declarative seed decisions: accept the User Agreement, set Data Sharing to Don't Send, skip Import Settings/Welcome onboarding, and use free/Community mode. The lab does not click or select first-run dialogs interactively; any first-run window still visible after seeding (including an allowlisted `User Agreement`, `Data Sharing`, `Free Mode`, or `Community` window) remains fail-closed and exits `3`. The lab never starts a trial, never signs in, and never accepts an unknown licence dialog. Any unsupported or unclear first-run window (including `License Activation`, `Activate License`, trial prompts, and sign-in screens) is captured as evidence, keeps VNC/IDE available for the fallback timeout, and exits `3`.
 
 `consent --auto` / `consent --accept-consent` (and `matrix --accept-consent`) seeds the state, starts Xvnc/noVNC, logs window titles/status/screenshot paths while waiting for the project window, and writes `/state/consent.json`:
 
@@ -117,11 +117,11 @@ bun run e2e:jetbrains -- --zsh -- SHELL BIN-04- CFG-16- RL-01-
 # Custom loopback VNC port, artifacts dir, or Docker platform
 bun run e2e:jetbrains -- --accept-consent --vnc-port 6081 --artifacts .artifacts --platform linux/arm64 -- BIN-01-neutral
 
-# Reuse existing image/ZIP instead of building; actionable errors if missing
+# Reuse existing image/ZIP when an install is needed; actionable errors if missing
 bun run e2e:jetbrains -- --no-build --accept-consent -- BIN-01-neutral
 ```
 
-After changing plugin, lab, or Dockerfile code, pass `--build` (or trigger a reinstall with a freshly built `--kilo-zip`/`--core-archive`, or reset the state volume for a fresh install; rebuild the image with `--build` when the Dockerfile changed). On an existing state volume with `/state/evidence.json`, `matrix`, `consent`, and `desktop` skip the plugin build and install even without `--no-build`, and a matching `kilo-policy-lab:local` image is reused, so a plain rerun can still execute the previously installed plugin against the new commit.
+After changing plugin, lab, or Dockerfile code, pass `--build`: the image bakes `entrypoint.sh`, `consent.ts`, `vnc.ts`, `lab.ts`, `HeadfulLab.kt`, and `plugin.xml` into `/lab`, so rebuilding the image is required for those lab sources (a fresh `--kilo-zip`/`--core-archive` or resetting the state volume only reinstalls plugin/Core artifacts and keeps the old image). `/work`-mounted driver files (`matrix.ts`, `report.ts`) and the host wrapper run directly from the worktree. On an existing state volume with `/state/evidence.json`, `matrix`, `consent`, and `desktop` skip the plugin build and install entirely even without `--no-build` (unless `--build` or an explicit `--kilo-zip`/`--core-archive` is passed), so a plain rerun can still execute the previously installed plugin against the new commit and a missing plugin ZIP is neither checked nor used; `--no-build` only fails with guidance when an install is actually needed.
 
 From `packages/kilo-jetbrains/` (the root command above delegates to the same wrapper; package shorthand `bun run e2e:jetbrains -- ...` also works):
 

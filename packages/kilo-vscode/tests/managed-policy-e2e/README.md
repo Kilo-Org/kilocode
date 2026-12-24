@@ -43,7 +43,7 @@ Selectors match exact scenario IDs, groups, or ID prefixes ending in `-`. Unknow
 | `--list` |  | Print matching `id`, `group`, `title` rows and exit |
 | `--no-build` | `KILO_MANAGED_POLICY_E2E_SKIP_BUILD=1` | Reuse the staged Linux CLI and VSIX build outputs; fail with exit `2` if either is missing (driver bundle is still refreshed) |
 | `--artifacts <dir>` | `KILO_MANAGED_POLICY_E2E_OUTPUT` | Artifact/report directory (default: temp `kilo-managed-policy-e2e`) |
-| `--platform <platform>` |  | Override Docker/build target: `linux/arm64` or `linux/amd64` |
+| `--platform <platform>` |  | Override Docker/build target: `linux/arm64` or `linux/amd64` (also accepts `arm64`, `amd64`, `x64`, `linux/x64`) |
 | `--native` |  | Run the legacy host path instead of Docker |
 | `-h`, `--help` |  | Print usage, flags, environment, and exit codes |
 |  | `KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1` | Treat blocked cases as non-fatal |
@@ -91,7 +91,7 @@ The artifact directory is created owner-only and is rejected if it is a symlink,
 | Cleanup failure | `1` | `Managed policy E2E cleanup failed: ...` plus `cleanup.status = "failed"` in the report |
 | SIGINT/SIGTERM | `130` | Active work aborts, incomplete cases become `not_run`, report is written when provenance exists, and the named container is force-removed if needed |
 
-Start troubleshooting with `report.json` -> `cases[].error`/`detail`, then the matching `<case>.log`, `<case>-vscode-logs/`, and `<case>*.png`. The in-container driver also honors `KILO_E2E_CDP_PORT` and `KILO_E2E_CDP_TIMEOUT_MS` overrides for deterministic failure drills; the host wrapper does not forward them from the host environment, so they apply only when set directly in the container (or when exercising the driver directly). Normal runs do not need them.
+Start troubleshooting with `report.json` -> `cases[].error`/`detail`, then the matching `<case>.log`, `<case>-vscode-logs/`, and `<case>*.png`. The in-container driver also honors `KILO_E2E_CDP_PORT` and `KILO_E2E_CDP_TIMEOUT_MS` overrides for deterministic failure drills; on the Docker path the host wrapper does not forward them from the host environment, so they apply only when set directly in the container (or when exercising the driver directly), while `--native` reads them from the host environment. Normal runs do not need them.
 
 ## Artifacts and reports
 

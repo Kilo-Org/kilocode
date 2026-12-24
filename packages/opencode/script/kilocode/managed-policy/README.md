@@ -56,7 +56,7 @@ Options:
 - `--zsh`: run in zsh mode. With no selectors it runs `SHELL`, `BIN-04-`, `CFG-16-`, `RL-01-` (11 cases) with `SHELL=/bin/zsh` for the TUI session.
 - `--no-build`: reuse `packages/opencode/dist/@kilocode/cli-<target>/bin/kilo`.
 - `--artifacts <dir>`: store this run's output under `<dir>/policy-<id>/` instead of the default `packages/opencode/.artifacts/policy-<id>/`.
-- `--platform <value>`: override the Linux build/Docker target (`linux/arm64` or `linux/amd64`; `linux-arm64`, `linux-x64`, `arm64`, `x64` aliases accepted).
+- `--platform <value>`: override the Linux build/Docker target (`linux/arm64` or `linux/amd64`; `linux-arm64`, `linux-x64`, `amd64`, `arm64`, `x64` aliases accepted).
 - `--help`, `-h`: print usage, flags, selector syntax, and exit codes.
 - Selectors (bare or after `--`) match exact IDs, group names (`CFG`, `BIN`, `TOOL`, `SHELL`, `KEYS`, `MCP`, `CUSTOM`, `CUSTOMER`, `RELOAD`) or prefixes ending in `-`. Unknown selectors fail before any Docker/build work.
 
