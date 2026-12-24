@@ -105,6 +105,38 @@ describe("McpCatalog.convertTool input validation", () => {
     expect((await schema.validate?.({ payload: { type: "integer", enum: [1, 2], extra: true } }))?.success).toBe(false)
   })
 
+  test("compiles $id schema variants without collisions", async () => {
+    const converted = McpCatalog.convertTool(
+      mcpTool({
+        $id: "https://example.com/mcp/tool.json",
+        properties: { level: { type: "integer", enum: [1, 2] } },
+        required: ["level"],
+      }),
+      clientReturning({ content: [] }),
+    )
+
+    const schema = asSchema(converted.inputSchema as any)
+
+    expect((await schema.validate?.({ level: 1 }))?.success).toBe(true)
+    expect((await schema.validate?.({ level: "1" }))?.success).toBe(true)
+    expect((await schema.validate?.({ level: "3" }))?.success).toBe(false)
+  })
+
+  test("relaxes dependency schemas whose names match data keywords", async () => {
+    const converted = McpCatalog.convertTool(
+      mcpTool({
+        properties: { default: { type: "string" }, level: {} },
+        dependencies: { default: { properties: { level: { type: "integer", enum: [1, 2] } } } },
+      }),
+      clientReturning({ content: [] }),
+    )
+
+    const schema = asSchema(converted.inputSchema as any)
+
+    expect((await schema.validate?.({ default: "x", level: "1" }))?.success).toBe(true)
+    expect((await schema.validate?.({ default: "x", level: "3" }))?.success).toBe(false)
+  })
+
   test("keeps an MCP tool usable when its schema cannot be compiled", async () => {
     const converted = McpCatalog.convertTool(
       mcpTool({ properties: { arg: { type: "string", pattern: "[" } } }),

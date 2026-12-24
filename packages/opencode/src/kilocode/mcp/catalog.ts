@@ -2,7 +2,14 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { jsonSchema, type JSONSchema7, type Tool } from "ai"
 
 const DATA_KEYWORDS = new Set(["const", "enum", "default", "examples"])
-const SCHEMA_MAP_KEYWORDS = new Set(["properties", "patternProperties", "definitions", "$defs", "dependentSchemas"])
+const SCHEMA_MAP_KEYWORDS = new Set([
+  "properties",
+  "patternProperties",
+  "definitions",
+  "$defs",
+  "dependentSchemas",
+  "dependencies",
+])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -35,19 +42,26 @@ function relax(node: unknown): unknown {
 }
 
 function compile(schema: JSONSchema7) {
+  let original: ReturnType<AjvJsonSchemaValidator["getValidator"]>
   try {
-    const validator = new AjvJsonSchemaValidator()
-    const original = validator.getValidator(schema as any)
-    const relaxed = validator.getValidator(relax(schema) as any)
-    return (value: unknown) => {
-      const result = original(value)
-      return result.valid ? result : relaxed(value)
-    }
+    original = new AjvJsonSchemaValidator().getValidator(schema as any)
   } catch {
     // Some MCP servers publish schemas Ajv cannot compile (for example an unresolved
     // $ref, duplicate $id or unsupported $schema). Keep the tool usable without local
     // validation instead of aborting session tool resolution.
     return undefined
+  }
+  let relaxed: ReturnType<AjvJsonSchemaValidator["getValidator"]> | undefined
+  try {
+    // Compile the variant on a separate instance so schemas with a top-level $id
+    // do not collide with the original registration in Ajv's used-schema set.
+    relaxed = new AjvJsonSchemaValidator().getValidator(relax(schema) as any)
+  } catch {
+    // Keep the original validator when only the widened variant fails to compile.
+  }
+  return (value: unknown) => {
+    const result = original(value)
+    return result.valid || !relaxed ? result : relaxed(value)
   }
 }
 
