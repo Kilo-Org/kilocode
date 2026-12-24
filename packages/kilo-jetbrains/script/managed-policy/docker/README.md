@@ -5,6 +5,8 @@ Headful IntelliJ IDEA lab for the managed-policy E2E matrix. The lab runs a real
 control server compiled against the plugin's modules, and captures full-display 1440x900 PNGs for
 every matrix case.
 
+This lab is standalone. It runs locally and in CI-like Linux/macOS Docker environments with host `DISPLAY` unset (VNC/noVNC stays loopback) and non-interactive stdin, and it is not wired into `.github/workflows`; no CI workflow, job, required check, or schedule should be added for it. Load the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`) for the cross-client command, selector, artifact, and exit-code reference.
+
 ## Components
 
 | File | Purpose |
@@ -82,7 +84,7 @@ bun run e2e:jetbrains -- consent --auto
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab consent --auto
 ```
 
-3. For the manual fallback, start the persistent desktop and complete any dialog through noVNC (choose Don't Send for Data Sharing and free/Community mode if offered; do not start a trial unless intended):
+3. For the manual fallback, start the persistent desktop and complete any dialog through noVNC (choose Don't Send for Data Sharing and free/Community mode if offered; never start a trial or sign in):
 
 ```sh
 bun run e2e:jetbrains -- desktop --vnc-port 6080
@@ -119,7 +121,7 @@ bun run e2e:jetbrains -- --accept-consent --vnc-port 6081 --artifacts .artifacts
 bun run e2e:jetbrains -- --no-build --accept-consent -- BIN-01-neutral
 ```
 
-From `packages/kilo-jetbrains/` (or via the root command above; paths in examples are relative to `packages/kilo-jetbrains/` when invoked through the root script):
+From `packages/kilo-jetbrains/` (the root command above delegates to the same wrapper; package shorthand `bun run e2e:jetbrains -- ...` also works):
 
 ```sh
 # Force-rebuild the Docker image (the wrapper also builds it on demand; --no-build skips image/ZIP builds)
@@ -127,7 +129,7 @@ bun script/managed-policy/docker/run.ts build
 
 # Install the built ZIP (builds the plugin ZIP on demand unless --no-build or --kilo-zip is passed)
 bun script/managed-policy/docker/run.ts install
-bun script/managed-policy/docker/run.ts install --kilo-zip build/distributions/kilo.jetbrains-7.2.1-rc.24.zip
+bun script/managed-policy/docker/run.ts install --kilo-zip build/distributions/kilo.jetbrains-<version>.zip
 bun script/managed-policy/docker/run.ts install --core-archive /path/kilo-linux-arm64.tar.gz
 
 # Consent bootstrap through the wrapper
@@ -156,7 +158,7 @@ Compose equivalent (run from `packages/kilo-jetbrains/`; create `.artifacts` fir
 
 ```sh
 mkdir -p .artifacts
-docker compose -f script/managed-policy/docker/compose.yaml run --rm lab install --kilo-zip /work/packages/kilo-jetbrains/build/distributions/kilo.jetbrains-7.2.1-rc.24.zip
+docker compose -f script/managed-policy/docker/compose.yaml run --rm lab install --kilo-zip /work/packages/kilo-jetbrains/build/distributions/kilo.jetbrains-<version>.zip
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab desktop
 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab matrix
 KILO_LAB_VNC_PORT=6081 docker compose -f script/managed-policy/docker/compose.yaml run --rm --service-ports lab matrix
@@ -189,11 +191,11 @@ Native `linux/arm64` is used on Apple Silicon and native `linux/amd64` on x64 ho
   app-service organization-switch path, then the profile page flow completes in the modal dialog for
   result screenshots. `reload` calls the workspace service's suspend `reloadCoreSettings` overload so
   the live Settings page updates while the modal dialog is open.
-- Exit codes follow the shared managed-policy contract: `0` when every selected case is passed/not_applicable and cleanup is clean, `1` when any case is failed/unavailable/blocked/not_run or Docker is unavailable/build/cleanup fails, `2` usage/setup error (invalid option, unknown selector, missing `--no-build` input), `3` JetBrains consent required or an unsupported/unclear first-run dialog was detected, `130` interrupted with container cleanup. Expected baseline on Core 7.10.0: 95 PASS, 1 FAIL (`RL-03`, unreleased fix), 4 UNAVAILABLE (`browser_open`, `notebook_read`, `cron_list`, `agent_manager`), 2 NOT_APPLICABLE (`list`, `todoread`); zsh 11 PASS. All selected cases still run and are recorded; the process exits `1` afterward when any case is FAIL or UNAVAILABLE. Cleanup runs on SIGINT/SIGTERM (IDE SIGTERM then SIGKILL, Core child cleanup, Xvnc/Openbox/websockify stop) and the shared runner removes the named container. On consent-required or unsupported-dialog exit `3`, Xvnc/noVNC (and the dialog when available) stay up for the `--timeout` fallback window before cleanup.
+- Exit codes follow the shared managed-policy contract: `0` when every selected case is passed/not_applicable and cleanup is clean, `1` when any case is failed/unavailable/blocked/not_run or Docker is unavailable/build/cleanup fails, `2` usage/setup error (invalid option, unknown selector, missing `--no-build` input), `3` JetBrains consent required or an unsupported/unclear first-run dialog was detected, `130` interrupted with container cleanup. Expected baseline on pinned Core 7.10.0 for the 106-case Bash matrix: 97 PASS, 3 FAIL (`BIN-24`, `BIN-25`, `RL-03`), 4 UNAVAILABLE (`browser_open`, `notebook_read`, `cron_list`, `agent_manager`), 2 NOT_APPLICABLE (`list`, `todoread`); zsh 11 PASS. All selected cases still run and are recorded; the process exits `1` afterward when any case is FAIL or UNAVAILABLE. Cleanup runs on SIGINT/SIGTERM (IDE SIGTERM then SIGKILL, Core child cleanup, Xvnc/Openbox/websockify stop) and the shared runner removes the named container. On consent-required or unsupported-dialog exit `3`, Xvnc/noVNC (and the dialog when available) stay up for the `--timeout` fallback window before cleanup.
 
 ## Artifacts
 
-Raw artifacts stay gitignored under `packages/kilo-jetbrains/.artifacts/<run>/` (or `--artifacts`):
+Raw artifacts stay gitignored under `packages/kilo-jetbrains/.artifacts/policy-<id>/` (or `--artifacts`):
 
 - `report.json`: normalized managed-policy report (`schemaVersion: 1`, `client: "jetbrains"`, `commit`, `platform`, `provenance.versions`/`digests`, `selector`, normalized `counts`, normalized `cases`, `artifacts` directory/report/screenshot/log paths, and `cleanup`). Matrix details are preserved: legacy top-level `mode`, evidence fields, `ide`, `shell`, `legacyCounts`, and each case's `title`, `shots`, `detail`, request/tool/MCP/revision counters alongside normalized `status`/`screenshots`. Artifact paths are mapped to host paths when invoked through the wrapper. Consent-required matrix runs write a valid report in `policy-*/report.json` with blocked cases (and no sessions started), and setup failures finalize the report with failed cleanup/error details.
 - `img/<name>.png`: 1440x900 full-display originals; names match the M1 report naming plus `-zsh` only when copied for the task-board zsh section.

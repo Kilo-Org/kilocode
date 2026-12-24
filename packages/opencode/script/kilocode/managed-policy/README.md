@@ -2,6 +2,8 @@
 
 Reusable Docker + X11 terminal lab that runs the real Core v1 Kilo CLI TUI against the shared organization-permission-policy E2E matrix and captures full-window terminal screenshots.
 
+This lab is standalone. It runs locally and in CI-like Linux/macOS Docker environments with host `DISPLAY` unset and non-interactive stdin, and it is not wired into `.github/workflows`; no CI workflow, job, required check, or schedule should be added for it. Load the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`) for the cross-client command, selector, artifact, and exit-code reference.
+
 ## What it does
 
 - Cross-builds a local Core v1 CLI binary for the container platform (`linux-arm64` on Apple Silicon, `linux-x64` on x64, or the `--platform` target) with `packages/opencode/script/build.ts --target=<target>`. `--target` is a small Kilo addition that filters the existing build matrix to one target.

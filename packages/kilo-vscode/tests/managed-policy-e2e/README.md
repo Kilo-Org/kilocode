@@ -2,7 +2,7 @@
 
 Headless Docker/Xvfb runner for the VS Code managed-policy E2E matrix. It shares the neutral catalog, selectors, fixture, and report contract from `@kilocode/kilo-e2e/managed-policy` and `@kilocode/kilo-e2e/docker`.
 
-This runner is standalone and manual. It is **not** wired into `.github/workflows` CI checks and must not be added to CI workflows.
+This runner is standalone. It runs locally and in CI-like Linux/macOS Docker environments with host `DISPLAY` unset and non-interactive stdin, and it is **not** wired into `.github/workflows` CI checks; do not add it to CI workflows. Load the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`) for the cross-client command, selector, artifact, and exit-code reference.
 
 ## Commands
 
@@ -33,7 +33,7 @@ The legacy native host runner (uses `DISPLAY`, `@vscode/test-electron`, and the 
 bun run e2e:vscode -- --native BIN-01-neutral
 ```
 
-Selectors match exact scenario IDs, groups, or ID prefixes ending in `-`. Unknown selectors, flags, or platforms fail with exit code `2` before Docker starts. The VS Code catalog has 106 rows: the shared 102-case Bash matrix plus four VS Code-only cases.
+Selectors match exact scenario IDs, groups, or ID prefixes ending in `-`. Unknown selectors, flags, or platforms fail with exit code `2` before Docker starts. The runner uses the shared 106-case Bash catalog (the 11-case zsh group is used by CLI/TUI and JetBrains).
 
 ## Flags and environment
 
