@@ -157,8 +157,37 @@ export function lowerTypeArrays(schema: unknown, npm: string | undefined): unkno
       out[key] = walk(value)
     }
     const types = out.type
-    if (Array.isArray(types) && types.every((type) => typeof type === "string")) return spread(lower(out, types, native))
+    if (Array.isArray(types) && types.every((type) => typeof type === "string"))
+      return spread(lower(out, types, native))
     return spread(strip(out))
   }
   return walk(schema)
+}
+
+// Gemini rejects an empty string inside an enum. Widen only that schema node
+// to a plain string and keep the allowed list (including "") in the
+// description. Callers must validate arguments against the original MCP schema
+// before execution, because the widened declaration accepts any string.
+const allowedValues = (values: unknown[]) =>
+  `Allowed values: ${values.map((value) => JSON.stringify(value)).join(", ")}.`
+
+export function widenEmptyEnums<T>(schema: T): T {
+  const walk = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(walk)
+    if (!plain(node)) return node
+    const out: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(node)) {
+      if (DATA.has(key)) {
+        out[key] = value
+        continue
+      }
+      out[key] = walk(value)
+    }
+    if (!Array.isArray(out.enum) || !out.enum.includes("")) return out
+    const note = allowedValues(out.enum)
+    const { enum: _enum, ...rest } = out
+    const description = typeof out.description === "string" && out.description ? `${out.description} ${note}` : note
+    return { ...rest, type: "string", description }
+  }
+  return walk(schema) as T
 }

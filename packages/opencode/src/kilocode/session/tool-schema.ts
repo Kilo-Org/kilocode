@@ -145,4 +145,10 @@ export async function sanitize(input: Record<string, Tool>): Promise<Record<stri
   return Object.fromEntries(items.map((item) => [item.name, item.tool]))
 }
 
+// Keep the original schema's validator when the declaration sent to a provider
+// is widened or otherwise rewritten, so invalid arguments still fail locally.
+export function keepValidation(schema: JSONSchema7, original: Tool["inputSchema"]): Tool["inputSchema"] {
+  return jsonSchema(schema, { validate: asSchema(original).validate })
+}
+
 export * as KiloToolSchema from "./tool-schema"

@@ -117,3 +117,30 @@ describe("provider tool schema sanitization", () => {
     expect(result).toEqual({ type: "object", additionalProperties: true })
   })
 })
+
+describe("provider tool schema validation guard", () => {
+  test("validates arguments against the original schema when the provider schema is widened", async () => {
+    const validate = (value: unknown) => {
+      const arg = (value as { arg?: unknown } | undefined)?.arg
+      if (arg === "") return { success: true as const, value }
+      return { success: false as const, error: new Error("arg must be an empty string") }
+    }
+    const original = tool({
+      inputSchema: jsonSchema({ type: "object", properties: { arg: { type: "string", enum: [""] } } }, { validate }),
+      execute: async () => ({ output: "ok" }),
+    })
+
+    const replaced = KiloToolSchema.keepValidation(
+      { type: "object", properties: { arg: { type: "string" } } },
+      original.inputSchema,
+    )
+    const schema = asSchema(replaced)
+    const json = (await schema.jsonSchema) as JSONSchema7
+
+    expect((json.properties as Record<string, JSONSchema7>).arg).toEqual({ type: "string" })
+    expect((await schema.validate?.({ arg: "" }))?.success).toBe(true)
+    const invalid = await schema.validate?.({ arg: "other" })
+    expect(invalid?.success).toBe(false)
+    if (invalid && !invalid.success) expect(invalid.error.message).toContain("empty string")
+  })
+})
