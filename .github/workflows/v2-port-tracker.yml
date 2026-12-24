@@ -154,7 +154,7 @@ jobs:
       - name: Install Kilo CLI
         if: steps.gate.outputs.qualifies == 'true'
         run: |
-          npm install -g @kilocode/cli
+          npm install -g @kilocode/cli@7.8.40
           kilo --version
 
       # No GH_TOKEN here on purpose: the agent analyzes untrusted PR text, so it
@@ -169,6 +169,7 @@ jobs:
       - name: Draft the tracking issue
         if: steps.gate.outputs.qualifies == 'true'
         env:
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           KILO_CONFIG_CONTENT: |
             {
               "permission": {
