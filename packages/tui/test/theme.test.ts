@@ -134,6 +134,16 @@ test("custom theme precedence follows directory order", async () => {
   await expect(discoverThemes([global, project])).resolves.toEqual({ custom: { source: "project" } })
 })
 
+test("custom theme discovery skips a malformed theme file", async () => {
+  await using tmp = await tmpdir()
+  const project = path.join(tmp.path, "project")
+  await mkdir(path.join(project, "themes"), { recursive: true })
+  await writeFile(path.join(project, "themes", "qa-good.json"), JSON.stringify({ source: "good" }))
+  await writeFile(path.join(project, "themes", "qa-bad.json"), "{")
+
+  await expect(discoverThemes([project])).resolves.toEqual({ "qa-good": { source: "good" } })
+})
+
 test("theme directories include global config before project directories", async () => {
   await using tmp = await tmpdir()
   const global = path.join(tmp.path, "global")

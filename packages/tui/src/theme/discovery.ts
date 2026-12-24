@@ -14,7 +14,11 @@ export async function discoverThemes(directories: string[]) {
       .map((entry) => path.join(themeDirectory, entry.name))
       .sort()
     for (const file of files) {
-      result[path.basename(file, ".json")] = JSON.parse(await readFile(file, "utf8")) as unknown
+      try {
+        result[path.basename(file, ".json")] = JSON.parse(await readFile(file, "utf8")) as unknown
+      } catch (error) {
+        console.warn("Ignoring unreadable or malformed custom theme", file, error)
+      }
     }
   }
   return result
