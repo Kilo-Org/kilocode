@@ -1,4 +1,5 @@
 export const dict = {
+  "agentManager.session.independent": "Nueva sesión sin Swarm",
   "agentManager.worker.mode": "Agente de Swarm",
   "agentManager.worker.add": "Añadir agente de Swarm…",
   "agentManager.worker.new": "Nuevo agente de Swarm…",

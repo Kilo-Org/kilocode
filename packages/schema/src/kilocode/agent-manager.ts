@@ -13,8 +13,15 @@ const portable = Schema.toStandardSchemaV1
 /** Session metadata key holding the root session ID whose epic scratchpad folder this session shares. */
 export const SCRATCHPAD_METADATA_KEY = "kilocode.scratchpad"
 
-/** Only workers started in their own managed worktree join this root's Swarm board. */
+/** The board root for workers started in their own managed worktree. */
 export const SWARM_METADATA_KEY = "kilocode.swarm"
+
+/** Coordinator of a user-created chat sharing context in its checkout, without an assignment. */
+export const SWARM_TAB_METADATA_KEY = "kilocode.swarmTab"
+export interface SwarmTab extends Schema.Schema.Type<typeof SwarmTab> {}
+export const SwarmTab = Schema.Struct({ sessionID: SessionID, directory: Schema.String }).annotate({
+  identifier: "KiloAgentManager.SwarmTab",
+})
 
 const ID = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500))

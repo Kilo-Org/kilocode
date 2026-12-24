@@ -145,8 +145,8 @@ export class WorktreeStateManager {
     }
   }
 
-  isSessionClosed(id: string): boolean {
-    return this.closed.has(id)
+  isSessionClosed(id: string, worktreeId?: string): boolean {
+    return worktreeId === undefined ? this.closed.has(id) : this.closed.get(id) === worktreeId
   }
 
   /** Returns the worktree directory for a session, or undefined for local sessions. */
@@ -367,7 +367,7 @@ export class WorktreeStateManager {
     return orphaned
   }
 
-  addSession(sessionId: string, worktreeId: string | null, parentSessionId?: string): ManagedSession {
+  addSession(sessionId: string, worktreeId: string | null, parentSessionId?: string, sharedSessionId?: string): ManagedSession {
     this.closed.delete(sessionId)
     this.unavailable.delete(sessionId)
     const worktree = worktreeId ? this.worktrees.get(worktreeId) : undefined
@@ -378,6 +378,7 @@ export class WorktreeStateManager {
     this.freed.delete(sessionId)
     const createdAt = existing?.createdAt ?? freed?.createdAt ?? new Date().toISOString()
     const session: ManagedSession = { ...existing, id: sessionId, worktreeId, createdAt, parentSessionId: parent }
+    if (sharedSessionId && !parent) session.sharedSessionId = sharedSessionId
     this.sessions.set(sessionId, session)
     if (worktree?.autoNameSessionId && worktreeId && this.getSessions(worktreeId).length > 1) {
       worktree.autoNameSessionId = undefined
@@ -880,11 +881,10 @@ export class WorktreeStateManager {
   private loadSessions(sessions: StateFile["sessions"]): number {
     let pruned = 0
     for (const [id, s] of Object.entries(sessions ?? {})) {
-      const ref = s.worktreeId
-      const parent = s.parentSessionId
-      const session: ManagedSession = { id, worktreeId: ref, createdAt: s.createdAt, parentSessionId: parent }
+      const { worktreeId, createdAt, parentSessionId, sharedSessionId } = s
+      const session: ManagedSession = { id, worktreeId, createdAt, parentSessionId, sharedSessionId }
       // Skip orphaned sessions referencing a deleted worktree; local sessions have none.
-      if (ref !== null && (!ref || !this.worktrees.has(ref))) {
+      if (worktreeId !== null && (!worktreeId || !this.worktrees.has(worktreeId))) {
         pruned++
         continue
       }

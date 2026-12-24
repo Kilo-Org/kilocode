@@ -13,8 +13,14 @@ const MAX_DEPTH = 8
 
 /** Only the host chooses the directory, using the same isolated server profile as plan links. */
 export function scratchpadDirectory(state: WorktreeStateManager | undefined, sessionId: string, allowMissing = false) {
-  if (!state?.getSession(sessionId) && !state?.getFreedChild?.(sessionId)) return
-  const id = rootSession(state, sessionId)
+  const session = state?.getSession(sessionId)
+  if (!session && !state?.getFreedChild?.(sessionId)) return
+  const shared = session?.sharedSessionId
+  if (shared) {
+    const tree = session.worktreeId
+    if (!tree || (state?.getSession(shared)?.worktreeId !== tree && !state?.isSessionClosed(shared, tree))) return
+  }
+  const id = shared ?? rootSession(state, sessionId)
   if (!id) return
   const dir = ScratchpadPath.directory(dataDir(), id)
   try {

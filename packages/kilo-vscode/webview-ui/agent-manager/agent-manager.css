@@ -6561,6 +6561,14 @@ body.vscode-high-contrast-light {
   font-variant-numeric: tabular-nums;
 }
 
+.am-shared-tab {
+  color: var(--text-weak);
+  font-size: var(--kilo-font-size-12);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .am-scratchpad-source {
   display: flex;
   align-items: center;

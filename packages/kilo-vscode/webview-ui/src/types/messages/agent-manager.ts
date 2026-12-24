@@ -9,7 +9,7 @@ import type {
   PendingCheckoutReservation,
 } from "../../../../src/shared/worktree-setup"
 import type { FreedChild, ManagedSession, Section, WorktreeState } from "../../../../src/agent-manager/worktree-state-types"
-import type { DeleteWorktreeRequest } from "../../../../src/shared/worktree-ownership"
+import type { AddSessionToWorktreeRequest, DeleteWorktreeRequest } from "../../../../src/shared/worktree-ownership"
 import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
 import type {
   BrowserCursor,
@@ -823,14 +823,7 @@ export interface OpenSessionRequest {
   sessionId: string
 }
 
-/** Add a new session to an existing worktree. */
-export interface AddSessionToWorktreeRequest {
-  type: "agentManager.addSessionToWorktree"
-  /** The project that owns the worktree; the active project when omitted. */
-  projectId?: string
-  worktreeId: string
-  sessionId?: string
-}
+export type { AddSessionToWorktreeRequest }
 
 /** Fork an existing session, copying the conversation history. */
 export interface ForkSessionRequest {

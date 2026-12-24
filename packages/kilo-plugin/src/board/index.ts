@@ -10,7 +10,7 @@ import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
 import type { ListCursor } from "@opencode/schema/session"
 import { SessionID } from "@opencode/schema/session-id"
 import { DateTime, Effect, Option, Ref, Schema, Stream } from "effect"
-import { swarmWorktreesEnabled } from "../agent-manager/enabled"
+import { swarmWorktreesEnabled, tabSource } from "../agent-manager/enabled"
 import { BoardContext } from "./context"
 import { BoardEnabled } from "./enabled"
 import { BoardNotice } from "./notice"
@@ -48,6 +48,8 @@ export const Plugin = define({
       id: info.id,
       ...(info.parentID ? { parentID: info.parentID } : {}),
       epic: worktrees ? Option.getOrUndefined(decodeSessionID(info.metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY])) : undefined,
+      tab: worktrees ? tabSource(info) : undefined,
+      archived: !!info.time.archived,
       projectID: info.projectID,
       directory: info.location.directory,
       ...(info.title === undefined ? {} : { title: info.title }),
@@ -193,7 +195,7 @@ export const Plugin = define({
     yield* ctx.session.hook("context", (event) =>
       Effect.gen(function* () {
         yield* annotate(event)
-        let epic = false
+        let instructions = BoardContext.instructions
         if (state.visible && ("board_read" in event.tools || "board_post" in event.tools)) {
           const audience = yield* BoardStore.access(store, event.sessionID).pipe(
             Effect.tap(() => Effect.sync(() => probeFailed.delete(event.sessionID))),
@@ -225,14 +227,14 @@ export const Plugin = define({
             event.system.push({ type: "text", text: BoardContext.solo })
           } else if (audience.value === "readOnly") {
             delete event.tools.board_post
-          } else epic = audience.value === "epic"
+          } else if (audience.value === "epic") instructions = BoardContext.epic
+          else if (audience.value === "tab") instructions = BoardContext.tab
         }
         if (!state.visible || !("board_read" in event.tools)) {
           exposed.delete(event.sessionID)
           return
         }
         exposed.add(event.sessionID)
-        const instructions = epic ? BoardContext.epic : BoardContext.instructions
         event.system.push({ type: "text", text: "board_post" in event.tools ? instructions : BoardContext.readOnly })
         // A new or resumed worker can have a decision waiting before it runs its first tool.
         if (event.messages.at(-1)?.role === "tool") return

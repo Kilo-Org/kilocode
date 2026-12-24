@@ -1,7 +1,38 @@
+import type { OpenCodeClient, SessionInfo } from "@opencode/client"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
-import type { ManagedSession, WorktreeStateManager } from "../WorktreeStateManager"
-import { ownedWorker } from "../../shared/worktree-ownership"
+import { Option, Schema } from "effect"
+import type { ManagedSession, Worktree, WorktreeStateManager } from "../WorktreeStateManager"
+import { ownedWorker, tabSwarm } from "../../shared/worktree-ownership"
+import { pathKey } from "../project/paths"
+import { isDeletingSession, isDeletingWorktree } from "./cascade"
 import { rootSession } from "./root-session"
+
+const decode = Schema.decodeUnknownOption(KiloAgentManagerRpc.SwarmTab)
+
+export function restoredTab(info: SessionInfo | undefined, tree: Worktree) {
+  if (!info || info.fork || info.parentID || pathKey(info.location.directory) !== pathKey(tree.path)) return
+  const tab = Option.getOrUndefined(decode(info.metadata?.[KiloAgentManagerRpc.SWARM_TAB_METADATA_KEY]))
+  if (tab && pathKey(tab.directory) === pathKey(tree.path)) return tab.sessionID
+}
+
+/** Recheck the requested coordinator against this project and its live server session, never the focused tab. */
+export async function sharedTab(
+  client: OpenCodeClient,
+  state: WorktreeStateManager,
+  tree: Worktree,
+  root: string,
+  id?: string,
+) {
+  if (!id || pathKey(tree.path) === pathKey(root)) return
+  const owner = await client.session.get({ sessionID: id }).catch(() => undefined)
+  if (!owner || owner.parentID || owner.time.archived || pathKey(owner.location.directory) !== pathKey(tree.path)) return
+  const metadata = owner.metadata
+  if (metadata?.[KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY] || metadata?.[KiloAgentManagerRpc.SWARM_TAB_METADATA_KEY])
+    return
+  if (isDeletingSession(id) || isDeletingWorktree(tree.id)) return
+  if (tabSwarm(tree.id, state.getWorktrees(), state.getSessions(), state.getFreed()) === id)
+    return { sessionID: id, directory: owner.location.directory }
+}
 
 export function childMetadata(state: WorktreeStateManager | undefined, sessionId?: string, owner?: string) {
   const epic = rootSession(state, sessionId)

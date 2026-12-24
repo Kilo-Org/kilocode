@@ -3,10 +3,40 @@
  * and closing a tab onto its neighbor. Agent Manager tabs are placed by the panel, but the sessions they show live in
  * the v2 store of their directory.
  */
-import { batch } from "solid-js"
+import { batch, createMemo } from "solid-js"
+import { tabSwarm, type AddSessionToWorktreeRequest } from "../../src/shared/worktree-ownership"
+import type { ProjectStore } from "./project/store"
 import { addPendingTab, nextTabAfterClose, openSessionTab, replacePendingTab } from "../src/utils/local-tabs"
 import { LOCAL } from "./navigate"
 import { PENDING_PREFIX } from "./tab-ids"
+
+export function createTabSharing(input: {
+  selection: () => string | null
+  enabled: () => boolean
+  store: () => ProjectStore
+  owner: (id: string) => string | null | undefined
+  post: (message: AddSessionToWorktreeRequest) => void
+}) {
+  const source = createMemo(() => {
+    const id = input.selection()
+    if (!id || id === LOCAL || !input.enabled()) return
+    const store = input.store()
+    const root = tabSwarm(id, store.worktrees(), store.managedSessions(), store.freed())
+    return root && input.owner(root) === id ? root : undefined
+  })
+  return {
+    source,
+    post(worktreeId: string, independent = false) {
+      const sharedSessionId = !independent && worktreeId === input.selection() ? source() : undefined
+      input.post({ type: "agentManager.addSessionToWorktree", worktreeId, sharedSessionId })
+    },
+    current(id?: string) {
+      if (!input.enabled() || input.selection() === LOCAL) return
+      const shared = input.store().managedSessions().find((s) => s.id === id)?.sharedSessionId
+      if (shared && input.owner(shared) === input.selection()) return shared
+    },
+  }
+}
 
 export function createLocalTabPlacement(opts: {
   ids: () => string[]

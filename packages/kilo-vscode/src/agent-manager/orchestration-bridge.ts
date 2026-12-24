@@ -684,7 +684,7 @@ export class AgentManagerOrchestrationBridge {
   ): Promise<Outcome | undefined> {
     // A worker cannot settle its parent's user decision, even with auto-approve.
     const caller = state.getSession(origin.sessionID)
-    if (caller && ownedLink(state, caller) && state.getSession(request.targetSessionID)?.parentSessionId !== caller.id) {
+    if (caller && (caller.sharedSessionId || ownedLink(state, caller)) && state.getSession(request.targetSessionID)?.parentSessionId !== caller.id) {
       throw new OrchestrationError("unavailable_session", "A managed worker can only relay answers to its own children.")
     }
     const resolved = await answer({

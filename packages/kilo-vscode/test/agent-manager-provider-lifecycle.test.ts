@@ -8,6 +8,9 @@ import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { simpleGit } from "simple-git"
 import { withDeleting } from "../src/agent-manager/coordination/cascade"
+import { ownedLink } from "../src/agent-manager/coordination/links"
+import { tabSwarm } from "../src/shared/worktree-ownership"
+import { eligibleParent } from "../webview-ui/agent-manager/worker-parents"
 import { createChildren, type ChildSource } from "../src/agent-manager/coordination/release"
 import { GitOps } from "../src/agent-manager/GitOps"
 import { ProjectContext } from "../src/agent-manager/project/context"
@@ -42,6 +45,7 @@ describe("Agent Manager worktree lifecycle", () => {
   let calls: string[]
   let client: {
     session: {
+      create: ReturnType<typeof mock>
       active: ReturnType<typeof mock>
       inbox: { list: ReturnType<typeof mock> }
       interrupt: ReturnType<typeof mock>
@@ -80,6 +84,7 @@ describe("Agent Manager worktree lifecycle", () => {
     ctx.stateManager().addWorktree({ branch: "feature", path: worktree, parentBranch: "main" })
     client = {
       session: {
+        create: mock(async () => ({ id: Session.ID.create() })),
         active: mock(async () => ({})),
         inbox: { list: mock(async () => []) },
         synthetic: mock(async () => ({})),
@@ -1582,6 +1587,54 @@ describe("Agent Manager worktree lifecycle", () => {
       "notify:The worktree was deleted, but some conversations could not be moved to Local. Conversation history is preserved.",
     )
     expect(state.getWorktrees()).toHaveLength(0)
+  })
+
+  it("binds only a new tab to one established Swarm and restores context without assignment", async () => {
+    const tree = checkout().worktree
+    const owner = state.addSession("ses_owner", tree.id)
+    const other = state.addSession("ses_other", tree.id)
+    const source = () => tabSwarm(tree.id, state.getWorktrees(), state.getSessions(), state.getFreed())
+    const worker = (parent: string) => {
+      const child = state.addWorktree({ branch: parent, path: path.join(root, parent), parentBranch: "main" })
+      const session = state.addSession(`${parent}_worker`, child.id, parent)
+      state.ownWorktree(child.id, session.id)
+      return child
+    }
+    client.session.get.mockResolvedValue({ id: owner.id, time: {}, location: { directory: worktree } })
+    const create = async (id?: string) => {
+      await addSessionToLifecycleWorktree(ctx, host, tree.id, undefined, id)
+      return client.session.create.mock.calls.at(-1)?.[0].metadata
+    }
+    // Neither a private planning session nor a local guest establishes a Swarm.
+    state.addSession("guest", tree.id, other.id)
+    expect(source()).toBeUndefined()
+    expect(await create(owner.id)).not.toHaveProperty("kilocode.swarmTab")
+    const child = worker(owner.id)
+    expect(source()).toBe(owner.id)
+    expect(tabSwarm(child.id, state.getWorktrees(), state.getSessions(), [])).toBeUndefined()
+    expect((await create())[KiloAgentManagerRpc.SWARM_TAB_METADATA_KEY]).toBeUndefined()
+    client.session.create.mockResolvedValueOnce({ id: "ses_shared" })
+    expect(await create(source())).toEqual({
+      "kilocode.platform": "agent-manager",
+      [KiloAgentManagerRpc.SWARM_TAB_METADATA_KEY]: { sessionID: owner.id, directory: worktree },
+    })
+    expect(client.session.synthetic).not.toHaveBeenCalled()
+    expect(client.session.interrupt).not.toHaveBeenCalled()
+    await addSessionToLifecycleWorktree(ctx, host, tree.id, other.id, owner.id)
+    expect(other.sharedSessionId).toBeUndefined()
+    worker(other.id)
+    expect(source()).toBeUndefined()
+    expect((await create(owner.id))[KiloAgentManagerRpc.SWARM_TAB_METADATA_KEY]).toBeUndefined()
+    await state.flush()
+    const saved = new WorktreeStateManager(root, () => undefined)
+    await saved.load()
+    const tab = saved.getSession("ses_shared")!
+    expect(tab.sharedSessionId).toBe(owner.id)
+    expect(tab.parentSessionId).toBeUndefined()
+    expect(ownedLink(saved, tab)).toBeUndefined()
+    expect(eligibleParent(tab)).toBe(false)
+    expect(eligibleParent(saved.getSession(other.id)!)).toBe(true)
+    expect(saved.getWorktree(tree.id)?.ownerSessionId).toBeUndefined()
   })
 
   it("adds an existing session to the worktree it runs in", async () => {

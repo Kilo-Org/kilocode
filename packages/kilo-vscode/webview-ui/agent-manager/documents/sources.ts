@@ -7,13 +7,15 @@ export function documentSources(input: {
   session: string | undefined
   choice?: string
   populated?: string
-  managed: Pick<ManagedSessionState, "id" | "worktreeId" | "parentSessionId">[]
+  managed: Pick<ManagedSessionState, "id" | "worktreeId" | "parentSessionId" | "sharedSessionId">[]
   freed: Pick<FreedChildState, "parentSessionId">[]
   owner: (id: string) => string | null | undefined
 }) {
   const active = input.session
   const parents = new Set(input.freed.map((child) => child.parentSessionId))
   for (const session of input.managed) {
+    if (session.id === active && session.sharedSessionId && session.worktreeId && session.worktreeId === input.selection)
+      return { reader: active, owners: [] }
     if (!session.parentSessionId) continue
     if (session.id === active) return { reader: active, owners: [] }
     parents.add(session.parentSessionId)

@@ -13,7 +13,7 @@ import { directory, root, safeDirectory, validId } from "@opencode/util/kilocode
 import { Effect, Option, Stream } from "effect"
 import fs from "node:fs"
 import path from "node:path"
-import { managedRoot } from "./enabled"
+import { managedRoot, swarmWorktreesEnabled, tabSource } from "./enabled"
 import { guard } from "./guard"
 
 export { directory, root }
@@ -32,7 +32,7 @@ export interface EpicSkill {
   readonly file: string
 }
 
-export type SessionEntry = Pick<Session.Info, "id" | "parentID" | "metadata">
+export type SessionEntry = Pick<Session.Info, "id" | "parentID" | "metadata" | "fork" | "location" | "projectID" | "time">
 
 export type SessionLookup = (sessionID: SessionID) => Effect.Effect<SessionEntry | undefined>
 
@@ -78,6 +78,8 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
   for (let depth = 0; cursor && depth < MAX_ANCESTORS && !seen.has(cursor); depth++) {
     seen.add(cursor)
     const info: SessionEntry | undefined = yield* input.lookup(cursor)
+    const source = info && tabSource(info)
+    if (info && source) return yield* sharedTab(input, info, source)
     const explicit = readMetadataId(info?.metadata)
     if (explicit) return make(input.data, explicit, input.sessionID, true)
 
@@ -90,9 +92,22 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
   return undefined
 })
 
+const sharedTab = Effect.fn("Scratchpad.sharedTab")(function* (
+  input: { lookup: SessionLookup; data: string; sessionID: SessionID },
+  tab: SessionEntry,
+  source: SessionID,
+) {
+  if (!swarmWorktreesEnabled() || tab.time.archived || source === tab.id) return
+  const owner = yield* input.lookup(source)
+  if (!owner || owner.parentID || owner.time.archived || tabSource(owner) || readMetadataId(owner.metadata)) return
+  if (owner.projectID !== tab.projectID || owner.location.directory !== tab.location.directory) return
+  // A tab can use the established folder but must never recreate a cleaned-up Swarm.
+  return make(input.data, source, input.sessionID)
+})
+
 /** Keep the workflow in the on-demand skill. */
 export function instructions(resolved: Resolved) {
-  const peers = resolved.owner ? "every child agent you start" : "your parent session and sibling agents"
+  const peers = resolved.owner ? "your workers and shared tabs" : "the coordinator and other agents in this Swarm"
   return [
     `Shared scratchpad: ${resolved.dir}`,
     `Temporary, outside the repository, shared with ${peers}. Reuse relevant facts, decisions, prompts and scripts. Use separate files for parallel edits.`,

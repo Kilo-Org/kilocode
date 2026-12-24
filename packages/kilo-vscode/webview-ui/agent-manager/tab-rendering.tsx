@@ -22,6 +22,7 @@ import { closableRightOf, closeToRight } from "./close-to-right"
 import type { SessionInfo } from "../src/types/messages/agent-manager"
 import type { Activity } from "./v2/activity"
 import { parseBindingTokens } from "../src/utils/keybind-tokens"
+import { useLanguage } from "../src/context/language"
 
 interface FocusTabDeps {
   id: string
@@ -202,11 +203,8 @@ export { renderTerminalLayer } from "./terminal"
 export interface NewTabButtonDeps {
   contextSelected: () => boolean
   kb: () => Record<string, string>
-  newSessionLabel: string
-  newTerminalLabel: string
-  newSessionMenuLabel: string
-  moreOptionsLabel: string
-  onNewSession: () => void
+  shared: () => string | undefined
+  onNewSession: (independent?: boolean) => void
   onNewTerminal: () => void
 }
 
@@ -223,6 +221,8 @@ function keybind(deps: NewTabButtonDeps, name: string): string {
  * visible anyway).
  */
 export function renderNewTabButton(deps: NewTabButtonDeps): JSX.Element {
+  const { t } = useLanguage()
+  const label = (name: string) => deps.shared() ? `${name} · ${t("agentManager.documents.scratchpad")}` : name
   // Selecting an item opens a session or terminal that claims focus itself;
   // stop Kobalte's close-autofocus from pulling focus back to the trigger arrow.
   let selectedItem = false
@@ -234,7 +234,7 @@ export function renderNewTabButton(deps: NewTabButtonDeps): JSX.Element {
     <Show when={deps.contextSelected()}>
       <div class="am-split-button am-tab-add-split">
         <TooltipKeybind
-          title={deps.newSessionLabel}
+          title={label(t("agentManager.session.new"))}
           keybind={keybind(deps, "newTab")}
           placement="top"
           gutter={8}
@@ -244,8 +244,8 @@ export function renderNewTabButton(deps: NewTabButtonDeps): JSX.Element {
             icon="plus"
             size="small"
             variant="ghost"
-            label={deps.newSessionLabel}
-            onClick={deps.onNewSession}
+            label={label(t("agentManager.session.new"))}
+            onClick={() => deps.onNewSession()}
           />
         </TooltipKeybind>
         <DropdownMenu gutter={4} placement="bottom-end" modal={false}>
@@ -255,7 +255,7 @@ export function renderNewTabButton(deps: NewTabButtonDeps): JSX.Element {
             size="small"
             variant="ghost"
             class="am-split-arrow"
-            aria-label={deps.moreOptionsLabel}
+            aria-label={t("agentManager.tab.newOptions")}
           />
           <DropdownMenu.Portal>
             <DropdownMenu.Content
@@ -278,16 +278,22 @@ export function renderNewTabButton(deps: NewTabButtonDeps): JSX.Element {
             >
               <DropdownMenu.Item onSelect={run(deps.onNewSession)}>
                 <Icon name="plus" size="small" />
-                <DropdownMenu.ItemLabel>{deps.newSessionMenuLabel}</DropdownMenu.ItemLabel>
+                <DropdownMenu.ItemLabel>{label(t("agentManager.session.newSession"))}</DropdownMenu.ItemLabel>
                 <span class="am-menu-shortcut">
                   {parseBindingTokens(keybind(deps, "newTab")).map((token) => (
                     <kbd class="am-menu-key">{token}</kbd>
                   ))}
                 </span>
               </DropdownMenu.Item>
+              <Show when={deps.shared()}>
+                <DropdownMenu.Item onSelect={run(() => deps.onNewSession(true))}>
+                  <Icon name="plus" size="small" />
+                  <DropdownMenu.ItemLabel>{t("agentManager.session.independent")}</DropdownMenu.ItemLabel>
+                </DropdownMenu.Item>
+              </Show>
               <DropdownMenu.Item onSelect={run(deps.onNewTerminal)}>
                 <Icon name="console" size="small" />
-                <DropdownMenu.ItemLabel>{deps.newTerminalLabel}</DropdownMenu.ItemLabel>
+                <DropdownMenu.ItemLabel>{t("agentManager.terminal.new")}</DropdownMenu.ItemLabel>
                 <span class="am-menu-shortcut">
                   {parseBindingTokens(keybind(deps, "newTerminalCenter")).map((token) => (
                     <kbd class="am-menu-key">{token}</kbd>

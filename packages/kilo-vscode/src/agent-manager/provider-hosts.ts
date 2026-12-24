@@ -85,7 +85,7 @@ export interface ProviderHostsSource {
   recover(message: RecoveryMessage): Promise<null>
   requestState(): Promise<void>
   onPromoteSession(id: string): Promise<null>
-  onAddSessionToWorktree(worktreeId: string, sessionId?: string): Promise<null>
+  onAddSessionToWorktree(worktreeId: string, sessionId?: string, sharedSessionId?: string): Promise<null>
   onForkSession(sessionId: string, worktreeId?: string, messageId?: string): Promise<null>
   onCloseSession(sessionId: string): Promise<null>
   onCreateMultiVersion(
@@ -150,7 +150,7 @@ export function messageHost(p: ProviderHostsSource): MessageHost {
     requestState: () => p.requestState(),
     onPromoteSession: (id) => p.onPromoteSession(id),
     restartWorker: (input) => p.updates ? p.childWorktrees.restart(input) : Promise.resolve("Swarm worktrees are disabled"),
-    onAddSessionToWorktree: (id, session) => p.onAddSessionToWorktree(id, session),
+    onAddSessionToWorktree: (id, session, shared) => p.onAddSessionToWorktree(id, session, shared),
     onForkSession: (id, worktree, message) => p.onForkSession(id, worktree, message),
     onCloseSession: (id) => p.onCloseSession(id),
     onCreateMultiVersion: (msg) => p.onCreateMultiVersion(msg),

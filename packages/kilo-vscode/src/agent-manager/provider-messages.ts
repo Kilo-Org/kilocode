@@ -66,7 +66,7 @@ export interface MessageHost {
   requestState: () => Promise<void>
   onPromoteSession: (sessionId: string) => Promise<null>
   restartWorker: Children["restart"]
-  onAddSessionToWorktree: (worktreeId: string, sessionId?: string) => Promise<null>
+  onAddSessionToWorktree: (worktreeId: string, sessionId?: string, sharedSessionId?: string) => Promise<null>
   onForkSession: (sessionId: string, worktreeId?: string, messageId?: string) => Promise<null>
   onCloseSession: (sessionId: string) => Promise<null>
   onCreateMultiVersion: (
@@ -170,7 +170,7 @@ async function handleWorktree(m: AgentManagerInMessage, ctx: ProjectContext, hos
     return true
   }
   if (m.type === "agentManager.addSessionToWorktree") {
-    await host.onAddSessionToWorktree(m.worktreeId, m.sessionId)
+    await host.onAddSessionToWorktree(m.worktreeId, m.sessionId, m.sharedSessionId)
     return true
   }
   if (m.type === "agentManager.updateFromBase") {
