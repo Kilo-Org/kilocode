@@ -2,7 +2,7 @@ import { createSignal, onCleanup } from "solid-js"
 import type { Accessor } from "solid-js"
 import type { SlashCommandInfo, WebviewMessage, ExtensionMessage } from "../types/messages"
 
-export const SLASH_PATTERN = /^\/(\S*)$/
+export const SLASH_PATTERN = /(^|\s)\/(\S*)$/
 
 function getMatchScore(cmd: SlashCommandEntry, lower: string): number {
   const name = cmd.name.toLowerCase()
@@ -84,6 +84,7 @@ export function useSlashCommand(
   const [index, setIndex] = createSignal(0)
   const [requested, setRequested] = createSignal(false)
   const [slashEnd, setSlashEnd] = createSignal<number | null>(null)
+  const [slashStart, setSlashStart] = createSignal<number | null>(null)
   const open = (name: string) => {
     window.dispatchEvent(new CustomEvent(name, { detail: { source: scope } }))
   }
@@ -319,6 +320,7 @@ export function useSlashCommand(
   const close = () => {
     setQuery(null)
     setSlashEnd(null)
+    setSlashStart(null)
   }
 
   const onInput = (val: string, cursor: number) => {
@@ -326,29 +328,32 @@ export function useSlashCommand(
     const match = before.match(SLASH_PATTERN)
     if (match) {
       request()
-      setQuery(match[1])
+      setQuery(match[2])
       setIndex(0)
       setSlashEnd(cursor)
+      setSlashStart((match.index ?? 0) + match[1].length)
       return
     }
-    const memory = before.match(/^\/(?:memory|mem)\s+([^\n]*)$/i)
+    const memory = before.match(/(^|\s)\/(?:memory|mem)\s+([^\n]*)$/i)
     if (memory) {
-      const value = `memory ${memory[1]}`.toLowerCase()
+      const value = `memory ${memory[2]}`.toLowerCase()
       if (!commands().some((cmd) => cmd.name.toLowerCase().startsWith(value))) return close()
       request()
       setQuery(value)
       setIndex(0)
       setSlashEnd(cursor)
+      setSlashStart((memory.index ?? 0) + memory[1].length)
       return
     }
-    const review = before.match(/^\/review\s+([^\n]*)$/i)
+    const review = before.match(/(^|\s)\/review\s+([^\n]*)$/i)
     if (review) {
-      const value = `review ${review[1]}`.toLowerCase()
+      const value = `review ${review[2]}`.toLowerCase()
       if (!commands().some((cmd) => cmd.name.toLowerCase().startsWith(value))) return close()
       request()
       setQuery(value)
       setIndex(0)
       setSlashEnd(cursor)
+      setSlashStart((review.index ?? 0) + review[1].length)
       return
     }
     return close()
@@ -360,31 +365,35 @@ export function useSlashCommand(
     setText: (text: string) => void,
     onSelect?: () => void,
   ) => {
+    const start = slashStart() ?? 0
     const cursor = slashEnd() ?? textarea.selectionStart ?? 0
     // trailingText holds text after the slash command.
     // slashEnd is the cursor position from onInput when the slash pattern was matched.
+    const prefix = textarea.value.substring(0, start)
     const trailingText = textarea.value.substring(cursor)
 
     if (cmd.action || cmd.select) {
       if (cmd.enabled && !cmd.enabled()) return
-      textarea.value = trailingText
-      setText(trailingText)
-      textarea.setSelectionRange(0, 0)
+      textarea.value = prefix + trailingText
+      setText(prefix + trailingText)
+      textarea.setSelectionRange(start, start)
       close()
       onSelect?.()
       ;(cmd.select ?? cmd.action)?.()
       return
     }
     const commandText = `/${cmd.name} `
-    const updatedText = commandText + trailingText
+    const updatedText = prefix + commandText + trailingText
+    const caret = start + commandText.length
     textarea.value = updatedText
     setText(updatedText)
-    textarea.setSelectionRange(commandText.length, commandText.length)
+    textarea.setSelectionRange(caret, caret)
     textarea.focus()
     if (cmd.nested) {
       setQuery(`${cmd.name} `)
       setIndex(0)
-      setSlashEnd(commandText.length)
+      setSlashEnd(caret)
+      setSlashStart(start)
     }
     if (!cmd.nested) close()
     onSelect?.()
