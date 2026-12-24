@@ -169,27 +169,36 @@ function nativeSchema(value: unknown): JsonSchema {
 
 export function nativeTools(tools: Record<string, Tool>, input: Pick<StreamInput, "messages" | "abort">) {
   return Object.fromEntries(
-    Object.entries(tools).map(([name, item]) => [
-      name,
+    Object.entries(tools).map(([name, item]) => {
+      const schema = asSchema(item.inputSchema)
       // Tool execution remains opencode-owned. The native runtime only adapts
       // the @opencode-ai/llm tool call back into the AI SDK Tool.execute shape.
-      NativeTool.make({
-        description: item.description ?? "",
-        jsonSchema: nativeSchema(item.inputSchema),
-        execute: (args: unknown, ctx) =>
-          Effect.tryPromise({
-            try: () => {
-              if (!item.execute) throw new Error(`Tool has no execute handler: ${name}`)
-              return item.execute(args, {
-                toolCallId: ctx?.id ?? name,
-                messages: input.messages,
-                abortSignal: input.abort,
-              })
-            },
-            catch: (error) => new ToolFailure({ message: errorMessage(error), error }),
-          }),
-      }),
-    ]),
+      return [
+        name,
+        NativeTool.make({
+          description: item.description ?? "",
+          jsonSchema: nativeSchema(item.inputSchema),
+          execute: (args: unknown, ctx) =>
+            Effect.tryPromise({
+              try: async () => {
+                if (!item.execute) throw new Error(`Tool has no execute handler: ${name}`)
+                let value = args
+                if (schema.validate) {
+                  const result = await schema.validate(args)
+                  if (!result.success) throw result.error
+                  value = result.value
+                }
+                return item.execute(value, {
+                  toolCallId: ctx?.id ?? name,
+                  messages: input.messages,
+                  abortSignal: input.abort,
+                })
+              },
+              catch: (error) => new ToolFailure({ message: errorMessage(error), error }),
+            }),
+        }),
+      ]
+    }),
   )
 }
 
