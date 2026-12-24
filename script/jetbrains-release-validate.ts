@@ -144,11 +144,10 @@ export function validateCommitsAndExcludedApprovers(
     }
   }
 
-  // For two-person verification on bot-opened PRs (or PRs with no human author/committer),
-  // exclude the merger so one account cannot trigger, approve, and merge alone.
-  // For single-person RC releases (excludeMerger: false), human PR/commit authors and committers
-  // remain excluded so a human cannot push commits and self-approve, while approving and merging a
-  // pure kilo-maintainer[bot] RC PR is allowed.
+  // For two-person stable verification on bot-opened PRs (or PRs with no human author/committer),
+  // exclude the merger so one account cannot approve and merge alone. RC releases pass
+  // excludeMerger: false and do not apply the excluded-approver set at all: any active
+  // @Kilo-Org/cloud-codeowners approval is accepted, including from the PR/commit author or merger.
   const botOpenedPr = !pull.author || isBotActor(pull.author)
   if (excludeMerger && (botOpenedPr || !hasHumanAuthorOrCommitter)) {
     if (!pull.mergedBy || isBotActor(pull.mergedBy)) {
@@ -254,12 +253,14 @@ export async function verifyReleaseApproval(input: {
     throw new Error(`PR #${input.pr} has no active APPROVED review on its final head commit ${input.pull.headRefOid}.`)
   }
 
-  const eligible = headApprovers.filter((login) => !excluded.has(normalizeLogin(login)))
+  // RC releases accept any active team-member approval on the final head commit, even from the
+  // PR/commit author or merger. Stable releases require an approver independent of all of them.
+  const eligible = requireTwoPerson
+    ? headApprovers.filter((login) => !excluded.has(normalizeLogin(login)))
+    : headApprovers
   if (eligible.length === 0) {
     throw new Error(
-      requireTwoPerson
-        ? `PR #${input.pr} has no independent approver distinct from its author, commit authors, and merger (found: ${headApprovers.join(", ")}).`
-        : `PR #${input.pr} has no independent approver distinct from its author and commit authors (found: ${headApprovers.join(", ")}).`,
+      `PR #${input.pr} has no independent approver distinct from its author, commit authors, and merger (found: ${headApprovers.join(", ")}).`,
     )
   }
 

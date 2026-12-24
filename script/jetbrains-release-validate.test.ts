@@ -402,34 +402,32 @@ describe("jetbrains-release-validate release approval", () => {
     expect(approver).toBe("kirillk")
   })
 
-  test("rc: rejects self-approval when a human authored a commit on a bot-opened RC PR (requires independent approver)", async () => {
-    await expectRejects(
-      verifyReleaseApproval({
-        pr: "17535",
-        kind: "rc",
-        pull: {
-          author: { login: "kilo-maintainer[bot]", type: "Bot" },
-          mergedBy: { login: "kirillk", type: "User" },
-          headRefOid: HEAD_SHA,
-          commitCount: 2,
-        },
-        commits: [
-          commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
-          commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
-        ],
-        reviews: [review({ login: "kirillk", state: "APPROVED" })],
-        checkTeamMember: memberOf(["kirillk", "iscekic"]),
-      }),
-      "no independent approver",
-    )
-
-    // Independent approver who is distinct from the human commit author is accepted even if they merge.
+  test("rc: accepts self-approval when a human authored a commit on a bot-opened RC PR (PR #17583 regression)", async () => {
     const approver = await verifyReleaseApproval({
-      pr: "17535",
+      pr: "17583",
       kind: "rc",
       pull: {
         author: { login: "kilo-maintainer[bot]", type: "Bot" },
-        mergedBy: { login: "iscekic", type: "User" },
+        mergedBy: { login: "kirillk", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 2,
+      },
+      commits: [
+        commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+        commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
+      ],
+      reviews: [review({ login: "kirillk", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk", "iscekic"]),
+    })
+    expect(approver).toBe("kirillk")
+
+    // An independent approver is still accepted.
+    const independent = await verifyReleaseApproval({
+      pr: "17583",
+      kind: "rc",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: { login: "kirillk", type: "User" },
         headRefOid: HEAD_SHA,
         commitCount: 2,
       },
@@ -440,7 +438,24 @@ describe("jetbrains-release-validate release approval", () => {
       reviews: [review({ login: "iscekic", state: "APPROVED" })],
       checkTeamMember: memberOf(["kirillk", "iscekic"]),
     })
-    expect(approver).toBe("iscekic")
+    expect(independent).toBe("iscekic")
+  })
+
+  test("rc: accepts self-approval on a human-authored RC PR by an active team member", async () => {
+    const approver = await verifyReleaseApproval({
+      pr: "17584",
+      kind: "rc",
+      pull: {
+        author: { login: "kirillk", type: "User" },
+        mergedBy: { login: "kirillk", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 1,
+      },
+      commits: [commit({ author: { login: "kirillk", type: "User" } })],
+      reviews: [review({ login: "kirillk", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk"]),
+    })
+    expect(approver).toBe("kirillk")
   })
 
   test("rc: still requires active cloud-codeowners head approval and verified commits", async () => {
