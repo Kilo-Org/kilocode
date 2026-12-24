@@ -89,6 +89,22 @@ describe("gemini schema - empty enum values", () => {
     })
   }
 
+  test("widens enums under schema-map entries named like data keywords", () => {
+    const out = run(models.google, {
+      type: "object",
+      properties: {
+        default: { type: "string", enum: ["", "x"] },
+      },
+      $defs: {
+        const: { type: "string", enum: [""] },
+      },
+    })
+
+    expect(out.properties.arg.properties.default.enum).toBeUndefined()
+    expect(out.properties.arg.properties.default.description).toContain('""')
+    expect(out.properties.arg.$defs.const.enum).toBeUndefined()
+  })
+
   test("keeps enums that have no empty string", () => {
     const out = run(models.google, { type: "string", enum: ["eq", "ne"] })
 

@@ -181,6 +181,10 @@ export function widenEmptyEnums<T>(schema: T): T {
         out[key] = value
         continue
       }
+      if (MAPS.has(key) && plain(value)) {
+        out[key] = Object.fromEntries(Object.entries(value).map(([name, child]) => [name, walk(child)]))
+        continue
+      }
       out[key] = walk(value)
     }
     if (!Array.isArray(out.enum) || !out.enum.includes("")) return out

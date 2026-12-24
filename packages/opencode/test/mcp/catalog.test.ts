@@ -3,7 +3,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
+import { asSchema } from "ai"
 import { McpCatalog } from "@/mcp/catalog"
+import { KiloToolSchema } from "@/kilocode/session/tool-schema"
 import { Effect } from "effect"
 
 const options = { toolCallId: "call_mcp", abortSignal: new AbortController().signal } as any
@@ -47,6 +49,29 @@ describe("McpCatalog.convertTool", () => {
       structuredContent,
       content: [{ type: "text", text: JSON.stringify(structuredContent) }],
     })
+  })
+
+  test("keeps local validation after widening the schema of an MCP tool", async () => {
+    const converted = McpCatalog.convertTool(
+      {
+        ...mcpTool(),
+        inputSchema: {
+          type: "object",
+          properties: { arg: { type: "string", enum: [""] } },
+          required: ["arg"],
+        },
+      } as any,
+      clientReturning({ content: [] }),
+    )
+
+    const widened = KiloToolSchema.keepValidation(
+      { type: "object", properties: { arg: { type: "string" } } },
+      converted.inputSchema,
+    )
+    const schema = asSchema(widened)
+
+    expect((await schema.validate?.({ arg: "" }))?.success).toBe(true)
+    expect((await schema.validate?.({ arg: "other" }))?.success).toBe(false)
   })
 })
 
