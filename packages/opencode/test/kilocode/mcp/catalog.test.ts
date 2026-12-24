@@ -59,6 +59,52 @@ describe("McpCatalog.convertTool input validation", () => {
     expect((await schema.validate?.({ level: "3" }))?.success).toBe(false)
   })
 
+  test("accepts string forms of nullable numeric enums", async () => {
+    const converted = McpCatalog.convertTool(
+      mcpTool({
+        properties: { level: { type: ["integer", "null"], enum: [1, 2] } },
+        required: ["level"],
+      }),
+      clientReturning({ content: [] }),
+    )
+
+    const schema = asSchema(converted.inputSchema as any)
+
+    expect((await schema.validate?.({ level: "1" }))?.success).toBe(true)
+    expect((await schema.validate?.({ level: 1 }))?.success).toBe(true)
+    expect((await schema.validate?.({ level: "3" }))?.success).toBe(false)
+  })
+
+  test("keeps oneOf branches exclusive for values valid under the original schema", async () => {
+    const converted = McpCatalog.convertTool(
+      mcpTool({
+        properties: { value: { oneOf: [{ type: "integer", enum: [1] }, { type: "string" }] } },
+        required: ["value"],
+      }),
+      clientReturning({ content: [] }),
+    )
+
+    const schema = asSchema(converted.inputSchema as any)
+
+    expect((await schema.validate?.({ value: "1" }))?.success).toBe(true)
+    expect((await schema.validate?.({ value: 1 }))?.success).toBe(true)
+  })
+
+  test("leaves literal JSON values untouched while traversing the schema", async () => {
+    const converted = McpCatalog.convertTool(
+      mcpTool({
+        properties: { payload: { const: { type: "integer", enum: [1, 2] } } },
+        required: ["payload"],
+      }),
+      clientReturning({ content: [] }),
+    )
+
+    const schema = asSchema(converted.inputSchema as any)
+
+    expect((await schema.validate?.({ payload: { type: "integer", enum: [1, 2] } }))?.success).toBe(true)
+    expect((await schema.validate?.({ payload: { type: "integer", enum: [1, 2], extra: true } }))?.success).toBe(false)
+  })
+
   test("keeps an MCP tool usable when its schema cannot be compiled", async () => {
     const converted = McpCatalog.convertTool(
       mcpTool({ properties: { arg: { type: "string", pattern: "[" } } }),
