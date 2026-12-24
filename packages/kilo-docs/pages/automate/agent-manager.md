@@ -367,7 +367,7 @@ Renaming a worktree changes only the label shown in Agent Manager. It does not r
 
 The action appears only on worktrees. Local sessions are not continued in Cloud.
 
-Kilo copies up to 10 open top-level sessions from the worktree, including the active session, and makes that session the active session in the Cloud workspace. Your local worktree, branch, and sessions stay in place; nothing is deleted or checked out.
+Kilo copies the worktree's open top-level sessions (maximum 10), including the active session, and makes that session the active session in the Cloud workspace. At least one open session is required. If more than 10 sessions are open, close some sessions and try again. Your local worktree, branch, and sessions stay in place; nothing is deleted or checked out.
 
 Before you start, make sure:
 

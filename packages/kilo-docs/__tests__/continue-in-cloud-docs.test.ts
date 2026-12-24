@@ -17,8 +17,10 @@ describe("Agent Manager Continue in Cloud documentation", () => {
 
   it("documents the session selection limit and that local state stays in place", () => {
     expect(agentManager).toContain(
-      "Kilo copies up to 10 open top-level sessions from the worktree, including the active session",
+      "Kilo copies the worktree's open top-level sessions (maximum 10), including the active session",
     )
+    expect(agentManager).toContain("At least one open session is required.")
+    expect(agentManager).toContain("If more than 10 sessions are open, close some sessions and try again.")
     expect(agentManager).toContain("Your local worktree, branch, and sessions stay in place")
   })
 
