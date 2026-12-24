@@ -15,6 +15,7 @@ The Agent Manager is a **full-panel editor tab** built directly into the extensi
 - Setup scripts and `.env` auto-copy on worktree creation
 - Session import from existing branches, external worktrees, or GitHub PR URLs
 - "Continue in Worktree" to promote a sidebar session to the Agent Manager
+- "Continue in Cloud" to copy a worktree's open sessions into a Cloud workspace
 - The same providers, BYOK keys, custom providers, and extension features supported in the sidebar
 
 {% callout type="tip" %}
@@ -356,6 +357,32 @@ When a session delegates work to a subagent, open the child transcript from its 
 Double-click a worktree name to edit its label inline. You can also right-click the worktree and choose **Rename**. Press `Enter` or click outside the field to save, or press `Escape` to cancel.
 
 Renaming a worktree changes only the label shown in Agent Manager. It does not rename the underlying git branch.
+
+### Continue in Cloud
+
+**Continue in Cloud** copies a local worktree and its open sessions into a new [Cloud Agent](/docs/code-with-ai/platforms/cloud-agent) workspace so you can keep working from the browser or another device.
+
+1. Right-click a managed worktree in Agent Manager.
+2. Select **Continue in Cloud**.
+
+The action appears only on worktrees. Local sessions are not continued in Cloud.
+
+Kilo copies the worktree's open top-level sessions (maximum 10), including the active session, and makes that session the active session in the Cloud workspace. At least one open session is required. If more than 10 sessions are open, close some sessions and try again. Your local worktree, branch, and sessions stay in place; nothing is deleted or checked out.
+
+Before you start, make sure:
+
+- The worktree has no uncommitted changes. Commit or stash them first.
+- HEAD is on a branch that is pushed to an upstream on a GitHub or GitLab remote, with the remote branch containing the current commit.
+- All selected sessions are idle, with no pending questions or permission requests.
+- You are signed in to Kilo with session sync enabled. See [Sessions & Sharing](/docs/collaborate/sessions-sharing).
+- Your Kilo Cloud balance can cover the new workspace.
+- The sessions are personal sessions. Organization sessions cannot be continued in Cloud yet; create a hosted workspace in the organization instead.
+
+The progress notification is not cancellable and reports three stages: checking the worktree, syncing sessions, and creating the Cloud workspace. You can run only one Continue in Cloud operation at a time; starting another while one is active shows an error.
+
+When it completes, Kilo shows a **Continued in Cloud.** prompt with **Open** and **Copy Link**. It does not open the browser automatically. If Cloud replaced an unavailable mode with a fallback, the prompt names each fallback mode.
+
+If the operation fails, Kilo shows the error with a **Retry** action when retrying can still succeed. Retrying reuses the same request and operation key, so a failed or partially completed attempt does not create a duplicate Cloud workspace. Local precondition failures and definitive Cloud rejections are final; fix the problem and start again to create a new request.
 
 ## Starting and orchestrating sessions from chat
 
