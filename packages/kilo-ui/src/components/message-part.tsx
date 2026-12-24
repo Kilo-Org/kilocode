@@ -1926,7 +1926,9 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props: MessagePartProp
   }
 
   // Throttle markdown re-renders during streaming
-  const display = createThrottledValue(text, () => (done() ? TEXT_RENDER_THROTTLE_MS : STREAMING_TEXT_RENDER_THROTTLE_MS))
+  const display = createThrottledValue(text, () =>
+    done() ? TEXT_RENDER_THROTTLE_MS : STREAMING_TEXT_RENDER_THROTTLE_MS,
+  )
   const view = createMemo(() => reasoningHeading(display(), !done()))
 
   const id = (props.part as any).id as string
@@ -2248,16 +2250,67 @@ function ToolMetaLine(props: {
   )
 }
 
+function ToolCopyPathButton(props: { text?: string }) {
+  const clipboard = useClipboard()
+  const i18n = useI18n()
+  const [copied, setCopied] = createSignal(false)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(timer))
+  const copy = async (event: MouseEvent) => {
+    event.stopPropagation()
+    const path = props.text
+    if (!path) return
+    try {
+      await Promise.resolve(clipboard.write(path))
+    } catch {
+      return
+    }
+    setCopied(true)
+    clearTimeout(timer)
+    timer = setTimeout(() => setCopied(false), 2000)
+  }
+  return (
+    <Tooltip value={i18n.t(copied() ? "ui.message.copied" : "ui.message.copy")} placement="top" gutter={4}>
+      <IconButton
+        icon={copied() ? "check" : "copy"}
+        size="small"
+        variant="ghost"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={copy}
+        aria-label={i18n.t("ui.message.copy")}
+      />
+    </Tooltip>
+  )
+}
+
+// A drag selection ending over the path fires `click` on mouseup; do not
+// treat that as an open request.
+function isSelecting(): boolean {
+  return (window.getSelection()?.toString().length ?? 0) > 0
+}
+
 function ToolFileMeta(props: { filePath?: string; changes?: DiffValue; fallback?: JSX.Element }) {
+  const data = useData()
   const filename = () => getFilename(props.filePath ?? "")
+  const open = data.openFile
+    ? (event: MouseEvent) => {
+        event.stopPropagation()
+        if (isSelecting()) return
+        if (props.filePath) data.openFile!(props.filePath)
+      }
+    : undefined
   return (
     <Show when={filename()} fallback={props.fallback}>
       {(name) => (
-        <ToolMetaLine
-          filename={name()}
-          path={props.filePath?.includes("/") ? getDirectory(props.filePath!) : undefined}
-          changes={props.changes}
-        />
+        <>
+          <ToolMetaLine
+            filename={name()}
+            path={props.filePath?.includes("/") ? getDirectory(props.filePath!) : undefined}
+            changes={props.changes}
+            onClick={open}
+          />
+          <ToolCopyPathButton text={props.filePath} />
+        </>
       )}
     </Show>
   )
@@ -2371,10 +2424,12 @@ ToolRegistry.register({
               pending={pending()}
               subtitle={props.input.filePath ? getFilename(props.input.filePath) : ""}
               args={args}
+              action={props.input.filePath ? <ToolCopyPathButton text={props.input.filePath} /> : undefined}
               onClick={
                 data.openFile && props.input.filePath
                   ? (event) => {
                       event.stopPropagation()
+                      if (isSelecting()) return
                       data.openFile!(props.input.filePath)
                     }
                   : undefined
@@ -3302,9 +3357,8 @@ ToolRegistry.register({
                   </span>
                   <Show when={single()}>
                     {(file) => (
-                      <ToolMetaLine
-                        filename={getFilename(file().relativePath)}
-                        path={file().relativePath.includes("/") ? getDirectory(file().relativePath) : undefined}
+                      <ToolFileMeta
+                        filePath={file().relativePath}
                         changes={{ additions: file().additions, deletions: file().deletions }}
                       />
                     )}
