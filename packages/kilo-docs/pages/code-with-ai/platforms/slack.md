@@ -142,11 +142,12 @@ To make proper use of all of the Kilo Slack bot's capabilities, it's important t
 
 ## Changing the Model
 
-You can customize which AI model Kilo uses for generating responses.
+The model used for Kilo for Slack responses is controlled by the **AI Model** selector in the Slack integration at [app.kilo.ai](https://app.kilo.ai). Open **Integrations** > **Slack** and choose a model from the **AI Model** dropdown.
 
-1. Go to your Kilo Workspace at [app.kilo.ai](https://app.kilo.ai)
-2. Navigate to **Integrations > Slack**
-3. Select your preferred model
+- The selected model is saved per connected Slack installation, so each connection can use a different model.
+- When no model is selected, Kilo uses **Auto Frontier** (`kilo-auto/frontier`).
+- Organization model access controls can restrict the available models or change which model is used for a Slack request. The selected model must also pass your organization's [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- For organization connections, only members with the **Owner** or **Admin** role can change the model. Other members see the **AI Model** selector as read-only.
 
 Kilo for Slack supports 400+ models across different providers. The new model applies immediately to subsequent requests.
 
