@@ -66,6 +66,7 @@ export OATHBREAKER_API_KEY="your-api-key"
 
 Oathbreaker AI serves abliterated open models including:
 
+- `oathbreaker-glm-5.4` — 1M context
 - `oathbreaker-glm-5.3` — 1M context
 - `oathbreaker-glm-5.3-flash` — 1M context
 - `oathbreaker-kimi-k3.1-pro` — 524K context
