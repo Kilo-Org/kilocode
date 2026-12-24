@@ -2219,23 +2219,49 @@ private fun JsonObject.str(key: String): String? =
 private fun JsonObject.stringValue(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
-// Public failure details only: Cloud sends a sanitized string; a local runtime may send a
-// structured error, in which case only its message crosses. Traces, raw payloads, URLs, and
-// credential-shaped text are dropped so nothing sensitive reaches the outcome footer.
+// Public failure details only: Cloud hosted events send a sanitized string; the local CLI event
+// schema does not carry one yet, but if a local runtime supplies a structured error only its
+// message crosses. Traces, raw payloads, URLs, and credential-shaped text are dropped so nothing
+// sensitive reaches the outcome footer.
 private const val TURN_CLOSE_ERROR_MAX = 500
-private val TURN_CLOSE_RAW = Regex("""^\s*(?:[\[{}]|<html|<!doctype)""", RegexOption.IGNORE_CASE)
-private val TURN_CLOSE_TRACE = Regex("""(?i)(?:\bat\s+[\w.$<>/-]+\([^)]*:\d+\)|\btraceback\b)""")
+private val TURN_CLOSE_RAW = Regex(
+    listOf(
+        """^\s*(?:\{\}|\[\])\s*$""",
+        """\{[^{}]*"[^"\\]*(?:\\.[^"\\]*)*"\s*:""",
+        """\[\s*(?:"(?:[^"\\]|\\.)*"|\{|\[|(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*,)""",
+        """<html\b|<!doctype\b""",
+    ).joinToString("|", prefix = "(?i)(?:", postfix = ")"),
+)
+private val TURN_CLOSE_TRACE = Regex(
+    listOf(
+        """\bat\s+(?:(?:async|new)\s+)*[\w.$<>/-]+\s*\([^)]*:\d+(?::\d+)?\)""",
+        """\bat\s+(?:(?:async|new)\s+)*(?:<[^>\s]+>|node:[\w./-]+|[\w.$<>/-]*[./][\w.$<>/-]*):\d+(?::\d+)?""",
+        """\btraceback\b""",
+    ).joinToString("|", prefix = "(?i)(?:", postfix = ")"),
+)
 private val TURN_CLOSE_URL = Regex("""(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.)""")
 private val TURN_CLOSE_SECRET = Regex(
-    """(?i)(?:\bbearer\s+[a-z0-9._~+/-]{16,}=*|\b(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|token|secret|password|passwd|credential|authorization)\b\s*[:=]\s*\S+|\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs]|eyJ)[-_A-Za-z0-9.]{8,}|\bAKIA[0-9A-Z]{16}\b)""",
+    listOf(
+        """\bbearer\s+[A-Za-z0-9._~+/-]{16,}=*""",
+        """(?<![A-Za-z])"?(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|secret|password|passwd|credential|authorization|token)"?(?![A-Za-z])\s*[:=]\s*(?:"[^"\s]{4,}"|(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{6,}|[A-Za-z]{16,})""",
+        """\b(?:sk|pk|rk)-(?:(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{8,}|[A-Za-z]{20,})\b""",
+        """\bgh[pousr]_[A-Za-z0-9]{16,}\b""",
+        """\bglpat-[A-Za-z0-9_-]{16,}\b""",
+        """\bxox[baprs]-[A-Za-z0-9-]{10,}\b""",
+        """\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b""",
+        """\b(?:AKIA|ASIA)[0-9A-Z]{16}\b""",
+    ).joinToString("|", prefix = "(?i)(?:", postfix = ")"),
 )
+
+private fun JsonObject.messageValue(): String? =
+    stringValue("message")?.trim()?.takeIf { it.isNotEmpty() }
 
 private fun parseTurnCloseError(raw: JsonElement?): String? {
     val text = when (raw) {
         is JsonPrimitive -> raw.takeIf { it.isString }?.contentOrNull
-        is JsonObject -> raw.stringValue("message")
-            ?: raw["data"].obj()?.stringValue("message")
-            ?: raw["error"].obj()?.stringValue("message")
+        is JsonObject -> raw.messageValue()
+            ?: raw["data"].obj()?.messageValue()
+            ?: raw["error"].obj()?.messageValue()
         else -> null
     }?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     return text.takeIf(::safeTurnCloseError)
@@ -2243,9 +2269,7 @@ private fun parseTurnCloseError(raw: JsonElement?): String? {
 
 private fun safeTurnCloseError(text: String): Boolean =
     text.length <= TURN_CLOSE_ERROR_MAX &&
-        '\n' !in text &&
-        '\r' !in text &&
-        '\t' !in text &&
+        text.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
         !TURN_CLOSE_RAW.containsMatchIn(text) &&
         !TURN_CLOSE_TRACE.containsMatchIn(text) &&
         !TURN_CLOSE_URL.containsMatchIn(text) &&
