@@ -63,8 +63,10 @@ describe("model access controls documentation", () => {
     const providersStart = page.indexOf("### Providers Tab")
     expect(modelsStart).toBeGreaterThanOrEqual(0)
     expect(providersStart).toBeGreaterThan(modelsStart)
+    const autoStart = page.indexOf("\n### Auto routing tab", providersStart)
+    expect(autoStart).toBeGreaterThan(providersStart)
     const models = page.slice(modelsStart, providersStart)
-    const providers = page.slice(providersStart, page.indexOf("\n### Auto routing tab", providersStart))
+    const providers = page.slice(providersStart, autoStart)
 
     expect(models).toContain("an **Enabled** column")
     expect(models).toContain("**Policy**")
@@ -84,7 +86,10 @@ describe("model access controls documentation", () => {
 
     const modelsStart = page.indexOf("### Models Tab")
     const providersStart = page.indexOf("### Providers Tab")
+    expect(modelsStart).toBeGreaterThanOrEqual(0)
+    expect(providersStart).toBeGreaterThan(modelsStart)
     const autoStart = page.indexOf("\n### Auto routing tab", providersStart)
+    expect(autoStart).toBeGreaterThan(providersStart)
     const models = page.slice(modelsStart, providersStart)
     const providers = page.slice(providersStart, autoStart)
 

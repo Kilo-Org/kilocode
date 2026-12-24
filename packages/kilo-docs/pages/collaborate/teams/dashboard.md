@@ -174,7 +174,7 @@ Manage your Kilo Teams plan and seat allocation.
 
 - Enable or disable models and providers
 - Filter the **Models** and **Providers** tabs with **Search** and **Show enabled only**
-- Filter the **Providers** tab further by **No training**, **ZDR**, and **Provider location**
+- Filter the **Providers** tab further by **No training**, **ZDR**, **Region**, and **Headquarters**
 - Enable or disable all shown models or providers with the bulk actions
 
 ### Model and provider details
