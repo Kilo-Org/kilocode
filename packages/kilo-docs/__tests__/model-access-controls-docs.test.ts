@@ -44,11 +44,55 @@ describe("model access controls documentation", () => {
     const requestRouting = page.slice(start, end)
 
     expect(requestRouting).toContain(
-      "Kilo Auto and custom routers send prompt prefixes to a classifier through OpenRouter to select a model",
+      "Kilo Auto and custom routers send prompt prefixes to a classifier through Kilo's OpenRouter connection to select a model",
     )
     expect(requestRouting).toContain(
-      "regardless of the **Inference region** and **Allow OpenRouter** settings",
+      "The classifier obeys the **Inference region**, **Allow OpenRouter**, model and provider access, and **Data collection** policies.",
+    )
+    expect(requestRouting).toContain(
+      "When those policies block the classifier request, routers skip classification and may use a fallback model.",
     )
     expect(requestRouting).toContain("Selecting a specific model instead of a router avoids this classifier request.")
+    expect(requestRouting).not.toContain("regardless of the **Inference region** and **Allow OpenRouter** settings")
+  })
+
+  it("documents policy, requirement, region, and headquarters filters, columns, and Enabled controls", () => {
+    const page = read()
+
+    const modelsStart = page.indexOf("### Models Tab")
+    const providersStart = page.indexOf("### Providers Tab")
+    expect(modelsStart).toBeGreaterThanOrEqual(0)
+    expect(providersStart).toBeGreaterThan(modelsStart)
+    const models = page.slice(modelsStart, providersStart)
+    const providers = page.slice(providersStart, page.indexOf("\n### Auto routing tab", providersStart))
+
+    expect(models).toContain("an **Enabled** column")
+    expect(models).toContain("**Policy**")
+    expect(models).toContain("**Requirement**")
+    expect(models).toContain("**Region**")
+    expect(providers).toContain("an **Enabled** column")
+    expect(providers).toContain("**Region**")
+    expect(providers).toContain("**Headquarters**")
+    expect(page).toContain(
+      "A provider's details dialog lists that provider's models with an **Enabled** checkbox for each.",
+    )
+    expect(page).not.toContain("**Model allowed** checkbox")
+  })
+
+  it("documents that privacy values reflect only enabled models and exclude BYOK-only routes", () => {
+    const page = read()
+
+    const modelsStart = page.indexOf("### Models Tab")
+    const providersStart = page.indexOf("### Providers Tab")
+    const autoStart = page.indexOf("\n### Auto routing tab", providersStart)
+    const models = page.slice(modelsStart, providersStart)
+    const providers = page.slice(providersStart, autoStart)
+
+    expect(models).toContain(
+      "The **No training** and **ZDR** values shown for a model cover only its enabled providers and exclude BYOK-only providers and offerings.",
+    )
+    expect(providers).toContain(
+      "The **No training** and **ZDR** values shown for a provider cover only that provider's enabled models. When none of a provider's models are enabled, no protection is reported.",
+    )
   })
 })
