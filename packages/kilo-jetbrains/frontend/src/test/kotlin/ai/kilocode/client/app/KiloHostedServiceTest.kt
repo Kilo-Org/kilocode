@@ -11,6 +11,9 @@ import ai.kilocode.rpc.dto.HostedRepositoryDto
 import ai.kilocode.rpc.dto.HostedStartSessionDto
 import ai.kilocode.rpc.dto.HostedSystemEventDto
 import ai.kilocode.rpc.dto.HostedWorkspaceDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentSelectionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceListDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
@@ -117,6 +120,70 @@ class KiloHostedServiceTest {
         }
         assertEquals(listOf(query), pages)
         assertEquals(listOf(draft, draft), creates)
+    }
+
+    @Test
+    fun `environment catalog is fenced for personal and organization scopes and create keeps environment intent`() = runBlocking {
+        val account = ProfileDto(email = "test@example.com", currentOrgId = "org_one")
+        val app = KiloAppService(cs, null)
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = account)
+        val pages = mutableListOf<HostedWorkspaceEnvironmentRequestDto>()
+        val page = HostedWorkspaceEnvironmentPageDto(nextPage = 2)
+        val failure = HostedFailureDto("creation_in_progress", "Retry", retryable = true)
+        val creates = mutableListOf<HostedCreateWorkspaceDto>()
+        var calls = 0
+        val rpc = object : KiloHostedRpcApi by FakeRpc() {
+            override suspend fun workspaceEnvironments(request: HostedWorkspaceEnvironmentRequestDto): HostedWorkspaceEnvironmentPageDto {
+                pages += request
+                calls++
+                if (calls == 2) app._state.value = app.state.value.copy(profile = account.copy(currentOrgId = "org_two"))
+                return page
+            }
+
+            override suspend fun createWorkspace(request: HostedCreateWorkspaceDto) =
+                HostedMutationResultDto(failure = failure).also { creates += request }
+        }
+        val service = KiloHostedService(cs, rpc, app, gate = { true }, log = TestLog())
+        val query = HostedWorkspaceEnvironmentRequestDto(account.email, "org_one", "owner/primary", 2)
+        val next = HostedWorkspaceEnvironmentRequestDto(account.email, "org_two", "owner/primary")
+
+        assertSame(page, service.environments(query))
+        assertEquals("scope_changed", service.environments(query).failure?.code)
+        assertSame(page, service.environments(next))
+        assertEquals(
+            "scope_changed",
+            service.environments(HostedWorkspaceEnvironmentRequestDto(account.email, null, "owner/primary")).failure?.code,
+        )
+        assertEquals("scope_changed", service.environments(next.copy(primaryRepo = " ")).failure?.code)
+        assertEquals(listOf(query, query, next), pages)
+
+        val draft = HostedCreateWorkspaceDto(
+            repository = HostedRepositoryDto("github", repo = "owner/primary", branch = "test"),
+            prompt = "Keep the exact draft",
+            agent = HostedAgentDto("build", "kilo/model"),
+            operationKey = "op-one",
+            messageID = "msg_one",
+            organizationID = "org_two",
+            environment = HostedWorkspaceEnvironmentSelectionDto(
+                "00000000-0000-4000-8000-000000000011", 4,
+            ),
+            account = account.email,
+        )
+        assertSame(failure, service.create(draft).failure)
+        assertSame(failure, service.create(draft).failure)
+        assertEquals(listOf(draft, draft), creates)
+
+        val conflict = service.create(draft.copy(additionalRepositoryIDs = listOf(7L), integrationID = "pin"))
+        assertEquals("hosted_workspace_environment_repository_conflict", conflict.failure?.code)
+        assertEquals(2, creates.size)
+
+        app._state.value = app.state.value.copy(profile = account)
+        assertEquals("scope_changed", service.create(draft).failure?.code)
+        assertEquals(2, creates.size)
+
+        app._state.value = app.state.value.copy(profile = account.copy(currentOrgId = null))
+        assertSame(failure, service.create(draft.copy(organizationID = null, personal = true)).failure)
+        assertEquals(3, creates.size)
     }
 
     @Test

@@ -23,6 +23,9 @@ import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
 import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentSelectionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryPageDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
@@ -73,10 +76,13 @@ internal data class HostedCreatePlan(
     val variant: String?,
     val section: String? = null,
     val additional: HostedRepositorySelection? = null,
+    val environment: HostedWorkspaceEnvironmentSelectionDto? = null,
     val scope: HostedScope? = null,
 ) {
     fun request(remote: String?, operation: String, message: String): HostedCreateWorkspaceDto? {
         val primary = remote?.let { hostedRepository(it, branch) } ?: return null
+        val chosen = environment
+        val extra = if (chosen == null) additional else null
         return HostedCreateWorkspaceDto(
             organizationID = scope?.organizationID,
             repository = primary,
@@ -85,8 +91,9 @@ internal data class HostedCreatePlan(
             agent = HostedAgentDto(agent, model, variant),
             operationKey = operation,
             messageID = message,
-            additionalRepositoryIDs = additional?.repositories?.map { it.id }.orEmpty(),
-            integrationID = additional?.integrationID,
+            additionalRepositoryIDs = extra?.repositories?.map { it.id }.orEmpty(),
+            integrationID = extra?.integrationID,
+            environment = chosen,
             account = scope?.account,
             personal = scope != null && scope.organizationID == null,
         )
@@ -109,6 +116,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     list: suspend (HostedWorkspaceRepositoryRequestDto) -> HostedWorkspaceRepositoryPageDto =
         { project.service<KiloHostedService>().repositories(it) },
     browse: (String) -> Unit = { BrowserUtil.browse(it) },
+    loadEnvironments: suspend (HostedWorkspaceEnvironmentRequestDto) -> HostedWorkspaceEnvironmentPageDto =
+        { project.service<KiloHostedService>().environments(it) },
 ) : AgentManagerDialog(parent, project, directory, false, app, workspaces) {
     private object None
     private object Loading
@@ -151,6 +160,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         jobs = scope,
         ui = ::ui,
         changed = {
+            syncExclusive()
             syncBanners()
             syncValidation()
         },
@@ -160,6 +170,31 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         labelFor = repositories.component
         isVisible = false
     }
+    private val environments = HostedEnvironmentPicker(
+        current = {
+            val scope = app.state.value.hostedScope()
+            val repo = primary
+            if (scope == null || scope != active || repo.isNullOrBlank()) null
+            else HostedWorkspaceEnvironmentRequestDto(scope.account, scope.organizationID, repo)
+        },
+        load = loadEnvironments,
+        saved = { request ->
+            repositoryUrl?.let { selection.environment(it, request.account, request.organizationID) }
+        },
+        jobs = scope,
+        ui = ::ui,
+        changed = {
+            syncExclusive()
+            syncBanners()
+            syncValidation()
+        },
+        draft = draft?.environment,
+        draftScope = draft?.scope,
+    )
+    private val environmentLabel = JBLabel(KiloBundle.message("hosted.workspace.dialog.environment")).apply {
+        labelFor = environments.component
+        isVisible = false
+    }
     private var profiles = HostedWorkspaceProfileListDto()
     private var loading = true
     private var loadedFor: Pair<String, String?>? = null
@@ -167,7 +202,9 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private var accountTarget: AccountTarget? = null
     private var refusal: Refusal? = null
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    override val ready: Boolean get() = super.ready && connected() && profilesReady() && !profileBlocked() && !repositories.restoring() && !repositories.blocked && hasRepository()
+    override val ready: Boolean get() = super.ready && connected() && profilesReady() && !profileBlocked() &&
+        !repositories.restoring() && !repositories.blocked && environments.established() && !environments.invalid &&
+        hasRepository()
     private val profile = ComboBox<Any>(arrayOf(Loading)).apply {
         renderer = SimpleListCellRenderer.create("") {
             when (it) {
@@ -438,6 +475,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     @RequiresEdt
     private fun recover() {
         repositories.retryIfFailed()
+        environments.retryIfFailed()
         reloadModels()
         reloads.tryEmit(Unit)
     }
@@ -493,6 +531,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 if (active != null) {
                     refusal = null
                     repositories.retry()
+                    environments.retry()
                     reloads.tryEmit(Unit)
                     return@ui
                 }
@@ -501,6 +540,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 syncValidation()
                 if (identity() == requested && org == requested.second) {
                     repositories.retry()
+                    environments.retry()
                     reloads.tryEmit(Unit)
                 }
             }
@@ -583,7 +623,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             }
             !ready && active.status != KiloAppStatusDto.ERROR ->
                 KiloBundle.message("session.connection.connecting")
-            ready && (loading || repositories.restoring()) ->
+            ready && (loading || repositories.restoring() || environments.busy) ->
                 KiloBundle.message("session.connection.connecting")
             ready -> KiloBundle.message("hosted.workspace.connection.connected")
             else -> null
@@ -648,9 +688,20 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         initialized = true
         active = now
         repositories.checkScope()
-        additional.isVisible = repositories.component.isVisible
+        environments.checkScope()
+        environmentLabel.isVisible = environments.applicable
+        syncExclusive()
         syncValidation()
         return false
+    }
+
+    @RequiresEdt
+    private fun syncExclusive() {
+        val chosen = environments.selection()
+        repositories.setLocked(chosen != null)
+        environments.setBlocked(chosen == null && repositories.hasSelection)
+        additional.isVisible = repositories.visible
+        additional.isEnabled = repositories.visible
     }
 
     private fun hasRepository() = !repositoryUrl.isNullOrBlank()
@@ -674,6 +725,9 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         profiles.error != null -> ValidationInfo("")
         !hasRepository() -> ValidationInfo(KiloBundle.message("hosted.workspace.repository.required"), repository)
         repositories.blocked -> ValidationInfo(KiloBundle.message("hosted.workspace.repositories.unverified"))
+        environments.failed -> ValidationInfo(environments.failureMessage.orEmpty(), environments.combo)
+        !environments.established() -> ValidationInfo("")
+        environments.invalid -> ValidationInfo(KiloBundle.message("hosted.workspace.environments.invalid"), environments.combo)
         pending()?.let { it.agent == null || it.model == null || it.provider != "kilo" } ?: true ->
             ValidationInfo(KiloBundle.message("hosted.workspace.create.noModel"), prompt)
         profile.selectedItem !== None && profile.selectedItem as? HostedWorkspaceProfileDto !in profiles.items ->
@@ -693,6 +747,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                     Stack.horizontal(gap = UiStyle.Gap.pad()).next(useDefault).next(manage),
                 ),
             )
+            addLabeledComponent(environmentLabel, environments.component)
             addLabeledComponent(KiloBundle.message("agentManager.section.label"), sectionPicker(sections, draft?.section ?: section))
         }.panel
         val prompt = draft?.let {
@@ -715,8 +770,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     @RequiresEdt
     override fun submitCreate(text: String) {
-        if (!syncScope() || !repositories.checkScope() || repositories.blocked || repositories.restoring() ||
-            prompt.isSpeechActive || !connected() || !profilesReady() || profileBlocked() || !hasRepository()
+        if (!syncScope() || !repositories.checkScope() || !environments.checkScope() || repositories.blocked ||
+            repositories.restoring() || environments.busy || environments.failed || !environments.established() ||
+            environments.invalid || prompt.isSpeechActive || !connected() || !profilesReady() || profileBlocked() ||
+            !hasRepository()
         ) {
             syncValidation()
             return
@@ -738,7 +795,8 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             setErrorText(KiloBundle.message("hosted.workspace.dialog.profile.invalid"), profile)
             return
         }
-        val additional = repositories.selection()
+        val environment = environments.selection()
+        val additional = if (environment == null) repositories.selection() else null
         result = HostedCreatePlan(
             prompt = picked.text,
             branch = branch.text.trim().takeIf { it.isNotBlank() },
@@ -748,9 +806,15 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             variant = picked.variant,
             section = selectedSection,
             additional = additional,
+            environment = environment,
             scope = active,
         )
-        repositoryUrl?.let { selection.remember(it, selected?.id, defaultProfile()?.id, additional) }
+        repositoryUrl?.let { url ->
+            val saved = active?.let { scope ->
+                HostedEnvironmentSave(scope.account, scope.organizationID, HostedEnvironmentPreference(environment))
+            }
+            selection.remember(url, selected?.id, defaultProfile()?.id, additional, saved)
+        }
         close(OK_EXIT_CODE)
     }
 

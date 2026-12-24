@@ -592,7 +592,7 @@ class AgentManagerPanel(
         }
         val epoch = hostedEpoch
         val hosted = target.service<KiloHostedService>()
-        val selected = request.additionalRepositoryIDs.isNotEmpty()
+        val selected = request.additionalRepositoryIDs.isNotEmpty() || request.environment != null
         val scoped = selected || request.personal || request.account != null
         fun sameScope() = !target.isDisposed && epoch == hostedEpoch &&
             (if (request.personal) hosted.inPersonal(request.account) else hosted.inOrganization(request.account, request.organizationID))
@@ -647,6 +647,15 @@ class AgentManagerPanel(
                             KiloBundle.message("hosted.workspace.repositories.invalidIntegration")
                         "hosted_workspace_repository_duplicate", "hosted_workspace_repository_path_conflict" ->
                             KiloBundle.message("hosted.workspace.repositories.conflict")
+                        "hosted_workspace_environment_unsupported" -> KiloBundle.message("hosted.workspace.environments.unsupported")
+                        "hosted_workspace_environment_catalog_unavailable" -> KiloBundle.message("hosted.workspace.environments.failed")
+                        "hosted_workspace_environment_incompatible" -> KiloBundle.message("hosted.workspace.environments.incompatible")
+                        "hosted_workspace_environment_repository_conflict" -> KiloBundle.message("hosted.workspace.environments.conflict")
+                        "hosted_workspace_environment_foreign", "hosted_workspace_environment_revoked" ->
+                            KiloBundle.message("hosted.workspace.environments.noAccess")
+                        "hosted_workspace_environment_stale" -> KiloBundle.message("hosted.workspace.environments.stale")
+                        "hosted_workspace_environment_draft", "hosted_workspace_environment_scope_required" ->
+                            KiloBundle.message("hosted.workspace.environments.invalid")
                         else -> if (scopeChanged) KiloBundle.message("hosted.workspace.create.scopeChanged") else failure?.message
                     }
                     KiloNotifications.error(target, KiloBundle.message("hosted.workspace.create.failed"), detail, actions)
