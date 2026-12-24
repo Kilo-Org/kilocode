@@ -18,6 +18,9 @@ import {
 } from "@opencode-ai/llm"
 import type { LLMClientShape } from "@opencode-ai/llm/route"
 import { LLMNative } from "./native-request"
+// kilocode_change start
+import { validateNativeToolArguments } from "@/kilocode/session/llm/native-runtime"
+// kilocode_change end
 
 export type RuntimeStatus =
   | { readonly type: "supported"; readonly apiKey: string; readonly baseURL?: string }
@@ -170,7 +173,6 @@ function nativeSchema(value: unknown): JsonSchema {
 export function nativeTools(tools: Record<string, Tool>, input: Pick<StreamInput, "messages" | "abort">) {
   return Object.fromEntries(
     Object.entries(tools).map(([name, item]) => {
-      const schema = asSchema(item.inputSchema)
       // Tool execution remains opencode-owned. The native runtime only adapts
       // the @opencode-ai/llm tool call back into the AI SDK Tool.execute shape.
       return [
@@ -182,12 +184,9 @@ export function nativeTools(tools: Record<string, Tool>, input: Pick<StreamInput
             Effect.tryPromise({
               try: async () => {
                 if (!item.execute) throw new Error(`Tool has no execute handler: ${name}`)
-                let value = args
-                if (schema.validate) {
-                  const result = await schema.validate(args)
-                  if (!result.success) throw result.error
-                  value = result.value
-                }
+                // kilocode_change start
+                const value = await validateNativeToolArguments(item, args)
+                // kilocode_change end
                 return item.execute(value, {
                   toolCallId: ctx?.id ?? name,
                   messages: input.messages,

@@ -70,14 +70,23 @@ function compile(schema: JSONSchema7) {
   }
 }
 
-export function inputSchema(schema: JSONSchema7): Tool["inputSchema"] {
+const cached = new WeakMap<object, Tool["inputSchema"]>()
+
+export function inputSchema(schema: JSONSchema7, cacheKey?: object): Tool["inputSchema"] {
+  if (cacheKey) {
+    const existing = cached.get(cacheKey)
+    if (existing) return existing
+  }
   const check = compile(schema)
-  if (!check) return jsonSchema(schema)
-  return jsonSchema(schema, {
-    validate: (value) => {
-      const result = check(value)
-      if (result.valid) return { success: true as const, value: result.data }
-      return { success: false as const, error: new Error(result.errorMessage) }
-    },
-  })
+  const compiled: Tool["inputSchema"] = check
+    ? jsonSchema(schema, {
+        validate: (value) => {
+          const result = check(value)
+          if (result.valid) return { success: true as const, value: result.data }
+          return { success: false as const, error: new Error(result.errorMessage) }
+        },
+      })
+    : jsonSchema(schema)
+  if (cacheKey) cached.set(cacheKey, compiled)
+  return compiled
 }

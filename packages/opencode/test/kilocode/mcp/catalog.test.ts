@@ -145,4 +145,12 @@ describe("McpCatalog.convertTool input validation", () => {
 
     await expect(converted.execute?.({}, options)).resolves.toMatchObject({ content: [] })
   })
+
+  test("reuses the compiled validator for an unchanged tool schema", async () => {
+    const definition = mcpTool({ properties: { level: { type: "integer", enum: [1, 2] } } })
+    const first = McpCatalog.convertTool(definition, clientReturning({ content: [] }))
+    const second = McpCatalog.convertTool(definition, clientReturning({ content: [] }))
+
+    expect(second.inputSchema).toBe(first.inputSchema)
+  })
 })

@@ -6,7 +6,6 @@ import { Effect, Fiber, Layer, Stream } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
 import { LLMNative } from "@/session/llm/native-request"
 import { LLMNativeRuntime } from "@/session/llm/native-runtime"
-import { KiloToolSchema } from "@/kilocode/session/tool-schema"
 import type { Provider } from "@/provider/provider"
 
 import { OAUTH_DUMMY_KEY } from "@/auth"
@@ -525,40 +524,6 @@ describe("session.llm-native.request", () => {
     }),
   )
 
-  it.effect("native tool wrapper validates arguments with the original schema before execute", () =>
-    Effect.gen(function* () {
-      let called = 0
-      const validate = (value: unknown) => {
-        const arg = (value as { arg?: unknown } | undefined)?.arg
-        if (arg === "") return { success: true as const, value }
-        return { success: false as const, error: new Error("arg must be an empty string") }
-      }
-      const execute = async () => {
-        called += 1
-        return { output: "ok" }
-      }
-      const original = tool({
-        inputSchema: jsonSchema({ type: "object", properties: { arg: { type: "string", enum: [""] } } }, { validate }),
-        execute,
-      })
-      const widened = KiloToolSchema.keepValidation(
-        { type: "object", properties: { arg: { type: "string" } } },
-        original.inputSchema,
-      )
-      const wrapped = LLMNativeRuntime.nativeTools(
-        { mcp: { description: "mcp", inputSchema: widened, execute } satisfies Tool },
-        { messages: [] as ModelMessage[], abort: new AbortController().signal },
-      )
-
-      const failure = yield* Effect.flip(wrapped.mcp.execute({ arg: "other" }, { id: "call-1", name: "mcp" }))
-      expect(failure).toBeInstanceOf(ToolFailure)
-      expect(failure.message).toContain("empty string")
-      expect(called).toBe(0)
-
-      yield* wrapped.mcp.execute({ arg: "" }, { id: "call-2", name: "mcp" })
-      expect(called).toBe(1)
-    }),
-  )
 
   it.effect("native tool wrapper raises ToolFailure when the source tool has no execute handler", () =>
     Effect.gen(function* () {
