@@ -76,6 +76,48 @@ Use **Show Output** to view a running process's console, **Stop** to stop it, or
 
 Use **Fork Session** in a worktree session's row menu, right-click menu, or prompt bar's more menu to try another approach without losing the original conversation. To branch from an earlier message, use that user message's hover toolbar. The copied conversation opens as a new session next to its source; forking does not create a separate worktree.
 
+## Cloud workspaces
+
+The **Agents** view also lists Cloud workspaces alongside local worktrees. Cloud workspaces run in Kilo Cloud, so their sessions appear in the IDE without a local checkout.
+
+### Create a Cloud workspace
+
+1. Open the **Agents** view and click **Add**.
+2. Choose **Cloud Task**.
+3. Fill in the **New Cloud Workspace** dialog and click **Create Cloud Workspace**.
+
+**Cloud Task** is available when you are signed in to Kilo Code and the open project has a Git remote. If you are signed out, the plugin asks you to sign in; if the project has no Git remote, creation stops with a repository error. Organization-only profiles must select an organization before you can create a Cloud workspace. You also need a Kilo agent and model selected before creation can proceed.
+
+The **New Cloud Workspace** dialog includes these fields:
+
+- **Repository** — the current project's Git remote.
+- **Branch or ref** — the Cloud branch or ref to use; leave it empty to use the repository default.
+- **Additional repositories** — for organization workspaces, choose up to five additional repositories from the organization's loaded repositories.
+- **Cloud profile** — select a Cloud profile, use the personal or organization default, or open **Manage profiles**.
+- **Section** — place the workspace in an Agents view section.
+- **Initial prompt**, **Agent**, and **Model** — set the first task for the workspace. You can leave the prompt empty to create an empty workspace and start sessions from the editor.
+
+A creating workspace appears in the list while Cloud prepares it, then opens in the Cloud workspace editor. If creation fails, the error offers **Edit draft** so you can adjust the request.
+
+### Work in a Cloud workspace
+
+Open a Cloud workspace row to see its editor. Root sessions appear on the left and the selected session's transcript appears on the right, using the same editor chrome and session rows as a local worktree. **New Cloud Session** starts a blank session; Cloud creates the session from the first prompt. You can close sessions to hide them from the list and reopen them later. Cloud sessions currently support text-only input: file attachments and file mentions are not supported yet.
+
+The header shows a compute status badge with the passive compute status for the workspace, including **Active**, **Setting Up**, **Sleeping**, **Starting**, **Failed**, **Stopping**, **Stopped**, **Deleting**, **Unavailable**, and **Unknown**. Clicking the status badge opens the workspace in your browser. When you are signed out or the workspace is unavailable, the editor reports that state instead of showing session content.
+
+The header also shows saved changes and pull request information, matching local worktrees. Compare the saved changes against the base branch or inspect uncommitted changes to open a diff, or open the published pull request diff with **Show published pull request changes**. Workspace rows show pull request status, checks, reviews, and unresolved conversations when available.
+
+### Manage Cloud workspaces
+
+Cloud workspace rows and their menus provide these actions:
+
+- **Reload** — reload the Cloud workspace and reconnect its sessions without restarting Core.
+- **Open in Browser** — open the Cloud workspace in your browser.
+- **Delete Cloud Workspace** — permanently delete the workspace and all its children in Cloud. All sessions and Cloud files are removed and active work is terminated; this confirmation cannot be undone.
+- **Dismiss Unavailable Workspace** — remove a deleted Cloud workspace reference from this IDE without deleting anything in Cloud.
+
+You can also use the platform **Delete** shortcut on a selected Cloud workspace row. For an active workspace, the same shortcut opens the **Delete Cloud Workspace** confirmation; for an unavailable or deleted workspace reference, it dismisses the reference from this IDE.
+
 ## Diagrams in chat
 
 Ask Kilo for a Mermaid diagram to visualize a workflow, architecture, data relationship, or timeline. Chat renders `mermaid` and `mmd` code blocks inline, with source shown while streaming or if rendering fails.
@@ -106,6 +148,13 @@ These shortcuts work while a Kilo session is active. They use `Ctrl` on macOS to
 | `Ctrl+2` | Cycle favorite models, or recommended models if you have no favorites |
 | `Ctrl+3` | Cycle reasoning effort for the current model |
 | `Ctrl+0` | Reset the model override |
+| `Ctrl+K` | Toggle voice input for the focused prompt |
+
+## Voice input
+
+Use the microphone button in a prompt field to dictate instead of typing. Click the microphone to start recording, speak, and click again to stop and transcribe. The **Toggle Voice Input** action does the same thing, and its shortcut is `Ctrl+K` on every platform, including macOS. You can change the shortcut in **Settings → Keymap**.
+
+The transcript is inserted into the focused prompt at the cursor, replacing any selected text. The microphone button is available only while a prompt field can accept speech input, including the New Worktree and New Cloud Workspace dialogs. Recordings stop automatically at the two-minute limit and show a notice. For the shared transcription settings, audio capture, custom transcription endpoints, and organization policy behavior, see [Voice Transcription](/docs/code-with-ai/features/speech-to-text).
 
 ## Permission requests
 
