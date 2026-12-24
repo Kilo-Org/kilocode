@@ -107,7 +107,8 @@ function until(client: Client, kind: State["kind"], timeout = 5_000) {
 }
 
 function client(input: Parameters<typeof createClient>[0]) {
-  const created = createClient(input)
+  // Without an opener the client falls back to the platform one, which opens a tab in the real browser.
+  const created = createClient({ opener: async () => {}, ...input })
   cleanups.push(() => created.close())
   return created
 }

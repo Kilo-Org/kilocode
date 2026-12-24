@@ -43,6 +43,7 @@ import {
 import { createOrganizationActions, loginRecord } from "./managed-organization"
 import { createOrganizationAttempts } from "./managed-organization-attempt"
 import { createGatewayActions } from "./managed-gateway"
+import { createOrganizationReads } from "./managed-verified"
 import { createWindowScope } from "./managed-window"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
 import { OAuthError, SignInRefusedError, TransportError } from "./uts-transport"
@@ -83,6 +84,7 @@ export function createManagedAccount(
   let generation = 0
   let cached: CachedAccount | undefined
   let retryAt = 0
+  let awaitingApproval = false // A sign-in holds the store until the user approves it; no account is active.
   let tail = Promise.resolve()
   // Window scope: this process's organization is the in-memory window policy (see managed-window.ts), bound to the
   // exact signed-in account; the shared store record is never rewritten by a window switch.
@@ -274,7 +276,7 @@ export function createManagedAccount(
     let durable = false
     try {
       await store.write({ phase: "enrolling", key }, input.signal)
-      enrolling = true
+      enrolling = awaitingApproval = true
       const acquired = await oauth.acquire(
         input.flow === "loopback" ? "browser" : "device",
         key,
@@ -306,11 +308,12 @@ export function createManagedAccount(
         throw new ManagedAccountError("account_mismatch")
       if (!input.reconnect && (await legacyPresent?.())) throw new ManagedAccountError("account_mismatch")
       const login = await loginRecord(oauth, acquired, input.signal)
+      scope.drop() // Not after the write: that would fail a read that already resolves the new account.
+      awaitingApproval = false // The record can carry an organization from here on.
       const handle = await store.write(login, input.signal, legacyCleanup)
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
-      scope.drop()
       cached = {
         oauth,
         grant: acquired,
@@ -366,6 +369,8 @@ export function createManagedAccount(
       if (attempt.kind === "sign_in" && attempt.revision === rev) attempt = { kind: "idle", failure: detail(failed) }
       challenge.reject(failed)
       throw failed
+    } finally {
+      awaitingApproval = false
     }
   }
 
@@ -419,9 +424,9 @@ export function createManagedAccount(
             throw new ManagedAccountError("account_busy")
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
           const login = await loginRecord(oauth, awarded.grant, signal)
+          scope.drop() // Before the write, as in enroll().
           const published = await store.write(login, signal, awarded.legacyCleanup)
           if (attempt === awarded) {
-            scope.drop()
             const accountVersion = scope.version(published, login.policy)
             cached = {
               oauth,
@@ -823,53 +828,21 @@ export function createManagedAccount(
     return revokePolicyGrants(pending, oauth, signal, acknowledge, primary)
   }
 
-  async function readOrganization(signal: AbortSignal): Promise<{ done: true; org: string | null } | { done: false }> {
-    const owner = current()
-    const version = generation
-    const observed = cached
-    const live = await local.handle()
-    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
-    if (live.revoking || live.handle === null) {
-      cachedFor(live)
-      return { done: true, org: null }
-    }
-    if (windowScope) await scope.ensure(signal, live.handle)
-    const warm = cachedFor(live)
-    if (warm) return { done: true, org: warm.policy?.org ?? null }
-    return snapshotOrganization(signal, owner, version, cached, live.handle)
-  }
-
-  async function snapshotOrganization(
-    signal: AbortSignal,
-    owner: Attempt,
-    version: number,
-    afterLookup: CachedAccount | undefined,
-    liveHandle: string,
-  ): Promise<{ done: true; org: string | null } | { done: false }> {
-    const { oauth, record, meta } = await snapshot(signal)
-    if (!ownsRead(owner, version) || afterLookup !== cached) return { done: false }
-    if (meta.revoking || record?.phase !== "active" || meta.handle === null) return { done: true, org: null }
-    const account = activeAccount(oauth, record.grant, meta.handle, record.policy)
-    if (meta.handle === liveHandle && cached === undefined) cached = account
-    return { done: true, org: account.policy?.org ?? null }
-  }
-
-  async function organization(): Promise<string | null> {
-    const signal = AbortSignal.timeout(10_000)
-    try {
-      for (let tries = 0; tries < 3; tries++) {
-        const found = await readOrganization(signal)
-        if (found.done) return found.org
-      }
-      const { oauth, record, meta } = await snapshot(signal)
-      if (meta.revoking || record?.phase !== "active" || meta.handle === null) return null
-      return activeAccount(oauth, record.grant, meta.handle, record.policy).policy?.org ?? null
-    } catch (error) {
-      throw normalize(error, signal)
-    }
-  }
-
-
+  const { organization, verifiedOrganization } = createOrganizationReads({
+    handle: () => local.handle(),
+    awaitingApproval: () => awaitingApproval,
+    // Tells whether the attempt, the generation or the cached account changed since the call.
+    watch: () => {
+      const [owner, version, observed] = [current(), generation, cached]
+      return () => !ownsRead(owner, version) || observed !== cached
+    },
+    ensureScope: (signal, handle) => scope.ensure(signal, handle),
+    cachedFor,
+    remember: (account) => (cached ??= account),
+    snapshot,
+    activeAccount,
+    normalize,
+  })
 
   function revocationTargets(record: StoredAccountRecord | undefined) {
     if (!record || record.phase === "enrolling") return { refresh: undefined, policy: undefined, fence: false }
@@ -982,12 +955,14 @@ export function createManagedAccount(
     balance,
     sessionSyncPolicy,
     gatewayBase: () => gatewayBaseURL(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
+    organizationRequired: scope.organizationRequired,
     managedApiBase: () => managedApiBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     managedAutoRoutingBase: () => managedAutoRoutingBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     managedGatewayBase: () => managedGatewayBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     authorizeGateway,
     gatewayFetch,
     organization,
+    verifiedOrganization,
     organizations,
     ...createOrganizationAttempts(setOrganization, logout),
     policyToken,

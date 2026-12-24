@@ -415,6 +415,14 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     if (selected) await store.cachePolicy?.(selected).catch(() => undefined)
   }
 
+  // A read that sees the new handle first clears the cached account, so its profile session is taken before the
+  // write. An eviction in the meantime bumps the generation, and then the session must not come back.
+  function holdSession(handle: string) {
+    const cached = deps.getCached()
+    const generation = deps.generation()
+    return () => (cached?.handle === handle && generation === deps.generation() ? cached.session : undefined)
+  }
+
   function publishSelection(
     grant: Grant,
     handleVersion: string,
@@ -438,6 +446,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         const selected = policy?.refresh === grant.refresh ? undefined : policy
         if (previous) await store.rememberPolicy(previous)
         if (selected && selected.sid !== live.policy?.sid) await store.rememberPolicy(selected)
+        const session = holdSession(handleVersion)
         const handle = await store.write(
           { phase: "active", grant, ...(policy ? { policy } : {}) },
           sig,
@@ -445,7 +454,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         )
         await cachePublishedPolicies(store, previous, selected)
         const account = deps.activeAccount(liveOauth, grant, handle, policy)
-        deps.setCached({ ...account, session: deps.getCached()?.session })
+        deps.setCached({ ...account, session: session() })
         return account
       }),
     )

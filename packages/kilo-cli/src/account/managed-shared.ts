@@ -168,6 +168,7 @@ export type ManagedAccount = {
   balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
   sessionSyncPolicy(signal: AbortSignal): Promise<KiloGatewayRpc.SessionSyncPolicy>
   gatewayBase(): string
+  organizationRequired(): boolean
   /** The pinned Kilo API origin a managed bearer may target (never a configured or environment server). */
   managedApiBase(): string
   /** The pinned auto-routing worker origin for this environment, or undefined where it has no receiver. */
@@ -182,6 +183,8 @@ export type ManagedAccount = {
   gatewayFetch(accountVersion: string, url: string, init: RequestInit): Promise<Response>
   /** The locally selected organization UUID, or null for the personal account / a signed-out account. */
   organization(): Promise<string | null>
+  /** The same selection, but it fails when the account is being removed or its record cannot be read. */
+  verifiedOrganization(): Promise<string | null>
   organizations(refresh?: boolean, signal?: AbortSignal): Promise<ManagedOrganizations>
   /**
    * Selects an organization by acquiring (loopback PKCE), journaling, and publishing its policy grant, or clears

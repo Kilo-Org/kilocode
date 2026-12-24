@@ -1,3 +1,4 @@
+import { Session } from "@opencode/schema/session"
 import { describe, expect, test } from "bun:test"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -75,7 +76,7 @@ describe("branch name generation helpers", () => {
     const calls: Array<{ prompt: string; system: string; temperature: number; model?: Model.Ref }> = []
     const branch = await Effect.runPromise(
       BranchNameGenerate.generate(
-        { messages: ["Fix auth", "Add a test"], providerID: "test", modelID: "test-small" },
+        { sessionID: Session.ID.make("ses_branch_fixture"), messages: ["Fix auth", "Add a test"], providerID: "test", modelID: "test-small" },
         {
           model: () => Effect.succeed(ref),
           text: (input) =>
@@ -101,7 +102,7 @@ describe("branch name generation helpers", () => {
     let called = false
     const branch = await Effect.runPromise(
       BranchNameGenerate.generate(
-        { messages: [] },
+        { sessionID: Session.ID.make("ses_branch_fixture"), messages: [] },
         {
           model: () => Effect.succeed(ref),
           text: () => {
@@ -119,7 +120,7 @@ describe("branch name generation helpers", () => {
   test("returns null when generation fails", async () => {
     const branch = await Effect.runPromise(
       BranchNameGenerate.generate(
-        { messages: ["Fix auth"] },
+        { sessionID: Session.ID.make("ses_branch_fixture"), messages: ["Fix auth"] },
         {
           model: () => Effect.succeed(undefined),
           text: () => Effect.fail(new Error("provider unavailable")),
@@ -133,7 +134,7 @@ describe("branch name generation helpers", () => {
   test("returns null when the model answers null", async () => {
     const exit = await Effect.runPromiseExit(
       BranchNameGenerate.generate(
-        { messages: ["Fix auth"] },
+        { sessionID: Session.ID.make("ses_branch_fixture"), messages: ["Fix auth"] },
         { model: () => Effect.succeed(undefined), text: () => Effect.succeed("null") },
       ),
     )

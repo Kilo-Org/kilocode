@@ -328,7 +328,7 @@ describe("KiloGatewayPlugin auth recovery and coalescing", () => {
             expect((yield* providers.get(kilo))?.settings?.apiKey).toBe("anonymous")
             expect(
               (yield* models.available()).filter((item) => item.providerID === kilo).map((item) => item.id),
-            ).toEqual([Model.ID.make("kilo-auto/free"), Model.ID.make("kilo-auto/small")])
+            ).toEqual([Model.ID.make("kilo-auto/free"), Model.ID.make("kilo-auto/frontier"), Model.ID.make("kilo-auto/small")])
 
             // Subsequent 401s must not re-trigger verification once auth is already invalidated.
             const count = backend.requests.length

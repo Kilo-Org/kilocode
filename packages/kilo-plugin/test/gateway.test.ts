@@ -257,7 +257,7 @@ describe("KiloGatewayPlugin", () => {
     )
   })
 
-  it.live("serves only Gateway free models to the anonymous key when signed out and wipes models.dev", () =>
+  it.live("serves the full Gateway catalog to the anonymous key when signed out and wipes models.dev", () =>
 
     Effect.acquireUseRelease(
       Effect.sync(() => fixture()),
@@ -274,10 +274,11 @@ describe("KiloGatewayPlugin", () => {
             expect(provider?.headers).toEqual(headers())
             expect((yield* providers.available()).map((item) => item.id)).toContain(kilo)
 
-            // Only Gateway isFree models are exposed; models.dev seed (`models-dev/only`) and paid models are absent.
+            // Paid models are listed too; only the models.dev seed (`models-dev/only`) is absent.
             const kiloModels = (yield* models.available()).filter((item) => item.providerID === kilo)
             expect(kiloModels.map((item) => item.id)).toEqual([
               Model.ID.make("kilo-auto/free"),
+              Model.ID.make("kilo-auto/frontier"),
               Model.ID.make("kilo-auto/small"),
             ])
             expect(yield* models.default()).toMatchObject({
@@ -431,7 +432,7 @@ describe("KiloGatewayPlugin", () => {
               (yield* models.available())
                 .filter((item) => item.providerID === kilo)
                 .map((item) => item.id),
-            ).toEqual([Model.ID.make("kilo-auto/free"), Model.ID.make("kilo-auto/small")])
+            ).toEqual([Model.ID.make("kilo-auto/free"), Model.ID.make("kilo-auto/frontier"), Model.ID.make("kilo-auto/small")])
           }),
         ),
       (backend) => Effect.sync(() => backend[Symbol.dispose]()),
@@ -574,7 +575,7 @@ describe("KiloGatewayPlugin", () => {
             }).pipe(Effect.provide(Global.layerWith({})))
             const models = yield* Model.Service
             const before = (yield* models.available()).filter((model) => model.providerID === kilo)
-            expect(before).toHaveLength(2)
+            expect(before).toHaveLength(3)
             const session = yield* host.session.create({ title: "superseded endpoint" })
             const hooks = yield* PluginHooks.Service
             const common = {
@@ -1833,7 +1834,7 @@ describe("KiloGatewayPlugin", () => {
     {
       name: "anonymous",
       signedIn: false,
-      stored: ["kilo-auto/free", "kilo-auto/small"],
+      stored: ["kilo-auto/free", "kilo-auto/frontier", "kilo-auto/small"],
       fresh: ["kilo-auto/free"],
       default: "kilo-auto/free",
     },

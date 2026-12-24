@@ -1,6 +1,84 @@
 diff --git a/node_modules/pacote/.bun-tag-eb0e1d32c8fdffa0 b/.bun-tag-eb0e1d32c8fdffa0
 new file mode 100644
 index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/lib/dir.js b/lib/dir.js
+index 9f8a6e2d92..a9d719c204 100644
+--- a/lib/dir.js
++++ b/lib/dir.js
+@@ -1,4 +1,5 @@
+ const { resolve } = require('node:path')
++const { Readable } = require('node:stream')
+ const packlist = require('npm-packlist')
+ const runScript = require('@npmcli/run-script')
+ const tar = require('tar')
+@@ -78,7 +79,7 @@ class DirFetcher extends Fetcher {
+         }
+         return packlist(this.tree, { path: this.resolved, prefix, workspaces })
+       })
+-      .then(files => tar.c(tarCreateOptions(this.package), files)
++      .then(files => Readable.fromWeb(tar.c(tarCreateOptions(this.package), files))
+         .on('error', er => stream.emit('error', er)).pipe(stream))
+       .catch(er => stream.emit('error', er))
+     return stream
+diff --git a/lib/fetcher.js b/lib/fetcher.js
+index 4cf9b1a5d7..9d4d42416f 100644
+--- a/lib/fetcher.js
++++ b/lib/fetcher.js
+@@ -3,7 +3,7 @@
+ // It handles the unpacking and retry logic that is shared among
+ // all of the other Fetcher types.
+ 
+-const { basename, dirname } = require('node:path')
++const { basename, dirname, resolve } = require('node:path')
+ const { rm, mkdir } = require('node:fs/promises')
+ const PackageJson = require('@npmcli/package-json')
+ const cacache = require('cacache')
+@@ -381,28 +381,23 @@ class FetcherBase {
+     return this.#toFile(dest)
+   }
+ 
+-  #extract (dest, tarball) {
+-    const extractor = tar.x(this.#tarxOptions({ cwd: dest }))
+-    const p = new Promise((resolve, reject) => {
+-      extractor.on('end', () => {
+-        resolve({
+-          resolved: this.resolved,
+-          integrity: this.integrity && String(this.integrity),
+-          from: this.from,
+-        })
+-      })
+-
+-      extractor.on('error', er => {
+-        log.warn('tar', er.message)
+-        log.silly('tar', er)
+-        reject(er)
+-      })
+-
+-      tarball.on('error', er => reject(er))
+-    })
+-
+-    tarball.pipe(extractor)
+-    return p
++  async #extract (dest, tarball) {
++    const done = tarball.promise()
++    done.catch(() => {})
++    try {
++      await tar.x({ ...this.#tarxOptions({ cwd: resolve(dest) }), input: tarball })
++    } catch (er) {
++      log.warn('tar', er.message)
++      log.silly('tar', er)
++      throw er
++    }
++    tarball.resume()
++    await done
++    return {
++      resolved: this.resolved,
++      integrity: this.integrity && String(this.integrity),
++      from: this.from,
++    }
+   }
+ 
+   // always ensure that entries are at least as permissive as our configured
 diff --git a/lib/git.js b/lib/git.js
 index 8faf125c6e5e572e980cfc8aaf4e6c9a21d740cf..b1ae3c8cdfa9cbdbd7573be7fa74197d158e6bcb 100644
 --- a/lib/git.js
@@ -25,7 +103,7 @@ index 8faf125c6e5e572e980cfc8aaf4e6c9a21d740cf..b1ae3c8cdfa9cbdbd7573be7fa74197d
 +          // HTTP error or if the response is not a valid tarball (e.g.
 +          // a hosted provider returning an HTML sign-in page with 200)
 +          if ((typeof er.statusCode === 'number' && er.statusCode >= 400) ||
-+              /^TAR_/.test(er.code)) {
++              /^TAR_/.test(er.code || er.tarCode)) {
              return this.#clone(handler, false)
            } else {
              throw er
