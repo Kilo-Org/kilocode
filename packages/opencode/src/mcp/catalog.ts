@@ -5,10 +5,10 @@ import {
   ToolSchema,
   type Tool as MCPToolDef,
 } from "@modelcontextprotocol/sdk/types.js"
-import { dynamicTool, jsonSchema, type JSONSchema7, type Tool } from "ai"
+import { dynamicTool, type JSONSchema7, type Tool } from "ai"
 import { Effect } from "effect"
 // kilocode_change start
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv"
+import { inputSchema as validateInputSchema } from "@/kilocode/mcp/catalog"
 import { sanitize, toolName } from "@/kilocode/mcp/tool-id"
 // kilocode_change end
 
@@ -51,17 +51,9 @@ export function convertTool(mcpTool: MCPToolDef, client: Client, timeout?: numbe
     additionalProperties: false,
   }
 
-  // kilocode_change start - validate arguments against the original MCP schema before execution
-  const check = new AjvJsonSchemaValidator().getValidator(inputSchema as any)
-  const validate = (value: unknown) => {
-    const result = check(value)
-    if (result.valid) return { success: true as const, value: result.data }
-    return { success: false as const, error: new Error(result.errorMessage) }
-  }
-  // kilocode_change end
   return dynamicTool({
     description: mcpTool.description ?? "",
-    inputSchema: jsonSchema(inputSchema, { validate }),
+    inputSchema: validateInputSchema(inputSchema), // kilocode_change
     execute: async (args: unknown, options) => {
       const result = await client.callTool(
         {
