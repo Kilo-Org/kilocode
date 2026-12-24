@@ -38,10 +38,14 @@ function files(part: Record<string, unknown>): string[] {
 }
 
 /** Absolute paths written by completed file-mutating tool parts. */
-export function editPaths(parts: unknown[], base: string): string[] {
-  return parts.flatMap((part) => {
+export function editPaths(parts: Iterable<unknown>, base: string): string[] {
+  const result: string[] = []
+  for (const part of parts) {
     const item = record(part)
-    if (!item) return []
-    return files(item).map((file) => (path.isAbsolute(file) ? path.normalize(file) : path.resolve(base, file)))
-  })
+    if (!item) continue
+    for (const file of files(item)) {
+      result.push(path.isAbsolute(file) ? path.normalize(file) : path.resolve(base, file))
+    }
+  }
+  return result
 }

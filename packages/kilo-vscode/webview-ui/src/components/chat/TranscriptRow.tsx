@@ -1,5 +1,6 @@
 import { type Component, Show, createEffect } from "solid-js"
 import { DiffChanges } from "@kilocode/kilo-ui/diff-changes"
+import { Button } from "@kilocode/kilo-ui/button"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { useI18n } from "@kilocode/kilo-ui/context/i18n"
 import type { AssistantMessage as SDKAssistantMessage, Part as SDKPart, SnapshotFileDiff } from "@kilocode/sdk/v2"
@@ -40,7 +41,14 @@ export const TranscriptRowView: Component<TranscriptRowViewProps> = (props) => {
 
   createEffect(() => session.hydrateParts([props.row.message.id]))
 
+  const omittedParts = () => ("omittedParts" in props.row ? props.row.omittedParts : undefined)
   const open = () => vscode.postMessage({ type: "openChanges", turnId: props.row.message.id })
+  const openFullMessage = () =>
+    vscode.postMessage({
+      type: "openMessageInEditor",
+      sessionID: props.row.message.sessionID,
+      messageID: props.row.message.id,
+    })
 
   return (
     <div
@@ -53,6 +61,16 @@ export const TranscriptRowView: Component<TranscriptRowViewProps> = (props) => {
       data-live={props.row.live ? "" : undefined}
       data-search-active={props.activeSearch ? "" : undefined}
     >
+      <Show when={omittedParts()}>
+        {(count) => (
+          <div data-slot="transcript-large-message">
+            <span>{language.t("chat.message.large", { count: count() })}</span>
+            <Button variant="secondary" size="small" onClick={openFullMessage}>
+              {language.t("chat.message.openFull")}
+            </Button>
+          </div>
+        )}
+      </Show>
       <Show when={props.row.type === "user" ? props.row : undefined}>
         {(row) => (
           <div

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "bun:test"
-import { fetchMessagePage } from "../../src/kilo-provider/message-page"
+import {
+  boundMessageParts,
+  boundMessagePage,
+  fetchMessageJSON,
+  fetchMessagePage,
+} from "../../src/kilo-provider/message-page"
 
 type Message = {
   info: { id: string; role: "user" | "assistant"; parentID?: string; summary?: boolean; time: { created: number } }
@@ -328,5 +333,135 @@ describe("fetchMessagePage / cursor fallback", () => {
     expect(calls.map((call) => call.before)).toEqual([undefined, "c1", "c2"])
     expect(page.items.map((item) => item.info.id)).toEqual(["m1", "m2", "m3", "m4", "m5", "m6"])
     expect(page.cursor).toBe("c3")
+  })
+})
+
+describe("boundMessagePage", () => {
+  function sized(id: string, text: string) {
+    const item = message(id, "assistant", 10)
+    item.parts = [{ id: `prt_${id}`, type: "text", text }]
+    return item
+  }
+
+  it("keeps the whole page and the original cursor within the byte budget", () => {
+    const items = [sized("m1", "one"), sized("m2", "two")]
+    expect(boundMessagePage({ items, cursor: "server", maxCharacters: 100_000 })).toEqual({
+      items,
+      cursor: "server",
+    })
+  })
+
+  it("drops oldest messages and rewrites the cursor so omitted messages remain pageable", () => {
+    const items = [sized("m1", "x".repeat(400)), sized("m2", "y".repeat(400)), sized("m3", "z".repeat(400))]
+    const size = (item: (typeof items)[number]) => JSON.stringify(item).length
+    const bounded = boundMessagePage({
+      items,
+      cursor: "server-cursor",
+      maxCharacters: size(items[1]!) + size(items[2]!) + 1,
+    })
+
+    expect(bounded.items.map((item) => item.info.id)).toEqual(["m2", "m3"])
+    expect(JSON.parse(Buffer.from(bounded.cursor!, "base64url").toString("utf8"))).toEqual({
+      id: "m2",
+      time: 10,
+    })
+  })
+
+  it("always retains the newest message even when it alone exceeds the budget", () => {
+    const items = [sized("m1", "old"), sized("m2", "x".repeat(10_000))]
+    const bounded = boundMessagePage({ items, maxCharacters: 1 })
+    expect(bounded.items.map((item) => item.info.id)).toEqual(["m2"])
+    expect(JSON.parse(Buffer.from(bounded.cursor!, "base64url").toString("utf8")).id).toBe("m2")
+  })
+
+  it("applies the budget to fetched pages without affecting full-history exports", async () => {
+    const items = [message("m1", "user", 10), message("m2", "assistant", 20)]
+    const { client } = mockClient([{ items }, { items }])
+    const bounded = await fetchMessagePage(client as never, {
+      sessionID: "s1",
+      workspaceDir: "/repo",
+      limit: 2,
+      maxCharacters: 1,
+    })
+    expect(bounded.items.map((item) => item.info.id)).toEqual(["m2"])
+    expect(bounded.cursor).toBeDefined()
+
+    const full = await fetchMessagePage(client as never, {
+      sessionID: "s1",
+      workspaceDir: "/repo",
+      limit: 0,
+      maxCharacters: 1,
+    })
+    expect(full.items.map((item) => item.info.id)).toEqual(["m1", "m2"])
+  })
+})
+
+describe("boundMessageParts", () => {
+  const parts = Array.from({ length: 10 }, (_, index) => ({ id: `p${index}`, text: `${index}` }))
+
+  it("keeps the newest parts up to the count limit", () => {
+    expect(boundMessageParts(parts, { maxParts: 3, maxCharacters: Number.POSITIVE_INFINITY })).toEqual({
+      parts: parts.slice(-3),
+      omitted: 7,
+    })
+  })
+
+  it("stops before the first older part that exceeds the character budget", () => {
+    const sized = [
+      { id: "old", text: "x".repeat(100) },
+      { id: "new", text: "y".repeat(20) },
+    ]
+    const newestSize = JSON.stringify(sized[1]).length
+    const bounded = boundMessageParts(sized, { maxParts: 10, maxCharacters: newestSize })
+    expect(bounded).toEqual({ parts: [sized[1]], omitted: 1 })
+  })
+
+  it("omits every part when even the newest exceeds the character budget", () => {
+    const bounded = boundMessageParts(parts, { maxParts: 10, maxCharacters: 1 })
+    expect(bounded).toEqual({ parts: [], omitted: parts.length })
+  })
+
+  it("returns all parts without an omission count within both limits", () => {
+    expect(boundMessageParts(parts, { maxParts: 10, maxCharacters: 100_000 })).toEqual({ parts, omitted: 0 })
+  })
+
+  it("measures transformed parts so stripped metadata cannot hide a large edit", () => {
+    const raw = [
+      { id: "old", before: "x".repeat(100_000) },
+      { id: "new", before: "y".repeat(100_000) },
+    ]
+    const bounded = boundMessageParts(raw, {
+      maxCharacters: 100,
+      transform: (part) => ({ id: part.id }),
+    })
+
+    expect(bounded).toEqual({ parts: [{ id: "old" }, { id: "new" }], omitted: 0 })
+  })
+})
+
+describe("fetchMessageJSON", () => {
+  it("requests the complete message from its owning session and formats the result", async () => {
+    let request: Record<string, unknown> | undefined
+    const full = { info: { id: "m1" }, parts: [{ id: "p1", text: "complete" }] }
+    const client = {
+      session: {
+        message: async (params: Record<string, unknown>, options: Record<string, unknown>) => {
+          request = { params, options }
+          return { data: full }
+        },
+      },
+    }
+
+    const content = await fetchMessageJSON(client as never, {
+      sessionID: "s1",
+      messageID: "m1",
+      workspaceDir: "/repo",
+    })
+
+    expect(request).toEqual({
+      params: { sessionID: "s1", messageID: "m1", directory: "/repo" },
+      options: { throwOnError: true },
+    })
+    expect(content).toBe(JSON.stringify(full, null, 2))
   })
 })

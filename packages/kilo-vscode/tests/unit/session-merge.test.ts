@@ -19,6 +19,13 @@ describe("cost reconciliation", () => {
     expect(mergeMessages(current, incoming, "reconcile").at(0)?.cost).toBe(0.3)
   })
 
+  it("applies a changed omitted-part count even when retained parts are unchanged", () => {
+    const current = [{ ...msg(0.3), partsTruncated: 4 }]
+    const incoming = [{ ...msg(0.3), partsTruncated: 2 }]
+    expect(sameReconcileShape(current, incoming, () => undefined)).toBe(false)
+    expect(mergeMessages(current, incoming, "reconcile").at(0)?.partsTruncated).toBe(2)
+  })
+
   it("skips an unchanged snapshot", () => {
     expect(sameReconcileShape([msg(0.3)], [msg(0.3)], () => undefined)).toBe(true)
   })

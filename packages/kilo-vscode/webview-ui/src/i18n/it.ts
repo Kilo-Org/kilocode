@@ -1510,6 +1510,11 @@ export const dict = {
     "Scegli dove aprire i link web dalle chat di Kilo. Richiede il Browser integrato.",
   "settings.experimental.browserLinks.external": "Browser di sistema",
   "settings.experimental.browserLinks.integrated": "Browser integrato",
+  "chat.message.large": "Messaggio grande: {{count}} parti omesse dalla chat.",
+  "chat.message.openFull": "Apri messaggio completo",
+  "chat.search.contentLimited": "I risultati escludono il contenuto omesso dei messaggi grandi",
+  "chat.search.moreHistory": "Sono disponibili messaggi precedenti",
+  "chat.search.noResultsLoaded": "Nessun risultato nei messaggi caricati",
   "chat.search.searchingHistory": "Ricerca nei messaggi precedenti…",
   "browserTab.noSession":
     "Apri il browser da una sessione per visualizzare in anteprima un'applicazione locale o una pagina HTTPS pubblica.",

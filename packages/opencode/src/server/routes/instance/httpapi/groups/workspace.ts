@@ -27,6 +27,20 @@ export class ApiWorkspaceWarpError extends Schema.ErrorClass<ApiWorkspaceWarpErr
   { httpApiStatus: 400 },
 ) {}
 
+// kilocode_change start
+export class ApiWorkspaceWarpConflictError extends Schema.ErrorClass<ApiWorkspaceWarpConflictError>(
+  "WorkspaceWarpConflictError",
+)(
+  {
+    name: Schema.Literal("WorkspaceWarpConflictError"),
+    data: Schema.Struct({
+      message: Schema.String,
+    }),
+  },
+  { httpApiStatus: 409 },
+) {}
+// kilocode_change end
+
 export class ApiWorkspaceCreateError extends Schema.ErrorClass<ApiWorkspaceCreateError>("WorkspaceCreateError")(
   {
     name: Schema.Literal("WorkspaceCreateError"),
@@ -118,7 +132,7 @@ export const WorkspaceApi = HttpApi.make("workspace")
           query: WorkspaceRoutingQuery,
           payload: WarpPayload,
           success: described(HttpApiSchema.NoContent, "Session warped"),
-          error: [ApiWorkspaceWarpError, ApiVcsApplyError, ApiNotFoundError],
+          error: [ApiWorkspaceWarpError, ApiWorkspaceWarpConflictError, ApiVcsApplyError, ApiNotFoundError], // kilocode_change
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "experimental.workspace.warp",

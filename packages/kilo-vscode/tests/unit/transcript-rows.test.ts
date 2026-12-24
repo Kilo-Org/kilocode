@@ -70,6 +70,32 @@ describe("transcriptRows", () => {
     expect(rows.filter((row) => row.type === "assistant").map((row) => row.parts.length)).toEqual([3, 3, 1, 0])
   })
 
+  it("attaches omitted part counts to user rows and the first assistant chunk only", () => {
+    const u1 = user("u1", { partsTruncated: 10 })
+    const a1 = assistant("a1", "u1", { partsTruncated: 20 })
+    const rows = transcriptRows(
+      messageTurns([u1, a1]),
+      lookup({ u1: [part("up1", "u1")], a1: Array.from({ length: 7 }, (_, i) => part(`p${i}`, "a1")) }),
+      { size: 3 },
+    )
+
+    const omitted = (row: (typeof rows)[number]) => ("omittedParts" in row ? row.omittedParts : undefined)
+    expect(rows.filter((row) => row.type === "user").map(omitted)).toEqual([10])
+    expect(rows.filter((row) => row.type === "assistant").map(omitted)).toEqual([20, undefined, undefined])
+  })
+
+  it("keeps the omission notice on an assistant message with no retained parts", () => {
+    const u1 = user("u1")
+    const a1 = assistant("a1", "u1", { partsTruncated: 30 })
+    const rows = transcriptRows(messageTurns([u1, a1]), lookup({}))
+
+    expect(
+      rows
+        .filter((row) => row.type === "assistant")
+        .map((row) => ("omittedParts" in row ? row.omittedParts : undefined)),
+    ).toEqual([30])
+  })
+
   it("omits synthetic users for partial turns and carries row metadata", () => {
     const a1 = assistant("a1", "u1")
     const rows = transcriptRows(messageTurns([a1]), lookup({ a1: [part("p1", "a1")] }), {
@@ -277,6 +303,21 @@ describe("transcriptRows", () => {
     const live = transcriptRows(messageTurns([u1, a1]), lookup({ a1: [changed] }), { live: new Set(["u1"]) }, second)
     expect(live[0]).not.toBe(second[0])
     expect(live[1]).not.toBe(second[1])
+  })
+
+  it("replaces reused rows when only the omitted-part count changes", () => {
+    const u1 = user("u1", { partsTruncated: 10 })
+    const a1 = assistant("a1", "u1", { partsTruncated: 20 })
+    const first = transcriptRows(messageTurns([u1, a1]), lookup({ a1: [part("p1", "a1")] }))
+
+    u1.partsTruncated = 11
+    a1.partsTruncated = 21
+    const second = transcriptRows(messageTurns([u1, a1]), lookup({ a1: [part("p1", "a1")] }), {}, first)
+
+    expect(second[0]).not.toBe(first[0])
+    expect(second[0]).toMatchObject({ omittedParts: 11 })
+    expect(second[1]).not.toBe(first[1])
+    expect(second[1]).toMatchObject({ omittedParts: 21 })
   })
 
   it("attaches finish time and duration to the row that carries the copy part", () => {

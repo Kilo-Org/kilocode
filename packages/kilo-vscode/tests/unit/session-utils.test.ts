@@ -18,11 +18,13 @@ import {
   buildFamilyLabelsFromTools,
   buildCostBreakdown,
   buildSessionToolParts,
+  hasMessagePartSnapshot,
   collapseCostBreakdown,
   childID,
   removeSessionToolPart,
   removeSessionToolPartsForMessage,
   upsertSessionToolPart,
+  upsertSessionToolPartInPlace,
   recentSessions,
   optimistic,
   revertPromptState,
@@ -511,6 +513,13 @@ describe("session tool indexes", () => {
     expect(tools.map((part) => part.messageID)).toEqual(["a1", "a2"])
   })
 
+  it("rebuilds for explicit part snapshots but not metadata-only message updates", () => {
+    expect(hasMessagePartSnapshot({})).toBe(false)
+    expect(hasMessagePartSnapshot({ parts: undefined })).toBe(false)
+    expect(hasMessagePartSnapshot({ parts: [] })).toBe(true)
+    expect(hasMessagePartSnapshot({ parts: [textPart("t1")] })).toBe(true)
+  })
+
   it("uses a lookup so stashed loaded parts can feed the index", () => {
     const messages = [indexMsg("a1", "assistant")]
     const parts: Record<string, Part[]> = { a1: [toolPart("websearch") as ToolPart, textPart("t1")] }
@@ -526,6 +535,33 @@ describe("session tool indexes", () => {
     const text = upsertSessionToolPart(updated, textPart("t1"), { id: "m1", sessionID: "s1" })
     expect(text).toHaveLength(1)
     expect((text[0]!.state as { title?: string }).title).toBe("new")
+  })
+
+  it("replaces an in-place tool snapshot without retaining obsolete fields", () => {
+    const tools = [
+      {
+        ...toolPart("edit"),
+        id: "p1",
+        obsolete: true,
+        state: {
+          status: "completed",
+          input: {},
+          metadata: { filediff: { patch: "stale" } },
+        },
+      } as ToolPart,
+    ]
+    const next = {
+      ...toolPart("edit"),
+      id: "p1",
+      state: { status: "completed", input: {}, metadata: {} },
+    } as ToolPart
+
+    upsertSessionToolPartInPlace(tools, next)
+
+    expect(tools).toHaveLength(1)
+    expect(tools[0]).toEqual(next)
+    expect(tools[0]).not.toHaveProperty("obsolete")
+    expect((tools[0]!.state as { metadata: unknown }).metadata).toEqual({})
   })
 
   it("removes indexed tools by part or message", () => {

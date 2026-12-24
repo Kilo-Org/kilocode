@@ -8,6 +8,7 @@ import { InstanceHttpApi } from "../api"
 import { notFound } from "../errors"
 import { ApiVcsApplyError } from "../groups/instance"
 import { ApiWorkspaceCreateError, ApiWorkspaceWarpError, CreatePayload, WarpPayload } from "../groups/workspace"
+import { ApiWorkspaceWarpConflictError } from "../groups/workspace" // kilocode_change
 
 export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspace", (handlers) =>
   Effect.gen(function* () {
@@ -71,6 +72,14 @@ export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspac
         .pipe(
           Effect.mapError((error) => {
             if (error instanceof Workspace.WorkspaceNotFoundError) return notFound(error.message)
+            // kilocode_change start
+            if (error instanceof Workspace.SessionWarpHttpError && error.status === 409) {
+              return new ApiWorkspaceWarpConflictError({
+                name: "WorkspaceWarpConflictError",
+                data: { message: error.message },
+              })
+            }
+            // kilocode_change end
             if (error instanceof Vcs.PatchApplyError) {
               return new ApiVcsApplyError({
                 name: "VcsApplyError",
