@@ -232,11 +232,13 @@ sealed class ChatEventDto {
         val sessionID: String,
     ) : ChatEventDto()
 
+    /** [error] is the public, sanitized failure detail Cloud attaches to a failed turn close. */
     @Serializable
     @SerialName("session.turn.close")
     data class TurnClose(
         val sessionID: String,
         val reason: String,
+        val error: String? = null,
     ) : ChatEventDto()
 
     @Serializable

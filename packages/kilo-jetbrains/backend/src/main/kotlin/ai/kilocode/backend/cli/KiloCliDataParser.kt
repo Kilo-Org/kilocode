@@ -231,7 +231,7 @@ object KiloCliDataParser {
             "session.turn.close" -> {
                 val sid = props.str("sessionID") ?: return null
                 val reason = props.str("reason") ?: "completed"
-                ChatEventDto.TurnClose(sid, reason)
+                ChatEventDto.TurnClose(sid, reason, parseTurnCloseError(props["error"]))
             }
 
             "session.created" -> {
@@ -2215,6 +2215,41 @@ private fun JsonObject?.permissionDiffs(path: String?): List<PermissionFileDiffD
 // JsonObject convenience extensions
 private fun JsonObject.str(key: String): String? =
     this[key]?.jsonPrimitive?.contentOrNull
+
+private fun JsonObject.stringValue(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+// Public failure details only: Cloud sends a sanitized string; a local runtime may send a
+// structured error, in which case only its message crosses. Traces, raw payloads, URLs, and
+// credential-shaped text are dropped so nothing sensitive reaches the outcome footer.
+private const val TURN_CLOSE_ERROR_MAX = 500
+private val TURN_CLOSE_RAW = Regex("""^\s*(?:[\[{}]|<html|<!doctype)""", RegexOption.IGNORE_CASE)
+private val TURN_CLOSE_TRACE = Regex("""(?i)(?:\bat\s+[\w.$<>/-]+\([^)]*:\d+\)|\btraceback\b)""")
+private val TURN_CLOSE_URL = Regex("""(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.)""")
+private val TURN_CLOSE_SECRET = Regex(
+    """(?i)(?:\bbearer\s+[a-z0-9._~+/-]{16,}=*|\b(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|token|secret|password|passwd|credential|authorization)\b\s*[:=]\s*\S+|\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs]|eyJ)[-_A-Za-z0-9.]{8,}|\bAKIA[0-9A-Z]{16}\b)""",
+)
+
+private fun parseTurnCloseError(raw: JsonElement?): String? {
+    val text = when (raw) {
+        is JsonPrimitive -> raw.takeIf { it.isString }?.contentOrNull
+        is JsonObject -> raw.stringValue("message")
+            ?: raw["data"].obj()?.stringValue("message")
+            ?: raw["error"].obj()?.stringValue("message")
+        else -> null
+    }?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return text.takeIf(::safeTurnCloseError)
+}
+
+private fun safeTurnCloseError(text: String): Boolean =
+    text.length <= TURN_CLOSE_ERROR_MAX &&
+        '\n' !in text &&
+        '\r' !in text &&
+        '\t' !in text &&
+        !TURN_CLOSE_RAW.containsMatchIn(text) &&
+        !TURN_CLOSE_TRACE.containsMatchIn(text) &&
+        !TURN_CLOSE_URL.containsMatchIn(text) &&
+        !TURN_CLOSE_SECRET.containsMatchIn(text)
 
 private fun JsonObject.num(key: String): Double? =
     this[key]?.jsonPrimitive?.doubleOrNull

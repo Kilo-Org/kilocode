@@ -112,6 +112,61 @@ class SessionOutcomeViewTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test showOutcome failed renders concrete detail instead of generic description`() {
+        edt {
+            var retries = 0
+            val view = SessionOutcomeView(retry = { retries++ })
+            view.showOutcome(Outcome.FAILED, detail = "Model catalog request failed")
+
+            assertTrue(view.isVisible)
+            assertNotNull(findText(view, KiloBundle.message("session.outcome.failed.title")))
+            assertNotNull(findText(view, "Model catalog request failed"))
+            assertNotNull(errorScroll(view, "Model catalog request failed"))
+            assertNull(findText(view, KiloBundle.message("session.outcome.failed.description")))
+            retryButton(view)!!.doClick()
+            assertEquals(1, retries)
+        }
+    }
+
+    fun `test showOutcome failed with blank detail keeps generic fallback`() {
+        edt {
+            val view = SessionOutcomeView()
+            view.showOutcome(Outcome.FAILED, detail = "   ")
+
+            assertNotNull(findText(view, KiloBundle.message("session.outcome.failed.description")))
+            assertNull(findErrorScroll(view, "   "))
+        }
+    }
+
+    fun `test showOutcome failed without detail clears stale error content`() {
+        edt {
+            val view = SessionOutcomeView()
+            view.showError("Provider balance is too low", "APIError")
+            view.showOutcome(Outcome.FAILED)
+
+            assertNull(findText(view, "Provider balance is too low"))
+            assertNull(findErrorScroll(view, "Provider balance is too low"))
+            assertNotNull(findText(view, KiloBundle.message("session.outcome.failed.description")))
+        }
+    }
+
+    fun `test showOutcome failure detail clears when outcome or retry changes`() {
+        edt {
+            val view = SessionOutcomeView(retry = {})
+            view.showOutcome(Outcome.FAILED, detail = "Model catalog request failed")
+            assertNotNull(findText(view, "Model catalog request failed"))
+
+            view.showOutcome(Outcome.INTERRUPTED)
+            assertNull(findText(view, "Model catalog request failed"))
+            assertNull(findErrorScroll(view, "Model catalog request failed"))
+
+            view.showOutcome(Outcome.FAILED, detail = "Model catalog request failed")
+            view.showRetry()
+            assertNull(findText(view, "Model catalog request failed"))
+            assertNull(findErrorScroll(view, "Model catalog request failed"))
+        }
+    }
+
     fun `test showOutcome removes stale error content`() {
         edt {
             val view = SessionOutcomeView()

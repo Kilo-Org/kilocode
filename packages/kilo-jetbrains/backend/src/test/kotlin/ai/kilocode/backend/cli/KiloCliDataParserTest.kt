@@ -751,6 +751,72 @@ class KiloCliDataParserTest {
             assertTrue(result is ChatEventDto.TurnClose)
             assertEquals("ses_1", result.sessionID)
             assertEquals("completed", result.reason)
+            assertNull(result.error)
+        }
+
+        @Test
+        fun `parseChatEvent - turn close carries public error detail`() {
+            val props = """{"sessionID":"ses_1","reason":"error","error":"  Model catalog request failed  "}"""
+            val data = """{"type":"session.turn.close","properties":$props}"""
+            val expected = ChatEventDto.TurnClose("ses_1", "error", "Model catalog request failed")
+
+            assertEquals(expected, KiloCliDataParser.parseChatEvent("session.turn.close", data))
+            assertEquals(
+                expected,
+                KiloCliDataParser.parseChatEvent(
+                    "session.turn.close",
+                    globalEvent(""""type":"session.turn.close","properties":$props"""),
+                ),
+            )
+            assertEquals(listOf(expected), KiloCliDataParser.ChatEventNormalizer().parse("session.turn.close", data))
+        }
+
+        @Test
+        fun `parseChatEvent - turn close extracts structured error message only`() {
+            val errors = listOf(
+                """{"name":"APIError","message":"Model catalog request failed","data":{"statusCode":502,"responseBody":"{\"secret\":\"raw\"}","url":"https://provider.example/v1"}}""",
+                """{"name":"APIError","data":{"message":"Model catalog request failed","responseBody":"raw"}}""",
+                """{"error":{"message":"Model catalog request failed","response_body":"raw"}}""",
+            )
+
+            for (error in errors) {
+                val data = globalEvent(
+                    """"type":"session.turn.close","properties":{"sessionID":"ses_1","reason":"error","error":$error}""",
+                )
+                val result = KiloCliDataParser.parseChatEvent("session.turn.close", data) as ChatEventDto.TurnClose
+                assertEquals("Model catalog request failed", result.error)
+            }
+        }
+
+        @Test
+        fun `parseChatEvent - turn close ignores blank malformed and unsafe error details`() {
+            val details = listOf(
+                "\"\"",
+                "\"   \"",
+                "500",
+                "true",
+                "[]",
+                "{}",
+                """{"message":42}""",
+                """{"data":{}}""",
+                "\"APIError: failed\\n    at foo.bar(Baz.kt:1)\"",
+                "\"Request failed at com.example.Client.send(Client.kt:42)\"",
+                "\"Traceback (most recent call last): boom\"",
+                "\"<html><body>provider failed</body></html>\"",
+                "\"{\\\"error\\\":\\\"raw\\\"}\"",
+                "\"See https://api.example.com/v1 for details\"",
+                "\"Authorization: Bearer abcdefghijklmnopqrstuvwxyz\"",
+                "\"api_key=sk-abcdefghijklmnop\"",
+                "\"sk-abcdefghijklmnopqrstuvwxyz\"",
+            )
+
+            for (detail in details) {
+                val data = globalEvent(
+                    """"type":"session.turn.close","properties":{"sessionID":"ses_1","reason":"error","error":$detail}""",
+                )
+                val result = KiloCliDataParser.parseChatEvent("session.turn.close", data) as ChatEventDto.TurnClose
+                assertNull(result.error, "Expected detail to be dropped: $detail")
+            }
         }
 
         @Test

@@ -345,10 +345,11 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         val item = panelWithRetry { true }
         model.upsertMessage(msg("u1", "user").copy(error = failure("Cloud capacity unavailable")))
         model.setTerminal(ChatEventDto.MessageTerminal("ses", "u1", "failed", "sent", true))
-        model.setState(SessionState.TurnEnded(Outcome.FAILED))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "Model catalog request failed"))
 
         assertEquals("Cloud capacity unavailable", cards(item, "u1").single().text())
         val outcome = find<SessionOutcomeView>(item)!!
+        assertNull(text(outcome, "Model catalog request failed"))
         assertNull(text(outcome, KiloBundle.message("session.outcome.failed.description")))
         assertNotNull(button(outcome, KiloBundle.message("session.outcome.retry")))
     }
@@ -485,6 +486,57 @@ class SessionMessageListPanelTest : BasePlatformTestCase() {
         assertTrue(ov.isVisible)
         assertNull(button(ov, KiloBundle.message("session.outcome.retry")))
         assertNotNull(button(ov, KiloBundle.message("session.outcome.dismiss")))
+    }
+
+    fun `test failed outcome with detail renders concrete message when no card explains it`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("u1", "user"))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "Model catalog request failed"))
+
+        val ov = find<SessionOutcomeView>(item)!!
+        assertTrue(ov.isVisible)
+        assertNotNull(text(ov, "Model catalog request failed"))
+        assertNull(text(ov, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(ov, KiloBundle.message("session.outcome.retry")))
+        assertEquals("Model catalog request failed", item.stateMessage())
+    }
+
+    fun `test failed outcome with detail keeps compact footer when assistant card explains it`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("a1", "assistant").copy(error = failure("Provider overloaded")))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "Model catalog request failed"))
+
+        val ov = find<SessionOutcomeView>(item)!!
+        assertEquals("Provider overloaded", cards(item, "a1").single().text())
+        assertNull(text(ov, "Model catalog request failed"))
+        assertNull(text(ov, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(ov, KiloBundle.message("session.outcome.retry")))
+    }
+
+    fun `test failed outcome with detail keeps compact footer when message terminal explains it`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("u1", "user"))
+        model.setTerminal(ChatEventDto.MessageTerminal("ses", "u1", "failed", "sent", true))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "Model catalog request failed"))
+
+        val ov = find<SessionOutcomeView>(item)!!
+        assertEquals(
+            KiloBundle.message("session.cloud.message.failed"),
+            cards(item, "u1").single().text(),
+        )
+        assertNull(text(ov, "Model catalog request failed"))
+        assertNull(text(ov, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(ov, KiloBundle.message("session.outcome.retry")))
+    }
+
+    fun `test failed outcome with blank detail keeps generic fallback`() {
+        val item = panelWithRetry { true }
+        model.upsertMessage(msg("u1", "user"))
+        model.setState(SessionState.TurnEnded(Outcome.FAILED, detail = "   "))
+
+        val ov = find<SessionOutcomeView>(item)!!
+        assertNotNull(text(ov, KiloBundle.message("session.outcome.failed.description")))
+        assertNotNull(button(ov, KiloBundle.message("session.outcome.retry")))
     }
 
     fun `test generic failed close drops its description when the card explains the turn`() {
