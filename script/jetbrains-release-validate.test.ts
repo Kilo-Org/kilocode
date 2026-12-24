@@ -685,7 +685,7 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
     await expectRejects(checker("forbidden"), "HTTP 403")
   })
 
-  test("accepts active membership in either configured review team", async () => {
+  test("resolves active and inactive membership across configured review teams", async () => {
     const paths: string[] = []
     const server = Bun.serve({
       port: 0,
@@ -697,6 +697,15 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
         }
         if (path === "/orgs/Kilo-Org/teams/engineering/memberships/eng-only") {
           return Response.json({ state: "active", role: "member" })
+        }
+        if (path === "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/pending-then-active") {
+          return Response.json({ state: "pending", role: "member" })
+        }
+        if (path === "/orgs/Kilo-Org/teams/engineering/memberships/pending-then-active") {
+          return Response.json({ state: "active", role: "member" })
+        }
+        if (path === "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/pending-only") {
+          return Response.json({ state: "pending", role: "member" })
         }
         return new Response("not found", { status: 404 })
       },
@@ -721,6 +730,18 @@ describe("GitHub API helpers (retryable & non-retryable)", () => {
       "/orgs/Kilo-Org/teams/engineering/memberships/eng-only",
     ])
     expect(await checker("outsider")).toEqual({ kind: "not_member" })
+    paths.length = 0
+    expect(await checker("pending-then-active")).toEqual({ kind: "active" })
+    expect(paths).toEqual([
+      "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/pending-then-active",
+      "/orgs/Kilo-Org/teams/engineering/memberships/pending-then-active",
+    ])
+    paths.length = 0
+    expect(await checker("pending-only")).toEqual({ kind: "inactive", state: "pending" })
+    expect(paths).toEqual([
+      "/orgs/Kilo-Org/teams/cloud-codeowners/memberships/pending-only",
+      "/orgs/Kilo-Org/teams/engineering/memberships/pending-only",
+    ])
   })
 
   test("paginates both PR commits and reviews via Link headers and parses verification/parents", async () => {
