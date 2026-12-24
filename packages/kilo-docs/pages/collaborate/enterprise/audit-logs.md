@@ -7,7 +7,7 @@ description: "Track and audit team activity"
 
 Audit Logs are an Enterprise feature. They record key actions that occur in the management of your Kilo seats, including user logins, adding or removing models, providers, and modes, and role changes.
 
-On the web **Audit Logs** page, only **Owners** can view and filter logs. In the [mobile app](/docs/code-with-ai/platforms/mobile#organization-management) and through the audit logs API, **Owners**, **Admins**, and **Billing Managers** can read logs read-only.
+Audit logs are available only to **Owners** on Enterprise plans. On the web **Audit Logs** page, Owners can view and filter logs. In the [mobile app](/docs/code-with-ai/platforms/mobile#organization-management) and through the audit logs API, Owners can read logs read-only.
 
 ## Viewing Audit Logs
 
