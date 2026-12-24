@@ -2384,11 +2384,12 @@ class SessionController(
                 if (current is SessionState.Error && event.reason != "completed") return
                 val finish = model.messages().lastOrNull { it.info.role == "assistant" }?.info?.finish
                 val ended = if (current is SessionState.Error) null else TurnOutcome.classify(event.reason, finish)
+                val detail = event.error?.trim()?.takeIf { it.isNotEmpty() && ended == Outcome.FAILED }
                 if (event.reason == "completed") {
                     capture("Task Completed", sessionProps(event.sessionID) + mapOf("finish" to (finish ?: "none")))
                 }
                 when {
-                    ended != null -> model.setState(SessionState.TurnEnded(ended, finish))
+                    ended != null -> model.setState(SessionState.TurnEnded(ended, finish, detail))
                     event.reason == "completed" -> {
                         model.setState(SessionState.Idle)
                     }
@@ -3789,7 +3790,10 @@ class SessionController(
                 out.add("[error]")
                 out.add("[${state.message}]")
             }
-            is SessionState.TurnEnded -> out.add("[${state.outcome.name.lowercase()}]")
+            is SessionState.TurnEnded -> {
+                out.add("[${state.outcome.name.lowercase()}]")
+                state.detail?.takeIf { it.isNotBlank() }?.let { out.add("[$it]") }
+            }
             is SessionState.LoginRequired -> {
                 out.add("[login-required]")
                 out.add("[${state.message}]")

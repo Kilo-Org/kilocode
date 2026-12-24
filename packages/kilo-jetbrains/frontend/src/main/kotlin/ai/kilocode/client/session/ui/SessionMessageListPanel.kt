@@ -424,7 +424,10 @@ class SessionMessageListPanel(
     fun stateMessage(): String? = when (val state = model.state) {
         is SessionState.Busy -> state.text
         is SessionState.Error -> state.message
-        is SessionState.TurnEnded -> state.finish ?: state.outcome.name
+        is SessionState.TurnEnded ->
+            state.detail?.takeIf { state.outcome == Outcome.FAILED && it.isNotBlank() }
+                ?: state.finish
+                ?: state.outcome.name
         is SessionState.Retry -> state.message
         is SessionState.Offline -> state.message
         is SessionState.LoginRequired -> state.message
@@ -773,10 +776,11 @@ class SessionMessageListPanel(
                 question?.hideView()
                 permission?.hideView()
                 login?.hideView()
-                // A failed turn close carries no message of its own; when the tail message explains
-                // itself the generic "stopped with an error" line is noise next to that card.
+                // A failed turn close carries the public failure detail; when the tail message
+                // already explains the failure the footer keeps only Retry, otherwise it prints the
+                // detail or the generic fallback.
                 if (state.outcome == Outcome.FAILED && explained() != null) outcome?.showRetry()
-                else outcome?.showOutcome(state.outcome, state.finish)
+                else outcome?.showOutcome(state.outcome, state.finish, state.detail)
             }
             else -> {
                 setHiddenQuestionTool(null)

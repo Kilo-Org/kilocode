@@ -380,7 +380,8 @@ class SessionRetryTest : SessionControllerTestBase() {
         unanswered()
         val m = controller("ses_test")
         flush()
-        emit(ChatEventDto.TurnClose("ses_test", "error"))
+        emit(ChatEventDto.TurnClose("ses_test", "error", "Model catalog request failed"))
+        assertEquals("Model catalog request failed", (m.model.state as SessionState.TurnEnded).detail)
 
         // Switch off the model that could not authenticate, then raise its effort.
         edt { m.selectModel("kilo", "gpt-5") }

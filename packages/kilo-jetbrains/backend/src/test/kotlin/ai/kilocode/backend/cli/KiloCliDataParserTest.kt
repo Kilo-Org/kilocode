@@ -751,6 +751,114 @@ class KiloCliDataParserTest {
             assertTrue(result is ChatEventDto.TurnClose)
             assertEquals("ses_1", result.sessionID)
             assertEquals("completed", result.reason)
+            assertNull(result.error)
+        }
+
+        @Test
+        fun `parseChatEvent - turn close carries public error detail`() {
+            val props = """{"sessionID":"ses_1","reason":"error","error":"  Model catalog request failed  "}"""
+            val data = """{"type":"session.turn.close","properties":$props}"""
+            val expected = ChatEventDto.TurnClose("ses_1", "error", "Model catalog request failed")
+
+            assertEquals(expected, KiloCliDataParser.parseChatEvent("session.turn.close", data))
+            assertEquals(
+                expected,
+                KiloCliDataParser.parseChatEvent(
+                    "session.turn.close",
+                    globalEvent(""""type":"session.turn.close","properties":$props"""),
+                ),
+            )
+            assertEquals(listOf(expected), KiloCliDataParser.ChatEventNormalizer().parse("session.turn.close", data))
+        }
+
+        @Test
+        fun `parseChatEvent - turn close extracts structured error message only`() {
+            val errors = listOf(
+                """{"name":"APIError","message":"Model catalog request failed","data":{"statusCode":502,"responseBody":"{\"secret\":\"raw\"}","url":"https://provider.example/v1"}}""" to
+                    "Model catalog request failed",
+                """{"name":"APIError","data":{"message":"Model catalog request failed","responseBody":"raw"}}""" to
+                    "Model catalog request failed",
+                """{"error":{"message":"Model catalog request failed","response_body":"raw"}}""" to
+                    "Model catalog request failed",
+                """{"message":"   ","data":{"message":"Model catalog request failed"}}""" to
+                    "Model catalog request failed",
+                """{"message":"","error":{"message":"Nested failure message"}}""" to
+                    "Nested failure message",
+            )
+
+            for ((error, expected) in errors) {
+                val data = globalEvent(
+                    """"type":"session.turn.close","properties":{"sessionID":"ses_1","reason":"error","error":$error}""",
+                )
+                val result = KiloCliDataParser.parseChatEvent("session.turn.close", data) as ChatEventDto.TurnClose
+                assertEquals(expected, result.error)
+            }
+        }
+
+        @Test
+        fun `parseChatEvent - turn close ignores blank malformed and unsafe error details`() {
+            val details = listOf(
+                "\"\"",
+                "\"   \"",
+                "500",
+                "true",
+                "[]",
+                "{}",
+                """{"message":42}""",
+                """{"data":{}}""",
+                """{"message":"   ","data":{}}""",
+                "\"APIError: failed\\n    at foo.bar(Baz.kt:1)\"",
+                "\"L\u2028at /app/x.js:10\"",
+                "\"L\u2029at /app/x.js:10\"",
+                "\"L\\u000bnext\"",
+                "\"L\\u001bnext\"",
+                "\"L\\u0000next\"",
+                "\"Request failed at com.example.Client.send(Client.kt:42)\"",
+                "\"Request failed at async foo (/app/x.js:10:5)\"",
+                "\"Request failed at /app/x.js:10:5\"",
+                "\"Request failed at <anonymous>:1:1\"",
+                "\"Traceback (most recent call last): boom\"",
+                "\"<html><body>provider failed</body></html>\"",
+                "\"Error: {\\\"secret\\\":\\\"value\\\"}\"",
+                "\"{\\\"error\\\":\\\"raw\\\"}\"",
+                "\"See https://api.example.com/v1 for details\"",
+                "\"Authorization: Bearer abcdefghijklmnopqrstuvwxyz\"",
+                "\"api_key=sk-abcdefghijklmnop\"",
+                "\"api_key: \\\"abc123\\\"\"",
+                "\"\\\"api_key\\\": \\\"abc123\\\"\"",
+                "\"client_secret=abcd1234\"",
+                "\"OPENAI_API_KEY=abc123def456\"",
+                "\"sk-abcdefghijklmnopqrstuvwxyz\"",
+            )
+
+            for (detail in details) {
+                val data = globalEvent(
+                    """"type":"session.turn.close","properties":{"sessionID":"ses_1","reason":"error","error":$detail}""",
+                )
+                val result = KiloCliDataParser.parseChatEvent("session.turn.close", data) as ChatEventDto.TurnClose
+                assertNull(result.error, "Expected detail to be dropped: $detail")
+            }
+        }
+
+        @Test
+        fun `parseChatEvent - turn close keeps ordinary bracketed and token wording`() {
+            val details = listOf(
+                "[429] Too many requests",
+                "[timeout] Model request timed out",
+                "pkg-config failed: missing library",
+                "sklearn.metrics import failed",
+                "Invalid token: expired",
+                "Error code 429: too many requests",
+            )
+
+            for (detail in details) {
+                val encoded = JsonPrimitive(detail).toString()
+                val data = globalEvent(
+                    """"type":"session.turn.close","properties":{"sessionID":"ses_1","reason":"error","error":$encoded}""",
+                )
+                val result = KiloCliDataParser.parseChatEvent("session.turn.close", data) as ChatEventDto.TurnClose
+                assertEquals(detail, result.error)
+            }
         }
 
         @Test
