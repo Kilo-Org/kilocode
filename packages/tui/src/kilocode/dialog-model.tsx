@@ -15,6 +15,18 @@ import { buildModelPickerOptions, gatewayModel, KILO_PROVIDER_ID } from "./model
 
 type Ref = { providerID: string; modelID: string }
 
+/**
+ * Whether the Kilo Gateway lists models. Signed-out users then get the full picker instead of the free-model one:
+ * seeing the paid models is how they find a reason to sign in (a product decision, `migration-tracking/principles.md`).
+ */
+export function createKiloListed() {
+  const data = useData()
+  const location = useLocation()
+  return createMemo(() =>
+    (data.location.model.list(location.ref) ?? []).some((model) => model.providerID === KILO_PROVIDER_ID),
+  )
+}
+
 export function createKiloModelPicker(input: {
   integrationID?: string
   query: Accessor<string>

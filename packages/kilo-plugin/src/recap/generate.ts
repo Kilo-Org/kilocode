@@ -1,5 +1,6 @@
 export * as RecapGenerate from "./generate"
 
+import type { Session } from "@opencode/schema/session"
 import type { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import type { Model } from "@opencode/schema/model"
 import type { SessionMessage } from "@opencode/schema/session-message"
@@ -37,6 +38,7 @@ export interface Runtime {
   readonly text: (input: {
     readonly prompt: string
     readonly system: string
+    readonly sessionID: Session.ID
     readonly model?: Model.Ref
   }) => Effect.Effect<string, unknown>
 }
@@ -231,6 +233,7 @@ export function clean(raw: string) {
 
 export const generate = Effect.fn("RecapGenerate.generate")(function* (
   input: {
+    readonly sessionID: Session.ID
     readonly messages: ReadonlyArray<SessionMessage.Info>
     readonly sessionModel?: Model.Ref
     readonly timeout?: Duration.Duration
@@ -243,6 +246,7 @@ export const generate = Effect.fn("RecapGenerate.generate")(function* (
   const text = yield* runtime
     .text({
       system: PROMPT,
+      sessionID: input.sessionID,
       prompt: `Recent session conversation (oldest to newest):\n\n${transcript}`,
       ...(model ? { model } : {}),
     })

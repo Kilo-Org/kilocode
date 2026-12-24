@@ -41,3 +41,9 @@ Every client (VS Code, JetBrains, Kilo Desktop, other consumers) is a new packag
 ## 5. Behavioral reference
 
 v1 Kilo on `main` is the behavioral reference, pinned as `fb7e96eda5409517a05948b9efaf01c53997bf6e`. The archived port (tag `kilo-v2-checkpoints-2026-09`) is a mechanism reference only: how a feature can be expressed on v2. It is never merged or copied wholesale; behavior and policy come from v1.
+
+## 6. Product decisions
+
+Deliberate product and marketing decisions. A change that reverses one needs product approval, not only a code review.
+
+- **Signed-out users see paid models.** The model list of a signed-out client is the full Kilo Gateway catalog, paid models included, in every client. The list is how a new user discovers what Kilo offers, and wanting a paid model is the reason to create an account. Do not filter it to free models or hide it until sign-in; both have happened by accident before (#9628). A new user starts on `kilo-auto/free`, wherever the picker lists it, unless they set up another provider. If their privacy settings exclude every free model, they start on a paid one and are asked to sign in; sending to one while signed out shows the sign-in prompt. The exception is a client configured for an organization, which must sign in first. As on v1, an organization's session is never sent anonymously, also not after a restart, while a personal session continues after a sign-out. The implementation is `packages/kilo-plugin/src/gateway/anonymous.ts`.

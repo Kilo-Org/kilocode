@@ -82,6 +82,7 @@ test("Start new session opens a Code session with the plan file, the handover an
   expect(result.createdModels).toEqual([{ id: "test-model", providerID: "test" }])
   expect(result.published).toEqual([nextSessionID])
   expect(result.generated[0]?.system).toBe(PlanHandover.PROMPT)
+  expect(result.generated[0]?.sessionID).toStartWith("ses_")
   expect(result.generated[0]?.prompt).toContain("User: Plan dark mode")
   expect(result.prompted).toEqual([
     {

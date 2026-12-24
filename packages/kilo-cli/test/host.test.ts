@@ -8,8 +8,8 @@ import os from "node:os"
 import path from "node:path"
 import { KiloHost } from "../src/host"
 
-// The signed-out host starts the real managed plugin but does not publish an anonymous Gateway provider.
-test("the server activates the managed Gateway without exposing an anonymous provider", async () => {
+// The signed-out host starts the real managed plugin, and publishes no Kilo provider while the Gateway is unreachable.
+test("the server activates the managed Gateway without a provider when the Gateway is unreachable", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-host-"))
   const env = {
     HOME: directory,
@@ -17,6 +17,7 @@ test("the server activates the managed Gateway without exposing an anonymous pro
     USERPROFILE: directory,
     XDG_DATA_HOME: directory,
     KILO_CLI_UTS_ENVIRONMENT: "development",
+    KILO_CLI_UTS_DEV_GATEWAY: "http://127.0.0.1:1/api/v1",
   }
   const previous = Object.entries(env).map(([name]) => [name, process.env[name]] as const)
   Object.assign(process.env, env)

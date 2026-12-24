@@ -222,8 +222,9 @@ export interface Result {
 // - Team scope (`organizationID` set): reads `${aiGatewayBase}/organizations/{id}/models` (or `/api/organizations/{id}/models`
 //   on custom servers) and never falls back to public models.
 // - Personal scope (`token` set, no `organizationID`): reads `${aiGatewayBase}/models` (or `/api/openrouter/models` on
-//   custom servers); on 401 falls back to the anonymous free catalog, matching v1 (`api/models.ts:239-242`).
-// - Anonymous scope (no `token`): reads `${aiGatewayBase}/models` without `Authorization` and keeps only `isFree` models.
+//   custom servers); on 401 falls back to the anonymous catalog, matching v1 (`api/models.ts:239-242`).
+// - Anonymous scope (no `token`): reads `${aiGatewayBase}/models` without `Authorization`. Paid models stay listed on
+//   purpose (product and marketing decision): they are how signed-out users discover what an account offers.
 export function get(scope: Scope): Effect.Effect<Result, Failure> {
   return Effect.gen(function* () {
     const server = KiloServer.normalize(scope.server)
@@ -256,49 +257,44 @@ export function get(scope: Scope): Effect.Effect<Result, Failure> {
     // Decode each entry once, then partition the same list into chat and image models.
     const entries = parsed.value.data.flatMap((entry) => Option.toArray(decodeRawModel(entry)))
     return {
-      models: catalogModelsFrom(entries, !scope.token),
-      imageModels: catalogImageModelsFrom(entries, !scope.token),
+      models: catalogModelsFrom(entries),
+      imageModels: catalogImageModelsFrom(entries),
       anonymous: scope.token === undefined,
     }
   })
 }
 
 // Validates each entry individually so a single malformed model record does not drop the entire catalog.
-export function catalogModels(response: { readonly data: readonly unknown[] }, anonymous: boolean): Model[] {
-  return catalogModelsFrom(decodeEntries(response), anonymous)
+export function catalogModels(response: { readonly data: readonly unknown[] }): Model[] {
+  return catalogModelsFrom(decodeEntries(response))
 }
 
 /** The decoded rows, before the tool-capable filter, so an empty chat catalog is not mistaken for a schema failure. */
-export function catalogDecode(
-  response: { readonly data: readonly unknown[] },
-  anonymous: boolean,
-): { models: Model[]; images: Model[]; decoded: number } {
+export function catalogDecode(response: { readonly data: readonly unknown[] }): {
+  models: Model[]
+  images: Model[]
+  decoded: number
+} {
   const entries = decodeEntries(response)
-  return { models: catalogModelsFrom(entries, anonymous), images: catalogImageModelsFrom(entries, anonymous), decoded: entries.length }
+  return { models: catalogModelsFrom(entries), images: catalogImageModelsFrom(entries), decoded: entries.length }
 }
 
 // Models that output an image. A tool-capable model stays a chat model; the Gateway also serves image-only models,
 // which a chat catalog drops and image generation needs.
-export function catalogImageModels(response: { readonly data: readonly unknown[] }, anonymous = false): Model[] {
-  return catalogImageModelsFrom(decodeEntries(response), anonymous)
+export function catalogImageModels(response: { readonly data: readonly unknown[] }): Model[] {
+  return catalogImageModelsFrom(decodeEntries(response))
 }
 
 function decodeEntries(response: { readonly data: readonly unknown[] }) {
   return response.data.flatMap((entry) => Option.toArray(decodeRawModel(entry)))
 }
 
-function catalogModelsFrom(entries: readonly RawModel[], anonymous: boolean): Model[] {
-  return entries
-    .filter(supportsTools)
-    .map(toModel)
-    .filter((model) => !anonymous || model.free)
+function catalogModelsFrom(entries: readonly RawModel[]): Model[] {
+  return entries.filter(supportsTools).map(toModel)
 }
 
-function catalogImageModelsFrom(entries: readonly RawModel[], anonymous: boolean): Model[] {
-  return entries
-    .filter((model) => model.architecture?.output_modalities?.includes("image"))
-    .map(toModel)
-    .filter((model) => !anonymous || model.free)
+function catalogImageModelsFrom(entries: readonly RawModel[]): Model[] {
+  return entries.filter((model) => model.architecture?.output_modalities?.includes("image")).map(toModel)
 }
 
 // Ported from v1 `fetchKiloImageModels` (`api/models.ts:137-154`):

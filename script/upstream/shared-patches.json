@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 217,
-    "markedLines": 5386,
+    "markedLines": 5390,
     "unmarkedLines": 1242,
     "deletedFiles": 1
   },
@@ -472,7 +472,7 @@
     },
     "packages/tui/src/component/dialog-model.tsx": {
       "rung": 4,
-      "seam": "Model picker (U-E9-07, #15242): the connected picker returns the Kilo option list (Kilo Gateway order from `recommendedIndex`, Recommended and Kilo Gateway sections, `Free` from Gateway `isFree`, `BYOK` and `May train` labels, v1 search over provider and model IDs) from the first line of its options memo, keeps section headers while searching (`flat={false}`), follows the highlight with `onMove`, and wraps the list with the model info panel. Eight call-out lines; the logic is in tui/src/kilocode/dialog-model.tsx and tui/src/kilocode/model-picker.ts. The upstream option code below the early return, `sortModelOptions` and `prioritizeFavorites` stay unchanged, so upstream syncs merge cleanly and upstream's model-options tests pass. Rungs 1 and 2 cannot reach it: the TUI plugin API has no model picker hook, and the host runs in the server process. A generic seam (an option-list and side-panel hook) would need the same lines here plus a new plugin API surface for one consumer. The picker's `select` and the sign-in preset in `openAfterSignIn` each call `rememberPick` for the active agent. The shared `model.set` also handles invocation-only overrides, so persistence stays in tui/src/kilocode/agent-models.ts."
+      "seam": "Model picker (U-E9-07, #15242): the connected picker returns the Kilo option list (Kilo Gateway order from `recommendedIndex`, Recommended and Kilo Gateway sections, `Free` from Gateway `isFree`, `BYOK` and `May train` labels, v1 search over provider and model IDs) from the first line of its options memo, keeps section headers while searching (`flat={false}`), follows the highlight with `onMove`, and wraps the list with the model info panel. Upstream's free-model dialog (new designs, no connected provider) is skipped while Kilo models are listed (`createKiloListed`), so signed-out users still see paid models. Ten call-out lines; the logic is in tui/src/kilocode/dialog-model.tsx and tui/src/kilocode/model-picker.ts. The upstream option code below the early return, `sortModelOptions` and `prioritizeFavorites` stay unchanged, so upstream syncs merge cleanly and upstream's model-options tests pass. Rungs 1 and 2 cannot reach it: the TUI plugin API has no model picker hook, and the host runs in the server process. A generic seam (an option-list and side-panel hook) would need the same lines here plus a new plugin API surface for one consumer. The picker's `select` and the sign-in preset in `openAfterSignIn` each call `rememberPick` for the active agent. The shared `model.set` also handles invocation-only overrides, so persistence stays in tui/src/kilocode/agent-models.ts."
     },
     "packages/tui/src/context/client-mcp.tsx": {
       "rung": 4,
@@ -613,7 +613,7 @@
     },
     "packages/core/src/generate.ts": {
       "rung": 3,
-      "seam": "Optional `system` and `generation` on the stateless `Generate.TextInput`, passed to the existing `ai.request` call (`generation` holds the portable knobs, spread onto the flat request). The branch-name plugin needs the naming instructions as a system prompt and temperature 0.1 for the stateless text call. Rung 1 cannot supply it: `experimental.generate.text` accepts only a prompt and a model, and no hook wraps a stateless generation request. Rung 2 cannot supply it: the plugin already receives `Generate.Service`, but the service input has no fields for a system prompt or generation settings. Omitted fields keep the upstream request unchanged and upstream tests pass unchanged."
+      "seam": "Optional `sessionID` on `Generate.TextInput` names the session whose history a stateless call carries (recap, branch name, plan handover), so the managed Gateway sender can refuse to send an account's session without an account; the call has no session header and no hook sees it. Optional `system` and `generation` on the stateless `Generate.TextInput`, passed to the existing `ai.request` call (`generation` holds the portable knobs, spread onto the flat request). The branch-name plugin needs the naming instructions as a system prompt and temperature 0.1 for the stateless text call. Rung 1 cannot supply it: `experimental.generate.text` accepts only a prompt and a model, and no hook wraps a stateless generation request. Rung 2 cannot supply it: the plugin already receives `Generate.Service`, but the service input has no fields for a system prompt or generation settings. Omitted fields keep the upstream request unchanged and upstream tests pass unchanged."
     },
     "packages/core/src/plugin/provider/openrouter.ts": {
       "rung": 3,
