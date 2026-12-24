@@ -91,7 +91,7 @@ The artifact directory is created owner-only and is rejected if it is a symlink,
 | Cleanup failure | `1` | `Managed policy E2E cleanup failed: ...` plus `cleanup.status = "failed"` in the report |
 | SIGINT/SIGTERM | `130` | Active work aborts, incomplete cases become `not_run`, report is written when provenance exists, and the named container is force-removed if needed |
 
-Start troubleshooting with `report.json` -> `cases[].error`/`detail`, then the matching `<case>.log`, `<case>-vscode-logs/`, and `<case>*.png`. The container driver also honors `KILO_E2E_CDP_PORT` and `KILO_E2E_CDP_TIMEOUT_MS` overrides for deterministic failure drills; normal runs do not need them.
+Start troubleshooting with `report.json` -> `cases[].error`/`detail`, then the matching `<case>.log`, `<case>-vscode-logs/`, and `<case>*.png`. The in-container driver also honors `KILO_E2E_CDP_PORT` and `KILO_E2E_CDP_TIMEOUT_MS` overrides for deterministic failure drills; the host wrapper does not forward them from the host environment, so they apply only when set directly in the container (or when exercising the driver directly). Normal runs do not need them.
 
 ## Artifacts and reports
 

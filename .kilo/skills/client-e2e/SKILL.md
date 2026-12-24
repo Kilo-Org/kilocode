@@ -33,7 +33,7 @@ Legacy paths also work: `packages/opencode/script/kilocode/managed-policy/run.ts
 - Docker daemon available locally (rootful, rootless, or userns-remap). macOS arm64 runs native `linux/arm64` containers or `--platform linux/amd64` emulation; Linux hosts run Docker natively. Windows hosts use WSL2/Linux; the Docker path rejects native Windows mount paths.
 - Network access on the first run for the Docker image, pinned downloads (VS Code archive, IDEA, Core archive), and Linux-target CLI/VSIX/plugin ZIP builds. Images and build outputs are cached afterward; removals are listed in Troubleshooting.
 - Java 21 + Gradle only when the JetBrains plugin ZIP must be built on demand. Supply `--kilo-zip <path>` or reuse an existing ZIP with `--no-build` to skip that build.
-- No host display, VNC client, or production credentials are required. The worktree is mounted read-only inside containers; only artifacts and the named JetBrains state volume are writable.
+- No host display, VNC client, or production credentials are required. Containers receive read-only inputs and writable artifact mounts: JetBrains mounts the repository read-only at `/work` (with artifacts and the named `/state` volume writable); CLI/TUI mounts only the built CLI `bin/` directory read-only at `/opt/kilo/bin`; VS Code mounts only `packages/kilo-vscode/bin` read-only. Each client mounts its artifacts directory read-write, and JetBrains also uses the named state volume.
 
 Example headless full run:
 
@@ -53,7 +53,7 @@ bun run e2e:jetbrains -- --list
 bun run e2e:jetbrains -- --list --zsh
 ```
 
-- **Selectors:** exact scenario ID (`BIN-01-neutral`), group name (`CFG`, `BIN`, `TOOL`, `SHELL`, `KEYS`, `MCP`, `CUSTOM`, `CUSTOMER`, `RELOAD`), or an ID prefix ending in `-` (`CFG-16-`). Multiple tokens are accepted space-separated or comma-separated; use `--` before selectors when mixing with options.
+- **Selectors:** exact scenario ID (`BIN-01-neutral`), group name (`CFG`, `BIN`, `TOOL`, `SHELL`, `KEYS`, `MCP`, `CUSTOM`, `CUSTOMER`, `RELOAD`), or an ID prefix ending in `-` (`CFG-16-`). CLI/TUI and VS Code split comma-separated values as well as space-separated tokens; JetBrains requires separate space-separated tokens (`CFG,BIN` is rejected with exit `2`). Use `--` before selectors when mixing with options.
 - **`--list` output:** CLI/TUI and JetBrains print matching scenario IDs; VS Code prints `id`, `group`, and `title` rows.
 - **Unknown selectors or empty selector tokens** fail with exit `2` before any Docker or build work; with no selectors the default catalog runs.
 - **`--zsh`** is supported by CLI/TUI and JetBrains. With no selectors it selects the 11-case zsh group; pass explicit selectors after `--` to override.
@@ -83,7 +83,7 @@ JetBrains also exposes the `install`, `consent`, `desktop`, `matrix`, `evidence`
 
 - VS Code: `KILO_MANAGED_POLICY_E2E_ONLY`, `KILO_MANAGED_POLICY_E2E_OUTPUT`, `KILO_MANAGED_POLICY_E2E_SKIP_BUILD=1` (same as `--no-build`), `KILO_MANAGED_POLICY_E2E_ALLOW_BLOCKED=1`.
 - JetBrains: `KILO_LAB_IMAGE`, `KILO_LAB_STATE_VOLUME`, `KILO_LAB_ARTIFACTS_DIR`, `KILO_LAB_PLATFORM`, `KILO_LAB_VNC_FALLBACK_TIMEOUT`, `KILO_LAB_LICENSE_FILE`.
-- VS Code failure drills: `KILO_E2E_CDP_PORT` and `KILO_E2E_CDP_TIMEOUT_MS` override the driver's loopback CDP port/timeout; normal runs do not need them.
+- VS Code failure drills: `KILO_E2E_CDP_PORT` and `KILO_E2E_CDP_TIMEOUT_MS` are read only by the in-container driver; the host wrapper does not forward them from the host environment, so exporting them before `bun run e2e:vscode` has no effect. They apply only when set directly in the container (or when exercising the driver directly). Normal runs do not need them.
 
 `--no-build` and rebuild semantics differ per client:
 
@@ -135,19 +135,20 @@ The JetBrains lab is **fail-closed** by default. On a fresh or stale state volum
 4. Do not run multiple heavy client labs concurrently on the same host; resource contention can cause timing failures (for example reload or UI timing cases). If a timing-sensitive case fails in the full run, retry it in isolation before diagnosing a product failure.
 5. Record the validated revision, platform, command, report path, counts, and cleanup status.
 
-On the pinned Core 7.10.0 baseline, the JetBrains 106-case Bash matrix has known recorded failures (`BIN-24`, `BIN-25`, `RL-03`), 4 unavailable tools, and 2 not-applicable inert keys, and exits `1`; the 11-case zsh group passes. See `packages/kilo-jetbrains/script/managed-policy/docker/README.md` for the current baseline.
+On the 106-case Bash matrix, a baseline recorded with Core 7.10.0 has 97 passed, 3 failed (`BIN-24-org-manual-approval`, `BIN-25-local-ask-revalidation`, `RL-03-policy-revision-mid-prompt`), 4 unavailable tools, and 2 not-applicable inert keys, and exits `1`; the 11-case zsh group passes. The current JetBrains CLI pin is 7.11.3, so re-baseline after pin changes; see `packages/kilo-jetbrains/script/managed-policy/docker/README.md` for the recorded baseline.
 
 ## Cleanup and troubleshooting
 
 - **Artifacts first:** start from `report.json` (`cases[].status`, `detail`, `error`, `cleanup`), then the printed artifact directory, per-case screenshots/logs, and the client README: `packages/opencode/script/kilocode/managed-policy/README.md`, `packages/kilo-vscode/tests/managed-policy-e2e/README.md`, and `packages/kilo-jetbrains/script/managed-policy/docker/README.md`.
-- **Cleanup:** containers run with `--rm --init`; cleanup runs on success, failure, and SIGINT/SIGTERM. Interrupted or setup-failed runs abort active work, record incomplete cases as `not_run` where a report can be written, stop editor/Xvfb/Openbox/IDE/Xvnc/websockify/tmux processes, and force-remove the named container if needed. After any interrupted run, check `docker ps -a` and host processes for leftovers; container names start with `kilo-tui-policy-`, `kilo-vscode-policy-`, and `kilo-policy-lab-`.
-- **JetBrains lock:** `.artifacts/policy-headful.lock` indicates an active headful lab run. Do not start a second concurrent matrix; remove a stale lock only after confirming its container/IDE is gone.
+- **Cleanup:** containers run with `--rm --init`; cleanup runs on success, failure, and SIGINT/SIGTERM. Interrupted runs record incomplete cases as `not_run` where a report can be written; CLI/TUI and JetBrains setup failures leave unrun cases `not_run`, while VS Code non-interrupted setup/launch failures record them as `failed` with setup attribution (`Did not run because setup failed`). Interrupted and setup-failed runs abort active work, stop editor/Xvfb/Openbox/IDE/Xvnc/websockify/tmux processes, and force-remove the named container if needed. After any interrupted run, check `docker ps -a` and host processes for leftovers; container names start with `kilo-tui-policy-`, `kilo-vscode-policy-`, and `kilo-policy-lab-`.
+- **JetBrains lock:** `.artifacts/policy-headful.lock` is created only by the `matrix` driver and removed when that driver exits, before the wrapper's exit-`3` VNC fallback hold; `desktop` and `consent` never create it. Absence of the lock therefore does not prove no headful lab is active. Do not start a second concurrent matrix; before removing a stale lock or starting another run, check for active `kilo-policy-lab-*` containers, IDE/Xvnc/websockify processes, and the configured VNC port.
 - **Rootful versus rootless ownership:** rootful Docker runs CLI/TUI and VS Code containers with `--user <uid>:<gid>` using the host user's IDs, so their artifacts are host-owned; VS Code asserts host ownership of report/results/screenshots/logs afterward. The JetBrains wrapper uses fixed image user `ideuser` (`1000:1000`) because `resolveConfig` does not read host IDs, so on a rootful daemon its artifacts are owned by `1000:1000` unless the host user is uid 1000. Rootless/userns daemons omit `--user`; remove stale mismatched-owner artifacts before rerunning if ownership fails.
 - **Caches:** CLI/TUI image `kilo-tui-policy-lab:<digest>` (keyed by the `docker/` build context), VS Code image `kilo-vscode-policy-lab:1.151.1`, JetBrains image `kilo-policy-lab:local` and state volume `kilo-policy-lab-state`, plugin ZIPs under `packages/kilo-jetbrains/build/distributions/`. Remove with `docker rmi <image>` or `docker volume rm <volume>` to force fresh builds/downloads; remove the VS Code cached image after changing the runner Dockerfile.
 - **Common failures:**
   - Invalid/empty selector, unknown flag, or unsupported platform: exit `2` before Docker; rerun with `--help`.
   - Docker unavailable: CLI/TUI exits `2`, VS Code/JetBrains exit `1` with an actionable Docker message; start Docker and retry.
-  - Missing/corrupt/cross-arch CLI or VSIX, `--no-build` with missing outputs, missing plugin ZIP/Core archive: exit `2` naming the artifact path and rebuild/remedy; rerun without `--no-build` (or with `--build` for JetBrains) or pass the explicit artifact.
+  - Missing `--no-build` outputs (CLI/TUI binary, VS Code VSIX/staged CLI, JetBrains image/plugin ZIP) or missing explicit JetBrains plugin ZIP/Core archive: setup exit `2` naming the artifact path and rebuild/remedy.
+  - VS Code checks the staged CLI format/target architecture and exits `2` on corrupt/cross-arch binaries (format/target messages may omit the binary path); CLI/TUI only checks that the `--no-build` binary exists, so a corrupt or cross-arch binary reaches the container and appears as failed cases (exit `1`).
   - VS Code launch failure, CDP timeout, CDP port conflict, stale Xvfb display lock: exit `2` with log path/output tail; failure report and logs are retained and processes stopped.
-  - JetBrains exit `3`: consent required or unsupported dialog; inspect `first-run.png`, open the printed noVNC URL, or rerun with explicit `--accept-consent`.
+  - JetBrains exit `3`: consent marker is missing/stale or an unsupported/unclear first-run dialog blocked start. Inspect `first-run.png`/`ide-timeout.png` and logs. For missing/stale consent, rerun with explicit `--accept-consent` (the printed noVNC URL is available for the fallback window). Unsupported, licence, trial, or sign-in dialogs remain fail-closed during the allowlisted bootstrap; `--accept-consent` will not bypass them, so do not start a trial or sign in and escalate the captured evidence.
   - Cleanup failure: exit `1` with `cleanup.status = "failed"` in `report.json`.
