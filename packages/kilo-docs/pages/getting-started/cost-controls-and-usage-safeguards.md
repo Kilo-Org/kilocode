@@ -252,8 +252,9 @@ Enterprise organization owners and admins can block specific models or entire pr
 
 Blocking a provider blocks all current and future models from that provider. Filters are available for:
 
-- Data policy (trains on prompts, retains prompts)
-- Provider location / datacenter region
+- Policy and requirement (including model data policy and OpenRouter requirements)
+- Region (inference region for models and providers)
+- Headquarters (provider headquarters country)
 - Specific model ID
 
 **Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs. **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. Individual members cannot override organization-level restrictions.

@@ -31,19 +31,29 @@ On Teams plans, open **Auto routing** in your organization's sidebar. It opens o
 
 ### Models Tab
 
-Lists all available models across all providers. For each model you can:
+Lists all available models across all providers. The table includes an **Enabled** column showing whether each model is currently allowed, plus columns for the model's provider, policy, requirement, and inference regions.
 
-- Toggle access on or off
+For each model you can:
+
+- Toggle access on or off with the **Enabled** control
 - Search by model name, ID, or provider
-- Filter with **Show enabled only** to show only currently allowed models
+- Filter with **Show enabled only**, **Policy**, and **Requirement**
+- Filter by **Region** to show models available in a specific inference region
+
+The **No training** and **ZDR** values shown for a model cover only its enabled providers and exclude BYOK-only providers and offerings.
 
 ### Providers Tab
 
-Lists all providers. For each provider you can:
+Lists all providers. The table includes an **Enabled** column showing whether each provider is currently allowed, plus columns for the provider's region, headquarters, and privacy protections.
 
-- Toggle the entire provider on or off (blocks all current and future models from that provider)
+For each provider you can:
+
+- Toggle the entire provider on or off with the **Enabled** control (blocks all current and future models from that provider)
 - Filter by provider privacy policy using **No training** and **ZDR**
-- Filter by provider location / datacenter region
+- Filter by **Region** to show providers available in a specific inference region
+- Filter by **Headquarters** to show providers headquartered in a specific country
+
+The **No training** and **ZDR** values shown for a provider cover only that provider's enabled models. When none of a provider's models are enabled, no protection is reported.
 
 When you toggle a provider off, all models it offers become unavailable to team members. Re-enabling the provider restores access to all its models.
 
@@ -84,7 +94,7 @@ The **Request routing** card controls where requests are routed and how OpenRout
 - **Inference region** selects where inference requests are routed: **Global**, **United States**, **European Union**, **Australia**, or **Japan**.
 - **Allow OpenRouter** controls whether requests can be routed through OpenRouter using Kilo credits. Selecting a specific inference region automatically disables **Allow OpenRouter**.
 - To route through OpenRouter with your organization's own OpenRouter key, add that key as a BYOK provider. Requests that use your own provider keys (BYOK) are exempt from these routing rules.
-- Kilo Auto and custom routers send prompt prefixes to a classifier through OpenRouter to select a model, regardless of the **Inference region** and **Allow OpenRouter** settings. Selecting a specific model instead of a router avoids this classifier request.
+- Kilo Auto and custom routers send prompt prefixes to a classifier through Kilo's OpenRouter connection to select a model. The classifier obeys the **Inference region**, **Allow OpenRouter**, model and provider access, and **Data collection** policies. When those policies block the classifier request, routers skip classification and may use a fallback model. Selecting a specific model instead of a router avoids this classifier request.
 - Routing through OpenRouter is required for these features:
   - Voice transcription
   - Per-request spending limits
@@ -95,7 +105,7 @@ The **Request routing** card controls where requests are routed and how OpenRout
 
 Select a model or provider to open its details dialog. The listing table includes a **Regions** column with inference-region flags such as US, EU, AU, and JP; a listing without region data shows a dash. Listings that require OpenRouter carry an **OpenRouter required** tag.
 
-A provider's details dialog lists that provider's models with a **Model allowed** checkbox for each. **Select all** and **Deselect all** above the list allow or deny every model the dialog lists in one action. The change goes into the same unsaved draft as the per-model checkboxes and applies only after you save. The controls are unavailable when you do not have permission to edit.
+A provider's details dialog lists that provider's models with an **Enabled** checkbox for each. **Select all** and **Deselect all** above the list allow or deny every model the dialog lists in one action. The change goes into the same unsaved draft as the per-model checkboxes and applies only after you save. The controls are unavailable when you do not have permission to edit.
 
 ### Bulk actions
 
@@ -143,9 +153,12 @@ Use filters to find the models or providers you want to block:
 |---|---|---|
 | **Search** | Models & Providers | Filter by name, ID, or provider slug |
 | **Show enabled only** | Models & Providers | Show only currently allowed items |
+| **Policy** | Models | Filter by model data policy |
+| **Requirement** | Models | Filter by model requirement, such as **OpenRouter required** |
 | **No training** | Providers | Filter by whether the provider reports no training on user prompts (**All**, **Reported**, or **Not guaranteed**) |
 | **ZDR** | Providers | Filter by whether the provider reports zero data retention (**All**, **Reported**, or **Not guaranteed**) |
-| **Provider location** | Providers | Filter by provider headquarters or datacenter country |
+| **Region** | Models & Providers | Filter by supported inference region |
+| **Headquarters** | Providers | Filter by provider headquarters country |
 
 ## Example Use Cases
 
