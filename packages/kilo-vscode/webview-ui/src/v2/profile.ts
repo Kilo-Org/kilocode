@@ -10,7 +10,16 @@ import type { Integration } from "@opencode/schema"
 import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
 import { throttleCause } from "./oauth"
-import { accountAction, readProfile, type ProfileData, type ProfileRead, type ProfileStatus } from "./profile-account"
+import {
+  accountAction,
+  eligible,
+  managedBusy,
+  managedInactive,
+  readProfile,
+  type ProfileData,
+  type ProfileRead,
+  type ProfileStatus,
+} from "./profile-account"
 import { createOrganizationSwitch, selectionOf, type OrgSwitchState } from "./profile-organization"
 
 export type { ProfileData, ProfileStatus }
@@ -62,28 +71,6 @@ function live(
     phase.status === "confirming" ||
     phase.status === "settling"
   )
-}
-
-function eligible(status: KiloGatewayRpc.AuthStatus | undefined) {
-  if (status?.legacyAccount !== true) return false
-  const managed = status.uts
-  if (managed?.state === "signed_out") return managed.version === null
-  if (managed?.state !== "failed") return false
-  switch (managed.reason) {
-    case "account_mismatch":
-    case "cancelled":
-    case "denied":
-    case "expired":
-    case "rate_limited":
-      return true
-    default:
-      return false
-  }
-}
-
-function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
-  const managed = status?.uts
-  return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
 }
 
 export function selectKiloOAuthMethod(
@@ -669,6 +656,32 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
     void poll(pending)
   }
 
+  // Prepares a managed `login` flow before `oauth.connect`: clears an inactive local grant first (so managed
+  // enrollment does not fail with `already_signed_in`), and routes legacy accounts back to guided Reconnect.
+  // Returns true when `oauth.connect` should proceed.
+  const prepareLogin = async (
+    phase: Extract<DeviceAuthState, { status: "initiating" }>,
+    current: KiloGatewayRpc.AuthStatus | undefined,
+  ): Promise<boolean> => {
+    if (managedInactive(current)) {
+      await rpc["auth.logout"]({}, { location })
+      if (auth() !== phase) return false
+      if (current?.legacyAccount === true) {
+        setAuth({ status: "idle" })
+        await refresh()
+        return false
+      }
+      return true
+    }
+    if (current?.legacyAccount === true && current.uts !== undefined) {
+      setAuth({ status: "idle" })
+      if (eligible(current)) updateOffer(current)
+      else await refresh()
+      return false
+    }
+    return true
+  }
+
   const begin = (mode: DeviceMode) => {
     if (disposed) return
     cancelCurrent()
@@ -688,17 +701,11 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
       if (auth() !== phase) return
       const current = await preflight(mode)
       if (auth() !== phase) return
-      const mayReconnect = current !== undefined && eligible(current)
-      if (mode === "reconnect" && !mayReconnect) {
+      if (mode === "reconnect" && !(current !== undefined && eligible(current))) {
         fail(phase)
         return
       }
-      if (mode === "login" && current?.legacyAccount === true && current.uts !== undefined) {
-        setAuth({ status: "idle" })
-        if (mayReconnect) updateOffer(current)
-        else await refresh()
-        return
-      }
+      if (mode === "login" && !(await prepareLogin(phase, current))) return
       const method = selectKiloOAuthMethod(v2.data.location.integration.list(), mode)
       if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
       const request = oauth.connect({

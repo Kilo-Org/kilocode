@@ -179,6 +179,47 @@ describe("readProfile", () => {
     }
   })
 
+  test("returns expired when a managed UTS grant is inactive", async () => {
+    expect(
+      await readProfile(
+        mockRpc({
+          authStatus: async () => ({
+            authenticated: false,
+            organizationID: null,
+            server: "uts",
+            uts: { state: "failed", reason: "inactive" },
+          }),
+        }),
+      ),
+    ).toEqual({ kind: "expired" })
+  })
+
+  test("returns expired when a managed snapshot recheck observes an inactive grant", async () => {
+    let calls = 0
+    expect(
+      await readProfile(
+        mockRpc({
+          authStatus: async () =>
+            calls++ === 0
+              ? {
+                  authenticated: true,
+                  organizationID: null,
+                  server: "uts",
+                  uts: { state: "signed_in", displayName: "Test User", version: "v1" },
+                }
+              : {
+                  authenticated: false,
+                  organizationID: null,
+                  server: "uts",
+                  uts: { state: "failed", reason: "inactive" },
+                },
+          profile: async () => ({ ...profile, accountVersion: "v1" }),
+          balance: async () => ({ balance: 4.25, accountVersion: "v1" }),
+        }),
+      ),
+    ).toEqual({ kind: "expired" })
+  })
+
   test("does not publish a profile snapshot that a completed sign-out superseded", async () => {
     let calls = 0
     expect(
