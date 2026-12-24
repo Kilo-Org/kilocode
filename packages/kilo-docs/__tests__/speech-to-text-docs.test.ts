@@ -15,9 +15,14 @@ function section(markdown: string, heading: string) {
 }
 
 function tabs(markdown: string) {
-  return Object.fromEntries(
-    [...markdown.matchAll(/{% tab label="([^"]+)" %}([\s\S]*?){% \/tab %}/g)].map((match) => [match[1], match[2]]),
-  )
+  return [...markdown.matchAll(/{% tab label="([^"]+)" %}([\s\S]*?){% \/tab %}/g)].map((match) => ({
+    label: match[1],
+    content: match[2],
+  }))
+}
+
+function tab(markdown: string, label: string) {
+  return tabs(markdown).find((entry) => entry.label === label)?.content
 }
 
 function outsideTabs(markdown: string) {
@@ -46,9 +51,9 @@ describe("speech-to-text documentation", () => {
   })
 
   it("separates audio capture requirements by client", () => {
-    const audio = tabs(section(page, "Get ready"))
-    const vscode = audio["VS Code"]
-    const jetbrains = audio["JetBrains"]
+    const audio = section(page, "Get ready")
+    const vscode = tab(audio, "VS Code")
+    const jetbrains = tab(audio, "JetBrains")
 
     expect(vscode).toBeDefined()
     expect(jetbrains).toBeDefined()
@@ -68,7 +73,7 @@ describe("speech-to-text documentation", () => {
       expect(outside, `${detail} appears outside a tab`).not.toContain(detail)
     }
 
-    for (const [label, content] of Object.entries(tabs(page))) {
+    for (const { label, content } of tabs(page)) {
       if (label === "VS Code") continue
       for (const detail of vscodeOnlyDetails) {
         expect(content, `${detail} appears in the ${label} tab`).not.toContain(detail)
@@ -77,9 +82,9 @@ describe("speech-to-text documentation", () => {
   })
 
   it("scopes the model picker to VS Code and describes automatic JetBrains model selection", () => {
-    const model = tabs(section(page, "Choose a model"))
-    const vscode = model["VS Code"]
-    const jetbrains = model["JetBrains"]
+    const model = section(page, "Choose a model")
+    const vscode = tab(model, "VS Code")
+    const jetbrains = tab(model, "JetBrains")
 
     expect(vscode).toContain("Settings** > **Models** > **Speech to Text Model")
     expect(vscode).toContain("experimental.speech_to_text_model")
@@ -90,9 +95,9 @@ describe("speech-to-text documentation", () => {
   })
 
   it("scopes custom transcription endpoints to VS Code", () => {
-    const custom = tabs(section(page, "Use your own transcription service"))
-    const vscode = custom["VS Code"]
-    const jetbrains = custom["JetBrains"]
+    const custom = section(page, "Use your own transcription service")
+    const vscode = tab(custom, "VS Code")
+    const jetbrains = tab(custom, "JetBrains")
 
     expect(vscode).toContain("Speech to Text Base URL")
     expect(vscode).toContain("speech_to_text_base_url")
@@ -104,9 +109,9 @@ describe("speech-to-text documentation", () => {
   })
 
   it("distinguishes shortcut behavior between clients", () => {
-    const record = tabs(section(page, "Record prompts"))
-    const vscode = record["VS Code"]
-    const jetbrains = record["JetBrains"]
+    const record = section(page, "Record prompts")
+    const vscode = tab(record, "VS Code")
+    const jetbrains = tab(record, "JetBrains")
 
     expect(vscode).toContain("Cmd/Ctrl+K")
     expect(vscode).toContain("Tap it to start or stop recording")
@@ -119,9 +124,9 @@ describe("speech-to-text documentation", () => {
   })
 
   it("separates troubleshooting guidance by client", () => {
-    const fix = tabs(section(page, "Fix issues"))
-    const vscode = fix["VS Code"]
-    const jetbrains = fix["JetBrains"]
+    const fix = section(page, "Fix issues")
+    const vscode = tab(fix, "VS Code")
+    const jetbrains = tab(fix, "JetBrains")
 
     expect(vscode).toContain("local VS Code window")
     expect(vscode).toContain("Remote-SSH")
@@ -129,14 +134,15 @@ describe("speech-to-text documentation", () => {
     expect(vscode).toContain("dev containers")
     expect(vscode).toContain("custom base URL")
     expect(vscode).toContain("ffmpeg")
-    expect(jetbrains).toContain("Enable and sign in to the Kilo provider")
+    expect(jetbrains).toContain("editable prompt")
+    expect(jetbrains).toContain("Signing in to the Kilo provider is required for transcription")
     expect(jetbrains).not.toMatch(/ffmpeg|Remote-SSH|WSL|dev containers|local VS Code window|speech_to_text/i)
   })
 
   it("separates known limits by client", () => {
-    const limits = tabs(section(page, "Know limits"))
-    const vscode = limits["VS Code"]
-    const jetbrains = limits["JetBrains"]
+    const limits = section(page, "Know limits")
+    const vscode = tab(limits, "VS Code")
+    const jetbrains = tab(limits, "JetBrains")
 
     expect(vscode).toContain("local VS Code window")
     expect(vscode).toContain("custom base URL")

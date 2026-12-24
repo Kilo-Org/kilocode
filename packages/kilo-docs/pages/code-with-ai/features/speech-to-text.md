@@ -5,7 +5,9 @@ description: Dictate prompts through your signed-in Kilo account in the VS Code 
 
 # Voice Transcription
 
-Use voice input in prompt fields instead of typing. Voice input is available in both the VS Code extension and the JetBrains plugin. When the Kilo provider is enabled and you are signed in, the microphone appears automatically and transcription uses your account through Kilo Gateway.
+Use voice input in prompt fields instead of typing. Voice input is available in both the VS Code extension and the JetBrains plugin. Transcription uses your Kilo account through Kilo Gateway.
+
+Microphone button visibility differs by client. In VS Code, the microphone appears when the Kilo provider is enabled and you are signed in, or when a custom transcription base URL and model are configured. In JetBrains, the microphone appears in editable prompt fields whenever the prompt is ready; signing in to the Kilo provider is required to transcribe through Kilo Gateway.
 
 ---
 
@@ -101,7 +103,7 @@ Custom transcription endpoints are not supported in the JetBrains plugin. Voice 
 
 ## Record prompts
 
-When you are signed in to the enabled Kilo provider, a microphone button appears in prompt fields:
+Microphone button visibility differs by client. In VS Code it appears when the Kilo provider is enabled and you are signed in, or when a custom transcription base URL and model are configured. In JetBrains it appears in editable prompt fields whenever the prompt is ready; signing in to the Kilo provider is still required for transcription through Kilo Gateway.
 
 1. Click the microphone button to start recording
 2. Speak your message clearly
@@ -167,8 +169,9 @@ Use the **Toggle Voice Input** action to start or stop recording. It defaults to
 
 **Microphone button not appearing:**
 
-- Enable and sign in to the Kilo provider
+- Confirm you are in an editable prompt and the session prompt is ready
 - Confirm the IDE has microphone access and that a microphone is available to Java sound
+- Signing in to the Kilo provider is required for transcription, but it does not control whether the microphone button appears
 
 **Transcription errors:**
 
