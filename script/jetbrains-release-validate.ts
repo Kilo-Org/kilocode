@@ -84,11 +84,9 @@ function normalizeLogin(login: string): string {
 
 export function validateCommitsAndExcludedApprovers(
   pr: string,
-  pull: Pick<PullData, "author" | "mergedBy" | "commitCount">,
+  pull: Pick<PullData, "author" | "commitCount">,
   commits: readonly PullCommit[],
-  options?: { excludeMerger?: boolean },
-): { excluded: Set<string>; hasHumanAuthorOrCommitter: boolean } {
-  const excludeMerger = options?.excludeMerger ?? true
+): { excluded: Set<string> } {
   if (pull.commitCount <= 0) {
     throw new Error(`PR #${pr} reports no commits (${pull.commitCount}).`)
   }
@@ -104,11 +102,9 @@ export function validateCommitsAndExcludedApprovers(
   }
 
   const excluded = new Set<string>()
-  let hasHumanAuthorOrCommitter = false
 
   if (pull.author && !isBotActor(pull.author)) {
     excluded.add(normalizeLogin(pull.author.login))
-    hasHumanAuthorOrCommitter = true
   }
 
   for (const commit of commits) {
@@ -135,29 +131,16 @@ export function validateCommitsAndExcludedApprovers(
       }
     } else {
       excluded.add(authorLogin)
-      hasHumanAuthorOrCommitter = true
     }
 
     if (!isBotActor(commit.committer) && committerLogin !== "web-flow") {
       excluded.add(committerLogin)
-      hasHumanAuthorOrCommitter = true
     }
   }
 
-  // For two-person stable verification on bot-opened PRs (or PRs with no human author/committer),
-  // exclude the merger so one account cannot approve and merge alone. RC releases pass
-  // excludeMerger: false and do not apply the excluded-approver set at all: any active
-  // @Kilo-Org/cloud-codeowners or @Kilo-Org/engineering approval is accepted, including from the
-  // PR/commit author or merger.
-  const botOpenedPr = !pull.author || isBotActor(pull.author)
-  if (excludeMerger && (botOpenedPr || !hasHumanAuthorOrCommitter)) {
-    if (!pull.mergedBy || isBotActor(pull.mergedBy)) {
-      throw new Error(`PR #${pr} was opened by a bot and has no identifiable human merger for two-person verification.`)
-    }
-    excluded.add(normalizeLogin(pull.mergedBy.login))
-  }
-
-  return { excluded, hasHumanAuthorOrCommitter }
+  // Human PR/commit authors and committers cannot be the independent approver for stable releases.
+  // The merger is not excluded: one independent approval is enough and the approver may also merge.
+  return { excluded }
 }
 
 const DECISIVE_REVIEW_STATES: Record<string, true> = {
@@ -240,14 +223,12 @@ export async function verifyReleaseApproval(input: {
   teams?: readonly string[]
 }): Promise<string> {
   const kind: ReleaseKind = input.kind ?? "stable"
-  const requireTwoPerson = kind === "stable"
+  const requireIndependent = kind === "stable"
   const teams = input.teams ?? REQUIRED_REVIEW_TEAMS
   if (!input.pull.headRefOid || !/^[0-9a-f]{40}$/i.test(input.pull.headRefOid)) {
     throw new Error(`PR #${input.pr} is missing a valid head commit SHA`)
   }
-  const { excluded } = validateCommitsAndExcludedApprovers(input.pr, input.pull, input.commits, {
-    excludeMerger: requireTwoPerson,
-  })
+  const { excluded } = validateCommitsAndExcludedApprovers(input.pr, input.pull, input.commits)
 
   const headApprovers = latestHeadApprovers(input.reviews, input.pull.headRefOid)
   if (headApprovers.length === 0) {
@@ -255,13 +236,14 @@ export async function verifyReleaseApproval(input: {
   }
 
   // RC releases accept any active team-member approval on the final head commit, even from the
-  // PR/commit author or merger. Stable releases require an approver independent of all of them.
-  const eligible = requireTwoPerson
+  // PR/commit author or merger. Stable releases require one independent approval distinct from the
+  // human PR/commit authors; the approver may also merge.
+  const eligible = requireIndependent
     ? headApprovers.filter((login) => !excluded.has(normalizeLogin(login)))
     : headApprovers
   if (eligible.length === 0) {
     throw new Error(
-      `PR #${input.pr} has no independent approver distinct from its author, commit authors, and merger (found: ${headApprovers.join(", ")}).`,
+      `PR #${input.pr} has no independent approver distinct from its author and commit authors (found: ${headApprovers.join(", ")}).`,
     )
   }
 
@@ -271,7 +253,7 @@ export async function verifyReleaseApproval(input: {
   }
 
   throw new Error(
-    `PR #${input.pr} has no ${requireTwoPerson ? "independent " : ""}approval from an active ${teams.map((team) => `@${team}`).join(" or ")} member on ${input.pull.headRefOid} (checked: ${eligible.join(", ")}).`,
+    `PR #${input.pr} has no ${requireIndependent ? "independent " : ""}approval from an active ${teams.map((team) => `@${team}`).join(" or ")} member on ${input.pull.headRefOid} (checked: ${eligible.join(", ")}).`,
   )
 }
 
@@ -637,7 +619,8 @@ Usage: bun script/jetbrains-release-validate.ts --pr <number> --merge <sha> [--d
 and file reads, so CI runs this script from a trusted checkout and points --dir at the release tree.
 
 Validates a merged JetBrains release PR, its ${reviewTeamLabel} approval
-(two-person independent for stable, single-person for rc), and the pre-created immutable release tag.
+(one independent approval for stable, one active approval with self-approval allowed for rc), and the
+pre-created immutable release tag.
 The PR must target main, and its merge commit and the tag commit must both be on origin/main.
 This helper never creates, moves, deletes, or pushes tags.
 `)

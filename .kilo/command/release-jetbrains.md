@@ -185,15 +185,15 @@ gh api "repos/Kilo-Org/kilocode/contents/packages/kilo-jetbrains/CHANGELOG.md?re
 
 Fix the branch or path issue, then retry the helper. Do not fall back to the REST Contents API because its commit would be unsigned.
 
-After the changelog commit succeeds, show the release PR URL again and tell the user that the PR needs approval and merge before publishing can continue (for RC, the same maintainer can approve and merge; for stable, another `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member must approve).
+After the changelog commit succeeds, show the release PR URL again and tell the user that the PR needs approval and merge before publishing can continue (for RC, the same maintainer can approve and merge; for stable, because you authored the changelog commit, another `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member must approve, and that approver may merge, or the dispatcher may merge once the approval is present).
 
 ## Approve And Publish
 
 Publishing validates PR approval directly on the merged PR: an active `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member must submit an `APPROVED` review on the final PR head commit before merge. Every commit on the PR must be cryptographically verified.
 
-For RC releases, one active `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` approval is enough, and the same maintainer can approve and merge, including the maintainer who dispatched the RC or authored the changelog commit. For stable releases, two-person control applies: the approver must be distinct from the PR author, commit authors, and (on bot-opened PRs) the merger.
+For RC releases, one active `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` approval is enough, and the same maintainer can approve and merge, including the maintainer who dispatched the RC or authored the changelog commit. For stable releases, one independent approval is required: the approver must be distinct from the PR author and human commit authors/committers, and that approver may also merge the PR. A fully bot-authored release PR may be approved and merged by the same active member.
 
-For stable releases, ask another `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member to approve the final PR head commit (changelog and metadata). For RC releases, the same maintainer can approve it. Before merging or publishing, verify the approval and required checks are green:
+For stable releases, ask another `@Kilo-Org/cloud-codeowners` or `@Kilo-Org/engineering` member to approve the final PR head commit (changelog and metadata); that approver may also merge it. For RC releases, the same maintainer can approve it. Before merging or publishing, verify the approval and required checks are green:
 
 ```bash
 gh pr view <pr> --json mergeStateStatus,reviewDecision,statusCheckRollup
