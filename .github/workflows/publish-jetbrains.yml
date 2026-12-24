@@ -136,7 +136,7 @@ jobs:
       # read-only members token under ci-kilocode-release-jetbrains before any signing
       # or Marketplace secret is read, so jetbrains-release-validate.ts enforces
       # @Kilo-Org/cloud-codeowners or @Kilo-Org/engineering PR approval directly
-      # (two-person independent for stable, single-person for rc).
+      # (one independent approval for stable, self-approval allowed for rc).
       - name: Mint an org membership token
         id: member-token
         uses: ./.github/actions/sts-github-app-token
@@ -149,7 +149,7 @@ jobs:
       # file reads, so nothing in it (bunfig.toml, scripts) is executed.
       # Requires a merged, labeled release PR into main with an active
       # @Kilo-Org/cloud-codeowners or @Kilo-Org/engineering APPROVED review on its final head commit
-      # (two-person independent for stable, single-person for rc), whose merge
+      # (one independent approval for stable, self-approval allowed for rc), whose merge
       # commit and tag commit are both on main. Only that commit is built and
       # signed below.
       - name: Validate release PR and tag

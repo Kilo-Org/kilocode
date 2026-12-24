@@ -135,76 +135,87 @@ describe("jetbrains-release-validate release approval", () => {
     )
   })
 
-  test("rejects bot-authored PR where merger also approved even if another human authored a commit", async () => {
-    await expectRejects(
-      verifyReleaseApproval({
-        pr: "17405",
-        pull: {
-          author: { login: "kilo-maintainer[bot]", type: "Bot" },
-          mergedBy: { login: "iscekic", type: "User" },
-          headRefOid: HEAD_SHA,
-          commitCount: 2,
-        },
-        commits: [
-          commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
-          commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
-        ],
-        reviews: [review({ login: "iscekic", state: "APPROVED" })],
-        checkTeamMember: memberOf(["iscekic", "kirillk"]),
-      }),
-      "no independent approver",
-    )
+  test("stable: accepts bot-authored PR where the merger approves if distinct from the human commit author", async () => {
+    const approver = await verifyReleaseApproval({
+      pr: "17405",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: { login: "iscekic", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 2,
+      },
+      commits: [
+        commit({ sha: OLD_SHA, parents: [BASE_SHA] }),
+        commit({ sha: HEAD_SHA, parents: [OLD_SHA], author: { login: "kirillk", type: "User" } }),
+      ],
+      reviews: [review({ login: "iscekic", state: "APPROVED" })],
+      checkTeamMember: memberOf(["iscekic", "kirillk"]),
+    })
+    expect(approver).toBe("iscekic")
   })
 
-  test("rejects pure bot-authored PR where the same human both approved and merged", async () => {
+  test("stable: accepts pure bot-authored PR where one active member approves and merges", async () => {
+    const approver = await verifyReleaseApproval({
+      pr: "17401",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: { login: "kirillk", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 1,
+      },
+      commits: [commit()],
+      reviews: [review({ login: "kirillk", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk"]),
+    })
+    expect(approver).toBe("kirillk")
+  })
+
+  test("stable: accepts bot-opened PR with null or bot merger when one active member approves", async () => {
+    const nullMerger = await verifyReleaseApproval({
+      pr: "17406",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: null,
+        headRefOid: HEAD_SHA,
+        commitCount: 1,
+      },
+      commits: [commit()],
+      reviews: [review({ login: "iscekic", state: "APPROVED" })],
+      checkTeamMember: memberOf(["iscekic"]),
+    })
+    expect(nullMerger).toBe("iscekic")
+
+    const botMerger = await verifyReleaseApproval({
+      pr: "17407",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: { login: "kilo-maintainer[bot]", type: "Bot" },
+        headRefOid: HEAD_SHA,
+        commitCount: 1,
+      },
+      commits: [commit()],
+      reviews: [review({ login: "iscekic", state: "APPROVED" })],
+      checkTeamMember: memberOf(["iscekic"]),
+    })
+    expect(botMerger).toBe("iscekic")
+  })
+
+  test("stable: rejects self-approval on a human-authored PR", async () => {
     await expectRejects(
       verifyReleaseApproval({
-        pr: "17401",
+        pr: "17590",
+        kind: "stable",
         pull: {
-          author: { login: "kilo-maintainer[bot]", type: "Bot" },
+          author: { login: "kirillk", type: "User" },
           mergedBy: { login: "kirillk", type: "User" },
           headRefOid: HEAD_SHA,
           commitCount: 1,
         },
-        commits: [commit()],
+        commits: [commit({ author: { login: "kirillk", type: "User" } })],
         reviews: [review({ login: "kirillk", state: "APPROVED" })],
         checkTeamMember: memberOf(["kirillk"]),
       }),
       "no independent approver",
-    )
-  })
-
-  test("rejects bot-opened PR with null or bot merger", async () => {
-    await expectRejects(
-      verifyReleaseApproval({
-        pr: "17406",
-        pull: {
-          author: { login: "kilo-maintainer[bot]", type: "Bot" },
-          mergedBy: null,
-          headRefOid: HEAD_SHA,
-          commitCount: 1,
-        },
-        commits: [commit()],
-        reviews: [review({ login: "iscekic", state: "APPROVED" })],
-        checkTeamMember: memberOf(["iscekic"]),
-      }),
-      "no identifiable human merger",
-    )
-
-    await expectRejects(
-      verifyReleaseApproval({
-        pr: "17407",
-        pull: {
-          author: { login: "kilo-maintainer[bot]", type: "Bot" },
-          mergedBy: { login: "kilo-maintainer[bot]", type: "Bot" },
-          headRefOid: HEAD_SHA,
-          commitCount: 1,
-        },
-        commits: [commit()],
-        reviews: [review({ login: "iscekic", state: "APPROVED" })],
-        checkTeamMember: memberOf(["iscekic"]),
-      }),
-      "no identifiable human merger",
     )
   })
 
@@ -276,19 +287,15 @@ describe("jetbrains-release-validate release approval", () => {
 
   test("rejects PRs exceeding GitHub 250-commit cap or with commit count mismatch", () => {
     expect(() =>
-      validateCommitsAndExcludedApprovers(
-        "17412",
-        { author: { login: "kirillk", type: "User" }, mergedBy: { login: "kirillk", type: "User" }, commitCount: 251 },
-        [commit()],
-      ),
+      validateCommitsAndExcludedApprovers("17412", { author: { login: "kirillk", type: "User" }, commitCount: 251 }, [
+        commit(),
+      ]),
     ).toThrow("250-commit API limit")
 
     expect(() =>
-      validateCommitsAndExcludedApprovers(
-        "17413",
-        { author: { login: "kirillk", type: "User" }, mergedBy: { login: "kirillk", type: "User" }, commitCount: 2 },
-        [commit()],
-      ),
+      validateCommitsAndExcludedApprovers("17413", { author: { login: "kirillk", type: "User" }, commitCount: 2 }, [
+        commit(),
+      ]),
     ).toThrow("commit list mismatch")
   })
 
@@ -511,23 +518,21 @@ describe("jetbrains-release-validate release approval", () => {
     )
   })
 
-  test("stable: explicitly enforces two-person approval when same person approves and merges", async () => {
-    await expectRejects(
-      verifyReleaseApproval({
-        pr: "17539",
-        kind: "stable",
-        pull: {
-          author: { login: "kilo-maintainer[bot]", type: "Bot" },
-          mergedBy: { login: "kirillk", type: "User" },
-          headRefOid: HEAD_SHA,
-          commitCount: 1,
-        },
-        commits: [commit()],
-        reviews: [review({ login: "kirillk", state: "APPROVED" })],
-        checkTeamMember: memberOf(["kirillk"]),
-      }),
-      "no independent approver",
-    )
+  test("stable: accepts one active member approval when the bot-opened release PR is approved and merged by the same member", async () => {
+    const approver = await verifyReleaseApproval({
+      pr: "17539",
+      kind: "stable",
+      pull: {
+        author: { login: "kilo-maintainer[bot]", type: "Bot" },
+        mergedBy: { login: "kirillk", type: "User" },
+        headRefOid: HEAD_SHA,
+        commitCount: 1,
+      },
+      commits: [commit()],
+      reviews: [review({ login: "kirillk", state: "APPROVED" })],
+      checkTeamMember: memberOf(["kirillk"]),
+    })
+    expect(approver).toBe("kirillk")
   })
 
   test("validates release PR files and gradle.properties strictly against override smuggling", () => {
