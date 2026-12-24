@@ -121,6 +121,8 @@ bun run e2e:jetbrains -- --accept-consent --vnc-port 6081 --artifacts .artifacts
 bun run e2e:jetbrains -- --no-build --accept-consent -- BIN-01-neutral
 ```
 
+After changing plugin, lab, or Dockerfile code, pass `--build` (or trigger a reinstall with a freshly built `--kilo-zip`/`--core-archive`, or reset the state volume for a fresh install; rebuild the image with `--build` when the Dockerfile changed). On an existing state volume with `/state/evidence.json`, `matrix`, `consent`, and `desktop` skip the plugin build and install even without `--no-build`, and a matching `kilo-policy-lab:local` image is reused, so a plain rerun can still execute the previously installed plugin against the new commit.
+
 From `packages/kilo-jetbrains/` (the root command above delegates to the same wrapper; package shorthand `bun run e2e:jetbrains -- ...` also works):
 
 ```sh

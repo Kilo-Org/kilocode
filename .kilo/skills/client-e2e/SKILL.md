@@ -76,7 +76,7 @@ bun run e2e:jetbrains -- --list --zsh
 | `--license-file <path>` | JetBrains | Read-only licence acknowledgement input mounted at `/input/license.key` (never logged or copied) |
 | `--kilo-zip <path>` | JetBrains | Explicit JetBrains plugin ZIP |
 | `--core-archive <path>` | JetBrains | Explicit Linux Core archive |
-| `--build` | JetBrains | Force-rebuild Docker image and plugin ZIP, and reinstall, before running |
+| `--build` | JetBrains | Force-rebuild Docker image and plugin ZIP, and reinstall, before running; required after JetBrains code changes |
 | `-h`, `--help` | all | Print usage, flags, environment, and exit codes |
 
 JetBrains also exposes the `install`, `consent`, `desktop`, `matrix`, `evidence`, `shell`, and `build` subcommands; the root command defaults to `matrix`. Environment aliases:
@@ -85,11 +85,11 @@ JetBrains also exposes the `install`, `consent`, `desktop`, `matrix`, `evidence`
 - JetBrains: `KILO_LAB_IMAGE`, `KILO_LAB_STATE_VOLUME`, `KILO_LAB_ARTIFACTS_DIR`, `KILO_LAB_PLATFORM`, `KILO_LAB_VNC_FALLBACK_TIMEOUT`, `KILO_LAB_LICENSE_FILE`.
 - VS Code failure drills: `KILO_E2E_CDP_PORT` and `KILO_E2E_CDP_TIMEOUT_MS` override the driver's loopback CDP port/timeout; normal runs do not need them.
 
-`--no-build` semantics differ per client:
+`--no-build` and rebuild semantics differ per client:
 
 - CLI/TUI reuses `packages/opencode/dist/@kilocode/cli-<target>/bin/kilo` and still bundles the container driver.
 - VS Code reuses the staged Linux CLI and the VSIX in the selected `--artifacts` directory while refreshing `<artifacts>/driver`; use the same artifacts directory as the previous run.
-- JetBrains reuses the cached Docker image and the latest plugin ZIP under `packages/kilo-jetbrains/build/distributions/` (or `--kilo-zip`), and fails with guidance if either is missing.
+- JetBrains reuses the cached Docker image and the latest plugin ZIP under `packages/kilo-jetbrains/build/distributions/` (or `--kilo-zip`), and fails with guidance if either is missing. Without `--build`, an existing state volume with `/state/evidence.json` makes `matrix`, `consent`, and `desktop` skip the plugin build and install, and a matching `kilo-policy-lab:local` image is reused; dropping `--no-build` therefore does not make a rerun test current code. After changing JetBrains plugin, lab, or Dockerfile sources, pass `--build` (or trigger a reinstall with a freshly built `--kilo-zip`/`--core-archive`, or reset the state volume for a fresh install; rebuild the image with `--build` when the Dockerfile changed) before recording results for the new `HEAD`.
 
 ## Artifacts and reports
 
@@ -130,7 +130,7 @@ The JetBrains lab is **fail-closed** by default. On a fresh or stale state volum
 ## Targeted versus full matrix
 
 1. Run `--list` to confirm the client and catalog.
-2. Iterate on a targeted exact ID or group; use `--no-build` once the staged CLI/VSIX/plugin ZIP/image exists.
+2. Iterate on a targeted exact ID or group; use `--no-build` once the staged CLI/VSIX/plugin ZIP/image exists. For JetBrains, pass `--build` after code changes because an existing state volume skips the plugin build and install even without `--no-build`.
 3. Run the full catalog before a review handoff or when validating shared runner/report changes. The full matrices are long-running; Linux x64-style validation can use `--platform linux/amd64` (emulated on arm64).
 4. Do not run multiple heavy client labs concurrently on the same host; resource contention can cause timing failures (for example reload or UI timing cases). If a timing-sensitive case fails in the full run, retry it in isolation before diagnosing a product failure.
 5. Record the validated revision, platform, command, report path, counts, and cleanup status.
@@ -142,12 +142,12 @@ On the pinned Core 7.10.0 baseline, the JetBrains 106-case Bash matrix has known
 - **Artifacts first:** start from `report.json` (`cases[].status`, `detail`, `error`, `cleanup`), then the printed artifact directory, per-case screenshots/logs, and the client README: `packages/opencode/script/kilocode/managed-policy/README.md`, `packages/kilo-vscode/tests/managed-policy-e2e/README.md`, and `packages/kilo-jetbrains/script/managed-policy/docker/README.md`.
 - **Cleanup:** containers run with `--rm --init`; cleanup runs on success, failure, and SIGINT/SIGTERM. Interrupted or setup-failed runs abort active work, record incomplete cases as `not_run` where a report can be written, stop editor/Xvfb/Openbox/IDE/Xvnc/websockify/tmux processes, and force-remove the named container if needed. After any interrupted run, check `docker ps -a` and host processes for leftovers; container names start with `kilo-tui-policy-`, `kilo-vscode-policy-`, and `kilo-policy-lab-`.
 - **JetBrains lock:** `.artifacts/policy-headful.lock` indicates an active headful lab run. Do not start a second concurrent matrix; remove a stale lock only after confirming its container/IDE is gone.
-- **Rootful versus rootless ownership:** rootful Docker runs containers with `--user <uid>:<gid>` so artifacts are host-owned; rootless/userns daemons omit `--user` and map container root to the host user. VS Code asserts host ownership of report/results/screenshots/logs afterward. Remove stale root-owned artifacts before rerunning if ownership fails.
+- **Rootful versus rootless ownership:** rootful Docker runs CLI/TUI and VS Code containers with `--user <uid>:<gid>` using the host user's IDs, so their artifacts are host-owned; VS Code asserts host ownership of report/results/screenshots/logs afterward. The JetBrains wrapper uses fixed image user `ideuser` (`1000:1000`) because `resolveConfig` does not read host IDs, so on a rootful daemon its artifacts are owned by `1000:1000` unless the host user is uid 1000. Rootless/userns daemons omit `--user`; remove stale mismatched-owner artifacts before rerunning if ownership fails.
 - **Caches:** CLI/TUI image `kilo-tui-policy-lab:<digest>` (keyed by the `docker/` build context), VS Code image `kilo-vscode-policy-lab:1.151.1`, JetBrains image `kilo-policy-lab:local` and state volume `kilo-policy-lab-state`, plugin ZIPs under `packages/kilo-jetbrains/build/distributions/`. Remove with `docker rmi <image>` or `docker volume rm <volume>` to force fresh builds/downloads; remove the VS Code cached image after changing the runner Dockerfile.
 - **Common failures:**
   - Invalid/empty selector, unknown flag, or unsupported platform: exit `2` before Docker; rerun with `--help`.
   - Docker unavailable: CLI/TUI exits `2`, VS Code/JetBrains exit `1` with an actionable Docker message; start Docker and retry.
-  - Missing/corrupt/cross-arch CLI or VSIX, `--no-build` with missing outputs, missing plugin ZIP/Core archive: exit `2` naming the artifact path and rebuild/remedy; rerun without `--no-build` or pass the explicit artifact.
+  - Missing/corrupt/cross-arch CLI or VSIX, `--no-build` with missing outputs, missing plugin ZIP/Core archive: exit `2` naming the artifact path and rebuild/remedy; rerun without `--no-build` (or with `--build` for JetBrains) or pass the explicit artifact.
   - VS Code launch failure, CDP timeout, CDP port conflict, stale Xvfb display lock: exit `2` with log path/output tail; failure report and logs are retained and processes stopped.
   - JetBrains exit `3`: consent required or unsupported dialog; inspect `first-run.png`, open the printed noVNC URL, or rerun with explicit `--accept-consent`.
   - Cleanup failure: exit `1` with `cleanup.status = "failed"` in `report.json`.
