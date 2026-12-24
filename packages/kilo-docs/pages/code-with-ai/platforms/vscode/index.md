@@ -28,7 +28,7 @@ Key features include:
 - **[JSONC config files](/docs/getting-started/settings)** — Portable settings in `kilo.jsonc` instead of VS Code settings
 - **[Granular permissions](/docs/getting-started/settings/auto-approving-actions)** — Per-tool permission rules with glob patterns. Organization-managed permission policies apply alongside local rules: **deny** rules refuse operations immediately, **ask** rules require interactive approval, and enforcement fails closed when the active policy cannot be verified. Unsupported policy versions require a client update. See [Organization-managed permissions](#organization-managed-permissions) and [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
 - **[Agents](/docs/code-with-ai/agents/using-agents)** — Customizable agents (`.kilo/agents/*.md`) replacing the modes system
-- **[Agent Manager](/docs/automate/agent-manager)** — Enhanced with diff panel, multi-model comparison, PR import, and code review annotations
+- **[Agent Manager](/docs/automate/agent-manager)** — Enhanced with diff panel, multi-model comparison, PR import, code review annotations, and **Continue in Cloud** to copy worktree sessions into a Cloud workspace
 - **[Workflows](/docs/customize/workflows)** — Repeatable prompt templates as `.md` files
 - **[Skills](/docs/customize/skills)** — Load specialized domain knowledge from SKILL.md files
 - **[Custom Subagents](/docs/customize/custom-subagents)** — Define specialized sub-agents for the `task` tool
