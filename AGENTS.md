@@ -37,8 +37,19 @@ Before saying an implementation is ready, run the smallest relevant checks that 
 | Extension build/package | From `packages/kilo-vscode/`: `bun run compile` or `bun run package` when touching build, packaging, SDK, or webview integration paths |
 | JetBrains plugin | From `packages/kilo-jetbrains/`: `./gradlew typecheck`, `./gradlew test`. Requires Java 21; do not run `java -version` as a routine preflight. Check Java only after a Java-version or missing-Java failure. |
 | CI/local guards | Run affected guards documented above, such as `bun run knip`, `bun run check-kilocode-change`, `bun run script/check-opencode-annotations.ts --worktree`, or source link extraction |
+| Client E2E | Headless Docker runners: `bun run e2e:cli -- --list`, `bun run e2e:vscode -- --list`, `bun run e2e:jetbrains -- --list`, then targeted selectors; see the [client-e2e skill](.kilo/skills/client-e2e/SKILL.md). Standalone; do not add to CI workflows. |
 
 Never run root `bun test`; the root script prints `do not run tests from root` and exits with code 1. Use package-level tests instead.
+
+### Client E2E
+
+End-to-end test runners exist for all three clients. They run locally and in CI-like Linux/macOS Docker environments with `DISPLAY` unset and non-interactive stdin, and are standalone (not wired into `.github/workflows`; do not add or change CI workflows for them). Load the [client-e2e skill](.kilo/skills/client-e2e/SKILL.md) for prerequisites, selectors, artifacts, exit codes, VNC, and the JetBrains consent workflow.
+
+| Client | Commands | Notes |
+|---|---|---|
+| CLI/TUI | `bun run e2e:cli -- --list`, `bun run e2e:cli -- <selectors>` | Docker Xvfb + Openbox + tmux; artifacts under `packages/opencode/.artifacts/`. |
+| VS Code | `bun run e2e:vscode -- --list`, `bun run e2e:vscode -- <selectors>` | Docker Xvfb + loopback CDP; `report.json` and legacy `results.json`; `--native` keeps the legacy host path. |
+| JetBrains | `bun run e2e:jetbrains -- --list`, `bun run e2e:jetbrains -- --accept-consent -- <selectors>` | Docker VNC/noVNC on loopback; fresh volumes require explicit `--accept-consent` (exit `3` otherwise); never starts a trial or sign-in. |
 
 ## Products
 
@@ -132,7 +143,7 @@ Default to a single-word name for variables, parameters, and helper functions. R
 You MUST avoid using `mocks` as much as possible.
 Tests MUST test actual implementation, do not duplicate logic into a test.
 
-For VS Code UI changes, the optional shared self-test harness is at https://github.com/Kilo-Org/vscode-extension-self-test (the `vscode-self-test` skill). Offer it and let the user decide whether to install or use it.
+For VS Code UI changes, the optional external self-test harness is at https://github.com/Kilo-Org/vscode-extension-self-test (the `vscode-self-test` skill); it is not installed in this repository. Offer it as an optional extra and let the user decide whether to install or use it. The repository's built-in headless client E2E command (`bun run e2e:vscode`) is separate and needs no host display; see [Client E2E](#client-e2e).
 
 ## Markdown Tables
 

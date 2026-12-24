@@ -2,6 +2,8 @@
 
 Reusable Docker + X11 terminal lab that runs the real Core v1 Kilo CLI TUI against the shared organization-permission-policy E2E matrix and captures full-window terminal screenshots.
 
+This lab is standalone. It runs locally and in CI-like Linux/macOS Docker environments with host `DISPLAY` unset and non-interactive stdin, and it is not wired into `.github/workflows`; no CI workflow, job, required check, or schedule should be added for it. Load the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`) for the cross-client command, selector, artifact, and exit-code reference.
+
 ## What it does
 
 - Cross-builds a local Core v1 CLI binary for the container platform (`linux-arm64` on Apple Silicon, `linux-x64` on x64, or the `--platform` target) with `packages/opencode/script/build.ts --target=<target>`. `--target` is a small Kilo addition that filters the existing build matrix to one target.
@@ -54,7 +56,7 @@ Options:
 - `--zsh`: run in zsh mode. With no selectors it runs `SHELL`, `BIN-04-`, `CFG-16-`, `RL-01-` (11 cases) with `SHELL=/bin/zsh` for the TUI session.
 - `--no-build`: reuse `packages/opencode/dist/@kilocode/cli-<target>/bin/kilo`.
 - `--artifacts <dir>`: store this run's output under `<dir>/policy-<id>/` instead of the default `packages/opencode/.artifacts/policy-<id>/`.
-- `--platform <value>`: override the Linux build/Docker target (`linux/arm64` or `linux/amd64`; `linux-arm64`, `linux-x64`, `arm64`, `x64` aliases accepted).
+- `--platform <value>`: override the Linux build/Docker target (`linux/arm64` or `linux/amd64`; `linux-arm64`, `linux-x64`, `amd64`, `arm64`, `x64` aliases accepted).
 - `--help`, `-h`: print usage, flags, selector syntax, and exit codes.
 - Selectors (bare or after `--`) match exact IDs, group names (`CFG`, `BIN`, `TOOL`, `SHELL`, `KEYS`, `MCP`, `CUSTOM`, `CUSTOMER`, `RELOAD`) or prefixes ending in `-`. Unknown selectors fail before any Docker/build work.
 
