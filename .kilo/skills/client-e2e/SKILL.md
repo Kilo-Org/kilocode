@@ -135,7 +135,7 @@ The JetBrains lab is **fail-closed** by default. On a fresh or stale state volum
 4. Do not run multiple heavy client labs concurrently on the same host; resource contention can cause timing failures (for example reload or UI timing cases). If a timing-sensitive case fails in the full run, retry it in isolation before diagnosing a product failure.
 5. Record the validated revision, platform, command, report path, counts, and cleanup status.
 
-On the 106-case Bash matrix, a baseline recorded with Core 7.10.0 has 97 passed, 3 failed (`BIN-24-org-manual-approval`, `BIN-25-local-ask-revalidation`, `RL-03-policy-revision-mid-prompt`), 4 unavailable tools, and 2 not-applicable inert keys, and exits `1`; the 11-case zsh group passes. The current JetBrains CLI pin is 7.11.3, so re-baseline after pin changes; see `packages/kilo-jetbrains/script/managed-policy/docker/README.md` for the recorded baseline.
+On the 106-case Bash matrix, a baseline recorded on 2026-12-24 with Core 7.11.3 has 99 passed, 1 failed (`BIN-24-org-manual-approval`, the known JetBrains manual-approval presentation gap), 4 unavailable tools, and 2 not-applicable inert keys, and exits `1`; the 11-case zsh group passes. Re-baseline after JetBrains CLI pin changes; see `packages/kilo-jetbrains/script/managed-policy/docker/README.md` for the recorded baseline.
 
 ## Cleanup and troubleshooting
 
