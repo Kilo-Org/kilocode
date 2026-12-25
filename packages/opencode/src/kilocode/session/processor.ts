@@ -452,10 +452,18 @@ export namespace KiloSessionProcessor {
     usage: boolean
     framed: boolean
   }) {
-    // A tool call opened and then ended "stop" before its arguments arrived: the
-    // request never ran. Retry it, but only while nothing reached the user —
-    // partial visible text is settled as-is so the transcript never loses output.
-    if (input.framed && !input.tool && !input.text && input.finish === "stop") return true
+    // A tool call opened and then ended before its arguments arrived: the
+    // request never ran. Both "stop" and an unexpected "other" provider finish
+    // terminate a stream with this shape. Retry it, but only while nothing
+    // reached the user — partial visible text is settled as-is so the
+    // transcript never loses output.
+    if (
+      input.framed &&
+      !input.tool &&
+      !input.text &&
+      (input.finish === "stop" || input.finish === "other")
+    )
+      return true
     if (input.finish !== undefined && input.finish !== "unknown") return false
     if (input.text || input.tool) return false
     // Reasoning without text or tools has no actionable output. Retry it through

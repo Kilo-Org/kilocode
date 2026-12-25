@@ -460,6 +460,36 @@ describe("session processor incomplete response retry", () => {
     ),
   )
 
+  it.effect("retries a tool call that ends with an unexpected finish before its input arrives", () =>
+    provideTmpdirProject(
+      (dir) =>
+        Effect.gen(function* () {
+          const ctx = yield* setup(dir)
+          const usage = new Usage({})
+          yield* ctx.test.reply(
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.toolInputStart({ id: "call", name: "read" }),
+            LLMEvent.stepFinish({ index: 0, reason: "other", usage }),
+            LLMEvent.finish({ reason: "other", usage }),
+          )
+          yield* ctx.test.reply(...success())
+          const delay = spyOn(SessionRetry, "delay").mockReturnValue(0)
+
+          try {
+            expect(yield* ctx.handle.process(ctx.input)).toBe("continue")
+          } finally {
+            delay.mockRestore()
+          }
+
+          expect(yield* ctx.test.calls).toBe(2)
+          const parts = yield* MessageV2.parts(ctx.msg.id)
+          expect(parts.some((part) => part.type === "tool" && part.state.status === "error")).toBe(false)
+          expect(parts.find((part) => part.type === "text")?.text).toBe("Recovered")
+        }),
+      { git: true },
+    ),
+  )
+
   it.effect("bounds retries when every attempt truncates the same tool call", () =>
     provideTmpdirProject(
       (dir) =>
