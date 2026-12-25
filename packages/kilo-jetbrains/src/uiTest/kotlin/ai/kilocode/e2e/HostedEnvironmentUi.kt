@@ -40,10 +40,18 @@ internal interface HostedButton {
     fun getText(): String?
 }
 
+@Remote("javax.swing.JLabel")
+internal interface HostedLabel {
+    fun getText(): String?
+}
+
 @Remote("ai.kilocode.client.app.KiloHostedService", plugin = KILO_FRONTEND_MODULE)
 internal interface HostedServiceRef {
     @Suppress("FunctionName")
     fun `canCreateWorkspace$frontend`(): Boolean
+
+    @Suppress("FunctionName")
+    fun `inPersonal$frontend`(account: String?): Boolean
 }
 
 internal class HostedEnvironmentDialogPage(
@@ -70,12 +78,38 @@ internal class HostedEnvironmentDialogPage(
         }).list().firstOrNull { runCatching { it.component.isShowing() }.getOrDefault(false) }
     }.getOrNull()
 
-    fun waitReady() {
+    fun waitReady(origin: String) {
         val service = ide.driver.service(HostedServiceRef::class, ide.project())
+        val account = awaitAccount(origin)
         watchdog.await("Cloud workspace creation is ready", timeout = 90.seconds) {
-            ide.driver.withContext(OnDispatcher.EDT) { service.`canCreateWorkspace$frontend`() }
+            ide.driver.withContext(OnDispatcher.EDT) {
+                service.`canCreateWorkspace$frontend`() && service.`inPersonal$frontend`(account)
+            }
+        }
+        watchdog.await("hosted workspace discovery settled", timeout = 90.seconds) { summary(origin).workspaceCalls > 0 }
+        Thread.sleep(300)
+    }
+
+    private data class Summary(val account: String, val createCalls: Int, val workspaceCalls: Int)
+
+    private fun summary(origin: String): Summary {
+        var connection: java.net.HttpURLConnection? = null
+        try {
+            connection = (java.net.URL("$origin/__e2e/summary").openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 2000
+                readTimeout = 2000
+            }
+            val body = connection.inputStream.use { input -> input.bufferedReader().use { it.readText() } }
+            fun text(name: String) = Regex("\"$name\":\"([^\"]*)\"").find(body)?.groupValues?.get(1).orEmpty()
+            fun count(name: String) = Regex("\"$name\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            return Summary(text("account"), count("createCalls"), count("workspaceCalls"))
+        } finally {
+            runCatching { connection?.disconnect() }
         }
     }
+
+    private fun awaitAccount(origin: String): String =
+        watchdog.value("hosted environment fixture account") { summary(origin).account.takeIf { it.isNotBlank() } }
 
     fun open() {
         val manager = ide.driver.service(ActionManager::class)
@@ -132,32 +166,51 @@ internal class HostedEnvironmentDialogPage(
     fun submit(combo: HostedCombo, origin: String) {
         val ui = watchdog.value("Create Cloud Workspace button", timeout = 30.seconds) { createButton() }
         val button = ide.driver.cast(ui.component, HostedButton::class)
-        val enabled = ide.driver.withContext(OnDispatcher.EDT) { button.isEnabled() }
+        val enabled = runCatching {
+            watchdog.await("Create Cloud Workspace button enabled", timeout = 30.seconds) {
+                ide.driver.withContext(OnDispatcher.EDT) { button.isEnabled() }
+            }
+            true
+        }.getOrDefault(false)
         evidence.state("hosted.dialog.create.enabled", enabled)
         if (!enabled) {
-            evidence.fail("hosted.dialog.create", "Create Cloud Workspace button is disabled")
+            evidence.fail("hosted.dialog.create", "Create Cloud Workspace button did not become enabled")
             return
         }
         ide.driver.withContext(OnDispatcher.EDT) { button.doClick() }
-        watchdog.await("hosted creation dialog closed", timeout = 30.seconds) { combo() == null }
+        watchdog.await("hosted creation dialog closed", timeout = 30.seconds) { dialogClosed() }
         evidence.pass("hosted.dialog.submitted", "Create button clicked and dialog closed")
         watchdog.await("Cloud create request received", timeout = 45.seconds) { createCalls(origin) > 0 }
         evidence.pass("hosted.create.request", "Cloud stand-in received createHostedWorkspace")
         val editor = runCatching {
-            watchdog.await("hosted workspace editor opened", timeout = 20.seconds) { ide.shows(HOSTED_EDITOR) }
+            watchdog.await("hosted workspace editor opened for created workspace", timeout = 30.seconds) { ide.shows(HOSTED_EDITOR) }
             true
         }.getOrDefault(false)
         evidence.state("hosted.create.editorVisible", editor)
+        if (editor) {
+            evidence.pass("hosted.create.completed", "HostedWorkspaceEditorPanel visible after the create request")
+        } else {
+            val labels = runCatching {
+                ide.driver.ui.xx(xQuery { byType("javax.swing.JLabel") }).list()
+                    .filter { runCatching { it.component.isShowing() }.getOrDefault(false) }
+                    .mapNotNull { item -> runCatching { ide.driver.cast(item.component, HostedLabel::class).getText() }.getOrNull() }
+                    .filter { text -> text.isNotBlank() && (text.contains("Cloud", true) || text.contains("failed", true) || text.contains("workspace", true)) }
+                    .distinct()
+            }.getOrDefault(emptyList())
+            evidence.state("hosted.create.failureLabels", labels.joinToString(" | "))
+            evidence.fail("hosted.create.completed", "HostedWorkspaceEditorPanel did not open after the create request: ${labels.joinToString(" | ").take(600)}")
+        }
     }
 
-    private fun createCalls(origin: String): Int = runCatching {
-        val connection = java.net.URL("$origin/__e2e/summary").openConnection() as java.net.HttpURLConnection
-        connection.connectTimeout = 2000
-        connection.readTimeout = 2000
-        val body = connection.inputStream.bufferedReader().readText()
-        connection.disconnect()
-        Regex("\"createCalls\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-    }.getOrDefault(0)
+    private fun dialogClosed(): Boolean = try {
+        ide.driver.ui.xx(xQuery { and(byType("javax.swing.JComboBox"), byAccessibleName(ENVIRONMENT_LABEL)) })
+            .list()
+            .none { it.component.isShowing() }
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun createCalls(origin: String): Int = runCatching { summary(origin).createCalls }.getOrDefault(0)
 
     fun cancel() {
         val cancel = runCatching {

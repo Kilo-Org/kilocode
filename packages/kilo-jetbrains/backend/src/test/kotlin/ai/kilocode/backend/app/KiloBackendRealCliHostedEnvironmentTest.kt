@@ -352,9 +352,23 @@ class KiloBackendRealCliHostedEnvironmentTest {
             .redirectErrorStream(true)
             .apply { environment().clear(); environment().putAll(env) }
             .start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertTrue(process.waitFor(60, TimeUnit.SECONDS), "the account seed timed out")
-        assertEquals(0, process.exitValue(), "account seed failed: $output")
+        val output = StringBuilder()
+        val reader = Thread({
+            runCatching {
+                process.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line -> synchronized(output) { output.appendLine(line) } }
+                }
+            }
+        }, "kilo-e2e-env-seed-output").apply { isDaemon = true; start() }
+        val finished = process.waitFor(60, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+            reader.join(5000)
+            throw AssertionError("the account seed timed out: ${synchronized(output) { output.toString() }.takeLast(2000)}")
+        }
+        reader.join(5000)
+        assertEquals(0, process.exitValue(), "account seed failed: ${synchronized(output) { output.toString() }}")
     }
 
     private class FixedCliServer(private val port: Int, private val password: String) : CliServer {
@@ -381,6 +395,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
         var port: Int = 0
             private set
         private var pids: List<Long> = emptyList()
+        private var reader: Thread? = null
 
         fun start(repo: File, bun: File, env: Map<String, String>) {
             fun startWith(values: Map<String, String>) {
@@ -395,14 +410,14 @@ class KiloBackendRealCliHostedEnvironmentTest {
                     add(started.pid())
                     started.descendants().forEach { add(it.pid()) }
                 }
-                Thread({
+                reader = Thread({
                     runCatching {
                         started.inputStream.bufferedReader().forEachLine { line ->
                             output.add(line)
                             println("[cli] $line")
                         }
                     }
-                }, "kilo-e2e-env-cli-output").apply { isDaemon = true }.start()
+                }, "kilo-e2e-env-cli-output").apply { isDaemon = true; start() }
 
                 val announcement = awaitOutput(CLI_READY_TIMEOUT_MS) { it.contains("kilo server listening on http://") }
                     ?: throw AssertionError(
@@ -421,6 +436,10 @@ class KiloBackendRealCliHostedEnvironmentTest {
             while (System.currentTimeMillis() < end) {
                 val hit = synchronized(output) { output.firstOrNull(predicate) }
                 if (hit != null) return hit
+                if (!process.isAlive) {
+                    reader?.join(2000)
+                    return synchronized(output) { output.firstOrNull(predicate) }
+                }
                 Thread.sleep(100)
             }
             return null
@@ -439,7 +458,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 tree.forEach { pid -> ProcessHandle.of(pid).ifPresent { runCatching { it.destroyForcibly() } } }
                 process.waitFor(8, TimeUnit.SECONDS)
             }
-            return pids
+            return tree.toList()
         }
     }
 
@@ -453,8 +472,10 @@ class KiloBackendRealCliHostedEnvironmentTest {
             val input: JsonObject,
         )
 
-        private lateinit var server: HttpServer
-        private val pool = Executors.newCachedThreadPool()
+        private var server: HttpServer? = null
+        private val pool = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "kilo-e2e-env-standin").apply { isDaemon = true }
+        }
         private val tokens = ConcurrentHashMap<String, Claim>()
         val cloudCalls = CopyOnWriteArrayList<CloudCall>()
         val mints = CopyOnWriteArrayList<String>()
@@ -463,15 +484,17 @@ class KiloBackendRealCliHostedEnvironmentTest {
         var origin: String = ""
 
         fun start() {
-            server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-            server.executor = pool
-            server.createContext("/", ::handle)
-            server.start()
-            origin = "http://127.0.0.1:${server.address.port}"
+            val created = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            created.executor = pool
+            created.createContext("/", ::handle)
+            created.start()
+            server = created
+            origin = "http://127.0.0.1:${created.address.port}"
         }
 
         fun stop() {
-            server.stop(0)
+            server?.stop(0)
+            server = null
             pool.shutdownNow()
         }
 

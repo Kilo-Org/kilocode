@@ -82,9 +82,9 @@ class JetBrainsDriverTest {
         }
 
         val testName = "kilo-${request.runId}"
-        configureLocalIde(evidence)
         var context: IDETestContext? = null
         try {
+            configureLocalIde(evidence)
             val ideVersion = System.getProperty("kilo.e2e.ideVersion")?.takeIf { it.isNotBlank() } ?: "2026.1"
             val testCase = TestCase(
                 IdeProductProvider.IU,
@@ -446,7 +446,7 @@ class JetBrainsDriverTest {
         try {
             toolWindow.select(window, "Agents")
             AgentManagerPage(ide, watchdog).awaitVisible()
-            page.waitReady()
+            page.waitReady(requireNotNull(descriptor.origins.web) { "descriptor origins.web is required" })
             page.open()
         } catch (error: Throwable) {
             evidence.fail("hosted.dialog.open", actionable(error))
@@ -479,7 +479,9 @@ class JetBrainsDriverTest {
     private fun configureLocalIde(evidence: DriverEvidence) {
         val raw = System.getenv("KILO_E2E_LOCAL_IDE_APP")?.takeIf { it.isNotBlank() } ?: return
         val app = Path.of(raw)
-        require(Files.isDirectory(app.resolve("Contents"))) { "KILO_E2E_LOCAL_IDE_APP must point at a macOS .app bundle: $app" }
+        require(Files.isDirectory(app.resolve("Contents")) && Files.isRegularFile(app.resolve("Contents/Info.plist"))) {
+            "KILO_E2E_LOCAL_IDE_APP must point at a macOS .app bundle with Contents/Info.plist: $app"
+        }
         di = DI {
             extend(di)
             bindSingleton<IdeInstallerFactory>(overrides = true) {

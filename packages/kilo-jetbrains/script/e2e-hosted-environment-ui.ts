@@ -48,8 +48,35 @@ function refreshToken() {
 }
 
 const REFRESH = refreshToken()
-const encoder = new TextEncoder()
 const b64 = (value: string) => Buffer.from(value).toString("base64url")
+const TERM_GRACE = 10_000
+const BUILD_TIMEOUT_MS = Number(process.env.KILO_E2E_BUILD_TIMEOUT_MS) > 0 ? Number(process.env.KILO_E2E_BUILD_TIMEOUT_MS) : 10 * 60_000
+const UI_TIMEOUT_MS = Number(process.env.KILO_E2E_UI_TIMEOUT_MS) > 0 ? Number(process.env.KILO_E2E_UI_TIMEOUT_MS) : 20 * 60_000
+
+function children(pid: number): number[] {
+  const result = Bun.spawnSync(["pgrep", "-P", String(pid)], { stdout: "pipe", stderr: "ignore" })
+  if (result.exitCode !== 0) return []
+  return new TextDecoder()
+    .decode(result.stdout)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map(Number)
+    .filter((value) => Number.isFinite(value) && value > 0)
+}
+
+function killTree(pid: number, signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
+  if (process.platform === "win32") {
+    Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" })
+    return
+  }
+  for (const child of children(pid)) killTree(child, signal)
+  try {
+    process.kill(pid, signal)
+  } catch {
+    // The process may already be gone; killing the rest of the tree is still useful.
+  }
+}
 
 function cmd(args: string[], cwd: string, env?: Record<string, string>) {
   const proc = Bun.spawnSync(args, { cwd, env, stdout: "pipe", stderr: "pipe" })
@@ -122,6 +149,25 @@ const ENVIRONMENT = {
   ],
 }
 
+function workspaceSummary(workspaceId: string = WORKSPACE_ID) {
+  return {
+    workspaceId,
+    userId: SUBJECT,
+    organizationId: null,
+    name: "Hosted environment workspace",
+    repositoryProvider: "github",
+    gitUrl: REMOTE,
+    gitBranch: "main",
+    profileId: PROFILE_ID,
+    deletionState: "active",
+    created: 1,
+    updated: 1,
+    lastActivity: 1,
+    sessions: [],
+    nextSessionCursor: null,
+  }
+}
+
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -137,8 +183,10 @@ const server = Bun.serve({
         req,
         200,
         JSON.stringify({
+          account: EMAIL,
           createCalls: cloudCalls.filter((call) => call.procedure === "createHostedWorkspace").length,
           environmentCalls: cloudCalls.filter((call) => call.procedure === "listHostedWorkspaceEnvironments").length,
+          workspaceCalls: cloudCalls.filter((call) => call.procedure === "listHostedWorkspaces").length,
         }),
       )
     }
@@ -298,27 +346,15 @@ const server = Bun.serve({
         })
       }
       case "listHostedWorkspaces":
-        return result({ items: [], nextCursor: null })
+        return result({
+          items: cloudCalls.some((call) => call.procedure === "createHostedWorkspace") ? [workspaceSummary()] : [],
+          nextCursor: null,
+        })
       case "setHostedWorkspacePersonalDefaultProfile":
       case "clearHostedWorkspacePersonalDefaultProfile":
         return result({ success: true })
       case "getHostedWorkspace":
-        return result({
-          workspaceId: input.workspaceId ?? WORKSPACE_ID,
-          userId: SUBJECT,
-          organizationId: null,
-          name: "Hosted environment workspace",
-          repositoryProvider: "github",
-          gitUrl: REMOTE,
-          gitBranch: "main",
-          profileId: PROFILE_ID,
-          deletionState: "active",
-          created: 1,
-          updated: 1,
-          lastActivity: 1,
-          sessions: [],
-          nextSessionCursor: null,
-        })
+        return result(workspaceSummary(input.workspaceId ?? WORKSPACE_ID))
       default:
         return respond(req, 404, JSON.stringify({ error: "not_found" }))
     }
@@ -344,9 +380,10 @@ async function prepareProject() {
 }
 
 async function localIde() {
+  if (process.platform !== "darwin") return undefined
   if (process.env.KILO_E2E_LOCAL_IDE_APP) return process.env.KILO_E2E_LOCAL_IDE_APP
   const source = join(root, ".intellijPlatform", "ides", "IU-2026.1")
-  if (!existsSync(source)) return undefined
+  if (!existsSync(join(source, "Info.plist")) || !existsSync(join(source, "MacOS"))) return undefined
   const app = join(root, "build", "e2e", "local-ide", "Kilo IDEA.app")
   const contents = join(app, "Contents")
   if (!existsSync(join(contents, "Info.plist"))) {
@@ -356,6 +393,7 @@ async function localIde() {
       const fallback = cmd(["cp", "-R", `${source}/.`, `${contents}/`], worktree)
       if (fallback.code !== 0) throw new Error(`could not clone local IDE: ${fallback.err || fallback.out}`)
     }
+    if (!existsSync(join(contents, "Info.plist"))) throw new Error(`local IDE bundle is missing Contents/Info.plist: ${contents}`)
   }
   return app
 }
@@ -409,21 +447,52 @@ function buildEnv(extra: Record<string, string>) {
   })
 }
 
-async function runGradle(label: string, args: string[], env: Record<string, string>) {
+async function runGradle(label: string, args: string[], env: Record<string, string>, timeoutMs: number) {
   console.log(`[hosted-env-ui] ${label}: ./gradlew ${args.join(" ")}`)
-  const proc = Bun.spawn(["./gradlew", ...args], { cwd: root, env, stdout: "inherit", stderr: "inherit" })
-  return proc.exited
+  const child = Bun.spawn(["./gradlew", ...args], { cwd: root, env, stdout: "inherit", stderr: "inherit" })
+  let finished = false
+  let timedOut = false
+  let force: ReturnType<typeof setTimeout> | undefined
+  const timer = setTimeout(() => {
+    if (finished) return
+    timedOut = true
+    console.error(`[hosted-env-ui] ${label} exceeded ${timeoutMs}ms; terminating Gradle/IDE process tree`)
+    killTree(child.pid)
+    force = setTimeout(() => killTree(child.pid, "SIGKILL"), TERM_GRACE)
+  }, timeoutMs)
+  const onSignal = (signal: "SIGINT" | "SIGTERM") => {
+    killTree(child.pid, signal === "SIGINT" ? "SIGKILL" : "SIGTERM")
+    process.exit(1)
+  }
+  process.on("SIGINT", onSignal)
+  process.on("SIGTERM", onSignal)
+  try {
+    const code = await child.exited
+    finished = true
+    if (timedOut) return 124
+    return code
+  } finally {
+    clearTimeout(timer)
+    if (force) clearTimeout(force)
+    process.off("SIGINT", onSignal)
+    process.off("SIGTERM", onSignal)
+  }
 }
 
 let exitCode = 1
 try {
   const commit = await prepareProject()
-  const localApp = await localIde()
-  console.log(`[hosted-env-ui] run=${runId} origin=${origin} project=${commit} localIde=${localApp ?? "download"}`)
   await seedAccount(buildEnv({}))
 
-  const pluginBuild = await runGradle("build plugin", ["buildPlugin", "--console=plain"], { ...process.env } as Record<string, string>)
+  const pluginBuild = await runGradle(
+    "build plugin",
+    ["buildPlugin", "-Pkilo.cli.pinned=false", "--console=plain"],
+    { ...process.env } as Record<string, string>,
+    BUILD_TIMEOUT_MS,
+  )
   if (pluginBuild !== 0) throw new Error(`buildPlugin failed with exit ${pluginBuild}`)
+  const localApp = await localIde()
+  console.log(`[hosted-env-ui] run=${runId} origin=${origin} project=${commit} localIde=${localApp ?? "download"}`)
 
   const descriptor = {
     schemaVersion: 1,
@@ -449,6 +518,7 @@ try {
     "hosted.screenshot.hosted-environment-dialog",
     "hosted.dialog.submitted",
     "hosted.create.request",
+    "hosted.create.completed",
   ]
   const request = {
     schemaVersion: 1,
@@ -486,6 +556,7 @@ try {
       "--console=plain",
     ],
     env,
+    UI_TIMEOUT_MS,
   )
 
   const result = existsSync(resultPath) ? JSON.parse(await Bun.file(resultPath).text()) : null
@@ -507,6 +578,7 @@ try {
       create?.input?.repository?.repo === PRIMARY &&
       create?.input?.profile?.id === PROFILE_ID &&
       !("additionalRepositoryIds" in (create?.input ?? {})),
+    editorOpened: result?.lastState?.["hosted.create.editorVisible"] === "true",
     noScopeLeak: cloudCalls.every((call) => call.org === null),
     screenshotCaptured: existsSync(screenshot),
   }
