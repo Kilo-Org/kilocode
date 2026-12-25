@@ -486,6 +486,11 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 return emptyMap()
             }
             "hostedSubmit" -> {
+                awaitEdt("enabled Create Cloud Workspace button", 30_000) {
+                    hostedComponents().filterIsInstance<AbstractButton>().any {
+                        it.isShowing && it.isEnabled && it.text == KiloBundle.message("hosted.workspace.dialog.create")
+                    }
+                }
                 edt {
                     val button = hostedComponents().filterIsInstance<AbstractButton>().firstOrNull {
                         it.isShowing && it.isEnabled && it.text == KiloBundle.message("hosted.workspace.dialog.create")

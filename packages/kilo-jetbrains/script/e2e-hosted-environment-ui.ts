@@ -15,13 +15,14 @@
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { dockerTarget, imageInspectArgs, imagePlatformMatches } from "../../kilo-e2e/src/docker"
 
 const root = resolve(import.meta.dir, "..")
 const worktree = resolve(root, "..", "..")
 const image = process.env.KILO_LAB_IMAGE ?? "kilo-policy-lab:local"
 const volume = process.env.KILO_LAB_STATE_VOLUME ?? "kilo-policy-lab-state"
-const platform = process.env.KILO_LAB_PLATFORM ?? "linux/arm64"
 const TERM_GRACE = 10_000
+const KILL_GRACE = 2_000
 const BUILD_TIMEOUT_MS = Number(process.env.KILO_E2E_BUILD_TIMEOUT_MS) > 0 ? Number(process.env.KILO_E2E_BUILD_TIMEOUT_MS) : 10 * 60_000
 const UI_TIMEOUT_MS = Number(process.env.KILO_E2E_UI_TIMEOUT_MS) > 0 ? Number(process.env.KILO_E2E_UI_TIMEOUT_MS) : 10 * 60_000
 
@@ -53,10 +54,17 @@ function signalTree(tree: number[], signal: "SIGTERM" | "SIGKILL") {
   }
 }
 
-function killTree(pid: number, signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
-  const tree = processTree(pid)
-  signalTree(tree, signal)
-  return tree
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
+async function waitGone(tree: number[], deadline: number) {
+  while (Date.now() < deadline && tree.some(alive)) await Bun.sleep(50)
 }
 
 function command(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}) {
@@ -83,11 +91,14 @@ async function runStreaming(label: string, args: string[], cwd: string, timeoutM
   let timedOut = false
   let interrupted: "SIGINT" | "SIGTERM" | undefined
   let tree: number[] = []
+  let termAt = 0
   let force: ReturnType<typeof setTimeout> | undefined
   const terminate = () => {
-    if (!tree.length) tree = processTree(child.pid)
+    if (tree.length) return
+    tree = processTree(child.pid)
+    termAt = Date.now()
     signalTree(tree, "SIGTERM")
-    force ??= setTimeout(() => signalTree(tree, "SIGKILL"), TERM_GRACE)
+    force = setTimeout(() => signalTree(tree, "SIGKILL"), TERM_GRACE)
   }
   const timer = setTimeout(() => {
     if (finished) return
@@ -106,6 +117,13 @@ async function runStreaming(label: string, args: string[], cwd: string, timeoutM
   try {
     const code = await child.exited
     finished = true
+    if (tree.length) {
+      await waitGone(tree, termAt + TERM_GRACE)
+      if (tree.some(alive)) {
+        signalTree(tree, "SIGKILL")
+        await waitGone(tree, Date.now() + KILL_GRACE)
+      }
+    }
     if (interrupted) return interrupted === "SIGINT" ? 130 : 143
     return timedOut ? 124 : code
   } finally {
@@ -130,9 +148,31 @@ const runDir = join(root, "build", "e2e", "hosted-environment-ui", runId)
 const outputDir = join(runDir, "container-output")
 let container = ""
 
+class ExitError extends Error {
+  constructor(readonly code: number, message: string) {
+    super(message)
+    this.name = "ExitError"
+  }
+}
+
+function labPlatform() {
+  const value = process.env.KILO_LAB_PLATFORM ?? dockerTarget(process.arch).platform
+  if (value !== "linux/amd64" && value !== "linux/arm64") {
+    throw new Error(`Unsupported KILO_LAB_PLATFORM ${value} (expected linux/amd64 or linux/arm64)`)
+  }
+  return value
+}
+
 async function main() {
-  if (command(["docker", "image", "inspect", image]).code !== 0) {
-    throw new Error(`Docker image ${image} is missing; build it with bun script/managed-policy/docker/run.ts build`)
+  const platform = labPlatform()
+  const inspected = command(["docker", ...imageInspectArgs(image)])
+  if (inspected.code !== 0) {
+    throw new Error(`Docker image ${image} is missing; build it with bun script/managed-policy/docker/run.ts build --platform ${platform}`)
+  }
+  if (!imagePlatformMatches(inspected.out, platform)) {
+    throw new Error(
+      `Docker image ${image} is ${inspected.out || "unknown"}, expected ${platform}; build it with bun script/managed-policy/docker/run.ts build --platform ${platform}`,
+    )
   }
   if (command(["docker", "volume", "inspect", volume]).code !== 0) {
     throw new Error(`Docker volume ${volume} is missing; initialize the managed-policy lab state first`)
@@ -141,7 +181,7 @@ async function main() {
   await chmod(outputDir, 0o777)
 
   const build = await runStreaming("build plugin", ["./gradlew", "buildPlugin", "-Pkilo.cli.pinned=true", "--console=plain"], root, BUILD_TIMEOUT_MS)
-  if (build !== 0) throw new Error(`buildPlugin failed with exit ${build}`)
+  if (build !== 0) throw new ExitError(build, `buildPlugin failed with exit ${build}`)
   const zip = latestPluginZip()
   if (!zip) throw new Error("buildPlugin did not produce a plugin ZIP")
 
@@ -169,7 +209,7 @@ async function main() {
     worktree,
     BUILD_TIMEOUT_MS,
   )
-  if (install !== 0) throw new Error(`in-container lab install failed with exit ${install}`)
+  if (install !== 0) throw new ExitError(install, `in-container lab install failed with exit ${install}`)
 
   container = `kilo-hosted-env-ui-${process.pid}-${Date.now()}`
   must([
@@ -213,12 +253,28 @@ async function main() {
   )
 
   const resultPath = join(outputDir, "child-result.json")
-  const child = existsSync(resultPath) ? JSON.parse(await readFile(resultPath, "utf8")) : null
+  type ChildResult = {
+    passed?: boolean
+    failed?: string[]
+    error?: string
+    screenshots?: { repositories?: string; selected?: string; created?: string }
+  }
+  let child: ChildResult | null = null
+  let resultError: string | undefined
+  if (existsSync(resultPath)) {
+    try {
+      child = JSON.parse(await readFile(resultPath, "utf8")) as ChildResult
+    } catch (err) {
+      resultError = err instanceof Error ? err.message : String(err)
+      console.warn(`[hosted-env-ui] unreadable child result: ${resultError}`)
+    }
+  }
   const report = {
     schemaVersion: 1,
     runId,
     scenario: "hosted.environment",
     platform: `${process.platform}-${process.arch}`,
+    dockerPlatform: platform,
     execution: "kilo-policy-lab Docker in-container headful IDE",
     container,
     image,
@@ -226,6 +282,7 @@ async function main() {
     revision: command(["git", "rev-parse", "HEAD"], { cwd: worktree }).out,
     childExitCode: childCode,
     result: child,
+    ...(resultError ? { resultError } : {}),
     passed: Boolean(child?.passed) && childCode === 0,
     report: join(runDir, "e2e-report.json"),
   }
@@ -235,9 +292,13 @@ async function main() {
   if (child?.screenshots) {
     console.log(`[hosted-env-ui] repositoriesScreenshot=${child.screenshots.repositories}`)
     console.log(`[hosted-env-ui] selectedScreenshot=${child.screenshots.selected}`)
+    console.log(`[hosted-env-ui] createdScreenshot=${child.screenshots.created}`)
   }
   if (!report.passed) {
-    throw new Error(`hosted environment dialog UI E2E failed (child exit ${childCode}, failed=${(child?.failed ?? child?.error ?? "unknown")})`)
+    throw new ExitError(
+      childCode !== 0 ? childCode : 1,
+      `hosted environment dialog UI E2E failed (child exit ${childCode}, failed=${(child?.failed ?? child?.error ?? resultError ?? "unknown")})`,
+    )
   }
 }
 
@@ -247,7 +308,7 @@ try {
   exitCode = 0
 } catch (err) {
   console.error(`[hosted-env-ui] ERROR: ${err instanceof Error ? err.message : String(err)}`)
-  exitCode = 1
+  exitCode = err instanceof ExitError ? err.code : 1
 } finally {
   if (container) {
     const cleanup = command(["docker", "rm", "-f", container], { timeout: 60_000 })

@@ -9,7 +9,7 @@
  */
 
 import { existsSync } from "node:fs"
-import { chmod, mkdir, writeFile } from "node:fs/promises"
+import { chmod, cp, mkdir, readdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { propagateConsent } from "./managed-policy/docker/consent.ts"
@@ -99,6 +99,12 @@ const screenshotsDir = join(artifactsDir, "screenshots")
 const home = join(tmp, "home")
 const projectDir = join(tmp, "project")
 const runDir = join(tmp, "run")
+const ideDir = join(tmp, "ide")
+const ideConfig = join(ideDir, "config")
+const ideSystem = join(ideDir, "system")
+const ideLogDir = join(ideDir, "log")
+const ideProperties = join(ideDir, "idea.properties")
+const ideVmOptions = join(ideDir, "idea.vmoptions")
 const state = {
   data: join(tmp, "data"),
   config: join(tmp, "config"),
@@ -106,7 +112,7 @@ const state = {
   cache: join(tmp, "cache"),
 }
 await Promise.all(
-  [artifactsDir, screenshotsDir, home, projectDir, runDir, ...Object.values(state)].map((dir) =>
+  [artifactsDir, screenshotsDir, home, projectDir, runDir, ideDir, ...Object.values(state)].map((dir) =>
     mkdir(dir, { recursive: true }),
   ),
 )
@@ -126,7 +132,16 @@ type Claims = {
 }
 
 const tokens = new Map<string, Claims>()
-const cloudCalls: Array<{ method: string; procedure: string; org: string | null; header: string | null; scope: string; input: any }> = []
+const cloudCalls: Array<{
+  method: string
+  procedure: string
+  org: string | null
+  header: string | null
+  scope: string
+  input: any
+  status?: number
+  rows?: number
+}> = []
 const userRequests: Array<{ method: string; path: string; status: number }> = []
 let serial = 0
 let origin = ""
@@ -364,9 +379,13 @@ server = Bun.serve({
     const procedure = path.replace(/^\/trpc\//, "")
     const text = method === "GET" ? (url.searchParams.get("input") ?? "{}") : await req.text()
     const input = text.trim() ? JSON.parse(text) : {}
-    cloudCalls.push({ method, procedure, org: claim.org ?? null, header, scope: claim.scope, input })
+    const call = { method, procedure, org: claim.org ?? null, header, scope: claim.scope, input, status: 0 }
+    cloudCalls.push(call)
     console.log(`[hosted-env-ui] cloud ${method} ${procedure} org=${claim.org ?? "personal"}`)
-    const result = (data: unknown, status = 200) => respond(req, status, JSON.stringify({ result: { data } }))
+    const result = (data: unknown, status = 200) => {
+      call.status = status
+      return respond(req, status, JSON.stringify({ result: { data } }))
+    }
 
     switch (procedure) {
       case "listHostedWorkspaceProfiles":
@@ -382,6 +401,7 @@ server = Bun.serve({
           effectiveDefaultProfileId: PROFILE_ID,
         })
       case "listHostedWorkspaceRepositories":
+        call.rows = 1
         return result({
           hostedAdditionalRepositoriesVersion: 1,
           integrationID: INTEGRATION_ID,
@@ -391,6 +411,7 @@ server = Bun.serve({
         return result({ hostedEnvironmentsVersion: 1, environments: [ENVIRONMENT] })
       case "createHostedWorkspace": {
         if (createFailure) {
+          call.status = 409
           return respond(req, 409, JSON.stringify({ error: { message: createFailure, data: { code: createFailure } } }))
         }
         return result({
@@ -412,6 +433,7 @@ server = Bun.serve({
       case "getHostedWorkspace":
         return result(workspaceSummary(input.workspaceId ?? WORKSPACE_ID))
       default:
+        call.status = 404
         return respond(req, 404, JSON.stringify({ error: "not_found" }))
     }
   },
@@ -435,6 +457,53 @@ async function prepareProject() {
   return git(["rev-parse", "HEAD"])
 }
 
+function setLine(text: string, key: string, value: string) {
+  const prefix = `${key}=`
+  const line = `${prefix}${value}`
+  const lines = text.split(/\r?\n/)
+  let found = false
+  const next = lines.map((entry) => {
+    if (!entry.startsWith(prefix)) return entry
+    found = true
+    return line
+  })
+  if (!found) next.push(line)
+  return `${next.join("\n").trimEnd()}\n`
+}
+
+async function prepareIdeState() {
+  const options = join(ideConfig, "options")
+  await mkdir(options, { recursive: true })
+  await mkdir(ideSystem, { recursive: true })
+  await mkdir(ideLogDir, { recursive: true })
+  const cliRoot = "/state/system/kilo/cli"
+  if (!existsSync(cliRoot)) throw new Error(`Missing shared cached Core CLI: ${cliRoot}`)
+  await mkdir(join(ideSystem, "kilo"), { recursive: true })
+  await cp(cliRoot, join(ideSystem, "kilo/cli"), { recursive: true })
+  const seeded = existsSync("/state/config/options")
+    ? await readdir("/state/config/options", { withFileTypes: true })
+    : []
+  for (const entry of seeded) {
+    if (!entry.isFile()) continue
+    if (entry.name === "recentProjects.xml" || entry.name === "kiloHostedProfileSelection.xml") continue
+    await cp(join("/state/config/options", entry.name), join(options, entry.name))
+  }
+  for (const name of ["bundled_plugins.txt", "disabled_plugins.txt", "early-access-registry.txt"]) {
+    const source = join("/state/config", name)
+    if (existsSync(source)) await cp(source, join(ideConfig, name))
+  }
+  const properties = await Bun.file("/state/idea.properties").text()
+  const entries = [
+    ["idea.config.path", ideConfig],
+    ["idea.plugins.path", "/state/config/plugins"],
+    ["idea.system.path", ideSystem],
+    ["idea.log.path", ideLogDir],
+  ] as const
+  let rendered = properties
+  for (const [key, value] of entries) rendered = setLine(rendered, key, value)
+  await writeFile(ideProperties, rendered)
+  await writeFile(ideVmOptions, setLine(await Bun.file("/state/idea.vmoptions").text(), "-Duser.home", home))
+}
 
 async function seedAccount(env: Record<string, string>) {
   const script = join(tmp, "seed-account.ts")
@@ -624,12 +693,13 @@ try {
   )
   await seedAccount({ ...process.env, ...fixtureEnv() } as Record<string, string>)
   propagateConsent("/state/home", { home, data: state.data })
+  await prepareIdeState()
   console.log(`[hosted-env-child] origin=${origin} project=${commit} output=${outputDir}`)
 
   const desktopEnv = await startDesktop()
   const evidence = JSON.parse(await Bun.file("/state/evidence.json").text())
   const platform = `linux-${process.arch === "arm64" ? "arm64" : "x64"}`
-  const binary = join("/state/system/kilo/cli", evidence.cliVersion, platform, "bin/kilo")
+  const binary = join(ideSystem, "kilo/cli", evidence.cliVersion, platform, "bin/kilo")
   if (!existsSync(binary)) throw new Error(`Missing cached Core binary: ${binary}`)
   const ideLog = join(outputDir, "ide.log")
   ide = Bun.spawn(
@@ -645,8 +715,8 @@ try {
       cwd: projectDir,
       env: {
         ...desktopEnv,
-        IDEA_PROPERTIES: process.env.IDEA_PROPERTIES || "/state/idea.properties",
-        IDEA_VM_OPTIONS: process.env.IDEA_VM_OPTIONS || "/state/idea.vmoptions",
+        IDEA_PROPERTIES: ideProperties,
+        IDEA_VM_OPTIONS: ideVmOptions,
         KILO_LAB_PORT: "6335",
         KILO_LAB_BINARY: binary,
         KILO_LAB_STATE: "/state",
@@ -681,6 +751,10 @@ try {
   console.log(`[hosted-env-child] ready version=${ready.version} org=${ready.org}`)
   await fullscreen(projectDir)
 
+  const repositoryLoaded = () =>
+    cloudCalls.some(
+      (call) => call.procedure === "listHostedWorkspaceRepositories" && call.status === 200 && (call.rows ?? 0) > 0,
+    )
   await lab("hostedOpen")
   let before: Record<string, string> = {}
   await waitLab(
@@ -691,7 +765,7 @@ try {
         before.enabled === "true" &&
         (before.items ?? "").includes("Build environment") &&
         before.additional === "true" &&
-        cloudCalls.some((call) => call.procedure === "listHostedWorkspaceRepositories")
+        repositoryLoaded()
       )
     },
     90_000,
@@ -744,6 +818,7 @@ try {
   const checks = {
     dialogVisible: before.dialog === "true",
     environmentCatalogLoaded: (before.items ?? "").includes("Build environment"),
+    repositoryCatalogLoaded: repositoryLoaded(),
     additionalRepositoriesVisible: before.additional === "true",
     gearButtonsRendered: (before.gears ?? "") === "2",
     environmentSelected: selected.selected === "1" && (selected.selectedText ?? "").includes("Build environment"),
@@ -775,7 +850,14 @@ try {
     selected,
     after,
     screenshots: { repositories: repositoriesShot, selected: selectedShot, created: createdShot },
-    cloudCalls: cloudCalls.map((call) => ({ method: call.method, procedure: call.procedure, org: call.org, scope: call.scope })),
+    cloudCalls: cloudCalls.map((call) => ({
+      method: call.method,
+      procedure: call.procedure,
+      org: call.org,
+      scope: call.scope,
+      status: call.status,
+      rows: call.rows,
+    })),
   }
   await writeFile(join(outputDir, "child-result.json"), JSON.stringify(result, null, 2))
   console.log(`[hosted-env-child] checks=${JSON.stringify(checks)}`)
