@@ -85,6 +85,8 @@ import ai.kilocode.client.ui.active.ActiveSelection
 import ai.kilocode.client.ui.active.ActiveSurface
 import ai.kilocode.client.ui.active.ActiveWeight
 import ai.kilocode.client.ui.active.activeToolWindowBackground
+import ai.kilocode.client.vfs.KiloPath
+import ai.kilocode.client.vfs.KiloVirtualFile
 import ai.kilocode.client.vfs.KiloVfsManager
 import ai.kilocode.rpc.dto.RemoveWorktreeResultDto
 import ai.kilocode.rpc.dto.WorktreeDirtyDto
@@ -151,6 +153,8 @@ import javax.swing.SwingUtilities
 internal const val HOSTED_MISS_LIMIT = 20
 internal const val WORKTREE_MISS_LIMIT = 20
 
+private data class Stamps(val editor: Long, val selection: Long)
+
 /**
  * A unified local and Cloud workspace tree with project-local sections and ordering.
  */
@@ -216,7 +220,7 @@ class AgentManagerPanel(
                     is AgentManagerElement.Local -> open(element.dto, focus)
                     is AgentManagerElement.Cloud -> project?.let {
                         it.service<HostedPullRequestService>().refresh(element.dto.ref)
-                        openHostedWorkspace(it, element.dto, focus)
+                        openHosted(it, element.dto, focus)
                     }
                     else -> Unit
                 }
@@ -255,6 +259,10 @@ class AgentManagerPanel(
     private var observed = emptySet<String>()
     private var hovered: String? = null
     private var orphanBanner: OrphanBanner? = null
+    private var editorStamp = 0L
+    private val expectedEditors = ArrayDeque<KiloPath>()
+    private val closedEditors = ArrayDeque<KiloPath>()
+    private val creationStamps = mutableMapOf<String, Stamps>()
     private val branchPoll = UiTimers.timer(BRANCH_POLL) { if (isShowing) controller.refreshBranches() }
 
     init {
@@ -377,11 +385,26 @@ class AgentManagerPanel(
         }
         sync()
         bindModel()
-        controller.onSelect = { key ->
-            // Focus the list so the freshly created worktree renders as an active selection rather
-            // than the inactive highlight it would get while focus stays on the toolbar.
-            if (tree.select(key, expand = false)) tree.focus()
-            item(key)?.takeIf { controller.progress(it.id) == null }?.let { open(it, focus = false) }
+        controller.onSelect = { key, previous ->
+            if (previous != null) {
+                val baseline = creationStamps.remove(previous)
+                val focus = baseline == null || baseline == stamps()
+                if (focus) {
+                    if (tree.select(key, expand = false)) tree.focus()
+                    item(key)?.takeIf { controller.progress(it.id) == null }?.let { open(it, focus = true) }
+                } else {
+                    item(key)?.takeIf { controller.progress(it.id) == null }?.let {
+                        open(it, focus = false, selectAsCurrent = false)
+                    }
+                }
+            } else {
+                creationStamps.keys.removeIf { !controller.isPending(it) }
+                creationStamps[key] = stamps()
+                // Focus the list so the freshly created worktree renders as an active selection rather
+                // than the inactive highlight it would get while focus stays on the toolbar.
+                if (tree.select(key, expand = false)) tree.focus()
+                item(key)?.takeIf { controller.progress(it.id) == null }?.let { open(it, focus = false) }
+            }
         }
         // A fresh worktree changes what git reports, so bypass both the refresh throttle and the
         // backend's PR cache — that cache was populated before this worktree existed, so serving it
@@ -607,12 +630,13 @@ class AgentManagerPanel(
             branch = request.repository.branch,
             profileID = request.profileID,
         )
+        val baseline = stamps()
         pendingHosted[pending.ref.key] = pending
         ordering.insert(pending.ref.key, section?.takeIf { ordering.section(it) != null })
         sync()
         tree.select(pending.ref.key, expand = false)
         tree.focus()
-        openHostedWorkspace(target, pending)
+        openHosted(target, pending)
         hostedCs.launch {
             val result = hosted.create(request)
             edt({ !target.isDisposed && !Disposer.isDisposed(this@AgentManagerPanel) }) {
@@ -622,6 +646,7 @@ class AgentManagerPanel(
                     sync()
                     return@edt
                 }
+                val focus = baseline == stamps()
                 val workspace = result.workspace
                 val session = result.session
                 if (result.failure != null || workspace == null || session == null) {
@@ -657,10 +682,15 @@ class AgentManagerPanel(
                 ordering.replace(pending.ref.key, workspace.ref.key)
                 sync()
                 target.service<HostedManagementService>().select(workspace.ref, session.id)
-                tree.select(workspace.ref.key, expand = false)
-                tree.focus()
-                openHostedWorkspace(target, workspace)
-                closeHostedPending(target, pending)
+                if (focus) {
+                    tree.select(workspace.ref.key, expand = false)
+                    tree.focus()
+                    openHosted(target, workspace)
+                    closeHostedPending(target, pending)
+                } else {
+                    closeHostedPending(target, pending)
+                    openHosted(target, workspace, focus = false, selectAsCurrent = false)
+                }
                 hosted.refresh(controller.directory)
             }
         }
@@ -681,6 +711,7 @@ class AgentManagerPanel(
     private fun closeHostedPending(target: Project, pending: HostedWorkspaceDto) {
         ordering.prune { it != pending.ref.key }
         service<HostedWorkspaceCache>().remove(pending.ref)
+        closedEditors.addLast(KiloPath(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(pending)).canonical())
         target.service<KiloVfsManager>().close(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(pending))
     }
 
@@ -735,10 +766,35 @@ class AgentManagerPanel(
         )
     }
 
-    private fun open(item: WorktreeDto, focus: Boolean) {
+    private fun open(item: WorktreeDto, focus: Boolean, selectAsCurrent: Boolean = true) {
         val target = project ?: return
         if (controller.progress(item.id) != null) return
-        openWorktreeSession(target, item, focus)
+        expectEditor(WorktreeSessionEditorKind.ID, worktreeSessionParams(item))
+        openWorktreeSession(target, item, focus, selectAsCurrent)
+        if (!selectAsCurrent) forgetEditor(WorktreeSessionEditorKind.ID, worktreeSessionParams(item))
+    }
+
+    private fun openHosted(target: Project, dto: HostedWorkspaceDto, focus: Boolean = true, selectAsCurrent: Boolean = true) {
+        expectEditor(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(dto))
+        openHostedWorkspace(target, dto, focus, selectAsCurrent)
+        if (!selectAsCurrent) forgetEditor(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(dto))
+    }
+
+    private fun stamps(): Stamps = Stamps(editorStamp, tree.selectionStamp())
+
+    private fun expectEditor(kind: String, params: Map<String, String>) {
+        expectedEditors.addLast(KiloPath(kind, params).canonical())
+    }
+
+    private fun forgetEditor(kind: String, params: Map<String, String>) {
+        expectedEditors.remove(KiloPath(kind, params).canonical())
+    }
+
+    private fun consume(queue: ArrayDeque<KiloPath>, file: VirtualFile?): Boolean {
+        val path = (file as? KiloVirtualFile)?.path?.canonical()
+        val index = if (path == null) -1 else queue.indexOf(path)
+        if (index < 0) queue.clear() else repeat(index + 1) { queue.removeFirst() }
+        return index >= 0
     }
 
     @RequiresEdt
@@ -1155,7 +1211,11 @@ class AgentManagerPanel(
         target.service<WorktreeEditorMatchers>().register(WorktreeSessionEditorMatcher)
         val bus = target.messageBus.connect(this)
         bus.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
-            override fun selectionChanged(event: FileEditorManagerEvent) = track(event.newFile)
+            override fun selectionChanged(event: FileEditorManagerEvent) {
+                if (consume(expectedEditors, event.newFile) || consume(closedEditors, event.oldFile)) return
+                editorStamp++
+                track(event.newFile)
+            }
         })
         track(FileEditorManager.getInstance(target).selectedFiles.firstOrNull())
     }

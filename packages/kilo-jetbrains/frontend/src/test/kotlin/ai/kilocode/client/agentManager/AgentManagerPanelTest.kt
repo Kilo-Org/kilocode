@@ -241,8 +241,74 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         assertEquals(WorktreeSessionEditorKind.ID, file.path.kind)
         assertEquals(created.path, file.path.params["path"])
         assertSame(WorktreeSessionEditorKind.fileType(file.path.params), file.fileType)
-        assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
+        assertEquals(true, file.getUserData(KiloVfsManager.FOCUS))
         assertFalse(PropertiesComponent.getInstance(project).getValue("kilo.agentManager.layout")!!.contains(pending))
+    }
+
+    fun `test local creation keeps the current editor when the user switches editors`() {
+        val gate = CompletableDeferred<Unit>()
+        rpc.beforeCreate = { gate.await() }
+        val controller = WorktreeController(service, "/test", coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        val editors = FileEditorManager.getInstance(project)
+        val first = myFixture.addFileToProject("src/First.kt", "fun first() = Unit").virtualFile
+        val second = myFixture.addFileToProject("src/Second.kt", "fun second() = Unit").virtualFile
+        val list = edt { tree(panel) }
+        edt { editors.openFile(first, true) }
+        flush()
+
+        edt { controller.create("feature/y", null) }
+        edt { editors.openFile(second, true) }
+        waitUntil { edt { selectedValue(list) == null } }
+
+        gate.complete(Unit)
+        waitUntil {
+            edt {
+                controller.model.size == 1 && !controller.isPending(controller.model.getElementAt(0).id) &&
+                    editors.openFiles.filterIsInstance<KiloVirtualFile>().any { it.path.params["path"] == "feature/y" }
+            }
+        }
+        val file = edt {
+            editors.openFiles.filterIsInstance<KiloVirtualFile>().single { it.path.params["path"] == "feature/y" }
+        }
+        assertNull(edt { selectedValue(list) })
+        assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
+    }
+
+    fun `test local creation keeps the current editor when the user changes tree selection`() {
+        val existing = worktree("existing")
+        rpc.listed += existing
+        val gate = CompletableDeferred<Unit>()
+        rpc.beforeCreate = { gate.await() }
+        val controller = WorktreeController(service, "/test", coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        edt { controller.reload() }
+        flush()
+        val editors = FileEditorManager.getInstance(project)
+        val first = myFixture.addFileToProject("src/First.kt", "fun first() = Unit").virtualFile
+        val list = edt { tree(panel) }
+        edt { editors.openFile(first, true) }
+        flush()
+
+        edt { controller.create("feature/y", null) }
+        edt {
+            val entry = list.hierarchy.entries.getValue(existing.id)
+            list.selectionModel.selectionPath = TreePath(entry.path)
+        }
+        assertEquals(existing.id, edt { selectedValue(list)?.key })
+
+        gate.complete(Unit)
+        waitUntil {
+            edt {
+                controller.model.size == 2 && controller.model.getElementAt(0).branch == "feature/y" &&
+                    editors.openFiles.filterIsInstance<KiloVirtualFile>().any { it.path.params["path"] == "feature/y" }
+            }
+        }
+        val file = edt {
+            editors.openFiles.filterIsInstance<KiloVirtualFile>().single { it.path.params["path"] == "feature/y" }
+        }
+        assertEquals(existing.id, edt { selectedValue(list)?.key })
+        assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
     }
 
     fun `test failed creation forgets its pending layout key`() {
@@ -3039,6 +3105,94 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         assertFalse(PropertiesComponent.getInstance(project).getValue("kilo.agentManager.layout")!!.contains(createdRef.key))
     }
 
+    fun `test cloud creation focuses the new workspace editor when the user stays put`() {
+        val ref = hostedRef()
+        val session = hostedSession(ref)
+        val created = HostedWorkspaceDto(ref, name = "Created", sessions = listOf(session))
+        val gate = CompletableDeferred<Unit>()
+        val panel = hostedPanel(created, session, gate)
+        val editors = FileEditorManager.getInstance(project)
+
+        edt { panel.createHosted(hostedRequest()) }
+        flush()
+        val view = edt { tree(panel) }
+        val pendingFile = edt { editors.selectedFiles.single() as KiloVirtualFile }
+        assertTrue(pendingFile.path.params[HostedWorkspaceEditorKind.WORKSPACE]!!.startsWith(HostedWorkspaceEditorKind.PENDING_PREFIX))
+
+        gate.complete(Unit)
+        waitUntil { rows(panel) == 2 && edt { selectedValue(view)?.key } == ref.key }
+        val files = edt { editors.openFiles.filter(::hostsFile).filterIsInstance<KiloVirtualFile>() }
+        assertEquals(listOf(ref.workspaceID), files.map { it.path.params[HostedWorkspaceEditorKind.WORKSPACE] })
+        assertEquals(true, files.single().getUserData(KiloVfsManager.FOCUS))
+        assertEquals(files, edt { editors.selectedFiles.toList() })
+    }
+
+    fun `test cloud creation keeps the current editor when the user switches editors`() {
+        val ref = hostedRef()
+        val session = hostedSession(ref)
+        val created = HostedWorkspaceDto(ref, name = "Created", sessions = listOf(session))
+        val gate = CompletableDeferred<Unit>()
+        val panel = hostedPanel(created, session, gate)
+        val editors = FileEditorManager.getInstance(project)
+        val other = myFixture.addFileToProject("src/Other.kt", "fun other() = Unit").virtualFile
+
+        edt { panel.createHosted(hostedRequest()) }
+        flush()
+        val view = edt { tree(panel) }
+        assertTrue(edt { editors.selectedFiles.single() is KiloVirtualFile })
+
+        edt { editors.openFile(other, true) }
+        waitUntil { edt { selectedValue(view) == null } }
+        gate.complete(Unit)
+        waitUntil {
+            rows(panel) == 2 && edt {
+                editors.openFiles.filterIsInstance<KiloVirtualFile>().any {
+                    it.path.kind == HostedWorkspaceEditorKind.ID &&
+                        it.path.params[HostedWorkspaceEditorKind.WORKSPACE] == ref.workspaceID
+                }
+            }
+        }
+        val files = edt { editors.openFiles.filter(::hostsFile).filterIsInstance<KiloVirtualFile>() }
+        assertEquals(listOf(ref.workspaceID), files.map { it.path.params[HostedWorkspaceEditorKind.WORKSPACE] })
+        assertNull(edt { selectedValue(view) })
+        assertEquals(false, files.single().getUserData(KiloVfsManager.FOCUS))
+    }
+
+    fun `test cloud creation keeps the current editor when the user changes tree selection`() {
+        val ref = hostedRef()
+        val session = hostedSession(ref)
+        val created = HostedWorkspaceDto(ref, name = "Created", sessions = listOf(session))
+        val gate = CompletableDeferred<Unit>()
+        val panel = hostedPanel(created, session, gate)
+        val editors = FileEditorManager.getInstance(project)
+        val other = myFixture.addFileToProject("src/Other.kt", "fun other() = Unit").virtualFile
+        edt { editors.openFile(other, true) }
+        flush()
+
+        edt { panel.createHosted(hostedRequest()) }
+        flush()
+        val view = edt { tree(panel) }
+        edt {
+            val entry = view.hierarchy.entries.getValue(main().id)
+            view.selectionModel.selectionPath = TreePath(entry.path)
+        }
+        assertEquals(main().id, edt { selectedValue(view)?.key })
+
+        gate.complete(Unit)
+        waitUntil {
+            rows(panel) == 2 && edt {
+                editors.openFiles.filterIsInstance<KiloVirtualFile>().any {
+                    it.path.kind == HostedWorkspaceEditorKind.ID &&
+                        it.path.params[HostedWorkspaceEditorKind.WORKSPACE] == ref.workspaceID
+                }
+            }
+        }
+        val files = edt { editors.openFiles.filter(::hostsFile).filterIsInstance<KiloVirtualFile>() }
+        assertEquals(listOf(ref.workspaceID), files.map { it.path.params[HostedWorkspaceEditorKind.WORKSPACE] })
+        assertEquals(main().id, edt { selectedValue(view)?.key })
+        assertEquals(false, files.single().getUserData(KiloVfsManager.FOCUS))
+    }
+
     fun `test new cloud workspace shows and clears running activity before discovery catches up`() {
         val createdRef = HostedWorkspaceRefDto("cloud", "created")
         val session = HostedWorkspaceSessionDto(
@@ -3702,6 +3856,71 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         override fun dataSnapshot(provider: DataSnapshotProvider) = provider.dataSnapshot(this)
         override fun uiDataSnapshot(provider: DataProvider) {}
     }
+
+    private fun hostedPanel(
+        created: HostedWorkspaceDto,
+        session: HostedWorkspaceSessionDto,
+        gate: CompletableDeferred<Unit>,
+    ): AgentManagerPanel {
+        var createdOnce = false
+        val hosted = KiloHostedService(coroutines.scope, object : KiloHostedRpcApi {
+            override suspend fun workspaceChanges(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
+            override suspend fun refreshWorkspaceChanges(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
+            override suspend fun workspaceChangeFile(ref: HostedWorkspaceRefDto, path: String, scope: String?, expectedRevision: Long, organizationID: String?): Nothing = error("unused")
+            override suspend fun workspacePullRequestDiff(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
+            override suspend fun workspacePullRequestDiffFile(ref: HostedWorkspaceRefDto, path: String, expectedHeadSha: String, organizationID: String?): Nothing = error("unused")
+            override suspend fun workspacePullRequest(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
+            override suspend fun refreshWorkspacePullRequest(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
+            override suspend fun providers(): List<HostedProviderDto> = emptyList()
+            override suspend fun workspaces(repositoryUrl: String?, cursor: String?, organizationID: String?): HostedWorkspaceListDto =
+                HostedWorkspaceListDto(if (createdOnce) listOf(created) else emptyList())
+            override suspend fun workspace(ref: HostedWorkspaceRefDto, sessionCursor: String?, organizationID: String?) = created
+            override suspend fun workspaceStatus(ref: HostedWorkspaceRefDto, organizationID: String?) =
+                HostedWorkspaceStatusDto(ref, "active", "active", "sandbox_ready", 100.0)
+            override suspend fun systemEvents(ref: HostedWorkspaceRefDto, sessionID: String, organizationID: String?): Flow<HostedSystemEventDto> = emptyFlow()
+            override suspend fun workspaceProfiles(organizationID: String?) =
+                ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto()
+            override suspend fun setPersonalDefaultProfile(profileID: String) =
+                ai.kilocode.rpc.dto.HostedProfileDefaultDto(success = true)
+            override suspend fun createWorkspace(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
+                gate.await()
+                createdOnce = true
+                return HostedMutationResultDto(workspace = created, session = session)
+            }
+            override suspend fun startWorkspaceSession(ref: HostedWorkspaceRefDto, request: ai.kilocode.rpc.dto.HostedStartSessionDto) =
+                HostedMutationResultDto()
+            override suspend fun deleteWorkspace(ref: HostedWorkspaceRefDto, organizationID: String?): HostedDeleteResultDto =
+                HostedDeleteResultDto(ref, success = true)
+        }, gate = { true }, log = TestLog(), repo = { "https://github.com/kilo-org/example" })
+        project.replaceService(KiloHostedService::class.java, hosted, testRootDisposable)
+        project.replaceService(
+            KiloSessionService::class.java,
+            KiloSessionService(project, coroutines.scope, FakeSessionRpcApi()),
+            testRootDisposable,
+        )
+        rpc.listed += main()
+        val controller = WorktreeController(service, project.basePath!!, coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        edt { controller.reload() }
+        waitUntil { rows(panel) == 1 }
+        return panel
+    }
+
+    private fun hostedRequest() = HostedCreateWorkspaceDto(
+        repository = HostedRepositoryDto("github", repo = "kilo-org/example"),
+        prompt = "Build it",
+        agent = HostedAgentDto("code", "kilo/kilo-auto/free"),
+        operationKey = "00000000-0000-4000-8000-000000000001",
+        messageID = "msg_00000000000100000000000000",
+    )
+
+    private fun hostedRef() = HostedWorkspaceRefDto("cloud", "created")
+
+    private fun hostedSession(ref: HostedWorkspaceRefDto) =
+        HostedWorkspaceSessionDto(HostedIDs.session(ref.providerID, ref.workspaceID, "root"), "root")
+
+    private fun hostsFile(file: VirtualFile?): Boolean =
+        (file as? KiloVirtualFile)?.path?.kind == HostedWorkspaceEditorKind.ID
 
     private fun main(): WorktreeDto {
         val base = project.basePath!!

@@ -4,6 +4,9 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorProvider
+import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
+import com.intellij.openapi.fileEditor.ex.FileEditorOpenMode
+import com.intellij.openapi.fileEditor.ex.FileEditorOpenRequest
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
 import com.intellij.util.concurrency.annotations.RequiresEdt
@@ -11,13 +14,27 @@ import com.intellij.util.concurrency.annotations.RequiresEdt
 @Service(Service.Level.PROJECT)
 class KiloVfsManager(private val project: Project) {
     @RequiresEdt
-    fun open(kind: String, params: Map<String, String> = emptyMap(), focus: Boolean = true): Boolean {
+    fun open(
+        kind: String,
+        params: Map<String, String> = emptyMap(),
+        focus: Boolean = true,
+        selectAsCurrent: Boolean = true,
+    ): Boolean {
         val file = file(kind, params) ?: return false
         file.putUserData(FOCUS, focus)
         if (ApplicationManager.getApplication().isUnitTestMode) {
             file.putUserData(FileEditorProvider.KEY, KiloFileEditorProvider())
         }
-        FileEditorManager.getInstance(project).openFile(file, focus)
+        val manager = FileEditorManager.getInstance(project)
+        if (selectAsCurrent) {
+            manager.openFile(file, focus)
+        } else {
+            val request = FileEditorOpenRequest()
+                .withOpenMode(FileEditorOpenMode.DEFAULT)
+                .withSelectAsCurrent(false)
+                .withRequestFocus(false)
+            FileEditorManagerEx.getInstanceEx(project).openFile(file, request)
+        }
         return true
     }
 

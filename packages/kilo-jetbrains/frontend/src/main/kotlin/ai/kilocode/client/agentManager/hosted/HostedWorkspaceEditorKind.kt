@@ -167,11 +167,21 @@ internal fun hostedWorkspaceParams(dto: HostedWorkspaceDto): Map<String, String>
         put(HostedWorkspaceEditorKind.WORKSPACE, dto.ref.workspaceID)
     }
 
-internal fun openHostedWorkspace(project: Project, dto: HostedWorkspaceDto, focus: Boolean = true) {
+internal fun openHostedWorkspace(
+    project: Project,
+    dto: HostedWorkspaceDto,
+    focus: Boolean = true,
+    selectAsCurrent: Boolean = true,
+) {
     ensureHostedWorkspaceEditorKind()
     service<HostedWorkspaceCache>().put(dto, HostedWorkspaceTitle.text(dto))
     project.service<WorktreeEditorMatchers>().register(HostedWorkspaceEditorMatcher)
-    project.service<KiloVfsManager>().open(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(dto), focus)
+    project.service<KiloVfsManager>().open(
+        HostedWorkspaceEditorKind.ID,
+        hostedWorkspaceParams(dto),
+        focus,
+        selectAsCurrent,
+    )
 }
 
 /** Disposes every workspace-owned UI/controller before reconnecting its hosted streams. */

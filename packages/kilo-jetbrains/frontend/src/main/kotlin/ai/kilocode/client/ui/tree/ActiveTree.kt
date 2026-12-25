@@ -186,6 +186,9 @@ internal class ActiveTree(
     fun clearSelection() = view.clearSelection()
 
     @RequiresEdt
+    fun selectionStamp(): Long = view.userSelectionStamp
+
+    @RequiresEdt
     fun focus() = view.focusTree()
 
     @RequiresEdt
@@ -285,7 +288,10 @@ internal class ActiveTreeView(
     private var popups = 0
     private var popupProperty: Any? = null
     private var restoring = false
+    private var internalSelection = 0
     private var dragging = false
+    internal var userSelectionStamp: Long = 0L
+        private set
     private var baseCursor: Cursor = Cursor.getDefaultCursor()
     private var externalGroup: ActionGroup? = null
     private var installed = false
@@ -349,6 +355,7 @@ internal class ActiveTreeView(
             animation.update()
             pending = null
             anchorKey = selectedEntry()?.key
+            if (internalSelection == 0) userSelectionStamp++
             onSelect?.invoke()
         }
         addTreeExpansionListener(object : javax.swing.event.TreeExpansionListener {
@@ -608,7 +615,12 @@ internal class ActiveTreeView(
             return false
         }
         pending = null
-        reveal(entry, scroll, expand = expand)
+        internalSelection++
+        try {
+            reveal(entry, scroll, expand = expand)
+        } finally {
+            internalSelection--
+        }
         return true
     }
 
@@ -667,7 +679,12 @@ internal class ActiveTreeView(
         checkEdt()
         pending = null
         anchorKey = null
-        selectionModel.clearSelection()
+        internalSelection++
+        try {
+            selectionModel.clearSelection()
+        } finally {
+            internalSelection--
+        }
     }
 
     @RequiresEdt
