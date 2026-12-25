@@ -2,11 +2,17 @@ package ai.kilocode.e2e
 
 import com.intellij.driver.sdk.application.fullProductName
 import com.intellij.driver.sdk.ui.components.UiComponent
+import com.intellij.ide.starter.di.di
 import com.intellij.ide.starter.driver.runIdeTest
 import com.intellij.ide.starter.ide.IDERemDevTestContext
 import com.intellij.ide.starter.ide.IDETestContext
+import com.intellij.ide.starter.ide.IdeDownloader
+import com.intellij.ide.starter.ide.IdeInstaller
 import com.intellij.ide.starter.ide.IdeProductProvider
+import com.intellij.ide.starter.ide.installer.ExistingIdeInstaller
+import com.intellij.ide.starter.ide.installer.IdeInstallerFactory
 import com.intellij.ide.starter.junit5.RemoteDevRun
+import com.intellij.ide.starter.models.IdeInfo
 import com.intellij.ide.starter.models.TestCase
 import com.intellij.ide.starter.plugins.PluginConfigurator
 import com.intellij.ide.starter.project.LocalProjectInfo
@@ -21,6 +27,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.extension.ExtendWith
+import org.kodein.di.DI
+import org.kodein.di.bindSingleton
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -74,6 +82,7 @@ class JetBrainsDriverTest {
         }
 
         val testName = "kilo-${request.runId}"
+        configureLocalIde(evidence)
         var context: IDETestContext? = null
         try {
             val ideVersion = System.getProperty("kilo.e2e.ideVersion")?.takeIf { it.isNotBlank() } ?: "2026.1"
@@ -199,6 +208,8 @@ class JetBrainsDriverTest {
                     promptStream(request, descriptor, ide, toolWindow, window, evidence)
                 } else if (request.scenario.id == "settings.telemetry") {
                     telemetrySettings(descriptor, ide, evidence, split, testName)
+                } else if (request.scenario.id == "hosted.environment") {
+                    hostedEnvironmentDialog(descriptor, ide, toolWindow, window, evidence, split, testName)
                 }
             }
         } catch (error: Throwable) {
@@ -420,6 +431,65 @@ class JetBrainsDriverTest {
             evidence.fail("settings.telemetry.reload", "config state='$frontend', reopened toggle='$reloaded'")
         }
         runCatching { page.cancel() }
+    }
+
+    private fun hostedEnvironmentDialog(
+        descriptor: FixtureDescriptor,
+        ide: KiloIdePage,
+        toolWindow: KiloToolWindowPage,
+        window: ToolWindow,
+        evidence: DriverEvidence,
+        context: IDETestContext,
+        testName: String,
+    ) {
+        val page = HostedEnvironmentDialogPage(ide, watchdog, evidence)
+        try {
+            toolWindow.select(window, "Agents")
+            AgentManagerPage(ide, watchdog).awaitVisible()
+            page.waitReady()
+            page.open()
+        } catch (error: Throwable) {
+            evidence.fail("hosted.dialog.open", actionable(error))
+            return
+        }
+        val ui = try {
+            page.awaitCombo()
+        } catch (error: Throwable) {
+            evidence.fail("hosted.dialog.visible", actionable(error))
+            return
+        }
+        val combo = runCatching { page.awaitCatalog(ui) }.getOrElse { error ->
+            evidence.fail("hosted.environment.loaded", actionable(error))
+            runCatching { page.cancel() }
+            return
+        }
+        runCatching { page.select(combo) }.onFailure { error ->
+            evidence.fail("hosted.environment.selected", actionable(error))
+            runCatching { page.cancel() }
+            return
+        }
+        runCatching { ide.snapshotComponent("hosted-environment-dialog", ui.component) }
+        captureSettingsShot(context, testName, "hosted-environment-dialog", evidence, prefix = "hosted.screenshot")
+        runCatching { page.submit(combo, requireNotNull(descriptor.origins.web) { "descriptor origins.web is required" }) }.onFailure { error ->
+            evidence.fail("hosted.dialog.submitted", actionable(error))
+            runCatching { page.cancel() }
+        }
+    }
+
+    private fun configureLocalIde(evidence: DriverEvidence) {
+        val raw = System.getenv("KILO_E2E_LOCAL_IDE_APP")?.takeIf { it.isNotBlank() } ?: return
+        val app = Path.of(raw)
+        require(Files.isDirectory(app.resolve("Contents"))) { "KILO_E2E_LOCAL_IDE_APP must point at a macOS .app bundle: $app" }
+        di = DI {
+            extend(di)
+            bindSingleton<IdeInstallerFactory>(overrides = true) {
+                object : IdeInstallerFactory() {
+                    override fun createInstaller(ideInfo: IdeInfo, downloader: IdeDownloader): IdeInstaller =
+                        ExistingIdeInstaller(app)
+                }
+            }
+        }
+        evidence.log("using existing local IDE $app")
     }
 
     private fun setOrigin(project: String, url: String, evidence: DriverEvidence): Boolean {
@@ -848,6 +918,7 @@ class JetBrainsDriverTest {
         testName: String,
         name: String,
         evidence: DriverEvidence,
+        prefix: String = "settings.screenshot",
     ) {
         // Heartbeat screenshots live under the frontend IDE test home of a split-mode run.
         val frontend = (context as? IDERemDevTestContext)?.frontendIDEContext ?: context
@@ -859,7 +930,7 @@ class JetBrainsDriverTest {
             }
         }.getOrElse { error ->
             evidence.fail(
-                "settings.screenshot.$name",
+                "$prefix.$name",
                 "${actionable(error)}; homes=$homes; logs=${homes.map { findLogDir(it, testName) }}",
             )
             return
@@ -868,7 +939,7 @@ class JetBrainsDriverTest {
         Files.createDirectories(dest.parent)
         Files.copy(shot, dest, StandardCopyOption.REPLACE_EXISTING)
         evidence.artifact("screenshot", dest)
-        evidence.pass("settings.screenshot.$name", dest.fileName.toString())
+        evidence.pass("$prefix.$name", dest.fileName.toString())
     }
 
     private fun freshShot(home: Path, started: Long): Path? = runCatching {
