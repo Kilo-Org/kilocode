@@ -1271,7 +1271,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             val row = profile().parent
             row.size = row.preferredSize
             row.doLayout()
-            assertEquals(UiStyle.Gap.pad(), links.x - (profile().x + profile().width))
+            assertEquals(UiStyle.Gap.md(), links.x - (profile().x + profile().width))
         }
     }
 
@@ -1303,6 +1303,34 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         edt { manage().doClick() }
 
         assertEquals(listOf("https://app.kilo.ai/organizations/org-1/cloud?settings=profiles"), urls)
+    }
+
+    fun `test environment settings gear opens personal Cloud environments without submitting`() {
+        val urls = mutableListOf<String>()
+        signIn(org = null)
+        open(browse = { urls.add(it) })
+        ready()
+
+        edt {
+            assertTrue(visible(manageEnvironment()))
+            manageEnvironment().doClick()
+            assertEquals(listOf("https://app.kilo.ai/cloud?settings=environments"), urls)
+            assertEquals("Build cloud feature", prompt().text())
+            assertTrue(okButton().isEnabled)
+            rejected()
+        }
+        assertEmpty(selection.saves)
+    }
+
+    fun `test environment settings gear opens organization Cloud environments for the active organization`() {
+        val urls = mutableListOf<String>()
+        signIn()
+        open(browse = { urls.add(it) })
+        ready()
+
+        edt { manageEnvironment().doClick() }
+
+        assertEquals(listOf("https://app.kilo.ai/organizations/org-1/cloud?settings=environments"), urls)
     }
 
     fun `test use default returns to the personal default`() {
@@ -2938,8 +2966,12 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
     )
 
     @RequiresEdt
-    private fun manage(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
-        .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.manage") }
+    private fun manage(): HoverIcon = controls().filterIsInstance<HoverIcon>()
+        .single { it.toolTipText == KiloBundle.message("hosted.workspace.dialog.profile.manage") }
+
+    @RequiresEdt
+    private fun manageEnvironment(): HoverIcon = controls().filterIsInstance<HoverIcon>()
+        .single { it.toolTipText == KiloBundle.message("hosted.workspace.dialog.environment.manage") }
 
     @RequiresEdt
     private fun search() = picker().search

@@ -443,10 +443,11 @@ class JetBrainsDriverTest {
         testName: String,
     ) {
         val page = HostedEnvironmentDialogPage(ide, watchdog, evidence)
+        val origin = requireNotNull(descriptor.origins.web) { "descriptor origins.web is required" }
         try {
             toolWindow.select(window, "Agents")
             AgentManagerPage(ide, watchdog).awaitVisible()
-            page.waitReady(requireNotNull(descriptor.origins.web) { "descriptor origins.web is required" })
+            page.waitReady(origin)
             page.open()
         } catch (error: Throwable) {
             evidence.fail("hosted.dialog.open", actionable(error))
@@ -463,6 +464,13 @@ class JetBrainsDriverTest {
             runCatching { page.cancel() }
             return
         }
+        runCatching { page.awaitAdditionalRepositories(origin) }.onFailure { error ->
+            evidence.fail("hosted.repositories.visible", actionable(error))
+            runCatching { page.cancel() }
+            return
+        }
+        runCatching { ide.snapshotComponent("hosted-environment-dialog-repositories", ui.component) }
+        captureSettingsShot(context, testName, "hosted-environment-dialog-repositories", evidence, prefix = "hosted.screenshot")
         runCatching { page.select(combo) }.onFailure { error ->
             evidence.fail("hosted.environment.selected", actionable(error))
             runCatching { page.cancel() }
@@ -470,7 +478,7 @@ class JetBrainsDriverTest {
         }
         runCatching { ide.snapshotComponent("hosted-environment-dialog", ui.component) }
         captureSettingsShot(context, testName, "hosted-environment-dialog", evidence, prefix = "hosted.screenshot")
-        runCatching { page.submit(combo, requireNotNull(descriptor.origins.web) { "descriptor origins.web is required" }) }.onFailure { error ->
+        runCatching { page.submit(combo, origin) }.onFailure { error ->
             evidence.fail("hosted.dialog.submitted", actionable(error))
             runCatching { page.cancel() }
         }

@@ -13,7 +13,9 @@ import ai.kilocode.client.session.controller.SessionControllerEvent
 import ai.kilocode.client.session.ui.ConnectionPanel
 import ai.kilocode.client.session.ui.account.SessionAccountOverlay
 import ai.kilocode.client.settings.profile.UserProfileConfigurable
+import ai.kilocode.client.ui.ToolbarButtonAction
 import ai.kilocode.client.ui.UiStyle
+import ai.kilocode.client.ui.hoverIconButton
 import ai.kilocode.client.ui.layout.Align
 import ai.kilocode.client.ui.layout.HAlign
 import ai.kilocode.client.ui.layout.Stack
@@ -31,6 +33,7 @@ import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryRequestDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.KiloCliExit
+import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
@@ -65,6 +68,12 @@ internal fun hostedProfilesUrl(organizationID: String?): String = if (organizati
     "https://app.kilo.ai/cloud?settings=profiles"
 } else {
     "https://app.kilo.ai/organizations/${URLEncoder.encode(organizationID, Charsets.UTF_8)}/cloud?settings=profiles"
+}
+
+internal fun hostedEnvironmentsUrl(organizationID: String?): String = if (organizationID.isNullOrBlank()) {
+    "https://app.kilo.ai/cloud?settings=environments"
+} else {
+    "https://app.kilo.ai/organizations/${URLEncoder.encode(organizationID, Charsets.UTF_8)}/cloud?settings=environments"
 }
 
 internal data class HostedCreatePlan(
@@ -195,6 +204,15 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         labelFor = environments.component
         isVisible = false
     }
+    private val manageEnvironment = hoverIconButton(
+        ToolbarButtonAction(
+            AllIcons.General.GearPlain,
+            KiloBundle.message("hosted.workspace.dialog.environment.manage"),
+        ) {
+            val org = app.state.value.hostedScope()?.organizationID
+            browse(hostedEnvironmentsUrl(org))
+        },
+    )
     private var profiles = HostedWorkspaceProfileListDto()
     private var loading = true
     private var loadedFor: Pair<String, String?>? = null
@@ -222,12 +240,15 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             defaultProfile()?.let { profile.selectedItem = it }
         }
     }
-    private val manage = HyperlinkLabel(KiloBundle.message("hosted.workspace.dialog.profile.manage")).apply {
-        addHyperlinkListener {
+    private val manage = hoverIconButton(
+        ToolbarButtonAction(
+            AllIcons.General.GearPlain,
+            KiloBundle.message("hosted.workspace.dialog.profile.manage"),
+        ) {
             val org = app.state.value.hostedScope()?.organizationID
             browse(hostedProfilesUrl(org))
-        }
-    }
+        },
+    )
     private val failure = EditorNotificationPanel(EditorNotificationPanel.Status.Error).apply {
         isVisible = false
     }
@@ -690,6 +711,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         repositories.checkScope()
         environments.checkScope()
         environmentLabel.isVisible = environments.applicable
+        manageEnvironment.isVisible = environments.applicable
         syncExclusive()
         syncValidation()
         return false
@@ -745,11 +767,15 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             addLabeledComponent(additional, repositories.component)
             addLabeledComponent(
                 KiloBundle.message("hosted.workspace.dialog.profile"),
-                BorderLayoutPanel(UiStyle.Gap.pad(), 0).addToCenter(profile).addToRight(
+                BorderLayoutPanel(UiStyle.Gap.md(), 0).addToCenter(profile).addToRight(
                     Stack.horizontal(gap = UiStyle.Gap.pad()).next(useDefault).next(manage),
                 ),
             )
-            addLabeledComponent(environmentLabel, environments.component)
+            val environmentRow = BorderLayoutPanel(UiStyle.Gap.md(), 0)
+                .addToCenter(environments.component)
+                .addToRight(manageEnvironment)
+            environmentLabel.labelFor = environmentRow
+            addLabeledComponent(environmentLabel, environmentRow)
             addLabeledComponent(KiloBundle.message("agentManager.section.label"), sectionPicker(sections, draft?.section ?: section))
         }.panel
         val prompt = draft?.let {

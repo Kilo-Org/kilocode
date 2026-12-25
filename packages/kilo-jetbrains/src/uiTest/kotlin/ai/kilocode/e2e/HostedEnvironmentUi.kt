@@ -52,6 +52,9 @@ internal interface HostedServiceRef {
 
     @Suppress("FunctionName")
     fun `inPersonal$frontend`(account: String?): Boolean
+
+    @Suppress("FunctionName")
+    fun `inOrganization$frontend`(account: String?, organizationID: String?): Boolean
 }
 
 internal class HostedEnvironmentDialogPage(
@@ -80,17 +83,45 @@ internal class HostedEnvironmentDialogPage(
 
     fun waitReady(origin: String) {
         val service = ide.driver.service(HostedServiceRef::class, ide.project())
-        val account = awaitAccount(origin)
+        val initial = watchdog.value("hosted environment fixture identity") {
+            summary(origin).takeIf { it.account.isNotBlank() }
+        }
         watchdog.await("Cloud workspace creation is ready", timeout = 90.seconds) {
             ide.driver.withContext(OnDispatcher.EDT) {
-                service.`canCreateWorkspace$frontend`() && service.`inPersonal$frontend`(account)
+                service.`canCreateWorkspace$frontend`() &&
+                    if (initial.organization.isNotBlank()) {
+                        service.`inOrganization$frontend`(initial.account, initial.organization)
+                    } else {
+                        service.`inPersonal$frontend`(initial.account)
+                    }
             }
         }
         watchdog.await("hosted workspace discovery settled", timeout = 90.seconds) { summary(origin).workspaceCalls > 0 }
         Thread.sleep(300)
     }
 
-    private data class Summary(val account: String, val createCalls: Int, val workspaceCalls: Int)
+    fun awaitAdditionalRepositories(origin: String) {
+        watchdog.await("additional repositories UI visible", timeout = 60.seconds) {
+            summary(origin).repositoryCalls > 0 && visibleLabel(ADDITIONAL_REPOSITORIES_LABEL)
+        }
+        Thread.sleep(250)
+        evidence.pass("hosted.repositories.visible", "Additional repositories row visible with the repository catalog loaded")
+    }
+
+    private fun visibleLabel(text: String): Boolean = runCatching {
+        ide.driver.ui.xx(xQuery { byType("javax.swing.JLabel") }).list().any { item ->
+            runCatching { item.component.isShowing() }.getOrDefault(false) &&
+                runCatching { ide.driver.cast(item.component, HostedLabel::class).getText() }.getOrNull() == text
+        }
+    }.getOrDefault(false)
+
+    private data class Summary(
+        val account: String,
+        val organization: String,
+        val createCalls: Int,
+        val repositoryCalls: Int,
+        val workspaceCalls: Int,
+    )
 
     private fun summary(origin: String): Summary {
         var connection: java.net.HttpURLConnection? = null
@@ -102,14 +133,17 @@ internal class HostedEnvironmentDialogPage(
             val body = connection.inputStream.use { input -> input.bufferedReader().use { it.readText() } }
             fun text(name: String) = Regex("\"$name\":\"([^\"]*)\"").find(body)?.groupValues?.get(1).orEmpty()
             fun count(name: String) = Regex("\"$name\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            return Summary(text("account"), count("createCalls"), count("workspaceCalls"))
+            return Summary(
+                account = text("account"),
+                organization = text("organization"),
+                createCalls = count("createCalls"),
+                repositoryCalls = count("repositoryCalls"),
+                workspaceCalls = count("workspaceCalls"),
+            )
         } finally {
             runCatching { connection?.disconnect() }
         }
     }
-
-    private fun awaitAccount(origin: String): String =
-        watchdog.value("hosted environment fixture account") { summary(origin).account.takeIf { it.isNotBlank() } }
 
     fun open() {
         val manager = ide.driver.service(ActionManager::class)
@@ -232,6 +266,7 @@ internal class HostedEnvironmentDialogPage(
 
     companion object {
         const val ENVIRONMENT_LABEL = "Saved environment:"
+        const val ADDITIONAL_REPOSITORIES_LABEL = "Additional repositories:"
         const val ENVIRONMENT_NAME = "Build environment"
         const val CREATE_BUTTON = "Create Cloud Workspace"
         const val CANCEL_BUTTON = "Cancel"

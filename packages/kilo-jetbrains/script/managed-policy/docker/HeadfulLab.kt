@@ -2,7 +2,12 @@ package ai.kilocode.lab
 
 import ai.kilocode.backend.cli.KiloProps
 import ai.kilocode.client.KILO_TOOL_WINDOW_ID
+import ai.kilocode.client.agentManager.AgentManagerPanel
+import ai.kilocode.client.agentManager.SidePanelKeys
+import ai.kilocode.client.agentManager.SidePanelMode
+import ai.kilocode.client.agentManager.hosted.HostedWorkspaceEditorKind
 import ai.kilocode.client.app.KiloAppService
+import ai.kilocode.client.app.KiloHostedService
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.app.Workspace
@@ -21,6 +26,7 @@ import ai.kilocode.client.session.views.tool.BaseSearchToolView
 import ai.kilocode.client.session.views.tool.ReadToolView
 import ai.kilocode.client.session.views.tool.ShellToolView
 import ai.kilocode.client.session.views.tool.ToolView
+import ai.kilocode.client.vfs.KiloVirtualFile
 import ai.kilocode.rpc.dto.KiloAppStatusDto
 import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.PermissionReplyDto
@@ -28,6 +34,8 @@ import ai.kilocode.rpc.dto.SessionDto
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.Notifications
+import com.intellij.openapi.actionSystem.ActionGroup
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.DefaultActionGroup
@@ -40,6 +48,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.ConfigurableWithId
 import com.intellij.openapi.options.ShowSettingsUtil
@@ -462,6 +471,29 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 open(session)
                 return mapOf("revision" to request.managed?.revision.toString())
             }
+            "hostedOpen" -> {
+                openHosted()
+                return emptyMap()
+            }
+            "hostedStatus" -> return hostedStatus()
+            "hostedSelect" -> {
+                edt {
+                    val combo = hostedCombo() ?: error("hosted environment selector is not visible")
+                    check(combo.isEnabled) { "hosted environment selector is disabled" }
+                    check(combo.itemCount >= 2) { "hosted environment catalog has ${combo.itemCount} items" }
+                    combo.selectedIndex = 1
+                }
+                return emptyMap()
+            }
+            "hostedSubmit" -> {
+                edt {
+                    val button = hostedComponents().filterIsInstance<AbstractButton>().firstOrNull {
+                        it.isShowing && it.isEnabled && it.text == KiloBundle.message("hosted.workspace.dialog.create")
+                    } ?: error("Create Cloud Workspace button is not enabled")
+                    button.doClick(0)
+                }
+                return emptyMap()
+            }
             else -> return edt { ui(action, value) }
         }
     }
@@ -750,6 +782,111 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             else -> error("unknown command $action")
         }
         return emptyMap()
+    }
+
+    private fun hostedComponents(): List<Component> =
+        Window.getWindows().filter { it.isShowing }.flatMap { it.visible().toList() }
+
+    private fun hostedCombo(): JComboBox<*>? = hostedComponents().filterIsInstance<JComboBox<*>>().firstOrNull {
+        it.accessibleContext.accessibleName == KiloBundle.message("hosted.workspace.dialog.environment")
+    }
+
+    private fun agentPanel(content: com.intellij.ui.content.Content): AgentManagerPanel? {
+        val provider = content.component as? DataProvider ?: return null
+        if (provider.getData(SidePanelKeys.MODE.name) != SidePanelMode.AGENT_MANAGER) return null
+        return provider.getData(SidePanelKeys.WORKTREE_PANEL.name) as? AgentManagerPanel
+    }
+
+    private fun agentPanel(): AgentManagerPanel? =
+        toolWindow()?.contentManager?.contents?.firstNotNullOfOrNull(::agentPanel)
+
+    private fun openHosted() {
+        val window = toolWindow() ?: error("Kilo tool window is missing")
+        edt {
+            ToolWindowManager.getInstance(project).getToolWindow("Project")?.hide()
+            window.show()
+            window.component.validate()
+            window.component.repaint()
+        }
+        awaitEdt("Kilo Agent Manager panel", 30_000) { agentPanel() != null }
+        val panel = checkNotNull(edt { agentPanel() })
+        edt {
+            val content = window.contentManager.contents.firstOrNull { agentPanel(it) === panel }
+                ?: error("Kilo Agent Manager content is missing")
+            window.contentManager.setSelectedContent(content, true)
+            window.component.validate()
+            window.component.repaint()
+        }
+        val hosted = project.service<KiloHostedService>()
+        awaitEdt("Cloud workspace action ready", 30_000) {
+            hosted.enabled() && !hosted.state.value.repositoryUrl.isNullOrBlank()
+        }
+        awaitEdt("Agent Manager hosted state", 30_000) {
+            val field = panel.javaClass.getDeclaredField("hostedState").apply { isAccessible = true }
+            val state = field.get(panel) as KiloHostedService.HostedState
+            state.enabled && !state.repositoryUrl.isNullOrBlank() && !state.signedOut
+        }
+        val group = ActionManager.getInstance().getAction("Kilo.AgentManager.Add") as? ActionGroup
+            ?: error("Kilo Agent Manager Add action is missing")
+        val context = object : DataContext {
+            override fun getData(dataId: String): Any? = when {
+                SidePanelKeys.MODE.`is`(dataId) -> SidePanelMode.AGENT_MANAGER
+                SidePanelKeys.WORKTREE_PANEL.`is`(dataId) -> panel
+                else -> null
+            }
+        }
+        val probe = AnActionEvent.createEvent(group, DataContext.EMPTY_CONTEXT, null, "Kilo.AgentManager.Add", ActionUiKind.NONE, null)
+        val cloud = edt {
+            group.getChildren(probe).firstOrNull {
+                it.templateText == KiloBundle.message("agentManager.add.cloud")
+            } ?: error("Cloud Task action is missing from Kilo Agent Manager Add")
+        }
+        ApplicationManager.getApplication().invokeLater({
+            try {
+                val event = AnActionEvent.createEvent(cloud, context, null, "Kilo.AgentManager.Add", ActionUiKind.NONE, null)
+                cloud.actionPerformed(event)
+            } catch (err: Throwable) {
+                log.warn("Hosted dialog failed", err)
+            }
+        }, ModalityState.any())
+    }
+
+    private fun hostedStatus(): Map<String, String> = edt {
+        val components = hostedComponents().filter { it.isShowing }
+        val combo = components.filterIsInstance<JComboBox<*>>().firstOrNull {
+            it.accessibleContext.accessibleName == KiloBundle.message("hosted.workspace.dialog.environment")
+        }
+        val additional = components.filterIsInstance<JLabel>().firstOrNull {
+            it.text == KiloBundle.message("hosted.workspace.repositories.title")
+        }
+        val gears = components.filterIsInstance<AbstractButton>().filter {
+            it.toolTipText == KiloBundle.message("hosted.workspace.dialog.profile.manage") ||
+                it.toolTipText == KiloBundle.message("hosted.workspace.dialog.environment.manage")
+        }
+        val editors = FileEditorManager.getInstance(project)
+        val hosted = editors.openFiles.mapNotNull { file ->
+            val kilo = file as? KiloVirtualFile ?: return@mapNotNull null
+            if (kilo.path.kind != HostedWorkspaceEditorKind.ID) return@mapNotNull null
+            kilo.path.params[HostedWorkspaceEditorKind.WORKSPACE].orEmpty()
+        }
+        val selected = (editors.selectedEditor?.file as? KiloVirtualFile)
+            ?.takeIf { it.path.kind == HostedWorkspaceEditorKind.ID }
+            ?.path?.params?.get(HostedWorkspaceEditorKind.WORKSPACE)
+            .orEmpty()
+        mapOf(
+            "dialog" to (combo != null).toString(),
+            "enabled" to (combo?.isEnabled == true).toString(),
+            "items" to ((0 until (combo?.itemCount ?: 0)).joinToString("|") { combo?.getItemAt(it).toString() }),
+            "selected" to (combo?.selectedIndex ?: -1).toString(),
+            "selectedText" to (combo?.selectedItem?.toString().orEmpty()),
+            "additional" to (additional != null).toString(),
+            "additionalEnabled" to (additional?.isEnabled == true).toString(),
+            "gears" to gears.size.toString(),
+            "hostedEditors" to hosted.joinToString("|"),
+            "hostedSelected" to selected,
+            "buttons" to components.filterIsInstance<AbstractButton>()
+                .filter { it.text.isNotBlank() }.joinToString("|") { it.text },
+        )
     }
 
     @RequiresEdt
