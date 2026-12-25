@@ -302,6 +302,7 @@ Per the [Agent Skills specification](https://agentskills.io/specification):
 | `license` | No | License name or reference to a bundled license file |
 | `compatibility` | No | Environment requirements (intended product, system packages, network access, etc.) |
 | `metadata` | No | Arbitrary key-value mapping for additional metadata |
+| `disable-model-invocation` | No | Set to `true` to hide the skill from the model's available-skills list so it is never invoked automatically. The skill remains available through its `/<name>` slash command. |
 
 ### Example with Optional Fields
 
