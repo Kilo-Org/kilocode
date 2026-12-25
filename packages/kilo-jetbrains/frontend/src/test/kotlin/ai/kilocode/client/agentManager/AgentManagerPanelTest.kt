@@ -272,6 +272,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             editors.openFiles.filterIsInstance<KiloVirtualFile>().single { it.path.params["path"] == "feature/y" }
         }
         assertNull(edt { selectedValue(list) })
+        assertEquals(listOf(second), edt { editors.selectedFiles.toList() })
         assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
     }
 
@@ -308,6 +309,87 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             editors.openFiles.filterIsInstance<KiloVirtualFile>().single { it.path.params["path"] == "feature/y" }
         }
         assertEquals(existing.id, edt { selectedValue(list)?.key })
+        assertEquals(listOf(first), edt { editors.selectedFiles.toList() })
+        assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
+    }
+
+    fun `test local creation keeps the current editor when the shown worktree is deleted during creation`() {
+        val a = worktree("a")
+        val b = worktree("b")
+        rpc.listed += listOf(a, b)
+        val gate = CompletableDeferred<Unit>()
+        rpc.beforeCreate = { gate.await() }
+        val controller = WorktreeController(service, "/test", coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        edt { controller.reload() }
+        flush()
+        val list = edt { tree(panel) }
+        val editors = FileEditorManager.getInstance(project)
+        edt {
+            ensureWorktreeSessionEditorKind()
+            project.service<KiloVfsManager>().open(WorktreeSessionEditorKind.ID, worktreeSessionParams(a), focus = true)
+        }
+        pump()
+        assertEquals(a.id, edt { (selectedValue(list) as ActiveItem).key })
+
+        edt { controller.create("feature/y", null) }
+        edt { controller.remove(a) }
+        flush()
+        assertEquals(b.id, edt { (selectedValue(list) as ActiveItem).key })
+
+        gate.complete(Unit)
+        waitUntil {
+            edt {
+                (0 until controller.model.size).any {
+                    val item = controller.model.getElementAt(it)
+                    item.branch == "feature/y" && !controller.isPending(item.id)
+                } && editors.openFiles.filterIsInstance<KiloVirtualFile>().any { it.path.params["path"] == "feature/y" }
+            }
+        }
+        val file = edt {
+            editors.openFiles.filterIsInstance<KiloVirtualFile>().single { it.path.params["path"] == "feature/y" }
+        }
+        assertEquals(b.id, edt { selectedValue(list)?.key })
+        assertEquals(
+            listOf(b.path),
+            edt { editors.selectedFiles.filterIsInstance<KiloVirtualFile>().map { it.path.params["path"] } },
+        )
+        assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
+    }
+
+    fun `test local creation keeps selection when a row is relocated during creation`() {
+        val item = worktree("aardvark")
+        rpc.listed += listOf(main(), item)
+        val section = edt { AgentManagerLayout(PropertiesComponent.getInstance(project)).create("Planning") }
+        val gate = CompletableDeferred<Unit>()
+        rpc.beforeCreate = { gate.await() }
+        val controller = WorktreeController(service, project.basePath!!, coroutines.scope)
+        val panel = edt { AgentManagerPanel(testRootDisposable, controller, project) }
+        edt { controller.reload() }
+        flush()
+        val list = edt { tree(panel) }
+
+        edt { controller.create("feature/y", null) }
+        edt { panel.relocate(item.id, section.key) }
+        assertEquals(item.id, edt { selectedValue(list)?.key })
+
+        gate.complete(Unit)
+        waitUntil {
+            edt {
+                (0 until controller.model.size).any {
+                    val entry = controller.model.getElementAt(it)
+                    entry.branch == "feature/y" && !controller.isPending(entry.id)
+                } && FileEditorManager.getInstance(project).openFiles.filterIsInstance<KiloVirtualFile>().any {
+                    it.path.params["path"] == "feature/y"
+                }
+            }
+        }
+        val file = edt {
+            FileEditorManager.getInstance(project).openFiles.filterIsInstance<KiloVirtualFile>().single {
+                it.path.params["path"] == "feature/y"
+            }
+        }
+        assertEquals(item.id, edt { selectedValue(list)?.key })
         assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
     }
 
@@ -3155,6 +3237,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val files = edt { editors.openFiles.filter(::hostsFile).filterIsInstance<KiloVirtualFile>() }
         assertEquals(listOf(ref.workspaceID), files.map { it.path.params[HostedWorkspaceEditorKind.WORKSPACE] })
         assertNull(edt { selectedValue(view) })
+        assertEquals(listOf(other), edt { editors.selectedFiles.toList() })
         assertEquals(false, files.single().getUserData(KiloVfsManager.FOCUS))
     }
 
@@ -3190,7 +3273,70 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         val files = edt { editors.openFiles.filter(::hostsFile).filterIsInstance<KiloVirtualFile>() }
         assertEquals(listOf(ref.workspaceID), files.map { it.path.params[HostedWorkspaceEditorKind.WORKSPACE] })
         assertEquals(main().id, edt { selectedValue(view)?.key })
+        assertEquals(listOf(other), edt { editors.selectedFiles.toList() })
         assertEquals(false, files.single().getUserData(KiloVfsManager.FOCUS))
+    }
+
+    fun `test cloud creation clears closed pending tracking when the pending path is reopened`() {
+        val firstRef = HostedWorkspaceRefDto("cloud", "first")
+        val firstSession = hostedSession(firstRef)
+        val first = HostedWorkspaceDto(firstRef, name = "First", sessions = listOf(firstSession))
+        val secondRef = HostedWorkspaceRefDto("cloud", "second")
+        val secondSession = hostedSession(secondRef)
+        val second = HostedWorkspaceDto(secondRef, name = "Second", sessions = listOf(secondSession))
+        val gate = CompletableDeferred<Unit>()
+        var phase = 0
+        var listed = emptyList<HostedWorkspaceDto>()
+        val panel = hostedPanel(
+            first, firstSession, gate,
+            create = {
+                phase++
+                if (phase == 1) {
+                    listed = listOf(first)
+                    HostedMutationResultDto(workspace = first, session = firstSession)
+                } else {
+                    gate.await()
+                    listed = listOf(first, second)
+                    HostedMutationResultDto(workspace = second, session = secondSession)
+                }
+            },
+            listed = { listed },
+        )
+        val editors = FileEditorManager.getInstance(project)
+        val other = myFixture.addFileToProject("src/Other.kt", "fun other() = Unit").virtualFile
+        val view = edt { tree(panel) }
+
+        edt { panel.createHosted(hostedRequest()) }
+        waitUntil { rows(panel) == 2 && edt { selectedValue(view)?.key } == firstRef.key }
+        val firstFile = edt { editors.openFiles.filter(::hostsFile).filterIsInstance<KiloVirtualFile>().single() }
+        assertEquals(firstRef.workspaceID, firstFile.path.params[HostedWorkspaceEditorKind.WORKSPACE])
+
+        edt { panel.createHosted(hostedRequest()) }
+        flush()
+        val pendingID = HostedWorkspaceEditorKind.PENDING_PREFIX + hostedRequest().operationKey
+        waitUntil { edt { selectedValue(view)?.key } == HostedWorkspaceRefDto("cloud", pendingID).key }
+
+        edt { editors.openFile(other, true) }
+        waitUntil { edt { selectedValue(view) == null } }
+
+        gate.complete(Unit)
+        waitUntil {
+            edt {
+                editors.openFiles.filterIsInstance<KiloVirtualFile>().any {
+                    it.path.kind == HostedWorkspaceEditorKind.ID &&
+                        it.path.params[HostedWorkspaceEditorKind.WORKSPACE] == secondRef.workspaceID
+                }
+            }
+        }
+        val file = edt {
+            editors.openFiles.filterIsInstance<KiloVirtualFile>().single {
+                it.path.kind == HostedWorkspaceEditorKind.ID &&
+                    it.path.params[HostedWorkspaceEditorKind.WORKSPACE] == secondRef.workspaceID
+            }
+        }
+        assertEquals(false, file.getUserData(KiloVfsManager.FOCUS))
+        assertEquals(listOf(other), edt { editors.selectedFiles.toList() })
+        assertNull(edt { selectedValue(view) })
     }
 
     fun `test new cloud workspace shows and clears running activity before discovery catches up`() {
@@ -3861,8 +4007,11 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
         created: HostedWorkspaceDto,
         session: HostedWorkspaceSessionDto,
         gate: CompletableDeferred<Unit>,
+        create: (suspend (HostedCreateWorkspaceDto) -> HostedMutationResultDto)? = null,
+        listed: (() -> List<HostedWorkspaceDto>)? = null,
     ): AgentManagerPanel {
         var createdOnce = false
+        val items = { listed?.invoke() ?: if (createdOnce) listOf(created) else emptyList() }
         val hosted = KiloHostedService(coroutines.scope, object : KiloHostedRpcApi {
             override suspend fun workspaceChanges(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
             override suspend fun refreshWorkspaceChanges(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
@@ -3873,8 +4022,9 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             override suspend fun refreshWorkspacePullRequest(ref: HostedWorkspaceRefDto, organizationID: String?): Nothing = error("unused")
             override suspend fun providers(): List<HostedProviderDto> = emptyList()
             override suspend fun workspaces(repositoryUrl: String?, cursor: String?, organizationID: String?): HostedWorkspaceListDto =
-                HostedWorkspaceListDto(if (createdOnce) listOf(created) else emptyList())
-            override suspend fun workspace(ref: HostedWorkspaceRefDto, sessionCursor: String?, organizationID: String?) = created
+                HostedWorkspaceListDto(items())
+            override suspend fun workspace(ref: HostedWorkspaceRefDto, sessionCursor: String?, organizationID: String?) =
+                items().firstOrNull { it.ref.key == ref.key } ?: created
             override suspend fun workspaceStatus(ref: HostedWorkspaceRefDto, organizationID: String?) =
                 HostedWorkspaceStatusDto(ref, "active", "active", "sandbox_ready", 100.0)
             override suspend fun systemEvents(ref: HostedWorkspaceRefDto, sessionID: String, organizationID: String?): Flow<HostedSystemEventDto> = emptyFlow()
@@ -3883,6 +4033,7 @@ class AgentManagerPanelTest : BasePlatformTestCase() {
             override suspend fun setPersonalDefaultProfile(profileID: String) =
                 ai.kilocode.rpc.dto.HostedProfileDefaultDto(success = true)
             override suspend fun createWorkspace(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
+                if (create != null) return create.invoke(request)
                 gate.await()
                 createdOnce = true
                 return HostedMutationResultDto(workspace = created, session = session)

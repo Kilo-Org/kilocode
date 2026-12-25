@@ -29,11 +29,16 @@ class KiloVfsManager(private val project: Project) {
         if (selectAsCurrent) {
             manager.openFile(file, focus)
         } else {
+            val before = manager.selectedFiles.toList()
             val request = FileEditorOpenRequest()
                 .withOpenMode(FileEditorOpenMode.DEFAULT)
                 .withSelectAsCurrent(false)
                 .withRequestFocus(false)
             FileEditorManagerEx.getInstanceEx(project).openFile(file, request)
+            if (manager.selectedFiles.toList() != before && manager.selectedFiles.contains(file)) {
+                val restore = before.firstOrNull() ?: manager.openFiles.firstOrNull { it != file }
+                if (restore != null) manager.openFile(restore, false)
+            }
         }
         return true
     }

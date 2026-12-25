@@ -216,6 +216,7 @@ class AgentManagerPanel(
         surface = ActiveSurface.ToolWindow,
         actions = ai.kilocode.client.ui.tree.ActiveTreeActions(
             open = { row, focus ->
+                editorStamp++
                 when (val element = (row as? AgentManagerWorkspaceRow<*>)?.element) {
                     is AgentManagerElement.Local -> open(element.dto, focus)
                     is AgentManagerElement.Cloud -> project?.let {
@@ -237,7 +238,11 @@ class AgentManagerPanel(
         reorder = ActiveReorder(
             movable = { row -> row.progress == null },
             pinned = { row -> ((row as? AgentManagerWorkspaceRow<*>)?.element as? AgentManagerElement.Local)?.dto?.main == true },
-            onMove = { move -> ordering.move(move); sync() },
+            onMove = { move ->
+                touch()
+                ordering.move(move)
+                sync()
+            },
             reparent = { row, parent ->
                 parent == null || parent is AgentManagerLayout.Header && row !is AgentManagerLayout.Header
             },
@@ -260,8 +265,8 @@ class AgentManagerPanel(
     private var hovered: String? = null
     private var orphanBanner: OrphanBanner? = null
     private var editorStamp = 0L
-    private val expectedEditors = ArrayDeque<KiloPath>()
-    private val closedEditors = ArrayDeque<KiloPath>()
+    private val expectedEditors = ArrayDeque<String>()
+    private val closedEditors = ArrayDeque<String>()
     private val creationStamps = mutableMapOf<String, Stamps>()
     private val branchPoll = UiTimers.timer(BRANCH_POLL) { if (isShowing) controller.refreshBranches() }
 
@@ -551,6 +556,7 @@ class AgentManagerPanel(
         ordering.move(key, section)
         sync()
         tree.select(key, expand = false)
+        touch()
     }
 
     @RequiresEdt
@@ -711,7 +717,8 @@ class AgentManagerPanel(
     private fun closeHostedPending(target: Project, pending: HostedWorkspaceDto) {
         ordering.prune { it != pending.ref.key }
         service<HostedWorkspaceCache>().remove(pending.ref)
-        closedEditors.addLast(KiloPath(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(pending)).canonical())
+        val key = editorKey(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(pending))
+        if (FileEditorManager.getInstance(target).selectedFiles.any { editorKey(it) == key }) remember(closedEditors, key)
         target.service<KiloVfsManager>().close(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(pending))
     }
 
@@ -769,30 +776,62 @@ class AgentManagerPanel(
     private fun open(item: WorktreeDto, focus: Boolean, selectAsCurrent: Boolean = true) {
         val target = project ?: return
         if (controller.progress(item.id) != null) return
-        expectEditor(WorktreeSessionEditorKind.ID, worktreeSessionParams(item))
-        openWorktreeSession(target, item, focus, selectAsCurrent)
-        if (!selectAsCurrent) forgetEditor(WorktreeSessionEditorKind.ID, worktreeSessionParams(item))
+        val key = editorKey(WorktreeSessionEditorKind.ID, worktreeSessionParams(item))
+        val keys = if (selectAsCurrent) emptyList() else existingEditorKeys(target)
+        val hadSelected = FileEditorManager.getInstance(target).selectedFiles.any { editorKey(it) == key }
+        expectEditor(key)
+        keys.forEach(::expectEditor)
+        val opened = openWorktreeSession(target, item, focus, selectAsCurrent)
+        if (!opened || !selectAsCurrent || hadSelected) {
+            forgetEditor(key)
+            keys.forEach(::forgetEditor)
+        }
     }
 
     private fun openHosted(target: Project, dto: HostedWorkspaceDto, focus: Boolean = true, selectAsCurrent: Boolean = true) {
-        expectEditor(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(dto))
-        openHostedWorkspace(target, dto, focus, selectAsCurrent)
-        if (!selectAsCurrent) forgetEditor(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(dto))
+        val key = editorKey(HostedWorkspaceEditorKind.ID, hostedWorkspaceParams(dto))
+        val keys = if (selectAsCurrent) emptyList() else existingEditorKeys(target)
+        val hadSelected = FileEditorManager.getInstance(target).selectedFiles.any { editorKey(it) == key }
+        expectEditor(key)
+        keys.forEach(::expectEditor)
+        val opened = openHostedWorkspace(target, dto, focus, selectAsCurrent)
+        if (!opened || !selectAsCurrent || hadSelected) {
+            forgetEditor(key)
+            keys.forEach(::forgetEditor)
+        }
     }
 
     private fun stamps(): Stamps = Stamps(editorStamp, tree.selectionStamp())
 
-    private fun expectEditor(kind: String, params: Map<String, String>) {
-        expectedEditors.addLast(KiloPath(kind, params).canonical())
+    private fun touch() {
+        editorStamp++
+        tree.noteUserSelection()
     }
 
-    private fun forgetEditor(kind: String, params: Map<String, String>) {
-        expectedEditors.remove(KiloPath(kind, params).canonical())
+    private fun editorKey(file: VirtualFile?): String? = when (val target = file) {
+        null -> null
+        is KiloVirtualFile -> "kilo:${target.path.canonical()}"
+        else -> "file:${target.path}"
     }
 
-    private fun consume(queue: ArrayDeque<KiloPath>, file: VirtualFile?): Boolean {
-        val path = (file as? KiloVirtualFile)?.path?.canonical()
-        val index = if (path == null) -1 else queue.indexOf(path)
+    private fun editorKey(kind: String, params: Map<String, String>): String =
+        "kilo:${KiloPath(kind, params).canonical()}"
+
+    private fun existingEditorKeys(target: Project): List<String> =
+        FileEditorManager.getInstance(target).openFiles.mapNotNull(::editorKey)
+
+    private fun expectEditor(key: String) = remember(expectedEditors, key)
+
+    private fun forgetEditor(key: String) {
+        expectedEditors.remove(key)
+    }
+
+    private fun remember(queue: ArrayDeque<String>, key: String) {
+        if (key !in queue) queue.addLast(key)
+    }
+
+    private fun consume(queue: ArrayDeque<String>, key: String?): Boolean {
+        val index = if (key == null) -1 else queue.indexOf(key)
         if (index < 0) queue.clear() else repeat(index + 1) { queue.removeFirst() }
         return index >= 0
     }
@@ -992,6 +1031,7 @@ class AgentManagerPanel(
                 controller.directory, item.path, PendingPrompt(text, injectedTitle = title),
             )
         }
+        editorStamp++
         open(item, focus = true)
     }
 
@@ -1139,6 +1179,7 @@ class AgentManagerPanel(
      * the selection somewhere unpredictable.
      */
     private fun advance(next: WorktreeDto?) {
+        touch()
         if (next == null) {
             tree.clearSelection()
             return
@@ -1212,7 +1253,15 @@ class AgentManagerPanel(
         val bus = target.messageBus.connect(this)
         bus.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
             override fun selectionChanged(event: FileEditorManagerEvent) {
-                if (consume(expectedEditors, event.newFile) || consume(closedEditors, event.oldFile)) return
+                val old = editorKey(event.oldFile)
+                val new = editorKey(event.newFile)
+                val expected = consume(expectedEditors, new)
+                val closed = consume(closedEditors, old)
+                if (expected) {
+                    if (new != null) closedEditors.remove(new)
+                    return
+                }
+                if (closed) return
                 editorStamp++
                 track(event.newFile)
             }

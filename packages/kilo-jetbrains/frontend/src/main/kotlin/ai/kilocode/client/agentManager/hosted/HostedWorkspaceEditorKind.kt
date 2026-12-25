@@ -172,11 +172,11 @@ internal fun openHostedWorkspace(
     dto: HostedWorkspaceDto,
     focus: Boolean = true,
     selectAsCurrent: Boolean = true,
-) {
+): Boolean {
     ensureHostedWorkspaceEditorKind()
     service<HostedWorkspaceCache>().put(dto, HostedWorkspaceTitle.text(dto))
     project.service<WorktreeEditorMatchers>().register(HostedWorkspaceEditorMatcher)
-    project.service<KiloVfsManager>().open(
+    return project.service<KiloVfsManager>().open(
         HostedWorkspaceEditorKind.ID,
         hostedWorkspaceParams(dto),
         focus,

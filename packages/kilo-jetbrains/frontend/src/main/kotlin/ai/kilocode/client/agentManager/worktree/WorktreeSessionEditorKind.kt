@@ -75,9 +75,9 @@ internal fun openWorktreeSession(
     worktree: WorktreeDto,
     focus: Boolean = true,
     selectAsCurrent: Boolean = true,
-) {
+): Boolean {
     ensureWorktreeSessionEditorKind()
-    project.service<KiloVfsManager>().open(
+    return project.service<KiloVfsManager>().open(
         WorktreeSessionEditorKind.ID,
         worktreeSessionParams(worktree),
         focus,

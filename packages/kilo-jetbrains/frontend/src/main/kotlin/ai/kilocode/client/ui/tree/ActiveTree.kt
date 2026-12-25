@@ -189,6 +189,9 @@ internal class ActiveTree(
     fun selectionStamp(): Long = view.userSelectionStamp
 
     @RequiresEdt
+    fun noteUserSelection() = view.noteUserSelection()
+
+    @RequiresEdt
     fun focus() = view.focusTree()
 
     @RequiresEdt
@@ -292,6 +295,12 @@ internal class ActiveTreeView(
     private var dragging = false
     internal var userSelectionStamp: Long = 0L
         private set
+
+    @RequiresEdt
+    internal fun noteUserSelection() {
+        checkEdt()
+        userSelectionStamp++
+    }
     private var baseCursor: Cursor = Cursor.getDefaultCursor()
     private var externalGroup: ActionGroup? = null
     private var installed = false
