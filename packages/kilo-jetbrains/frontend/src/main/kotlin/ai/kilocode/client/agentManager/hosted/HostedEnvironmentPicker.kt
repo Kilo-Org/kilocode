@@ -141,10 +141,12 @@ internal class HostedEnvironmentPicker @RequiresEdt constructor(
     }
 
     @RequiresEdt
-    fun setBlocked(value: Boolean) {
-        if (blocked == value) return
+    fun setBlocked(value: Boolean): Boolean {
+        if (blocked == value) return false
         blocked = value
+        val before = combo.selectedItem
         render()
+        return combo.selectedItem !== before
     }
 
     @RequiresEdt

@@ -699,7 +699,9 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private fun syncExclusive() {
         val chosen = environments.selection()
         repositories.setLocked(chosen != null)
-        environments.setBlocked(chosen == null && repositories.hasSelection)
+        if (environments.setBlocked(chosen == null && repositories.hasSelection) && environments.selection() != null) {
+            repositories.setLocked(true)
+        }
         additional.isVisible = repositories.visible
         additional.isEnabled = repositories.visible
     }

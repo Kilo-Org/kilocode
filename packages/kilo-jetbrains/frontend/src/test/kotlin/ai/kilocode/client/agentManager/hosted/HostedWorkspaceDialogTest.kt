@@ -2575,6 +2575,67 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         assertNull(both.integrationID)
     }
 
+    fun `test revealing a remembered environment after clearing additional repositories locks the picker`() {
+        val staging = environment(71, "Staging", 4)
+        val extra = repo(1, "extra")
+        val gate = CompletableDeferred<HostedWorkspaceEnvironmentPageDto>()
+        signIn()
+        selection.environment = HostedEnvironmentPreference(
+            HostedWorkspaceEnvironmentSelectionDto(staging.id, staging.configurationRevision),
+        )
+        open(
+            list = { HostedWorkspaceRepositoryPageDto(listOf(extra), "installation") },
+            environments = { gate.await() },
+        )
+        waitFor("The additional repositories did not load while environments were pending") {
+            edt {
+                options() == listOf(extra) &&
+                    cell(environment(), requireNotNull(environment().selectedItem)) ==
+                    KiloBundle.message("hosted.workspace.dialog.environment.loading")
+            }
+        }
+        edt {
+            toggle(extra)
+            assertEquals(listOf(extra), checked())
+            assertTrue(visible(badges()))
+            assertFalse(environment().isEnabled)
+        }
+        gate.complete(HostedWorkspaceEnvironmentPageDto(listOf(staging)))
+        waitFor("The remembered environment did not load while additional repositories were selected") {
+            edt {
+                environmentItems() == listOf(staging) && !environment().isEnabled &&
+                    cell(environment(), requireNotNull(environment().selectedItem)) ==
+                    KiloBundle.message("hosted.workspace.dialog.environment.none")
+            }
+        }
+        edt {
+            assertEquals(listOf(extra), checked())
+            assertTrue(visible(badges()))
+            assertTrue(hasButton("hosted.workspace.repositories.reset"))
+            button("hosted.workspace.repositories.reset").doClick(0)
+        }
+        waitFor("Clearing additional repositories did not lock the picker after restoring the environment") {
+            edt {
+                !visible(badges()) && !visible(label("hosted.workspace.repositories.title")) &&
+                    environment().isEnabled &&
+                    (environment().selectedItem as? HostedWorkspaceEnvironmentDto)?.id == staging.id
+            }
+        }
+        ready()
+        edt {
+            assertEmpty(checked())
+            assertEquals(badge(), summary())
+            submit()
+        }
+        val plan = created()
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), plan.environment)
+        assertNull(plan.additional)
+        val request = requireNotNull(plan.request(remote, "operation", "message"))
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), request.environment)
+        assertTrue(request.additionalRepositoryIDs.isEmpty())
+        assertNull(request.integrationID)
+    }
+
     fun `test draft restores an accessible environment and falls back to None when it is gone`() {
         val staging = environment(61, "Staging", 4)
         val draft = HostedCreatePlan(
