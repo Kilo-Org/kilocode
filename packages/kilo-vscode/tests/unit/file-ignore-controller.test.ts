@@ -167,3 +167,19 @@ describe("FileIgnoreController", () => {
     })
   })
 })
+
+describe("dot-prefixed in-workspace names", () => {
+  it("does not treat a file named like ..env as outside the workspace", async () => {
+    const workspace = await createTempWorkspace()
+    const controller = new FileIgnoreController(workspace)
+    await controller.initialize()
+    expect(controller.validateAccess(path.join(workspace, "..env"))).toBe(true)
+  })
+
+  it("still denies paths that resolve outside the workspace", async () => {
+    const workspace = await createTempWorkspace()
+    const controller = new FileIgnoreController(workspace)
+    await controller.initialize()
+    expect(controller.validateAccess(path.join(workspace, "..", "outside.txt"))).toBe(false)
+  })
+})

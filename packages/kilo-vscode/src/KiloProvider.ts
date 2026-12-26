@@ -6979,11 +6979,14 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * Gather VS Code editor context to send alongside messages to the CLI backend.
    */
   /**
-   * Return the set of relative paths for all open text-editor tabs within the
-   * given directory, filtered through .kilocodeignore.
+   * Return the paths for all open text-editor tabs: workspace-relative for
+   * tabs inside the directory (filtered through .kilocodeignore), absolute
+   * for tabs outside it.
    */
   private async getOpenTabPaths(dir: string): Promise<Set<string>> {
     const controller = await this.getIgnoreController(dir)
+    const roots = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath)
+    const outside = (rel: string) => rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)
     const result = new Set<string>()
     for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
@@ -6994,9 +6997,30 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         if (uri?.scheme !== "file") continue
 
         const rel = path.relative(dir, uri.fsPath)
-        if (!rel.startsWith("..") && !path.isAbsolute(rel) && controller.validateAccess(uri.fsPath)) {
-          result.add(rel.replaceAll("\\", "/"))
+        if (!outside(rel)) {
+          if (controller.validateAccess(uri.fsPath)) {
+            result.add(rel.replaceAll("\\", "/"))
+          }
+          continue
         }
+        // Outside the session directory: keep the ignore rules of the
+        // workspace folder (if any) that owns the file. Files outside every
+        // folder have no ignore rules to apply.
+        let root: string | undefined
+        for (const candidate of roots) {
+          const inner = path.relative(candidate, uri.fsPath)
+          if (inner === ".." || inner.startsWith(".." + path.sep) || path.isAbsolute(inner)) continue
+          // VS Code treats the innermost folder as the owner.
+          if (!root || candidate.length > root.length) root = candidate
+        }
+        if (root) {
+          const other = await this.getIgnoreController(root).catch((err: unknown) => {
+            console.warn("[Kilo New] Failed to read ignore rules for", root, err)
+            return undefined
+          })
+          if (other && !other.validateAccess(uri.fsPath)) continue
+        }
+        result.add(uri.fsPath.replaceAll("\\", "/"))
       }
     }
     return result
@@ -7076,7 +7100,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         return undefined
       }
       const relative = path.relative(workspaceDir, fsPath)
-      if (relative.startsWith("..") || path.isAbsolute(relative)) {
+      if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
         return undefined
       }
       return relative
