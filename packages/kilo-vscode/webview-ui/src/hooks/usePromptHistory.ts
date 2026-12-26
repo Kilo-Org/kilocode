@@ -97,14 +97,17 @@ function persist(key: string) {
 
 /**
  * Check whether the cursor position allows history navigation.
- * - Not browsing: up requires cursor at start, down requires cursor at end
+ * - Not browsing: up requires an empty draft, down requires cursor at end.
+ *   Entering history replaces the draft, so a non-empty draft must never be
+ *   swapped out from under the user by an ArrowUp meant to move the cursor
+ *   to the first line (the v2 composer already guards entry this way).
  * - Already browsing: either boundary allows navigation in both directions
  */
 export function canNavigate(direction: "up" | "down", text: string, cursor: number, browsing: boolean): boolean {
   const pos = Math.max(0, Math.min(cursor, text.length))
   const atStart = pos === 0
   const atEnd = pos === text.length
-  return browsing ? atStart || atEnd : direction === "up" ? atStart : atEnd
+  return browsing ? atStart || atEnd : direction === "up" ? text.length === 0 : atEnd
 }
 
 /** Prepend an entry, moving it to front if it already exists anywhere. Returns whether entries changed. */
