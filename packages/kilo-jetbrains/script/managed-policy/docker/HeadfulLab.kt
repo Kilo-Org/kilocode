@@ -531,8 +531,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                     )
                     mapOf("hovered" to index.toString())
                 }
-                pause(1_200)
-                return hovered + railInfo()
+                return hovered
             }
             "railLatest" -> {
                 edt {
@@ -545,8 +544,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                     } ?: error("latest button is missing")
                     button.doClick(0)
                 }
-                pause(500)
-                return railInfo()
+                return emptyMap()
             }
             else -> return edt { ui(action, value) }
         }
@@ -555,6 +553,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
     @RequiresEdt
     private fun session(): SessionUi? = manager()?.component?.visible()?.filterIsInstance<SessionUi>()?.lastOrNull()
 
+    @RequiresEdt
     private fun field(target: Any, name: String): Any? {
         var type: Class<*>? = target.javaClass
         while (type != null) {
@@ -568,6 +567,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         return null
     }
 
+    @RequiresEdt
     private fun invoke(target: Any, name: String, vararg args: Any?): Any? {
         val method = target.javaClass.methods.firstOrNull { candidate ->
             candidate.name == name && candidate.parameterCount == args.size &&
@@ -581,6 +581,7 @@ private class HeadfulDriver(private val project: Project) : Notifications {
         return method.invoke(target, *args)
     }
 
+    @RequiresEdt
     private fun find(root: Component): List<Component> = buildList {
         if (root !is Container) return@buildList
         for (child in root.components) {

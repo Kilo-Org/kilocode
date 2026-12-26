@@ -275,13 +275,34 @@ async function main() {
     passed?: boolean
     failed?: string[]
     error?: string
+    ideaLog?: string
     screenshots?: { rail?: string; last?: string; first?: string; latest?: string }
+  }
+  const hostPath = (path?: string) => {
+    if (!path) return path
+    if (path === "/output") return outputDir
+    if (path.startsWith("/output/")) return join(outputDir, path.slice("/output/".length))
+    return path
   }
   let child: ChildResult | null = null
   let resultError: string | undefined
   if (existsSync(resultPath)) {
     try {
-      child = JSON.parse(await readFile(resultPath, "utf8")) as ChildResult
+      const raw = JSON.parse(await readFile(resultPath, "utf8")) as ChildResult
+      child = {
+        ...raw,
+        ideaLog: hostPath(raw.ideaLog),
+        ...(raw.screenshots
+          ? {
+              screenshots: {
+                rail: hostPath(raw.screenshots.rail),
+                last: hostPath(raw.screenshots.last),
+                first: hostPath(raw.screenshots.first),
+                latest: hostPath(raw.screenshots.latest),
+              },
+            }
+          : {}),
+      }
     } catch (err) {
       resultError = err instanceof Error ? err.message : String(err)
       console.warn(`[prompt-nav-ui] unreadable child result: ${resultError}`)

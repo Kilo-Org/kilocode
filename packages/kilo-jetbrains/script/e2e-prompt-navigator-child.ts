@@ -11,16 +11,14 @@
 import { existsSync } from "node:fs"
 import { chmod, cp, mkdir, readdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { propagateConsent } from "./managed-policy/docker/consent.ts"
 
-const root = resolve(import.meta.dir, "..")
 const worktree = "/work"
 
 const ORG_A = "11111111-1111-4111-8111-111111111111"
 const ORG_B = "22222222-2222-4222-8222-222222222222"
 const PROFILE_ID = "33333333-3333-4333-8333-333333333333"
-const OPERATION = "44444444-4444-4444-8444-444444444444"
 const ENVIRONMENT_ID = "77777777-7777-4777-8777-777777777777"
 const WORKSPACE_ID = "worktree_55555555-5555-4555-8555-555555555555"
 const SESSION_ID = "ses_00000000000000000000000001"
@@ -29,7 +27,6 @@ const SID = "66666666-6666-4666-8666-666666666666"
 const EMAIL = "managed-e2e@example.invalid"
 const PRIMARY = "Kilo-Org/kilocode"
 const REMOTE = `https://github.com/${PRIMARY}.git`
-const API_KEY = "e2e-local-prompt-navigator-ui-key"
 const PROFILE_SCOPE = "kilo-api:profile.read"
 const POLICY_SCOPE = "kilo-api:permission-policy.read"
 const READ_SCOPE = "cloud-agent-next:sessions.read"
@@ -49,10 +46,6 @@ function refreshToken() {
 const REFRESH = refreshToken()
 const b64 = (value: string) => Buffer.from(value).toString("base64url")
 const TERM_GRACE = 10_000
-const BUILD_TIMEOUT_MS =
-  Number(process.env.KILO_E2E_BUILD_TIMEOUT_MS) > 0 ? Number(process.env.KILO_E2E_BUILD_TIMEOUT_MS) : 10 * 60_000
-const UI_TIMEOUT_MS =
-  Number(process.env.KILO_E2E_UI_TIMEOUT_MS) > 0 ? Number(process.env.KILO_E2E_UI_TIMEOUT_MS) : 20 * 60_000
 
 function children(pid: number): number[] {
   const result = Bun.spawnSync(["pgrep", "-P", String(pid)], { stdout: "pipe", stderr: "ignore" })
@@ -82,6 +75,20 @@ function killTree(pid: number, signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
     }
   }
   return tree
+}
+
+const helpers: Array<{ name: string; proc: ReturnType<typeof Bun.spawn> }> = []
+
+async function stop(proc: ReturnType<typeof Bun.spawn>, graceMs: number, name: string) {
+  if (proc.exitCode != null) return
+  killTree(proc.pid)
+  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(graceMs).then(() => false)])
+  if (exited || proc.exitCode != null) return
+  killTree(proc.pid, "SIGKILL")
+  const killed = await Promise.race([proc.exited.then(() => true), Bun.sleep(2_000).then(() => false)])
+  if (!killed && proc.exitCode == null) {
+    console.warn(`[prompt-nav-child] ${name} (${proc.pid}) did not exit after SIGKILL`)
+  }
 }
 
 function cmd(args: string[], cwd: string, env?: Record<string, string>) {
@@ -144,10 +151,8 @@ const cloudCalls: Array<{
   status?: number
   rows?: number
 }> = []
-const userRequests: Array<{ method: string; path: string; status: number }> = []
 let serial = 0
 let origin = ""
-let createFailure: string | null = null
 
 function token(claim: Claims) {
   const access = `${b64(JSON.stringify({ alg: "none", typ: "JWT" }))}.${b64(JSON.stringify(claim))}.sig`
@@ -161,7 +166,6 @@ function bearer(req: Request) {
 }
 
 function respond(req: Request, status: number, body: string) {
-  userRequests.push({ method: req.method, path: new URL(req.url).pathname, status })
   return new Response(body, { status, headers: { "content-type": "application/json" } })
 }
 
@@ -448,11 +452,7 @@ server = Bun.serve({
         })
       case "listHostedWorkspaceEnvironments":
         return result({ hostedEnvironmentsVersion: 1, environments: [ENVIRONMENT] })
-      case "createHostedWorkspace": {
-        if (createFailure) {
-          call.status = 409
-          return respond(req, 409, JSON.stringify({ error: { message: createFailure, data: { code: createFailure } } }))
-        }
+      case "createHostedWorkspace":
         return result({
           workspaceId: WORKSPACE_ID,
           cloudAgentSessionId: "cloud-e2e",
@@ -460,7 +460,6 @@ server = Bun.serve({
           messageId: input.message?.id,
           replayed: false,
         })
-      }
       case "listHostedWorkspaces":
         return result({
           items: cloudCalls.some((call) => call.procedure === "createHostedWorkspace") ? [workspaceSummary()] : [],
@@ -706,7 +705,6 @@ function must(args: string[], opts: { cwd?: string; env?: Record<string, string>
 }
 
 const display = ":99"
-const displayEnv = () => ({ ...process.env, ...fixtureEnv(), DISPLAY: display })
 
 async function startDesktop() {
   const bus = `unix:path=${join(runDir, "bus")}`
@@ -717,7 +715,7 @@ async function startDesktop() {
     XDG_RUNTIME_DIR: runDir,
     DBUS_SESSION_BUS_ADDRESS: bus,
   }
-  Bun.spawn(
+  const vnc = Bun.spawn(
     [
       "Xtigervnc",
       display,
@@ -739,18 +737,21 @@ async function startDesktop() {
     ],
     { env, stdout: "ignore", stderr: "ignore" },
   )
+  helpers.push({ name: "Xtigervnc", proc: vnc })
   const deadline = Date.now() + 20_000
   while (Date.now() < deadline) {
     if (run(["xdpyinfo", "-display", display], { env, timeout: 5000 }).code === 0) break
     await Bun.sleep(100)
   }
   if (Date.now() >= deadline) throw new Error("Virtual display did not start")
-  Bun.spawn(["dbus-daemon", "--session", "--nofork", "--nopidfile", `--address=${bus}`], {
+  const busProc = Bun.spawn(["dbus-daemon", "--session", "--nofork", "--nopidfile", `--address=${bus}`], {
     env,
     stdout: "ignore",
     stderr: "ignore",
   })
-  Bun.spawn(["openbox", "--sm-disable"], { env, stdout: "ignore", stderr: "ignore" })
+  helpers.push({ name: "dbus-daemon", proc: busProc })
+  const wm = Bun.spawn(["openbox", "--sm-disable"], { env, stdout: "ignore", stderr: "ignore" })
+  helpers.push({ name: "openbox", proc: wm })
   await Bun.sleep(300)
   return env
 }
@@ -811,8 +812,19 @@ async function capture(path: string) {
   must(["scrot", "-o", path], { env: { ...process.env, DISPLAY: display }, timeout: 10_000 })
 }
 
-function waitCloud(predicate: () => boolean, timeoutMs: number, what: string) {
-  return waitLab(async () => predicate(), timeoutMs, what)
+async function waitRail(predicate: (info: Record<string, string>) => boolean, what: string) {
+  let info: Record<string, string> = {}
+  let hits = 0
+  await waitLab(
+    async () => {
+      info = await lab("rail").catch(() => ({}))
+      hits = predicate(info) ? hits + 1 : 0
+      return hits >= 2
+    },
+    30_000,
+    what,
+  )
+  return info
 }
 
 const sleep = (ms: number) => Bun.sleep(ms)
@@ -895,23 +907,45 @@ try {
     60_000,
     "prompt rail with imported turns",
   )
-  await sleep(400)
   const before = await lab("rail")
   const initialShot = join(screenshotsDir, "prompt-rail.png")
   await capture(initialShot)
   console.log(`[prompt-nav-child] before=${JSON.stringify(before)}`)
 
-  const hoverLast = await lab("railHover", "last")
+  const lastIndex = PROMPT_COUNT - 1
+  await lab("railHover", "last")
+  const hoverLast = await waitRail(
+    (info) =>
+      info.popup === "true" &&
+      info.selected === String(lastIndex) &&
+      info.selectedFullyVisible === "true" &&
+      info.lastFullyVisible === "true" &&
+      Number(info.viewPositionY ?? 0) > 0,
+    "latest prompt revealed in the navigator popup",
+  )
   console.log(`[prompt-nav-child] hoverLast=${JSON.stringify(hoverLast)}`)
   const lastShot = join(screenshotsDir, "prompt-navigator-last.png")
   await capture(lastShot)
 
-  const hoverFirst = await lab("railHover", "0")
+  await lab("railHover", "0")
+  const hoverFirst = await waitRail(
+    (info) => info.popup === "true" && info.selected === "0" && info.selectedFullyVisible === "true",
+    "first prompt revealed in the navigator popup",
+  )
   console.log(`[prompt-nav-child] hoverFirst=${JSON.stringify(hoverFirst)}`)
   const firstShot = join(screenshotsDir, "prompt-navigator-first.png")
   await capture(firstShot)
 
-  const latest = await lab("railLatest")
+  await lab("railLatest")
+  const latest = await waitRail(
+    (info) =>
+      info.popup === "true" &&
+      info.selected === String(lastIndex) &&
+      info.selectedFullyVisible === "true" &&
+      info.lastFullyVisible === "true" &&
+      Number(info.viewPositionY ?? 0) > 0,
+    "Latest button reveal in the navigator popup",
+  )
   console.log(`[prompt-nav-child] latest=${JSON.stringify(latest)}`)
   const latestShot = join(screenshotsDir, "prompt-navigator-latest.png")
   await capture(latestShot)
@@ -963,10 +997,19 @@ try {
   childExit = 1
 } finally {
   try {
-    if (ide?.pid) killTree(ide.pid)
+    if (ide) await stop(ide, TERM_GRACE, "IDE")
   } catch (err) {
-    console.warn(`[prompt-nav-child] IDE kill failed: ${err}`)
+    console.warn(`[prompt-nav-child] IDE stop failed: ${err instanceof Error ? err.message : String(err)}`)
   }
-  server.stop(true)
+  for (const helper of helpers.reverse()) {
+    try {
+      await stop(helper.proc, 3_000, helper.name)
+    } catch (err) {
+      console.warn(`[prompt-nav-child] ${helper.name} stop failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  await server.stop(true).catch((err) => {
+    console.warn(`[prompt-nav-child] fixture server stop failed: ${err instanceof Error ? err.message : String(err)}`)
+  })
   process.exit(childExit)
 }
