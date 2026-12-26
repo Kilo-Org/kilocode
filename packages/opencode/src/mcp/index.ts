@@ -315,7 +315,7 @@ const layer = Layer.effect(
           Effect.tryPromise({
             try: () => {
               const client = createClient(directory)
-              return withTimeout(client.connect(t), timeout).then(() => client)
+              return withTimeout(client.connect(t, { timeout }), timeout).then(() => client) // kilocode_change
             },
             catch: (e) => (e instanceof Error ? e : new Error(String(e))),
           }),
