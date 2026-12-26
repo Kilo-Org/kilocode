@@ -23,17 +23,9 @@ Before using Cloud Agents:
 
 ## Cost
 
-Cloud Agent compute is billed per second while the container is awake. Compute and model inference draw from the same Kilo credit balance, but they are charged separately.
+Hourly compute billing starts rolling out to individual accounts in January 2027. Once your account is included, you pay an [hourly rate](https://kilo.ai/pricing#cloud-compute-pricing) while a Kilo-hosted Cloud Agent container is awake. Usage is measured by the second, with no minimum charge. Teams and Enterprise organizations do not pay for compute.
 
-| Cloud Agent size | Hourly rate |
-|---|---|
-| Docker | $0.60 |
-| Small | $0.60 |
-| Standard | $1.20 |
-
-Usage is measured in whole seconds, with no rounding up to a longer billing interval and no minimum usage charge. Your balance must contain at least $5 to launch a container, but this is not an extra charge or minimum spend. BYOK users still pay for cloud compute because their provider keys cover inference only.
-
-See [Kilo Code pricing](https://kilo.ai/pricing) for current rates and pricing for other cloud products.
+Model inference is charged separately on every plan. If you bring your own provider key, it covers inference only, so you still pay for compute. You need a $5 balance to launch a container, but that is not a charge or a minimum spend.
 
 ### Session cost display
 
