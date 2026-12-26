@@ -882,6 +882,24 @@ describe("KiloProvider sidebar tabs", () => {
     expect(internal.openSessionIds).toEqual(new Set(["s2"]))
     expect(internal.trackedSessionIds).toEqual(new Set(["s2"]))
   })
+
+  it("keeps a synced child session tracked after its own tab closes until released", async () => {
+    const client = createClient({ sessionData: { ...mkSession(), id: "child" } })
+    const { internal } = makeProvider(client)
+
+    await internal.handleSyncSession("child", "parent")
+    internal.trackOpenSessions(["parent", "child"])
+    internal.trackOpenSessions(["parent"])
+
+    expect(internal.openSessionIds).toEqual(new Set(["parent"]))
+    expect(internal.syncedChildSessions.has("child")).toBe(true)
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+
+    internal.releaseChildSession("child")
+
+    expect(internal.syncedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+  })
 })
 
 describe("KiloProvider revert ordering", () => {
