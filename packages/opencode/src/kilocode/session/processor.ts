@@ -186,15 +186,19 @@ export namespace KiloSessionProcessor {
     sessionID: SessionID
     abort: AbortSignal
     set: (sessionID: SessionID, status: SessionStatus.Info) => Effect.Effect<void>
+    providerID?: ProviderV2.ID
+    apiUrl?: string
   }): Effect.Effect<"retry" | "blocked" | "aborted"> {
     return Effect.gen(function* () {
       const msg = SessionNetwork.message(input.error)
+      const baseURL = yield* EffectBridge.fromPromise(() => providerBaseURL(input.providerID, input.apiUrl))
 
       const { id, promise } = yield* EffectBridge.fromPromise(() =>
         SessionNetwork.ask({
           sessionID: input.sessionID,
           message: msg,
           abort: input.abort,
+          baseURL,
         }),
       )
 
@@ -244,7 +248,8 @@ export namespace KiloSessionProcessor {
     const url = (id ? await configured(id) : undefined) ?? apiUrl
     if (!url) return url
     // varsLoaders vars from resolveSDK are unreachable here; unexpanded names
-    // fail the endpoint probe and fall back to the public probe.
+    // fail the endpoint probe. Public providers then fall back to the public
+    // probe; local and private endpoints do not.
     return expandEnv(url)
   }
 
@@ -351,6 +356,8 @@ export namespace KiloSessionProcessor {
     abort: AbortSignal
     set: (sessionID: SessionID, status: SessionStatus.Info) => Effect.Effect<void>
     used?: number
+    providerID?: ProviderV2.ID
+    apiUrl?: string
   }) {
     const limit = Flag.KILO_SESSION_RETRY_LIMIT
     return {
@@ -361,6 +368,8 @@ export namespace KiloSessionProcessor {
           sessionID: input.sessionID,
           abort: input.abort,
           set: input.set,
+          providerID: input.providerID,
+          apiUrl: input.apiUrl,
         }),
     }
   }
