@@ -95,9 +95,9 @@ export class CodeIndexServiceFactory {
       get embedderInfo() {
         return embedder.embedderInfo
       },
-      async createEmbeddings(texts, model) {
+      async createEmbeddings(...args) {
         await transport.beforeEmbedding()
-        return embedder.createEmbeddings(texts, model)
+        return embedder.createEmbeddings(...args)
       },
       async validateConfiguration() {
         await transport.beforeEmbedding()
@@ -135,7 +135,11 @@ export class CodeIndexServiceFactory {
         config.openAiCompatibleOptions.apiKey,
         config.modelId,
         undefined,
-        { dimensions: config.modelDimension },
+        {
+          dimensions: config.modelDimension,
+          documentPrompt: config.openAiCompatibleOptions.documentPrompt,
+          queryPrompt: config.openAiCompatibleOptions.queryPrompt,
+        },
       )
     }
     if (provider === "gemini") {
@@ -218,7 +222,12 @@ export class CodeIndexServiceFactory {
 
   public createVectorStore(workspacePath = this.workspacePath): IVectorStore {
     const config = this.configManager.getConfig()
-    const profile = resolveEmbeddingProfile(config.embedderProvider, config.modelId, config.modelDimension)
+    const profile = resolveEmbeddingProfile(
+      config.embedderProvider,
+      config.modelId,
+      config.modelDimension,
+      config.openAiCompatibleOptions?.documentPrompt,
+    )
 
     if (!profile || profile.dimension <= 0) {
       throw new Error(
