@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index ef9a5cec81e536db9b343dd84713844044554114..10d2fdf83f066765515c896c2fe26342a7cf6b92 100644
+index 142a8e1cabd237d24b47dfcf1d99d3028500d7ea..589c5841c7fcf974b4f2f33fe9b88133264177a0 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -668,6 +668,9 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -1386,6 +1386,9 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
              }
            }).filter((part) => part !== void 0)
          });
@@ -13,10 +13,10 @@ index ef9a5cec81e536db9b343dd84713844044554114..10d2fdf83f066765515c896c2fe26342
        }
        case "tool": {
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 392d238fd9e2069178f83da91558c3e1a57910e0..02610940673f87446aab77ab9aa27bfff55d9225 100644
+index 59627282c297de4d77995a9e5afbb1890993a8df..e326ad9f357cd3251f7b33ed89379a7b145811c5 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -674,6 +674,9 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -1416,6 +1416,9 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
              }
            }).filter((part) => part !== void 0)
          });
@@ -27,10 +27,10 @@ index 392d238fd9e2069178f83da91558c3e1a57910e0..02610940673f87446aab77ab9aa27bff
        }
        case "tool": {
 diff --git a/dist/internal/index.js b/dist/internal/index.js
-index 888db31c9a2ad7d348f9d23f0ac834d2b2138ec7..b12673865554caa06ae8e6af32fbbf15d953b63c 100644
+index 72aeec558dc42e652c3b8becb5b7ae40b5596dee..495af92166366fb69b803cdb5f1128a58ef0c6fb 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
-@@ -451,6 +451,9 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -915,6 +915,9 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
              }
            }).filter((part) => part !== void 0)
          });
@@ -41,10 +41,10 @@ index 888db31c9a2ad7d348f9d23f0ac834d2b2138ec7..b12673865554caa06ae8e6af32fbbf15
        }
        case "tool": {
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
-index 2fe93dc4626ae453621f7acee1905e2c05f71cc7..65785c88eb5fc293a95947d449e85c3e85703bc4 100644
+index 99a2e875a6d3f10789f02ed224a496793ae53d5c..1262ae1860b24370b09bff75680401c05d85d7d3 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
-@@ -434,6 +434,9 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
+@@ -907,6 +907,9 @@ function convertToGoogleGenerativeAIMessages(prompt, options) {
              }
            }).filter((part) => part !== void 0)
          });
@@ -55,10 +55,10 @@ index 2fe93dc4626ae453621f7acee1905e2c05f71cc7..65785c88eb5fc293a95947d449e85c3e
        }
        case "tool": {
 diff --git a/src/convert-to-google-generative-ai-messages.ts b/src/convert-to-google-generative-ai-messages.ts
-index ccd9340f666bd78a64e45aceb1aba3a27e9248f3..e0ee0691973921d2f97f0b9d25def1003bfa823f 100644
+index c63b56e54033c0160a862e21645d2842bdc8dd1f..c78523a7395534ce8620b94bd0882dedb8c807c4 100644
 --- a/src/convert-to-google-generative-ai-messages.ts
 +++ b/src/convert-to-google-generative-ai-messages.ts
-@@ -433,6 +433,11 @@ export function convertToGoogleGenerativeAIMessages(
+@@ -577,6 +577,11 @@ export function convertToGoogleGenerativeAIMessages(
              })
              .filter(part => part !== undefined),
          });
