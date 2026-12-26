@@ -243,6 +243,44 @@ it.live("maps 401/403 discovery failures to unauthorized and cancels non-2xx or 
     expect(unauthorized.failure).toEqual({ kind: "unauthorized", status: 401 })
     expect(cancelled401).toBe(true)
 
+    let cancelled403 = false
+    const http403 = HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(ctrl) {
+                ctrl.enqueue(new TextEncoder().encode("forbidden"))
+              },
+              cancel() {
+                cancelled403 = true
+              },
+            }),
+            { status: 403 },
+          ),
+        ),
+      ),
+    )
+
+    const layer403 = Layer.fresh(ModelCache.layer).pipe(
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, http403)),
+      Layer.provide(TestConfig.layer()),
+      Layer.provide(emptyAuth),
+      Layer.provide(ModelCache.kiloModelsLayer),
+    )
+
+    const forbidden = yield* Effect.gen(function* () {
+      const cache = yield* ModelCache.Service
+      const models = yield* cache.fetch("fluence")
+      const failure = yield* cache.getFailure("fluence")
+      return { models, failure }
+    }).pipe(Effect.provide(layer403))
+
+    expect(forbidden.models).toEqual({})
+    expect(forbidden.failure).toEqual({ kind: "unauthorized", status: 403 })
+    expect(cancelled403).toBe(true)
+
     const chunk = new Uint8Array(2 * 1024 * 1024)
     const httpOversized = HttpClient.make((request) =>
       Effect.succeed(

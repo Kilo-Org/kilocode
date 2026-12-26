@@ -133,7 +133,7 @@ export const layer: Layer.Layer<
     })
 
     const cancelResponseBody = (response: HttpClientResponse.HttpClientResponse) =>
-      Effect.scoped(Stream.toPull(response.stream)).pipe(Effect.catchCause(() => Effect.void))
+      Effect.scoped(Stream.toPull(response.stream)).pipe(Effect.ignore)
 
     const readBoundedFluenceModels = (response: HttpClientResponse.HttpClientResponse): Effect.Effect<Result> =>
       Effect.gen(function* () {

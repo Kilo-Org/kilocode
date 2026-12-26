@@ -30,17 +30,20 @@ function text(value: unknown): string | undefined {
 }
 
 function configuredKey(entries: readonly Config.Entry[]): string | undefined {
-  let resolved: string | undefined
+  let settingsKey: string | undefined
+  let bodyKey: string | undefined
   for (const entry of entries) {
     if (entry.type !== "document") continue
     const item = entry.info.providers?.[PROVIDER_ID]
     if (!item) continue
-    const settingsKey = item.api?.type === "aisdk" && item.api.settings ? text(item.api.settings.apiKey) : undefined
-    const bodyKey = text(item.request?.body?.apiKey)
-    const next = settingsKey ?? bodyKey
-    if (next) resolved = next
+    if (item.api !== undefined) {
+      settingsKey = item.api.type === "aisdk" && item.api.settings ? text(item.api.settings.apiKey) : undefined
+    }
+    if (item.request?.body !== undefined && Object.hasOwn(item.request.body, "apiKey")) {
+      bodyKey = text(item.request.body.apiKey)
+    }
   }
-  return resolved
+  return bodyKey ?? settingsKey
 }
 
 /** Projects a parsed Fluence catalog model onto a v2 catalog model draft. */
@@ -77,9 +80,9 @@ export function applyModel(draft: ModelV2Info, model: Model): void {
 /**
  * v2 Fluence provider plugin. Registers the `fluence` integration (API key or
  * FLUENCE_API_KEY) and populates the catalog from the shared Fluence parser.
- * Automatic discovery resolves keys in `config apiKey > stored credential > FLUENCE_API_KEY`
- * order, ignores config-supplied `providers.fluence.env` names, and only sends
- * credentials to the default or FLUENCE_BASE_URL endpoint.
+ * Automatic discovery resolves keys in `stored credential > FLUENCE_API_KEY > config apiKey`
+ * order (matching SessionRunnerModel), ignores config-supplied `providers.fluence.env`
+ * names, and only sends credentials to the default or FLUENCE_BASE_URL endpoint.
  */
 export function makeFluencePlugin(overrides?: Pick<DiscoverOptions, "baseUrl" | "now" | "cache" | "fetch">) {
   return define({
@@ -110,7 +113,7 @@ export function makeFluencePlugin(overrides?: Pick<DiscoverOptions, "baseUrl" | 
             return connection?.type === "credential" ? yield* ctx.integration.connection.resolve(connection) : undefined
           }).pipe(Effect.catch(() => Effect.succeed(undefined)))
           const storedKey = credential?.type === "key" ? text(credential.key) : undefined
-          const key = configKey ?? storedKey ?? text(process.env[ENV_KEY])
+          const key = storedKey ?? text(process.env[ENV_KEY]) ?? configKey
 
           const discovered = key
             ? yield* Effect.tryPromise(() => discoverModels({ ...overrides, apiKey: key, baseUrl: url })).pipe(

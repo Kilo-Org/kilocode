@@ -268,9 +268,9 @@ describe("Fluence v2 plugin", () => {
   )
 
   it.effect(
-    "uses config-provided providers.fluence apiKey over stored and env keys against the trusted discovery URL",
+    "matches v2 runtime key precedence (stored > FLUENCE_API_KEY > request.body.apiKey > api.settings.apiKey)",
     () =>
-      withEnv({ key: "fl-env-key" }, () =>
+      withEnv({}, () =>
         Effect.gen(function* () {
           yield* removeStoredFluenceCredentials
           const doc = new Config.Document({
@@ -282,11 +282,13 @@ describe("Fluence v2 plugin", () => {
                     type: "aisdk",
                     package: "@ai-sdk/openai-compatible",
                     url: "https://untrusted.example.test/v1",
-                    settings: {},
+                    settings: {
+                      apiKey: "fl-settings-v2-key",
+                    },
                   },
                   request: {
                     body: {
-                      apiKey: "fl-config-v2-key",
+                      apiKey: "fl-body-v2-key",
                     },
                   },
                 },
@@ -300,6 +302,9 @@ describe("Fluence v2 plugin", () => {
           const integration = yield* Integration.Service
           const host = yield* PluginHost.make(yield* PluginV2.Service)
           const events = yield* EventV2.Service
+          const catalog = yield* Catalog.Service
+
+          requests.length = 0
           yield* plugin(true)
             .effect(host)
             .pipe(
@@ -307,18 +312,27 @@ describe("Fluence v2 plugin", () => {
               Effect.provideService(Integration.Service, integration),
               Effect.provideService(Config.Service, configService),
             )
-          yield* integration.connection.key({
-            integrationID: Integration.ID.make("fluence"),
-            label: "Fluence",
-            key: "fl-stored-key",
-          })
-          requests.length = 0
-          const catalog = yield* Catalog.Service
-          yield* catalog.reload()
 
           const sonnet = yield* catalog.model.get(fluence, ModelV2.ID.make("anthropic/claude-sonnet-5.5"))
           expect(sonnet).toBeDefined()
-          expect(requests.find((item) => item.path === "/v1/models")?.auth).toBe("Bearer fl-config-v2-key")
+          expect(requests.find((item) => item.path === "/v1/models")?.auth).toBe("Bearer fl-body-v2-key")
+
+          yield* withEnv({ key: "fl-env-key" }, () =>
+            Effect.gen(function* () {
+              requests.length = 0
+              yield* catalog.reload()
+              expect(requests.find((item) => item.path === "/v1/models")?.auth).toBe("Bearer fl-env-key")
+
+              yield* integration.connection.key({
+                integrationID: Integration.ID.make("fluence"),
+                label: "Fluence",
+                key: "fl-stored-key",
+              })
+              requests.length = 0
+              yield* catalog.reload()
+              expect(requests.find((item) => item.path === "/v1/models")?.auth).toBe("Bearer fl-stored-key")
+            }),
+          )
         }).pipe(Effect.ensuring(removeStoredFluenceCredentials)),
       ),
   )
