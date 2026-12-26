@@ -83,6 +83,41 @@ The repository list is synced from GitHub and can be refreshed from the configur
 
 Turn automated reviews on or off for an individual repository to override the installation default. For example, disable a noisy repository or enable one repository while the default is off. Repositories with reviews disabled do not start automated reviews for incoming pull requests.
 
+## Assign repositories across sub-organizations
+
+For organizations with one or more [sub-organizations](/docs/collaborate/enterprise/sub-organizations), you can choose which Kilo organization reviews each repository in a shared GitHub organization. The assigned organization runs the review with its own Code Review configuration and credits.
+
+You do not need to move the GitHub App installation to the parent organization. Any organization in the family can hold the installation, whether it is the parent or a sub-organization.
+
+### How assignment works
+
+- The **installation organization** is the Kilo organization that first connected the GitHub organization. It keeps the installation's workflows and reviews every repository that is not assigned elsewhere.
+- You can assign a repository to the parent organization or to any of the parent's direct sub-organizations.
+- An assigned organization reviews only the repositories assigned to it. Its connection shows the **Agent & assigned Code Review** label and also supports Slack and Cloud Agent.
+- Each repository has one reviewing organization at a time.
+
+### Before you assign a repository
+
+The receiving organization must connect the GitHub organization before you can assign a repository to it. Kilo rejects an assignment to an organization that has not connected it.
+
+1. Confirm you are an Owner or Admin of the installation organization or its parent, and of the organization you are assigning to. Parent Owners and Admins inherit this access in each direct sub-organization. Billing Managers cannot assign repositories.
+2. Open the organization that will receive the repository and go to **Integrations → GitHub**.
+3. Click **Connect GitHub** and attach the same GitHub organization. You must be an active owner of that GitHub organization.
+
+Then enable and configure Code Reviews in the receiving organization, as described in [Step 2](#step-2:-configure-the-review-agent). You can do this before or after assigning repositories, but reviews for assigned repositories do not run until Code Reviews is enabled there.
+
+### Assign a repository
+
+1. Open the installation organization and go to **Integrations → GitHub**.
+2. Expand the GitHub organization and find **Code review repository assignment**.
+3. For each repository, select the organization that should review it.
+
+To return a repository to the installation organization, select **Installation organization (default)**.
+
+{% callout type="warning" %}
+If another organization takes over the GitHub App installation, Kilo removes every repository assignment on that installation. Assign the repositories again afterward.
+{% /callout %}
+
 ## Troubleshooting
 
 ### Reviews are not triggering
@@ -92,6 +127,14 @@ Turn automated reviews on or off for an individual repository to override the in
 3. Ensure the repository is in the allowed list (if using "Selected repositories" mode)
 4. Check that a per-repository override has not disabled reviews
 5. Confirm the PR is not a draft
+
+### Reviews stopped for an assigned repository
+
+Reviews for an assigned repository do not fall back to the installation organization. If the assigned organization cannot run the review, Kilo skips it. Check that the assigned organization:
+
+1. Still has a connected GitHub integration for the same GitHub organization
+2. Has Code Reviews enabled
+3. Is still the parent or a direct sub-organization in the same family as the installation organization
 
 ### Reviews are failing
 
