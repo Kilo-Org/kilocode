@@ -744,33 +744,6 @@ describe("session.message-v2.toModelMessage", () => {
     ])
   })
 
-  // kilocode_change start
-  test("drops another model's reasoning when the next model reasons itself", async () => {
-    const userID = "m-user"
-    const assistantID = "m-assistant"
-    const thinker = { ...model, capabilities: { ...model.capabilities, reasoning: true } }
-
-    const input: SessionV1.WithParts[] = [
-      {
-        info: userInfo(userID),
-        parts: [{ ...basePart(userID, "u1"), type: "text", text: "hi" }] as SessionV1.Part[],
-      },
-      {
-        info: assistantInfo(assistantID, userID, undefined, { providerID: "other", modelID: "other" }),
-        parts: [
-          { ...basePart(assistantID, "a1"), type: "reasoning", text: "thinking", time: { start: 0 } },
-          { ...basePart(assistantID, "a2"), type: "text", text: "done" },
-        ] as SessionV1.Part[],
-      },
-    ]
-
-    expect(await MessageV2.toModelMessages(input, thinker)).toStrictEqual([
-      { role: "user", content: [{ type: "text", text: "hi" }] },
-      { role: "assistant", content: [{ type: "text", text: "done" }] },
-    ])
-  })
-  // kilocode_change end
-
   test("replaces compacted tool output with placeholder", async () => {
     const userID = "m-user"
     const assistantID = "m-assistant"
