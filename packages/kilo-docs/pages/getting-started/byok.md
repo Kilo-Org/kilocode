@@ -84,6 +84,8 @@ Link a Claude API organization on the [BYOK page](https://app.kilo.ai/byok) with
 
 Linked billing uses API pricing, not a Claude Pro or Max subscription. In an organization, only owners and admins can set it up, and one link covers every member.
 
+Your Anthropic account's settings are not applied. The only thing that changes is billing. For example, if your account has zero data retention (ZDR) or a HIPAA agreement, those do not apply. If you need them, [use your own Anthropic API key](/docs/ai-providers/anthropic) instead.
+
 See [Claude linked billing](/docs/ai-providers/claude-linked-billing) for setup steps.
 
 ## Add a BYOK key
