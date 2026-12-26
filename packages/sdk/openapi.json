@@ -41230,6 +41230,10 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "listing_budget": {
+                "type": "integer",
+                "exclusiveMinimum": 0
               }
             },
             "additionalProperties": false

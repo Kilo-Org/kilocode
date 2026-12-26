@@ -45,8 +45,20 @@ const build: Agent.Info = {
   options: {},
 }
 
+// kilocode_change start - configurable skill listing budget (#17063)
+let listingBudget: number | undefined
+// kilocode_change end
+
 const it = testEffect(
   AppNodeBuilder.build(SystemPrompt.node, [
+    // kilocode_change start - skills() reads skills.listing_budget from config
+    [
+      Config.node,
+      Layer.mock(Config.Service, {
+        get: () => Effect.succeed({ skills: { listing_budget: listingBudget } } as Config.Info),
+      }),
+    ],
+    // kilocode_change end
     // kilocode_change start - restore upstream MCP coverage in Kilo's AppNodeBuilder harness
     [
       MCP.node,
@@ -132,6 +144,21 @@ describe("session.system", () => {
       expect(output).not.toContain("manual-skill")
     }),
   )
+
+  // kilocode_change start - configurable skill listing budget (#17063)
+  it.effect("skills output drops locations when the configured listing budget is exceeded", () =>
+    Effect.gen(function* () {
+      const prompt = yield* SystemPrompt.Service
+      listingBudget = 100
+      const output = yield* prompt.skills(build).pipe(Effect.ensuring(Effect.sync(() => (listingBudget = undefined))))
+
+      expect(output).not.toContain("<location>")
+      expect(output).toContain("- alpha-skill")
+      expect(output).toContain("- zeta-skill")
+      expect(output).not.toContain("manual-skill")
+    }),
+  )
+  // kilocode_change end
 
   // kilocode_change start - restore upstream MCP regression coverage omitted during conflict resolution
   it.effect("MCP output includes connected server instructions", () =>
