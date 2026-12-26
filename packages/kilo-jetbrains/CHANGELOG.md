@@ -868,6 +868,17 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.28] - 2026-12-26
+
+### Added
+
+- Select a saved Cloud environment when creating a Cloud workspace in the JetBrains plugin, including an explicit None choice, with the remembered selection scoped and kept mutually exclusive with additional repositories.
+
+### Fixed
+
+- A failed hosted turn now shows its sanitized failure details in the outcome footer when no transcript failure card or terminal explains it; the compact retry footer stays when one already does.
+- Creating a local or Cloud worktree only moves focus to its new editor when the editor and Agent Manager selection did not change during creation; otherwise the current editor and selection keep focus.
+
 ## [7.2.1-rc.27] - 2026-12-23
 
 ### Added
