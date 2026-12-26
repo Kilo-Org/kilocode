@@ -216,6 +216,25 @@ In the VS Code extension, open **Settings → Agent Behaviour → MCP Servers** 
 | `headers` | Object | No | HTTP headers to send with requests. |
 | `timeout` | Number | No | Timeout in ms for fetching tools from the MCP server. Default: 30000. |
 
+#### Keyless Public Remote Servers
+
+For public Streamable HTTP servers that do not require an API key or OAuth (such as the open `CC BY 4.0` clinical/nutrition tools from [healthvietnam/healthvietnam.com](https://github.com/healthvietnam/healthvietnam.com)), omit `Authorization` and set a descriptive `User-Agent` in `headers` if the host enforces WAF filtering:
+
+```json
+{
+  "mcp": {
+    "health-vietnam": {
+      "type": "remote",
+      "url": "https://healthvietnam.com/mcp",
+      "enabled": true,
+      "headers": {
+        "User-Agent": "kilo-mcp-client/1.0"
+      }
+    }
+  }
+}
+```
+
 {% /tab %}
 {% /tabs %}
 
