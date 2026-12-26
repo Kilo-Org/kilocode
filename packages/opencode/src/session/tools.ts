@@ -36,6 +36,7 @@ import * as ToolNetwork from "@/kilocode/sandbox/network"
 import { McpApps } from "@/kilocode/mcp/apps"
 import { BoardEnabled } from "@/kilocode/board/enabled"
 import { KiloCodeMode } from "@/kilocode/tool/code-mode" // kilocode_change
+import { ToolAbort } from "@/kilocode/session/tool-abort" // kilocode_change
 // kilocode_change end
 import { isRecord } from "@/util/record"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -211,7 +212,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       description: item.description,
       inputSchema: jsonSchema(schema),
       execute(args, options) {
-        return run.promise(
+        return ToolAbort.run(run.promise, options.abortSignal,
           Effect.gen(function* () {
             const ctx = context(args, options)
             // kilocode_change start - stable schemas preserve the cache; goal restrictions apply at execution
@@ -281,7 +282,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         }),
       ),
       execute(args, opts) {
-        return run.promise(
+        return ToolAbort.run(run.promise, opts.abortSignal,
           Effect.gen(function* () {
             const parsed = parseListMcpResourcesArgs(args)
             const ctx = context(toRecord(args), opts)
@@ -365,7 +366,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         }),
       ),
       execute(args, opts) {
-        return run.promise(
+        return ToolAbort.run(run.promise, opts.abortSignal,
           Effect.gen(function* () {
             const parsed = parseListMcpResourcesArgs(args)
             const ctx = context(toRecord(args), opts)
@@ -453,7 +454,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         }),
       ),
       execute(args, opts) {
-        return run.promise(
+        return ToolAbort.run(run.promise, opts.abortSignal,
           Effect.gen(function* () {
             const parsed = parseReadMcpResourceArgs(args)
             const ctx = context(toRecord(args), opts)
@@ -527,7 +528,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const transformed = ProviderTransform.schema(input.model, { ...schema, properties: schema.properties ?? {} })
     item.inputSchema = jsonSchema(transformed)
     item.execute = (args, opts) =>
-      run.promise(
+      ToolAbort.run(run.promise, opts.abortSignal,
         Effect.gen(function* () {
           const ctx = context(args, opts)
           // kilocode_change start - propagate MCP App UI metadata so hosts can preload the UI resource
