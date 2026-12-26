@@ -1,0 +1,13 @@
+{
+  "name": "kilo-antigravity",
+  "displayName": "Kilo Code",
+  "version": "0.1.0",
+  "description": "Kilo Code integration for Google Antigravity: repository overview, AST/BM25 codebase search, redacted project memory, Office document reader, interactive status dashboard, and multi-track code review.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Kilo dashboard and inspect this repository's structure and index",
+    "Search the codebase by concept and recall saved project architecture notes",
+    "Run a multi-track Kilo code review on my current branch changes"
+  ],
+  "repository": "https://github.com/Kilo-Org/kilocode"
+}
