@@ -270,7 +270,7 @@ class WorktreeControllerTest : BasePlatformTestCase() {
     fun `test create invokes rpc and adds the created worktree`() {
         val controller = controller()
         val selected = mutableListOf<String>()
-        controller.onSelect = { selected.add(it) }
+        controller.onSelect = { id, _ -> selected.add(id) }
 
         ApplicationManager.getApplication().invokeAndWait { controller.create("feature/y", null) }
 
@@ -409,7 +409,7 @@ class WorktreeControllerTest : BasePlatformTestCase() {
     fun `test creation placement runs on the EDT before publishing and selecting the row`() {
         val controller = controller()
         val calls = mutableListOf<String>()
-        controller.onSelect = { if (!controller.isPending(it)) calls.add("select") }
+        controller.onSelect = { id, _ -> if (!controller.isPending(id)) calls.add("select") }
         controller.onCreated = { calls.add("created") }
 
         ApplicationManager.getApplication().invokeAndWait {
@@ -490,7 +490,7 @@ class WorktreeControllerTest : BasePlatformTestCase() {
         val controller = controller()
         val tree = tree(controller)
         val completed = mutableListOf<WorktreeDto>()
-        controller.onSelect = { tree.select(it, false) }
+        controller.onSelect = { id, _ -> tree.select(id, false) }
         controller.onCreated = { completed += it }
 
         ApplicationManager.getApplication().invokeAndWait { controller.create("race", "main", prompt = prompt) }
@@ -794,7 +794,7 @@ class WorktreeControllerTest : BasePlatformTestCase() {
         rpc.createResult = { CreateWorktreeResultDto(created) }
         val controller = controller()
         val completed = mutableListOf<WorktreeDto>()
-        controller.onSelect = { if (it == created.id) error("editor unavailable") }
+        controller.onSelect = { id, _ -> if (id == created.id) error("editor unavailable") }
         controller.onCreated = { completed += it }
 
         ApplicationManager.getApplication().invokeAndWait { controller.create("open-failure", "main", prompt = prompt) }
@@ -1237,7 +1237,7 @@ class WorktreeControllerTest : BasePlatformTestCase() {
         val aborts = mutableListOf<Pair<String, String>>()
         val events = mutableListOf<Pair<String, Map<String, String>>>()
         val controller = controller(abort = { id, dir -> aborts += id to dir }, telemetry = { name, props -> events += name to props })
-        controller.onSelect = { selected += it }
+        controller.onSelect = { id, _ -> selected += id }
 
         ApplicationManager.getApplication().invokeAndWait { controller.move("ses_source", "/repo") }
         val temp = controller.model.getElementAt(0)
@@ -1291,7 +1291,7 @@ class WorktreeControllerTest : BasePlatformTestCase() {
         val aborts = mutableListOf<Pair<String, String>>()
         val events = mutableListOf<Pair<String, Map<String, String>>>()
         val controller = controller(abort = { id, dir -> aborts += id to dir }, telemetry = { name, props -> events += name to props })
-        controller.onSelect = { selected += it }
+        controller.onSelect = { id, _ -> selected += id }
 
         ApplicationManager.getApplication().invokeAndWait { controller.move(null, "/repo") }
         flush()

@@ -199,7 +199,7 @@ class WorktreeSessionEditorManagerTest : BasePlatformTestCase() {
         rpc.session = session("ses_intended", updated = 1.0)
         val payload = PendingPrompt("fix this checkout", "plan", "kilo", "gpt-5", "high")
         edt {
-            controller.onSelect = { id ->
+            controller.onSelect = { id, _ ->
                 if (!controller.isPending(id)) {
                     assertEquals(checkout.id, id)
                     assertEquals(payload, service<PendingWorktreePrompt>().peek(checkout.path)?.prompt)

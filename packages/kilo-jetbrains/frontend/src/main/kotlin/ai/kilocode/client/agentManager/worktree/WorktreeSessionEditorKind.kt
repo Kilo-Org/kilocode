@@ -70,7 +70,17 @@ internal fun unregisterWorktreeSessionEditorKind() {
 /** Editor identity for a worktree session tab: the worktree path and nothing else. */
 internal fun worktreeSessionParams(item: WorktreeDto): Map<String, String> = mapOf("path" to item.path)
 
-internal fun openWorktreeSession(project: Project, worktree: WorktreeDto, focus: Boolean = true) {
+internal fun openWorktreeSession(
+    project: Project,
+    worktree: WorktreeDto,
+    focus: Boolean = true,
+    selectAsCurrent: Boolean = true,
+): Boolean {
     ensureWorktreeSessionEditorKind()
-    project.service<KiloVfsManager>().open(WorktreeSessionEditorKind.ID, worktreeSessionParams(worktree), focus)
+    return project.service<KiloVfsManager>().open(
+        WorktreeSessionEditorKind.ID,
+        worktreeSessionParams(worktree),
+        focus,
+        selectAsCurrent,
+    )
 }

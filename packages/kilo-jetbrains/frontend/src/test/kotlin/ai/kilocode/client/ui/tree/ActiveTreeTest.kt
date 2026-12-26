@@ -51,6 +51,25 @@ class ActiveTreeTest : BasePlatformTestCase() {
         assertNotNull(TreePath((view.selectionPath.lastPathComponent as ActiveEntry).path))
     }
 
+    fun `test programmatic selection keeps the user selection stamp unchanged`() {
+        val tree = ActiveTree("")
+        tree.update(listOf(ActiveTreeNode(Row("group", "Local"), listOf(
+            ActiveTreeNode(Row("a", "A")),
+            ActiveTreeNode(Row("b", "B")),
+        ))))
+        val view = tree.preferredFocus() as ActiveTreeView
+        assertEquals(0L, tree.selectionStamp())
+
+        tree.select("a", false)
+        assertEquals(0L, tree.selectionStamp())
+        tree.clearSelection()
+        assertEquals(0L, tree.selectionStamp())
+
+        val b = view.hierarchy.entries.getValue("b")
+        view.selectionModel.selectionPath = TreePath(b.path)
+        assertEquals(1L, tree.selectionStamp())
+    }
+
     fun `test equal leaves measure collapsed descendants and no op refresh emits no model events`() {
         val tree = ActiveTree("")
         val nodes = listOf(ActiveTreeNode(Row("group", "Local"), listOf(
