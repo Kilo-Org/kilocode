@@ -40965,7 +40965,6 @@
                       "type": "number"
                     }
                   },
-                  "required": ["context", "output"],
                   "additionalProperties": false
                 },
                 "modalities": {

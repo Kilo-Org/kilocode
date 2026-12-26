@@ -8,7 +8,9 @@ test("skips malformed models without dropping valid siblings", () => {
         litellm: {
           models: {
             good: { limit: { context: 128000, output: 8192 } },
-            bad: { limit: { output: 8192 } },
+            contextOnly: { limit: { context: 131072 } },
+            outputOnly: { limit: { output: 8192 } },
+            bad: { limit: { output: "8192" } },
             removed: null,
           },
         },
@@ -22,6 +24,8 @@ test("skips malformed models without dropping valid siblings", () => {
       litellm: {
         models: {
           good: { limit: { context: 128000, output: 8192 } },
+          contextOnly: { limit: { context: 131072 } },
+          outputOnly: { limit: { output: 8192 } },
           removed: null,
         },
       },
