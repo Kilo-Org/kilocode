@@ -15,6 +15,9 @@ export namespace Conda {
         stderr: "ignore",
         windowsHide: true,
       })
+      // The timeout below ends with this process, so a hung conda would outlive a short command.
+      const stop = () => proc.kill()
+      process.once("exit", stop)
       const reader = proc.stdout.getReader()
       const timer = setTimeout(() => {
         proc.kill()
@@ -40,6 +43,7 @@ export namespace Conda {
         if (typeof info.user_agent !== "string") return undefined
         return /(?:^|\s)c\/([A-Za-z0-9_-]{22})(?=\s|$)/.exec(info.user_agent)?.[1]
       } finally {
+        process.off("exit", stop)
         clearTimeout(timer)
         if (proc.exitCode === null) proc.kill()
         reader.releaseLock()
