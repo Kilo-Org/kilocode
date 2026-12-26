@@ -183,7 +183,10 @@ shell("uses conda's effective client ID in events", async () => {
     process.env.HOME = root
     process.env.CONDA_EXE = conda
 
+    const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const
+    const listeners = signals.map((signal) => process.listeners(signal))
     expect(await Conda.clientToken()).toBe(token)
+    expect(signals.map((signal) => process.listeners(signal))).toEqual(listeners)
 
     // Conda does not answer until the gate file exists, so init only resolves here if it does not wait.
     const gate = join(root, "gate")
@@ -224,15 +227,19 @@ shell("uses conda's effective client ID in events", async () => {
   }
 })
 
-shell("stops conda when the process exits before conda answers", async () => {
+shell.each(["exit", "SIGTERM", "SIGINT", "SIGHUP", "handled SIGTERM"])("stops pending conda on %s", async (mode) => {
   const root = await mkdtemp(join(tmpdir(), "kilo-aau-"))
   const conda = join(root, "conda")
   const file = join(root, "pid")
   const code = `
     import { Conda } from ${JSON.stringify(join(import.meta.dir, "..", "conda.ts"))}
+    const mode = ${JSON.stringify(mode)}
+    if (mode === "handled SIGTERM") process.once("SIGTERM", () => process.exit(42))
+    setTimeout(() => process.exit(1), 3000)
     void Conda.clientToken()
     while (!(await Bun.file(${JSON.stringify(file)}).text().catch(() => ""))) await Bun.sleep(10)
-    process.exit(0)
+    if (mode === "exit") process.exit(0)
+    process.kill(process.pid, mode === "handled SIGTERM" ? "SIGTERM" : mode)
   `
   const running = (pid: number) => {
     try {
@@ -255,10 +262,12 @@ shell("stops conda when the process exits before conda answers", async () => {
       stdout: "ignore",
       stderr: "inherit",
     })
-    expect(await parent.exited).toBe(0)
-
+    const status = await parent.exited
     pid = Number(await Bun.file(file).text())
     expect(pid).toBeGreaterThan(0)
+    if (mode === "exit") expect(status).toBe(0)
+    else if (mode === "handled SIGTERM") expect(status).toBe(42)
+    else expect(parent.signalCode).toBe(mode)
     for (let i = 0; i < 100 && running(pid); i++) await Bun.sleep(10)
     expect(running(pid)).toBe(false)
   } finally {

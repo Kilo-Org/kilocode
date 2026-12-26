@@ -16,11 +16,18 @@ export namespace Conda {
         windowsHide: true,
       })
       // The timeout below ends with this process, so a hung conda would outlive a short command.
-      const stop = () => proc.kill()
+      const stop = () => proc.kill("SIGKILL")
+      const signals: NodeJS.Signals[] = process.platform === "win32" ? [] : ["SIGINT", "SIGTERM", "SIGHUP"]
+      const interrupt = (signal: NodeJS.Signals) => {
+        stop()
+        // Run before the host's once handlers. Restore default termination only if no handler remains.
+        if (process.listenerCount(signal) === 0) process.kill(process.pid, signal)
+      }
       process.once("exit", stop)
+      for (const signal of signals) process.prependOnceListener(signal, interrupt)
       const reader = proc.stdout.getReader()
       const timer = setTimeout(() => {
-        proc.kill()
+        stop()
         void reader.cancel().catch(() => undefined)
       }, 2000)
       try {
@@ -44,6 +51,7 @@ export namespace Conda {
         return /(?:^|\s)c\/([A-Za-z0-9_-]{22})(?=\s|$)/.exec(info.user_agent)?.[1]
       } finally {
         process.off("exit", stop)
+        for (const signal of signals) process.off(signal, interrupt)
         clearTimeout(timer)
         if (proc.exitCode === null) proc.kill()
         reader.releaseLock()
