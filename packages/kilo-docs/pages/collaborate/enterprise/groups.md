@@ -13,6 +13,12 @@ This is an **Enterprise-only** feature. The Groups / Policies page and policy en
 
 Policies include **model access policies** and **managed permission policies**. Model access policies grant models and providers to group members, layered on top of the organization-wide [Model Access Controls](/docs/collaborate/enterprise/model-access-controls). Managed permission policies control agent permissions and client configuration for members.
 
+## When to use Groups vs sub-organizations
+
+Use **Groups** when you want to give different people different model access inside one organization. Members, credits, and usage stay shared across the organization.
+
+Use [sub-organizations](/docs/collaborate/enterprise/sub-organizations) when you need separate budgets, membership, and policy boundaries, such as one per team, business unit, or cost center.
+
 ## Roles
 
 | Role | What they can do |
