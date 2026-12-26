@@ -524,6 +524,7 @@ describe("session.llm-native.request", () => {
     }),
   )
 
+
   it.effect("native tool wrapper raises ToolFailure when the source tool has no execute handler", () =>
     Effect.gen(function* () {
       // The AI SDK Tool shape allows execute to be omitted (e.g., client-side / MCP tools).

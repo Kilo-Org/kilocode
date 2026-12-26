@@ -5,9 +5,10 @@ import {
   ToolSchema,
   type Tool as MCPToolDef,
 } from "@modelcontextprotocol/sdk/types.js"
-import { dynamicTool, jsonSchema, type JSONSchema7, type Tool } from "ai"
+import { dynamicTool, type JSONSchema7, type Tool } from "ai"
 import { Effect } from "effect"
 // kilocode_change start
+import { inputSchema as validateInputSchema } from "@/kilocode/mcp/catalog"
 import { sanitize, toolName } from "@/kilocode/mcp/tool-id"
 // kilocode_change end
 
@@ -52,7 +53,7 @@ export function convertTool(mcpTool: MCPToolDef, client: Client, timeout?: numbe
 
   return dynamicTool({
     description: mcpTool.description ?? "",
-    inputSchema: jsonSchema(inputSchema),
+    inputSchema: validateInputSchema(inputSchema, mcpTool.inputSchema, mcpTool.inputSchema as JSONSchema7), // kilocode_change
     execute: async (args: unknown, options) => {
       const result = await client.callTool(
         {

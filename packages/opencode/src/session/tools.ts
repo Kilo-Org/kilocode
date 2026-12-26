@@ -36,6 +36,7 @@ import * as ToolNetwork from "@/kilocode/sandbox/network"
 import { McpApps } from "@/kilocode/mcp/apps"
 import { BoardEnabled } from "@/kilocode/board/enabled"
 import { KiloCodeMode } from "@/kilocode/tool/code-mode" // kilocode_change
+import { KiloToolSchema } from "@/kilocode/session/tool-schema" // kilocode_change
 // kilocode_change end
 import { isRecord } from "@/util/record"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -523,9 +524,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const execute = item.execute
     if (!execute) continue
 
-    const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
+    const originalSchema = item.inputSchema // kilocode_change
+    const schema = yield* Effect.promise(() => Promise.resolve(asSchema(originalSchema).jsonSchema)) // kilocode_change
     const transformed = ProviderTransform.schema(input.model, { ...schema, properties: schema.properties ?? {} })
-    item.inputSchema = jsonSchema(transformed)
+    item.inputSchema = KiloToolSchema.keepValidation(transformed as any, originalSchema) // kilocode_change
     item.execute = (args, opts) =>
       run.promise(
         Effect.gen(function* () {

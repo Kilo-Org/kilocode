@@ -18,6 +18,9 @@ import {
 } from "@opencode-ai/llm"
 import type { LLMClientShape } from "@opencode-ai/llm/route"
 import { LLMNative } from "./native-request"
+// kilocode_change start
+import { validateNativeToolArguments } from "@/kilocode/session/llm/native-runtime"
+// kilocode_change end
 
 export type RuntimeStatus =
   | { readonly type: "supported"; readonly apiKey: string; readonly baseURL?: string }
@@ -169,27 +172,32 @@ function nativeSchema(value: unknown): JsonSchema {
 
 export function nativeTools(tools: Record<string, Tool>, input: Pick<StreamInput, "messages" | "abort">) {
   return Object.fromEntries(
-    Object.entries(tools).map(([name, item]) => [
-      name,
+    Object.entries(tools).map(([name, item]) => {
       // Tool execution remains opencode-owned. The native runtime only adapts
       // the @opencode-ai/llm tool call back into the AI SDK Tool.execute shape.
-      NativeTool.make({
-        description: item.description ?? "",
-        jsonSchema: nativeSchema(item.inputSchema),
-        execute: (args: unknown, ctx) =>
-          Effect.tryPromise({
-            try: () => {
-              if (!item.execute) throw new Error(`Tool has no execute handler: ${name}`)
-              return item.execute(args, {
-                toolCallId: ctx?.id ?? name,
-                messages: input.messages,
-                abortSignal: input.abort,
-              })
-            },
-            catch: (error) => new ToolFailure({ message: errorMessage(error), error }),
-          }),
-      }),
-    ]),
+      return [
+        name,
+        NativeTool.make({
+          description: item.description ?? "",
+          jsonSchema: nativeSchema(item.inputSchema),
+          execute: (args: unknown, ctx) =>
+            Effect.tryPromise({
+              try: async () => {
+                if (!item.execute) throw new Error(`Tool has no execute handler: ${name}`)
+                // kilocode_change start
+                const value = await validateNativeToolArguments(item, args)
+                // kilocode_change end
+                return item.execute(value, {
+                  toolCallId: ctx?.id ?? name,
+                  messages: input.messages,
+                  abortSignal: input.abort,
+                })
+              },
+              catch: (error) => new ToolFailure({ message: errorMessage(error), error }),
+            }),
+        }),
+      ]
+    }),
   )
 }
 
