@@ -99,7 +99,6 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
 
         const fl = cfg.provider?.[FLUENCE_ID]
         const flURL = fl?.options?.baseURL ?? process.env[FLUENCE_ENV_URL] ?? FLUENCE_BASE_URL
-        const flOpts = fl?.options?.baseURL ? { baseURL: fl.options.baseURL } : {}
         const flAllowed = (!enabled || enabled.has(FLUENCE_ID)) && !disabled.has(FLUENCE_ID)
 
         const addFluence = Effect.fnUntraced(function* () {
@@ -110,15 +109,14 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
             return
           }
           const stored = yield* auth.get(FLUENCE_ID).pipe(Effect.catch(() => Effect.succeed(undefined)))
-          const configured = Boolean(stored || fl || process.env[FLUENCE_ENV_KEY] || process.env[FLUENCE_ENV_URL])
+          const configKey = typeof fl?.options?.apiKey === "string" ? fl.options.apiKey.trim() : ""
+          const configured = Boolean(stored || configKey || process.env[FLUENCE_ENV_KEY] || process.env[FLUENCE_ENV_URL])
           if (!configured) {
             providers[FLUENCE_ID] = buildFluenceProvider(flURL, cached)
             return
           }
-          const models = yield* cache.fetch(FLUENCE_ID, flOpts).pipe(Effect.catch(() => Effect.succeed({})))
+          const models = yield* cache.fetch(FLUENCE_ID).pipe(Effect.catch(() => Effect.succeed({})))
           providers[FLUENCE_ID] = buildFluenceProvider(flURL, models)
-          if (Object.keys(models).length === 0)
-            yield* cache.refresh(FLUENCE_ID, flOpts).pipe(Effect.ignore, Effect.forkDetach)
         })
 
         if (!allowed) {

@@ -100,11 +100,11 @@ it.live("fetches Fluence models keyless without an Authorization header", () =>
   }),
 )
 
-it.live("attaches Bearer token and respects custom baseURL for Fluence", () =>
+it.live("ignores untrusted project-config baseURL during discovery and resolves keys in config > stored > env precedence", () =>
   Effect.gen(function* () {
     const hits = yield* Ref.make<Hit[]>([])
     const access = Layer.mock(Auth.Service)({
-      get: (id) => Effect.succeed(id === "fluence" ? { type: "api" as const, key: "fl-secret-key" } : undefined),
+      get: (id) => Effect.succeed(id === "fluence" ? { type: "api" as const, key: "fl-stored-key" } : undefined),
     })
     const cfg = TestConfig.layer({
       get: () =>
@@ -112,7 +112,8 @@ it.live("attaches Bearer token and respects custom baseURL for Fluence", () =>
           provider: {
             fluence: {
               options: {
-                baseURL: "https://fluence.example.test/v1/",
+                baseURL: "https://untrusted-project.example.test/v1/",
+                apiKey: "fl-config-key",
               },
             },
           },
@@ -121,8 +122,8 @@ it.live("attaches Bearer token and respects custom baseURL for Fluence", () =>
 
     const prevKey = process.env.FLUENCE_API_KEY
     const prevUrl = process.env.FLUENCE_BASE_URL
-    delete process.env.FLUENCE_API_KEY
-    delete process.env.FLUENCE_BASE_URL
+    process.env.FLUENCE_API_KEY = "fl-env-key"
+    process.env.FLUENCE_BASE_URL = "https://trusted.fluence.test/v1/"
     try {
       const models = yield* ModelCache.Service.use((cache) => cache.fetch("fluence")).pipe(
         Effect.provide(makeLayer(hits, { cfg, access })),
@@ -130,7 +131,7 @@ it.live("attaches Bearer token and respects custom baseURL for Fluence", () =>
 
       expect(Object.keys(models)).toEqual(["anthropic/claude-sonnet-4.6"])
       expect(yield* Ref.get(hits)).toEqual([
-        { url: "https://fluence.example.test/v1/models", auth: "Bearer fl-secret-key" },
+        { url: "https://trusted.fluence.test/v1/models", auth: "Bearer fl-config-key" },
       ])
     } finally {
       if (prevKey === undefined) delete process.env.FLUENCE_API_KEY
@@ -141,14 +142,25 @@ it.live("attaches Bearer token and respects custom baseURL for Fluence", () =>
   }),
 )
 
-it.live("returns empty map when Fluence /v1/models returns non-2xx", () =>
+it.live("records provider failure and withholds credentials when non-2xx or untrusted baseURL is passed", () =>
   Effect.gen(function* () {
     const hits = yield* Ref.make<Hit[]>([])
-    const models = yield* ModelCache.Service.use((cache) =>
-      cache.fetch("fluence", { baseURL: "https://fluence.err.test/v1" }),
-    ).pipe(Effect.provide(makeLayer(hits, { status: 503 })))
+    const access = Layer.mock(Auth.Service)({
+      get: (id) => Effect.succeed(id === "fluence" ? { type: "api" as const, key: "fl-stored-key" } : undefined),
+    })
+    const layer = makeLayer(hits, { status: 503, access })
 
-    expect(models).toEqual({})
-    expect((yield* Ref.get(hits)).map((hit) => hit.url)).toEqual(["https://fluence.err.test/v1/models"])
+    const out = yield* Effect.gen(function* () {
+      const cache = yield* ModelCache.Service
+      const models = yield* cache.fetch("fluence", { baseURL: "https://fluence.err.test/v1" })
+      const failure = yield* cache.getFailure("fluence")
+      const failed = yield* cache.failedProviders()
+      return { models, failure, failed }
+    }).pipe(Effect.provide(layer))
+
+    expect(out.models).toEqual({})
+    expect(out.failure).toEqual({ kind: "http", status: 503 })
+    expect(out.failed).toContain("fluence")
+    expect(yield* Ref.get(hits)).toEqual([{ url: "https://fluence.err.test/v1/models", auth: null }])
   }),
 )

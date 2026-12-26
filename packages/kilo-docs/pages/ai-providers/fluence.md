@@ -9,6 +9,7 @@ sidebar_label: Fluence
 [Fluence](https://inference.fluence.cloud/docs) provides unified OpenAI-compatible inference across frontier and open-weight models at `https://api.fluence.cloud/v1`. Kilo Code uses the `fluence` provider ID and reads your API key from `FLUENCE_API_KEY`.
 
 **API Keys:** [https://inference.fluence.cloud/app/keys](https://inference.fluence.cloud/app/keys)
+
 **Documentation:** [https://inference.fluence.cloud/docs](https://inference.fluence.cloud/docs)
 
 ## Getting an API Key

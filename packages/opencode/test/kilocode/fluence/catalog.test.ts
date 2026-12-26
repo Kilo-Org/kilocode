@@ -35,8 +35,8 @@ describe("fluence catalog", () => {
     expect(parseLimit(undefined, 16384)).toBe(16384)
   })
 
-  test("maps live Fluence /v1/models items including protocol_limits and pricing", () => {
-    const model = toModel({
+  test("maps live Fluence /v1/models items, defaults unknown vision to text-only, and enables image when declared", () => {
+    const textOnly = toModel({
       id: "anthropic/claude-sonnet-4.6",
       name: "Anthropic: Claude Sonnet 4.6",
       owned_by: "Anthropic",
@@ -61,25 +61,39 @@ describe("fluence catalog", () => {
       structured_output: true,
     })
 
-    expect(model.id).toBe("anthropic/claude-sonnet-4.6")
-    expect(model.name).toBe("Anthropic: Claude Sonnet 4.6")
-    expect(model.family).toBe("Anthropic")
-    expect(model.release_date).toBe("2026-02-18")
-    expect(model.tool_call).toBe(true)
-    expect(model.reasoning).toBe(true)
-    expect(model.cost).toEqual({
+    expect(textOnly.id).toBe("anthropic/claude-sonnet-4.6")
+    expect(textOnly.name).toBe("Anthropic: Claude Sonnet 4.6")
+    expect(textOnly.family).toBe("Anthropic")
+    expect(textOnly.release_date).toBe("2026-02-18")
+    expect(textOnly.tool_call).toBe(true)
+    expect(textOnly.reasoning).toBe(true)
+    expect(textOnly.attachment).toBe(false)
+    expect(textOnly.modalities).toEqual({ input: ["text"], output: ["text"] })
+    expect(textOnly.cost).toEqual({
       input: 1.6668,
       output: 8.334,
       cache_read: 0.16668,
       cache_write: 2.0835,
     })
-    expect(model.limit).toEqual({
+    expect(textOnly.limit).toEqual({
       context: 1_000_000,
       output: 128_000,
     })
+
+    const vision = toModel({
+      id: "openai/gpt-5.4",
+      architecture: { input_modalities: ["text", "image"] },
+    })
+    expect(vision.attachment).toBe(true)
+    expect(vision.modalities).toEqual({ input: ["text", "image"], output: ["text"] })
+
+    expect(FALLBACK_MODELS["deepseek/deepseek-v3.2"]?.attachment).toBe(false)
+    expect(FALLBACK_MODELS["deepseek/deepseek-v3.2"]?.modalities?.input).toEqual(["text"])
+    expect(FALLBACK_MODELS["qwen/qwen3-coder"]?.attachment).toBe(false)
+    expect(FALLBACK_MODELS["qwen/qwen3-coder"]?.modalities?.input).toEqual(["text"])
   })
 
-  test("filters out non-chat protocols and blank IDs", () => {
+  test("filters out non-chat protocols, rolling aliases, blank IDs, and malformed rows individually", () => {
     const models = parseModels({
       data: [
         {
@@ -91,6 +105,15 @@ describe("fluence catalog", () => {
           pricing: { input: "1.389", output: "8.334", cache_read: "0.1389", cache_write: "1.389" },
           tools: true,
           reasoning: true,
+        },
+        {
+          // Malformed row (created is an invalid object) must not reject valid siblings
+          id: "broken/model",
+          created: { bad: true },
+        },
+        {
+          id: "~openai/gpt-latest",
+          protocols: ["chat/completions"],
         },
         {
           id: "cloudflare/clairic",
