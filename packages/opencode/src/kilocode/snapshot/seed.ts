@@ -55,8 +55,13 @@ export namespace KiloSnapshotSeed {
     (a.code === 0 || a.code === 1) && (b.code === 0 || b.code === 1) && lines(a.text) === lines(b.text)
   const snap = (input: Input, cmd: string[]) => ["--git-dir", input.gitdir, "--work-tree", input.worktree, ...cmd]
   const batch = 256
+  // The seed runs git against the user's repository. Its config and hooks are writable by the
+  // agent through file edits, so never let `core.fsmonitor` or hooks such as
+  // reference-transaction (run by `update-ref`) execute commands from there.
+  const safe = ["-c", "core.hooksPath=", "-c", "core.fsmonitor=false"]
 
-  export const seed = Effect.fnUntraced(function* (input: Input) {
+  export const seed = Effect.fnUntraced(function* (raw: Input) {
+    const input: Input = { ...raw, git: (cmd, opts) => raw.git([...safe, ...cmd], opts) }
     const started = Date.now()
     const alt = path.join(input.gitdir, "objects", "info", "alternates")
     const pending = `${alt}.seed`
