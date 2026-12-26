@@ -11,6 +11,8 @@ import * as Log from "@opencode-ai/core/util/log"
 import { Cause, Duration, Effect, Exit } from "effect"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { EffectBridge } from "@/effect/bridge"
+import { InstanceRef } from "@/effect/instance-ref"
+import { capture } from "@/kilocode/instance"
 import type { LLMEvent, ProviderMetadata, Usage } from "@opencode-ai/llm"
 import type { ProviderV2 } from "@opencode-ai/core/provider"
 import { SessionRetry } from "@/session/retry"
@@ -186,15 +188,23 @@ export namespace KiloSessionProcessor {
     sessionID: SessionID
     abort: AbortSignal
     set: (sessionID: SessionID, status: SessionStatus.Info) => Effect.Effect<void>
+    providerID?: ProviderV2.ID
+    apiUrl?: string
   }): Effect.Effect<"retry" | "blocked" | "aborted"> {
     return Effect.gen(function* () {
       const msg = SessionNetwork.message(input.error)
+      // Resolve before showing offline. A reachable local provider has to be able to
+      // clear the wait even when public URLs are not.
+      const baseURL = yield* Effect.promise(() =>
+        providerBaseURL(input.providerID, input.apiUrl).catch(() => undefined),
+      )
 
       const { id, promise } = yield* EffectBridge.fromPromise(() =>
         SessionNetwork.ask({
           sessionID: input.sessionID,
           message: msg,
           abort: input.abort,
+          baseURL,
         }),
       )
 
@@ -249,6 +259,10 @@ export namespace KiloSessionProcessor {
   }
 
   async function configured(id: ProviderV2.ID): Promise<string | undefined> {
+    // The probe is a Promise, so the fiber is gone after the first await. Capture
+    // InstanceRef now and pass it in, or the lookup dies with "InstanceRef not provided"
+    // and a custom provider that only sets options.baseURL is never dialed.
+    const ctx = capture()
     const [runtime, provider] = await Promise.all([
       import("@/effect/app-runtime").catch(() => undefined),
       import("@/provider/provider").catch(() => undefined),
@@ -261,15 +275,12 @@ export namespace KiloSessionProcessor {
     const deadline = new Promise<undefined>((resolve) => {
       timer = setTimeout(() => resolve(undefined), 2_000)
     })
+    const read = Effect.gen(function* () {
+      const svc = yield* provider.Provider.Service
+      return yield* svc.getProvider(id)
+    })
     const lookup = Promise.resolve()
-      .then(() =>
-        runtime.AppRuntime.runPromise(
-          Effect.gen(function* () {
-            const svc = yield* provider.Provider.Service
-            return yield* svc.getProvider(id)
-          }),
-        ),
-      )
+      .then(() => runtime.AppRuntime.runPromise(ctx ? read.pipe(Effect.provideService(InstanceRef, ctx)) : read))
       .catch((err) => {
         log.warn("offline probe provider lookup failed", { err })
         return undefined
@@ -351,6 +362,8 @@ export namespace KiloSessionProcessor {
     abort: AbortSignal
     set: (sessionID: SessionID, status: SessionStatus.Info) => Effect.Effect<void>
     used?: number
+    providerID?: ProviderV2.ID
+    apiUrl?: string
   }) {
     const limit = Flag.KILO_SESSION_RETRY_LIMIT
     return {
@@ -361,6 +374,8 @@ export namespace KiloSessionProcessor {
           sessionID: input.sessionID,
           abort: input.abort,
           set: input.set,
+          providerID: input.providerID,
+          apiUrl: input.apiUrl,
         }),
     }
   }
