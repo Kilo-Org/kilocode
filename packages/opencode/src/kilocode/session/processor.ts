@@ -11,6 +11,8 @@ import * as Log from "@opencode-ai/core/util/log"
 import { Cause, Duration, Effect, Exit } from "effect"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { EffectBridge } from "@/effect/bridge"
+import { InstanceRef } from "@/effect/instance-ref"
+import { capture, type InstanceContext } from "@/kilocode/instance"
 import type { LLMEvent, ProviderMetadata, Usage } from "@opencode-ai/llm"
 import type { ProviderV2 } from "@opencode-ai/core/provider"
 import { SessionRetry } from "@/session/retry"
@@ -240,15 +242,16 @@ export namespace KiloSessionProcessor {
   async function providerBaseURL(
     id: ProviderV2.ID | undefined,
     apiUrl: string | undefined,
+    instance?: InstanceContext,
   ): Promise<string | undefined> {
-    const url = (id ? await configured(id) : undefined) ?? apiUrl
+    const url = (id ? await configured(id, instance) : undefined) ?? apiUrl
     if (!url) return url
     // varsLoaders vars from resolveSDK are unreachable here; unexpanded names
     // fail the endpoint probe and fall back to the public probe.
     return expandEnv(url)
   }
 
-  async function configured(id: ProviderV2.ID): Promise<string | undefined> {
+  async function configured(id: ProviderV2.ID, instance?: InstanceContext): Promise<string | undefined> {
     const [runtime, provider] = await Promise.all([
       import("@/effect/app-runtime").catch(() => undefined),
       import("@/provider/provider").catch(() => undefined),
@@ -267,7 +270,11 @@ export namespace KiloSessionProcessor {
           Effect.gen(function* () {
             const svc = yield* provider.Provider.Service
             return yield* svc.getProvider(id)
-          }),
+          }).pipe(
+            // The probe runs as a plain promise outside the session fiber, so
+            // the instance the guard was started in has to be passed along.
+            instance ? Effect.provideService(InstanceRef, instance) : (self) => self,
+          ),
         ),
       )
       .catch((err) => {
@@ -303,10 +310,10 @@ export namespace KiloSessionProcessor {
   }) {
     const stall = input.stallMs ?? STALL_MS
     const tick = input.tickMs ?? 1_000
-    const check =
+    const check: (instance: InstanceContext | undefined) => Promise<boolean> =
       input.check ??
-      (async () => {
-        const baseURL = await providerBaseURL(input.providerID, input.apiUrl)
+      (async (instance) => {
+        const baseURL = await providerBaseURL(input.providerID, input.apiUrl, instance)
         return SessionNetwork.probeProvider(baseURL)
       })
     const state = { at: Date.now() }
@@ -315,6 +322,8 @@ export namespace KiloSessionProcessor {
         state.at = Date.now()
       },
       watch: Effect.gen(function* () {
+        // Same resolution as InstanceState.context: fiber ref, then the async-local instance.
+        const instance = (yield* InstanceRef) ?? capture()
         while (true) {
           yield* Effect.sleep(Duration.millis(tick))
           if (Date.now() - state.at < stall) continue
@@ -324,7 +333,7 @@ export namespace KiloSessionProcessor {
           }
           // a rejected probe can't confirm connectivity either
           const ok = yield* Effect.tryPromise({
-            try: check,
+            try: () => check(instance),
             catch: () => new DisconnectedError(),
           })
           if (ok) {
