@@ -34,6 +34,19 @@ Once you have the Developer Tools console open:
 3. **Collect the logs**: Copy `idea.log`, Kilo's `kilo.log`, and any rotated `kilo.log.*` files from the log directory
 4. **Remove secrets**: Check the logs and remove any API keys, tokens, or other sensitive values before sharing them
 
+### Built-in diagnostic log actions
+
+The JetBrains plugin also provides log actions under **Settings → Tools → Kilo Code → Advanced → Logging**:
+
+- **Log level** sets the minimum diagnostic log level written by Kilo.
+- **Message preview** selects the mode for chat content: hidden, logged as a truncated preview, or logged in full.
+- **Message preview size** does not change that mode; it only sets the maximum number of characters included when **Message preview** is set to log a truncated preview.
+- In monolithic mode, **Diagnostic logs** opens the combined Kilo diagnostic log in your file manager (Explorer on Windows, Finder on macOS, or Files on Linux).
+- In remote/split development, **Client log** opens the local JetBrains client diagnostic log in your file manager, and **Backend log** has a **Download…** action that downloads the remote backend diagnostic log. **Download…** warns when no backend diagnostic log is available yet.
+- **Worktree diagnostics** has a **Copy report** action that copies git/gh availability, worktree status, and leftover folders. It requires an open project.
+
+Inspect any log or diagnostics report and remove API keys, tokens, and other secrets before sharing it.
+
 {% /tab %}
 {% /tabs %}
 
