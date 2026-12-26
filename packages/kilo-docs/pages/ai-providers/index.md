@@ -53,6 +53,10 @@ Route requests through unified APIs with additional features:
 - **[Cloudflare AI Gateway](/docs/ai-providers/cloudflare)** - Route providers through your Cloudflare account
 - **[Eden AI](/docs/ai-providers/edenai)** - EU-based gateway with one key across vendors
 
+### Other Providers
+
+- **[Seb AI](/docs/ai-providers/seb-ai)** - Free chat and coding models via a custom provider
+
 ## Choosing a Provider
 
 | Priority | Recommended Provider |
