@@ -32,6 +32,7 @@ import { Event as IndexingEvent, Warning as IndexingWarningEvent } from "./index
 import { indexingWarningKey, type IndexingWarning } from "./indexing-warning"
 import { IndexingWorker } from "./indexing-worker-client"
 import { LanceDBRuntime } from "./lancedb"
+import { ValkeyRuntime } from "./valkey"
 import { indexingWithKiloDefault, type KiloIndexingAuth } from "./indexing-auth"
 import { primaryWorktree } from "./primary-worktree"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
@@ -695,7 +696,10 @@ export namespace KiloIndexing {
       return base
     }
 
-    const err = await LanceDBRuntime.ensure(cfgInput.vectorStoreProvider)
+    const err = await Promise.all([
+      LanceDBRuntime.ensure(cfgInput.vectorStoreProvider),
+      ValkeyRuntime.ensure(cfgInput.vectorStoreProvider),
+    ])
       .then(async () => {
         if (hit.disposed) return
         const engine = IndexingWorker.create(dir, root, {
