@@ -801,3 +801,120 @@ test("system utility agents deny tools after configured name override", async ()
     },
   })
 })
+
+for (const [label, config, rules, fallback] of [
+  ["global Allow", { permission: { task: "allow" } }, { "*": "deny" }, "deny"],
+  ["global Deny", { permission: { task: "deny" } }, { "*": "deny" }, "deny"],
+  ["Default", {}, { "*": "deny" }, "deny"],
+  ["agent Allow", { agent: { test: { permission: { task: "allow" } } } }, { "*": "deny" }, "deny"],
+  ["agent Deny", { agent: { test: { permission: { task: "deny" } } } }, { "*": "deny" }, "deny"],
+  ["agent Ask without a wildcard", { agent: { test: { permission: { task: "ask" } } } }, {}, "ask"],
+] as const) {
+  test(`markdown task rules take precedence over ${label}`, async () => {
+    await using tmp = await tmpdir({ config })
+    const task = { ...rules, "allowed-agent": "allow" }
+    await Bun.write(
+      `${tmp.path}/.kilo/agent/test.md`,
+      `---
+mode: primary
+permission:
+  task: ${JSON.stringify(task)}
+---
+Delegate selectively.
+`,
+    )
+    const item = await provideTestInstance({
+      directory: tmp.path,
+      fn: () => load(tmp.path, (svc) => svc.get("test")),
+    })
+    expect(Permission.evaluate("task", "other-agent", item!.permission).action).toBe(fallback)
+    expect(Permission.evaluate("task", "allowed-agent", item!.permission).action).toBe("allow")
+    expect(Permission.disabled(["task"], item!.permission).has("task")).toBe(false)
+  })
+}
+
+for (const [label, task, level, expected] of [
+  ["rules when a later mode omits permissions", { "*": "deny", "allowed-agent": "allow" }, "allow", "deny"],
+  ["scalar deny over configured allow", "deny", "allow", "deny"],
+  ["scalar allow over configured deny", "allow", "deny", "allow"],
+] as const) {
+  test(`markdown task preserves ${label}`, async () => {
+    await using tmp = await tmpdir({ config: { agent: { test: { permission: { task: level } } } } })
+    await Bun.write(
+      `${tmp.path}/.kilo/agent/test.md`,
+      `---
+mode: primary
+permission:
+  task: ${typeof task === "string" ? task : JSON.stringify(task)}
+---
+Delegate tasks.
+`,
+    )
+    if (typeof task === "object") {
+      await Bun.write(`${tmp.path}/.kilo/mode/test.md`, "---\ndescription: Later mode\n---\nDelegate tasks.")
+    }
+    const item = await provideTestInstance({
+      directory: tmp.path,
+      fn: () => load(tmp.path, (svc) => svc.get("test")),
+    })
+    expect(Permission.evaluate("task", "other-agent", item!.permission).action).toBe(expected)
+    if (typeof task === "object") {
+      expect(Permission.evaluate("task", "allowed-agent", item!.permission).action).toBe("allow")
+    }
+  })
+}
+
+const selective = { "*": "deny", "allowed-agent": "allow" }
+for (const [label, agent, mode, level, expected] of [
+  [
+    "earlier rules when a mode adds a pattern",
+    selective,
+    { other: "ask" },
+    "allow",
+    { "other-agent": "deny", "allowed-agent": "allow", other: "ask" },
+  ],
+  [
+    "the earlier wildcard when a mode overrides a pattern",
+    selective,
+    { "allowed-agent": "deny" },
+    "allow",
+    { "allowed-agent": "deny", "other-agent": "deny" },
+  ],
+  [
+    "an earlier scalar when a mode adds a pattern",
+    "deny",
+    { other: "ask" },
+    "allow",
+    { "other-agent": "deny", other: "ask" },
+  ],
+  [
+    "a later scalar in place of earlier rules",
+    { "*": "deny", "allowed-agent": "deny" },
+    "allow",
+    "deny",
+    { "other-agent": "allow", "allowed-agent": "allow" },
+  ],
+] as const) {
+  test(`markdown task preserves ${label}`, async () => {
+    await using tmp = await tmpdir({ config: { agent: { test: { permission: { task: level } } } } })
+    for (const [dir, task] of Object.entries({ agent, mode })) {
+      await Bun.write(
+        `${tmp.path}/.kilo/${dir}/test.md`,
+        `---
+${dir === "agent" ? "mode: primary" : "description: Later mode"}
+permission:
+  task: ${typeof task === "string" ? task : JSON.stringify(task)}
+---
+Delegate tasks.
+`,
+      )
+    }
+    const item = await provideTestInstance({
+      directory: tmp.path,
+      fn: () => load(tmp.path, (svc) => svc.get("test")),
+    })
+    for (const [name, action] of Object.entries(expected)) {
+      expect(Permission.evaluate("task", name, item!.permission).action).toBe(action)
+    }
+  })
+}
