@@ -868,6 +868,34 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.28] - 2026-12-26
+
+### Added
+- feat(jetbrains): select saved Cloud environment during workspace creation by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17611
+
+### Fixed
+- fix(jetbrains): require one independent approval for stable releases by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17604
+- fix(jetbrains): show hosted turn failure details by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17605
+- fix(ci): fix v2-port-tracker UTS auth and switch default model to DeepSeek V4.1 Flash by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17610
+- fix(jetbrains): preserve focus during worktree creation by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17616
+
+### Changed
+- release(jetbrains): v7.2.1-rc.27 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17589
+- docs(e2e): document headless client E2E labs and consent workflow by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17586
+- docs(jetbrains): document Cloud workspaces and voice input by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17594
+- docs(desktop): document environment package bulk actions and update filter by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17598
+- docs(enterprise): correct model access controls behavior by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17591
+- docs(speech-to-text): document JetBrains voice input and scope VS Code requirements by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17592
+- docs(slack): document model settings roles and defaults by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17597
+- docs(enterprise): restrict audit log access to enterprise owners by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17593
+- docs: document Agent Manager Continue in Cloud workflow by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17595
+- docs: refresh JetBrains E2E baseline and record cross-client verification by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17606
+- docs(automate): document editor-tab Integrated Browser support for browser_open by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17620
+- docs(jetbrains): document built-in diagnostic log actions by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17621
+- docs: accurately describe shared session transcript and path rewriting by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17619
+- docs: align team status and service account bot key instructions with UI by @kilo-kwf-publisher[bot] in https://github.com/Kilo-Org/kilocode/pull/17623
+
+
 ## [7.2.1-rc.27] - 2026-12-23
 
 ### Added
