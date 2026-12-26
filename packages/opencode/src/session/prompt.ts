@@ -46,6 +46,7 @@ import { Instruction } from "./instruction"
 import { Plugin } from "../plugin"
 import { MAX_STEPS_PROMPT } from "@opencode-ai/core/session/runner/max-steps"
 import { ToolRegistry } from "@/tool/registry"
+import * as McpSession from "@/kilocode/mcp/session" // kilocode_change
 import { MCP } from "../mcp"
 import { LSP } from "@/lsp/lsp"
 import { ulid } from "ulid"
@@ -1003,7 +1004,7 @@ export const layer = Layer.effect(
             const exit = yield* (
               networkRestricted
                 ? Effect.fail(new Error("Sandbox denied MCP resource access"))
-                : mcp.readResource(clientName, uri)
+                : mcp.readResource(clientName, uri).pipe(Effect.provideService(McpSession.Current, input.sessionID))
             ).pipe(Effect.exit)
             // kilocode_change end
             if (Exit.isSuccess(exit)) {
@@ -1858,6 +1859,7 @@ export const layer = Layer.effect(
             Effect.provideService(Session.Service, sessions), // kilocode_change
             Effect.provideService(ToolRegistry.Service, registry),
             Effect.provideService(MCP.Service, mcp),
+            Effect.provideService(McpSession.Current, sessionID), // kilocode_change
             Effect.provideService(Truncate.Service, truncate),
             // kilocode_change start - provide services used by session tool resolution
             Effect.provideService(Config.Service, config),
@@ -1894,7 +1896,7 @@ export const layer = Layer.effect(
             sys.environment(model, lastUser.editorContext), // kilocode_change
             KiloSessionPrompt.memoryInject({ ctx, sessionID, record: step === 1, cache: memoryCache }), // kilocode_change
             instruction.system().pipe(Effect.orDie),
-            sys.mcp(agent, session.permission),
+            sys.mcp(agent, session.permission).pipe(Effect.provideService(McpSession.Current, sessionID)),
           ])
           let modelMsgs = yield* MessageV2.toModelMessagesEffect(msgs, model).pipe(
             Effect.provideService(Database.Service, database),
