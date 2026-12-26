@@ -131,6 +131,24 @@ describe("injectEditorContext", () => {
     expect(blocks(second[0])).toHaveLength(1)
   })
 
+  test("uses the opened folder as the workspace root outside a git repo", () => {
+    const directory = "/private/var/folders/nogit/my_workspace3"
+    const stored = user("hello", Date.parse("2026-08-24T12:00:00Z"))
+    KiloSessionPrompt.injectEditorContext({
+      msgs: [stored],
+      session: { directory, path: "private/var/folders/nogit/my_workspace3" },
+      sessionID,
+      cache: {},
+    })
+    expect(blocks(stored)[0]?.text).toContain(`Workspace root folder: ${path.resolve(directory)}`)
+  })
+
+  test("keeps a repository root that is not the filesystem root", () => {
+    const stored = user("hello", Date.parse("2026-08-24T12:00:00Z"))
+    inject([stored])
+    expect(blocks(stored)[0]?.text).toContain(`Workspace root folder: ${path.resolve(session.directory, "..")}`)
+  })
+
   test("does not mistake user-authored markup for an injected block", () => {
     const stored = user("<environment_details>example</environment_details>", Date.parse("2026-08-24T12:00:00Z"))
     const msgs = [stored]
