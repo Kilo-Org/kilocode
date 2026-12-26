@@ -61,6 +61,14 @@ function mkResult(items: unknown[]) {
   return { data: items, response: { headers: new Headers() } }
 }
 
+async function waitFor(assertion: () => boolean, timeout = 1000) {
+  const deadline = Date.now() + timeout
+  while (!assertion()) {
+    if (Date.now() > deadline) throw new Error("Timed out waiting for test condition")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
 function mkCreatedSession(id = "created") {
   return { id, title: "Created", time: { created: 0, updated: 0 } }
 }
@@ -83,8 +91,10 @@ function createClient(options?: {
   sandboxDeferred?: Deferred<{ data: unknown }>
   sandboxStarted?: Deferred<void>
   createSession?: (params: Record<string, unknown>, index: number) => Promise<{ data: unknown }>
+  messagesBySession?: Record<string, unknown[]>
 }) {
   const calls: { before?: string; limit?: number }[] = []
+  const messageRequests: { sessionID?: string; before?: string; limit?: number }[] = []
   const stopped: { sessionID: string; directory?: string }[] = []
   const aborted: { sessionID: string; directory?: string; scope?: "session" | "tree" }[] = []
   const deleted: { sessionID: string; directory?: string }[] = []
@@ -103,6 +113,7 @@ function createClient(options?: {
   const switched: Array<Record<string, unknown>> = []
   return {
     calls,
+    messageRequests,
     stopped,
     aborted,
     deleted,
@@ -142,8 +153,12 @@ function createClient(options?: {
         await options?.abortDeferred?.promise
         return { data: true }
       },
-      messages: async (params: { before?: string; limit?: number }) => {
+      messages: async (params: { sessionID?: string; before?: string; limit?: number }) => {
         calls.push({ before: params.before, limit: params.limit })
+        messageRequests.push({ sessionID: params.sessionID, before: params.before, limit: params.limit })
+        if (options?.messagesBySession && params.sessionID) {
+          return mkResult(options.messagesBySession[params.sessionID] ?? [])
+        }
         if (options?.messagesDeferred) return options.messagesDeferred.promise
         return mkResult(options?.messagesData ?? [])
       },
@@ -258,10 +273,21 @@ type ProviderInternals = {
   currentSession: { id: string; directory?: string; cost?: number; revert?: { messageID: string } } | null
   contextSessionID: string | undefined
   sessionDirectories: Map<string, string>
+  sessionGitDirectories: Map<string, string>
   sessionStatusMap: Map<string, string>
   owners: Map<string, { dir: string; project: string }>
   trackedSessionIds: Set<string>
   syncedChildSessions: Set<string>
+  adoptedChildSessions: Set<string>
+  adoptions: Map<string, Promise<void>>
+  adoptionRequests: Map<string, number>
+  taskToolSessions: Map<string, number>
+  taskToolRequests: Map<string, number>
+  taskToolPending: Map<string, unknown[]>
+  explicitSessionIds: Set<string>
+  syncTaskTools: (sid: string, parent?: string) => Promise<void>
+  adoptChildSession: (sid: string, parent?: string) => Promise<void>
+  handleChildSyncMessage: (message: Record<string, unknown>) => boolean
   removedSessionIds: Set<string>
   openSessionIds: Set<string>
   draftSessions: Map<string, { sid: string; dir: string; expires: number }>
@@ -294,6 +320,7 @@ type ProviderInternals = {
   ) => Promise<void>
   handleSyncSession: (sid: string, parent?: string) => Promise<void>
   releaseChildSession: (sid: string) => void
+  pruneDeletedSession: (sid: string) => void
   handleDeleteSession: (sid: string) => Promise<void>
   handleDeleteMessage: (sid: string, mid: string, rid?: string) => Promise<void>
 }
@@ -1544,6 +1571,22 @@ describe("KiloProvider.handleLoadMessages / cold tail", () => {
     provider.dispose()
   })
 
+  it("only marks focus:false loads for sync rollback protection", async () => {
+    const client = createClient({ sessionData: mkSession() })
+    const { internal } = makeProvider(client)
+
+    await internal.handleLoadMessages("s1")
+    expect(internal.explicitSessionIds.has("s1")).toBe(false)
+    await internal.handleLoadMessages("s1", { mode: "reconcile" })
+    expect(internal.explicitSessionIds.has("s1")).toBe(false)
+
+    await internal.handleLoadMessages("s1", { mode: "replace", focus: false })
+    expect(internal.explicitSessionIds.has("s1")).toBe(true)
+
+    internal.pruneDeletedSession("s1")
+    expect(internal.explicitSessionIds.has("s1")).toBe(false)
+  })
+
   it("does not trim after metadata is superseded while messages are pending", async () => {
     const pending = Promise.withResolvers<ReturnType<typeof mkResult>>()
     const client = createClient({ sessionData: mkSession() })
@@ -2109,6 +2152,812 @@ describe("KiloProvider.handleLoadMessages / prepend into deleted session", () =>
       (msg) => typeof msg === "object" && msg && (msg as { type?: unknown }).type === "messagesLoaded",
     )
     expect(loaded).toEqual([])
+  })
+})
+
+describe("KiloProvider subagent task tool summaries", () => {
+  it("adopts task children without transcripts and streams only compact tool summaries", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({
+      sessionGet: async () => ({ data: child }),
+      messagesBySession: {
+        child: [
+          {
+            info: { id: "m1", sessionID: "child", role: "assistant", time: { created: 1 } },
+            parts: [
+              {
+                id: "p1",
+                sessionID: "child",
+                messageID: "m1",
+                type: "tool",
+                tool: "read",
+                callID: "call-1",
+                metadata: { sessionId: "nested", huge: "x".repeat(5000) },
+                state: {
+                  status: "completed",
+                  input: { filePath: "/repo/big.ts", offset: 10, huge: "x".repeat(50000) },
+                  output: "huge output ".repeat(1000),
+                  title: "Read big.ts",
+                  metadata: { diff: "x".repeat(5000) },
+                },
+              },
+              {
+                id: "p2",
+                sessionID: "child",
+                messageID: "m2",
+                type: "tool",
+                tool: "task",
+                metadata: { sessionId: "grand", background: false },
+                state: {
+                  status: "running",
+                  input: { description: "nested task", subagent_type: "general", prompt: "x".repeat(5000) },
+                  metadata: { sessionId: "grand" },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "s1",
+          part: {
+            id: "parent-task",
+            sessionID: "s1",
+            messageID: "parent-m1",
+            type: "tool",
+            tool: "task",
+            metadata: { sessionId: "child" },
+            state: { status: "running", input: { description: "work", subagent_type: "general" } },
+          },
+        },
+      },
+      "/repo",
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(internal.adoptedChildSessions.has("child")).toBe(true)
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(client.messageRequests).toEqual([])
+    expect(sent.some((msg) => (msg as { type?: string }).type === "messagesLoaded")).toBe(false)
+    expect(sent).toContainEqual(
+      expect.objectContaining({ type: "sessionUpdated", session: expect.objectContaining({ id: "child" }) }),
+    )
+
+    expect(
+      internal.handleChildSyncMessage({
+        type: "syncSession",
+        sessionID: "child",
+        parentSessionID: "s1",
+        scope: "task",
+      }),
+    ).toBe(true)
+    await waitFor(() => client.messageRequests.filter((item) => item.sessionID === "child").length === 1)
+    await waitFor(() =>
+      sent.some(
+        (msg) =>
+          (msg as { type?: string; sessionID?: string }).type === "sessionToolPartsLoaded" &&
+          (msg as { sessionID?: string }).sessionID === "child",
+      ),
+    )
+    expect(client.messageRequests.filter((item) => item.sessionID === "child")).toHaveLength(1)
+    expect(sent.some((msg) => (msg as { type?: string }).type === "messagesLoaded")).toBe(false)
+    const loaded = sent.find(
+      (msg): msg is { type: string; sessionID: string; parts: Array<Record<string, any>> } =>
+        (msg as { type?: string }).type === "sessionToolPartsLoaded" &&
+        (msg as { sessionID?: string }).sessionID === "child",
+    )
+    expect(loaded).toBeTruthy()
+    expect(loaded!.parts.map((part) => part.id)).toEqual(["p1", "p2"])
+    expect(loaded!.parts[0]!.state.input).toEqual({ filePath: "/repo/big.ts" })
+    expect(loaded!.parts[0]!.state.output).toBe("")
+    expect(loaded!.parts[0]!.metadata).toBeUndefined()
+    expect(loaded!.parts[1]!.metadata).toEqual({ sessionId: "grand", background: false })
+    expect(loaded!.parts[1]!.state.input).toEqual({ description: "nested task", subagent_type: "general" })
+    expect(JSON.stringify(loaded)).not.toContain("huge output")
+    expect(JSON.stringify(loaded)).not.toContain("x".repeat(1000))
+
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "child",
+          part: {
+            id: "p3",
+            sessionID: "child",
+            messageID: "m3",
+            type: "tool",
+            tool: "bash",
+            state: {
+              status: "running",
+              input: { command: "secret-command", description: "run tests" },
+              output: "big output",
+            },
+          },
+        },
+      },
+      "/repo",
+    )
+    expect(sent.some((msg) => (msg as { type?: string }).type === "partUpdated")).toBe(false)
+    expect(sent).toContainEqual({
+      type: "sessionToolPartUpdated",
+      sessionID: "child",
+      messageID: "m3",
+      part: expect.objectContaining({
+        id: "p3",
+        tool: "bash",
+        state: expect.objectContaining({
+          status: "running",
+          input: { description: "run tests" },
+        }),
+      }),
+    })
+
+    internal.handleEvent(
+      {
+        type: "message.part.removed",
+        properties: { sessionID: "child", messageID: "m3", partID: "p3" },
+      },
+      "/repo",
+    )
+    expect(sent).toContainEqual({
+      type: "sessionToolPartRemoved",
+      sessionID: "child",
+      messageID: "m3",
+      partID: "p3",
+    })
+
+    expect(internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "task" })).toBe(true)
+    expect(internal.adoptedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+    expect(internal.taskToolSessions.has("child")).toBe(false)
+  })
+
+  it("keeps a shared task-tool subscription until every card unsubscribes", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({ sessionGet: async () => ({ data: child }) })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    for (let index = 0; index < 2; index++) {
+      internal.handleChildSyncMessage({ type: "syncSession", sessionID: "child", parentSessionID: "s1", scope: "task" })
+    }
+    await waitFor(() => sent.some((msg) => (msg as { type?: string }).type === "sessionToolPartsLoaded"))
+    expect(internal.taskToolSessions.get("child")).toBe(2)
+    expect(client.messageRequests.filter((item) => item.sessionID === "child")).toHaveLength(1)
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "task" })
+    expect(internal.taskToolSessions.get("child")).toBe(1)
+    expect(internal.adoptedChildSessions.has("child")).toBe(true)
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "task" })
+    expect(internal.taskToolSessions.has("child")).toBe(false)
+    expect(internal.adoptedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+  })
+
+  it("ignores a stale task summary request after unsubscribe and resubscribe", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const first = Promise.withResolvers<{ data: unknown[] }>()
+    const second = Promise.withResolvers<{ data: unknown[] }>()
+    const requests: string[] = []
+    const client = createClient({ sessionGet: async () => ({ data: child }) })
+    client.session.messages = async (params: { sessionID?: string }) => {
+      requests.push(String(params.sessionID))
+      return (requests.length === 1 ? first.promise : second.promise) as never
+    }
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    const history = (partID: string) => ({
+      data: [
+        {
+          info: { id: "m1", sessionID: "child", role: "assistant", time: { created: 1 } },
+          parts: [
+            {
+              id: partID,
+              sessionID: "child",
+              messageID: "m1",
+              type: "tool",
+              tool: "read",
+              state: { status: "completed", input: { filePath: `/${partID}.ts` }, output: "old", title: partID },
+            },
+          ],
+        },
+      ],
+    })
+
+    internal.handleChildSyncMessage({ type: "syncSession", sessionID: "child", parentSessionID: "s1", scope: "task" })
+    await waitFor(() => requests.length === 1)
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "task" })
+    internal.handleChildSyncMessage({ type: "syncSession", sessionID: "child", parentSessionID: "s1", scope: "task" })
+    await waitFor(() => requests.length === 2)
+    await waitFor(() => internal.trackedSessionIds.has("child") && internal.adoptedChildSessions.has("child"))
+
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "child",
+          part: {
+            id: "live",
+            sessionID: "child",
+            messageID: "m2",
+            type: "tool",
+            tool: "bash",
+            state: { status: "running", input: { description: "live command", command: "secret" } },
+          },
+        },
+      },
+      "/repo",
+    )
+
+    first.resolve(history("stale"))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(
+      sent.some(
+        (msg) =>
+          (msg as { type?: string }).type === "sessionToolPartsLoaded" &&
+          (msg as { sessionID?: string }).sessionID === "child",
+      ),
+    ).toBe(false)
+
+    second.resolve(history("fresh"))
+    await waitFor(() => sent.some((msg) => (msg as { type?: string }).type === "sessionToolPartsLoaded"))
+    const loaded = sent.find((msg) => (msg as { type?: string }).type === "sessionToolPartsLoaded") as {
+      parts: Array<{ id: string }>
+    }
+    expect(loaded.parts.map((part) => part.id)).toEqual(["fresh"])
+    expect(sent).toContainEqual(
+      expect.objectContaining({
+        type: "sessionToolPartUpdated",
+        sessionID: "child",
+        part: expect.objectContaining({ id: "live" }),
+      }),
+    )
+  })
+
+  it("cleans partial adoption state on failure and retries", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    let attempts = 0
+    const client = createClient({
+      sessionGet: async () => {
+        attempts++
+        if (attempts === 1) throw new Error("temporary failure")
+        return { data: child }
+      },
+    })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+    internal.sessionDirectories.set("s1", "/repo")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    const part = {
+      sessionID: "s1",
+      part: {
+        id: "parent-task",
+        sessionID: "s1",
+        messageID: "parent-m1",
+        type: "tool",
+        tool: "task",
+        metadata: { sessionId: "child" },
+        state: { status: "running", input: { description: "work", subagent_type: "general" } },
+      },
+    }
+    internal.handleEvent({ type: "message.part.updated", properties: part }, "/repo")
+    await waitFor(() => attempts === 1)
+    await waitFor(() => !internal.adoptedChildSessions.has("child"))
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+    expect(internal.sessionDirectories.has("child")).toBe(false)
+    expect(internal.sessionGitDirectories.has("child")).toBe(false)
+
+    internal.handleEvent({ type: "message.part.updated", properties: part }, "/repo")
+    await waitFor(() => attempts === 2)
+    await waitFor(() =>
+      sent.some(
+        (msg) =>
+          (msg as { type?: string; session?: { id?: string } }).type === "sessionUpdated" &&
+          (msg as { session?: { id?: string } }).session?.id === "child",
+      ),
+    )
+    expect(internal.adoptedChildSessions.has("child")).toBe(true)
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.get("child")).toBe("/repo")
+  })
+
+  it("shares one in-flight adoption and rolls back every caller on failure", async () => {
+    const details = Promise.withResolvers<{ data: unknown }>()
+    let getCalls = 0
+    const client = createClient({
+      sessionGet: () => {
+        getCalls++
+        return details.promise
+      },
+    })
+    const { internal } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+    internal.sessionDirectories.set("s1", "/repo")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    const first = internal.adoptChildSession("child", "s1")
+    const second = internal.adoptChildSession("child", "s1")
+    expect(second).toBe(first)
+    expect(getCalls).toBe(1)
+    details.reject(new Error("adoption failed"))
+    const [a, b] = await Promise.allSettled([first, second])
+    expect(a.status).toBe("rejected")
+    expect(b.status).toBe("rejected")
+    expect(internal.adoptedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+    expect(internal.sessionDirectories.has("child")).toBe(false)
+    expect(internal.sessionGitDirectories.has("child")).toBe(false)
+    expect(internal.adoptions.has("child")).toBe(false)
+  })
+
+  it("keeps explicit-open tracking when a concurrent adoption fails", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const details = Promise.withResolvers<{ data: unknown }>()
+    let gets = 0
+    const client = createClient({
+      sessionGet: () => {
+        gets++
+        return gets === 1 ? details.promise : Promise.resolve({ data: child })
+      },
+      messagesBySession: { child: [] },
+    })
+    const routes = new ProjectRouteService()
+    const { internal } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: routes,
+    })
+    internal.trackedSessionIds.add("s1")
+    internal.sessionDirectories.set("s1", "/repo/worktree")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    const adoption = internal.adoptChildSession("child", "s1")
+    await waitFor(() => gets === 1)
+    expect(internal.adoptedChildSessions.has("child")).toBe(true)
+
+    await internal.handleLoadMessages("child", { mode: "replace" })
+    expect(internal.adoptedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+
+    details.reject(new Error("adoption failed"))
+    const [result] = await Promise.allSettled([adoption])
+    expect(result.status).toBe("rejected")
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.get("child")).toBe("/repo/worktree")
+    expect(internal.sessionGitDirectories.get("child")).toBe("/repo/.git")
+    expect(internal.owners.has("child")).toBe(true)
+  })
+
+  it("drops a late adopt snapshot after the child is released", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const details = Promise.withResolvers<{ data: unknown }>()
+    const client = createClient({ sessionGet: () => details.promise })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "s1",
+          part: {
+            id: "parent-task",
+            sessionID: "s1",
+            messageID: "parent-m1",
+            type: "tool",
+            tool: "task",
+            metadata: { sessionId: "child" },
+            state: { status: "running", input: { description: "work", subagent_type: "general" } },
+          },
+        },
+      },
+      "/repo",
+    )
+    await Promise.resolve()
+    internal.releaseChildSession("child")
+    details.resolve({ data: child })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(sent.some((msg) => (msg as { type?: string }).type === "sessionUpdated")).toBe(false)
+    expect(internal.adoptedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+  })
+
+  it("stops forwarding hidden child transcript events once explicitly opened", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({ sessionGet: async () => ({ data: child }) })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("child")
+    internal.adoptedChildSessions.add("child")
+
+    await internal.handleLoadMessages("child", { mode: "replace" })
+    expect(internal.adoptedChildSessions.has("child")).toBe(false)
+
+    sent.length = 0
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "child",
+          part: { id: "text", sessionID: "child", messageID: "m1", type: "text", text: "hello" },
+        },
+      },
+      "/repo",
+    )
+    await waitFor(() => sent.some((msg) => (msg as { type?: string }).type === "partUpdated"))
+    expect(sent).toContainEqual(expect.objectContaining({ type: "partUpdated", sessionID: "child" }))
+  })
+
+  it("releases inspector-only children after their sync completes", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({ sessionGet: async () => ({ data: child }), messagesBySession: { child: [] } })
+    const routes = new ProjectRouteService()
+    const { internal, sent } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: routes,
+    })
+    internal.trackedSessionIds.add("s1")
+    internal.sessionDirectories.set("s1", "/repo/worktree")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    internal.handleChildSyncMessage({
+      type: "syncSession",
+      sessionID: "child",
+      parentSessionID: "s1",
+      scope: "inspector",
+    })
+    await waitFor(() =>
+      sent.some(
+        (msg) =>
+          (msg as { type?: string; sessionID?: string }).type === "messagesLoaded" &&
+          (msg as { sessionID?: string }).sessionID === "child",
+      ),
+    )
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.get("child")).toBe("/repo/worktree")
+    expect(internal.sessionGitDirectories.get("child")).toBe("/repo/.git")
+    expect(internal.owners.has("child")).toBe(true)
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "inspector" })
+    expect(internal.inspectorSessionIds.has("child")).toBe(false)
+    expect(internal.syncedChildSessions.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+    expect(internal.sessionDirectories.has("child")).toBe(false)
+    expect(internal.sessionGitDirectories.has("child")).toBe(false)
+    expect(internal.owners.has("child")).toBe(false)
+  })
+
+  it("rolls back inspector-only sync state when the transcript fetch fails", async () => {
+    const client = createClient({
+      sessionGet: async () => {
+        throw new Error("sync failed")
+      },
+    })
+    const routes = new ProjectRouteService()
+    const { internal, sent } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: routes,
+    })
+    internal.trackedSessionIds.add("s1")
+    internal.sessionDirectories.set("s1", "/repo/worktree")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    internal.handleChildSyncMessage({
+      type: "syncSession",
+      sessionID: "child",
+      parentSessionID: "s1",
+      scope: "inspector",
+    })
+    await waitFor(() => !internal.trackedSessionIds.has("child") && !internal.syncedChildSessions.has("child"))
+
+    expect(internal.inspectorSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.has("child")).toBe(false)
+    expect(internal.sessionGitDirectories.has("child")).toBe(false)
+    expect(internal.owners.has("child")).toBe(false)
+    expect(sent.some((msg) => (msg as { type?: string }).type === "messagesLoaded")).toBe(false)
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "inspector" })
+    expect(internal.inspectorSessionIds.has("child")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+    expect(internal.sessionDirectories.has("child")).toBe(false)
+    expect(internal.owners.has("child")).toBe(false)
+  })
+
+  it("keeps an explicitly loaded inspector transcript when the sync fetch fails", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const details = Promise.withResolvers<{ data: unknown }>()
+    let getCalls = 0
+    const client = createClient({
+      sessionGet: () => {
+        getCalls++
+        return details.promise
+      },
+      messagesBySession: { child: [] },
+    })
+    const routes = new ProjectRouteService()
+    const { internal, sent } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: routes,
+    })
+    internal.trackedSessionIds.add("s1")
+    internal.sessionDirectories.set("s1", "/repo/worktree")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    internal.handleChildSyncMessage({
+      type: "syncSession",
+      sessionID: "child",
+      parentSessionID: "s1",
+      scope: "inspector",
+    })
+    await waitFor(() => getCalls === 1)
+    await internal.handleLoadMessages("child", { mode: "replace", focus: false })
+    details.reject(new Error("sync failed"))
+    await waitFor(() => !internal.syncedChildSessions.has("child"))
+
+    expect(internal.inspectorSessionIds.has("child")).toBe(true)
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.get("child")).toBe("/repo/worktree")
+    expect(internal.sessionGitDirectories.get("child")).toBe("/repo/.git")
+    expect(internal.owners.has("child")).toBe(true)
+
+    sent.length = 0
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "child",
+          part: { id: "text", sessionID: "child", messageID: "m1", type: "text", text: "hello" },
+        },
+      },
+      "/repo",
+    )
+    await waitFor(() =>
+      sent.some(
+        (msg) =>
+          (msg as { type?: string; sessionID?: string }).type === "partUpdated" &&
+          (msg as { sessionID?: string }).sessionID === "child",
+      ),
+    )
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "inspector" })
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+    expect(internal.sessionDirectories.has("child")).toBe(false)
+    expect(internal.sessionGitDirectories.has("child")).toBe(false)
+    expect(internal.owners.has("child")).toBe(false)
+  })
+
+  it("keeps inspector sync state when another consumer owns the child", async () => {
+    const client = createClient({
+      sessionGet: async () => {
+        throw new Error("sync failed")
+      },
+    })
+    const routes = new ProjectRouteService()
+    const { internal } = makeProvider(client, {
+      rootDirectory: () => "/repo",
+      projectQualifier: () => ({ projectId: "project" }),
+      routeService: routes,
+    })
+    internal.trackedSessionIds.add("s1")
+    internal.trackedSessionIds.add("child")
+    internal.openSessionIds.add("child")
+    internal.sessionDirectories.set("s1", "/repo/worktree")
+    internal.sessionGitDirectories.set("s1", "/repo/.git")
+
+    internal.handleChildSyncMessage({
+      type: "syncSession",
+      sessionID: "child",
+      parentSessionID: "s1",
+      scope: "inspector",
+    })
+    await waitFor(() => !internal.syncedChildSessions.has("child"))
+
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.get("child")).toBe("/repo/worktree")
+    expect(internal.sessionGitDirectories.get("child")).toBe("/repo/.git")
+    expect(internal.owners.has("child")).toBe(true)
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "inspector" })
+    expect(internal.trackedSessionIds.has("child")).toBe(true)
+    expect(internal.sessionDirectories.get("child")).toBe("/repo/worktree")
+    expect(internal.sessionGitDirectories.get("child")).toBe("/repo/.git")
+    expect(internal.owners.has("child")).toBe(true)
+  })
+
+  it("ignores a stale inspector sync after unsync and resync", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const gets = [Promise.withResolvers<{ data: unknown }>(), Promise.withResolvers<{ data: unknown }>()]
+    const histories = [Promise.withResolvers<{ data: unknown[] }>(), Promise.withResolvers<{ data: unknown[] }>()]
+    let getCalls = 0
+    let historyCalls = 0
+    const client = createClient({ sessionGet: () => gets[getCalls++]!.promise })
+    client.session.messages = async () => histories[historyCalls++]!.promise as never
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    const sync = () =>
+      internal.handleChildSyncMessage({
+        type: "syncSession",
+        sessionID: "child",
+        parentSessionID: "s1",
+        scope: "inspector",
+      })
+    const unsync = () =>
+      internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "inspector" })
+
+    sync()
+    await waitFor(() => getCalls === 1 && historyCalls === 1)
+    unsync()
+    sync()
+    await waitFor(() => getCalls === 2 && historyCalls === 2)
+
+    const message = (id: string) => ({
+      info: { ...mkMessage(id, "assistant", 1).info, sessionID: "child" },
+      parts: [],
+    })
+    gets[0]!.resolve({ data: child })
+    histories[0]!.resolve({ data: [message("stale")] })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(
+      sent.filter(
+        (msg) =>
+          (msg as { type?: string; sessionID?: string }).type === "messagesLoaded" &&
+          (msg as { sessionID?: string }).sessionID === "child",
+      ),
+    ).toEqual([])
+
+    gets[1]!.resolve({ data: child })
+    histories[1]!.resolve({ data: [message("fresh")] })
+    await waitFor(() =>
+      sent.some(
+        (msg) =>
+          (msg as { type?: string; sessionID?: string }).type === "messagesLoaded" &&
+          (msg as { sessionID?: string }).sessionID === "child",
+      ),
+    )
+    const loaded = sent.find(
+      (msg): msg is { messages: { id: string }[] } =>
+        (msg as { type?: string; sessionID?: string }).type === "messagesLoaded" &&
+        (msg as { sessionID?: string }).sessionID === "child",
+    )
+    expect(loaded!.messages.map((item) => item.id)).toEqual(["fresh"])
+  })
+
+  it("drops an in-flight inspector sync after the child is deleted", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const details = Promise.withResolvers<{ data: unknown }>()
+    const history = Promise.withResolvers<{ data: unknown[] }>()
+    let getCalls = 0
+    let historyCalls = 0
+    const client = createClient({
+      sessionGet: () => {
+        getCalls++
+        return details.promise
+      },
+    })
+    client.session.messages = async () => {
+      historyCalls++
+      return history.promise as never
+    }
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+
+    const sync = internal.handleSyncSession("child", "s1")
+    await waitFor(() => getCalls === 1 && historyCalls === 1)
+    internal.pruneDeletedSession("child")
+    details.resolve({ data: child })
+    history.resolve({ data: [] })
+    await sync
+
+    expect(sent.some((msg) => (msg as { type?: string }).type === "sessionUpdated")).toBe(false)
+    expect(sent.some((msg) => (msg as { type?: string }).type === "messagesLoaded")).toBe(false)
+    expect(internal.trackedSessionIds.has("child")).toBe(false)
+  })
+
+  it("clears inspector transcript forwarding even when release is guarded by an open session", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({ sessionGet: async () => ({ data: child }) })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("child")
+    internal.openSessionIds.add("child")
+    expect(
+      internal.handleChildSyncMessage({
+        type: "syncSession",
+        sessionID: "child",
+        parentSessionID: "s1",
+        scope: "inspector",
+      }),
+    ).toBe(true)
+    await waitFor(() =>
+      sent.some(
+        (msg) =>
+          (msg as { type?: string; sessionID?: string }).type === "messagesLoaded" &&
+          (msg as { sessionID?: string }).sessionID === "child",
+      ),
+    )
+    expect(internal.syncedChildSessions.has("child")).toBe(true)
+
+    internal.handleChildSyncMessage({ type: "unsyncSession", sessionID: "child", scope: "inspector" })
+    expect(internal.inspectorSessionIds.has("child")).toBe(false)
+    expect(internal.syncedChildSessions.has("child")).toBe(false)
+    expect(internal.openSessionIds.has("child")).toBe(true)
+  })
+
+  it("discards streamed tool input for hidden adopted children", () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({ sessionGet: async () => ({ data: child }) })
+    const { internal, sent, connection } = makeProvider(client)
+    ;(
+      connection as unknown as { resolveEventSessionId: (event: Record<string, any>) => string | undefined }
+    ).resolveEventSessionId = (event) =>
+      event.type === "session.next.tool.input.delta" ? event.properties?.sessionID : undefined
+    internal.trackedSessionIds.add("child")
+    internal.adoptedChildSessions.add("child")
+    const inputs = (
+      internal as unknown as {
+        inputs: { track: (part: unknown) => unknown; discard: (callID: string) => void; calls: Map<string, unknown> }
+      }
+    ).inputs
+    inputs.track({
+      id: "p1",
+      sessionID: "child",
+      messageID: "m1",
+      callID: "call-1",
+      type: "tool",
+      tool: "write",
+      state: { status: "pending", input: {} },
+    })
+    expect(inputs.calls.size).toBe(1)
+    internal.handleEvent(
+      {
+        type: "session.next.tool.input.delta",
+        properties: { sessionID: "child", callID: "call-1", delta: '{"filePath":"/a.ts","content":"x' },
+      },
+      "/repo",
+    )
+    expect(inputs.calls.size).toBe(0)
+    expect(sent).toEqual([])
+  })
+
+  it("drops transcript events for hidden adopted children until a task card subscribes", async () => {
+    const child = { ...mkSession(), id: "child", parentID: "s1", directory: "/repo", title: "Child" }
+    const client = createClient({ sessionGet: async () => ({ data: child }) })
+    const { internal, sent } = makeProvider(client)
+    internal.trackedSessionIds.add("s1")
+    internal.trackedSessionIds.add("child")
+    internal.adoptedChildSessions.add("child")
+
+    internal.handleEvent(
+      {
+        type: "message.part.updated",
+        properties: {
+          sessionID: "child",
+          part: {
+            id: "p1",
+            sessionID: "child",
+            messageID: "m1",
+            type: "tool",
+            tool: "read",
+            state: { status: "running", input: { filePath: "/a" }, output: "hidden" },
+          },
+        },
+      },
+      "/repo",
+    )
+    expect(sent).toEqual([])
   })
 })
 
