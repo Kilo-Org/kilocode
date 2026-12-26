@@ -24,6 +24,13 @@ const DATA = new Set(["enum", "const", "default", "examples"])
 // Values under these keys map names to subschemas.
 const MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"])
 
+// Names inside a schema map (e.g. tool arguments named "type" and "required")
+// are user data. Only the values are schemas to sanitize.
+export function mapGeminiSchemas(key: string, value: unknown, sanitize: (node: unknown) => unknown) {
+  if (!MAPS.has(key) || !plain(value)) return
+  return Object.fromEntries(Object.entries(value).map(([name, child]) => [name, sanitize(child)]))
+}
+
 const NUMERIC = ["format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"]
 
 // Keywords that constrain a single JSON type. A branch gets only its own.
@@ -150,11 +157,7 @@ export function lowerTypeArrays(schema: unknown, npm: string | undefined): unkno
         out[key] = value
         continue
       }
-      if (MAPS.has(key) && plain(value)) {
-        out[key] = Object.fromEntries(Object.entries(value).map(([name, child]) => [name, walk(child)]))
-        continue
-      }
-      out[key] = walk(value)
+      out[key] = mapGeminiSchemas(key, value, walk) ?? walk(value)
     }
     const types = out.type
     if (Array.isArray(types) && types.every((type) => typeof type === "string")) return spread(lower(out, types, native))
