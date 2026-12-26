@@ -29,6 +29,7 @@ export function* batchTextsByTokenBudget(
   maxItemTokens: number,
   maxBatchTokens: number,
   onOversized?: (index: number, tokens: number) => void,
+  maxItems = Infinity,
 ): Generator<string[]> {
   const remaining = [...texts]
 
@@ -47,7 +48,7 @@ export function* batchTextsByTokenBudget(
         continue
       }
 
-      if (batchTokens + tokens <= maxBatchTokens) {
+      if (batch.length < maxItems && batchTokens + tokens <= maxBatchTokens) {
         batch.push(text)
         batchTokens += tokens
         processed.push(i)
@@ -73,12 +74,13 @@ export async function embedBatches(
   onOversized?: (index: number, tokens: number) => void,
   prefix?: string,
   onPrefixOverflow?: (index: number, tokens: number) => void,
+  maxItems?: number,
 ): Promise<{ embeddings: number[][]; usage: { promptTokens: number; totalTokens: number } }> {
   const embeddings: number[][] = []
   const usage = { promptTokens: 0, totalTokens: 0 }
   const processed = applyQueryPrefix(texts, prefix, maxItemTokens, onPrefixOverflow)
 
-  for (const batch of batchTextsByTokenBudget(processed, maxItemTokens, maxBatchTokens, onOversized)) {
+  for (const batch of batchTextsByTokenBudget(processed, maxItemTokens, maxBatchTokens, onOversized, maxItems)) {
     const result = await embed(batch)
     embeddings.push(...result.embeddings)
     usage.promptTokens += result.usage.promptTokens
