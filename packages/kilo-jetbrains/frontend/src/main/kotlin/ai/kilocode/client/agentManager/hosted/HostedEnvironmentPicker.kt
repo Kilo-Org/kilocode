@@ -4,7 +4,6 @@ import ai.kilocode.client.app.HostedScope
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.hoverTextButton
-import ai.kilocode.client.ui.layout.Stack
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentDto
 import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
@@ -81,10 +80,11 @@ internal class HostedEnvironmentPicker @RequiresEdt constructor(
     }
     private val status = JBLabel().apply { isVisible = false }
     private val retry = hoverTextButton(KiloBundle.message("common.retry")) { retry() }
-    private val row = BorderLayoutPanel(UiStyle.Gap.pad(), 0).addToCenter(combo).addToRight(retry)
-    val component: JComponent = Stack.vertical(gap = UiStyle.Gap.xs()).next(row).next(status).apply {
+    private val row = BorderLayoutPanel(UiStyle.Gap.pad(), 0).addToCenter(combo).addToRight(retry).apply {
         isVisible = false
     }
+    val input: JComponent = row
+    val message: JComponent = status
 
     val applicable: Boolean
         @RequiresEdt get() = scope != null
@@ -275,15 +275,14 @@ internal class HostedEnvironmentPicker @RequiresEdt constructor(
         } finally {
             updating = false
         }
-        component.isVisible = active != null
-        val message = when {
+        input.isVisible = active != null
+        val text = when {
             active == null -> null
             failure != null -> failureMessage
-            loaded && rows.isEmpty() -> KiloBundle.message("hosted.workspace.environments.empty")
             else -> null
         }
-        status.text = message.orEmpty()
-        status.isVisible = message != null
+        status.text = text.orEmpty()
+        status.isVisible = text != null
         retry.isVisible = active != null && failure?.retryable == true && pending == null
     }
 

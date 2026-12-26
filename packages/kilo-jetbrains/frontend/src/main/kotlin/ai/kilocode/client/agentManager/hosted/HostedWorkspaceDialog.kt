@@ -201,7 +201,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         draftScope = draft?.scope,
     )
     private val environmentLabel = JBLabel(KiloBundle.message("hosted.workspace.dialog.environment")).apply {
-        labelFor = environments.component
+        labelFor = environments.input
         isVisible = false
     }
     private val manageEnvironment = hoverIconButton(
@@ -269,6 +269,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     private val account = SessionAccountOverlay(
         select = ::selectAccount,
         profile = ::openProfile,
+        verticalPadding = UiStyle.Gap.md(),
     )
     private val accountSlot = Align(account, HAlign.FIT, VAlign.CENTER).apply {
         border = JBUI.Borders.emptyLeft(UiStyle.Gap.MD)
@@ -772,10 +773,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
                 ),
             )
             val environmentRow = BorderLayoutPanel(UiStyle.Gap.md(), 0)
-                .addToCenter(environments.component)
+                .addToCenter(environments.input)
                 .addToRight(manageEnvironment)
             environmentLabel.labelFor = environmentRow
             addLabeledComponent(environmentLabel, environmentRow)
+            addLabeledComponent(JBLabel().apply { isVisible = false }, environments.message)
             addLabeledComponent(KiloBundle.message("agentManager.section.label"), sectionPicker(sections, draft?.section ?: section))
         }.panel
         val prompt = draft?.let {

@@ -265,7 +265,7 @@ internal class HostedEnvironmentDialogPage(
         }
 
     companion object {
-        const val ENVIRONMENT_LABEL = "Saved environment:"
+        const val ENVIRONMENT_LABEL = "Environment:"
         const val ADDITIONAL_REPOSITORIES_LABEL = "Additional repositories:"
         const val ENVIRONMENT_NAME = "Build environment"
         const val CREATE_BUTTON = "Create Cloud Workspace"

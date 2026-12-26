@@ -446,6 +446,33 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test connection banner and account switcher use the same height`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        open(
+            load = { profiles },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+        waitFor("The connection banner and account switcher did not appear") { edt {
+            visible(progressBanner()) && visible(account())
+        } }
+        edt {
+            val row = bannerRow()
+            row.size = Dimension(maxOf(720, row.preferredSize.width), row.preferredSize.height)
+            layout(row)
+            assertEquals(
+                "The account switcher must match the connection banner height",
+                progressBanner().height,
+                account().height,
+            )
+            assertEquals(
+                "The account switcher must align with the connection banner",
+                javax.swing.SwingUtilities.convertPoint(progressBanner(), 0, 0, row).y,
+                javax.swing.SwingUtilities.convertPoint(account(), 0, 0, row).y,
+            )
+        }
+    }
+
     fun `test policy organization selection uses the banner picker before loading personal profiles`() {
         val organization = ProfileOrganizationDto(scope.organizationID, "Acme", "MEMBER")
         app._state.value = app.state.value.copy(
@@ -2280,8 +2307,8 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             HostedWorkspaceEnvironmentPageDto()
         })
         ready()
-        waitFor("The empty environment state did not appear") {
-            edt { environment().isEnabled && visible(label("hosted.workspace.environments.empty")) }
+        waitFor("The empty environment catalog did not settle") {
+            edt { environment().isEnabled && environmentItems().isEmpty() }
         }
         edt {
             assertEquals(
@@ -2401,6 +2428,40 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             assertFalse(okButton().isEnabled)
             submit()
             rejected()
+        }
+    }
+
+    fun `test environment label and gear align vertically with the picker`() {
+        signIn()
+        open(environments = {
+            HostedWorkspaceEnvironmentPageDto(
+                failure = HostedFailureDto("hosted_workspace_environment_catalog_unavailable", "Try again", retryable = true),
+            )
+        })
+        edt { prompt().setText("Create") }
+        waitFor("The environment failure did not appear") {
+            edt { visible(label("hosted.workspace.environments.failed")) }
+        }
+        edt {
+            val form = repository().parent as javax.swing.JComponent
+            form.size = form.preferredSize
+            layout(form)
+            val combo = environment()
+            val label = label("hosted.workspace.dialog.environment")
+            val gear = manageEnvironment()
+            val message = label("hosted.workspace.environments.failed")
+            fun centerY(component: Component) =
+                javax.swing.SwingUtilities.convertPoint(component, 0, 0, form).y + component.height / 2.0
+            fun left(component: Component) =
+                javax.swing.SwingUtilities.convertPoint(component, 0, 0, form).x
+            assertEquals("Environment label must center on the picker", centerY(combo), centerY(label), 1.0)
+            assertEquals("Environment gear must center on the picker", centerY(combo), centerY(gear), 1.0)
+            assertTrue(
+                "Environment message must sit below the picker",
+                javax.swing.SwingUtilities.convertPoint(message, 0, 0, form).y >=
+                    javax.swing.SwingUtilities.convertPoint(combo, 0, combo.height, form).y,
+            )
+            assertEquals("Environment message must align with the picker", left(combo), left(message))
         }
     }
 
