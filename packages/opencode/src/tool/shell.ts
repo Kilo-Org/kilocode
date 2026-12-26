@@ -31,6 +31,7 @@ import { ShellPrompt, type Parameters } from "./shell/prompt"
 import { BashArity } from "@/permission/arity"
 import { mutates as mutatesGit } from "@/kilocode/sandbox/git" // kilocode_change
 import * as SandboxPolicy from "@/kilocode/sandbox/policy" // kilocode_change
+import { ConfigProtection } from "@/kilocode/permission/config-paths" // kilocode_change
 
 export { Parameters } from "./shell/prompt"
 
@@ -77,6 +78,44 @@ const CMD_FILES = new Set([
   "type",
 ])
 const FLAGS = new Set(["-destination", "-literalpath", "-path"])
+// kilocode_change start
+// Writing file commands whose path arguments mutate the target. Copy/move
+// only mutate their destination (the last path argument); the rest mutate
+// every path argument they are given.
+const COPY = new Set(["cp", "mv", "copy-item", "move-item", "copy", "move"])
+const WRITE = new Set([...FILES].filter((cmd) => !CWD.has(cmd) && !READ.has(cmd)))
+const CMD_WRITE = new Set([...CMD_FILES].filter((cmd) => cmd !== "dir" && cmd !== "type"))
+
+/**
+ * Project-relative config paths a writing file command would mutate.
+ * In-project targets never reach the external_directory scan, so without
+ * this a default-allowed `cp notes/cfg.json kilo.json` overwrites the
+ * protected config with no prompt, unlike the write tool.
+ */
+function configTargets(
+  cmd: string,
+  args: { file: string; dir: boolean }[],
+  root: string,
+): string[] {
+  if (!WRITE.has(cmd) && !CMD_WRITE.has(cmd)) return []
+  const selected = COPY.has(cmd) ? args.slice(-1) : args
+  const out: string[] = []
+  for (const target of selected) {
+    const rel = path.relative(root, target.file)
+    const candidates = [rel]
+    // `cp notes/kilo.json .` lands at ./kilo.json even though the
+    // destination argument itself is just the project directory.
+    if (COPY.has(cmd) && target.dir) {
+      for (const source of args.slice(0, -1)) candidates.push(path.join(rel, path.basename(source.file)))
+    }
+    for (const candidate of candidates) {
+      if (candidate.startsWith("..")) continue
+      if (ConfigProtection.isRelative(candidate)) out.push(candidate)
+    }
+  }
+  return out
+}
+// kilocode_change end
 const SWITCHES = new Set(["-confirm", "-debug", "-force", "-nonewline", "-recurse", "-verbose", "-whatif"])
 
 type Part = {
@@ -93,6 +132,7 @@ type Scan = {
   patterns: Set<string>
   always: Set<string>
   access: Access // kilocode_change
+  edits: Map<string, string> // kilocode_change - protected config targets: relative pattern -> absolute path
 }
 
 type Chunk = {
@@ -352,6 +392,23 @@ const ask = Effect.fn("ShellTool.ask")(function* (
     })
   }
   // kilocode_change end
+  // kilocode_change start - writing file commands targeting protected
+  // project config ask like the edit tool does, before the bash request
+  // that a default-allowed `cp *` rule would otherwise wave through.
+  if (scan.edits.size > 0) {
+    yield* ctx.ask({
+      permission: "edit",
+      patterns: Array.from(scan.edits.keys()),
+      always: [],
+      metadata: {
+        command,
+        filepath: Array.from(scan.edits.values())[0],
+        ...(description ? { description } : {}),
+        ...metadata,
+      },
+    })
+  }
+  // kilocode_change end
   yield* ctx.ask({
     permission: ShellID.ToolID,
     patterns: scan.patterns.size ? Array.from(scan.patterns) : [command], // kilocode_change
@@ -416,6 +473,7 @@ export const ShellPermission = Effect.gen(function* () {
       patterns: new Set<string>(),
       always: new Set<string>(),
       access: "read",
+      edits: new Map(), // kilocode_change
     }
     const kind = ShellID.toKind(Shell.name(shell))
 
@@ -432,14 +490,24 @@ export const ShellPermission = Effect.gen(function* () {
 
       if (cmd && (FILES.has(cmd) || (kind === "cmd" && CMD_FILES.has(cmd)))) {
         const accessKind = access(cmd, node)
+        const resolvedArgs: { file: string; dir: boolean }[] = [] // kilocode_change
         for (const arg of pathArgs(command, ps, kind === "cmd")) {
           const resolved = yield* argpath(arg, cwd, ps, shell)
           yield* Effect.logInfo("resolved path", { arg, resolved })
-          if (!resolved || containsPath(resolved, instance)) continue
-          const dir = (yield* fs.isDir(resolved)) ? resolved : path.dirname(resolved)
+          if (!resolved) continue // kilocode_change
+          resolvedArgs.push({ file: resolved, dir: yield* fs.isDir(resolved) }) // kilocode_change
+          if (containsPath(resolved, instance)) continue
+          const dir = resolvedArgs[resolvedArgs.length - 1].dir ? resolved : path.dirname(resolved) // kilocode_change
           scan.dirs.add(dir)
           if (accessKind !== "read") scan.access = "unknown"
         }
+        // kilocode_change start - protected in-project config targets
+        const root = instance.worktree === "/" ? instance.directory : instance.worktree
+        for (const target of configTargets(cmd, resolvedArgs, root)) {
+          scan.edits.set(target, path.join(root, target))
+          scan.access = "unknown"
+        }
+        // kilocode_change end
       }
 
       if (tokens.length && (!cmd || !CWD.has(cmd))) {
