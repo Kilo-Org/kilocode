@@ -60,7 +60,13 @@ Then select a default model in `kilo.json`:
 
 Kilo Code fetches available models, context limits, output limits, capabilities, and per-token pricing directly from `https://api.fluence.cloud/v1/models`.
 
-To point at a custom endpoint, set `FLUENCE_BASE_URL` or configure `provider.fluence.options.baseURL` in `kilo.json`:
+To redirect both live model discovery (`/models`) and inference requests to a custom endpoint, set `FLUENCE_BASE_URL`:
+
+```bash
+export FLUENCE_BASE_URL="https://api.fluence.cloud/v1"
+```
+
+Configuring `provider.fluence.options.baseURL` in `kilo.json` overrides the inference request endpoint only; automatic model discovery ignores project-config `baseURL` to protect credentials and continues using `FLUENCE_BASE_URL` (or `https://api.fluence.cloud/v1`):
 
 ```jsonc
 {

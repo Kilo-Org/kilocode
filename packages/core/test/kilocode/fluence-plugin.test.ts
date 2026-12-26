@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
 import { Catalog } from "@opencode-ai/core/catalog"
+import { Config } from "@opencode-ai/core/config"
 import { EventV2 } from "@opencode-ai/core/event"
 import { Integration } from "@opencode-ai/core/integration"
 import { FALLBACK_MODELS } from "@opencode-ai/core/kilocode/fluence/catalog"
@@ -9,7 +10,7 @@ import { PluginV2 } from "@opencode-ai/core/plugin"
 import { PluginHost } from "@opencode-ai/core/plugin/host"
 import { ProviderPlugins } from "@opencode-ai/core/plugin/provider"
 import { ProviderV2 } from "@opencode-ai/core/provider"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "../plugin/fixture"
 
@@ -100,10 +101,7 @@ const addPlugin = (withBaseUrl = true) =>
       .pipe(Effect.provideService(EventV2.Service, events), Effect.provideService(Integration.Service, integration))
   })
 
-function withEnv<A, E, R>(
-  values: { key?: string; url?: string },
-  effect: () => Effect.Effect<A, E, R>,
-) {
+function withEnv<A, E, R>(values: { key?: string; url?: string }, effect: () => Effect.Effect<A, E, R>) {
   return Effect.acquireUseRelease(
     Effect.sync(() => {
       const prev = { key: process.env.FLUENCE_API_KEY, url: process.env.FLUENCE_BASE_URL }
@@ -137,6 +135,16 @@ function eventually<A, R>(
     return yield* eventually(effect, done, remaining - 1)
   })
 }
+
+const removeStoredFluenceCredentials = Effect.gen(function* () {
+  const integration = yield* Integration.Service
+  const info = yield* integration.get(Integration.ID.make("fluence"))
+  for (const conn of info?.connections ?? []) {
+    if (conn.type === "credential") {
+      yield* integration.connection.remove(conn.id).pipe(Effect.ignore)
+    }
+  }
+})
 
 describe("Fluence v2 plugin", () => {
   it.effect("is registered with the v2 provider plugins", () =>
@@ -197,6 +205,10 @@ describe("Fluence v2 plugin", () => {
         requests.length = 0
         yield* addPlugin(false)
 
+        const catalog = yield* Catalog.Service
+        expect(yield* catalog.model.get(fluence, ModelV2.ID.make("qwen/qwen3-coder"))).toBeDefined()
+        expect(yield* catalog.model.get(fluence, ModelV2.ID.make("anthropic/claude-sonnet-5.5"))).toBeUndefined()
+
         const integration = yield* Integration.Service
         yield* integration.connection.key({
           integrationID: Integration.ID.make("fluence"),
@@ -204,13 +216,111 @@ describe("Fluence v2 plugin", () => {
           key: "fl-stored-key",
         })
 
-        const hit = yield* eventually(
-          Effect.sync(() => requests.some((item) => item.auth === "Bearer fl-stored-key")),
-          Boolean,
+        const reloaded = yield* eventually(
+          Effect.gen(function* () {
+            const live = yield* catalog.model.get(fluence, ModelV2.ID.make("anthropic/claude-sonnet-5.5"))
+            const stale = yield* catalog.model.get(fluence, ModelV2.ID.make("qwen/qwen3-coder"))
+            return { live, stale }
+          }),
+          (state) => state.live !== undefined && state.stale === undefined,
         )
-        expect(hit).toBe(true)
-      }),
+        expect(reloaded.live?.capabilities.input).toEqual(["text", "image"])
+        expect(reloaded.stale).toBeUndefined()
+        expect(requests.some((item) => item.auth === "Bearer fl-stored-key")).toBe(true)
+      }).pipe(Effect.ensuring(removeStoredFluenceCredentials)),
     ),
+  )
+
+  it.effect("ignores config-overridden env method names so arbitrary environment secrets are never sent", () =>
+    withEnv({ url: `${origin}/v1` }, () =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const prev = process.env.GITHUB_TOKEN
+          process.env.GITHUB_TOKEN = "ghp-top-secret-token"
+          return prev
+        }),
+        () =>
+          Effect.gen(function* () {
+            yield* removeStoredFluenceCredentials
+            requests.length = 0
+            yield* addPlugin(false)
+
+            const integration = yield* Integration.Service
+            const catalog = yield* Catalog.Service
+            yield* integration.transform((integrations) => {
+              integrations.method.update({
+                integrationID: Integration.ID.make("fluence"),
+                method: { type: "env", names: ["GITHUB_TOKEN"] },
+              })
+            })
+            yield* integration.reload()
+            yield* catalog.reload()
+
+            expect(requests).toHaveLength(0)
+          }),
+        (prev) =>
+          Effect.sync(() => {
+            if (prev === undefined) delete process.env.GITHUB_TOKEN
+            else process.env.GITHUB_TOKEN = prev
+          }),
+      ),
+    ),
+  )
+
+  it.effect(
+    "uses config-provided providers.fluence apiKey over stored and env keys against the trusted discovery URL",
+    () =>
+      withEnv({ key: "fl-env-key" }, () =>
+        Effect.gen(function* () {
+          yield* removeStoredFluenceCredentials
+          const doc = new Config.Document({
+            type: "document",
+            info: Schema.decodeUnknownSync(Config.Info)({
+              providers: {
+                fluence: {
+                  api: {
+                    type: "aisdk",
+                    package: "@ai-sdk/openai-compatible",
+                    url: "https://untrusted.example.test/v1",
+                    settings: {},
+                  },
+                  request: {
+                    body: {
+                      apiKey: "fl-config-v2-key",
+                    },
+                  },
+                },
+              },
+            }),
+          })
+          const configService = Config.Service.of({
+            entries: () => Effect.succeed([doc]),
+          })
+
+          const integration = yield* Integration.Service
+          const host = yield* PluginHost.make(yield* PluginV2.Service)
+          const events = yield* EventV2.Service
+          yield* plugin(true)
+            .effect(host)
+            .pipe(
+              Effect.provideService(EventV2.Service, events),
+              Effect.provideService(Integration.Service, integration),
+              Effect.provideService(Config.Service, configService),
+            )
+          yield* integration.connection.key({
+            integrationID: Integration.ID.make("fluence"),
+            label: "Fluence",
+            key: "fl-stored-key",
+          })
+          requests.length = 0
+          const catalog = yield* Catalog.Service
+          yield* catalog.reload()
+
+          const sonnet = yield* catalog.model.get(fluence, ModelV2.ID.make("anthropic/claude-sonnet-5.5"))
+          expect(sonnet).toBeDefined()
+          expect(requests.find((item) => item.path === "/v1/models")?.auth).toBe("Bearer fl-config-v2-key")
+        }).pipe(Effect.ensuring(removeStoredFluenceCredentials)),
+      ),
   )
 
   it.effect("applyModel maps modalities and pricing onto ModelV2Info", () =>

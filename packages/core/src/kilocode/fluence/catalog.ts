@@ -12,7 +12,7 @@ export const ENV_URL = "FLUENCE_BASE_URL"
 const DEFAULT_CONTEXT = 128_000
 const DEFAULT_OUTPUT = 16_384
 const DEADLINE_MS = 5_000
-const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 const DISCOVERY_CACHE_TTL_MS = 60_000
 const MAX_CACHE_ENTRIES = 16
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"])
@@ -289,37 +289,32 @@ function pruneCache(now: number): void {
   }
 }
 
-async function readBoundedText(res: Response): Promise<string | undefined> {
-  const lenHeader = res.headers.get("content-length")
-  const declared = lenHeader ? Number(lenHeader) : 0
-  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
-    void res.body?.cancel().catch(() => undefined)
+async function readBoundedPayload(response: Response, limitBytes: number): Promise<string | undefined> {
+  const declaredBytes = Number(response.headers.get("content-length") ?? "0")
+  if (Number.isFinite(declaredBytes) && declaredBytes > limitBytes) {
+    void response.body?.cancel().catch(() => undefined)
     return undefined
   }
-  if (!res.body) {
-    const text = await res.text()
-    return new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES ? undefined : text
+  if (!response.body) {
+    const fallback = await response.text()
+    return Buffer.byteLength(fallback, "utf8") <= limitBytes ? fallback : undefined
   }
-  const reader = res.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  while (true) {
-    const step = await reader.read()
-    if (step.done) break
-    total += step.value.byteLength
-    if (total > MAX_RESPONSE_BYTES) {
+  const reader = response.body.getReader()
+  const utf8 = new TextDecoder("utf-8")
+  const parts: string[] = []
+  let received = 0
+  for (;;) {
+    const chunk = await reader.read()
+    if (chunk.done) break
+    received += chunk.value.byteLength
+    if (received > limitBytes) {
       void reader.cancel().catch(() => undefined)
       return undefined
     }
-    chunks.push(step.value)
+    parts.push(utf8.decode(chunk.value, { stream: true }))
   }
-  const merged = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    merged.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return new TextDecoder().decode(merged)
+  parts.push(utf8.decode())
+  return parts.join("")
 }
 
 export async function discoverModels(options?: DiscoverOptions): Promise<Record<string, Model>> {
@@ -349,7 +344,7 @@ export async function discoverModels(options?: DiscoverOptions): Promise<Record<
       void res.body?.cancel().catch(() => undefined)
       throw new Error(`Fluence model catalog returned HTTP ${res.status}`)
     }
-    const text = await readBoundedText(res)
+    const text = await readBoundedPayload(res, MAX_RESPONSE_BYTES)
     if (text === undefined) throw new Error("Fluence model catalog exceeded maximum response size")
     const raw: unknown = JSON.parse(text)
     const decoded = Schema.decodeUnknownOption(FluenceResponse)(raw)

@@ -1,6 +1,6 @@
 // kilocode_change - new file
 import { fetchKiloModels, type KiloModelsResult } from "@kilocode/kilo-gateway"
-import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { Config } from "../config/config"
 import { Auth } from "../auth"
@@ -17,6 +17,7 @@ import {
   ENV_KEY as FLUENCE_ENV_KEY,
   ENV_URL as FLUENCE_ENV_URL,
   FluenceResponse,
+  MAX_RESPONSE_BYTES as FLUENCE_MAX_RESPONSE_BYTES,
   parseModels as parseFluenceModels,
   PROVIDER_ID as FLUENCE_ID,
 } from "@/kilocode/fluence/catalog"
@@ -131,6 +132,65 @@ export const layer: Layer.Layer<
       return Object.fromEntries((json.data ?? []).map((item) => [item.id, aperture(item)]))
     })
 
+    const cancelResponseBody = (response: HttpClientResponse.HttpClientResponse) =>
+      Effect.scoped(Stream.toPull(response.stream)).pipe(Effect.catchCause(() => Effect.void))
+
+    const readBoundedFluenceModels = (response: HttpClientResponse.HttpClientResponse): Effect.Effect<Result> =>
+      Effect.gen(function* () {
+        const declared = Number(response.headers["content-length"] ?? 0)
+        if (Number.isFinite(declared) && declared > FLUENCE_MAX_RESPONSE_BYTES) {
+          yield* cancelResponseBody(response)
+          return { models: {}, error: { kind: "schema" as const } }
+        }
+        const chunks: Uint8Array[] = []
+        let total = 0
+        yield* response.stream.pipe(
+          Stream.mapError((err) => {
+            const isEmpty =
+              typeof err === "object" &&
+              err !== null &&
+              "reason" in err &&
+              typeof err.reason === "object" &&
+              err.reason !== null &&
+              "_tag" in err.reason &&
+              err.reason._tag === "EmptyBodyError"
+            return isEmpty ? { kind: "schema" as const } : { kind: "network" as const }
+          }),
+          Stream.runForEach((chunk) => {
+            total += chunk.byteLength
+            if (total > FLUENCE_MAX_RESPONSE_BYTES) {
+              return Effect.fail({ kind: "schema" as const })
+            }
+            chunks.push(chunk)
+            return Effect.void
+          }),
+        )
+        const merged = new Uint8Array(total)
+        let offset = 0
+        for (const chunk of chunks) {
+          merged.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        const text = new TextDecoder().decode(merged)
+        const raw = yield* Effect.try({
+          try: () => JSON.parse(text) as unknown,
+          catch: () => ({ kind: "schema" as const }),
+        })
+        const decoded = Schema.decodeUnknownOption(FluenceResponse)(raw)
+        if (Option.isNone(decoded)) {
+          return { models: {}, error: { kind: "schema" as const } }
+        }
+        return { models: parseFluenceModels(decoded.value) }
+      }).pipe(
+        Effect.catch(
+          (err): Effect.Effect<Result> =>
+            Effect.succeed({
+              models: {},
+              error: err.kind === "schema" ? { kind: "schema" as const } : { kind: "network" as const },
+            }),
+        ),
+      )
+
     const fetchFluenceModels = Effect.fn("ModelCache.fetchFluenceModels")(function* (
       options: Options,
     ): Effect.fn.Return<Result> {
@@ -144,27 +204,19 @@ export const layer: Layer.Layer<
       return yield* Effect.gen(function* () {
         const response = yield* http.execute(req)
         if (response.status < 200 || response.status >= 300) {
+          yield* cancelResponseBody(response)
+          const kind =
+            response.status === 401 || response.status === 403 ? ("unauthorized" as const) : ("http" as const)
           log.error("fluence model fetch failed", { status: response.status })
-          return { models: {}, error: { kind: "http" as const, status: response.status } }
+          return { models: {}, error: { kind, status: response.status } }
         }
-        const json = yield* HttpClientResponse.schemaBodyJson(FluenceResponse)(response).pipe(
-          Effect.mapError(() => ({ kind: "schema" as const })),
-        )
-        return { models: parseFluenceModels(json) }
+        return yield* readBoundedFluenceModels(response)
       }).pipe(
         Effect.timeoutOption("10 seconds"),
-        Effect.map((opt): Result =>
-          Option.isSome(opt) ? opt.value : { models: {}, error: { kind: "network" as const } },
+        Effect.map(
+          (opt): Result => (Option.isSome(opt) ? opt.value : { models: {}, error: { kind: "network" as const } }),
         ),
-        Effect.catch((err): Effect.Effect<Result> =>
-          Effect.succeed({
-            models: {},
-            error:
-              typeof err === "object" && err !== null && "kind" in err && err.kind === "schema"
-                ? { kind: "schema" as const }
-                : { kind: "network" as const },
-          }),
-        ),
+        Effect.catch((): Effect.Effect<Result> => Effect.succeed({ models: {}, error: { kind: "network" as const } })),
       )
     })
 

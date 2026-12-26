@@ -10,6 +10,7 @@ import { it } from "../../lib/effect"
 it.instance(
   "connects Fluence via FLUENCE_API_KEY and loads live models from configured baseURL",
   Effect.gen(function* () {
+    const hits: Array<{ path: string; auth: string | null }> = []
     const server = yield* Effect.acquireRelease(
       Effect.sync(() =>
         Bun.serve({
@@ -19,24 +20,26 @@ it.instance(
             const url = new URL(req.url)
             if (url.pathname === "/api.json") return Response.json({})
             if (url.pathname !== "/v1/models") return new Response("not found", { status: 404 })
+            hits.push({ path: url.pathname, auth: req.headers.get("authorization") })
             return Response.json({
               object: "list",
               data: [
                 {
-                  id: "deepseek/deepseek-v3.2",
-                  name: "DeepSeek: DeepSeek V3.2",
-                  owned_by: "DeepSeek",
-                  context_length: 163_840,
-                  max_output_tokens: 65_536,
+                  id: "moonshotai/kimi-k2.5",
+                  name: "Moonshot: Kimi K2.5",
+                  owned_by: "Moonshot",
+                  context_length: 262_144,
+                  max_output_tokens: 32_768,
                   protocols: ["chat/completions"],
                   pricing: {
-                    input: "0.155568000",
-                    output: "0.233352000",
-                    cache_read: "0.015556800",
-                    cache_write: "0.155568000",
+                    input: "0.420000000",
+                    output: "1.680000000",
+                    cache_read: "0.042000000",
+                    cache_write: "0.420000000",
                   },
                   tools: true,
                   reasoning: true,
+                  vision: true,
                 },
               ],
             })
@@ -71,22 +74,26 @@ it.instance(
           expect(fluence?.name).toBe("Fluence")
           expect(fluence?.source).toBe("env")
           expect(fluence?.key).toBe("fl-test-key")
+          expect(hits).toEqual([{ path: "/v1/models", auth: "Bearer fl-test-key" }])
 
-          const model = fluence?.models["deepseek/deepseek-v3.2"]
+          const model = fluence?.models["moonshotai/kimi-k2.5"]
           expect(model).toBeDefined()
+          expect(fluence?.models["qwen/qwen3-coder"]).toBeUndefined()
           expect(model?.api.url).toBe(`${server.url.origin}/v1`)
           expect(model?.api.npm).toBe("@ai-sdk/openai-compatible")
           expect(model?.cost).toEqual({
-            input: 0.155568,
-            output: 0.233352,
+            input: 0.42,
+            output: 1.68,
             cache: {
-              read: 0.0155568,
-              write: 0.155568,
+              read: 0.042,
+              write: 0.42,
             },
           })
-          expect(model?.limit).toEqual({ context: 163_840, input: undefined, output: 65_536 })
+          expect(model?.limit).toEqual({ context: 262_144, input: undefined, output: 32_768 })
           expect(model?.capabilities.toolcall).toBe(true)
           expect(model?.capabilities.reasoning).toBe(true)
+          expect(model?.capabilities.attachment).toBe(true)
+          expect(model?.capabilities.input.image).toBe(true)
         }).pipe(Effect.provide(Layer.merge(AppNodeBuilder.build(ModelsDev.node), AppNodeBuilder.build(Provider.node)))),
       () =>
         Effect.sync(() => {

@@ -1,6 +1,7 @@
 import type { ModelV2Info } from "@kilocode/sdk/v2/types"
 import { define } from "@kilocode/plugin/v2/effect/plugin"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
+import { Config } from "../../config"
 import { EventV2 } from "../../event"
 import { Integration } from "../../integration"
 import type { Model } from "../../models-dev"
@@ -26,6 +27,20 @@ function released(date: string): number {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
+}
+
+function configuredKey(entries: readonly Config.Entry[]): string | undefined {
+  let resolved: string | undefined
+  for (const entry of entries) {
+    if (entry.type !== "document") continue
+    const item = entry.info.providers?.[PROVIDER_ID]
+    if (!item) continue
+    const settingsKey = item.api?.type === "aisdk" && item.api.settings ? text(item.api.settings.apiKey) : undefined
+    const bodyKey = text(item.request?.body?.apiKey)
+    const next = settingsKey ?? bodyKey
+    if (next) resolved = next
+  }
+  return resolved
 }
 
 /** Projects a parsed Fluence catalog model onto a v2 catalog model draft. */
@@ -62,14 +77,16 @@ export function applyModel(draft: ModelV2Info, model: Model): void {
 /**
  * v2 Fluence provider plugin. Registers the `fluence` integration (API key or
  * FLUENCE_API_KEY) and populates the catalog from the shared Fluence parser.
- * Automatic discovery only sends stored or FLUENCE_API_KEY credentials to the
- * default or FLUENCE_BASE_URL endpoint, never to a project-config baseURL.
+ * Automatic discovery resolves keys in `config apiKey > stored credential > FLUENCE_API_KEY`
+ * order, ignores config-supplied `providers.fluence.env` names, and only sends
+ * credentials to the default or FLUENCE_BASE_URL endpoint.
  */
 export function makeFluencePlugin(overrides?: Pick<DiscoverOptions, "baseUrl" | "now" | "cache" | "fetch">) {
   return define({
     id: PROVIDER_ID,
     effect: Effect.fn(function* (ctx) {
       const events = yield* EventV2.Service
+      const configOpt = yield* Effect.serviceOption(Config.Service)
 
       yield* ctx.integration.transform((integrations) => {
         integrations.update(PROVIDER_ID, (integration) => (integration.name = "Fluence"))
@@ -82,11 +99,18 @@ export function makeFluencePlugin(overrides?: Pick<DiscoverOptions, "baseUrl" | 
           const existing = catalog.provider.get(providerID)
           const envUrl = text(process.env[ENV_URL])
           const url = overrides?.baseUrl ?? envUrl ?? BASE_URL
+          const configKey = Option.isSome(configOpt)
+            ? yield* configOpt.value.entries().pipe(
+                Effect.map(configuredKey),
+                Effect.catch(() => Effect.succeed(undefined)),
+              )
+            : undefined
           const credential = yield* Effect.gen(function* () {
             const connection = yield* ctx.integration.connection.active(PROVIDER_ID)
-            return connection ? yield* ctx.integration.connection.resolve(connection) : undefined
+            return connection?.type === "credential" ? yield* ctx.integration.connection.resolve(connection) : undefined
           }).pipe(Effect.catch(() => Effect.succeed(undefined)))
-          const key = (credential?.type === "key" ? text(credential.key) : undefined) ?? text(process.env[ENV_KEY])
+          const storedKey = credential?.type === "key" ? text(credential.key) : undefined
+          const key = configKey ?? storedKey ?? text(process.env[ENV_KEY])
 
           const discovered = key
             ? yield* Effect.tryPromise(() => discoverModels({ ...overrides, apiKey: key, baseUrl: url })).pipe(
