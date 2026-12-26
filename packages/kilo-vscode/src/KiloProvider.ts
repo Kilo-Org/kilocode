@@ -801,7 +801,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         if (!sid) return this.settingsDirectory()
         const dir = this.routeSessionDirectory(sid)
         if (dir !== undefined) return dir
-        return this.owners.get(sid)?.dir ?? this.sessionDirectories.get(sid) ?? null
+        return this.owners.get(sid)?.dir ?? this.sessionDirectories.get(sid)
       },
     )
     this.onBeforeMessage = (msg) => this.autoApproveBridge!.handle(msg)
@@ -2524,6 +2524,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           this.refreshSessionDetails(sessionID, dir, signal)
           return
         }
+        if (r.data.directory) this.trackDirectory(r.data.id, r.data.directory)
         this.setCurrentSession(r.data)
         this.contextSessionID = r.data.id
         this.postMessage({ type: "sessionUpdated", session: this.sessionToWebview(r.data) })

@@ -5,6 +5,7 @@ import * as os from "os"
 import * as path from "path"
 import { ProjectRouteService } from "../../src/agent-manager/project/route"
 import { SESSION_ROUTE_UNRESOLVED } from "../../src/shared/session-route-error"
+import type { AutoApproveController } from "../../src/commands/toggle-auto-approve"
 import type { DiffViewerProvider } from "../../src/diff/DiffViewerProvider"
 import type { PRReviewCommentData } from "../../src/shared/review-comments"
 
@@ -199,7 +200,8 @@ type ProviderInternals = {
   openChanges: (sessionID?: string, turnID?: string, comment?: PRReviewCommentData) => Promise<void>
   refreshGitStatus: (directory?: string, sessionID?: string) => Promise<void>
   refreshGitStatusFromParts: (parts: unknown[], sessionID?: string) => Promise<boolean>
-  refreshSessionDetails: (sessionID: string, dir: string) => void
+  refreshSessionDetails: (sessionID: string, dir: string) => Promise<unknown>
+  onBeforeMessage: ((msg: Record<string, unknown>) => Promise<Record<string, unknown> | null>) | null
   handleRevertSession: (sessionID: string, messageID: string, partID?: string) => Promise<void>
   handleUnrevertSession: (sessionID: string) => Promise<void>
   handleDeleteMessage: (sessionID: string, messageID: string, requestID?: string) => Promise<void>
@@ -245,6 +247,81 @@ describe("KiloProvider route integration", () => {
     version: "1",
     time: { created: 1, updated: 1 },
   }
+
+  function autoApprove() {
+    const seen: Array<string | null | undefined> = []
+    const ctrl: AutoApproveController = {
+      active: () => false,
+      state: async (dir) => {
+        seen.push(dir)
+        return dir === null ? { active: false, blocked: "unavailable" } : { active: true }
+      },
+      toggle: async (dir) => {
+        seen.push(dir)
+        return dir !== null
+      },
+      approve: async () => false,
+      onChange: () => ({ dispose: () => {} }),
+    }
+    return { ctrl, seen }
+  }
+
+  it("toggles auto-approve after resuming a session before any SSE event and records its directory", async () => {
+    const pending = Promise.withResolvers<{ data: typeof session }>()
+    const { connection } = mockConnection(() => pending.promise)
+    const provider = new KiloProvider({} as never, connection, undefined, {
+      rootDirectory: () => "/workspace",
+    })
+    const internal = provider as unknown as ProviderInternals
+    connect(internal)
+    internal.isWebviewReady = true
+    const posted: unknown[] = []
+    internal.webview = { postMessage: async (message) => posted.push(message) }
+    internal.refreshGitStatus = async () => {}
+    internal.contextSessionID = "resumed"
+    const { ctrl, seen } = autoApprove()
+    provider.setAutoApproveController(ctrl)
+
+    const details = internal.refreshSessionDetails("resumed", "/workspace")
+    await internal.onBeforeMessage!({ type: "requestAutoApproveState", sessionID: "resumed" })
+
+    expect(seen).toEqual([undefined])
+    expect(posted).toContainEqual({ type: "autoApproveState", sessionID: "resumed", active: true })
+
+    pending.resolve({ data: { ...session, id: "resumed", directory: "/workspace" } })
+    await details
+    expect(provider.getSessionDirectories().get("resumed")).toBe("/workspace")
+  })
+
+  it("keeps auto-approve unavailable when a session route is ambiguous", async () => {
+    const routes = new ProjectRouteService()
+    routes.registerProject("a", "/repo/a", 1)
+    routes.registerProject("b", "/repo/b", 1)
+    routes.registerSession({ projectId: "a", sessionId: "same" }, "/repo/a", 1)
+    routes.registerSession({ projectId: "b", sessionId: "same" }, "/repo/b", 1)
+    const { connection } = mockConnection()
+    const provider = new KiloProvider({} as never, connection, undefined, {
+      routeService: routes,
+      rootDirectory: () => "/active/root",
+    })
+    const internal = provider as unknown as ProviderInternals
+    connect(internal)
+    internal.isWebviewReady = true
+    const posted: unknown[] = []
+    internal.webview = { postMessage: async (message) => posted.push(message) }
+    const { ctrl, seen } = autoApprove()
+    provider.setAutoApproveController(ctrl)
+
+    await internal.onBeforeMessage!({ type: "requestAutoApproveState", sessionID: "same" })
+
+    expect(seen).toEqual([null])
+    expect(posted).toContainEqual({
+      type: "autoApproveState",
+      sessionID: "same",
+      active: false,
+      blocked: "unavailable",
+    })
+  })
 
   it("registers a background source without replacing the foreground session", () => {
     const { connection } = mockConnection()
