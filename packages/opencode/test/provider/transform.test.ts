@@ -410,13 +410,13 @@ describe("ProviderTransform.options - zai/zhipuai thinking", () => {
   }
 })
 
-describe("ProviderTransform.options - minimax m3 thinking", () => {
-  const createModel = (npm: string) =>
+describe("ProviderTransform.options - minimax thinking", () => {
+  const createModel = (npm: string, modelID = "minimax-m3") =>
     ({
-      id: "minimax/minimax-m3",
+      id: `minimax/${modelID}`,
       providerID: "minimax",
       api: {
-        id: "minimax-m3",
+        id: modelID,
         url: "https://api.minimax.com",
         npm,
       },
@@ -440,6 +440,28 @@ describe("ProviderTransform.options - minimax m3 thinking", () => {
         sessionID: "test-session-123",
       }).thinking,
     ).toBeUndefined()
+  })
+
+  test("enables adaptive thinking for MiniMax-M4 through Anthropic", () => {
+    expect(
+      ProviderTransform.options({
+        model: createModel("@ai-sdk/anthropic", "minimax-m4"),
+        sessionID: "test-session-123",
+      }).thinking,
+    ).toEqual({ type: "adaptive" })
+  })
+
+  test("keeps the OpenAI-compatible M4 request on the native default", () => {
+    expect(
+      ProviderTransform.options({
+        model: createModel("@ai-sdk/openai-compatible", "minimax-m4"),
+        sessionID: "test-session-123",
+      }).thinking,
+    ).toBeUndefined()
+  })
+
+  test("uses fixed temperature for MiniMax-M4", () => {
+    expect(ProviderTransform.temperature(createModel("@ai-sdk/openai-compatible", "minimax-m4"))).toBe(1)
   })
 })
 
