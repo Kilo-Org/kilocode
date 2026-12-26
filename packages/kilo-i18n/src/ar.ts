@@ -15,6 +15,7 @@ export const dict = {
   "settings.providers.note.google": "نماذج Gemini لاستجابات سريعة ومنظمة",
   "settings.providers.note.openrouter": "الوصول إلى كل النماذج المدعومة من موفر واحد",
   "settings.providers.note.vercel": "وصول موحد إلى نماذج الذكاء الاصطناعي مع توجيه ذكي",
+  "settings.providers.note.fluence": "استدلال موحد متوافق مع OpenAI عبر النماذج الرائدة ومفتوحة الأوزان",
 
   // Reasoning block label
   "ui.reasoning.label": "الاستدلال",

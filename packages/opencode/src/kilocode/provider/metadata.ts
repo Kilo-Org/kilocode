@@ -17,6 +17,7 @@ const notes: Record<string, string> = {
   openrouter: "settings.providers.note.openrouter",
   vercel: "settings.providers.note.vercel",
   "anaconda-desktop": "settings.providers.note.anacondaDesktop",
+  fluence: "settings.providers.note.fluence",
 }
 
 const order = ["kilo", "anthropic", "deepseek", "openai", "google", "anaconda-desktop", "openrouter", "vercel"] as const

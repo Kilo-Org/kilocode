@@ -549,7 +549,35 @@ const ProviderConnectDialog: Component<ProviderConnectDialogProps> = (props) => 
         style={{ display: "flex", "flex-direction": "column", gap: "16px" }}
         onSubmit={submit}
       >
-        <div class="provider-connect-body">{apiKeyDescription()}</div>
+        <div class="provider-connect-body">
+          <Show when={props.providerID === "fluence"} fallback={apiKeyDescription()}>
+            {language.t("provider.connect.fluence.description.prefix")}
+            <a
+              href="https://inference.fluence.cloud/app/keys"
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                openExternal("https://inference.fluence.cloud/app/keys")
+              }}
+              class="provider-connect-byok-link"
+            >
+              {language.t("provider.connect.fluence.description.keysLink")}
+            </a>
+            {language.t("provider.connect.fluence.description.middle")}
+            <a
+              href="https://inference.fluence.cloud/docs"
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                openExternal("https://inference.fluence.cloud/docs")
+              }}
+              class="provider-connect-byok-link"
+            >
+              {language.t("provider.connect.fluence.description.docsLink")}
+            </a>
+            {language.t("provider.connect.fluence.description.suffix")}
+          </Show>
+        </div>
         <TextField
           autofocus
           type={vertexCredentials() ? "text" : "password"}
