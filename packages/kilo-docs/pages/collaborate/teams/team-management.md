@@ -75,9 +75,8 @@ Role changes have these constraints:
 
 The Organization tab shows:
 
-- **Active members** with last activity
+- **Active members**
 - **Pending invitations** awaiting acceptance
-- **Role distribution** across the team
 
 ## Next Steps
 

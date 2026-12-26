@@ -71,9 +71,10 @@ Enterprise IdPs that support `draft-ietf-oauth-identity-assertion-authz-grant` c
 Org Owners and Admins can mint long-lived `kilo_bot_...` keys directly inside a Service Account card:
 
 1. Open the Service Account card and find **API Keys (`kilo_bot_`)**.
-2. Click **Mint Bot Key**.
+2. Enter a required **Key Name** for the key.
 3. Choose an expiration from 1 to 365 days. The default is 90 days.
-4. Copy the key. It is shown only once.
+4. Click **Mint Bot Key**.
+5. Copy the key. It is shown only once.
 
 - An organization can have up to 100 active bot keys.
 - Multiple keys can be active per Service Account for zero-downtime rotation, and each is individually revocable.
