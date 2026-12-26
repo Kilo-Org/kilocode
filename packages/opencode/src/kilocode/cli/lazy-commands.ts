@@ -1,9 +1,16 @@
 import type { Argv, ArgumentsCamelCase, CommandModule } from "yargs"
 
 type Load<T, U> = () => Promise<CommandModule<T, U>>
-const completion = process.argv.includes("--get-yargs-completions")
-const tasks: Promise<void>[] = []
+// Commands registered through `lazy`, kept so completion can find the one
+// command whose builder it actually needs (see waitForLazyCommands).
+const pending: Array<{ names: string[]; load: () => Promise<void> }> = []
 let selected = false
+
+// Shell completion re-invokes the CLI on every Tab press, so it must stay on
+// the fast path: no bootstrap work and no importing every command module.
+export function completion() {
+  return process.argv.includes("--get-yargs-completions")
+}
 
 function build<T, U>(command: CommandModule<T, U>, args: Argv<T>) {
   if (!command.builder) return args as unknown as Argv<U>
@@ -11,8 +18,36 @@ function build<T, U>(command: CommandModule<T, U>, args: Argv<T>) {
   return args.options(command.builder) as unknown as Argv<U>
 }
 
-export function waitForLazyCommands() {
-  return Promise.all(tasks)
+// The command word being completed, if any. The shell script passes the
+// words as typed, program name first (`kilo auth ""`); direct invocation may
+// omit the program name (`auth ""`), so only drop the first word when it is
+// not a known command. A partial word (`kilo au`) matches nothing, which is
+// fine: top-level completion only needs the names on the lazy wrappers.
+function target() {
+  const at = process.argv.indexOf("--get-yargs-completions")
+  if (at === -1) return undefined
+  const words = process.argv.slice(at + 1)
+  const names = new Set(pending.flatMap((item) => item.names))
+  const first = words.at(0)
+  const rest = first && !first.startsWith("-") && !names.has(first) ? words.slice(1) : words
+  let skip = false
+  for (const word of rest) {
+    if (skip) skip = false
+    else if (word === "--log-level") skip = true
+    else if (!word.startsWith("-")) return word
+  }
+  return undefined
+}
+
+export async function waitForLazyCommands() {
+  if (!completion()) return
+  // yargs invokes builders synchronously during completion, so the selected
+  // command must be loaded before parsing for its options/subcommands to be
+  // offered. Loading every command instead made each Tab press import the
+  // whole CLI (#17034); the other wrappers already carry their names.
+  const word = target()
+  if (!word) return
+  await pending.find((item) => item.names.includes(word))?.load()
 }
 
 export function hasLazyCommandSelection() {
@@ -35,15 +70,21 @@ export function lazy<T = {}, U = {}>(input: {
 }): CommandModule<T, U> {
   const state: { command?: CommandModule<T, U>; task?: Promise<CommandModule<T, U>> } = {}
   const load = () => (state.task ??= input.load())
-  if (completion) {
-    tasks.push(
+  const names = [
+    ...(typeof input.command === "string" ? [input.command] : input.command).map(
+      (command) => command.split(" ").at(0) ?? command,
+    ),
+    ...(typeof input.aliases === "string" ? [input.aliases] : (input.aliases ?? [])),
+  ]
+  pending.push({
+    names,
+    load: () =>
       load()
         .then((command) => {
           state.command = command
         })
         .catch(() => undefined),
-    )
-  }
+  })
   return {
     command: input.command,
     aliases: input.aliases,
