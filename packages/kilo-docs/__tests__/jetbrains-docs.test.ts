@@ -6,6 +6,11 @@ import { describe, expect, it } from "vitest"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const jetbrains = () =>
   fs.readFileSync(path.join(root, "pages/code-with-ai/platforms/jetbrains.md"), "utf8")
+const troubleshooting = () =>
+  fs.readFileSync(
+    path.join(root, "pages/getting-started/troubleshooting/troubleshooting-extension.md"),
+    "utf8",
+  )
 
 function section(markdown: string, heading: string, nextHeading: string) {
   const start = markdown.indexOf(heading)
@@ -64,5 +69,28 @@ describe("JetBrains documentation", () => {
 
     const shortcuts = section(page, "### Keyboard shortcuts", "\n## Voice input")
     expect(shortcuts).toContain("| `Ctrl+K` | Toggle voice input for the focused prompt |")
+  })
+
+  it("documents built-in JetBrains diagnostic log actions", () => {
+    const logs = section(
+      troubleshooting(),
+      "### Built-in diagnostic log actions",
+      "\n{% /tab %}",
+    )
+
+    expect(logs).toContain("**Settings → Tools → Kilo Code → Advanced → Logging**")
+    expect(logs).toContain("**Log level**")
+    expect(logs).toContain("**Message preview**")
+    expect(logs).toContain("**Message preview size**")
+    expect(logs).toContain("**Diagnostic logs**")
+    expect(logs).toContain("**Client log**")
+    expect(logs).toContain("**Backend log**")
+    expect(logs).toContain("**Download…**")
+    expect(logs).toContain("no backend diagnostic log is available yet")
+    expect(logs).toContain("**Worktree diagnostics**")
+    expect(logs).toContain("**Copy report**")
+    expect(logs).toContain("git/gh availability, worktree status, and leftover folders")
+    expect(logs).toContain("requires an open project")
+    expect(logs).toContain("remove API keys, tokens, and other secrets before sharing")
   })
 })
