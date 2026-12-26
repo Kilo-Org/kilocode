@@ -663,4 +663,11 @@ private class ActiveWrapText : JBTextArea() {
         setSize(old)
         return Dimension(width, height)
     }
+
+    /**
+     * A renderer text area is paint-only. Without this its caret's delayed visibility pass calls
+     * `scrollRectToVisible` with stale renderer bounds and scrolls the owning list's viewport away
+     * from the row that was deliberately revealed.
+     */
+    override fun scrollRectToVisible(rect: Rectangle) = Unit
 }

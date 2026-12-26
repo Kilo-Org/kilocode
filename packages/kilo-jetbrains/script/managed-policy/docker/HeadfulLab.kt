@@ -72,9 +72,11 @@ import kotlinx.coroutines.withTimeout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dialog
+import java.awt.Rectangle
 import java.awt.Robot
 import java.awt.Frame
 import java.awt.Window
+import java.awt.event.MouseEvent
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -92,6 +94,8 @@ import javax.swing.AbstractButton
 import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JList
+import javax.swing.JScrollPane
 import javax.swing.text.JTextComponent
 import kotlin.concurrent.thread
 
@@ -499,8 +503,138 @@ private class HeadfulDriver(private val project: Project) : Notifications {
                 }
                 return emptyMap()
             }
+            "sessionOpen" -> {
+                open(sessions.get(value, dir))
+                return emptyMap()
+            }
+            "rail" -> return railInfo()
+            "railHover" -> {
+                val hovered = edt {
+                    val session = session() ?: error("no session ui")
+                    val ctrl = field(session, "promptRail") ?: error("no prompt rail controller")
+                    val rail = field(ctrl, "rail") as? JComponent ?: error("no prompt rail")
+                    val entries = invoke(rail, "entries") as? List<*> ?: error("no rail entries")
+                    check(entries.isNotEmpty()) { "prompt rail has no entries" }
+                    val index = if (value.isBlank() || value == "last") entries.lastIndex else value.toInt()
+                    val y = invoke(rail, "tickCenterY", index) as Int
+                    rail.dispatchEvent(
+                        MouseEvent(
+                            rail,
+                            MouseEvent.MOUSE_MOVED,
+                            System.currentTimeMillis(),
+                            0,
+                            rail.width / 2,
+                            y,
+                            0,
+                            false,
+                        ),
+                    )
+                    mapOf("hovered" to index.toString())
+                }
+                pause(1_200)
+                return hovered + railInfo()
+            }
+            "railLatest" -> {
+                edt {
+                    val session = session() ?: error("no session ui")
+                    val ctrl = field(session, "promptRail") ?: error("no prompt rail controller")
+                    val body = field(ctrl, "body") ?: error("prompt navigator popup is not open")
+                    val root = invoke(body, "getComponent") as? Component ?: error("prompt navigator has no component")
+                    val button = find(root).filterIsInstance<AbstractButton>().firstOrNull {
+                        it.accessibleContext?.accessibleName == KiloBundle.message("session.prompts.latest")
+                    } ?: error("latest button is missing")
+                    button.doClick(0)
+                }
+                pause(500)
+                return railInfo()
+            }
             else -> return edt { ui(action, value) }
         }
+    }
+
+    @RequiresEdt
+    private fun session(): SessionUi? = manager()?.component?.visible()?.filterIsInstance<SessionUi>()?.lastOrNull()
+
+    private fun field(target: Any, name: String): Any? {
+        var type: Class<*>? = target.javaClass
+        while (type != null) {
+            val declared = type.declaredFields.firstOrNull { it.name == name }
+            if (declared != null) {
+                declared.isAccessible = true
+                return declared.get(target)
+            }
+            type = type.superclass
+        }
+        return null
+    }
+
+    private fun invoke(target: Any, name: String, vararg args: Any?): Any? {
+        val method = target.javaClass.methods.firstOrNull { candidate ->
+            candidate.name == name && candidate.parameterCount == args.size &&
+                candidate.parameterTypes.indices.all { index ->
+                    val value = args[index]
+                    value == null || candidate.parameterTypes[index].isInstance(value) ||
+                        value is Number && candidate.parameterTypes[index].name == "int"
+                }
+        } ?: error("$name(${args.size}) not found on ${target.javaClass.name}")
+        method.isAccessible = true
+        return method.invoke(target, *args)
+    }
+
+    private fun find(root: Component): List<Component> = buildList {
+        if (root !is Container) return@buildList
+        for (child in root.components) {
+            add(child)
+            addAll(find(child))
+        }
+    }
+
+    private fun railInfo(): Map<String, String> = edt {
+        val session = session() ?: return@edt mapOf("error" to "no session ui")
+        val ctrl = field(session, "promptRail") ?: return@edt mapOf("error" to "no prompt rail controller")
+        val rail = field(ctrl, "rail") as? JComponent ?: return@edt mapOf("error" to "no prompt rail")
+        val items = invoke(rail, "items") as? List<*> ?: emptyList<Any?>()
+        val entries = invoke(rail, "entries") as? List<*> ?: emptyList<Any?>()
+        val out = linkedMapOf(
+            "items" to items.size.toString(),
+            "entries" to entries.size.toString(),
+            "active" to invoke(rail, "active").toString(),
+            "pending" to field(ctrl, "pending").toString(),
+            "railShowing" to rail.isShowing.toString(),
+        )
+        val body = field(ctrl, "body")
+        val component = body?.let { invoke(it, "getComponent") } as? JComponent
+        val open = component != null && component.isShowing
+        out["popup"] = open.toString()
+        if (body != null && component != null) {
+            val rows = field(body, "rows")
+            val scroll = rows?.let { field(it, "scroll") } as? JScrollPane
+            val port = scroll?.viewport
+            if (rows != null && port != null) {
+                val list = find(component).filterIsInstance<JList<*>>().firstOrNull()
+                val selected = invoke(rows, "selectedIndex") as? Int
+                out["selected"] = selected.toString()
+                out["selectedFullyVisible"] =
+                    (selected != null && invoke(rows, "indexFullyVisible", selected) == true).toString()
+                out["viewPositionY"] = port.viewPosition.y.toString()
+                out["extentHeight"] = port.extentSize.height.toString()
+                out["viewHeight"] = port.view?.height?.toString().orEmpty()
+                out["popupWidth"] = component.width.toString()
+                out["popupHeight"] = component.height.toString()
+                list?.let { rowList ->
+                    val last = rowList.model.size - 1
+                    val lastCell = rowList.getCellBounds(last, last)
+                    val selectedCell = selected?.let { index -> rowList.getCellBounds(index, index) }
+                    val view = Rectangle(port.viewPosition, port.extentSize)
+                    out["rows"] = rowList.model.size.toString()
+                    out["lastFullyVisible"] = (lastCell != null && view.contains(lastCell)).toString()
+                    out["selectedRect"] = selectedCell?.let { cell -> "${cell.y}+${cell.height}" }.orEmpty()
+                    out["lastRect"] = lastCell?.let { cell -> "${cell.y}+${cell.height}" }.orEmpty()
+                    out["visibleRange"] = "${view.y}..${view.y + view.height}"
+                }
+            }
+        }
+        out
     }
 
     private fun toolWindow(): ToolWindow? =
