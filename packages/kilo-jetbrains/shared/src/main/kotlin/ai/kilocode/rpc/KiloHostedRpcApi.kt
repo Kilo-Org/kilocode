@@ -12,6 +12,8 @@ import ai.kilocode.rpc.dto.HostedWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
 import ai.kilocode.rpc.dto.HostedWorkspaceListDto
@@ -98,6 +100,12 @@ interface KiloHostedRpcApi : RemoteApi<Unit> {
     suspend fun workspaceRepositories(request: HostedWorkspaceRepositoryRequestDto): HostedWorkspaceRepositoryPageDto =
         HostedWorkspaceRepositoryPageDto(
             failure = HostedFailureDto("hosted_workspace_repository_unsupported", "Repository selection is unavailable"),
+        )
+
+    /** Passive saved environment choices for an explicit signed-in account and Cloud scope. */
+    suspend fun workspaceEnvironments(request: HostedWorkspaceEnvironmentRequestDto): HostedWorkspaceEnvironmentPageDto =
+        HostedWorkspaceEnvironmentPageDto(
+            failure = HostedFailureDto("hosted_workspace_environment_unsupported", "Environment selection is unavailable"),
         )
 
     /** Set the authenticated user's personal default workspace profile. */

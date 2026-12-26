@@ -42,9 +42,10 @@ import javax.swing.ScrollPaneConstants
  * Only visible when logged in. Hidden when not logged in or no profile is available.
  * Visibility is controlled entirely by [onEvent] — never set [isVisible] externally.
  */
-internal class SessionAccountOverlay(
+internal class SessionAccountOverlay @JvmOverloads constructor(
     private val select: (String?) -> Unit,
     private val profile: () -> Unit,
+    verticalPadding: Int = UiStyle.Gap.lg(),
 ) : BorderLayoutPanel() {
 
     private val picker = PickerButton().apply {
@@ -77,7 +78,7 @@ internal class SessionAccountOverlay(
         .next(balance)
         .next(profileBtn)
 
-    private val panel = RoundedContentPanel(UiStyle.Gap.lg(), UiStyle.Gap.lg()).apply {
+    private val panel = RoundedContentPanel(verticalPadding, UiStyle.Gap.lg()).apply {
         addToCenter(row)
     }
 

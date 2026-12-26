@@ -41,6 +41,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
     private val rows = linkedMapOf<Long, HostedWorkspaceRepositoryDto>()
     private val selected = linkedMapOf<Long, HostedWorkspaceRepositoryDto>()
     private var restorePending: HostedRepositorySelection? = null
+    private var locked = false
     private val consumed = mutableSetOf<HostedWorkspaceRepositoryRequestDto>()
     private val status = JBLabel()
     private val reset = hoverTextButton(KiloBundle.message("hosted.workspace.repositories.reset")) { clear() }
@@ -51,6 +52,12 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
 
     val blocked: Boolean
         @RequiresEdt get() = selected.isNotEmpty() && integration == null
+
+    val hasSelection: Boolean
+        @RequiresEdt get() = selected.isNotEmpty()
+
+    val visible: Boolean
+        @RequiresEdt get() = scope != null && !locked
 
     @RequiresEdt
     private fun popup(): PickerPopup<HostedWorkspaceRepositoryDto> {
@@ -101,11 +108,11 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
         .filter { it.fullName.contains(query.trim(), ignoreCase = true) }
 
     @RequiresEdt
-    private fun canAdd() = selected.size < LIMIT && integration != null
+    private fun canAdd() = !locked && selected.size < LIMIT && integration != null
 
     @RequiresEdt
     private fun toggle(repo: HostedWorkspaceRepositoryDto) {
-        if (!checkScope() || repo.fullName.equals(scope?.primaryRepo, ignoreCase = true)) return
+        if (locked || !checkScope() || repo.fullName.equals(scope?.primaryRepo, ignoreCase = true)) return
         scope?.let(consumed::add)
         restorePending = null
         if (selected.remove(repo.id) != null) {
@@ -139,14 +146,33 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
         selected.clear()
         restore?.repositories?.filterNot { it.fullName.equals(now?.primaryRepo, ignoreCase = true) }
             ?.forEach { selected[it.id] = it }
-        component.isVisible = now != null
+        syncVisible()
         if (now != null) request(null)
         syncSelection()
         return false
     }
 
     @RequiresEdt
+    fun setLocked(value: Boolean) {
+        if (locked == value) return
+        locked = value
+        if (value) {
+            component.close()
+            restorePending = null
+            scope?.let(consumed::add)
+            val had = selected.isNotEmpty()
+            selected.clear()
+            syncVisible()
+            if (had) syncSelection() else render()
+        } else {
+            syncVisible()
+            render()
+        }
+    }
+
+    @RequiresEdt
     fun selection(): HostedRepositorySelection? {
+        if (locked) return null
         val scope = scope ?: return null
         val pin = integration ?: return null
         if (selected.isEmpty()) return null
@@ -172,6 +198,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
 
     @RequiresEdt
     fun restore(saved: HostedRepositorySelection?) {
+        if (locked) return
         val now = current() ?: return
         if (saved == null || saved.scope != now || now in consumed) return
         if (selected.isNotEmpty() || restoredPin != null) return
@@ -212,7 +239,7 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
 
     @RequiresEdt
     private fun clear() {
-        if (!checkScope()) return
+        if (locked || !checkScope()) return
         scope?.let(consumed::add)
         if (selected.isEmpty()) return
         restorePending = null
@@ -261,6 +288,12 @@ internal class HostedRepositoryPicker @RequiresEdt constructor(
         }
         render()
         changed()
+    }
+
+    @RequiresEdt
+    private fun syncVisible() {
+        component.isVisible = scope != null && !locked
+        component.isEnabled = component.isVisible
     }
 
     @RequiresEdt

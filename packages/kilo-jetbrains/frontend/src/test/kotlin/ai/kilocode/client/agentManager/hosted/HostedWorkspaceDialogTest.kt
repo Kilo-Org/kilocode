@@ -26,6 +26,11 @@ import ai.kilocode.rpc.dto.HostedAgentDto
 import ai.kilocode.rpc.dto.HostedCreateWorkspaceDto
 import ai.kilocode.rpc.dto.HostedFailureDto
 import ai.kilocode.rpc.dto.HostedRepositoryDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRepositoryDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentSelectionDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
 import ai.kilocode.rpc.dto.HostedWorkspaceRepositoryDto
@@ -176,6 +181,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
                 "hosted.workspace.repositories.title",
                 "hosted.workspace.dialog.branch",
                 "hosted.workspace.dialog.profile",
+                "hosted.workspace.dialog.environment",
                 "agentManager.section.label",
             )
             for (key in keys) {
@@ -190,7 +196,10 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             assertTrue(badges().isEnabled)
             assertSame(badges(), labels.single { it.text == KiloBundle.message("hosted.workspace.repositories.title") }.labelFor)
             assertTrue(visible(search()))
-            assertAligned(listOf(repository(), branch(), badges(), profile().parent, section()))
+            assertAligned(listOf(
+                repository(), branch(), badges(), profile().parent,
+                label("hosted.workspace.dialog.environment").labelFor, section(),
+            ))
             val form = repository().parent
             val input = prompt().parent
             val content = input.parent
@@ -434,6 +443,33 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             assertTrue(profile().isVisible && profile().isEnabled)
             assertNull(requireNotNull(dialog).validationForTest())
             assertBannerLayout(progressBanner())
+        }
+    }
+
+    fun `test connection banner and account switcher use the same height`() {
+        signIn()
+        appRpc.fakeProfile = ProfileDto(scope.account, currentOrgId = scope.organizationID)
+        open(
+            load = { profiles },
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+        )
+        waitFor("The connection banner and account switcher did not appear") { edt {
+            visible(progressBanner()) && visible(account())
+        } }
+        edt {
+            val row = bannerRow()
+            row.size = Dimension(maxOf(720, row.preferredSize.width), row.preferredSize.height)
+            layout(row)
+            assertEquals(
+                "The account switcher must match the connection banner height",
+                progressBanner().height,
+                account().height,
+            )
+            assertEquals(
+                "The account switcher must align with the connection banner",
+                javax.swing.SwingUtilities.convertPoint(progressBanner(), 0, 0, row).y,
+                javax.swing.SwingUtilities.convertPoint(account(), 0, 0, row).y,
+            )
         }
     }
 
@@ -1262,7 +1298,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             val row = profile().parent
             row.size = row.preferredSize
             row.doLayout()
-            assertEquals(UiStyle.Gap.pad(), links.x - (profile().x + profile().width))
+            assertEquals(UiStyle.Gap.md(), links.x - (profile().x + profile().width))
         }
     }
 
@@ -1294,6 +1330,34 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         edt { manage().doClick() }
 
         assertEquals(listOf("https://app.kilo.ai/organizations/org-1/cloud?settings=profiles"), urls)
+    }
+
+    fun `test environment settings gear opens personal Cloud environments without submitting`() {
+        val urls = mutableListOf<String>()
+        signIn(org = null)
+        open(browse = { urls.add(it) })
+        ready()
+
+        edt {
+            assertTrue(visible(manageEnvironment()))
+            manageEnvironment().doClick()
+            assertEquals(listOf("https://app.kilo.ai/cloud?settings=environments"), urls)
+            assertEquals("Build cloud feature", prompt().text())
+            assertTrue(okButton().isEnabled)
+            rejected()
+        }
+        assertEmpty(selection.saves)
+    }
+
+    fun `test environment settings gear opens organization Cloud environments for the active organization`() {
+        val urls = mutableListOf<String>()
+        signIn()
+        open(browse = { urls.add(it) })
+        ready()
+
+        edt { manageEnvironment().doClick() }
+
+        assertEquals(listOf("https://app.kilo.ai/organizations/org-1/cloud?settings=environments"), urls)
     }
 
     fun `test use default returns to the personal default`() {
@@ -1865,6 +1929,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
                 "profile-dev",
                 null,
                 HostedRepositorySelection(scope, "installation", listOf(one, two)),
+                HostedEnvironmentSave(scope.account, scope.organizationID, HostedEnvironmentPreference(null)),
             )),
             selection.saves,
         )
@@ -2179,6 +2244,557 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test environment catalog requests the active Personal or organization scope and keeps profiles independent`() {
+        val staging = environment(11, "Staging", 4)
+        for (active in listOf(personal, organization)) {
+            val requests = ConcurrentLinkedQueue<HostedWorkspaceEnvironmentRequestDto>()
+            selection.environment = null
+            selection.environments.clear()
+            selection.saves.clear()
+            signIn(org = active.organizationID)
+            open(environments = {
+                requests.add(it)
+                HostedWorkspaceEnvironmentPageDto(listOf(staging))
+            })
+            ready()
+            waitFor("The environment catalog did not load") {
+                edt { environment().isEnabled && environmentItems() == listOf(staging) }
+            }
+            edt {
+                assertTrue(visible(label("hosted.workspace.dialog.environment")))
+                assertEquals(
+                    listOf(HostedWorkspaceEnvironmentRequestDto(scope.account, active.organizationID, scope.primaryRepo)),
+                    requests.toList(),
+                )
+                assertEquals(
+                    KiloBundle.message("hosted.workspace.dialog.environment.none"),
+                    cell(environment(), requireNotNull(environment().selectedItem)),
+                )
+                assertEquals("Staging", cell(environment(), staging))
+                profile().selectedIndex = 1
+                environment().selectedItem = staging
+            }
+            edt { submit() }
+            val plan = created()
+            assertEquals("profile-dev", plan.profileID)
+            assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), plan.environment)
+            val request = requireNotNull(plan.request(remote, "operation", "message"))
+            assertEquals(
+                HostedCreateWorkspaceDto(
+                    repository = HostedRepositoryDto("github", repo = scope.primaryRepo),
+                    profileID = "profile-dev",
+                    prompt = "Build cloud feature",
+                    agent = HostedAgentDto("build", "kilo/gpt-5", "low"),
+                    operationKey = "operation",
+                    messageID = "message",
+                    environment = HostedWorkspaceEnvironmentSelectionDto(staging.id, 4),
+                    organizationID = active.organizationID,
+                    account = scope.account,
+                    personal = active.organizationID == null,
+                ),
+                request,
+            )
+            edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+            dialog = null
+        }
+    }
+
+    fun `test explicit None and an empty catalog create without an environment selection`() {
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceEnvironmentRequestDto>()
+        signIn()
+        open(environments = {
+            requests.add(it)
+            HostedWorkspaceEnvironmentPageDto()
+        })
+        ready()
+        waitFor("The empty environment catalog did not settle") {
+            edt { environment().isEnabled && environmentItems().isEmpty() }
+        }
+        edt {
+            assertEquals(
+                KiloBundle.message("hosted.workspace.dialog.environment.none"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            submit()
+        }
+        val plan = created()
+        assertNull(plan.environment)
+        val request = requireNotNull(plan.request(remote, "operation", "message"))
+        assertNull(request.environment)
+        assertTrue(request.additionalRepositoryIDs.isEmpty())
+        assertNull(request.integrationID)
+        assertEquals(scope.organizationID, request.organizationID)
+        assertEquals(scope.account, request.account)
+        assertFalse(request.personal)
+        assertEquals(
+            listOf(HostedWorkspaceEnvironmentRequestDto(scope.account, scope.organizationID, scope.primaryRepo)),
+            requests.toList(),
+        )
+    }
+
+    fun `test environment loading keeps create disabled until the catalog resolves`() {
+        val gate = CompletableDeferred<HostedWorkspaceEnvironmentPageDto>()
+        val staging = environment(12, "Staging", 4)
+        signIn()
+        open(environments = { gate.await() })
+        edt { prompt().setText("Create") }
+        waitFor("The environment loading state did not appear") {
+            edt {
+                visible(label("hosted.workspace.dialog.environment")) &&
+                    cell(environment(), requireNotNull(environment().selectedItem)) ==
+                    KiloBundle.message("hosted.workspace.dialog.environment.loading")
+            }
+        }
+        edt {
+            assertFalse(environment().isEnabled)
+            assertFalse(okButton().isEnabled)
+            assertFalse(prompt().isSendEnabled)
+            submit()
+            rejected()
+        }
+        gate.complete(HostedWorkspaceEnvironmentPageDto(listOf(staging)))
+        waitFor("The environment catalog did not resolve") {
+            edt { environment().isEnabled && prompt().isSendEnabled }
+        }
+        edt {
+            assertEquals(listOf(staging), environmentItems())
+            assertTrue(okButton().isEnabled)
+            submit()
+        }
+        val plan = created()
+        assertNull(plan.environment)
+    }
+
+    fun `test environment catalog failure disables create and retry recovers while unsupported stays blocked`() {
+        val staging = environment(13, "Staging", 4)
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            if (calls.incrementAndGet() == 1) {
+                HostedWorkspaceEnvironmentPageDto(
+                    failure = HostedFailureDto("hosted_workspace_environment_catalog_unavailable", "Try again", retryable = true),
+                )
+            } else HostedWorkspaceEnvironmentPageDto(listOf(staging))
+        })
+        edt { prompt().setText("Create") }
+        waitFor("The environment failure did not appear") {
+            edt { visible(label("hosted.workspace.environments.failed")) && !environment().isEnabled }
+        }
+        edt {
+            assertEquals(
+                KiloBundle.message("hosted.workspace.environments.failed"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            assertEquals(
+                KiloBundle.message("hosted.workspace.environments.failed"),
+                requireNotNull(dialog).validationForTest()?.message,
+            )
+            assertFalse(okButton().isEnabled)
+            assertFalse(prompt().isSendEnabled)
+            assertTrue(visible(environmentRetry()))
+            environmentRetry().doClick(0)
+        }
+        waitFor("Environment retry did not recover") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) && prompt().isSendEnabled }
+        }
+        edt {
+            assertNull(requireNotNull(dialog).validationForTest())
+            assertFalse(visible(environmentRetry()))
+            assertTrue(okButton().isEnabled)
+        }
+        assertEquals(2, calls.get())
+        edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+        dialog = null
+
+        signIn()
+        open(environments = {
+            HostedWorkspaceEnvironmentPageDto(
+                failure = HostedFailureDto("hosted_workspace_environment_unsupported", "Unsupported", retryable = false),
+            )
+        })
+        waitFor("The unsupported environment state did not appear") {
+            edt { visible(label("hosted.workspace.environments.unsupported")) && !environment().isEnabled }
+        }
+        edt {
+            assertEquals(
+                KiloBundle.message("hosted.workspace.environments.unsupported"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            assertEquals(
+                KiloBundle.message("hosted.workspace.environments.unsupported"),
+                requireNotNull(dialog).validationForTest()?.message,
+            )
+            assertFalse(visible(environmentRetry()))
+            assertFalse(okButton().isEnabled)
+            submit()
+            rejected()
+        }
+    }
+
+    fun `test environment label and gear align vertically with the picker`() {
+        signIn()
+        open(environments = {
+            HostedWorkspaceEnvironmentPageDto(
+                failure = HostedFailureDto("hosted_workspace_environment_catalog_unavailable", "Try again", retryable = true),
+            )
+        })
+        edt { prompt().setText("Create") }
+        waitFor("The environment failure did not appear") {
+            edt { visible(label("hosted.workspace.environments.failed")) }
+        }
+        edt {
+            val form = repository().parent as javax.swing.JComponent
+            form.size = form.preferredSize
+            layout(form)
+            val combo = environment()
+            val label = label("hosted.workspace.dialog.environment")
+            val gear = manageEnvironment()
+            val message = label("hosted.workspace.environments.failed")
+            fun centerY(component: Component) =
+                javax.swing.SwingUtilities.convertPoint(component, 0, 0, form).y + component.height / 2.0
+            fun left(component: Component) =
+                javax.swing.SwingUtilities.convertPoint(component, 0, 0, form).x
+            assertEquals("Environment label must center on the picker", centerY(combo), centerY(label), 1.0)
+            assertEquals("Environment gear must center on the picker", centerY(combo), centerY(gear), 1.0)
+            assertTrue(
+                "Environment message must sit below the picker",
+                javax.swing.SwingUtilities.convertPoint(message, 0, 0, form).y >=
+                    javax.swing.SwingUtilities.convertPoint(combo, 0, combo.height, form).y,
+            )
+            assertEquals("Environment message must align with the picker", left(combo), left(message))
+        }
+    }
+
+    fun `test switching organization or account cancels stale environment catalog results`() {
+        assertEnvironmentScopeSwitch(scope.copy(organizationID = "org-2"))
+        assertEnvironmentScopeSwitch(scope.copy(account = "other@example.com"))
+    }
+
+    fun `test remembered environments restore per scope remember explicit None and fall back when inaccessible`() {
+        val staging = environment(31, "Staging", 4)
+        val preview = environment(32, "Preview", 7)
+        signIn()
+        selection.environments[scope.account to scope.organizationID] = HostedEnvironmentPreference(
+            HostedWorkspaceEnvironmentSelectionDto(staging.id, staging.configurationRevision),
+        )
+        selection.environments[scope.account to null] = HostedEnvironmentPreference(null)
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging, preview)) })
+        ready()
+        waitFor("The remembered environment did not restore") {
+            edt {
+                environmentItems() == listOf(staging, preview) &&
+                    (environment().selectedItem as? HostedWorkspaceEnvironmentDto)?.id == staging.id
+            }
+        }
+        edt {
+            assertEquals(Triple(remote, scope.account, scope.organizationID), selection.environmentReads.single())
+            submit()
+        }
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), created().environment)
+        assertEquals(
+            HostedEnvironmentSave(scope.account, scope.organizationID, HostedEnvironmentPreference(
+                HostedWorkspaceEnvironmentSelectionDto(staging.id, 4),
+            )),
+            selection.saves.single().environment,
+        )
+        edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+        dialog = null
+
+        signIn(org = null)
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging)) })
+        ready()
+        waitFor("The Personal catalog did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) }
+        }
+        edt {
+            assertEquals(
+                KiloBundle.message("hosted.workspace.dialog.environment.none"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            assertTrue(environment().isEnabled)
+            assertEquals(
+                Triple(remote, scope.account, null),
+                selection.environmentReads.last(),
+            )
+            submit()
+        }
+        val personalPlan = created()
+        assertNull(personalPlan.environment)
+        assertEquals(
+            HostedEnvironmentSave(scope.account, null, HostedEnvironmentPreference(null)),
+            selection.saves.last().environment,
+        )
+        edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+        dialog = null
+
+        signIn()
+        selection.environments[scope.account to scope.organizationID] = HostedEnvironmentPreference(
+            HostedWorkspaceEnvironmentSelectionDto("00000000-0000-4000-8000-000000000099", 3),
+        )
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging)) })
+        ready()
+        waitFor("The inaccessible environment fallback did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) }
+        }
+        edt {
+            assertEquals(
+                KiloBundle.message("hosted.workspace.dialog.environment.none"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            submit()
+        }
+        val fallback = created()
+        assertNull(fallback.environment)
+        assertEquals(
+            HostedEnvironmentSave(scope.account, scope.organizationID, HostedEnvironmentPreference(null)),
+            selection.saves.last().environment,
+        )
+        edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+        dialog = null
+
+        selection.environmentError = IllegalStateException("Preference backend unavailable")
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging)) })
+        ready()
+        waitFor("The preference failure fallback did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) }
+        }
+        edt {
+            assertEquals(
+                KiloBundle.message("hosted.workspace.dialog.environment.none"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            submit()
+        }
+        assertNull(created().environment)
+    }
+
+    fun `test canceling the dialog does not save or change the remembered environment`() {
+        val staging = environment(41, "Staging", 4)
+        signIn()
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging)) })
+        ready()
+        waitFor("The environment catalog did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) }
+        }
+        edt {
+            environment().selectedItem = staging
+            requireNotNull(dialog).doCancelAction()
+        }
+        assertTrue(selection.saves.isEmpty())
+        assertNull(selection.environment)
+    }
+
+    fun `test environments and additional repositories are mutually exclusive in the dialog and request`() {
+        val staging = environment(51, "Staging", 4)
+        val extra = repo(1, "extra")
+        signIn()
+        open(
+            list = { HostedWorkspaceRepositoryPageDto(listOf(extra), "installation") },
+            environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging)) },
+        )
+        ready()
+        waitFor("The environment and repository catalogs did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) && options() == listOf(extra) }
+        }
+        edt {
+            assertTrue(visible(badges()))
+            environment().selectedItem = staging
+        }
+        waitFor("Selecting an environment did not hide additional repositories") {
+            edt { !visible(badges()) && !visible(label("hosted.workspace.repositories.title")) }
+        }
+        edt {
+            assertTrue(environment().isEnabled)
+            assertTrue(okButton().isEnabled)
+            submit()
+        }
+        val first = created()
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), first.environment)
+        assertNull(first.additional)
+        val firstRequest = requireNotNull(first.request(remote, "operation", "message"))
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), firstRequest.environment)
+        assertTrue(firstRequest.additionalRepositoryIDs.isEmpty())
+        assertNull(firstRequest.integrationID)
+        edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+        dialog = null
+        selection.environment = null
+        selection.environments.clear()
+        selection.saves.clear()
+
+        signIn()
+        open(
+            list = { HostedWorkspaceRepositoryPageDto(listOf(extra), "installation") },
+            environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging)) },
+        )
+        ready()
+        waitFor("The catalogs did not reload") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) && options() == listOf(extra) }
+        }
+        edt {
+            toggle(extra)
+            assertEquals(listOf(extra), checked())
+        }
+        waitFor("Selecting additional repositories did not disable environments") {
+            edt { !environment().isEnabled && environment().selectedItem !is HostedWorkspaceEnvironmentDto }
+        }
+        edt {
+            assertTrue(visible(badges()))
+            assertEquals(
+                KiloBundle.message("hosted.workspace.dialog.environment.none"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            submit()
+        }
+        val second = created()
+        assertNull(second.environment)
+        assertEquals(HostedRepositorySelection(scope, "installation", listOf(extra)), second.additional)
+        val secondRequest = requireNotNull(second.request(remote, "operation", "message"))
+        assertNull(secondRequest.environment)
+        assertEquals(listOf(extra.id), secondRequest.additionalRepositoryIDs)
+        assertEquals("installation", secondRequest.integrationID)
+
+        val both = HostedCreatePlan(
+            "Prompt", null, null, "build", "kilo/gpt-5", "low",
+            additional = HostedRepositorySelection(scope, "installation", listOf(extra)),
+            environment = HostedWorkspaceEnvironmentSelectionDto(staging.id, 4),
+            scope = organization,
+        ).request(remote, "operation", "message")!!
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), both.environment)
+        assertTrue(both.additionalRepositoryIDs.isEmpty())
+        assertNull(both.integrationID)
+    }
+
+    fun `test revealing a remembered environment after clearing additional repositories locks the picker`() {
+        val staging = environment(71, "Staging", 4)
+        val extra = repo(1, "extra")
+        val gate = CompletableDeferred<HostedWorkspaceEnvironmentPageDto>()
+        signIn()
+        selection.environment = HostedEnvironmentPreference(
+            HostedWorkspaceEnvironmentSelectionDto(staging.id, staging.configurationRevision),
+        )
+        open(
+            list = { HostedWorkspaceRepositoryPageDto(listOf(extra), "installation") },
+            environments = { gate.await() },
+        )
+        waitFor("The additional repositories did not load while environments were pending") {
+            edt {
+                options() == listOf(extra) &&
+                    cell(environment(), requireNotNull(environment().selectedItem)) ==
+                    KiloBundle.message("hosted.workspace.dialog.environment.loading")
+            }
+        }
+        edt {
+            toggle(extra)
+            assertEquals(listOf(extra), checked())
+            assertTrue(visible(badges()))
+            assertFalse(environment().isEnabled)
+        }
+        gate.complete(HostedWorkspaceEnvironmentPageDto(listOf(staging)))
+        waitFor("The remembered environment did not load while additional repositories were selected") {
+            edt {
+                environmentItems() == listOf(staging) && !environment().isEnabled &&
+                    cell(environment(), requireNotNull(environment().selectedItem)) ==
+                    KiloBundle.message("hosted.workspace.dialog.environment.none")
+            }
+        }
+        edt {
+            assertEquals(listOf(extra), checked())
+            assertTrue(visible(badges()))
+            assertTrue(hasButton("hosted.workspace.repositories.reset"))
+            button("hosted.workspace.repositories.reset").doClick(0)
+        }
+        waitFor("Clearing additional repositories did not lock the picker after restoring the environment") {
+            edt {
+                !visible(badges()) && !visible(label("hosted.workspace.repositories.title")) &&
+                    environment().isEnabled &&
+                    (environment().selectedItem as? HostedWorkspaceEnvironmentDto)?.id == staging.id
+            }
+        }
+        ready()
+        edt {
+            assertEmpty(checked())
+            assertEquals(badge(), summary())
+            submit()
+        }
+        val plan = created()
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), plan.environment)
+        assertNull(plan.additional)
+        val request = requireNotNull(plan.request(remote, "operation", "message"))
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), request.environment)
+        assertTrue(request.additionalRepositoryIDs.isEmpty())
+        assertNull(request.integrationID)
+    }
+
+    fun `test draft restores an accessible environment and falls back to None when it is gone`() {
+        val staging = environment(61, "Staging", 4)
+        val draft = HostedCreatePlan(
+            "Retry cloud work", "retry/branch", "profile-prod", "plan", "kilo/opus", "max",
+            environment = HostedWorkspaceEnvironmentSelectionDto(staging.id, 4),
+            scope = organization,
+        )
+        signIn()
+        open(draft = draft, environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging)) })
+        waitFor("The draft environment did not restore") {
+            edt {
+                prompt().isSendEnabled && environmentItems() == listOf(staging) &&
+                    (environment().selectedItem as? HostedWorkspaceEnvironmentDto)?.id == staging.id
+            }
+        }
+        edt {
+            assertEquals(draft.prompt, prompt().text())
+            assertTrue(selection.environmentReads.isEmpty())
+            submit()
+        }
+        val plan = created()
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), plan.environment)
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4), plan.request(remote, "operation", "message")?.environment)
+        edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+        dialog = null
+
+        signIn()
+        selection.environment = HostedEnvironmentPreference(HostedWorkspaceEnvironmentSelectionDto(staging.id, 4))
+        val missing = draft.copy(environment = HostedWorkspaceEnvironmentSelectionDto("00000000-0000-4000-8000-000000000099", 3))
+        open(draft = missing, environments = { HostedWorkspaceEnvironmentPageDto(listOf(staging)) })
+        waitFor("The missing draft environment did not fall back") {
+            edt {
+                prompt().isSendEnabled && environment().isEnabled && environmentItems() == listOf(staging)
+            }
+        }
+        edt {
+            assertEquals(
+                KiloBundle.message("hosted.workspace.dialog.environment.none"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            assertTrue(selection.environmentReads.isEmpty())
+            submit()
+        }
+        val fallback = created()
+        assertNull(fallback.environment)
+        assertNull(fallback.request(remote, "operation", "message")?.environment)
+    }
+
+    fun `test non GitHub remotes keep the existing flow without an environment request`() {
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceEnvironmentRequestDto>()
+        val gitlab = "https://gitlab.com/kilo-org/kilocode.git"
+        signIn()
+        open(remote = gitlab, environments = {
+            requests.add(it)
+            error("Unexpected environment request: $it")
+        })
+        ready()
+        edt {
+            assertFalse(visible(label("hosted.workspace.dialog.environment")))
+            assertEquals("kilocode", repository().text)
+            submit()
+        }
+        val plan = created()
+        assertNull(plan.environment)
+        assertTrue(requests.isEmpty())
+        val request = requireNotNull(plan.request(gitlab, "operation", "message"))
+        assertNull(request.environment)
+        assertEquals("gitlab", request.repository.type)
+    }
+
     private fun draft() = HostedCreatePlan(
         "Retry cloud work", "retry/branch", "profile-prod", "plan", "kilo/opus", "max",
         additional = HostedRepositorySelection(scope, "saved-installation", listOf(repo(1, "saved"))),
@@ -2186,6 +2802,76 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
     )
 
     private fun repo(id: Long, name: String) = HostedWorkspaceRepositoryDto(id, "kilo-org/$name", isPrivate = true)
+
+    private fun environment(id: Int, name: String, revision: Long) = HostedWorkspaceEnvironmentDto(
+        id = "00000000-0000-4000-8000-${id.toString().padStart(12, '0')}",
+        name = name,
+        description = "Setup for $name",
+        configurationRevision = revision,
+        repositories = listOf(HostedWorkspaceEnvironmentRepositoryDto("github", scope.primaryRepo)),
+    )
+
+    private fun assertEnvironmentScopeSwitch(next: HostedWorkspaceRepositoryRequestDto) {
+        val stale = environment(21, "Stale", 1)
+        val current = environment(22, "Current", 2)
+        val old = HostedWorkspaceEnvironmentRequestDto(scope.account, scope.organizationID, scope.primaryRepo)
+        val target = HostedWorkspaceEnvironmentRequestDto(next.account, next.organizationID, next.primaryRepo)
+        val gate = CompletableDeferred<HostedWorkspaceEnvironmentPageDto>()
+        val returned = CompletableDeferred<Unit>()
+        val job = AtomicReference<Job>()
+        val requests = ConcurrentLinkedQueue<HostedWorkspaceEnvironmentRequestDto>()
+        signIn()
+        open(
+            list = { HostedWorkspaceRepositoryPageDto(integrationID = "installation") },
+            environments = { request ->
+                requests.add(request)
+                when (request) {
+                    target -> HostedWorkspaceEnvironmentPageDto(listOf(current))
+                    old -> {
+                        withContext(NonCancellable) {
+                            job.set(currentCoroutineContext()[Job])
+                            gate.await()
+                        }.also { returned.complete(Unit) }
+                        HostedWorkspaceEnvironmentPageDto(listOf(stale))
+                    }
+                    else -> error("Unexpected environment request: $request")
+                }
+            },
+        )
+        edt { prompt().setText("Build cloud feature") }
+        waitFor("The old environment catalog did not start loading") {
+            edt {
+                cell(environment(), requireNotNull(environment().selectedItem)) ==
+                    KiloBundle.message("hosted.workspace.dialog.environment.loading")
+            }
+        }
+        assertTrue("The old environment load did not start", coroutines.pumpUntil { job.get() != null })
+        signIn(org = next.organizationID, email = next.account)
+        waitFor("The new environment catalog did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(current) && prompt().isSendEnabled }
+        }
+        gate.complete(HostedWorkspaceEnvironmentPageDto(listOf(stale)))
+        assertTrue("The stale environment request did not finish", coroutines.pumpUntil { job.get().isCompleted })
+        assertTrue("The cancelled environment load did not return its stale response", returned.isCompleted)
+        coroutines.drain()
+        edt {
+            assertEquals(listOf(current), environmentItems())
+            assertEquals(
+                KiloBundle.message("hosted.workspace.dialog.environment.none"),
+                cell(environment(), requireNotNull(environment().selectedItem)),
+            )
+            assertEquals("kilocode", repository().text)
+            assertTrue(okButton().isEnabled)
+            submit()
+        }
+        val plan = created()
+        assertEquals(next.account, plan.scope?.account)
+        assertEquals(next.organizationID, plan.scope?.organizationID)
+        assertNull(plan.environment)
+        assertEquals(listOf(old, target), requests.toList())
+        edt { Disposer.dispose(requireNotNull(dialog).disposable) }
+        dialog = null
+    }
 
     private fun signIn(org: String? = scope.organizationID, email: String = scope.account) {
         app._state.value = app.state.value.copy(profile = ProfileDto(email = email, currentOrgId = org))
@@ -2207,13 +2893,16 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             error("Unexpected repository request: $it")
         },
         browse: (String) -> Unit = { error("Unexpected browser navigation: $it") },
+        environments: suspend (HostedWorkspaceEnvironmentRequestDto) -> HostedWorkspaceEnvironmentPageDto = {
+            HostedWorkspaceEnvironmentPageDto()
+        },
         remote: String? = this.remote,
     ) {
         dialog = edt {
             HostedWorkspaceDialog(
                 JBPanel<Nothing>(), project, "/test", remote,
                 branch, app, workspaces, load ?: { profiles }, selection,
-                sections, section, draft, list, browse,
+                sections, section, draft, list, browse, environments,
             )
         }
         if (load == null) {
@@ -2280,7 +2969,19 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
     private fun picker() = AdditionalRepositoryPopup(popup())
 
     private fun profile(): ComboBox<*> =
-        controls().filterIsInstance<ComboBox<*>>().single { it !== section() && it.getItemAt(0) !is String }
+        descendants(label("hosted.workspace.dialog.profile").labelFor).filterIsInstance<ComboBox<*>>().single()
+
+    private fun environment(): ComboBox<*> =
+        descendants(label("hosted.workspace.dialog.environment").labelFor).filterIsInstance<ComboBox<*>>().single()
+
+    @RequiresEdt
+    private fun environmentItems(): List<HostedWorkspaceEnvironmentDto> =
+        (0 until environment().itemCount).mapNotNull { environment().getItemAt(it) as? HostedWorkspaceEnvironmentDto }
+
+    @RequiresEdt
+    private fun environmentRetry(): JButton =
+        descendants(label("hosted.workspace.dialog.environment").labelFor).filterIsInstance<JButton>()
+            .single { it.text == KiloBundle.message("common.retry") }
 
     private fun section(): ComboBox<*> = controls().filterIsInstance<JLabel>()
         .single { it.text == KiloBundle.message("agentManager.section.label") }.labelFor as ComboBox<*>
@@ -2326,8 +3027,12 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
     )
 
     @RequiresEdt
-    private fun manage(): HyperlinkLabel = controls().filterIsInstance<HyperlinkLabel>()
-        .single { it.text == KiloBundle.message("hosted.workspace.dialog.profile.manage") }
+    private fun manage(): HoverIcon = controls().filterIsInstance<HoverIcon>()
+        .single { it.toolTipText == KiloBundle.message("hosted.workspace.dialog.profile.manage") }
+
+    @RequiresEdt
+    private fun manageEnvironment(): HoverIcon = controls().filterIsInstance<HoverIcon>()
+        .single { it.toolTipText == KiloBundle.message("hosted.workspace.dialog.environment.manage") }
 
     @RequiresEdt
     private fun search() = picker().search
@@ -2400,9 +3105,11 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         picker.enter()
     }
 
+    private fun cell(item: Any, index: Int): String = cell(profile(), item, index)
+
     @Suppress("UNCHECKED_CAST")
-    private fun cell(item: Any, index: Int): String {
-        val renderer = profile().renderer as javax.swing.ListCellRenderer<Any>
+    private fun cell(combo: ComboBox<*>, item: Any, index: Int = -1): String {
+        val renderer = combo.renderer as javax.swing.ListCellRenderer<Any>
         val component = renderer.getListCellRendererComponent(JList<Any>(), item, index, false, false)
         return (component as JLabel).text
     }
