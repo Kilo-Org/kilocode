@@ -41,9 +41,10 @@ Web and mobile session screens track the session and the message on screen, so y
 
 You can share a session with anyone via a link. A shared page:
 
-1. Shows who shared it, the session title, and a short preview of the conversation
-2. Provides safe “open in editor” or CLI actions so collaborators can try your session themselves
-3. Lives at a URL like `/s/SHARE_TOKEN` and is visible to anyone with the link
+1. Shows the full read-only conversation transcript, along with the sharer, session title, repository, branch, and creation date
+2. Rewrites private Cloud Agent workspace paths to a public workspace path in the shared copy
+3. Provides safe “open in editor” or CLI actions so collaborators can try your session themselves
+4. Lives at a URL like `/s/SHARE_TOKEN` and is visible to anyone with the link
 
 When you create a link, choose how long it lasts: **1 hour**, **1 day**, **7 days**, **30 days**, or **Never expires**. New links default to 7 days.
 
