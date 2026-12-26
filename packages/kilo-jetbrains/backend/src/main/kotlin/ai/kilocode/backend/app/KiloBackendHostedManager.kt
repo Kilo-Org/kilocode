@@ -1211,15 +1211,15 @@ class KiloBackendHostedManager(
                 },
             ) { type, data ->
                 if (attachments[attachment.session] !== attachment) return@stream
-                val obj = json.parseToJsonElement(data) as? JsonObject
-                val payload = obj?.get("payload") as? JsonObject ?: obj
-                val kind = payload?.string("type") ?: type ?: KiloCliDataParser.extractEventType(data)
+                val obj = json.parseToJsonElement(data) as? JsonObject ?: return@stream
+                val payload = obj["payload"] as? JsonObject ?: obj
+                val kind = hostedEventType(payload, type) ?: return@stream
                 if (kind == "kilo.native.resnapshot") {
                     state.snapshot = true
                     throw Resnapshot()
                 }
                 if (kind == "kilo.native.fence") {
-                    val props = payload?.get("properties") as? JsonObject
+                    val props = payload["properties"] as? JsonObject
                     if (state.snapshot && (props?.get("snapshotComplete") as? JsonPrimitive)?.contentOrNull == "true") {
                         state.generation = (props["generation"] as? JsonPrimitive)?.contentOrNull
                         refresh(attachment)
@@ -1236,10 +1236,9 @@ class KiloBackendHostedManager(
                     runCatching {
                         // A per-session feed must never carry another session's transcript; the
                         // composite rewrite in HostedEventMapper would otherwise relabel it.
-                        val frame = obj?.let { (it["payload"] as? JsonObject) ?: it }
-                        val frameSession = (frame?.get("properties") as? JsonObject)?.get("sessionID")?.jsonPrimitive?.contentOrNull
+                        val frameSession = (payload["properties"] as? JsonObject)?.get("sessionID")?.jsonPrimitive?.contentOrNull
                         if (frameSession != null && frameSession != attachment.native) emptyList()
-                        else projector.project(kind, obj ?: JsonObject(emptyMap()), replay = state.snapshot)
+                        else projector.project(kind, obj, replay = state.snapshot)
                     }.getOrElse {
                         log.warn("hosted conversation projection failed kind=$kind message=${it.message}")
                         emptyList()

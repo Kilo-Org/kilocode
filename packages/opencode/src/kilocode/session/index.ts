@@ -38,7 +38,7 @@ export namespace KiloSession {
   export const publishTurnOpen = (input: { sessionID: SessionID }) =>
     Effect.promise(() => Bus.publish(Instance.current, Event.TurnOpen, input))
 
-  export const publishTurnClose = (input: { sessionID: SessionID; parentID?: SessionID; reason: CloseReason }) =>
+  export const publishTurnClose = (input: Schema.Schema.Type<typeof Event.TurnClose.properties>) =>
     Effect.promise(() => Bus.publish(Instance.current, Event.TurnClose, input))
 
   // FIFO snapshot of the per-session waiting list.

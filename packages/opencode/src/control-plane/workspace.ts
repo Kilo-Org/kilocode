@@ -25,6 +25,7 @@ import { Session } from "@/session/session"
 import { SessionPrompt } from "@/session/prompt"
 import { SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionID } from "@/session/schema"
+import { KiloSessionClose } from "@/kilocode/session/close" // kilocode_change
 import { NotFoundError } from "@/storage/storage"
 import { errorData } from "@/util/error"
 import { waitEvent } from "./util"
@@ -395,6 +396,7 @@ const layer = Layer.effect(
           yield* parseSSE(stream, (evt) =>
             Effect.gen(function* () {
               if (!evt || typeof evt !== "object" || !("payload" in evt)) return
+              if (!evt.payload || typeof evt.payload !== "object") return // kilocode_change - a null payload must not stop the stream
               const payload = evt.payload as { type?: string; syncEvent?: EventV2.SerializedEvent }
               if (payload.type === "server.heartbeat") return
 
@@ -413,11 +415,13 @@ const layer = Layer.effect(
 
               try {
                 const event = evt as { directory?: string; project?: string; payload: unknown }
+                const payload = KiloSessionClose.relay(event.payload) // kilocode_change - normalize relayed closes
+                if (payload === undefined) return // kilocode_change
                 GlobalBus.emit("event", {
                   directory: event.directory,
                   project: event.project,
                   workspace: space.id,
-                  payload: event.payload,
+                  payload, // kilocode_change
                 })
               } catch (error) {
                 yield* Effect.logWarning("failed to emit global event", {
