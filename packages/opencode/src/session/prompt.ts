@@ -159,14 +159,14 @@ export interface Interface {
   readonly prompt: (
     input: PromptInput,
     prior?: KiloSessionControl.Ticket,
-  ) => Effect.Effect<SessionV1.WithParts, Image.Error | AccountContextError>
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | AccountContextError | Session.BusyError>
   readonly loop: (
     input: LoopInput,
     prior?: KiloSessionControl.Ticket,
-  ) => Effect.Effect<SessionV1.WithParts, AccountContextError>
+  ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | AccountContextError>
   // kilocode_change end
   readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError | AccountContextError> // kilocode_change
-  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error | Error>
+  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error | Error | Session.BusyError> // kilocode_change
   readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
 }
 
@@ -1504,7 +1504,7 @@ export const layer = Layer.effect(
       input: PromptInput,
       prior?: KiloSessionControl.Ticket,
       force?: boolean,
-    ) => Effect.Effect<SessionV1.WithParts, Image.Error | AccountContextError> = Effect.fn("SessionPrompt.prompt")(
+    ) => Effect.Effect<SessionV1.WithParts, Image.Error | AccountContextError | Session.BusyError> = Effect.fn("SessionPrompt.prompt")(
       function* (input: PromptInput, prior?: KiloSessionControl.Ticket, force?: boolean) {
         const before = prior ?? (yield* checkpoint(input.sessionID))
         yield* sessions.admit(input.sessionID)
@@ -2081,7 +2081,7 @@ export const layer = Layer.effect(
       input: LoopInput,
       prior?: KiloSessionControl.Ticket,
       resume?: boolean,
-    ) => Effect.Effect<MessageV2.WithParts, NotFoundError | AccountContextError> = Effect.fn("SessionPrompt.loop")(
+    ) => Effect.Effect<MessageV2.WithParts, NotFoundError | AccountContextError | Session.BusyError> = Effect.fn("SessionPrompt.loop")(
       function* (input: LoopInput, prior?: KiloSessionControl.Ticket, resume = true) {
         // Capture cancellation before admission without unpausing a denied session.
         const before = prior ?? (yield* checkpoint(input.sessionID))
