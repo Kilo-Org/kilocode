@@ -17,7 +17,7 @@ Existing supported v1 keys in `kilo.json(c)` continue to load automatically with
 
 ## File locations and precedence
 
-Kilo reads JSON or JSONC (JSONC supports comments and trailing commas). For ordinary settings, `kilo.jsonc` wins over `kilo.json` in every directory Kilo reads, including global and project directory roots, `.kilo/`, and the managed system directory.
+Kilo reads JSON or JSONC (JSONC supports comments and trailing commas). For ordinary settings, `kilo.jsonc` wins over `kilo.json` in the global and project directory roots and in `.kilo/` and `.kilocode/` directories. In the managed system directory, Kilo loads `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, and `opencode.json` in that order, so `kilo.json` overrides `kilo.jsonc`.
 
 For ordinary settings, later sources override earlier ones. The local sources are listed from lowest to highest precedence:
 
