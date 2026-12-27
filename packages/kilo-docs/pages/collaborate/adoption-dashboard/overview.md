@@ -23,7 +23,7 @@ This dashboard is designed for **team leads, engineering managers, and executive
 1. Navigate to [app.kilo.ai](https://app.kilo.ai) and sign in
 2. Select your organization
 3. Click the **Usage** tab in the dashboard navigation
-4. The AI Adoption Score card appears at the top of the usage view
+4. For **Enterprise** organizations, select the **Overview** tab on the Usage page. The AI Adoption Score card appears at the top of the Overview tab.
 
 ## Dashboard Overview
 
