@@ -524,7 +524,7 @@ The app does not offer KiloClaw trigger targets, the sandbox allocation picker, 
 
 ## Notifications
 
-Agent notifications arrive as two kinds: **Needs input** and **Agent progress**. Open **Profile > Preferences > Notifications** to choose notification categories, preview how each notification looks, review notification history, and manage spend alerts. Your device's own notification settings still control OS-level permission and Do Not Disturb.
+Agent session notifications arrive as two kinds: **Needs input** and **Agent progress**. Open **Profile > Preferences > Notifications** to choose notification categories, preview how each notification looks, review notification history, and manage spend alerts. Your device's own notification settings still control OS-level permission and Do Not Disturb.
 
 Each notification category has its own switch, including **Needs input**, **Agent progress**, **Agent briefs**, **Security Agent**, and **Spend alerts**. The previews show how each notification style appears before you save changes, and the **Spend alerts** switch stays in sync with the spend view. **Notification history** lists recent notifications and lets you open the related screen.
 
