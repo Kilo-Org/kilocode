@@ -16,7 +16,18 @@ Custom Instructions define specific Extension behaviors, preferences, and constr
 
 The extension provides multiple layers of instruction configuration — from per-agent prompts in the Settings UI to auto-discovered files in your project and global config.
 
+{% /tab %}
+{% tab label="CLI" %}
+
+The CLI provides multiple layers of instruction configuration — from per-agent prompts in agent definition files to auto-discovered files in your project and global config.
+
+{% /tab %}
+{% /tabs %}
+
 ## Per-Agent Prompts
+
+{% tabs %}
+{% tab label="VSCode" %}
 
 Each agent can have its own custom prompt configured through the settings UI:
 
@@ -25,59 +36,8 @@ Each agent can have its own custom prompt configured through the settings UI:
 3. Enter your instructions in the markdown text area under the agent's `prompt` field
 4. Save your changes
 
-These prompts are injected into the agent's system prompt and apply across all sessions using that agent.
-
-## Instruction Files
-
-Kilo automatically discovers instruction files at your project root and in parent directories (via `findUp`). The following filenames are recognized:
-
-- **`AGENTS.md`** — The primary instruction file for Kilo
-- **`CLAUDE.md`** — Also supported for compatibility
-- **`CONTEXT.md`** — Additional project context
-
-Place any of these files at your project root to provide project-wide instructions to the agent.
-
-### Global Instructions
-
-For instructions that apply across all your projects, place an `AGENTS.md` file in your global config directory:
-
-- **Kilo:** `~/.config/kilo/AGENTS.md`
-- **Claude-compatible:** `~/.claude/CLAUDE.md`, until [Claude Code Migration](/docs/getting-started/settings#claude-code-migration) has been attempted. Migration ends this global fallback; project-level `CLAUDE.md` files keep working.
-
-Project-level instructions are loaded before global instructions and apply to every session.
-
-### Per-Directory Instructions
-
-You can place `AGENTS.md` files in any subdirectory of your project. These are loaded dynamically — when the agent's Read tool accesses a file in that directory, the corresponding `AGENTS.md` is discovered and its contents are injected into the conversation as `<system-reminder>` tags.
-
-This is useful for providing context-specific guidance for different parts of a monorepo or project. The subdirectory file does not need to duplicate root-level instructions; it supplements them for tasks within that directory.
-
-## Additional Instruction Sources
-
-The `instructions` key in `kilo.jsonc` accepts an array of paths, globs, or URLs pointing to additional instruction files. You can manage these in **Settings → Agent Behaviour → Rules** subtab.
-
-```yaml
-# Examples of instruction sources
-instructions:
-  - ./docs/coding-standards.md
-  - ./teams/frontend-rules.md
-  - https://example.com/team-instructions.md
-```
-
-{% callout type="info" title="URL-Based Instructions" %}
-URL-based instruction sources are fetched at session start with a 5-second timeout. If the URL is unreachable, the instruction source is silently skipped.
-{% /callout %}
-
-## Legacy `.kilocoderules` Support
-
-If your project contains `.kilocoderules` files from the VSCode extension, these are still loaded via auto-migration. However, migrating to `AGENTS.md` is recommended for new projects.
-
 {% /tab %}
 {% tab label="CLI" %}
-
-The CLI provides multiple layers of instruction configuration — from per-agent prompts in agent definition files to auto-discovered files in your project and global config.
-
-## Per-Agent Prompts
 
 Each agent can have its own custom prompt defined in its `.md` file (the markdown body) or via the `agent.<name>.prompt` key in `kilo.jsonc`:
 
@@ -102,6 +62,9 @@ description: Python specialist
 You are a Python specialist. Follow PEP8 strictly.
 ```
 
+{% /tab %}
+{% /tabs %}
+
 These prompts are injected into the agent's system prompt and apply across all sessions using that agent.
 
 ## Instruction Files
@@ -131,7 +94,25 @@ This is useful for providing context-specific guidance for different parts of a 
 
 ## Additional Instruction Sources
 
-The `instructions` key in `kilo.jsonc` accepts an array of paths, globs, or URLs pointing to additional instruction files. Configure these in your `kilo.jsonc`:
+The `instructions` key in `kilo.jsonc` accepts an array of paths, globs, or URLs pointing to additional instruction files.
+
+{% tabs %}
+{% tab label="VSCode" %}
+
+You can manage these in **Settings → Agent Behaviour → Rules** subtab.
+
+```yaml
+# Examples of instruction sources
+instructions:
+  - ./docs/coding-standards.md
+  - ./teams/frontend-rules.md
+  - https://example.com/team-instructions.md
+```
+
+{% /tab %}
+{% tab label="CLI" %}
+
+Configure these in your `kilo.jsonc`:
 
 ```jsonc
 // kilo.jsonc
@@ -144,6 +125,9 @@ The `instructions` key in `kilo.jsonc` accepts an array of paths, globs, or URLs
 }
 ```
 
+{% /tab %}
+{% /tabs %}
+
 {% callout type="info" title="URL-Based Instructions" %}
 URL-based instruction sources are fetched at session start with a 5-second timeout. If the URL is unreachable, the instruction source is silently skipped.
 {% /callout %}
@@ -151,9 +135,6 @@ URL-based instruction sources are fetched at session start with a 5-second timeo
 ## Legacy `.kilocoderules` Support
 
 If your project contains `.kilocoderules` files from the VSCode extension, these are still loaded via auto-migration. However, migrating to `AGENTS.md` is recommended for new projects.
-
-{% /tab %}
-{% /tabs %}
 
 ## Related Features
 

@@ -28,45 +28,6 @@ Kilo Code supports two types of custom rules:
 
 ## Rule Location
 
-{% tabs %}
-{% tab label="VSCode" %}
-
-### Project Rules
-
-Project rules are configured via the `instructions` key in your project's `kilo.jsonc` file. You can edit this file directly or use the **Settings** webview to manage the `instructions` configuration. Each entry points to a file path or glob pattern:
-
-```jsonc
-// kilo.jsonc
-{
-  "instructions": [".kilo/rules/formatting.md", ".kilo/rules/*.md"],
-}
-```
-
-You can also place rule files in the **`.kilo/`** directory structure:
-
-```
-project/
-├── .kilo/
-│   ├── rules/
-│   │   ├── formatting.md
-│   │   ├── restricted_files.md
-│   │   └── naming_conventions.md
-├── kilo.json
-├── src/
-└── ...
-```
-
-### Global Rules
-
-Global rules are configured via the `instructions` key in your global `kilo.jsonc` config file (typically at `~/.config/kilo/kilo.jsonc`).
-
-{% callout type="note" title="Migration" %}
-The extension is backward compatible with `.kilocode/rules/` directories. Existing rules will continue to work, but migrating to `kilo.jsonc` is recommended.
-{% /callout %}
-
-{% /tab %}
-{% tab label="CLI" %}
-
 ### Project Rules
 
 Project rules are configured via the `instructions` key in your project's `kilo.jsonc` file. Each entry points to a file path or glob pattern:
@@ -78,6 +39,19 @@ Project rules are configured via the `instructions` key in your project's `kilo.
 }
 ```
 
+{% tabs %}
+{% tab label="VSCode" %}
+
+You can edit this file directly or use the **Settings** webview to manage the `instructions` configuration.
+
+{% /tab %}
+{% tab label="CLI" %}
+
+You can edit this file directly.
+
+{% /tab %}
+{% /tabs %}
+
 You can also place rule files in the **`.kilo/`** directory structure:
 
 ```
@@ -95,6 +69,16 @@ project/
 ### Global Rules
 
 Global rules are configured via the `instructions` key in your global `kilo.jsonc` config file (typically at `~/.config/kilo/kilo.jsonc`).
+
+{% tabs %}
+{% tab label="VSCode" %}
+
+{% callout type="note" title="Migration" %}
+The extension is backward compatible with `.kilocode/rules/` directories. Existing rules will continue to work, but migrating to `kilo.jsonc` is recommended.
+{% /callout %}
+
+{% /tab %}
+{% tab label="CLI" %}
 
 {% callout type="note" title="Migration" %}
 The CLI is backward compatible with `.kilocode/rules/` directories. Existing rules will continue to work, but migrating to `kilo.jsonc` is recommended.
@@ -110,26 +94,14 @@ The CLI is backward compatible with `.kilocode/rules/` directories. Existing rul
 
 Rules are managed by editing the `instructions` array in your `kilo.jsonc` config file. You can also use the **Settings** webview in VS Code to edit the configuration.
 
-- **Add a rule**: Add a file path or glob pattern to the `instructions` array
-- **Remove a rule**: Remove the entry from the array
-- **Disable a rule temporarily**: Comment out the line in `kilo.jsonc` (JSONC supports `//` comments)
-
-```jsonc
-// kilo.jsonc
-{
-  "instructions": [
-    ".kilo/rules/formatting.md",
-    // ".kilo/rules/experimental.md"  -- temporarily disabled
-    ".kilo/rules/naming_conventions.md",
-  ],
-}
-```
-
 {% /tab %}
 {% tab label="CLI" %}
 
 Rules are managed by editing the `instructions` array in your `kilo.jsonc` config file directly.
 
+{% /tab %}
+{% /tabs %}
+
 - **Add a rule**: Add a file path or glob pattern to the `instructions` array
 - **Remove a rule**: Remove the entry from the array
 - **Disable a rule temporarily**: Comment out the line in `kilo.jsonc` (JSONC supports `//` comments)
@@ -145,14 +117,8 @@ Rules are managed by editing the `instructions` array in your `kilo.jsonc` confi
 }
 ```
 
-{% /tab %}
-{% /tabs %}
-
 ## Rule Loading Order
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 Rules are loaded in the order they appear in the `instructions` array in `kilo.jsonc`:
 
 1. **Global instructions** from the global `kilo.jsonc` config
@@ -163,28 +129,8 @@ Files matched by glob patterns are loaded in filesystem order. Project-level ins
 {% callout type="note" title="Backward Compatibility" %}
 If `.kilocode/rules/` directories exist in your project, their contents are automatically included for backward compatibility. To fully migrate, move your rule files and reference them in `kilo.jsonc`.
 {% /callout %}
-
-{% /tab %}
-{% tab label="CLI" %}
-
-Rules are loaded in the order they appear in the `instructions` array in `kilo.jsonc`:
-
-1. **Global instructions** from the global `kilo.jsonc` config
-2. **Project instructions** from the project's `kilo.jsonc`
-
-Files matched by glob patterns are loaded in filesystem order. Project-level instructions take precedence over global instructions for conflicting directives.
-
-{% callout type="note" title="Backward Compatibility" %}
-If `.kilocode/rules/` directories exist in your project, their contents are automatically included for backward compatibility. To fully migrate, move your rule files and reference them in `kilo.jsonc`.
-{% /callout %}
-
-{% /tab %}
-{% /tabs %}
 
 ## Creating Custom Rules
-
-{% tabs %}
-{% tab label="VSCode" %}
 
 ### Using the Settings UI or Config File
 
@@ -200,29 +146,7 @@ If `.kilocode/rules/` directories exist in your project, their contents are auto
 }
 ```
 
-Rules are applied on the next interaction. You can also edit `kilo.jsonc` through the **Settings** webview in VS Code.
-
-{% /tab %}
-{% tab label="CLI" %}
-
-### Using the Config File
-
-1. Create a `kilo.jsonc` file in your project root (if it doesn't exist)
-2. Create a `.kilo/rules/` directory (or any directory you prefer)
-3. Write your rule as a Markdown file in that directory
-4. Add the file path or a glob pattern to the `instructions` array in `kilo.jsonc`
-
-```jsonc
-// kilo.jsonc
-{
-  "instructions": [".kilo/rules/my-new-rule.md"],
-}
-```
-
-Rules are applied on the next interaction.
-
-{% /tab %}
-{% /tabs %}
+Rules are applied on the next interaction. In the VS Code extension, you can also edit `kilo.jsonc` through the **Settings** webview.
 
 ## Example Rules
 
@@ -293,26 +217,11 @@ Custom rules can be applied to a wide variety of scenarios:
 
 ## Troubleshooting
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 If your rules aren't being followed:
 
 1. **Check the `instructions` array** in your config to ensure the file path is correct.
 2. **Verify Markdown formatting**: Ensure the file is valid Markdown.
 3. **Restart the session**: Start a new chat session to pick up config changes.
-
-{% /tab %}
-{% tab label="CLI" %}
-
-If your rules aren't being followed:
-
-1. **Check the `instructions` array** in your config to ensure the file path is correct.
-2. **Verify Markdown formatting**: Ensure the file is valid Markdown.
-3. **Restart the session**: Start a new chat session to pick up config changes.
-
-{% /tab %}
-{% /tabs %}
 
 ## Related Features
 

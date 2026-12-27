@@ -31,10 +31,10 @@ This enables natural language queries like "user authentication logic" or "datab
 
 ## Setup
 
+### Configure indexing
+
 {% tabs %}
 {% tab label="VSCode" %}
-
-### Configure indexing
 
 1. Open Kilo Code **Settings** → **Indexing**, or click the indexing indicator at the bottom of the prompt input panel.
 2. Choose **Global** under **Configuration scope** and turn on **Enable globally** to index every workspace, or choose **Local** and turn on **Enable for this project** to index only the current workspace. Both toggles are off until explicitly enabled.
@@ -59,53 +59,8 @@ You can also edit the `indexing` section in `kilo.jsonc` directly:
 }
 ```
 
-To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticates through your Kilo account and requires no provider-specific credentials:
-
-```json
-{
-  "indexing": {
-    "enabled": true,
-    "provider": "kilo"
-  }
-}
-```
-
-### Embedding providers
-
-| Provider | How to use | Notes |
-|---|---|---|
-| **Kilo** | Kilo account sign-in | Built-in hosted provider. No provider-specific fields or vector dimension are prompted. Selected by default when signed in to Kilo and no other provider is configured. |
-| **OpenAI** | API key | Default model: `text-embedding-3-small`. `text-embedding-3-large` for higher accuracy. |
-| **Ollama** | Local base URL | No API costs. Runs fully offline. |
-| **OpenAI-Compatible** | Base URL + optional API key | For self-hosted or third-party OpenAI-compatible endpoints, including unauthenticated local servers. |
-| **Gemini** | Google AI API key | Supports `gemini-embedding-001` and other Gemini embedding models. |
-| **Mistral** | API key from [Mistral Studio](https://console.mistral.ai/api-keys/) | Use a standard Studio API key, as described on the [Mistral provider page](/docs/ai-providers/mistral#getting-an-api-key). |
-| **Vercel AI Gateway** | API key | Routes requests through [Vercel AI Gateway](https://vercel.com/docs/ai-gateway). |
-| **AWS Bedrock** | AWS region + profile | Uses the AWS SDK credential chain. |
-| **OpenRouter** | API key (optional specific provider) | Routes through [OpenRouter](https://openrouter.ai/). |
-| **Voyage** | API key | Voyage `voyage-code-3` is tuned for code. |
-
-### Vector stores
-
-- **LanceDB** (default). Embedded and file-based, with no server to run. Stores data under your Kilo data directory by default.
-- **Qdrant**. External server recommended for team deployments and larger codebases. See [Setting Up Qdrant](#setting-up-qdrant).
-
-{% callout type="warning" title="Intel Macs" %}
-LanceDB does not support Intel Macs. Select **Qdrant** and configure a Qdrant server instead.
-{% /callout %}
-
-{% callout type="tip" %}
-For a fully local, zero-cost setup, combine **Ollama** (embeddings) with **LanceDB** (vector store — no separate server needed).
-{% /callout %}
-
-### Status indicator
-
-The prompt input panel shows a compact indexing status indicator that reflects the current state (Standby / In Progress / Complete / Error) along with progress when scanning or embedding.
-
 {% /tab %}
 {% tab label="CLI" %}
-
-### Configure indexing
 
 The `/indexing` command (and aliases `/index`, `/embedding`) is available when the indexing plugin is installed. Indexing remains disabled until it is enabled globally or for the current project.
 
@@ -151,7 +106,10 @@ You can also edit the `indexing` section directly. This is the full shape of the
 }
 ```
 
-To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticates through your Kilo account and needs no provider-specific credentials:
+{% /tab %}
+{% /tabs %}
+
+To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticates through your Kilo account and requires no provider-specific credentials:
 
 ```json
 {
@@ -163,6 +121,25 @@ To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticat
 ```
 
 ### Embedding providers
+
+{% tabs %}
+{% tab label="VSCode" %}
+
+| Provider | How to use | Notes |
+|---|---|---|
+| **Kilo** | Kilo account sign-in | Built-in hosted provider. No provider-specific fields or vector dimension are prompted. Selected by default when signed in to Kilo and no other provider is configured. |
+| **OpenAI** | API key | Default model: `text-embedding-3-small`. `text-embedding-3-large` for higher accuracy. |
+| **Ollama** | Local base URL | No API costs. Runs fully offline. |
+| **OpenAI-Compatible** | Base URL + optional API key | For self-hosted or third-party OpenAI-compatible endpoints, including unauthenticated local servers. |
+| **Gemini** | Google AI API key | Supports `gemini-embedding-001` and other Gemini embedding models. |
+| **Mistral** | API key from [Mistral Studio](https://console.mistral.ai/api-keys/) | Use a standard Studio API key, as described on the [Mistral provider page](/docs/ai-providers/mistral#getting-an-api-key). |
+| **Vercel AI Gateway** | API key | Routes requests through [Vercel AI Gateway](https://vercel.com/docs/ai-gateway). |
+| **AWS Bedrock** | AWS region + profile | Uses the AWS SDK credential chain. |
+| **OpenRouter** | API key (optional specific provider) | Routes through [OpenRouter](https://openrouter.ai/). |
+| **Voyage** | API key | Voyage `voyage-code-3` is tuned for code. |
+
+{% /tab %}
+{% tab label="CLI" %}
 
 | Provider | Config key | Settings | Notes |
 |---|---|---|---|
@@ -177,16 +154,43 @@ To select the built-in Kilo provider, set `provider` to `"kilo"`. It authenticat
 | **OpenRouter** | `openrouter` | `{ apiKey, specificProvider? }` | Routes through [OpenRouter](https://openrouter.ai/). |
 | **Voyage** | `voyage` | `{ apiKey }` | `voyage-code-3` is tuned for code. |
 
+{% /tab %}
+{% /tabs %}
+
 ### Vector stores
+
+{% tabs %}
+{% tab label="VSCode" %}
+
+- **LanceDB** (default). Embedded and file-based, with no server to run. Stores data under your Kilo data directory by default.
+- **Qdrant**. External server recommended for team deployments and larger codebases. See [Setting Up Qdrant](#setting-up-qdrant).
+
+{% callout type="warning" title="Intel Macs" %}
+LanceDB does not support Intel Macs. Select **Qdrant** and configure a Qdrant server instead.
+{% /callout %}
+
+{% /tab %}
+{% tab label="CLI" %}
 
 - `lancedb` uses `{ directory? }` and is the default. It is embedded and file-based, with no server to run. Kilo uses its data directory when `directory` is omitted.
 - `qdrant` uses `{ url?, apiKey? }`. See [Setting Up Qdrant](#setting-up-qdrant).
+
+{% /tab %}
+{% /tabs %}
 
 {% callout type="tip" %}
 For a fully local, zero-cost setup, combine **Ollama** (embeddings) with **LanceDB** (vector store — no separate server needed).
 {% /callout %}
 
 ### Status indicator
+
+{% tabs %}
+{% tab label="VSCode" %}
+
+The prompt input panel shows a compact indexing status indicator that reflects the current state (Standby / In Progress / Complete / Error) along with progress when scanning or embedding.
+
+{% /tab %}
+{% tab label="CLI" %}
 
 When the indexing plugin is active, the TUI session sidebar shows a **Code Indexing** section with a colored dot and a live status label:
 
