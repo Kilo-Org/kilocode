@@ -6,7 +6,11 @@ sidebar_label: Wireseal
 
 # Using Wireseal With Kilo Code
 
-[Wireseal](https://wireseal.dev/) is an open-source AI gateway ([github.com/arshiaxbt/wireseal](https://github.com/arshiaxbt/wireseal)) that unifies recurring zero-card free AI tiers and `0%`-markup BYOK providers behind OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`) and Anthropic-compatible (`/v1/messages`) endpoints, with live `/v1/models` discovery and optional Ed25519 cryptographic receipts.
+[Wireseal](https://wireseal.dev/) is an open-source AI gateway ([github.com/arshiaxbt/wireseal](https://github.com/arshiaxbt/wireseal)) that routes across free-tier and BYOK upstream providers behind OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`) and Anthropic-compatible (`/v1/messages`) endpoints, with live `/v1/models` discovery and optional Ed25519 cryptographic receipts.
+
+{% callout type="note" %}
+This documentation was contributed by Wireseal's maintainer.
+{% /callout %}
 
 You can connect Wireseal to Kilo Code as a custom provider using either the hosted endpoint (`https://api.wireseal.dev/v1`) or a self-hosted instance.
 
@@ -14,7 +18,7 @@ You can connect Wireseal to Kilo Code as a custom provider using either the host
 
 ## Getting an API Key
 
-1. Sign in at [wireseal.dev/keys](https://wireseal.dev/keys) and connect one or more free OAuth or BYOK upstreams.
+1. Sign in at [wireseal.dev/keys](https://wireseal.dev/keys) and connect one or more OAuth or BYOK upstreams.
 2. Create a scoped API key (`wsl_live_...`) and copy it.
 
 ## Configuration in Kilo Code
