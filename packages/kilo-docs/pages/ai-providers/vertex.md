@@ -24,7 +24,7 @@ Kilo Code supports accessing models through Google Cloud Platform's Vertex AI, a
 {% tab label="VSCode" %}
 
 1. Open **Settings** and select **Providers**.
-2. Find **Google Vertex AI** and select **Connect**.
+2. Select **Show more providers**, then find **Vertex** and select **Connect**.
 3. Paste the complete service account JSON into **Service-account JSON**.
 4. Enter a **Google Cloud project ID** only if you want to override the `project_id` in the JSON.
 5. Enter the **Vertex AI location**, such as `us-central1` or `global`.
