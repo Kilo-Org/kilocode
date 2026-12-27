@@ -704,7 +704,7 @@ Service Account consents are separate from personal consents for the same app an
 
 CI/CD pipelines and cloud workloads can exchange an external OIDC JWT (GitHub Actions, GitLab CI, Google Cloud, AWS, Kubernetes, or any public HTTPS OIDC issuer) for a short-lived Kilo inference token without storing static secrets:
 
-1. In `https://app.kilo.ai/organizations/<org-id>/service-accounts`, expand the Service Account, open **OIDC Trust Policies**, and add a policy naming the external `issuer`, expected `audience` (defaults to `https://uts.kiloapps.io`), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`600`).
+1. In the organization's **Service Accounts** page, expand the Service Account, open **OIDC Trust Policies**, and add a policy naming the external `issuer`, expected `audience` (defaults to the Kilo UTS issuer listed under [Discovery endpoints](#discovery-endpoints)), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`3600`, default `600`).
    - For multi-tenant issuers, pin immutable numeric owner/project IDs in `extra_claims`: `repository_id` and `repository_owner_id` for GitHub Actions (`https://token.actions.githubusercontent.com`), or `project_id` and `namespace_id` for GitLab CI (`https://gitlab.com`).
 2. At runtime, exchange the workload's OIDC JWT at `POST https://uts.kiloapps.io/token`:
 

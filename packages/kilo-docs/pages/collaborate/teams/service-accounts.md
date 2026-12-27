@@ -57,7 +57,7 @@ Create a trust policy first, then exchange the workload's OIDC JWT for an infere
 Configure trust policies on the Service Account card:
 
 1. Expand the Service Account and open **OIDC Trust Policies**.
-2. Add a policy naming the external `issuer`, expected `audience` (defaults to `https://uts.kiloapps.io`), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`3600`, default `600`).
+2. Add a policy naming the external `issuer`, expected `audience` (defaults to the Kilo UTS issuer documented in the [OAuth reference](/docs/gateway/oauth#discovery-endpoints)), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`3600`, default `600`).
 3. For multi-tenant issuers, pin immutable numeric owner or project IDs in `extra_claims`:
    - GitHub Actions (`https://token.actions.githubusercontent.com`): `repository_id` and `repository_owner_id`
    - GitLab CI (`https://gitlab.com`): `project_id` and `namespace_id`
