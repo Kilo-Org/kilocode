@@ -90,12 +90,15 @@ The `instructions` key in `kilo.jsonc` accepts an array of paths, globs, or URLs
 
 Manage these in the **Settings → Agent Behaviour → Rules** subtab, or edit `kilo.jsonc` directly:
 
-```yaml
-# Examples of instruction sources
-instructions:
-  - ./docs/coding-standards.md
-  - ./teams/frontend-rules.md
-  - https://example.com/team-instructions.md
+```jsonc
+// kilo.jsonc
+{
+  "instructions": [
+    "./docs/coding-standards.md",
+    "./teams/frontend-rules.md",
+    "https://example.com/team-instructions.md",
+  ],
+}
 ```
 
 {% /tab %}

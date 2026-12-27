@@ -333,7 +333,7 @@ Install skills from the Marketplace in the VS Code extension.
 {% /tab %}
 {% /tabs %}
 
-You can also find and share skills manually through:
+You can also find and share skills through:
 
 - **[Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace)** — Browse community skills on GitHub and manually download them into your skills directory
 - **[Agent Skills Specification](https://agentskills.io/home)** — The open specification that skills follow, enabling interoperability across different AI agents

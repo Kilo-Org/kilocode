@@ -1,7 +1,10 @@
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import Markdoc, { Tag, type Schema } from "@markdoc/markdoc"
+import yaml from "js-yaml"
 import { describe, expect, it } from "vitest"
+import { heading } from "../markdoc/nodes/heading.markdoc"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const pages = path.join(root, "pages")
@@ -91,6 +94,8 @@ function tabBlocks(content: string): { label: string; body: string[] }[][] {
 
 function headingAnchors(content: string): { anchor: string; line: number }[] {
   const anchors: { anchor: string; line: number }[] = []
+  const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/) ?? []
+  const variables = { markdoc: { frontmatter: frontmatter[1] ? yaml.load(frontmatter[1]) : {} } }
   let fence: string | null = null
 
   content.split("\n").forEach((line, index) => {
@@ -103,20 +108,15 @@ function headingAnchors(content: string): { anchor: string; line: number }[] {
     }
     if (fence) return
 
-    const heading = trimmed.match(/^#{1,6}\s+(.+)$/)
-    if (!heading) return
+    const match = trimmed.match(/^#{1,6}\s+(.+)$/)
+    if (!match) return
 
-    let text = heading[1].trim()
-    const explicit = text.match(/\{%\s*#([^\s%]+)\s*%\}\s*$/)
-    let anchor: string
-    if (explicit) {
-      anchor = explicit[1]
-      text = text.slice(0, explicit.index).trim()
-    } else {
-      anchor = text.replace(/`/g, "").replace(/[?/]/g, "").replace(/\s+/g, "-").toLowerCase()
+    const node = Markdoc.parse(trimmed).children[0]
+    // Markdoc's schema types only allow string renderers, but the production heading renders a React component.
+    const tag = Markdoc.transform(node, { nodes: { heading: heading as unknown as Schema }, variables })
+    if (Tag.isTag(tag)) {
+      anchors.push({ anchor: String(tag.attributes.id), line: index + 1 })
     }
-
-    anchors.push({ anchor, line: index + 1 })
   })
 
   return anchors
