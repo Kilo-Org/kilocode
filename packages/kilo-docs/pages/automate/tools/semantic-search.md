@@ -94,7 +94,7 @@ The tool supports 10 embedding providers. Configure the provider and its credent
 
 | Provider | Config key | Notes |
 |---|---|---|
-| **Kilo** | `kilo` | Kilo-hosted embeddings configured with Kilo credentials or a Kilo API key. |
+| **Kilo** | `kilo` | Kilo-hosted embeddings authenticated with your Kilo account sign-in. No provider-specific fields are prompted, and `indexing.kilo` config overrides are not used. |
 | **OpenAI** | `openai` | Uses an OpenAI API key. |
 | **Ollama** | `ollama` | Local embedding server configured with a base URL. No API costs. |
 | **OpenAI-Compatible** | `openai-compatible` | Self-hosted or third-party OpenAI-compatible endpoint with a base URL and optional API key. |
