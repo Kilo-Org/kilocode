@@ -14,7 +14,7 @@ Kilo Code ships with a curated list of models for each provider, but you can use
 - Configuring model-specific options like token limits, pricing, or reasoning settings
 
 {% callout type="note" %}
-Your organization's managed permission policy can restrict client-local credentials. When the active policy sets **Disable client BYOK**, VS Code hides custom provider controls and blocks custom provider requests, and the client fails closed if it cannot verify the policy. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
+Your organization's managed permission policy can restrict client-local credentials. When the active policy sets **Disable client BYOK**, VS Code hides custom provider controls, and both VS Code and the CLI block custom provider requests. Clients fail closed if they cannot verify the active policy. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
 {% /callout %}
 
 ## Defining a Custom Model
@@ -363,9 +363,11 @@ Here `azure/gpt-5.5` is the model you select in Kilo Code, while `my-gpt-5-5-dep
 When Kilo starts, it resolves the active model in this order:
 
 1. The `--model` (or `-m`) command-line flag
-2. The `model` key in your config file
+2. Per-agent config (`agent.<name>.model` in `kilo.jsonc`)
 3. The last used model from your previous session
-4. The first available model using an internal priority
+4. The global `model` key in your config file
+5. Recent models
+6. The first available model using an internal priority
 
 The format for all of these is `provider_id/model_id`.
 

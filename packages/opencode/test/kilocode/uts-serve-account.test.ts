@@ -7,7 +7,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileCredentials } from "../../src/kilocode/account/file"
-import { revokeAccount, selectPolicyOrganization, type LocalAccount } from "../../src/kilocode/account/local"
+import {
+  retireInactiveAccount,
+  revokeAccount,
+  selectPolicyOrganization,
+  type LocalAccount,
+} from "../../src/kilocode/account/local"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -78,6 +83,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async rememberPolicy() { throw new Error("unexpected policy grant") },
     async cachePolicy() { throw new Error("unexpected policy cache") },
     async cachedPolicy() { return undefined },
+    latestCachedOrganization() { return undefined },
     evictPolicy() { throw new Error("unexpected policy eviction") },
     windowOrganization() { return undefined },
     rememberWindowOrganization() {},
@@ -3082,4 +3088,508 @@ test("selecting Personal after an admin lifts an org lock clears organizationReq
   const res = await managed.gateway(afterVer, "http://localhost:3010/api/v1/models", {})
   expect(res.status).toBe(200)
   expect(gatewayCalls).toBe(1)
+})
+
+test("start retires a confirmed-inactive stored grant instead of failing with already_signed_in", async () => {
+  const { account, issuer, issued, events, storeState } = fixture()
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const nextGrant = { sub: "replacement-subject", sid: nextSid, refresh: nextRefresh, key: "next-key" }
+
+  const first = await account.start("device")
+  const firstDone = account.complete(first.attemptID)
+  issued.resolve(grant)
+  await firstDone
+  expect(storeState.record).toMatchObject({ phase: "active", grant })
+
+  // Issuer revokes the stored grant; profile reads fail inactive while disk still holds phase: "active".
+  let live = false
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    return live
+  }
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+
+  // Starting a fresh login introspects outside the lock, revokes/clears the dead record, and opens enrollment.
+  const secondIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (flow, _key, display) => {
+    events.push(flow)
+    display({ kind: "device", url: "http://localhost:8800/device", code: "WXYZ-2345", expiresAt: Date.now() + 60_000 })
+    return secondIssued.promise
+  }
+  const second = await account.start("device")
+  expect(second.instructions).toBe("Open URL and enter code: WXYZ-2345")
+  expect(events).toContain("revoke")
+
+  live = true
+  const secondDone = account.complete(second.attemptID)
+  secondIssued.resolve(nextGrant)
+  await secondDone
+  expect(storeState.record).toMatchObject({ phase: "active", grant: nextGrant })
+})
+
+test("start keeps refusing with already_signed_in when introspection fails transiently", async () => {
+  const { account, issuer, issued, events, storeState } = fixture()
+  const first = await account.start("device")
+  const firstDone = account.complete(first.attemptID)
+  issued.resolve(grant)
+  await firstDone
+
+  let heldDuringStatus: boolean | undefined
+  issuer.status = async () => {
+    heldDuringStatus = storeState.held
+    throw new AccountError("Issuer HTTP 503", "unavailable")
+  }
+  await expect(account.start("device")).rejects.toMatchObject({ reason: "already_signed_in" })
+  expect(heldDuringStatus).toBe(false)
+  expect(events).not.toContain("revoke")
+  expect(storeState.record).toMatchObject({ phase: "active", grant })
+})
+
+test("retireInactiveAccount does not evict a newer grant written while introspection is in flight", async () => {
+  const { store, storeState, issuer, events } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  const introspecting = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<boolean>()
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    introspecting.resolve()
+    return release.promise
+  }
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+
+  const retiring = retireInactiveAccount(run, new AbortController().signal)
+  await introspecting.promise
+
+  // Another process replaced the record before introspection returned false.
+  const newer = { ...grant, key: "newer-key" }
+  storeState.record = { phase: "active", grant: newer }
+  storeState.version = "v2"
+  release.resolve(false)
+  await retiring
+
+  expect(events).not.toContain("revoke")
+  expect(storeState.record).toMatchObject({ phase: "active", grant: newer })
+})
+
+test("reconnect preserves verifiedSubject enforcement after retiring an inactive grant", async () => {
+  const { account, issuer, issued, storeState } = fixture()
+  const first = await account.start("device")
+  const firstDone = account.complete(first.attemptID)
+  issued.resolve(grant)
+  await firstDone
+  expect(storeState.subject).toBe(sub)
+
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    return false
+  }
+  const mismatch = Promise.withResolvers<typeof grant>()
+  const otherSid = randomUUID()
+  const otherRefresh =
+    "kilo_rt_" +
+    Buffer.from(otherSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "QRST-6789", expiresAt: Date.now() + 60_000 })
+    return mismatch.promise
+  }
+  issuer.revoke = async () => {}
+
+  const challenge = await account.reconnect("device")
+  const completed = account.complete(challenge.attemptID)
+  mismatch.resolve({ sub: "different-subject", sid: otherSid, refresh: otherRefresh, key: "other-key" })
+  await expect(completed).rejects.toMatchObject({ reason: "account_mismatch" })
+})
+
+test("retireInactiveAccount with real status parser ignores local clock skew and mismatched binding, revoking only explicit active:false", async () => {
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+    .privateKey.export({ type: "pkcs8", format: "der" })
+    .toString("base64url")
+  const realGrant = { ...grant, key }
+  let introspectReply: Record<string, unknown> = {
+    active: true,
+    sub,
+    sid,
+    iss: "http://localhost:8800",
+    client_id: "kilo-cli",
+    scope: "kilo-api:profile.read",
+    exp: Math.floor(Date.now() / 1000) - 30,
+  }
+  let revoked = 0
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url)
+      if (url.pathname === "/introspect") return Response.json(introspectReply)
+      if (url.pathname === "/revoke") {
+        revoked++
+        return new Response(null, { status: 200 })
+      }
+      return new Response(null, { status: 404 })
+    },
+  })
+  const prevIssuer = process.env.KILO_CLI_UTS_DEV_ISSUER
+  process.env.KILO_CLI_UTS_DEV_ISSUER = server.url.origin
+  try {
+    introspectReply.iss = server.url.origin
+    const oauth = client("development")
+    const { store, storeState } = fixture(undefined, oauth)
+    storeState.record = { phase: "active", grant: realGrant }
+    storeState.version = "v1"
+    const run: LocalAccount = async (fn) => {
+      storeState.held = true
+      try {
+        return await fn(store, oauth)
+      } finally {
+        storeState.held = false
+      }
+    }
+
+    // Fast local clock on an issuer-active grant must NOT retire or revoke.
+    expect(await retireInactiveAccount(run, AbortSignal.timeout(5_000))).toBe(false)
+    expect(revoked).toBe(0)
+    expect(storeState.record).toMatchObject({ phase: "active", grant: realGrant })
+
+    // Mismatched subject with a past exp must fail closed and NOT retire or revoke.
+    introspectReply = { ...introspectReply, sub: "other-subject" }
+    expect(await retireInactiveAccount(run, AbortSignal.timeout(5_000))).toBe(false)
+    expect(revoked).toBe(0)
+    expect(storeState.record).toMatchObject({ phase: "active", grant: realGrant })
+
+    // Authoritative active:false retires and revokes the dead grant.
+    introspectReply = { active: false }
+    expect(await retireInactiveAccount(run, AbortSignal.timeout(5_000))).toBe(true)
+    expect(revoked).toBe(1)
+    expect(storeState.record).toBeUndefined()
+  } finally {
+    if (prevIssuer === undefined) delete process.env.KILO_CLI_UTS_DEV_ISSUER
+    else process.env.KILO_CLI_UTS_DEV_ISSUER = prevIssuer
+    server.stop(true)
+  }
+})
+
+test("start clears an unbound cold-start window preference when retiring an inactive grant", async () => {
+  const staleOrg = "11111111-1111-4111-8111-111111111111"
+  const { store, storeState, issuer, events } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  let active = false
+  issuer.status = async () => {
+    expect(storeState.held).toBe(false)
+    return active
+  }
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const nextGrant = { sub: "new-subject", sid: nextSid, refresh: nextRefresh, key: "next-key" }
+  const nextIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (flow, _key, display) => {
+    events.push(flow)
+    display({ kind: "device", url: "http://localhost:8800/device", code: "MNOP-4567", expiresAt: Date.now() + 60_000 })
+    return nextIssued.promise
+  }
+  let silentPolicyCalls = 0
+  issuer.silentPolicy = async () => {
+    silentPolicyCalls++
+    return undefined
+  }
+  const account = managedAccount(
+    async (fn) => {
+      storeState.held = true
+      try {
+        return await fn(store, issuer)
+      } finally {
+        storeState.held = false
+      }
+    },
+    store.version,
+    () => 0,
+    600_000,
+    { window: true, org: staleOrg },
+  )
+
+  // Cold-start read fails inactive before binding preference; starting login retires the dead grant and clears preference.
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "inactive" } })
+  const started = await account.start("device")
+  active = true
+  const done = account.complete(started.attemptID)
+  nextIssued.resolve(nextGrant)
+  await done
+
+  const after = await account.read()
+  expect(after).toMatchObject({ state: { state: "signed_in" } })
+  expect("organization" in after ? after.organization : undefined).toBeUndefined()
+  expect(silentPolicyCalls).toBe(0)
+})
+
+test("ordinary window sign-in after retire, cancel, and process restart drops an unbound workspace preference", async () => {
+  const staleOrg = "11111111-1111-4111-8111-111111111111"
+  const { store, storeState, issuer } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  let active = false
+  issuer.status = async () => active
+  let silentPolicyCalls = 0
+  issuer.silentPolicy = async (_org, accountGrant) => {
+    silentPolicyCalls++
+    return { ...accountGrant, org: staleOrg }
+  }
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+
+  // First process retires the dead grant, then the user cancels enrollment before authorization.
+  const firstPending = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display, _open, signal) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "ABCD-1234", expiresAt: Date.now() + 60_000 })
+    signal.addEventListener("abort", () => firstPending.reject(signal.reason), { once: true })
+    return firstPending.promise
+  }
+  const firstProcess = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: staleOrg })
+  const started = await firstProcess.start("device")
+  await firstProcess.cancelEnrollment(started.attemptID)
+  expect(storeState.record).toBeUndefined()
+
+  // New process restarts with the old workspace preference still passed in env, now with an empty store.
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const userB = { sub: "user-b-subject", sid: nextSid, refresh: nextRefresh, key: "user-b-key" }
+  const secondIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "EFGH-5678", expiresAt: Date.now() + 60_000 })
+    return secondIssued.promise
+  }
+  issuer.organizations = async () => ({
+    account: userB.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: "b@example.invalid", organizations: [{ id: staleOrg, name: "Shared Org", role: "member" }] },
+    state: {
+      status: "available",
+      hasPersonalAccount: true,
+      lockedOrganizationId: null,
+      organizations: [{ id: staleOrg, managed: false }],
+    },
+  })
+
+  const restarted = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: staleOrg })
+  const login = await restarted.start("device")
+  active = true
+  const done = restarted.complete(login.attemptID)
+  secondIssued.resolve(userB)
+  await done
+
+  const after = await restarted.read()
+  expect(after).toMatchObject({ state: { state: "signed_in" } })
+  expect("organization" in after ? after.organization : undefined).toBeUndefined()
+  expect(silentPolicyCalls).toBe(0)
+})
+
+test("ordinary sign-in clears a bound preference from an externally signed-out session at commit time", async () => {
+  const oldOrg = "11111111-1111-4111-8111-111111111111"
+  using policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      return Response.json(
+        { schema_version: 1, organization_id: oldOrg, revision: 1, max_age_seconds: 60, managed: false, policy: {} },
+        { headers: { etag: '"p1"' } },
+      )
+    },
+  })
+  const { store, storeState, issuer } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  issuer.silentPolicy = async (_org, accountGrant) => ({ ...accountGrant, org: oldOrg })
+  issuer.policy = async () => ({
+    access: "policy-token",
+    expiresAt: Date.now() + 60_000,
+    origin: policyServer.url.origin,
+  })
+  issuer.organizations = async (accountGrant) => ({
+    account: accountGrant.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: "user@example.invalid", organizations: [{ id: oldOrg, name: "Shared Org", role: "member" }] },
+    state: {
+      status: "available",
+      hasPersonalAccount: true,
+      lockedOrganizationId: null,
+      organizations: [{ id: oldOrg, managed: false }],
+    },
+  })
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+  const account = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: oldOrg })
+  // Initial read binds `preference` to `grant.sub` / `grant.sid`.
+  expect(await account.read()).toMatchObject({ state: { state: "signed_in" }, organization: oldOrg })
+  expect(account.windowOrganization()).toBe(oldOrg)
+
+  // External process signs out (store now empty), then a new account signs in through this process.
+  storeState.record = undefined
+  storeState.version = null
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const userB = { sub: "user-b-subject", sid: nextSid, refresh: nextRefresh, key: "user-b-key" }
+  const secondIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "WXYZ-9876", expiresAt: Date.now() + 60_000 })
+    return secondIssued.promise
+  }
+  const login = await account.start("device")
+  const done = account.complete(login.attemptID)
+  secondIssued.resolve(userB)
+  await done
+
+  // Immediately after commit (before any follow-up read), the old bound preference must already be gone.
+  expect(account.windowOrganization()).toBeUndefined()
+  const after = await account.read()
+  expect(after).toMatchObject({ state: { state: "signed_in" } })
+  expect("organization" in after ? after.organization : undefined).toBeUndefined()
+})
+
+test("reconnect preserves an unbound workspace preference when retiring an inactive grant for the same account", async () => {
+  const workspaceOrg = "11111111-1111-4111-8111-111111111111"
+  using policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      return Response.json(
+        {
+          schema_version: 1,
+          organization_id: workspaceOrg,
+          revision: 1,
+          max_age_seconds: 60,
+          managed: false,
+          policy: {},
+        },
+        { headers: { etag: '"p2"' } },
+      )
+    },
+  })
+  const { store, storeState, issuer } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  storeState.subject = grant.sub
+  let active = false
+  issuer.status = async () => active
+  issuer.revoke = async () => {}
+  issuer.silentPolicy = async (_org, accountGrant) => ({ ...accountGrant, org: workspaceOrg })
+  issuer.policy = async () => ({
+    access: "policy-token",
+    expiresAt: Date.now() + 60_000,
+    origin: policyServer.url.origin,
+  })
+  issuer.organizations = async () => ({
+    account: grant.sub,
+    expiresAt: Date.now() + 60_000,
+    profile: { email: profile.email, organizations: [{ id: workspaceOrg, name: "Team", role: "member" }] },
+    state: {
+      status: "available",
+      hasPersonalAccount: true,
+      lockedOrganizationId: null,
+      organizations: [{ id: workspaceOrg, managed: false }],
+    },
+  })
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const reconnected = { sub: grant.sub, sid: nextSid, refresh: nextRefresh, key: "reconnected-key" }
+  const nextIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "LMNO-1234", expiresAt: Date.now() + 60_000 })
+    return nextIssued.promise
+  }
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+  const account = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: workspaceOrg })
+  const started = await account.reconnect("device")
+  active = true
+  const done = account.complete(started.attemptID)
+  nextIssued.resolve(reconnected)
+  await done
+
+  expect(account.windowOrganization()).toBe(workspaceOrg)
+  expect(await account.read()).toMatchObject({ state: { state: "signed_in" }, organization: workspaceOrg })
+})
+
+test("reconnect on a store without verified_sub drops an unbound workspace preference when confirming a different account", async () => {
+  const workspaceOrg = "11111111-1111-4111-8111-111111111111"
+  const { store, storeState, issuer } = fixture()
+  storeState.record = { phase: "active", grant }
+  storeState.version = "v1"
+  storeState.subject = null
+  let active = false
+  issuer.status = async () => active
+  issuer.revoke = async () => {}
+  const nextSid = randomUUID()
+  const nextRefresh =
+    "kilo_rt_" +
+    Buffer.from(nextSid.replaceAll("-", ""), "hex").toString("base64url") +
+    randomBytes(32).toString("base64url")
+  const userB = { sub: "user-b-subject", sid: nextSid, refresh: nextRefresh, key: "user-b-key" }
+  const nextIssued = Promise.withResolvers<typeof grant>()
+  issuer.acquire = async (_flow, _key, display) => {
+    display({ kind: "device", url: "http://localhost:8800/device", code: "QRST-5678", expiresAt: Date.now() + 60_000 })
+    return nextIssued.promise
+  }
+  const run: LocalAccount = async (fn) => {
+    storeState.held = true
+    try {
+      return await fn(store, issuer)
+    } finally {
+      storeState.held = false
+    }
+  }
+  const account = managedAccount(run, store.version, () => 0, 600_000, { window: true, org: workspaceOrg })
+  const started = await account.reconnect("device")
+  active = true
+  const done = account.complete(started.attemptID)
+  nextIssued.resolve(userB)
+  const pending = await done
+  expect(pending).toMatchObject({ confirmationRequired: true })
+  await account.confirm(started.attemptID)
+
+  expect(account.windowOrganization()).toBeUndefined()
+  const after = await account.read()
+  expect(after).toMatchObject({ state: { state: "signed_in" } })
+  expect("organization" in after ? after.organization : undefined).toBeUndefined()
 })

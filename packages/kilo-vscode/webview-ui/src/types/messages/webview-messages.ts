@@ -279,6 +279,12 @@ export interface RequestProvidersMessage {
   type: "requestProviders"
 }
 
+export interface ModelSelectedMessage {
+  type: "modelSelected"
+  providerID: string
+  modelID: string
+}
+
 export interface CompactRequest {
   type: "compact"
   sessionID: string
@@ -1840,6 +1846,7 @@ export type WebviewMessage =
   | AgentManagerFocusChangedRequest
   | SelectSourceRequest
   | RequestProvidersMessage
+  | ModelSelectedMessage
   | CompactRequest
   | RequestAgentsMessage
   | RequestSkillsMessage

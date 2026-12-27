@@ -103,6 +103,9 @@ class SessionModel {
     var header: SessionHeaderSnapshot = emptyHeader()
         private set
 
+    // Fail closed: the controller enables amounts only after Core's visibility decision permits them.
+    private var dollarsVisible = false
+
     var diff: List<DiffFileDto> = emptyList()
         private set
 
@@ -125,6 +128,14 @@ class SessionModel {
     fun addListener(parent: Disposable, listener: SessionModelEvent.Listener) {
         listeners.add(listener)
         Disposer.register(parent) { listeners.remove(listener) }
+    }
+
+    /** Apply Core's scoped visibility decision for dollar amounts in the session header. */
+    @RequiresEdt
+    fun setDollarsVisible(visible: Boolean) {
+        if (dollarsVisible == visible) return
+        dollarsVisible = visible
+        updateHeader()
     }
 
     @RequiresEdt
@@ -492,6 +503,7 @@ class SessionModel {
         revert = null
         queued = emptySet()
         state = SessionState.Idle
+        dollarsVisible = false
         diff = emptyList()
         todos = emptyList()
         rawBackgroundAgents = emptyList()
@@ -533,6 +545,7 @@ class SessionModel {
         revert = null
         queued = emptySet()
         state = SessionState.Idle
+        dollarsVisible = false
         diff = emptyList()
         todos = emptyList()
         rawBackgroundAgents = emptyList()
@@ -829,7 +842,7 @@ class SessionModel {
             limit = limit?.context?.takeIf { it > 0 },
             output = limit?.output?.takeIf { it > 0 },
         )
-        val cost = items
+        val cost = if (!dollarsVisible) null else items
             .filter { it.info.role == "assistant" }
             .sumOf { it.info.cost ?: 0.0 }
             .takeIf { it > 0.0 }

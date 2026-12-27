@@ -1282,6 +1282,35 @@ test("introspect accepts active response when optional token_type is omitted (RF
   await expect(oauth.profile(grant, signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
 })
 
+test("status validates grant binding before local expiry and distinguishes active:false from local clock skew", async () => {
+  let reply: Record<string, unknown> = {
+    active: true,
+    sub,
+    sid,
+    iss: issuer,
+    client_id: "kilo-cli",
+    scope,
+    exp: Math.floor(Date.now() / 1000) - 10,
+  }
+  const oauth = client("development", transport((request) => {
+    expect(request.url).toBe(issuer + "/introspect")
+    return Response.json(reply)
+  }))
+
+  // Fast local clock: unusable for normal reads, but NOT authoritatively inactive for destructive retirement.
+  expect(await oauth.status(grant, signal)).toBe(false)
+  expect(await oauth.status(grant, signal, { checkLocalExpiry: false })).toBe(true)
+
+  // Binding mismatch with a past exp must fail closed instead of returning false.
+  reply = { ...reply, sub: "different-subject" }
+  await expect(oauth.status(grant, signal)).rejects.toThrow("Unexpected Kilo grant binding")
+  await expect(oauth.status(grant, signal, { checkLocalExpiry: false })).rejects.toThrow("Unexpected Kilo grant binding")
+
+  // Explicit issuer active:false is authoritatively inactive.
+  reply = { active: false }
+  expect(await oauth.status(grant, signal, { checkLocalExpiry: false })).toBe(false)
+})
+
 test("caches the issuer DPoP-Nonce and sends it in later proofs (RFC 9449 section 8)", async () => {
   const nonces: Array<string | undefined> = []
   const oauth = client("development", transport((request) => {

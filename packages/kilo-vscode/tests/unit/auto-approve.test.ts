@@ -14,7 +14,17 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as 
 }
 
 type ConfigEvent = { affectsConfiguration(key: string): boolean }
-type Permission = { id: string; managed?: { revision: number } }
+type Approval = {
+  provenance: "organization_policy" | "organization_manual" | "local"
+  capabilities: { always: boolean; automatic: boolean }
+  revalidation?: { revision: number }
+}
+type Permission = {
+  id: string
+  managed?: { revision: number }
+  approval?: Approval
+  metadata?: Record<string, unknown>
+}
 
 function defer<T>() {
   const state = {} as { resolve: (value: T) => void; reject: (err: unknown) => void }
@@ -263,6 +273,64 @@ describe("registerToggleAutoApprove", () => {
     await ctrl.toggle()
     expect(await ctrl.approve(event)).toBe(false)
     expect(replies).toEqual([{ requestID: "ordinary", directory: "/workspace", reply: "once" }])
+    expect(env.layers.globalValue).toBe(true)
+  })
+
+  it("allows local revalidation approvals while skipping organization-policy and manual-only approvals", async () => {
+    const env = config({ globalValue: false })
+    const replies: unknown[] = []
+    const policy = {
+      provenance: "organization_policy" as const,
+      capabilities: { always: false, automatic: false },
+      revalidation: { revision: 4 },
+    }
+    const manual = {
+      provenance: "organization_manual" as const,
+      capabilities: { always: true, automatic: false },
+      revalidation: { revision: 4 },
+    }
+    const local = {
+      provenance: "local" as const,
+      capabilities: { always: true, automatic: true },
+      revalidation: { revision: 4 },
+    }
+    const manualEvent = asked("manual")
+    manualEvent.properties.managed = { revision: 4 }
+    manualEvent.properties.approval = manual
+    const policyEvent = asked("policy")
+    policyEvent.properties.managed = { revision: 4 }
+    policyEvent.properties.approval = policy
+    const localEvent = asked("local-live")
+    localEvent.properties.approval = local
+    const conn = connection(
+      client({
+        list: async () => ({
+          data: [
+            { id: "manual", managed: { revision: 4 }, approval: manual },
+            { id: "policy", managed: { revision: 4 }, approval: policy },
+            { id: "local", approval: local },
+            { id: "pure" },
+          ],
+        }),
+        reply: async (args) => replies.push(args),
+      }),
+    )
+    const ctrl = registerToggleAutoApprove(
+      context(),
+      conn.svc,
+      () => "/workspace",
+      () => ["/workspace"],
+    )
+
+    await ctrl.toggle()
+    expect(await ctrl.approve(manualEvent)).toBe(false)
+    expect(await ctrl.approve(policyEvent)).toBe(false)
+    expect(await ctrl.approve(localEvent)).toBe(true)
+    expect(replies).toEqual([
+      { requestID: "local", directory: "/workspace", reply: "once" },
+      { requestID: "pure", directory: "/workspace", reply: "once" },
+      { requestID: "local-live", directory: "/workspace", reply: "once" },
+    ])
     expect(env.layers.globalValue).toBe(true)
   })
 

@@ -3,7 +3,7 @@ import { lstat, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { defaultOrganizationId } from "@kilocode/kilo-gateway"
+import { defaultOrganizationId, type ClientContextResult } from "@kilocode/kilo-gateway"
 import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import { AccountContextError } from "../permission/account-context-wire"
 import {
@@ -78,6 +78,35 @@ export function localAccountVersion() {
 
 export function accountVersionStamp(version: string) {
   return createHash("sha256").update("kilo-managed-account:v1:").update(version).digest("base64url")
+}
+
+/**
+ * Retires a stored `active` grant that the issuer authoritatively reports inactive (`active: false`)
+ * before a new enrollment begins. Introspection runs outside the store lock without local-clock expiry
+ * heuristics, and revocation is fenced on the exact store version read so a concurrent sign-in can
+ * never be evicted. Returns true only when this call actually retired the matching stored grant.
+ */
+export async function retireInactiveAccount(run: LocalAccount, signal: AbortSignal): Promise<boolean> {
+  const snapshot = await run(async (store, oauth) => {
+    const version = store.version()
+    if (version === null) return undefined
+    const record = await store.read(signal)
+    return record?.phase === "active" ? { grant: record.grant, version, oauth } : undefined
+  })
+  if (!snapshot) return false
+  let active: boolean
+  try {
+    active = await snapshot.oauth.status(snapshot.grant, signal, { checkLocalExpiry: false })
+  } catch {
+    signal.throwIfAborted()
+    return false
+  }
+  if (active) return false
+  return run(async (store, oauth) => {
+    if (store.version() !== snapshot.version) return false
+    await revokeAccount(store, oauth, signal)
+    return true
+  })
 }
 
 export async function enroll<T>(
@@ -358,6 +387,118 @@ function dedicated(policy: PolicyGrant, refresh: string) {
 // Refusals that retire a cached organization grant: the grant is gone, or the organization now needs consent again.
 const staleGrant: readonly string[] = ["invalid_grant", "interaction_required", "invalid_scope", "invalid_request"]
 
+const organizationRefusals: readonly string[] = [
+  "organization_locked",
+  "personal_account_disabled",
+  "organization_unknown",
+  "locked_organization_access_blocked",
+]
+
+/** Whether the issuer refused an organization selection, as opposed to failing transiently. */
+export function isOrganizationRefusal(error: unknown) {
+  if (error instanceof AccountContextError) return organizationRefusals.includes(error.reason)
+  return error instanceof AccountError && error.reason === "denied"
+}
+
+export type RequiredOrganizationRepair =
+  | { status: "unchanged" }
+  | { status: "repaired"; policy?: PolicyGrant; organizationRequired?: OrganizationRequired; version: string | null }
+
+/**
+ * Repairs an active policy-less record (such as one created on v7.9.0 before `organizationRequired` existed, or after
+ * an admin disables Personal / locks an organization) when the issuer reports Personal is not admitted. Reuses a
+ * cached or silent organization grant without opening a browser; otherwise persists `organizationRequired` under the
+ * caller's exact store version fence so gated surfaces fail closed cleanly.
+ */
+export async function repairRequiredOrganization(
+  run: LocalAccount,
+  oauth: AccountClient,
+  expectedVersion: string,
+  grant: Grant,
+  context: ClientContextResult,
+  signal: AbortSignal,
+  cachedOrg?: string,
+): Promise<RequiredOrganizationRepair> {
+  const { state, profile, expiresAt } = context
+  if (state.status !== "available" || Date.now() >= expiresAt) return { status: "unchanged" }
+  if (state.lockedOrganizationId === null && state.hasPersonalAccount) return { status: "unchanged" }
+  const locked = state.lockedOrganizationId !== null
+  const requiredKind: OrganizationRequired = locked ? "organization_locked" : "personal_account_disabled"
+
+  const candidates: string[] = []
+  let preferredWindowOrg: string | undefined
+  const addCandidate = (id: string | null | undefined) => {
+    if (id && !candidates.includes(id)) candidates.push(id)
+  }
+  if (state.lockedOrganizationId) {
+    if (state.lockedOrganization.status === "available") addCandidate(state.lockedOrganizationId)
+  } else {
+    const stored = await withPolicyStore(run, async (store) => ({
+      windowOrg: store.windowOrganization(grant.sub)?.org ?? undefined,
+      cached: cachedOrg ?? store.latestCachedOrganization(grant.sub),
+    })).catch(() => ({ windowOrg: undefined, cached: cachedOrg }))
+    const listed = (id: string) =>
+      state.organizations.some((item) => item.id === id) &&
+      Boolean(profile?.organizations?.some((item) => item.id === id))
+    if (stored.windowOrg && listed(stored.windowOrg)) {
+      preferredWindowOrg = stored.windowOrg
+      addCandidate(stored.windowOrg)
+    }
+    if (stored.cached && listed(stored.cached)) addCandidate(stored.cached)
+    const fallback = profile ? defaultOrganizationId(profile) : undefined
+    if (fallback && state.organizations.some((item) => item.id === fallback)) addCandidate(fallback)
+  }
+
+  let policy: PolicyGrant | undefined
+  let transientError: unknown
+  for (const candidate of candidates) {
+    try {
+      const silent = await silentOrganizationPolicy(run, oauth, grant, candidate, signal)
+      if (!silent) continue
+      try {
+        await verifyOrganizationSelection(candidate, signal)(oauth, grant, silent)
+        policy = silent
+        break
+      } catch (error) {
+        if (error instanceof AccountContextError && error.reason === "policy_update_required") {
+          policy = silent
+          break
+        }
+        if (!isOrganizationRefusal(error)) {
+          // Do not overwrite the user's explicit window_default with a lower-priority org on a transient outage.
+          if (candidate === preferredWindowOrg) throw error
+          transientError ??= error
+        }
+      }
+    } catch (error) {
+      if (!isOrganizationRefusal(error)) {
+        if (candidate === preferredWindowOrg) throw error
+        transientError ??= error
+      }
+    }
+  }
+  if (!policy && transientError !== undefined) throw transientError
+
+  return withPolicyStore(run, async (store) => {
+    signal.throwIfAborted()
+    if (store.version() !== expectedVersion) return { status: "unchanged" as const }
+    const live = await store.read(signal)
+    if (live?.phase !== "active" || live.policy || live.grant.sub !== grant.sub || live.grant.sid !== grant.sid) {
+      return { status: "unchanged" as const }
+    }
+    if (policy) {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant: live.grant, policy }, signal)
+      if (dedicated(policy, live.grant.refresh)) await store.cachePolicy(policy).catch(() => undefined)
+      return { status: "repaired" as const, policy, version: store.version() }
+    }
+    if (live.organizationRequired === requiredKind) return { status: "unchanged" as const }
+    store.verify(grant.sub)
+    await store.write({ phase: "active", grant: live.grant, organizationRequired: requiredKind }, signal)
+    return { status: "repaired" as const, organizationRequired: requiredKind, version: store.version() }
+  })
+}
+
 /**
  * Finds an organization policy grant without opening a browser: the grant cached when the account last left the
  * organization, then a silent issuer mint for an organization that needs no fresh consent. Returns undefined when only
@@ -420,13 +561,25 @@ export async function selectPolicyOrganization(
   await verify?.(oauth, record.grant)
   const account = record.grant
   let fence = version
-  const publish = (policy: PolicyGrant | undefined) =>
-    withPolicyStore(run, async (store) => {
+  const publish = async (policy: PolicyGrant | undefined) => {
+    // Evaluate shared promotion after verify() refreshes account context so an org switch still promotes
+    // record.policy even if Personal was disabled between an earlier cached read and post-consent verification.
+    let promoteShared = Boolean(record.organizationRequired)
+    if (scope === "window" && !promoteShared && !record.policy && policy !== undefined) {
+      const context = await oauth.organizations(account, signal, false).catch(() => undefined)
+      if (
+        context?.state.status === "available" &&
+        (!context.state.hasPersonalAccount || context.state.lockedOrganizationId !== null)
+      ) {
+        promoteShared = true
+      }
+    }
+    return withPolicyStore(run, async (store) => {
       signal.throwIfAborted()
       if (store.version() !== version) {
         throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
       }
-      if (scope === "window" && !record.organizationRequired) {
+      if (scope === "window" && !promoteShared) {
         // The grant is already journaled, so logout revokes it; a failed cache write only costs a later consent.
         if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy).catch(() => undefined)
         return
@@ -438,6 +591,7 @@ export async function selectPolicyOrganization(
       fence = store.version() ?? fence
       if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy).catch(() => undefined)
     })
+  }
   let issued: PolicyGrant | undefined
   let journaled = false
   let selected: PolicyGrant | undefined

@@ -54,6 +54,8 @@ Enable these opt-in tools with `KILO_EXPERIMENTAL_SCOUT` or `KILO_EXPERIMENTAL`.
 - `repo_clone` - Clones or refreshes a git repository into Kilo's managed cache and returns the local path for further inspection
 - `repo_overview` - Summarizes a cloned repository or local directory, including detected ecosystems, dependency files, package manager, likely entrypoints, and a compact structure tree
 
+`repo_clone` and `repo_overview` are denied by default for primary agents and allowed only for the `scout` subagent unless explicitly permitted.
+
 ### Edit Tools
 
 These tools help Kilo Code make changes to your code:
@@ -118,7 +120,7 @@ Set the `KILO_WEBSEARCH_PROVIDER` environment variable to force a provider:
 
 The VS Code extension has a built-in browser automation tool powered by [Playwright MCP](https://www.npmjs.com/package/@playwright/mcp). Enable it in **Settings → Web Tools → Browser Automation**. When enabled, it registers an MCP server named `kilo-playwright` and exposes browser tools that follow the same permission model as all MCP tools.
 
-The VS Code extension's experimental `browser_open` tool opens a local application or public HTTPS page in Agent Manager's Integrated Browser panel and returns a screenshot and diagnostics. Enable **Integrated Browser** under **Settings > Experimental**. It requires installed Chrome or compatible Playwright Chromium. It is independent from Playwright MCP.
+The VS Code extension's experimental `browser_open` tool opens a local application or public HTTPS page and returns a screenshot and diagnostics. In sidebar and editor-tab sessions, the page opens in the editor-tab Integrated Browser; in Agent Manager sessions, it opens in Agent Manager's Integrated Browser panel. Enable **Integrated Browser** under **Settings > Experimental**. It requires installed Chrome or compatible Playwright Chromium. It is independent from Playwright MCP.
 
 The `browser_open` automation browser accepts:
 

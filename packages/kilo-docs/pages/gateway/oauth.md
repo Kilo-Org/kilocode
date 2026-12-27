@@ -7,11 +7,11 @@ description: "Connect a third-party app to the Kilo AI Gateway on behalf of a us
 
 This guide is for an external app that acts for a user's Kilo account and calls the Kilo AI Gateway. Instead of asking the user to create and paste an API key, your app sends the user through an OAuth 2.1 authorization flow and receives short-lived access tokens.
 
-For self-service integrations, there is nothing to register: there is no client secret, no dynamic client registration, and no app review step. Your `client_id` is the HTTPS URL of a JSON file you host, called a Client ID Metadata Document (CIMD). Kilo fetches that file when a user starts the flow. (Kilo-assigned partner client IDs use their assigned redirect rules without hosting a metadata document and still show the full browser consent review on reconnect; otherwise they follow the same OAuth 2.1, PKCE, device code, scope, refresh, and revocation contract below.)
+For self-service integrations, there is no client secret and no app review step. Hosted and cross-platform apps publish a Client ID Metadata Document (CIMD) at an HTTPS URL and pass that URL as `client_id`; Kilo fetches that file when a user starts the flow. Local apps and MCP harnesses that do not host a metadata document can instead use loopback-only RFC 7591 dynamic client registration at `POST https://uts.kiloapps.io/register`. (Kilo-assigned partner client IDs use their assigned redirect rules without hosting a metadata document and still show the full browser consent review on reconnect; otherwise they follow the same OAuth 2.1, PKCE, device code, scope, refresh, and revocation contract below.)
 
 ## Flow at a glance
 
-1. For self-service integrations, host a Client ID Metadata Document at a stable HTTPS URL and use that URL as your `client_id`. (Kilo-assigned partner clients skip hosting a metadata document and use their assigned `client_id`.)
+1. For self-service integrations, either host a Client ID Metadata Document at a stable HTTPS URL and use that URL as your `client_id`, or (for local/loopback apps) register dynamically at `POST https://uts.kiloapps.io/register` to receive a `client_id`. (Kilo-assigned partner clients skip both and use their assigned `client_id`.)
 2. Send the user's browser to the authorization endpoint with PKCE (`S256`), your scope, and your resource indicator.
 3. The user signs in to Kilo and approves your app, choosing a personal or organization account.
 4. Kilo redirects back to your `redirect_uri` with a single-use `code`, plus `state` and `iss`.
@@ -47,6 +47,7 @@ The authorization server metadata reports:
 | `pushed_authorization_request_endpoint` | `https://uts.kiloapps.io/par` |
 | `token_endpoint` | `https://uts.kiloapps.io/token` |
 | `revocation_endpoint` | `https://uts.kiloapps.io/revoke` |
+| `registration_endpoint` | `https://uts.kiloapps.io/register` |
 | `device_authorization_endpoint` | `https://uts.kiloapps.io/device_authorization` |
 | `grant_types_supported` | `["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code", "urn:ietf:params:oauth:grant-type:token-exchange", "urn:ietf:params:oauth:grant-type:jwt-bearer"]` |
 | `response_types_supported` | `["code"]` |
@@ -77,7 +78,7 @@ The AI Gateway metadata names the resource and its authorization server:
 }
 ```
 
-Each supported endpoint other than the Gemini-style model routes noted below also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. When an inference request to an endpoint with endpoint-specific metadata reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries a `WWW-Authenticate` challenge whose `Bearer` `resource_metadata` parameter points to that endpoint's metadata URL, so a client can discover the flow from a refused call alone.
+Each supported endpoint other than the Gemini-style model routes and `GET /api/v1/models` noted below also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. `GET /api/v1/models` has no endpoint-specific metadata document; `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/models` returns `404`. When an inference request to an endpoint with endpoint-specific metadata reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries a `WWW-Authenticate` challenge whose `Bearer` `resource_metadata` parameter points to that endpoint's metadata URL, so a client can discover the flow from a refused call alone.
 
 ## Scopes and resource
 
@@ -85,7 +86,7 @@ Each supported endpoint other than the Gemini-style model routes noted below als
 |---|---|
 | `kilo-gateway:inference` | Run AI Gateway inference for the consented account or organization. |
 | `kilo-gateway:profile.read` | Read the consented account or organization profile and balance. Optional and read-only. |
-| `openid` | OpenID Connect sign-in: mints an EdDSA-signed `id_token` (`sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `acr`, `at_hash`, and `nonce` when sent) and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
+| `openid` | OpenID Connect sign-in: mints an `id_token` signed with one of the advertised algorithms (`ML-DSA-87`, `ES384`, or `EdDSA`) containing `sub`, `sid`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `acr`, `at_hash`, and `nonce` when sent, and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
 | `email` | Must be requested alongside `openid`: releases `email` and `email_verified` in the `id_token` and `/userinfo` response. |
 
 The `kilo-gateway:inference` scope covers these endpoints:
@@ -97,7 +98,6 @@ The `kilo-gateway:inference` scope covers these endpoints:
 | `/api/v1/messages` | Anthropic-compatible messages |
 | `/api/v1/embeddings` | Embeddings |
 | `/api/v1/audio/transcriptions` | Audio transcription |
-| `/api/v1/fim/completions` | Fill-in-the-middle completions |
 | `/api/v1/systemone` | System One decisions |
 | `/api/v1/models/{model}:generateContent` | Gemini-compatible content generation |
 | `/api/v1/models/{model}:streamGenerateContent` | Gemini-compatible streamed content generation |
@@ -111,7 +111,7 @@ Send one of these resource indicators as the `resource` parameter:
 - An exact endpoint URL, such as `https://ai-gateway.kilo.ai/api/v1/chat/completions` for `kilo-gateway:inference`, or `https://ai-gateway.kilo.ai/api/v1/profile` for `kilo-gateway:profile.read`
 - The service URN: `urn:kilo:service:kilo-gateway`
 
-Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/models/{model}:streamGenerateContent`, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. Use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for those routes.
+Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/models/{model}:streamGenerateContent`, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. `GET /api/v1/models` also has no endpoint-specific metadata document; use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for it, and do the same for those Gemini-style routes.
 
 UTS checks scope validity first: an unknown, malformed, or disallowed scope is refused with `invalid_scope`. UTS checks `resource` next: an unknown resource, or a resource that does not admit a requested scope, such as `/api/v1/profile` with `kilo-gateway:inference`, is refused with `invalid_target`.
 
@@ -148,6 +148,12 @@ Kilo reads these members:
 | `grant_types` | No | `authorization_code`, `refresh_token`, or `urn:ietf:params:oauth:grant-type:device_code`. When present, it must include an interactive grant (`authorization_code` or the device-code URN); declaring only `["refresh_token"]` is refused. When omitted, `authorization_code` is assumed and refresh stays eligible. |
 | `response_types` | No | If present, exactly `["code"]`. |
 | `token_endpoint_auth_method` | No | If present, exactly `"none"`. |
+| `token_endpoint_auth_methods_supported` | No | If present, exactly `["none"]`. |
+| `post_logout_redirect_uris` | No | Up to 32 exact canonical URIs, each at most 2048 characters, using the same accepted schemes and canonical-form rules as `redirect_uris` (see [Redirect URI rules](#redirect-uri-rules)). Accepted as `post_logout_redirect_uri` at `/logout`. When omitted, `/logout` matches `post_logout_redirect_uri` against `redirect_uris`. Invalid or over-limit values do not refuse the document; they register no post-logout redirect URIs. |
+| `id_token_signed_response_alg` | No | If present, exactly `"EdDSA"`. |
+| `jwks` | No | Inline JSON Web Key Set (`{ "keys": [...] }`) containing the client's public keys. |
+| `backchannel_logout_uri` | No | An `https://` URL that receives signed `logout+jwt` notifications for Back-Channel Logout 1.0. The URL may use a port, root path, or query, but must contain no user info or fragment, and both its raw string and its canonical form must be at most 2048 characters. Its host must satisfy the same public-host rules as the metadata document URL (see [Hosting rules](#hosting-rules)). An invalid value does not refuse the document; UTS simply sends no logout tokens. |
+| `backchannel_logout_session_required` | No | Boolean accepted for Back-Channel Logout 1.0 compatibility. Whether this member is `true`, `false`, or omitted, logout tokens always carry both `sub` and `sid` (matching the ID Token's `sid`). |
 
 A document that carries `client_secret` or `client_secret_expires_at` is refused. This server does not issue shared secrets.
 
@@ -175,7 +181,7 @@ Kilo validates the URL before any fetch:
 | Port | None. A URL naming a port is refused. |
 | Path | Required and non-root. No query and no fragment. |
 | User info | None. |
-| Host | A public DNS name with at least two labels. No IP address, no `localhost`, no `.local`, `.internal`, `.localhost`, or `.home.arpa` name, and no Kilo-owned domain (`kiloapps.io`, `kilo.ai`, or `kilocode.ai`). |
+| Host | A public DNS name with at least two labels. No IP address, no `localhost`, no `.local`, `.internal`, `.localhost`, or `.home.arpa` name, and no Kilo-owned domain (`kiloapps.io`, `kilo.ai`, `kilocode.ai`, `kilosessions.ai`, or `kilo-sts.dev`). |
 | Canonical form | The URL must serialize to exactly the string you use as `client_id`. |
 | Length | At most 2048 characters. |
 
@@ -192,7 +198,7 @@ The response must also satisfy these rules:
 
 ### Caching and failure behavior
 
-Kilo caches the document according to your `Cache-Control` header. `max-age` is clamped to 300 seconds (5 minutes) minimum and 86400 seconds (24 hours) maximum. `no-store` and `no-cache` cache for 300 seconds. When you send no header, Kilo caches for 3600 seconds (1 hour) by default. Send `Cache-Control: max-age=300` while you change redirect URIs, and a longer value in steady state. A strong `ETag` lets Kilo revalidate with a conditional request.
+Kilo caches the document according to your `Cache-Control` header. `s-maxage` takes precedence over `max-age` when both are present; the selected value is clamped to 300 seconds (5 minutes) minimum and 86400 seconds (24 hours) maximum. A response that sends `no-store`, or an unqualified `private` directive (no field-name list), is refused. An unqualified `no-cache` directive (no field-name list) or `max-age=0` is clamped to the 300-second floor. When you send no header, Kilo caches for 3600 seconds (1 hour) by default. Send `Cache-Control: max-age=300` while you change redirect URIs, and a longer value in steady state. A strong `ETag` lets Kilo revalidate with a conditional request.
 
 Adding or changing a redirect URI does not break existing grants, and a new redirect URI takes effect only after the cached copy expires or revalidates. However, as noted under `grant_types` above, updating your document so that it no longer permits `refresh_token` stops refreshes for existing grants once the updated document is reloaded.
 
@@ -660,7 +666,13 @@ Revocation takes effect in the authorization service immediately. An issued acce
 
 ### RP-Initiated Logout (OIDC)
 
-Apps that sign users in with OpenID Connect can send the user's browser to `GET` or `POST https://uts.kiloapps.io/logout` (`end_session_endpoint`) with optional `id_token_hint`, `client_id`, `post_logout_redirect_uri`, and `state`. `post_logout_redirect_uri` must match a registered redirect URI for the client. When an issuer browser session is active, Kilo asks the user to confirm before ending the session; when no session is active, self-service CIMD clients receive a signed-out page rather than an automatic redirect.
+Apps that sign users in with OpenID Connect can send the user's browser to `GET` or `POST https://uts.kiloapps.io/logout` (`end_session_endpoint`) with optional `id_token_hint`, `client_id`, `post_logout_redirect_uri`, and `state`. `post_logout_redirect_uri` must match a `post_logout_redirect_uris` entry when your Client ID Metadata Document registers them, or one of your `redirect_uris` otherwise. When an issuer browser session is active, Kilo asks the user to confirm before ending the session; when no session is active, self-service CIMD clients receive a signed-out page rather than an automatic redirect.
+
+### Back-Channel Logout (OIDC)
+
+Register a `backchannel_logout_uri` in your Client ID Metadata Document to receive logout notifications at your backend. When a user's Kilo session ends, UTS sends a signed `logout+jwt` token to that URI per OpenID Connect Back-Channel Logout 1.0. ID Tokens include a `sid` claim identifying the session. Regardless of the `backchannel_logout_session_required` value, logout tokens carry `iss`, `aud`, `iat`, `jti`, the back-channel logout `events` claim, `sub`, and the `sid` matching the ID Token.
+
+Verify the logout token signature against `https://uts-feed.kiloapps.io/.well-known/jwks.json`, validate `iss`, `aud`, and `iat`, and verify that `jti` is present and has not been seen before to reject replays. Confirm that at least one of `sub` or `sid` is present and matches your stored session, validating whichever claims are present (`sid` also matches the ID Token). Reject tokens that omit the `events` claim or contain a `nonce`. Discovery advertises `backchannel_logout_supported: true` and `backchannel_logout_session_supported: true`.
 
 ## Organization Service Accounts
 
@@ -668,11 +680,11 @@ Organizations can create dedicated **Service Accounts** (`bot-sa-<uuid>`) for ba
 
 Create and manage Service Accounts in the Kilo web app at `https://app.kilo.ai/organizations/<org-id>/service-accounts` (organization owners and admins only). Each Service Account supports:
 
-- **Inference-only access:** Credentials are restricted to `kilo-gateway:inference`. Service Accounts cannot sign in interactively, access user profiles, or manage organization settings.
+- **Scoped access:** Credentials default to `kilo-gateway:inference`. The Identity Assertion JWT Authorization Grant (ID-JAG) and IdP-federated `client_credentials` flows can also request the MCP scopes `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke` for resource `https://mcp.kiloapps.io/mcp` when the Service Account's OIDC trust policy opts in with `extra_claims.scope` and the verified external token's `scope` claim grants the requested scope. Third-party OAuth 2.1, RFC 8693 workload OIDC token exchange, and `kilo_bot_...` API keys remain limited to `kilo-gateway:inference`. Service Accounts cannot sign in interactively, access user profiles, or manage organization settings.
 - **Per-account spend caps:** Optional daily and monthly USD limits (UTC calendar windows) enforced even on seat-based Teams and Enterprise organizations.
 - **Instant suspension:** Suspending a Service Account cuts off AI Gateway inference immediately for all of its API keys, Workload OIDC tokens, and OAuth access tokens.
 
-Service Accounts support four credential flows:
+Service Accounts support five credential flows:
 
 ### 1. Third-party OAuth 2.1 for a Service Account
 
@@ -692,8 +704,9 @@ Service Account consents are separate from personal consents for the same app an
 
 CI/CD pipelines and cloud workloads can exchange an external OIDC JWT (GitHub Actions, GitLab CI, Google Cloud, AWS, Kubernetes, or any public HTTPS OIDC issuer) for a short-lived Kilo inference token without storing static secrets:
 
-1. In `https://app.kilo.ai/organizations/<org-id>/service-accounts`, expand the Service Account, open **OIDC Trust Policies**, and add a policy naming the external `issuer`, expected `audience` (defaults to `https://uts.kiloapps.io`), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`600`).
+1. In the organization's **Service Accounts** page, expand the Service Account, open **OIDC Trust Policies**, and add a policy naming the external `issuer`, expected `audience` (defaults to the Kilo UTS issuer listed under [Discovery endpoints](#discovery-endpoints)), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`3600`, default `600`).
    - For multi-tenant issuers, pin immutable numeric owner/project IDs in `extra_claims`: `repository_id` and `repository_owner_id` for GitHub Actions (`https://token.actions.githubusercontent.com`), or `project_id` and `namespace_id` for GitLab CI (`https://gitlab.com`).
+   - To authorize MCP scopes for ID-JAG or IdP-federated `client_credentials` exchanges, add the desired Kilo workload or MCP scope(s) to the policy's `extra_claims.scope`. Once `extra_claims.scope` names any Kilo workload or MCP scope, it acts as an allowlist across all of them, so include `kilo-gateway:inference` as well if the same policy should still authorize inference. Policies without `extra_claims.scope`, or with only non-Kilo customer-defined values, authorize only `kilo-gateway:inference`.
 2. At runtime, exchange the workload's OIDC JWT at `POST https://uts.kiloapps.io/token`:
 
 ```bash
@@ -707,34 +720,48 @@ curl -sS -X POST https://uts.kiloapps.io/token \
   -d "expires_in=600"
 ```
 
-The response returns `access_token`, `token_type: "Bearer"`, `expires_in` (clamped to `60`–`600` seconds and `<= policy.max_ttl_seconds`), and `scope: "kilo-gateway:inference"`. Pass `Authorization: Bearer $ACCESS_TOKEN` to `https://ai-gateway.kilo.ai/api/v1/...`.
+The response returns a token scoped to `kilo-gateway:inference` and valid for `60`–`600` seconds, capped by the policy's `max_ttl_seconds`. Send the returned token in the `Authorization` header to `https://ai-gateway.kilo.ai/api/v1/...`. This flow does not accept MCP scopes; use ID-JAG or IdP-federated `client_credentials` for `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke`.
 
 ### 3. Identity Assertion JWT Authorization Grant (ID-JAG / XAA)
 
-Enterprise IdPs that support `draft-ietf-oauth-identity-assertion-authz-grant` can issue a DPoP-bound ID-JAG (`typ: "oauth-id-jag+jwt"`, carrying `cnf.jkt`, `aud: "https://uts.kiloapps.io"`, `client_id: "bot-sa-<uuid>"`, `resource: "https://ai-gateway.kilo.ai"`, `iat`, `exp`, `jti`) and exchange it at `POST https://uts.kiloapps.io/token` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion=$ID_JAG`, `client_id=bot-sa-<uuid>`, and a matching `DPoP` proof header (unlike interactive third-party `authorization_code`/`refresh_token`/`device_code` grants, the `jwt-bearer` grant requires a `DPoP` proof to verify the ID-JAG's `cnf.jkt` sender constraint). Trust is evaluated against the Service Account's active **OIDC Trust Policies**; the response returns a short-lived `kilo-gateway:inference` access token with no refresh token.
+Enterprise IdPs that support `draft-ietf-oauth-identity-assertion-authz-grant` can issue a DPoP-bound ID-JAG (`typ: "oauth-id-jag+jwt"`, carrying `cnf.jkt`, `aud: "https://uts.kiloapps.io"`, `client_id: "bot-sa-<uuid>"`, `resource: "https://ai-gateway.kilo.ai"`, `iat`, `exp`, `jti`) and exchange it at `POST https://uts.kiloapps.io/token` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion=$ID_JAG`, `client_id=bot-sa-<uuid>`, and a matching `DPoP` proof header (unlike interactive third-party `authorization_code`/`refresh_token`/`device_code` grants, the `jwt-bearer` grant requires a `DPoP` proof to verify the ID-JAG's `cnf.jkt` sender constraint). Trust is evaluated against the Service Account's active **OIDC Trust Policies**; by default the response returns a short-lived `kilo-gateway:inference` access token with no refresh token. When both the policy's `extra_claims.scope` and the assertion's `scope` claim authorize an MCP scope, the exchange can request `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke` for resource `https://mcp.kiloapps.io/mcp`. For resource `https://mcp.kiloapps.io/mcp`, omitting `scope` defaults to `kilo-mcp:catalog.read`; `kilo-mcp:catalog.invoke` must be requested explicitly. The verified external token's `scope` claim must explicitly include the requested scope.
 
-### 4. Service-Account API keys (`kilo_bot_...`)
+### 4. IdP-federated `client_credentials`
+
+IdP-federated `client_credentials` exchanges use the same OIDC trust policies and accept the same MCP scope opt-in as ID-JAG: `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke` for resource `https://mcp.kiloapps.io/mcp` when both the policy's `extra_claims.scope` and the verified external token's `scope` claim grant the requested scope.
+
+### 5. Service-Account API keys (`kilo_bot_...`)
 
 For environments that cannot use OAuth or external OIDC, org owners and admins can mint long-lived `kilo_bot_...` keys directly inside a Service Account card on `https://app.kilo.ai/organizations/<org-id>/service-accounts`:
 
 - Multiple keys can be active per Service Account for zero-downtime rotation (1–365 day expiry, individually revocable).
 - Service-Account-bound keys survive when the human admin who created them leaves the organization.
 - Send `Authorization: Bearer kilo_bot_...` to `https://ai-gateway.kilo.ai/api/v1/...`.
+- Bot keys are limited to `kilo-gateway:inference` and cannot request MCP scopes.
 
 ## OpenID Connect (OIDC Core 1.0)
 
 UTS is an OpenID Connect Core 1.0 provider for third-party public clients using the authorization code flow with PKCE (`S256`).
 
-- **Discovery:** `GET https://uts.kiloapps.io/.well-known/openid-configuration` publishes the OpenID Provider metadata (`userinfo_endpoint`, `end_session_endpoint`, `backchannel_logout_supported: false`, `backchannel_logout_session_supported: false`, `subject_types_supported: ["public"]`, `id_token_signing_alg_values_supported: ["EdDSA"]`, `claims_supported`, and `request_parameter_supported` / `request_uri_parameter_supported` / `claims_parameter_supported: false`, where `request_uri_parameter_supported: false` refers to remote HTTPS JAR request-object URIs rather than RFC 9126 PAR `urn:ietf:params:oauth:request_uri:...` values).
+- **Discovery:** `GET https://uts.kiloapps.io/.well-known/openid-configuration` publishes the OpenID Provider metadata (`userinfo_endpoint`, `end_session_endpoint`, `backchannel_logout_supported: true`, `backchannel_logout_session_supported: true`, `subject_types_supported: ["public"]`, `id_token_signing_alg_values_supported: ["ML-DSA-87", "ES384", "EdDSA"]`, `claims_supported`, and `request_parameter_supported` / `request_uri_parameter_supported` / `claims_parameter_supported: false`, where `request_uri_parameter_supported: false` refers to remote HTTPS JAR request-object URIs rather than RFC 9126 PAR `urn:ietf:params:oauth:request_uri:...` values).
 - **Scopes:** Include `openid` (and optionally `email`) in `scope`. `email` without `openid` is rejected with `invalid_scope`. `profile` claims are not served by UTS.
-- **ID Token:** On `authorization_code` exchange (and `refresh_token` refresh when the OIDC scope is included), `/token` returns an EdDSA-signed `id_token` (`typ: JWT`) verifiable against `https://uts-feed.kiloapps.io/.well-known/jwks.json`. Claims include `iss`, `sub` (public Kilo account UUID), `aud` (your `client_id`), `exp` (10 minutes), `iat`, `auth_time`, `amr`, `acr` (`urn:kilocode:acr:aal1` for standard sign-in or `urn:kilocode:acr:aal2` for passkey sign-in), `at_hash` (left half / 256 bits of `SHA-512(access_token)` per OIDC Core / RFC 8037 Ed25519), `nonce` (echoed from `/authorize` on code exchange), and `email` / `email_verified` when `email` was granted.
+- **ID Token:** On `authorization_code` exchange (and `refresh_token` refresh when the OIDC scope is included), `/token` returns an `id_token` (`typ: JWT`) signed with one of the advertised algorithms (`ML-DSA-87`, `ES384`, or `EdDSA`) and verifiable against `https://uts-feed.kiloapps.io/.well-known/jwks.json`. Claims include `iss`, `sub` (public Kilo account UUID), `sid` (session identifier used for back-channel logout), `aud` (your `client_id`), `exp` (10 minutes), `iat`, `auth_time`, `amr`, `acr` (`urn:kilocode:acr:aal1` for standard sign-in or `urn:kilocode:acr:aal2` for passkey sign-in), `at_hash` (left half of the access token hash using the hash function for the `id_token` signing algorithm per OIDC Core), `nonce` (echoed from `/authorize` on code exchange), and `email` / `email_verified` when `email` was granted.
 - **UserInfo:** Call `GET` or `POST https://uts.kiloapps.io/userinfo` with `Authorization: Bearer <oidc_access_token>` (CORS-enabled with `Cache-Control: no-store`). The endpoint verifies live account, grant family, and signing-key revocation status on every request and returns `{ "sub": "..." }` (plus `"email"` and `"email_verified"` when `email` was granted). Passing an `id_token` or a gateway access token returns `401`.
 - **Prompt & freshness:** `prompt=none` returns `login_required`, `consent_required`, or `interaction_required` without showing UI (redirecting back only to HTTPS redirects on the `client_id`'s origin for discovered CIMD clients per RFC 9700 §4.11.2). `prompt=login` and `max_age` force a fresh browser authentication; `prompt=consent` forces consent review. Standalone `prompt=create` starts user registration and must not be combined with other `prompt` values.
 
+## Loopback-only dynamic client registration (`POST /register`)
+
+Local OAuth and MCP clients that do not host a Client ID Metadata Document can register dynamically via RFC 7591:
+
+- **Request:** `POST https://uts.kiloapps.io/register` with `Content-Type: application/json` (`<= 8 KiB`). This endpoint is for native and local clients and does not emit wildcard CORS headers.
+- **Loopback redirect URIs only:** `redirect_uris` is required and must list `1` to `8` canonical `http:` loopback URIs on `127.0.0.1`, `[::1]`, or `localhost` (each `<= 512` characters, no fragment or credentials). Any non-loopback redirect URI (including `https:` or custom schemes) fails with `400 invalid_redirect_uri`. Ephemeral loopback ports are matched at `/authorize` per RFC 8252 §7.3.
+- **Public PKCE clients only:** `token_endpoint_auth_method` must be `"none"` (when omitted, UTS defaults it to `"none"` rather than RFC 7591's `client_secret_basic` because UTS serves public clients only), and `client_secret` is rejected (`400 invalid_client_metadata`). `response_types` must be `["code"]`. Omitted `grant_types` defaults to `["authorization_code"]` per RFC 7591 §2; include `"refresh_token"` explicitly to receive rotating refresh tokens (`device_code` is not allowed).
+- **Response & lifecycle:** Returns `201 Created` (`Cache-Control: no-store`) with a server-assigned `https://uts.kiloapps.io/oauth/dcr/<uuid>` `client_id`. Registration is rate-limited per network (`10/min` per IPv4 `/24` or IPv6 `/48`) with a service-side burst ceiling (`60/min` per instance). Unconsented registrations are pruned after ~24 hours; consented registrations are retained with their consent audit history and labeled as unverified local apps on the consent, confirm, and `/signin/apps` pages.
+
 ## Current limitations
 
-- **OIDC scope subset.** UTS supports `openid` and `email` (`sub`, `email`, `email_verified`, `auth_time`, `amr`, `acr`, `nonce`, `at_hash`), plus RP-Initiated Logout (`end_session_endpoint`). It does not serve the `profile` scope, JWT request objects (`request`), the `claims` request parameter, or back-channel logout push delivery (`backchannel_logout_supported: false`).
-- **Public clients only.** There is no dynamic client registration at `/register`, no developer portal, no confidential client, no `client_secret`, and no `client_credentials` grant.
+- **OIDC scope subset.** UTS supports `openid` and `email` (`sub`, `email`, `email_verified`, `auth_time`, `amr`, `acr`, `nonce`, `at_hash`, `sid`), plus RP-Initiated Logout (`end_session_endpoint`) and Back-Channel Logout 1.0 (`backchannel_logout_supported: true`, `backchannel_logout_session_supported: true`, and signed `logout+jwt` notifications to a CIMD `backchannel_logout_uri`). It does not serve the `profile` scope, JWT request objects (`request`), or the `claims` request parameter.
+- **Public clients only.** Dynamic client registration at `/register` accepts loopback-only public clients; there is no developer portal, no confidential third-party client, no `client_secret`, and no non-loopback DCR.
 - **Third-party scopes.** Third-party clients can request `kilo-gateway:inference`, `kilo-gateway:profile.read`, `openid`, and `email` (with `openid`). Other gateway and account scopes belong to Kilo's own clients and return `invalid_scope`.
 - **No DPoP for third-party clients.** Do not send a `DPoP` header or `dpop_jkt`. The discovery metadata does not advertise `dpop_signing_alg_values_supported` for third-party use.
 - **No implicit or hybrid flow.** `response_type` must be `code`, and PKCE `S256` is mandatory.

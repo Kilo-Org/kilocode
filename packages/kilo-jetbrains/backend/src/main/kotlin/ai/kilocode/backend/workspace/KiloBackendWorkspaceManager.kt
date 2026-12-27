@@ -64,6 +64,8 @@ class KiloBackendWorkspaceManager(
         log.info("Workspace manager stopped")
     }
 
+    fun reload() = workspaces.values.forEach { it.reload() }
+
     /**
      * Get or create a workspace for a directory.
      * The workspace loads data immediately upon creation.

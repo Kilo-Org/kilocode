@@ -175,7 +175,7 @@ Some commands must write outside the sandbox boundary. Kilo then shows an escala
 
 Approving the prompt runs the entire shell command outside the sandbox. Filesystem writes and network access are unrestricted for that command and its child processes. The approval is one-shot and applies to that command only. Bash allow rules and auto-approve never cover the escalation prompt, so Kilo always asks for an explicit reply.
 
-GitHub access is a network question, not an escalation question. The GitHub CLI (`gh`) and HTTPS Git need `github.com:443` and `api.github.com:443` in `sandbox.allowed_hosts`. The escalation prompt does not grant network access by itself. See [Network restrictions](#network-restrictions).
+Commands that stay inside the sandbox need `github.com:443` and `api.github.com:443` in `sandbox.allowed_hosts` for the GitHub CLI (`gh`) and HTTPS Git. Approving an escalation instead runs that command and its child processes with both filesystem and network restrictions removed, for that command only. See [Network restrictions](#network-restrictions).
 
 ## Session behavior
 

@@ -1,5 +1,6 @@
 package ai.kilocode.client.agentManager.hosted
 
+import ai.kilocode.client.session.SpinnerIcon
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.rpc.dto.HostedWorkspaceRefDto
 import ai.kilocode.rpc.dto.HostedWorkspaceStatusDto
@@ -29,5 +30,19 @@ class HostedWorkspaceStatusTest : BasePlatformTestCase() {
         val marketplace = UiStyle.Badge.typeAgent(true)
         assertEquals(marketplace.bg(), active.bg())
         assertEquals(marketplace.fg(), active.fg())
+    }
+
+    fun `test transitional statuses carry the standard spinner glyph`() {
+        for (status in listOf(
+            HostedWorkspaceStatus.STARTING,
+            HostedWorkspaceStatus.SETTING_UP,
+            HostedWorkspaceStatus.STOPPING,
+            HostedWorkspaceStatus.DELETING,
+        )) {
+            assertSame(SpinnerIcon.icon, status.badge().icon)
+            assertTrue(status.busy)
+        }
+        assertNull(HostedWorkspaceStatus.ACTIVE.badge().icon)
+        assertFalse(HostedWorkspaceStatus.SLEEPING.busy)
     }
 }

@@ -16,6 +16,7 @@ import { getScrollAcceleration } from "../../util/scroll"
 import { useTuiConfig } from "../../config"
 // kilocode_change start
 import { ConfigProtection } from "@/kilocode/permission/config-paths"
+import { oneTimeApproval } from "../../kilocode/policy" // kilocode_change
 import { splitDiffHunks } from "@/kilocode/tui/diff"
 import { normalizeUrls } from "@/kilocode/util/url"
 import { MemoryPermissionRegistry } from "@/kilocode/cli/cmd/tui/routes/session/memory-permission"
@@ -503,6 +504,13 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                       ? "Config file edits always require approval"
                       : "Kilo configuration access always requires approval"}
                   </text>
+                </box>
+              </Show>
+              {/* kilocode_change end */}
+              {/* kilocode_change start - organization one-time approval attribution */}
+              <Show when={props.request.managed}>
+                <box paddingLeft={4} flexShrink={0}>
+                  <text fg={theme.textMuted}>{oneTimeApproval}</text>
                 </box>
               </Show>
               {/* kilocode_change end */}

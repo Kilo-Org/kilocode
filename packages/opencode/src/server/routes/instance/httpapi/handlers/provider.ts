@@ -17,6 +17,7 @@ import { isKiloAuthKey } from "@opencode-ai/core/kilocode/account-key" // kiloco
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
 import { ManagedAccountApiError } from "@/kilocode/account/wire" // kilocode_change
+import { failureReasonForError, trackClientFlowFailure } from "@/kilocode/client-flow-telemetry" // kilocode_change
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi" // kilocode_change
@@ -174,6 +175,11 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         return yield* start.pipe(
           Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
           Effect.catch((error) => {
+            trackClientFlowFailure(
+              "sign_in",
+              failureReasonForError(error.error),
+              error.error === "rate_limited" ? 429 : 400,
+            )
             const seconds = error.retryAfterSeconds
             if (error.error === "rate_limited" && seconds !== undefined) {
               const body = {
@@ -222,16 +228,16 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         }
         const { attemptID } = ctx.payload
         const completed = yield* managedAccountOperation((account) => account.complete(attemptID)).pipe(
-          Effect.mapError(
-            (error) =>
-              new ProviderAuthApiError({
-                name: "ProviderAuthOauthCallbackFailed",
-                data: {
-                  reason: error.error === "pending" ? "unavailable" : error.error,
-                  ...(error.error === "denied" && error.message ? { message: error.message } : {}),
-                },
-              }),
-          ),
+          Effect.mapError((error) => {
+            trackClientFlowFailure("sign_in", failureReasonForError(error.error), 400)
+            return new ProviderAuthApiError({
+              name: "ProviderAuthOauthCallbackFailed",
+              data: {
+                reason: error.error === "pending" ? "unavailable" : error.error,
+                ...(error.error === "denied" && error.message ? { message: error.message } : {}),
+              },
+            })
+          }),
         )
         // A reconnect reports the verified account (and whether the user must confirm it); other flows stay `true`.
         return completed ?? true

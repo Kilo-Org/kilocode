@@ -1048,6 +1048,26 @@ export type Todo = {
   priority: string
 }
 
+export type PermissionRequestApproval = {
+  provenance: "organization_policy" | "organization_manual" | "local"
+  capabilities: {
+    /**
+     * Whether a persistent local approval rule may be saved for this request.
+     */
+    always: boolean
+    /**
+     * Whether a non-interactive automatic approval reply is permitted for this request.
+     */
+    automatic: boolean
+  }
+  /**
+   * Organization policy revision that must still match before execution.
+   */
+  revalidation?: {
+    revision: number
+  }
+}
+
 export type EventTuiPromptAppend = {
   id: string
   type: "tui.prompt.append"
@@ -1964,11 +1984,12 @@ export type GlobalEvent = {
             callID: string
           }
           /**
-           * Requires an interactive, one-time approval under the organization policy.
+           * Requires an interactive human approval under the organization policy.
            */
           managed?: {
             revision: number
           }
+          approval?: PermissionRequestApproval
         }
       }
     | {
@@ -3300,11 +3321,12 @@ export type PermissionRequest = {
     callID: string
   }
   /**
-   * Requires an interactive, one-time approval under the organization policy.
+   * Requires an interactive human approval under the organization policy.
    */
   managed?: {
     revision: number
   }
+  approval?: PermissionRequestApproval
 }
 
 export type PermissionNotFoundError = {
@@ -5231,6 +5253,11 @@ export type SessionHostProfile = {
   overrides?: SessionHostProfileOverrides
 }
 
+export type SessionHostWorkspaceEnvironmentSelection = {
+  id: string
+  configurationRevision: number
+}
+
 export type SessionHostAgent = {
   mode: string
   model: string
@@ -5240,6 +5267,7 @@ export type SessionHostAgent = {
 export type SessionHostCreateWorkspaceInput = {
   repository: SessionHostRepository
   profile?: SessionHostProfile
+  environment?: SessionHostWorkspaceEnvironmentSelection
   prompt?: string
   agent: SessionHostAgent
   operationKey: string
@@ -5330,6 +5358,25 @@ export type SessionHostWorkspaceRepositoryPage = {
     fullName: string
     private: boolean
   }>
+  nextPage?: number
+}
+
+export type SessionHostWorkspaceEnvironmentRepository = {
+  platform: "github" | "gitlab" | "bitbucket"
+  repoFullName: string
+}
+
+export type SessionHostWorkspaceEnvironmentSummary = {
+  id: string
+  name: string
+  description: string | null
+  configurationRevision: number
+  repositories: Array<SessionHostWorkspaceEnvironmentRepository>
+}
+
+export type SessionHostWorkspaceEnvironmentPage = {
+  hostedEnvironmentsVersion: 1
+  environments: Array<SessionHostWorkspaceEnvironmentSummary>
   nextPage?: number
 }
 
@@ -7225,11 +7272,12 @@ export type EventPermissionAsked = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number
     }
+    approval?: PermissionRequestApproval
   }
 }
 
@@ -10075,11 +10123,12 @@ export type PermissionAsked = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number
     }
+    approval?: PermissionRequestApproval
   }
 }
 
@@ -11362,11 +11411,12 @@ export type EventPermissionAsked1 = {
       callID: string
     }
     /**
-     * Requires an interactive, one-time approval under the organization policy.
+     * Requires an interactive human approval under the organization policy.
      */
     managed?: {
       revision: number
     }
+    approval?: PermissionRequestApproval
   }
 }
 
@@ -16976,6 +17026,8 @@ export type CommitMessageGenerateData = {
     selectedFiles?: Array<string>
     previousMessage?: string
     language?: string
+    providerID?: string
+    modelID?: string
   }
   path?: never
   query?: {
@@ -20585,6 +20637,62 @@ export type SessionHostListWorkspaceRepositoriesResponses = {
 
 export type SessionHostListWorkspaceRepositoriesResponse =
   SessionHostListWorkspaceRepositoriesResponses[keyof SessionHostListWorkspaceRepositoriesResponses]
+
+export type SessionHostListWorkspaceEnvironmentsData = {
+  body?: never
+  path?: never
+  query: {
+    organizationID?: string
+    personal?: "true"
+    primaryRepo: string
+    page?: string
+  }
+  url: "/kilocode/session-host/workspace/environments"
+}
+
+export type SessionHostListWorkspaceEnvironmentsErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+  /**
+   * SessionHostPaymentRequiredError
+   */
+  402: SessionHostPaymentRequiredError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
+  /**
+   * UpstreamError
+   */
+  502: UpstreamError
+  /**
+   * ServiceUnavailableError
+   */
+  503: ServiceUnavailableError
+}
+
+export type SessionHostListWorkspaceEnvironmentsError =
+  SessionHostListWorkspaceEnvironmentsErrors[keyof SessionHostListWorkspaceEnvironmentsErrors]
+
+export type SessionHostListWorkspaceEnvironmentsResponses = {
+  /**
+   * Compatible saved workspace environments
+   */
+  200: SessionHostWorkspaceEnvironmentPage
+}
+
+export type SessionHostListWorkspaceEnvironmentsResponse =
+  SessionHostListWorkspaceEnvironmentsResponses[keyof SessionHostListWorkspaceEnvironmentsResponses]
 
 export type SessionHostListWorkspaceRepositoryCatalogData = {
   body?: never

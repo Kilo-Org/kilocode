@@ -1,0 +1,237 @@
+import { describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { containerRunArgs } from "@kilocode/kilo-e2e/docker"
+import { listManagedPolicyScenarios, ZSH_SCENARIO_SELECTORS } from "@kilocode/kilo-e2e/managed-policy/scenarios"
+import {
+  chosenSelectors,
+  containerOptions,
+  labImage,
+  parseArgs,
+  platformTarget,
+  resolveSelection,
+  UsageError,
+  usage,
+} from "../../../script/kilocode/managed-policy/run"
+
+describe("CLI/TUI managed-policy argument parsing", () => {
+  test("parses documented flags and selectors after --", () => {
+    expect(
+      parseArgs([
+        "--zsh",
+        "--no-build",
+        "--artifacts",
+        "out",
+        "--platform",
+        "linux/amd64",
+        "--",
+        "BIN-01-neutral",
+        "CFG-01-byok",
+      ]),
+    ).toEqual({
+      help: false,
+      list: false,
+      zsh: true,
+      noBuild: true,
+      artifacts: "out",
+      platform: "linux/amd64",
+      selectors: ["BIN-01-neutral", "CFG-01-byok"],
+    })
+  })
+
+  test("supports equals values, list/help flags, and bare selectors", () => {
+    expect(parseArgs(["--list", "--artifacts=artifacts", "--platform=linux/arm64", "CFG"])).toEqual({
+      help: false,
+      list: true,
+      zsh: false,
+      noBuild: false,
+      artifacts: "artifacts",
+      platform: "linux/arm64",
+      selectors: ["CFG"],
+    })
+    expect(parseArgs(["-h"])).toEqual({ help: true, list: false, zsh: false, noBuild: false, selectors: [] })
+  })
+
+  test("rejects unknown options and missing flag values", () => {
+    expect(() => parseArgs(["--bogus"])).toThrow(UsageError)
+    expect(() => parseArgs(["--artifacts"])).toThrow("Missing value for --artifacts")
+    expect(() => parseArgs(["--artifacts", "--list"])).toThrow("Missing value for --artifacts")
+    expect(() => parseArgs(["--artifacts="])).toThrow("Missing value for --artifacts")
+    expect(() => parseArgs(["--platform"])).toThrow("Missing value for --platform")
+    expect(() => parseArgs(["--platform", "--list"])).toThrow("Missing value for --platform")
+  })
+
+  test("maps --platform aliases to Linux build and Docker targets", () => {
+    expect(platformTarget("linux/arm64")).toEqual({
+      arch: "arm64",
+      target: "linux-arm64",
+      platform: "linux/arm64",
+    })
+    expect(platformTarget("linux-arm64")).toEqual({
+      arch: "arm64",
+      target: "linux-arm64",
+      platform: "linux/arm64",
+    })
+    expect(platformTarget("arm64")).toEqual({
+      arch: "arm64",
+      target: "linux-arm64",
+      platform: "linux/arm64",
+    })
+    expect(platformTarget("linux/amd64")).toEqual({
+      arch: "x64",
+      target: "linux-x64",
+      platform: "linux/amd64",
+    })
+    expect(platformTarget("linux-x64")).toEqual({
+      arch: "x64",
+      target: "linux-x64",
+      platform: "linux/amd64",
+    })
+    expect(platformTarget("x64")).toEqual({
+      arch: "x64",
+      target: "linux-x64",
+      platform: "linux/amd64",
+    })
+    expect(platformTarget(undefined).target).toBe(process.arch === "arm64" ? "linux-arm64" : "linux-x64")
+    expect(() => platformTarget("windows/amd64")).toThrow(UsageError)
+  })
+
+  test("uses shared catalog and selector semantics for list and run selections", () => {
+    expect(chosenSelectors({ selectors: [], zsh: false })).toEqual([])
+    expect(chosenSelectors({ selectors: ["SHELL,BIN-04-"], zsh: false })).toEqual(["SHELL", "BIN-04-"])
+    expect(chosenSelectors({ selectors: [], zsh: true })).toEqual([...ZSH_SCENARIO_SELECTORS])
+
+    const all = resolveSelection({ selectors: [], zsh: false })
+    expect(all).toHaveLength(106)
+
+    const zsh = resolveSelection({ selectors: [], zsh: true })
+    expect(zsh).toHaveLength(11)
+    expect(zsh.map((row) => row.id)).toEqual(listManagedPolicyScenarios(ZSH_SCENARIO_SELECTORS).map((row) => row.id))
+
+    expect(resolveSelection({ selectors: ["BIN-01-neutral"], zsh: false }).map((row) => row.id)).toEqual([
+      "BIN-01-neutral",
+    ])
+    const cfg = resolveSelection({ selectors: ["CFG"], zsh: false })
+    expect(cfg).toHaveLength(18)
+    expect(cfg.every((row) => row.group === "CFG")).toBe(true)
+    expect(resolveSelection({ selectors: ["BIN-04-"], zsh: false }).map((row) => row.id)).toEqual(["BIN-04-ask"])
+    expect(resolveSelection({ selectors: ["SHELL"], zsh: true }).every((row) => row.group === "SHELL")).toBe(true)
+
+    expect(() => resolveSelection({ selectors: ["nope"], zsh: false })).toThrow(UsageError)
+    expect(() => resolveSelection({ selectors: ["BIN-04"], zsh: false })).toThrow("Unknown scenario selector")
+    expect(() => chosenSelectors({ selectors: ["SHELL,,BIN"], zsh: false })).toThrow(UsageError)
+    expect(() => chosenSelectors({ selectors: [""], zsh: false })).toThrow(UsageError)
+    expect(() => chosenSelectors({ selectors: ["SHELL", "  "], zsh: true })).toThrow("empty token")
+    expect(() => resolveSelection({ selectors: [""], zsh: true })).toThrow(UsageError)
+  })
+
+  test("advertises the root command, flags, and exit codes in usage", () => {
+    const text = usage()
+    for (const expected of [
+      "bun run e2e:cli",
+      "bun script/kilocode/managed-policy/run.ts",
+      "--list",
+      "--zsh",
+      "--no-build",
+      "--artifacts",
+      "--platform",
+      "macOS/Linux/WSL2",
+      "native Windows mount paths",
+      "Exit codes: 0",
+      "130 interrupted",
+    ]) {
+      expect(text).toContain(expected)
+    }
+  })
+})
+
+describe("CLI/TUI Docker lab image cache key", () => {
+  test("keys the cached image by Docker context contents", () => {
+    const root = mkdtempSync(join(tmpdir(), "kilo-tui-image-"))
+    try {
+      writeFileSync(join(root, "Dockerfile"), "FROM scratch\n")
+      const first = labImage(root)
+      expect(first).toMatch(/^kilo-tui-policy-lab:[0-9a-f]{12}$/)
+      expect(labImage(root)).toBe(first)
+
+      writeFileSync(join(root, "Dockerfile"), "FROM scratch\nRUN echo changed\n")
+      const changed = labImage(root)
+      expect(changed).not.toBe(first)
+
+      mkdirSync(join(root, "scripts"))
+      writeFileSync(join(root, "scripts", "entry.sh"), "#!/bin/sh\n")
+      const nested = labImage(root)
+      expect(nested).not.toBe(changed)
+
+      writeFileSync(join(root, "scripts", "entry.sh"), "#!/bin/sh\necho changed\n")
+      expect(labImage(root)).not.toBe(nested)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("CLI/TUI shared Docker container options", () => {
+  const base = () => ({
+    artifactDir: "/tmp/artifacts/policy-demo",
+    targetDir: "/tmp/cli/dist/@kilocode/cli-linux-arm64/bin",
+    target: { arch: "arm64" as const, target: "linux-arm64" as const, platform: "linux/arm64" as const },
+    image: "kilo-tui-policy-lab:local",
+    name: "kilo-tui-policy-demo",
+    zsh: false,
+    selectors: ["BIN-01-neutral", "CFG-01-byok"],
+    binarySha: "a".repeat(64),
+    commit: "b".repeat(40),
+    securityOptions: ["name=seccomp"],
+    uid: 501,
+    gid: 20,
+  })
+
+  test("keeps CLI mounts read-only, artifacts writable, and preserves lab environment", () => {
+    const options = containerOptions(base())
+    expect(options.mounts).toEqual([
+      { source: "/tmp/cli/dist/@kilocode/cli-linux-arm64/bin", target: "/opt/kilo/bin", readOnly: true },
+      { source: "/tmp/artifacts/policy-demo", target: "/artifacts" },
+    ])
+    expect(options.env).toMatchObject({
+      HOME: "/tmp/kilo-home",
+      KILO_BIN: "/opt/kilo/bin/kilo",
+      KILO_SEED: "/artifacts/driver/seed.js",
+      KILO_ARTIFACTS: "/artifacts",
+      KILO_HOST_ARTIFACTS: "/tmp/artifacts/policy-demo",
+      KILO_MODE: "bash",
+      KILO_SELECTORS: "BIN-01-neutral,CFG-01-byok",
+      KILO_STDIO_MCP_FIXTURE: "/artifacts/driver/mcp-lifecycle-stdio.js",
+      KILO_BINARY_SHA: "a".repeat(64),
+      KILO_TARGET: "linux-arm64",
+      KILO_IMAGE: "kilo-tui-policy-lab:local",
+      KILO_COMMIT: "b".repeat(40),
+    })
+    expect(options.command).toEqual(["bun", "/artifacts/driver/container.js"])
+
+    const args = containerRunArgs(options)
+    expect(args).toContain("--platform")
+    expect(args[args.indexOf("--platform") + 1]).toBe("linux/arm64")
+    expect(args).toContain("/tmp/cli/dist/@kilocode/cli-linux-arm64/bin:/opt/kilo/bin:ro")
+    expect(args).toContain("/tmp/artifacts/policy-demo:/artifacts")
+  })
+
+  test("uses host uid:gid on rootful daemons and omits --user on rootless daemons", () => {
+    const rootful = containerRunArgs(containerOptions(base()))
+    expect(rootful).toContain("--user")
+    expect(rootful[rootful.indexOf("--user") + 1]).toBe("501:20")
+
+    const rootless = containerRunArgs(
+      containerOptions({
+        ...base(),
+        securityOptions: ["name=rootless"],
+      }),
+    )
+    expect(rootless).not.toContain("--user")
+
+    const zsh = containerOptions({ ...base(), zsh: true, commit: null })
+    expect(zsh.env?.KILO_MODE).toBe("zsh")
+    expect(zsh.env?.KILO_COMMIT).toBeUndefined()
+  })
+})

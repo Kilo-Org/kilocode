@@ -94,7 +94,7 @@ The model used for `@kilocode-bot` mentions is controlled by the **AI Model** se
 - When no model is selected, Kilo uses **Auto Frontier** (`kilo-auto/frontier`).
 - Organization model access controls can restrict the available models or change which model is used for a mention.
 
-For organization installations, you need the **Owner**, **Admin**, or **Billing Manager** role to change the AI Model. The selected model must also pass your organization's [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+For organization installations, only members with the **Owner** or **Admin** role can change the model. Other members see the **AI Model** selector as read-only. The selected model must also pass your organization's [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 
 Agent-only GitHub connections are connections that give [Cloud Agents](/docs/code-with-ai/platforms/cloud-agent) and the [Slack integration](/docs/code-with-ai/platforms/slack) repository access without using the `@kilocode-bot` integration. They do not show the AI Model selector. For those connections, set the model in the Slack integration and Cloud Agent session model settings instead.
 

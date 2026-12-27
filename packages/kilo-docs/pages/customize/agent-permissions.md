@@ -173,6 +173,18 @@ permission:
 
 This allows delegation only to `code-reviewer` and `docs-writer`.
 
+## Organization-managed permissions
+
+If your organization has [managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies) enabled, organization policy is a **restrict-only ceiling** on top of these local rules. Local rules can tighten an organization decision, but a local `allow` cannot relax a managed `ask` or `deny`. Organization `allow` means the organization does not restrict the action: local rules still apply, a local `ask` prompt keeps its normal local wording and choices, and organization `allow` never forces execution or auto-approves a call. If the organization also disables automatic approvals, a person still has to answer each required approval.
+
+Organization policies compose with local, agent, MDM, sandbox, and hard-agent rules using **strictest wins** (**deny** beats **ask**; **ask** beats **allow**). An OS-specific `allow` cannot weaken an All OS `ask` or `deny`; for example, a Windows `allow` rule does not override an `ask` fallback in the All OS policy.
+
+For MCP tools, `mcp_tools` rules and fallback apply to direct MCP tool calls, MCP resource tools, and MCP calls made from code mode. Organization `allow` does not bypass a stricter local `ask` or `deny`. MCP policy is not network-egress, proxy, firewall, server-installation, registry, marketplace, or plugin supply-chain control. Name or glob matches are cooperative selectors, not verified server identity; URL constraints apply only to remote server origins and never match local stdio servers.
+
+Organization shell policy evaluates submitted command text with the selected shell's parser, accounts for built-in PowerShell alias spellings, and falls back to **ask** when parsing is uncertain unless the layer has a **deny** fallback. This is a cooperative boundary: shell startup files such as `~/.bashrc`, `~/.zshrc`, or PowerShell profiles, and member-defined aliases and functions, are not attested or controlled, so executed behavior can differ from the evaluated command text. Policy-unaware or modified clients can also bypass client-side checks. If your organization requires stronger assurance, use independent endpoint management, MDM, or sandbox controls; managed permissions do not provide customer-grade shell isolation.
+
+See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies) for policy authoring, composition, Client Configuration, diagnostics, and the pilot test matrix. For member-facing VS Code behavior, see [Organization-managed permissions](/docs/code-with-ai/platforms/vscode#organization-managed-permissions).
+
 ## Troubleshooting
 
 - If a specific rule appears to be ignored, check whether a later catch-all also matches.

@@ -24,6 +24,21 @@ POST /chat/completions
 ### Request body
 
 ```typescript
+type ProviderPreferences = {
+  order?: string[] // Provider slugs to try in order
+  sort?: "price" | "throughput" | "latency" // Provider sorting preference
+  only?: string[] // Only route to these provider slugs
+  ignore?: string[] // Exclude these provider slugs
+  data_collection?: "allow" | "deny" // Whether providers may collect or retain data
+  zdr?: boolean // Require zero data retention providers
+  require_parameters?: boolean // Only route to providers that support all request parameters
+  allow_fallbacks?: boolean // Allow fallback to other providers
+  max_price?: {
+    prompt?: number // Maximum prompt price per token
+    completion?: number // Maximum completion price per token
+  }
+}
+
 type ChatCompletionRequest = {
   // Required
   model: string // Model ID (e.g., "anthropic/claude-sonnet-4.5")
@@ -31,6 +46,12 @@ type ChatCompletionRequest = {
 
   // Streaming
   stream?: boolean // Enable SSE streaming (default: false)
+  stream_options?: {
+    include_usage?: boolean // Include usage in the final streaming chunk
+  }
+
+  // Provider routing and privacy preferences
+  provider?: ProviderPreferences
 
   // Generation parameters
   max_tokens?: number // Maximum tokens to generate
@@ -52,6 +73,12 @@ type ChatCompletionRequest = {
   seed?: number // Deterministic sampling seed
 }
 ```
+
+Use `provider` to control provider routing and privacy for a request. Organization policies can only tighten these preferences and routes — for example by restricting providers or requiring stricter privacy settings — and cannot relax a preference you request or an organization policy.
+
+{% callout type="warning" %}
+`providerOptions` is not supported on chat completion requests. Requests that include `providerOptions` are rejected with HTTP `400` and `error_type: "unsupported_field"`. Use `provider` for provider routing and privacy preferences instead.
+{% /callout %}
 
 ### Message types
 
@@ -103,7 +130,7 @@ type ChatCompletionResponse = {
 
 ### Response (streaming)
 
-When `stream: true`, the response is a series of SSE events:
+When `stream: true`, the response is a series of SSE events. The gateway accepts `stream_options` and automatically sets `stream_options.include_usage` to `true` when streaming, so the final SSE chunk includes `usage`:
 
 ```typescript
 type ChatCompletionChunk = {
@@ -446,7 +473,7 @@ No authentication required. The response lists the available provider endpoints 
 
 ## Validate a model
 
-Validate a model ID against the gateway catalog and the authenticated account or organization before sending an inference request.
+Validate a model ID against the gateway catalog and the authenticated account's member catalog before sending an inference request.
 
 ```
 POST /models/validate
@@ -462,6 +489,8 @@ Authentication is optional on this route. Send a JSON body with the `modelId` to
 
 The response returns `200` with `{ "valid": true }` when the model is available, or `{ "valid": false, "reason": "unavailable" }` when it is not. A missing or malformed `modelId` returns `400`, and an unexpected server failure returns `500`.
 
+This personal endpoint does not validate against an organization through a header. Sending an `X-KiloCode-OrganizationId` header with the request returns HTTP `400`. The error text points to `POST /api/organizations/[id]/models/validate`; use the organization route [`POST /organizations/{id}/models/validate`](#validate-an-organization-model) documented below instead.
+
 ## Organization models
 
 Retrieve the models available to a specific organization.
@@ -470,17 +499,24 @@ Retrieve the models available to a specific organization.
 GET /organizations/{id}/models
 ```
 
-Requires authentication and membership in the organization. The response has the same shape as `GET /models`. The organization's model and provider restrictions and BYOK configuration determine which models are returned.
+Requires authentication, membership in the organization, and an OAuth access token carrying the `kilo-api:organizations.read` UTS scope. Permitted bound bot and runtime credentials are also accepted.
+
+Send the optional `audience` query parameter to select which catalog to return:
+
+- `audience=member` (default): the member-facing catalog for the organization.
+- `audience=shared_services`: the shared-services catalog.
+
+Any other `audience` value returns HTTP `400`. The response has the same shape as `GET /models`. The organization's model and provider restrictions and BYOK configuration determine which models are returned.
 
 ### Validate an organization model
 
-Validate a model ID against an organization's catalog and policies before sending an inference request.
+Validate a model ID against an organization's member catalog and policies before sending an inference request.
 
 ```
 POST /organizations/{id}/models/validate
 ```
 
-Requires authentication and membership in the organization. Send the same `modelId` JSON body as `POST /models/validate`:
+Requires authentication and membership in the organization. The credential must be bound to the organization identified by `{id}` in the path, and validation uses that organization's member catalog. Send the same `modelId` JSON body as `POST /models/validate`:
 
 ```json
 {
@@ -507,7 +543,7 @@ curl -X POST "https://ai-gateway.kilo.ai/api/v1/embeddings" \
   -H "Authorization: Bearer $KILO_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "mistral/mistral-embed",
+    "model": "mistralai/mistral-embed-2312",
     "input": ["First document", "Second document"]
   }'
 ```
@@ -515,12 +551,16 @@ curl -X POST "https://ai-gateway.kilo.ai/api/v1/embeddings" \
 ```typescript
 type EmbeddingRequest = {
   model: string // Embedding model ID
-  input: string | string[] // Text to embed
-  encoding_format?: "float" | "base64"
-  dimensions?: number
-  user?: string
+  input: string | string[] | number[] | number[][] // Text or token IDs to embed
+  provider?: ProviderPreferences // Provider routing and privacy preferences
+  input_type?: string // Input type hint for models that support it (e.g., "query" or "document")
+  dimensions?: number // Embedding dimension for models that support variable dimensions
+  encoding_format?: "float" | "base64" // Response encoding (default: "float")
+  safety_identifier?: string // Identifier for provider safety monitoring
 }
 ```
+
+`input` accepts a single string, an array of strings, a single token-ID array (`number[]`), or an array of token-ID arrays (`number[][]`). Each request accepts up to 2048 inputs. `provider` uses the same routing and privacy preferences as chat completions, and organization policy can only tighten them. When `dimensions` is set, fixed-dimension embedding models reject conflicting values.
 
 ### Response
 
@@ -529,7 +569,7 @@ type EmbeddingResponse = {
   object: "list"
   data: Array<{
     object: "embedding"
-    embedding: number[]
+    embedding: number[] | string // number[] for "float", base64 string for "base64"
     index: number
   }>
   model: string
@@ -540,6 +580,8 @@ type EmbeddingResponse = {
 }
 ```
 
+By default, `data[].embedding` is a float `number[]`. When you request `encoding_format: "base64"`, each `data[].embedding` value is a base64-encoded `string`.
+
 ## List embedding models
 
 Retrieve the embedding model catalog used by Kilo indexing and search features.
@@ -548,29 +590,32 @@ Retrieve the embedding model catalog used by Kilo indexing and search features.
 GET /embedding-models
 ```
 
-No authentication required.
+No authentication is required for the shared catalog. Send a Bearer API key or OAuth access token with the `X-KiloCode-OrganizationId` header to scope the catalog to an organization.
 
 ### Response
 
 ```json
 {
-  "defaultModel": "mistral/mistral-embed",
+  "defaultModel": "mistralai/mistral-embed-2312",
   "models": [
     {
-      "id": "mistral/mistral-embed",
-      "name": "Mistral Embed",
+      "id": "mistralai/mistral-embed-2312",
+      "name": "Mistral Embed 2312",
       "dimension": 1024,
-      "scoreThreshold": 0.4,
+      "scoreThreshold": 0.35,
+      "dimensionMode": "fixed",
       "note": "Optional note"
     }
   ],
   "aliases": {
-    "mistral-embed": "mistral/mistral-embed"
+    "mistral-embed-2312": "mistralai/mistral-embed-2312"
   }
 }
 ```
 
-`models[].dimension` is the embedding vector size, `models[].scoreThreshold` is the minimum similarity score used for semantic search, and `models[].note` is optional. `aliases` maps alternative model names to canonical model IDs.
+`models[].dimension` is the embedding vector size, `models[].scoreThreshold` is the minimum similarity score used for semantic search, and `models[].note` is optional. `models[].dimensionMode` is optional; `"fixed"` means the model only supports its fixed dimension, and requests that specify a conflicting `dimensions` value are rejected. `aliases` maps alternative model names to canonical model IDs.
+
+When you send `X-KiloCode-OrganizationId`, the response only includes models and aliases allowed for that organization. If organization filtering excludes the default model, `defaultModel` falls back to the first allowed model. If no models are allowed for the organization, the endpoint returns HTTP `409`.
 
 ## Audio transcriptions
 
@@ -647,35 +692,6 @@ No authentication required for the shared transcription model catalog. Organizat
 }
 ```
 
-## FIM completions
-
-Create a fill-in-the-middle completion between a prefix and a suffix. This endpoint is useful for inline code completion tools.
-
-```
-POST /fim/completions
-```
-
-Requires authentication: send a Bearer API key, or an OAuth access token with the `kilo-gateway:inference` scope. Anonymous requests return `401`.
-
-The endpoint supports only the `mistralai/codestral-2508` model.
-
-### Request example
-
-```json
-{
-  "model": "mistralai/codestral-2508",
-  "prompt": "def add(a, b):\n    ",
-  "suffix": "\n\nprint(add(1, 2))",
-  "max_tokens": 64
-}
-```
-
-The request requires `model`, `prompt`, and `max_tokens` (at most `1000`). It also accepts optional `suffix`, `min_tokens`, `stop`, and `stream`. Other fields, such as `temperature` or `top_p`, are not supported.
-
-### Response
-
-The response contains the generated text between `prompt` and `suffix` in a completion response with `choices[]` and `usage`. When `stream` is `true`, the response is streamed.
-
 ## Account profile
 
 Retrieve the authenticated account's profile, organization, and balance.
@@ -716,21 +732,30 @@ Preview the routing decision for an auto model without generating a completion.
 POST /auto-routing/preview
 ```
 
-Requires authentication. Send a JSON body with `prompt` and `profile`, plus an optional `currentModel`:
+Requires authentication. Send a JSON body with `prompt` and `profile`, plus an optional `currentModel` object. `currentModel` must include both a `model` and a `variant` field:
 
 ```json
 {
   "prompt": "Design a database schema",
   "profile": "frontier",
-  "currentModel": "anthropic/claude-sonnet-4.6"
+  "currentModel": {
+    "model": "anthropic/claude-sonnet-4.6",
+    "variant": "default"
+  }
 }
 ```
 
-The request schema is strict. Chat-completions fields such as `model` and `messages` are rejected with a `400` error. The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated, but the classifier call is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
+The request schema is strict. Chat-completions fields such as `model` and `messages` are rejected with a `400` error. The preview endpoint accepts request bodies up to 64 KiB and allows 5 requests per minute. Requests that exceed the body limit fail with `413` (Payload Too Large), and requests that exceed the per-minute quota fail with `429` (Too Many Requests). These preview limits are separate from the 64 MiB inference and 1 MiB control request body limits described below. The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated, but the classifier call is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
 
 ## Request size limits
 
-Request bodies sent to the gateway are limited to a maximum payload size of 20MB. Requests that exceed this limit fail with an HTTP 413 (Payload Too Large) error.
+Request body size limits depend on the endpoint:
+
+- Inference endpoints accept request bodies up to 64 MiB.
+- Control endpoints, such as model validation, accept request bodies up to 1 MiB.
+- The auto-routing preview endpoint accepts request bodies up to 64 KiB.
+
+Requests that exceed the applicable limit fail with an HTTP 413 (Payload Too Large) error.
 
 This most commonly happens when a conversation history contains many large inline images (base64-encoded `image_url` content parts). If you hit this limit, reduce the size or number of inline images in the conversation history -- for example, downscale or compress images before encoding them, or drop older image parts from earlier messages.
 
@@ -738,16 +763,18 @@ This most commonly happens when a conversation history contains many large inlin
 
 | HTTP Status | Description |
 |---|---|
-| 400 | Bad request -- invalid parameters or model ID |
+| 400 | Bad request -- invalid parameters or model ID, or a request blocked by a guardrail |
 | 401 | Unauthorized -- invalid or missing API key |
 | 402 | Insufficient balance -- add credits to continue |
 | 403 | Forbidden -- for example, the OAuth token lacks the required scope |
 | 404 | Model blocked by organization policy or no eligible provider |
-| 413 | Payload too large -- request body exceeds the 20MB limit |
+| 409 | Conflict -- no embedding models are allowed for the organization |
+| 413 | Payload too large -- request body exceeds the applicable limit (64 MiB for inference, 1 MiB for control endpoints, or 64 KiB for auto-routing previews) |
+| 422 | Unprocessable entity -- upstream credential refused and fixable by the caller, such as an invalid or missing BYOK key |
 | 429 | Rate limited -- too many requests |
 | 500 | Internal server error |
-| 502 | Provider error -- upstream provider returned an error |
-| 503 | Service unavailable -- provider temporarily unavailable or automatic top-up in progress |
+| 502 | Provider error -- upstream provider returned an error, or a provider/Kilo credential was rejected and cannot be fixed by the caller |
+| 503 | Service unavailable -- provider temporarily unavailable, a guardrail is unavailable, or automatic top-up in progress |
 
 ### Error response format
 
@@ -768,6 +795,15 @@ The gateway does not use a single error envelope. Always branch on the HTTP stat
 {% callout type="info" %}
 When the gateway receives a 402 (Payment Required) from an upstream provider, it returns 503 to the client to avoid exposing internal billing details.
 {% /callout %}
+
+### Guardrail errors
+
+Requests can be blocked or fail when a guardrail rejects the content or the guardrail service is unavailable:
+
+| HTTP Status | Description |
+|---|---|
+| 400 | Guardrail block -- the request was blocked by a guardrail |
+| 503 | Guardrail unavailable -- the guardrail service could not evaluate the request; retry later |
 
 ### Context length errors
 

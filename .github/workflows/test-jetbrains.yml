@@ -16,7 +16,7 @@ env:
 jobs:
   changes:
     name: detect JetBrains changes
-    runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
+    runs-on: blacksmith-2vcpu-ubuntu-2404-arm # kilocode_change
     outputs:
       jetbrains: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.jetbrains }}
     steps:
@@ -47,7 +47,7 @@ jobs:
     name: jetbrains
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.jetbrains == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm # kilocode_change
     defaults:
       run:
         shell: bash

@@ -16,6 +16,8 @@ import ai.kilocode.rpc.dto.HostedWorkspaceDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangesRefreshDto
 import ai.kilocode.rpc.dto.HostedWorkspaceChangeFileResultDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentPageDto
+import ai.kilocode.rpc.dto.HostedWorkspaceEnvironmentRequestDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffDto
 import ai.kilocode.rpc.dto.HostedWorkspacePullRequestDiffFileResultDto
 import ai.kilocode.rpc.dto.HostedWorkspaceProfileListDto
@@ -70,6 +72,7 @@ internal fun KiloAppStateDto.hostedScope(): HostedScope? {
     if (status != KiloAppStatusDto.READY || progress?.profile == ProfileStatusDto.NOT_LOGGED_IN) return null
     val profile = profile ?: return null
     if (profile.email.isBlank() || profile.currentOrgId?.isBlank() == true) return null
+    if (profile.currentOrgId == null && !profile.hasPersonalAccount) return null
     return HostedScope(profile.email, profile.currentOrgId)
 }
 
@@ -474,7 +477,6 @@ class KiloHostedService internal constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log.warn("hosted profiles load failed", e)
         HostedWorkspaceProfileListDto(error = failure(e, "Cloud profiles unavailable"))
     }
 
@@ -492,9 +494,27 @@ class KiloHostedService internal constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log.warn("hosted repository catalog unavailable", e)
         HostedWorkspaceRepositoryPageDto(failure = failure(e, "Cloud repository catalog unavailable"))
     }
+
+    internal suspend fun environments(request: HostedWorkspaceEnvironmentRequestDto): HostedWorkspaceEnvironmentPageDto = try {
+        call {
+            if (inEnvironmentScope(request)) workspaceEnvironments(request)
+            else HostedWorkspaceEnvironmentPageDto(failure = scopeFailure())
+        }.let { page ->
+            if (inEnvironmentScope(request)) page
+            else HostedWorkspaceEnvironmentPageDto(failure = scopeFailure())
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        HostedWorkspaceEnvironmentPageDto(failure = failure(e, "Cloud environment catalog unavailable"))
+    }
+
+    private fun inEnvironmentScope(request: HostedWorkspaceEnvironmentRequestDto): Boolean =
+        if (request.primaryRepo.isBlank()) false
+        else if (request.organizationID == null) inPersonal(request.account)
+        else inOrganization(request.account, request.organizationID)
 
     internal fun inPersonal(account: String?): Boolean =
         account != null && gate() && app?.state?.value?.hostedPersonalAccount() == account
@@ -502,8 +522,16 @@ class KiloHostedService internal constructor(
     private fun inScope(scope: HostedScope): Boolean = gate() && app?.state?.value?.hostedScope() == scope
 
     suspend fun create(request: HostedCreateWorkspaceDto): HostedMutationResultDto {
+        if (request.environment != null && request.additionalRepositoryIDs.isNotEmpty()) {
+            return HostedMutationResultDto(
+                failure = HostedFailureDto(
+                    "hosted_workspace_environment_repository_conflict",
+                    "hosted_workspace_environment_repository_conflict",
+                ),
+            )
+        }
         val run = epoch
-        val selected = request.additionalRepositoryIDs.isNotEmpty()
+        val selected = request.additionalRepositoryIDs.isNotEmpty() || request.environment != null
         fun active() = when {
             request.personal -> inPersonal(request.account)
             selected || request.account != null -> inOrganization(request.account, request.organizationID)
@@ -1025,7 +1053,9 @@ class KiloHostedService internal constructor(
     }
 
     private fun failure(e: Exception, message: String) =
-        HostedFailureDto("unavailable", e.message ?: message, retryable = true)
+        HostedFailureDto("unavailable", message, retryable = true).also {
+            log.warn("hosted request failed: $message", e)
+        }
 
     private fun scopeFailure() = HostedFailureDto("scope_changed", KiloBundle.message("hosted.workspace.create.scopeChanged"))
 

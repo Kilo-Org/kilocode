@@ -42,7 +42,16 @@ Every action Kilo takes — reading files, editing code, running shell commands,
 
 ### Runtime auto-approve toggle (VS Code)
 
-A shield button in the prompt controls lets you toggle auto-approve on and off at runtime without opening Settings. When enabled, pending permission prompts are approved automatically. The state stays synced across the sidebar and open Kilo tabs.
+A shield button in the prompt controls lets you toggle auto-approve on and off at runtime without opening Settings. When enabled, only eligible pending permission prompts are approved automatically. The state stays synced across the sidebar and open Kilo tabs.
+
+The shield never overrides organization policy or approves every request:
+
+- **Organization-policy approval requests** require a one-time approval and are never auto-approved.
+- **Organization-managed manual approvals** (when the organization disables auto-approve) block the control with the notice **Your organization requires manual approvals. Your saved setting is unchanged.** Organization-disabled automatic approval is never bypassed.
+- **Unverifiable permission policies** make the control unavailable with the notice **Auto-approve is unavailable until the permission policy can be verified.** Your saved preference is unchanged.
+- **Sandbox escalation prompts and skill shell requests** are excluded from automatic approval.
+
+See [Organization-managed permissions](/docs/code-with-ai/platforms/vscode#organization-managed-permissions) for the full member-facing behavior.
 
 **When to use:** Turn it on when working on a well-understood, low-risk task that does not need step-by-step review. Turn it off as soon as you want to pause and review the agent's next actions.
 
@@ -243,8 +252,9 @@ Enterprise organization owners and admins can block specific models or entire pr
 
 Blocking a provider blocks all current and future models from that provider. Filters are available for:
 
-- Data policy (trains on prompts, retains prompts)
-- Provider location / datacenter region
+- Policy and requirement (including model data policy and OpenRouter requirements)
+- Region (inference region for models and providers)
+- Headquarters (provider headquarters country)
 - Specific model ID
 
 **Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs. **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. Individual members cannot override organization-level restrictions.

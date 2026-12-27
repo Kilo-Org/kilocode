@@ -238,6 +238,8 @@ export const dict = {
     "Questo esegue l'intero comando senza le restrizioni di filesystem e rete, solo per questo comando. Git deve scrivere in .git, che è di sola lettura nella sandbox e si trova fuori dall'albero di lavoro in un worktree collegato. Le regole di autorizzazione Bash e l'approvazione automatica non approvano mai automaticamente questa richiesta.",
   "ui.permission.manageAutoApprove": "Gestisci regole approvazione automatica",
   "ui.permission.managedApproval": "La tua organizzazione richiede un'approvazione una tantum per questa azione.",
+  "ui.permission.manualApproval":
+    "La tua organizzazione ha disattivato l'approvazione automatica, quindi questa azione richiede la tua approvazione.",
   "ui.permission.reject": "Rifiuta",
   "ui.permission.feedbackPlaceholder": "Di' a Kilo cosa fare diversamente",
   "ui.permission.feedbackHint": "Enter per rifiutare, Esc per annullare",

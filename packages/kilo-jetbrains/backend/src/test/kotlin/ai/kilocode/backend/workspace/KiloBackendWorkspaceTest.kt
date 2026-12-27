@@ -120,6 +120,51 @@ class KiloBackendWorkspaceTest {
     }
 
     @Test
+    fun `account change invalidates ready workspaces even if the new policy stays unavailable`() = runBlocking {
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"old"}"""
+        mock.policy = """{"status":"active","organization":"old","revision":4,"unrestricted":true}"""
+        mock.providers = PROVIDERS_JSON
+        val app = setup()
+        val ws = ready(app)
+        loaded(ws)
+        val old = assertIs<KiloWorkspaceState.Ready>(ws.state.value)
+        assertEquals("old", old.policy.organization)
+        assertTrue(old.providers.providers.isNotEmpty())
+
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"new"}"""
+        mock.policy = """{"status":"unavailable"}"""
+        mock.providers = """{"all":[],"default":{},"connected":[]}"""
+        app.setOrganization("new")
+        val next = withTimeout(10_000) { ws.state.first { it is KiloWorkspaceState.Ready && !it.policy.available } }
+        assertTrue(assertIs<KiloWorkspaceState.Ready>(next).providers.providers.isEmpty())
+    }
+
+    @Test
+    fun `account context change reloads ready workspaces once when the new policy is active`() = runBlocking {
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"old"}"""
+        mock.policy = """{"status":"active","organization":"old","revision":4,"unrestricted":true}"""
+        mock.providers = PROVIDERS_JSON
+        val app = setup()
+        val ws = ready(app)
+        loaded(ws)
+        assertEquals(1, mock.requestCount("/provider"))
+
+        mock.profile = """{"profile":{"email":"member@example.test"},"currentOrgId":"new"}"""
+        mock.policy = """{"status":"active","organization":"new","revision":5,"unrestricted":true}"""
+        app.setOrganization("new")
+        val next = withTimeout(10_000) {
+            ws.state.first { it is KiloWorkspaceState.Ready && it.policy.organization == "new" }
+        }
+        assertIs<KiloWorkspaceState.Ready>(next)
+        val settled = withTimeout(10_000) {
+            app.appState.first { it is KiloAppState.Ready && it.data.policy.organization == "new" }
+        }
+        assertIs<KiloAppState.Ready>(settled)
+        delay(250)
+        assertEquals(2, mock.requestCount("/provider"), "an account context change must reload ready workspaces once")
+    }
+
+    @Test
     fun `same directory returns same workspace instance`() = runBlocking {
         val app = setup()
         connect(app)

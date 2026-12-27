@@ -36,6 +36,7 @@ The organization sidebar groups navigation into **Dashboard**, **Cloud**, and **
 - **Integrations** - Connect GitHub, GitLab, Bitbucket Cloud, and DoltHub for organization workflows. See [Integrations](/docs/automate/integrations).
 - **Service Accounts** (Owners and Admins) - Create dedicated accounts for background inference, shared integrations, and CI/CD pipelines. See [Service Accounts](/docs/collaborate/teams/service-accounts).
 - **Model Access** (Enterprise only; Owners and Admins can edit the **Models**, **Providers**, and **Advanced policies** tabs; Owners, Admins, and Billing Managers can edit **Auto routing**; Billing Managers have read-only access to the **Models**, **Providers**, and **Advanced policies** tabs, and Members have read-only access throughout) - Control which models and providers your team can use. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **Auto routing** (Teams only; Owners, Admins, and Billing Managers can edit; Members have read-only access) - Configure **Platform routing mode** and **Custom routers** for your organization. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls#auto-routing-tab).
 - **Custom Modes** - Share organization-specific modes with your team. See [Custom Modes for Organizations](/docs/collaborate/teams/custom-modes-org).
 - **Audit Logs** (Enterprise only; Owners) - Review timestamped organization activity. See [Audit Logs](/docs/collaborate/enterprise/audit-logs).
 - **Invoices** (Owners, Admins, and Billing Managers) - View and download billing history and invoices. See [Billing](/docs/collaborate/teams/billing).
@@ -47,77 +48,59 @@ The **KiloClaw** section appears only when your organization has an active KiloC
 
 ## Organization overview
 
-Your central hub for team management and organization overview.
+The **Organization** page is your central hub for team management and organization settings. The overview cards shown to you depend on your organization's plan and your role.
 
-### Key information display
+### Organization overview cards
 
-- **Organization name** and creation date
-- **Current seat usage** (e.g., "8 of 10 seats used")
-- **Active members count** with role breakdown
-- **Data collection policy** status
-
-### Team member list
-
-View all team members with:
-
-- Name and email address
-- Current role (Owner, Admin, Billing Manager, Member)
-- Last activity timestamp
-
-### Management cards
-
-The organization overview includes cards for common management tasks:
-
-- **Sub-organizations** - Open **Manage Sub-Organizations** to manage people, usage, credits, models, and permissions across business units. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
-- **Single Sign-On** - Select **Set up SSO** to configure Single Sign-On for your organization. See [SSO](/docs/collaborate/enterprise/sso).
-- **Providers & Models** (Enterprise only) - Configure model access and data-sharing controls. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
-
-### Quick actions
-
-- **Buy More Credits** - Direct link to credit purchase
-- **Invite Member** - Send team invitations
-- **Add Seats** - Add seats to your subscription
-- **Remove Seats** - Remove unused seats from your subscription
-
-### Data collection controls
-
-- **Teams** - Use the **Data Collection Policy** selector to allow data collection, deny it, or use the extension's setting. See [Data collection controls](/docs/gateway/usage-and-billing#data-collection-controls).
-- **Enterprise** - Manage provider data-sharing controls in **Providers & Models**. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **Organization Information** (Owners, Admins, and Billing Managers) - Shows the organization name and company domain, current credit balance, auto top-up status, and expiring credits. Use **Buy More Credits** to purchase credits, **View Payments** to review payments, and configure low-balance alerts for the organization from this card. See [Billing](/docs/collaborate/teams/billing).
+- **Members** - Lists active members and pending invitations. **Invite Member** appears for Owners, Admins, and Billing Managers; Billing Managers can invite Members only. See [Team management](/docs/collaborate/teams/team-management).
+- **Seat Usage** - Shows seats used and your plan's seat allocation. Select **Manage Subscription** to change seats or billing. See [Subscriptions and seats](#subscriptions-and-seats).
+- **Sub-organizations** (Owners, Admins, and Billing Managers) - Select **Manage sub-organizations** to manage people, usage, credits, models, and permissions across business units, or **Set up sub-organizations** to create one. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
+- **Data Collection Policy** (Teams only) - Use the **Data Collection Policy** selector to choose **Kilo default**, **Allow data collection**, or **Deny data collection**. Owners and Admins can edit; other roles have read-only access. See [Data collection controls](/docs/gateway/usage-and-billing#data-collection-controls).
+- **Providers and models** (Enterprise only) - Review provider and model access. Owners and Admins can edit; Members and Billing Managers have read-only access. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **AI Guardrails** (Owners and Admins; appears when AI guardrails are enabled for the organization) - Select **Configure guardrails** to view and edit AI guardrail settings.
+- **Browser control** - Choose **Allow**, **Bundled browser only**, or **Off**. Allowed origins are saved separately. Only Owners and Admins can edit these settings.
+- **Local session sync** (Owners and Admins; appears when available) - View and edit whether local v2 session history syncs to Kilo Cloud. See [Where your session data lives](/docs/collaborate/sessions-sharing#where-your-session-data-lives).
+- **Kilo Pass Usage** (Owners, Admins, and Billing Managers) - Shows the organization's Kilo Pass usage. Select **Manage Subscription** to manage the Kilo Pass plan. See [Kilo Pass for Organizations](/docs/collaborate/teams/billing#kilo-pass-for-organizations).
+- **Active KiloClaws** (Owners, Admins, and Billing Managers) - Shows the organization's active KiloClaw instances.
+- **Single Sign-On** (Enterprise only) - Select **Set up SSO** to configure Single Sign-On for your organization; only Owners can set up SSO. See [SSO](/docs/collaborate/enterprise/sso).
+- **Email preferences** (Owners and Admins) - Configure low-balance alert email preferences for the organization.
+- **Support** - Get help with your organization and contact Kilo support.
 
 ## Usage and analytics
 
-Real-time visibility into your team's AI consumption and costs.
+Visibility into your team's AI consumption and costs through the **Usage** page. See [Analytics](/docs/collaborate/teams/analytics) for full details.
 
 ### Overview metrics
 
-- **Total spend** (current billing period)
-- **Request count** (successful AI requests)
-- **Average cost per request**
-- **Token usage** (input/output breakdown)
-- **Active users** (users with activity in last 7 days)
+Five key metrics reflect the selected time period:
 
-### Model popularity
+- **Total Spent** - Total cost for the selected time period
+- **Total Requests** - Number of API requests made
+- **Avg Cost per Request** - Average cost per individual request
+- **Total Tokens** - Total tokens processed (input + output)
+- **Active Users** - Number of team members who made requests
 
-Visual breakdown showing:
+### Time period filters
 
-- Most-used AI models by request count
-- Cost distribution across different models
-- Provider usage patterns
-- Model performance metrics
+Select from four time period options:
 
-### Time-based analytics
+- **Past Week** - Last 7 days of usage
+- **Past Month** - Last 30 days of usage
+- **Past Year** - Last 365 days of usage
+- **All** - Complete usage history
 
-Interactive graphs displaying:
+### Data breakdown views
 
-- **Daily usage trends** - Spot peak usage periods
-- **Weekly patterns** - Understand team workflows
-- **Monthly comparisons** - Track growth and optimization
+- **Only my usage** toggle - Switch between your personal usage and team-wide usage for all members
+- **By Day** - Usage aggregated by date, with cost, requests, tokens, and active users; expand a row to see individual user breakdowns
+- **By Model & Day** - Usage broken down by AI model and date; expand a row to see which team members used that model
+- **By Project** - Usage grouped by project, with project names parsed from the `origin` remote in `.git/config` or set in `.kilo/config.json`
+- **Compute usage** - Cloud Agent compute usage appears in its own dashboard section, separate from model inference
 
-### User-level insights
+### Role access
 
-- Individual usage statistics (Owners, Admins, and Billing Managers)
-- Top users by request volume
-- Usage distribution across team members
+Members can view team usage data in the dashboard. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
 
 ## Billing and invoices
 
@@ -172,14 +155,14 @@ Manage your Kilo Teams plan and seat allocation.
 
 - Enable or disable models and providers
 - Filter the **Models** and **Providers** tabs with **Search** and **Show enabled only**
-- Filter the **Providers** tab further by **Trains on data**, **Retains prompts**, and **Provider location**
+- Filter the **Providers** tab further by **No training**, **ZDR**, **Region**, and **Headquarters**
 - Enable or disable all shown models or providers with the bulk actions
 
 ### Model and provider details
 
 In a model's or provider's details dialog, the listing table includes a **Regions** column with inference-region flags such as US, EU, AU, and JP. A listing without region data shows a dash. Listings that require OpenRouter carry an **OpenRouter required** tag.
 
-Model Access is Enterprise-only; organizations on other plans cannot open the **Providers & Models** page.
+Model Access is Enterprise-only; organizations on other plans cannot open the **Providers & Models** page. Teams organizations can configure **Platform routing mode** and **Custom routers** from their **Auto routing** page. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 
 ## Single Sign-On (SSO) (Enterprise only)
 

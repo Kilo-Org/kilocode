@@ -4,6 +4,7 @@ import ai.kilocode.backend.app.KiloBackendAppService
 import ai.kilocode.backend.app.LoadError
 import ai.kilocode.backend.cli.KiloBackendHttpClients
 import ai.kilocode.backend.cli.KiloCliDataParser
+import ai.kilocode.backend.cli.policy
 import ai.kilocode.backend.rpc.KiloWorkspaceDtoMapper
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.CustomModelFetchDto
@@ -49,9 +50,19 @@ internal class KiloBackendProviderSettingsManager(
         val start = System.currentTimeMillis()
         LOG.debug { "provider settings state: start dir=$directory" }
         app.awaitReady()
+        val policy = status(directory)
         val errors = mutableListOf<LoadErrorDto>()
         val providers = load("providers", errors) {
             KiloCliDataParser.parseProviderSettingsProviders(get("/provider?directory=${enc(directory)}"))
+        }
+        if (!policy.credentials) {
+            return ProviderSettingsDto(
+                providers = providers?.first ?: emptyList(),
+                connected = providers?.second ?: emptyList(),
+                defaults = providers?.third ?: emptyMap(),
+                errors = errors,
+                policy = policy,
+            )
         }
         val auth = load("provider_auth", errors) {
             KiloCliDataParser.parseProviderAuth(get("/provider/auth?directory=${enc(directory)}"))
@@ -88,6 +99,7 @@ internal class KiloBackendProviderSettingsManager(
             disabledScopes = disabledScopes,
             enabledScopes = enabledScopes,
             errors = errors,
+            policy = policy,
         )
         result.providers.forEach { provider ->
             val configured = provider.id in result.connected || provider.key != null || provider.source == "config" || provider.id in result.config
@@ -99,17 +111,47 @@ internal class KiloBackendProviderSettingsManager(
         return result
     }
 
+    private suspend fun status(directory: String) = policy(checkNotNull(app.http), app.port, directory)
+
+    // Recheck at action time. A custom /models request can carry a key without going through Core.
+    private suspend fun restricted(directory: String): ProviderSettingsDto? {
+        val policy = status(directory)
+        if (policy.credentials) return null
+        val errors = mutableListOf<LoadErrorDto>()
+        val providers = load("providers", errors) {
+            KiloCliDataParser.parseProviderSettingsProviders(get("/provider?directory=${enc(directory)}"))
+        }
+        return ProviderSettingsDto(
+            providers = providers?.first ?: emptyList(),
+            connected = providers?.second ?: emptyList(),
+            defaults = providers?.third ?: emptyMap(),
+            errors = errors,
+            policy = policy,
+        )
+    }
+
+    private suspend fun mutate(directory: String, update: suspend () -> Unit): ProviderActionResultDto {
+        restricted(directory)?.let { return ProviderActionResultDto(it) }
+        update()
+        dispose()
+        return ProviderActionResultDto(state(directory))
+    }
+
     suspend fun connect(input: ProviderConnectDto): ProviderActionResultDto {
         if (input.providerId == GATEWAY_PROVIDER_ID) {
-            return ProviderActionResultDto(state(input.directory), error = "Kilo Gateway cannot be connected from provider settings.")
+            val error = "Kilo Gateway cannot be connected from provider settings."
+            return ProviderActionResultDto(state(input.directory), error = error)
         }
-        val body = KiloCliDataParser.buildProviderAuthJson(input.key, input.metadata)
-        put("/auth/${enc(input.providerId)}", body)
-        dispose()
-        return ProviderActionResultDto(state(input.directory))
+        return mutate(input.directory) {
+            val body = KiloCliDataParser.buildProviderAuthJson(input.key, input.metadata)
+            put("/auth/${enc(input.providerId)}", body)
+        }
     }
 
     suspend fun authorize(input: ProviderOAuthAuthorizeDto): ProviderOAuthReadyDto {
+        if (input.providerId != GATEWAY_PROVIDER_ID && restricted(input.directory) != null) {
+            return ProviderOAuthReadyDto(error = "policy")
+        }
         val body = KiloCliDataParser.buildProviderOAuthJson(input.method, input.inputs)
         val raw = post("/provider/${enc(input.providerId)}/oauth/authorize?directory=${enc(input.directory)}", body, OAUTH_CALL_TIMEOUT_SECONDS)
         val parsed = KiloCliDataParser.parseOAuthReady(raw)
@@ -118,6 +160,9 @@ internal class KiloBackendProviderSettingsManager(
     }
 
     suspend fun callback(input: ProviderOAuthCallbackDto): ProviderActionResultDto {
+        if (input.providerId != GATEWAY_PROVIDER_ID) {
+            restricted(input.directory)?.let { return ProviderActionResultDto(it, error = "policy") }
+        }
         val body = KiloCliDataParser.buildProviderOAuthJson(input.method, code = input.code, attemptID = input.attemptID)
         post("/provider/${enc(input.providerId)}/oauth/callback?directory=${enc(input.directory)}", body, OAUTH_CALL_TIMEOUT_SECONDS)
         dispose()
@@ -137,6 +182,7 @@ internal class KiloBackendProviderSettingsManager(
 
     suspend fun disconnect(input: ProviderDisconnectDto): ProviderActionResultDto {
         val current = state(input.directory)
+        if (!current.policy.credentials) return ProviderActionResultDto(current)
         val provider = current.providers.firstOrNull { it.id == input.providerId }
         val cfg = current.config[input.providerId]
         if (input.providerId == GATEWAY_PROVIDER_ID) {
@@ -169,6 +215,7 @@ internal class KiloBackendProviderSettingsManager(
 
     suspend fun enable(input: ProviderEnableDto): ProviderActionResultDto {
         val current = state(input.directory)
+        if (!current.policy.credentials) return ProviderActionResultDto(current)
         val scopes = current.disabledScopes[input.providerId]?.takeIf { it.isNotEmpty() } ?: listOf("global")
         scopes.distinct().forEach { scope ->
             patch(input.directory, scope, KiloCliDataParser.buildDisabledProviderPatch(disabledFor(current, scope).filter { it != input.providerId }))
@@ -177,15 +224,17 @@ internal class KiloBackendProviderSettingsManager(
         // Clearing every scope the manager knows about can still leave the id disabled in a source
         // it cannot edit (managed or org config), so report that instead of claiming success.
         val next = state(input.directory)
-        if (input.providerId in next.disabled) {
-            return ProviderActionResultDto(next, error = "Provider is still disabled in another configuration source.")
-        }
-        return ProviderActionResultDto(next)
+        val error = "Provider is still disabled in another configuration source.".takeIf { input.providerId in next.disabled }
+        return ProviderActionResultDto(next, error = error)
     }
 
     suspend fun saveCustom(input: CustomProviderSaveDto): ProviderActionResultDto {
         val err = validate(input)
         if (err != null) return ProviderActionResultDto(state(input.directory), error = err)
+        return mutate(input.directory) { save(input) }
+    }
+
+    private suspend fun save(input: CustomProviderSaveDto) {
         // Read the provider's raw entry from both scopes directly, rather than the single merged
         // "scope" exposed on ProviderSettingsDto, because a provider id can have an independent,
         // hand-authored entry in both the global and workspace config files at once. The primary
@@ -230,7 +279,8 @@ internal class KiloBackendProviderSettingsManager(
             val otherCfg = if (scope == "workspace") globalCfg else localCfg
             val otherRemoved: Set<String> = otherCfg?.models?.keys?.intersect(removedModelIds) ?: emptySet()
             if (otherRemoved.isNotEmpty()) {
-                patch(input.directory, otherScope, KiloCliDataParser.buildCustomProviderModelRemovalPatch(input.id, otherRemoved))
+                val body = KiloCliDataParser.buildCustomProviderModelRemovalPatch(input.id, otherRemoved)
+                patch(input.directory, otherScope, body)
             }
         }
         if (input.envVar.isNullOrBlank()) {
@@ -239,11 +289,10 @@ internal class KiloBackendProviderSettingsManager(
         } else {
             deleteAuth(input.id)
         }
-        dispose()
-        return ProviderActionResultDto(state(input.directory))
     }
 
     suspend fun fetch(input: CustomModelFetchDto, env: Map<String, String> = EnvironmentUtil.getEnvironmentMap()): CustomModelFetchResultDto {
+        restricted(input.directory)?.let { return CustomModelFetchResultDto(error = "policy", policy = it.policy) }
         val name = input.env?.trim()?.takeIf { it.isNotBlank() }
         val resolved = name?.let { env[it]?.takeIf(String::isNotBlank) }
         val stored = if (input.apiKey.isNullOrBlank() && resolved == null) storedKey(input) else null

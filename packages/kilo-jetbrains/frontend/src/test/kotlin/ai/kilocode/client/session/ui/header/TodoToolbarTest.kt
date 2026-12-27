@@ -37,6 +37,7 @@ class TodoToolbarTest : BasePlatformTestCase() {
 
     fun `test trigger excludes cancelled and prefers in progress title`() {
         val toolbar = TodoToolbar()
+        toolbar.setBusy(true)
 
         toolbar.update(listOf(todo("ignored", "cancelled")))
         assertFalse(toolbar.isVisible)
@@ -55,6 +56,30 @@ class TodoToolbarTest : BasePlatformTestCase() {
         assertEquals("Assign agent to task", toolbar.currentText())
         assertTrue(toolbar.currentVisible())
         assertEquals("1/3 todos complete", toolbar.ringComponent().toolTipText)
+    }
+
+    fun `test active title shows only while the session is busy`() {
+        val toolbar = TodoToolbar()
+        toolbar.setBusy(true)
+        toolbar.update(
+            listOf(
+                todo("Done", "completed"),
+                todo("Rebuild plugin ZIP", "in_progress"),
+                todo("Next", "pending"),
+            ),
+        )
+        assertTrue(toolbar.currentVisible())
+
+        toolbar.setBusy(false)
+
+        assertTrue(toolbar.isVisible)
+        assertFalse(toolbar.currentVisible())
+        assertEquals("1/3", toolbar.countText())
+        assertEquals("Rebuild plugin ZIP", toolbar.currentText())
+
+        toolbar.setBusy(true)
+
+        assertTrue(toolbar.currentVisible())
     }
 
     fun `test progress ring paints completed active and pending sectors`() {

@@ -13,6 +13,7 @@ Paths below are relative to this package. Start with the relevant implementation
 | Agent Manager and project routing | [host](src/agent-manager/), [project routing/settings](src/agent-manager/project/), [webview](webview-ui/agent-manager/) |
 | Webview composition and styles | [provider-shell.tsx](webview-ui/src/context/provider-shell.tsx), [styles](webview-ui/src/styles/) |
 | Tests | [unit tests](tests/unit/), [visual regression](tests/visual-regression.spec.ts) |
+| Headless managed-policy E2E | [runner docs](tests/managed-policy-e2e/README.md), [host wrapper](script/managed-policy-e2e.ts), [driver](tests/managed-policy-e2e/driver.ts) |
 
 ## Product Context
 
@@ -74,6 +75,7 @@ bun run extension:isolated:clean   # Clear isolated state, then build + launch
 bun run compile                    # Type-check + lint + build
 bun run watch                      # Watch mode (esbuild + tsc)
 bun run test                       # Run tests (requires pretest compilation)
+bun run test:managed-policy-e2e -- --list  # List the headless managed-policy E2E catalog
 bun run lint                       # ESLint on src/
 bun run format                     # Run formatter (do this before committing to avoid styling-only changes in commits)
 ```
@@ -83,6 +85,8 @@ The `extension` commands also work from the repo root. When a user asks to run a
 From this package: `bun run typecheck` checks host and webview types; `bun run test:unit` runs Bun unit tests. For a focused Agent Manager example, use `bun test tests/unit/agent-manager-arch.test.ts`.
 
 Single VS Code integration test: `bun run test -- --grep "test name"`
+
+Headless managed-policy E2E (root alias: `bun run e2e:vscode -- ...`): `bun run test:managed-policy-e2e -- <selectors>` runs the Docker/Xvfb runner without a host display and writes `report.json` plus legacy `results.json`. It is standalone and not wired into `.github/workflows`; do not add it to CI workflows. Load the `client-e2e` skill (`.kilo/skills/client-e2e/SKILL.md`) for selectors, artifacts, exit codes, `--no-build`, and troubleshooting; see the [runner docs](tests/managed-policy-e2e/README.md).
 
 ## CLI Binary
 

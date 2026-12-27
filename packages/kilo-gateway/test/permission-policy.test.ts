@@ -16,6 +16,7 @@ import {
 } from "@kilocode/kilo-gateway/permission-policy"
 import fixtures from "./fixtures/permission-policy-v1.json"
 import contract from "./fixtures/permission-policy-v2.json"
+import customer from "./fixtures/customer-shell-layers.json"
 
 function vector(id: string) {
   const found = contract.responses.find((response) => response.id === id)
@@ -476,6 +477,28 @@ describe("member policy schema and evaluator", () => {
       { schema_version: 2, shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
     )
     expect(decide(veto, { tool: "bash", shell }, match)).toBe("deny")
+  })
+
+  test("keeps customer All OS ask fallback plus Git and Windows Get-Content layers independent", () => {
+    const parsed = policy(...customer.layers)
+    const shell = (kind: "bash" | "powershell", command: string) => ({
+      kind,
+      ...(kind === "powershell" ? { edition: "unix" as const } : {}),
+      commands: [command],
+      uncertain: false,
+    })
+
+    expect(decide(parsed, { tool: "bash", shell: shell("bash", "git status --short") }, match)).toBe("allow")
+    expect(decide(parsed, { tool: "bash", shell: shell("powershell", "git show --stat") }, match)).toBe("allow")
+    expect(decide(parsed, { tool: "bash", shell: shell("powershell", "Get-Content src/allowed.txt") }, match)).toBe(
+      "ask",
+    )
+    expect(decide(parsed, { tool: "bash", shell: shell("powershell", "echo unmatched") }, match)).toBe("ask")
+
+    const windows = policy(customer.layers[1])
+    expect(decide(windows, { tool: "bash", shell: shell("powershell", "Get-Content src/allowed.txt") }, match)).toBe(
+      "allow",
+    )
   })
 
   test("reports safe denial provenance with deterministic shell, rule and fallback precedence", () => {

@@ -504,7 +504,7 @@ export type AccountClient = {
    */
   silentPolicy: (org: string, grant: Grant, signal: AbortSignal) => Promise<PolicyGrant | undefined>
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
-  status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
+  status: (grant: Grant, signal: AbortSignal, options?: { checkLocalExpiry?: boolean }) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   organizations: (grant: Grant, signal: AbortSignal, refresh?: boolean) => Promise<ClientContextResult>
   balance: (
@@ -887,16 +887,17 @@ export function client(
     return complete(await deviceLogin(grantScope, undefined, device, display, signal))
   }
 
-  async function status(grant: Grant, signal: AbortSignal) {
+  async function status(grant: Grant, signal: AbortSignal, options?: { checkLocalExpiry?: boolean }) {
     const result = checked(
       Status,
       await json(await post("/introspect", new URLSearchParams({ token: grant.refresh }), signal, signer(grant.key)).catch((error: unknown) => {
         throw scopedRequestFailure(error)
       })),
     )
-    if (!result.active || result.exp <= Date.now() / 1000) return false
+    if (!result.active) return false
     if (result.iss !== where.issuer || result.sid !== grant.sid || result.sub !== grant.sub)
       throw new AccountError("Unexpected Kilo grant binding")
+    if (options?.checkLocalExpiry !== false && result.exp <= Date.now() / 1000) return false
     return true
   }
 

@@ -60,6 +60,7 @@ internal class TodoToolbar(
     private val area = HoverArea(trigger)
     private var todos: List<TodoDto> = emptyList()
     private var agents: List<BackgroundAgent> = emptyList()
+    private var busy = false
     private val assignments = linkedMapOf<String, Assignment>()
     private var style = SessionEditorStyle.current()
     private var popup: JBPopup? = null
@@ -97,8 +98,7 @@ internal class TodoToolbar(
         ring.icon = TodoProgressIcon(stats.live)
         count.text = "${stats.done}/${stats.total}"
         count.foreground = if (stats.all) SessionUiStyle.Timeline.SUCCESS else style.editorForeground
-        current.text = stats.active?.content.orEmpty()
-        current.isVisible = stats.active != null && !stats.all
+        syncCurrent(stats)
         val summary = if (stats.all) {
             KiloBundle.message("session.header.todos.done", stats.total)
         } else {
@@ -114,6 +114,20 @@ internal class TodoToolbar(
         syncPopup(stats)
         revalidate()
         repaint()
+    }
+
+    @RequiresEdt
+    fun setBusy(value: Boolean) {
+        if (busy == value) return
+        busy = value
+        syncCurrent(stats())
+        revalidate()
+        repaint()
+    }
+
+    private fun syncCurrent(stats: Stats) {
+        current.text = stats.active?.content.orEmpty()
+        current.isVisible = busy && stats.active != null && !stats.all
     }
 
     @RequiresEdt

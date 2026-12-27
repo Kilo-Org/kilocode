@@ -103,8 +103,10 @@ Product telemetry is enabled by default. To turn it off in the plugin:
 
 You can also set `KILO_TELEMETRY_LEVEL=off` in the IDE's environment to disable product telemetry for the plugin and its managed CLI backend. Set the variable in the environment used to launch the IDE, then restart the IDE so the plugin picks it up. Either opt-out disables telemetry: `KILO_TELEMETRY_LEVEL=off` keeps effective telemetry off even when `experimental.openTelemetry` is `true` or the **Send usage data** switch is on, and `KILO_TELEMETRY_LEVEL=all` does not override `experimental.openTelemetry: false`.
 
+If your organization manages permission policies and sets **Disable telemetry**, that policy overrides local opt-ins: the plugin locks the **Send usage data** switch off and shows an organization policy notice, and telemetry is blocked for both the plugin and its managed backend. You cannot override the policy with **Send usage data**, `experimental.openTelemetry`, or `KILO_TELEMETRY_LEVEL`. Enforcement is fail-closed: if the plugin cannot verify the active policy, telemetry stays blocked. See [Managed permission policies](/docs/collaborate/enterprise/groups#managed-permission-policies).
+
 {% callout type="note" %}
-The JetBrains IDE's built-in data-sharing and usage statistics settings do not control Kilo product telemetry. Use the plugin's **Send usage data** setting or `KILO_TELEMETRY_LEVEL=off` instead.
+The JetBrains IDE's built-in data-sharing and usage statistics settings do not control Kilo product telemetry. Use the plugin's **Send usage data** setting, `KILO_TELEMETRY_LEVEL=off`, or your organization's **Disable telemetry** policy instead.
 {% /callout %}
 
 ## Mobile

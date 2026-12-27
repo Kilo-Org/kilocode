@@ -140,7 +140,7 @@ Provider auth records use `api`, `oauth`, or `wellknown` variants in `${Global.P
 | Organization catalog | Kilo model fetch includes organization ID when resolved from config, auth, or environment |
 | Model cache | Caches provider model results for five minutes; failed loads invalidate cache for retry |
 | Custom endpoints | Provider config can override endpoint and credential options |
-| Indexing auth | Resolves indexing-specific Kilo config first, then provider config, auth record, provider options, and `KILO_API_KEY` / `KILO_ORG_ID` environment values |
+| Indexing auth | Always resolves managed Kilo indexing auth regardless of indexing config, provider config, auth records, provider options, or environment values |
 
 ### Remote MCP OAuth
 
@@ -308,7 +308,8 @@ Source development can serve built Console assets from package output or build t
 | Cache | CLI bridge caches worker entry by directory and disposes it with instance |
 | Status | `GET /indexing/status` and `indexing.status` bus event expose progress |
 | Tool | `semantic_search` is registered only after indexing reports readiness |
-| Worktrees | Agent Manager `.kilo/worktrees/` and legacy `.kilocode/worktrees/` paths return disabled status |
+| Worktrees | Linked Agent Manager worktrees under `.kilo/worktrees/` and legacy `.kilocode/worktrees/` index against the primary worktree baseline with a worktree overlay/delta; waits for the primary worktree baseline when unavailable |
+| VS Code project consent | Indexing requires per-project consent before starting, and `semantic_search` visibility follows that consent |
 | Empty VS Code window | Extension sets `KILO_DISABLE_CODEBASE_INDEXING=vscode-no-workspace`; bridge reports disabled status |
 | Embeddings | Supports Kilo, OpenAI, Ollama, OpenAI-compatible, Gemini, Mistral, Vercel AI Gateway, Bedrock, OpenRouter, and Voyage configuration |
 | Vector stores | Supports Qdrant and LanceDB |

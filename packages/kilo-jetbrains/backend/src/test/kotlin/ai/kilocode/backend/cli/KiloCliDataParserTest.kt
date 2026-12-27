@@ -25,8 +25,10 @@ import ai.kilocode.rpc.dto.PromptDto
 import ai.kilocode.rpc.dto.PromptPartDto
 import ai.kilocode.rpc.dto.QuestionReplyDto
 import ai.kilocode.rpc.dto.SessionChangeKindDto
+import ai.kilocode.rpc.dto.SessionVisibilityStatusDto
 import ai.kilocode.rpc.dto.SkillsPatchDto
 import ai.kilocode.rpc.dto.WatcherPatchDto
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Nested
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -622,6 +624,45 @@ class KiloCliDataParserTest {
         }
 
         @Test
+        fun `live and historical tool denials keep the Core error and only the managed reason code`() {
+            val message = """Command "pwd" is blocked by your organization's fallback policy."""
+            val part = """{
+                "id":"p1", "sessionID":"s1", "messageID":"m1", "type":"tool", "tool":"bash", "callID":"c1",
+                "metadata":{"source":"cli", "managedPermission":{"reason":"invalid"}},
+                "state":{
+                    "status":"error", "input":{"command":"pwd"}, "error":${escape(message)},
+                    "metadata":{"managedPermission":{
+                        "reason":"denied", "denial":{"reason":"fallback", "subject":"command"}, "rule":"private"
+                    }}
+                }
+            }"""
+            val event = globalEvent("""
+                "type":"message.part.updated", "properties":{"sessionID":"s1", "part":$part}
+            """)
+            val live = KiloCliDataParser.ChatEventNormalizer().parse("message.part.updated", event)?.single()
+            val history = KiloCliDataParser.parseMessages("""[{
+                "info":{"id":"m1", "sessionID":"s1", "role":"assistant"}, "parts":[$part]
+            }]""").single().parts.single()
+
+            assertEquals(history, assertIs<ChatEventDto.PartUpdated>(live).part)
+            assertEquals(message, history.error)
+            assertEquals(mapOf("source" to "cli", "managedPermission" to "denied"), history.metadata)
+        }
+
+        @Test
+        fun `tool errors ignore top level and malformed managed markers`() {
+            for (marker in listOf("null", "\"denied\"", "{}", """{"reason":{}}""", """{"reason":" "}""")) {
+                val data = """{"properties":{"sessionID":"s1", "part":{
+                    "type":"tool", "tool":"read", "metadata":{"managedPermission":{"reason":"denied"}},
+                    "state":{"status":"error", "error":"not found", "metadata":{"managedPermission":$marker}}
+                }}}"""
+                val event = assertIs<ChatEventDto.PartUpdated>(KiloCliDataParser.parseChatEvent("message.part.updated", data))
+                assertFalse("managedPermission" in event.part.metadata, marker)
+                assertEquals("not found", event.part.error)
+            }
+        }
+
+        @Test
         fun `parseChatEvent - bash tool part preserves command output and error`() {
             val data = globalEvent("""
                 "type": "message.part.updated",
@@ -710,6 +751,114 @@ class KiloCliDataParserTest {
             assertTrue(result is ChatEventDto.TurnClose)
             assertEquals("ses_1", result.sessionID)
             assertEquals("completed", result.reason)
+            assertNull(result.error)
+        }
+
+        @Test
+        fun `parseChatEvent - turn close carries public error detail`() {
+            val props = """{"sessionID":"ses_1","reason":"error","error":"  Model catalog request failed  "}"""
+            val data = """{"type":"session.turn.close","properties":$props}"""
+            val expected = ChatEventDto.TurnClose("ses_1", "error", "Model catalog request failed")
+
+            assertEquals(expected, KiloCliDataParser.parseChatEvent("session.turn.close", data))
+            assertEquals(
+                expected,
+                KiloCliDataParser.parseChatEvent(
+                    "session.turn.close",
+                    globalEvent(""""type":"session.turn.close","properties":$props"""),
+                ),
+            )
+            assertEquals(listOf(expected), KiloCliDataParser.ChatEventNormalizer().parse("session.turn.close", data))
+        }
+
+        @Test
+        fun `parseChatEvent - turn close extracts structured error message only`() {
+            val errors = listOf(
+                """{"name":"APIError","message":"Model catalog request failed","data":{"statusCode":502,"responseBody":"{\"secret\":\"raw\"}","url":"https://provider.example/v1"}}""" to
+                    "Model catalog request failed",
+                """{"name":"APIError","data":{"message":"Model catalog request failed","responseBody":"raw"}}""" to
+                    "Model catalog request failed",
+                """{"error":{"message":"Model catalog request failed","response_body":"raw"}}""" to
+                    "Model catalog request failed",
+                """{"message":"   ","data":{"message":"Model catalog request failed"}}""" to
+                    "Model catalog request failed",
+                """{"message":"","error":{"message":"Nested failure message"}}""" to
+                    "Nested failure message",
+            )
+
+            for ((error, expected) in errors) {
+                val data = globalEvent(
+                    """"type":"session.turn.close","properties":{"sessionID":"ses_1","reason":"error","error":$error}""",
+                )
+                val result = KiloCliDataParser.parseChatEvent("session.turn.close", data) as ChatEventDto.TurnClose
+                assertEquals(expected, result.error)
+            }
+        }
+
+        @Test
+        fun `parseChatEvent - turn close ignores blank malformed and unsafe error details`() {
+            val details = listOf(
+                "\"\"",
+                "\"   \"",
+                "500",
+                "true",
+                "[]",
+                "{}",
+                """{"message":42}""",
+                """{"data":{}}""",
+                """{"message":"   ","data":{}}""",
+                "\"APIError: failed\\n    at foo.bar(Baz.kt:1)\"",
+                "\"L\u2028at /app/x.js:10\"",
+                "\"L\u2029at /app/x.js:10\"",
+                "\"L\\u000bnext\"",
+                "\"L\\u001bnext\"",
+                "\"L\\u0000next\"",
+                "\"Request failed at com.example.Client.send(Client.kt:42)\"",
+                "\"Request failed at async foo (/app/x.js:10:5)\"",
+                "\"Request failed at /app/x.js:10:5\"",
+                "\"Request failed at <anonymous>:1:1\"",
+                "\"Traceback (most recent call last): boom\"",
+                "\"<html><body>provider failed</body></html>\"",
+                "\"Error: {\\\"secret\\\":\\\"value\\\"}\"",
+                "\"{\\\"error\\\":\\\"raw\\\"}\"",
+                "\"See https://api.example.com/v1 for details\"",
+                "\"Authorization: Bearer abcdefghijklmnopqrstuvwxyz\"",
+                "\"api_key=sk-abcdefghijklmnop\"",
+                "\"api_key: \\\"abc123\\\"\"",
+                "\"\\\"api_key\\\": \\\"abc123\\\"\"",
+                "\"client_secret=abcd1234\"",
+                "\"OPENAI_API_KEY=abc123def456\"",
+                "\"sk-abcdefghijklmnopqrstuvwxyz\"",
+            )
+
+            for (detail in details) {
+                val data = globalEvent(
+                    """"type":"session.turn.close","properties":{"sessionID":"ses_1","reason":"error","error":$detail}""",
+                )
+                val result = KiloCliDataParser.parseChatEvent("session.turn.close", data) as ChatEventDto.TurnClose
+                assertNull(result.error, "Expected detail to be dropped: $detail")
+            }
+        }
+
+        @Test
+        fun `parseChatEvent - turn close keeps ordinary bracketed and token wording`() {
+            val details = listOf(
+                "[429] Too many requests",
+                "[timeout] Model request timed out",
+                "pkg-config failed: missing library",
+                "sklearn.metrics import failed",
+                "Invalid token: expired",
+                "Error code 429: too many requests",
+            )
+
+            for (detail in details) {
+                val encoded = JsonPrimitive(detail).toString()
+                val data = globalEvent(
+                    """"type":"session.turn.close","properties":{"sessionID":"ses_1","reason":"error","error":$encoded}""",
+                )
+                val result = KiloCliDataParser.parseChatEvent("session.turn.close", data) as ChatEventDto.TurnClose
+                assertEquals(detail, result.error)
+            }
         }
 
         @Test
@@ -1270,6 +1419,22 @@ class KiloCliDataParserTest {
         }
 
         @Test
+        fun `parseSessionChange - carries the parent session id`() {
+            val data = globalEvent("""
+                "type": "session.created",
+                "properties": {
+                    "info": {
+                        "id": "ses_child",
+                        "directory": "/repo",
+                        "parentID": "ses_root"
+                    }
+                }
+            """)
+
+            assertEquals("ses_root", KiloCliDataParser.parseSessionChange("session.created", data)?.parentID)
+        }
+
+        @Test
         fun `parseSessionChange - updated and deleted map to their kinds`() {
             val updated = KiloCliDataParser.parseSessionChange(
                 "session.updated",
@@ -1738,6 +1903,49 @@ class KiloCliDataParserTest {
             }"""
 
             assertEquals("https://app.kilo.ai/s/tok", KiloCliDataParser.parseSession(raw).share?.url)
+        }
+
+        // ---- parseSessionVisibility ----
+
+        @Test
+        fun `parseSessionVisibility - reads each scoped decision`() {
+            val visible = KiloCliDataParser.parseSessionVisibility(
+                Json.parseToJsonElement("""{"status":"visible","expiresAt":1700000000000}"""),
+            )
+            assertEquals(SessionVisibilityStatusDto.VISIBLE, visible.status)
+            assertEquals(1700000000000L, visible.expiresAt)
+
+            val unrestricted = KiloCliDataParser.parseSessionVisibility(Json.parseToJsonElement("""{"status":"visible"}"""))
+            assertEquals(SessionVisibilityStatusDto.VISIBLE, unrestricted.status)
+            assertNull(unrestricted.expiresAt)
+
+            val restricted = KiloCliDataParser.parseSessionVisibility(Json.parseToJsonElement("""{"status":"restricted"}"""))
+            assertEquals(SessionVisibilityStatusDto.RESTRICTED, restricted.status)
+
+            val unavailable = KiloCliDataParser.parseSessionVisibility(
+                Json.parseToJsonElement("""{"status":"unavailable"}"""),
+            )
+            assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, unavailable.status)
+        }
+
+        @Test
+        fun `parseSessionVisibility - malformed decisions stay unavailable`() {
+            val malformed = listOf(
+                "{}",
+                """{"status":"visible","expiresAt":"soon"}""",
+                """{"status":"visible","expiresAt":null}""",
+                """{"status":"visible","expiresAt":"1700000000000"}""",
+                """{"status":"visible","expiresAt":-1}""",
+                """{"status":{}}""",
+                """{"status":["visible"]}""",
+                """{"status":"other"}""",
+                "null",
+            )
+            for (raw in malformed) {
+                val result = KiloCliDataParser.parseSessionVisibility(Json.parseToJsonElement(raw))
+                assertEquals(SessionVisibilityStatusDto.UNAVAILABLE, result.status, raw)
+                assertNull(result.expiresAt, raw)
+            }
         }
 
         // ---- parseSessionBoard ----
@@ -3423,6 +3631,39 @@ class KiloCliDataParserTest {
     // ================================================================
     // parsePermissionRequest — rich metadata
     // ================================================================
+
+    @Test
+    fun `null managed permission is ordinary for live and recovered requests`() {
+        val raw = """{"id":"p","sessionID":"s","permission":"bash","patterns":["git status"],"always":["git *"]}"""
+        val explicit = raw.dropLast(1) + """, "managed":null}"""
+        val event = globalEvent(""""type":"permission.asked","properties":$explicit""")
+        val live = assertIs<ChatEventDto.PermissionAsked>(KiloCliDataParser.parseChatEvent("permission.asked", event))
+        val ordinary = KiloCliDataParser.parsePermissionRequests("[$raw]").single()
+        assertEquals(ordinary, live.request)
+        assertEquals(ordinary, KiloCliDataParser.parsePermissionRequests("[$explicit]").single())
+        assertNull(ordinary.managed)
+        assertEquals("git *", ordinary.ruleDecisions.single().pattern)
+    }
+
+    @Test
+    fun `live and recovered managed permissions keep revision zero and strip all rule sources`() {
+        val raw = """{
+            "id":"perm1", "sessionID":"ses_1", "permission":"bash", "managed":{"revision":0},
+            "patterns":["git status"], "always":["git *"],
+            "metadata":{"command":"git status", "rules":["git status"]}
+        }"""
+        val event = globalEvent(""""type":"permission.asked", "properties":$raw""")
+        val live = assertIs<ChatEventDto.PermissionAsked>(KiloCliDataParser.parseChatEvent("permission.asked", event))
+        val request = KiloCliDataParser.parsePermissionRequests("[$raw]").single()
+        assertEquals(request, live.request)
+        assertEquals(0L, request.managed?.revision)
+        assertEquals("git status", request.command)
+        assertEquals(listOf("git status"), request.patterns)
+        assertTrue(request.always.isEmpty() && request.rules.isEmpty() && request.ruleDecisions.isEmpty())
+        val incomplete = KiloCliDataParser.parsePermissionRequests("[${raw.replace("\"revision\":0", "")}]").single()
+        assertNotNull(incomplete.managed)
+        assertTrue(incomplete.ruleDecisions.isEmpty())
+    }
 
     @Test
     fun `parsePermissionRequest - command metadata extracted`() {

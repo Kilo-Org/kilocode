@@ -13,6 +13,7 @@ import ai.kilocode.client.session.ui.selection.SessionSelection
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.session.views.BackgroundPromote
+import ai.kilocode.client.session.views.MessageErrorView
 import ai.kilocode.client.session.views.SessionViewIcons
 import ai.kilocode.client.session.views.base.AbstractSessionPartView
 import ai.kilocode.client.session.views.base.HeaderOpenAction
@@ -57,6 +58,7 @@ class TaskToolView(
     private var item = tool
     private var style = SessionEditorStyle.current()
     private val rows = LinkedHashMap<String, Row>()
+    private var denials: MessageErrorView? = null
     // Recreated only when the child session id or its resolved sibling color changes; a state-only
     // change (pending/running/completed/error) just swaps between these two retained icons.
     private var avatarId = ""
@@ -154,6 +156,7 @@ class TaskToolView(
         changed = setFont(parts.sub, style.smallEditorFont) || changed
         changed = setFont(parts.state, style.smallEditorFont) || changed
         for (row in rows.values) changed = row.applyStyle(style) || changed
+        denials?.applyStyle(style)
         changed = footer.applyStyle(style) || changed
         if (changed) refresh()
     }
@@ -184,8 +187,27 @@ class TaskToolView(
         changed = setText(parts.state, stateText(item)) || changed
         changed = setForeground(parts.state, color(item)) || changed
         changed = setVisible(promoteButton, canPromote(item)) || changed
+        changed = syncDenials() || changed
         changed = footer.update(item, approvalReasonsVisible()) || changed
         return changed
+    }
+
+    // The child list can be collapsed or scrolled past a refusal. Keep it with the owning task.
+    @RequiresEdt
+    private fun syncDenials(): Boolean {
+        val text = item.childTools.mapNotNull(Tool::denial).joinToString("\n")
+        if (text.isEmpty()) {
+            val view = denials
+            if (view != null) row.remove(view)
+            denials = null
+            return view != null
+        }
+        val view = denials ?: MessageErrorView().also {
+            it.applyStyle(style)
+            row.add(it, BorderLayout.SOUTH)
+            denials = it
+        }
+        return view.setText(text)
     }
 
     /**

@@ -7,8 +7,11 @@ import { AccountContextError } from "../permission/account-context-wire"
 import {
   accountVersionStamp,
   enroll,
+  isOrganizationRefusal,
   localAccount,
   localAccountVersion,
+  repairRequiredOrganization,
+  retireInactiveAccount,
   revokeAccount,
   selectPolicyOrganization,
   silentOrganizationPolicy,
@@ -225,19 +228,6 @@ export function organizationScope(env: Readonly<Record<string, string | undefine
   return { window: env.KILO_ORGANIZATION_SCOPE === "window", ...(org === undefined ? {} : { org }) }
 }
 
-const refusals: readonly string[] = [
-  "organization_locked",
-  "personal_account_disabled",
-  "organization_unknown",
-  "locked_organization_access_blocked",
-]
-
-/** Whether the issuer refused an organization for this account, as opposed to failing to answer. */
-function refused(error: unknown) {
-  if (error instanceof AccountContextError) return refusals.includes(error.reason)
-  return error instanceof AccountError && error.reason === "denied"
-}
-
 /** Whether the account's lock and personal-access rules admit `org`; an unreadable context decides nothing here. */
 function admitted(state: ClientContextState, org: string | null) {
   if (state.status !== "available") return true
@@ -364,6 +354,18 @@ export function managedAccount(
       let result: Completion
       try {
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
+        if (await retireInactiveAccount(run, signal)) {
+          // Preserve an unbound env/workspace preference for reconnect or explicit non-window overrides;
+          // drop any preference bound to the retired session or an unbound window preference on ordinary login.
+          if (preference?.sub !== undefined || (scope.window && !reconnect)) {
+            preference = undefined
+            resolved = undefined
+          }
+          startupDefault = undefined
+          published = undefined
+          selection = undefined
+          retirePresence()
+        }
         return await run(async (store, oauth) => {
           // The only identity a reconnect may attach without asking is one this store already published after a
           // verified profile exchange; anything else waits for the user's confirmation below.
@@ -441,6 +443,18 @@ export function managedAccount(
           const version = store.version()
           const organization = policy?.org
           const projection = project(profile, projectedVersion(version, organization), organization)
+          // Drop any preference bound to an earlier session (e.g. after external sign-out) and any unbound
+          // window preference unless reconnect verified the same prior subject; preserve explicit non-window
+          // overrides and verified same-account reconnect workspace preferences.
+          if (
+            preference &&
+            (preference.sub !== undefined
+              ? preference.sub !== grant.sub || preference.sid !== grant.sid
+              : scope.window && (!reconnect || prior === null))
+          ) {
+            preference = undefined
+            resolved = undefined
+          }
           // A window preference is resolved by the next read, so this sign-in never serves the stored selection instead.
           if (scope.window && !preference) startupDefault = { sub: grant.sub, sid: grant.sid }
           cached = preference
@@ -515,7 +529,11 @@ export function managedAccount(
         const record = await store.read(signal)
         const windowDefault =
           scope.window && record?.phase === "active" ? store.windowOrganization(record.grant.sub) : undefined
-        return { record, version: store.version(), oauth, windowDefault }
+        const cachedOrg =
+          record?.phase === "active" && !record.policy && !record.organizationRequired
+            ? store.latestCachedOrganization(record.grant.sub)
+            : undefined
+        return { record, version: store.version(), oauth, windowDefault, cachedOrg }
       })
     }, signal)
     if (!local.record || local.record.phase === "enrolling") {
@@ -540,12 +558,34 @@ export function managedAccount(
       return { state: failure("inactive") }
     }
     check()
-    // Only a grant the issuer still proves active may retire a leftover legacy credential.
-    if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     check()
     const selected = await effectiveOrganization(local.record, oauth, signal, check, local.windowDefault)
     check()
+    // Only repair in load() when this process would otherwise serve an unadmitted Personal selection; a window
+    // running its own resolved organization must never fail on an unrelated cached organization's policy path.
+    if (
+      !selected.policy &&
+      local.version !== null &&
+      !local.record.policy &&
+      !local.record.organizationRequired &&
+      local.cachedOrg
+    ) {
+      const context = await oauth.organizations(grant, signal, false)
+      check()
+      if (!admitted(context.state, null)) {
+        const repaired = await repairRequiredOrganization(
+          run,
+          oauth,
+          local.version,
+          grant,
+          context,
+          signal,
+          local.cachedOrg,
+        )
+        if (repaired.status === "repaired") throw staleRead
+      }
+    }
     const organizationRequired = selected.policy ? undefined : local.record.organizationRequired
     return {
       lease: {
@@ -612,14 +652,14 @@ export function managedAccount(
       if (preference === wanted) resolved = { sub, sid, org: wanted.org, policy }
       return { org: wanted.org ?? undefined, policy }
     } catch (error) {
-      if (!refused(error)) throw error
+      if (!isOrganizationRefusal(error)) throw error
       if (preference === wanted) preference = undefined
       return { org: stored, policy: record.policy }
     }
   }
 
   async function read(includeBalance = false, refresh = false): Promise<AccountRead> {
-    for (let retry = 0; retry < 2; retry++) {
+    for (let retry = 0; retry < 3; retry++) {
       const owner = state
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
       // A cancellation whose DELETE reply was lost still holds the attempt: report it as in progress, not as a
@@ -725,14 +765,25 @@ export function managedAccount(
     const generation = flightGeneration
     const context = await lease.oauth.organizations(lease.grant, signal, refresh)
     signal.throwIfAborted()
-    if (preference && !admitted(context.state, lease.organization ?? null)) {
-      // The account's lock or personal-access rules changed: this process returns to the stored selection.
-      preference = undefined
-      resolved = undefined
-      cached = undefined
-      published = undefined
-      flightGeneration++
-      return profile(refresh, signal)
+    if (!admitted(context.state, lease.organization ?? null)) {
+      if (preference) {
+        // The account's lock or personal-access rules changed: this process returns to the stored selection.
+        preference = undefined
+        resolved = undefined
+        cached = undefined
+        published = undefined
+        flightGeneration++
+        return profile(refresh, signal)
+      }
+      if (!lease.organization && !lease.organizationRequired && lease.version !== null) {
+        const repaired = await repairRequiredOrganization(run, lease.oauth, lease.version, lease.grant, context, signal)
+        if (repaired.status === "repaired") {
+          cached = undefined
+          published = undefined
+          flightGeneration++
+          return profile(refresh, signal)
+        }
+      }
     }
     if (state !== owner || lease.version !== version() || cached !== snapshot || flightGeneration !== generation) {
       const again = await waitForAccount(read(true, refresh), signal)
@@ -1101,6 +1152,7 @@ export function managedAccount(
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
     return dispatch(undefined, { signal: bounded }, 30_000, async (grant, oauth, organization, signal, check, policy) => {
       if (organization !== policy?.org) throw fail("inactive")
+      const env = environment(process.env.KILO_CLI_UTS_ENVIRONMENT)
       const results = await Promise.all(queries.map(async (query) => {
         const response = await oauth.sessionRead(grant, policy, query, signal, check)
         const data: unknown = await waitForAccount(response.json().catch(() => undefined), signal)
@@ -1108,7 +1160,7 @@ export function managedAccount(
         return { status: response.status, data }
       }))
       check()
-      return { results, organization: organization ?? null, check }
+      return { results, organization: organization ?? null, owner: ingestOwnerId(env, grant.sub), check }
     })
   }
 

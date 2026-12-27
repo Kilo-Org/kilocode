@@ -8,6 +8,7 @@ import { useToast } from "@tui/ui/toast"
 import { Link } from "@tui/ui/link"
 import * as Clipboard from "@tui/clipboard"
 import type { KiloClient } from "@kilocode/sdk/v2"
+import { orgSwitchChallenge, orgSwitchDenied } from "@tui/kilocode/policy"
 
 type PendingChallenge =
   | { status: "pending"; attemptID: string; kind: "browser"; url: string }
@@ -22,7 +23,7 @@ type PendingChallenge =
     }
 
 const ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  denied: "Organization authorization was denied.",
+  denied: orgSwitchDenied,
   expired: "Organization authorization expired. Try again.",
   account_mismatch: "Approve the organization change using the same Kilo account.",
   browser_unavailable: "Could not open a browser to approve the organization change. Try again.",
@@ -44,23 +45,26 @@ function record(value: unknown): value is { [key: string]: unknown } {
 /** Map a managed organization switch error into a readable message for TUI toasts. */
 export function organizationSwitchError(error: unknown, fallback: string, status?: number): string {
   if (record(error)) {
-    const message =
-      typeof error.message === "string" && error.message.trim().length > 0 ? error.message.trim() : undefined
-    if (message) return message
     const code = typeof error.error === "string" ? error.error : undefined
     if (code === "rate_limited") {
       const seconds = typeof error.retryAfterSeconds === "number" ? error.retryAfterSeconds : undefined
-      if (seconds !== undefined && seconds > 0)
-        return `Too many organization changes. Try again in ${seconds} seconds.`
+      if (seconds !== undefined && seconds > 0) return `Too many organization changes. Try again in ${seconds} seconds.`
       return ERROR_MESSAGES.rate_limited
     }
     if (code && Object.hasOwn(ERROR_MESSAGES, code)) return ERROR_MESSAGES[code]
+    const message =
+      typeof error.message === "string" && error.message.trim().length > 0 ? error.message.trim() : undefined
+    if (message) return message
   }
   if (status === 401) return INACTIVE_MESSAGE
   return fallback
 }
 
-export function isAmbiguousSwitchFailure(error: unknown, status: number | undefined, aborted: boolean): {
+export function isAmbiguousSwitchFailure(
+  error: unknown,
+  status: number | undefined,
+  aborted: boolean,
+): {
   ambiguous: boolean
   pendingRevocation: boolean
 } {
@@ -98,7 +102,8 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
   let settled = false
   let mine: (typeof dialog.stack)[number] | undefined
   const owns = () => dialog.stack.at(-1) === mine
-  const target = () => (props.challenge.kind === "device" ? (props.challenge.completeUrl ?? props.challenge.url) : props.challenge.url)
+  const target = () =>
+    props.challenge.kind === "device" ? (props.challenge.completeUrl ?? props.challenge.url) : props.challenge.url
 
   onCleanup(() => {
     if (settled) return
@@ -187,7 +192,7 @@ export function DialogKiloOrganizationChallenge(props: ChallengeProps) {
         <Link href={target()} fg={theme.primary} />
         <Show
           when={props.challenge.kind === "device" ? props.challenge : undefined}
-          fallback={<text fg={theme.textMuted}>Complete organization authorization in your browser...</text>}
+          fallback={<text fg={theme.textMuted}>{orgSwitchChallenge}</text>}
         >
           {(device) => (
             <text fg={theme.text}>

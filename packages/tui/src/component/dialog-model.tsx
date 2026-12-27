@@ -12,6 +12,7 @@ import { useConnected } from "./use-connected"
 import { ModelInfoPanel } from "@/kilocode/components/model-info-panel" // kilocode_change
 import { FreeModelDisclosure } from "@/kilocode/components/free-model-disclosure" // kilocode_change
 import { buildModelPickerOptions, rankProviderOptions } from "../kilocode/model-picker" // kilocode_change
+import { providerAllowed } from "../kilocode/policy" // kilocode_change
 
 export function DialogModel(props: { providerID?: string }) {
   const local = useLocal()
@@ -77,8 +78,10 @@ export function DialogModel(props: { providerID?: string }) {
   // Kilo Gateway grouping/search rules can be unit tested
   const options = createMemo(() => {
     const needle = query().trim()
+    const policy = sync.data.permission_policy // kilocode_change
+    const managed = sync.data.console_state.consoleManagedProviders // kilocode_change
     const modelOptions = buildModelPickerOptions({
-      providers: sync.data.provider,
+      providers: sync.data.provider.filter((item) => providerAllowed(item.id, policy, managed)), // kilocode_change
       favorites: connected() ? local.model.favorite() : [],
       recents: local.model.recent(),
       connected: connected(),

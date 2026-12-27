@@ -15,7 +15,6 @@ import ai.kilocode.client.ui.active.ActiveItem
 import ai.kilocode.client.ui.list.ActiveListRenderer
 import ai.kilocode.client.ui.active.activeLayout
 import ai.kilocode.client.ui.PrIcons
-import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.style
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.rpc.dto.GhChecks
@@ -112,7 +111,7 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         val item = HostedWorkspaceDto(HostedWorkspaceRefDto("cloud", "wrk_1"), name = "Cloud workspace")
         val row = row(HostedWorkspaceRowData(
             item,
-            progress = "Deleting…",
+            activity = "Deleting…",
         ))
 
         assertEquals("Deleting…", row.progress)
@@ -156,14 +155,19 @@ class HostedWorkspaceRowTest : BasePlatformTestCase() {
         assertEquals("Workspace 256", latest?.name)
     }
 
-    fun `test startup compute states show a themed tree badge`() {
+    fun `test startup compute states use standard progress with workspace status`() {
         val item = row().data.dto
-        for ((state, text) in mapOf("starting" to "Starting", "setting_up" to "Setting Up")) {
+        for ((state, text) in mapOf(
+            "starting" to "Starting",
+            "setting_up" to "Setting Up",
+            "stopping" to "Stopping",
+        )) {
             val status = HostedWorkspaceStatusDto(item.ref, "active", state, "detail", 100.0)
-            val badge = row(HostedWorkspaceRowData(item, status)).badges.single()
-            assertEquals("cloud-compute", badge.id)
-            assertEquals(text, badge.text)
-            assertSame(UiStyle.Badge.Secondary, badge.style)
+            val row = row(HostedWorkspaceRowData(item, status))
+            assertEquals(text, row.progress)
+            assertSame(WorktreeIcons.spinner, row.icon)
+            assertEmpty(row.badges)
+            assertEquals(text, HostedWorkspaceStatus.of(status).label())
         }
     }
 

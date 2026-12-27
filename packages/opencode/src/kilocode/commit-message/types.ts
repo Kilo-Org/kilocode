@@ -9,6 +9,10 @@ export interface CommitMessageRequest {
   prompt?: string
   /** Target language for the generated commit message (e.g. "zh", "en"). Falls back to English. */
   language?: string
+  /** Optional provider ID to prefer over defaultModel(). */
+  providerID?: string
+  /** Optional model ID to prefer over defaultModel(). */
+  modelID?: string
 }
 
 export interface CommitMessageResponse {

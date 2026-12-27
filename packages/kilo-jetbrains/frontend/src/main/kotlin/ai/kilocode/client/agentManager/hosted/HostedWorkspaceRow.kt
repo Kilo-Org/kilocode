@@ -16,7 +16,7 @@ internal data class HostedWorkspaceRowData(
     val dto: HostedWorkspaceDto,
     val status: HostedWorkspaceStatusDto? = null,
     val kind: SessionActivityKind? = null,
-    override val progress: String? = null,
+    val activity: String? = null,
 ) : AgentManagerRowData {
     override val element = AgentManagerElement.Cloud(dto)
     override val identity: Any get() = "hosted:${dto.ref.key}"
@@ -28,14 +28,19 @@ internal data class HostedWorkspaceRowData(
         dto.ref.key,
         status?.let { HostedWorkspaceStatus.of(it).label() },
     ).joinToString("\n")
-    override val icon get() = kind?.let { WorktreeIcons.forRow(busy = progress != null, kind = it) }
-        ?: progress?.let { WorktreeIcons.forRow(busy = true, kind = null) }
-        ?: HostedWorkspaceIcons.cloud
+    override val icon get() = when {
+        kind != null -> WorktreeIcons.forRow(
+            busy = progress != null && kind != SessionActivityKind.RUNNING,
+            kind = kind,
+        )
+        progress != null -> WorktreeIcons.forRow(busy = true)
+        else -> HostedWorkspaceIcons.cloud
+    }
     override val tinted get() = kind == null && progress == null
     override val search: String get() = (listOfNotNull(dto.name, dto.repositoryUrl, dto.branch, dto.ref.providerID,
         dto.ref.workspaceID) + dto.sessions.mapNotNull { it.title }).joinToString(" ")
     override val section get() = KiloBundle.message("worktree.section.cloud")
-    override val startup get() = HostedWorkspaceStatus.of(status).takeIf { it.starting }?.badge()
+    override val progress: String? get() = activity ?: HostedWorkspaceStatus.of(status).takeIf { it.busy }?.label()
 }
 
 internal fun hostedWorkspaceRow(

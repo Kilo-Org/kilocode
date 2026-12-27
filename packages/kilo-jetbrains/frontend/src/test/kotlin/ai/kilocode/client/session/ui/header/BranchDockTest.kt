@@ -511,6 +511,7 @@ class BranchDockTest : BasePlatformTestCase() {
         }
 
     private fun todoToolbar(): TodoToolbar = TodoToolbar().apply {
+        setBusy(true)
         update(
             listOf(
                 TodoDto("Assign agent to task", "in_progress", "high"),

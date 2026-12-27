@@ -98,6 +98,8 @@ Click **New environment**, then select **Import file**. Navigate to or drop a co
 
 Selecting an environment opens its detail view. The header shows the environment name, its **Python** version, and the full prefix path. Below it, a table lists every installed package with its **Version**, **Source** (conda or pip), and **Channel**. Search by name and sort by any column.
 
+The table has a checkbox on each package row and in the header; the header checkbox selects all packages currently shown. When you select one or more packages, a bulk action bar shows the selected count with **Update**, **Remove**, and **Clear**. **Update** opens the Update dialog with the selected packages checked, **Remove** asks you to confirm before removing the selected packages, and **Clear** deselects all packages. In the sort-and-filter menu, turn on **Only packages with updates** to show only packages that have an update available.
+
 ### Update packages
 
 When updates are detected, select **Update *N* packages** to open the Update dialog. Use the checkboxes to choose packages; searching only hides rows and doesn't change your selection. The **Dependency changes** panel previews the update and flags any **Dependency conflict**. Updates can replace or downgrade dependencies and break existing workloads.

@@ -52,7 +52,7 @@ Then choose a Workers AI model from the model picker, or set a default model suc
 
 ```jsonc
 {
-  "model": "cloudflare-workers-ai/@cf/meta/llama-3.1-8b-instruct"
+  "model": "cloudflare-workers-ai/@cf/meta/llama-3.1-8b-instruct-fp8"
 }
 ```
 

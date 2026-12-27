@@ -78,9 +78,15 @@ class SessionOutcomeView(
     /**
      * A user-initiated stop is not a failure: it renders as one muted line with no icon and no card
      * outline. Only a model/provider failure gets the error card treatment.
+     *
+     * [detail] is the public failure message from a failed turn close. When present it replaces the
+     * generic failed description with the concrete reason; when absent or blank the generic
+     * fallback stays.
      */
     @RequiresEdt
-    fun showOutcome(outcome: Outcome, finish: String? = null) {
+    fun showOutcome(outcome: Outcome, finish: String? = null, detail: String? = null) {
+        setContentPadding()
+        setContent(null)
         when (outcome) {
             Outcome.INTERRUPTED -> {
                 setOutlined(false)
@@ -91,9 +97,17 @@ class SessionOutcomeView(
 
             Outcome.FAILED -> {
                 val title = KiloBundle.message("session.outcome.failed.title")
+                val message = detail?.trim()?.takeIf { it.isNotEmpty() }
                 setOutlined(true)
                 setHeaderIcon(AllIcons.General.Error, title)
-                setHeader(title, KiloBundle.message("session.outcome.failed.description"))
+                if (message != null) {
+                    setHeader(title, null)
+                    error.text = message
+                    setContentPadding(left = false, right = false)
+                    setContent(error.scroll)
+                } else {
+                    setHeader(title, KiloBundle.message("session.outcome.failed.description"))
+                }
                 syncRetry(true)
             }
 
@@ -106,8 +120,6 @@ class SessionOutcomeView(
                 syncRetry(false)
             }
         }
-        setContentPadding()
-        setContent(null)
         isVisible = true
         refresh()
     }

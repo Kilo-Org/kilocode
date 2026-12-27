@@ -32,7 +32,7 @@ Press **Enter** to send.
 
 ### Step 4: Review & Approve Actions
 
-Kilo Code analyzes your request and proposes actions. By default, most tools are auto-approved — only shell commands, external directory access, and sensitive file reads will prompt for confirmation. You'll see the tool name, arguments, and can approve or reject each action.
+Kilo Code analyzes your request and proposes actions. By default, most tools are auto-approved. These actions prompt for confirmation instead: shell commands (`bash`, except commands on the default allowlist), external directory access (`external_directory`), sensitive `.env` file reads, repeated-action loop detection (`doom_loop`), project memory and transcript recall tools, the integrated browser opener (`browser_open`), notebook tools (`notebook_read`, `notebook_edit`, `notebook_execute`) when `experimental.native_notebook_tools` is enabled, and MCP tools in read-only agents such as Plan and Ask. You'll see the tool name and arguments and can approve or reject each action.
 
 To change which actions require approval, open **Settings** (gear icon) and go to the **Auto-Approve** tab. You can set each tool to Allow, Ask, or Deny. See [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) for details.
 
@@ -75,7 +75,7 @@ Press **Enter** to send.
 
 ### Step 4: Review & Approve Actions
 
-Kilo analyzes your request and proposes actions. By default, most tools are auto-approved — only shell commands, external directory access, and sensitive file reads will prompt for confirmation. You'll see the tool name, arguments, and can approve or reject each action.
+Kilo analyzes your request and proposes actions. By default, most tools are auto-approved. These actions prompt for confirmation instead: shell commands (`bash`, except commands on the default allowlist), external directory access (`external_directory`), sensitive `.env` file reads, repeated-action loop detection (`doom_loop`), project memory and transcript recall tools, and MCP tools in read-only agents such as Plan and Ask. You'll see the tool name and arguments and can approve or reject each action.
 
 To change permission defaults, configure the `permission` key in your `kilo.jsonc` config file. See [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) for details.
 

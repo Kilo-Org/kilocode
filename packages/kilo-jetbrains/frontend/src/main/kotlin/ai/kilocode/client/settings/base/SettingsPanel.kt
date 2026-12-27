@@ -19,12 +19,16 @@ import javax.swing.Scrollable
 internal open class SettingsPanel(scroll: Boolean = true, pad: Boolean = true) : SettingsOverlayPanel() {
     val top = SettingsTop()
     val settings = Stack.vertical()
+    private val headerSlot = JPanel(BorderLayout()).apply {
+        isOpaque = false
+        isVisible = false
+    }
+    private val head = Stack.vertical()
+    private val bannerHeaderGap = Stack.verticalFiller(UiStyle.Gap.lg())
+    private val bannerBodyGap = Stack.verticalFiller(UiStyle.Gap.lg())
 
     init {
-        val body = SettingsBody()
-            .next(top)
-            .gap(UiStyle.Gap.lg())
-            .next(settings)
+        val body = SettingsBody().next(settings)
         if (pad && scroll) body.border = JBUI.Borders.emptyRight(UiStyle.Gap.xl())
         if (scroll) {
             content.add(JBScrollPane(body).apply {
@@ -42,6 +46,20 @@ internal open class SettingsPanel(scroll: Boolean = true, pad: Boolean = true) :
                 if (scroll) 0 else UiStyle.Gap.xl(),
             )
         }
+        head.next(top).next(bannerHeaderGap).next(headerSlot).next(bannerBodyGap)
+        if (pad && scroll) head.border = JBUI.Borders.emptyRight(UiStyle.Gap.xl())
+        content.add(head, BorderLayout.NORTH)
+        top.onVisibilityChanged = { syncHead() }
+        syncHead()
+    }
+
+    private fun syncHead() {
+        val banner = top.isVisible
+        val header = headerSlot.isVisible
+        bannerHeaderGap.isVisible = banner && header
+        bannerBodyGap.isVisible = banner && !header
+        head.revalidate()
+        head.repaint()
     }
 
     fun setContent(component: JComponent) {
@@ -52,11 +70,12 @@ internal open class SettingsPanel(scroll: Boolean = true, pad: Boolean = true) :
     }
 
     fun setHeader(component: JComponent) {
-        val header = JPanel(BorderLayout())
-        header.isOpaque = false
-        header.border = JBUI.Borders.emptyRight(UiStyle.Gap.xl())
-        header.add(component, BorderLayout.CENTER)
-        content.add(header, BorderLayout.NORTH)
+        headerSlot.removeAll()
+        headerSlot.add(component, BorderLayout.CENTER)
+        headerSlot.isVisible = true
+        syncHead()
+        head.revalidate()
+        head.repaint()
     }
 
     protected fun setCenter(component: JComponent) {

@@ -191,6 +191,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                 balance={balance}
                 balanceScope={balanceScope}
                 currentOrgId={currentOrgId}
+                policyOrganization={response.data.policyOrganization}
               />
             ))
           } catch (error) {

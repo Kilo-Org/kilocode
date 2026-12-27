@@ -57,11 +57,11 @@ Avoid `semantic_search` when you already know an exact symbol or pattern (use `g
 
 - **Semantic understanding**: Finds code by meaning rather than exact keyword matches
 - **Cross-project search**: Searches across the entire indexed root, not just open files
-- **Contextual results**: Returns code snippets with file paths and line ranges for easy navigation
+- **Contextual results**: Returns code snippets with file paths and line ranges for easy lookup
 - **Similarity scoring**: Results ranked by relevance with similarity scores (0-1 scale)
 - **Scope filtering**: Optional `path` parameter to limit searches to a subdirectory of the indexed root
 - **Configurable results**: Tune the maximum number of results and minimum similarity score
-- **UI integration**: Results displayed with syntax highlighting and navigation links
+- **UI integration**: Structured result metadata is exposed to UI consumers, and the CLI TUI renders a compact inline "Codebase Search" summary showing the query, optional path, and result count when matches are found
 - **Empty-result diagnostics**: Explains the index state when nothing matches
 
 ---
@@ -94,7 +94,7 @@ The tool supports 10 embedding providers. Configure the provider and its credent
 
 | Provider | Config key | Notes |
 |---|---|---|
-| **Kilo** | `kilo` | Kilo-hosted embeddings configured with Kilo credentials or a Kilo API key. |
+| **Kilo** | `kilo` | Kilo-hosted embeddings authenticated with your Kilo account sign-in. No provider-specific fields are prompted, and `indexing.kilo` config overrides are not used. |
 | **OpenAI** | `openai` | Uses an OpenAI API key. |
 | **Ollama** | `ollama` | Local embedding server configured with a base URL. No API costs. |
 | **OpenAI-Compatible** | `openai-compatible` | Self-hosted or third-party OpenAI-compatible endpoint with a base URL and optional API key. |
@@ -147,11 +147,12 @@ When the `semantic_search` tool is invoked, it follows this process:
 5. **Result processing and formatting**:
    - Converts absolute file paths to workspace-relative paths
    - Structures results with file paths, line ranges, similarity scores, and code content
-   - Formats for both AI consumption and UI display with syntax highlighting
+   - Formats the results as plain text returned to the model
 
-6. **Dual output format**:
-   - **AI output**: Structured text format with query, file paths, scores, and code chunks
-   - **UI output**: JSON format with syntax highlighting and navigation capabilities
+6. **Output and metadata**:
+   - **Model output**: Plain text containing a header with the query and searched scope, followed by numbered `path:startLine-endLine (score ...)` entries and their code chunks. When nothing matches, the output names the indexed root and scope along with the index state diagnostic.
+   - **Tool metadata**: Structured `results`, `root`, and (for empty results) index `state` data for UI consumers.
+   - **CLI TUI**: Renders a compact inline "Codebase Search" summary with the query, optional path, and result count (shown only when matches are found) instead of the full result list.
 
 ---
 
@@ -177,7 +178,8 @@ An empty result is not proof that no matching code exists. When a search returns
 | **In Progress** | The index is still building, with progress percentage and processed/total files. Results are incomplete. |
 | **Standby** | The index is not active, so results are incomplete. Includes the reported detail when available. |
 | **Complete** | The index is up to date, so no semantically similar code exists in the searched scope. |
-| **Unavailable** | The index status could not be queried, so the empty result is not evidence that no matching code exists. |
+
+If the index status cannot be queried at all, the output uses a separate fallback message: "The index could not be queried, so this is not evidence that no matching code exists." This fallback is not an index state.
 
 The output also notes that only the indexed root is covered. Files in other workspace folders are not searchable here, so reach them with `read`, `grep`, or `glob` on an absolute path.
 
@@ -278,6 +280,8 @@ Each search result includes:
 - **Score**: Similarity score indicating relevance
 - **Line range**: Start and end line numbers for the code block
 - **Code chunk**: The actual code content that matched your query
+
+The model receives these results as plain text, formatted as a header followed by numbered `path:startLine-endLine (score ...)` entries and code chunks. The CLI TUI instead renders a compact inline "Codebase Search" summary showing the query, optional path, and result count when matches are found.
 
 ---
 
