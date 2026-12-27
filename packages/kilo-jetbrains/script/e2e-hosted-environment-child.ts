@@ -22,6 +22,7 @@ const ORG_B = "22222222-2222-4222-8222-222222222222"
 const PROFILE_ID = "33333333-3333-4333-8333-333333333333"
 const OPERATION = "44444444-4444-4444-8444-444444444444"
 const ENVIRONMENT_ID = "77777777-7777-4777-8777-777777777777"
+const PREVIEW_ENVIRONMENT_ID = "99999999-9999-4999-8999-999999999991"
 const WORKSPACE_ID = "worktree_55555555-5555-4555-8555-555555555555"
 const SESSION_ID = "ses_00000000000000000000000001"
 const SUBJECT = "managed-hosted-environment-e2e"
@@ -172,6 +173,13 @@ const ENVIRONMENT = {
     { platform: "github", repoFullName: PRIMARY },
     { platform: "github", repoFullName: "Kilo-Org/shared" },
   ],
+}
+const PREVIEW_ENVIRONMENT = {
+  id: PREVIEW_ENVIRONMENT_ID,
+  name: "Preview environment",
+  description: null,
+  configurationRevision: 7,
+  repositories: [{ platform: "github", repoFullName: PRIMARY }],
 }
 
 function workspaceSummary(workspaceId: string = WORKSPACE_ID) {
@@ -408,7 +416,7 @@ server = Bun.serve({
           repositories: [{ id: EXTRA_REPOSITORY_ID, fullName: "Kilo-Org/extra", private: false }],
         })
       case "listHostedWorkspaceEnvironments":
-        return result({ hostedEnvironmentsVersion: 1, environments: [ENVIRONMENT] })
+        return result({ hostedEnvironmentsVersion: 1, environments: [ENVIRONMENT, PREVIEW_ENVIRONMENT] })
       case "createHostedWorkspace": {
         if (createFailure) {
           call.status = 409
@@ -764,6 +772,7 @@ try {
         before.dialog === "true" &&
         before.enabled === "true" &&
         (before.items ?? "").includes("Build environment") &&
+        (before.items ?? "").includes("Preview environment") &&
         before.additional === "true" &&
         repositoryLoaded()
       )
@@ -777,7 +786,7 @@ try {
   await capture(repositoriesShot)
   console.log(`[hosted-env-child] before=${JSON.stringify(before)}`)
 
-  await lab("hostedSelect")
+  await lab("hostedSelect", "1")
   let selected: Record<string, string> = {}
   await waitLab(
     async () => {
@@ -785,7 +794,18 @@ try {
       return selected.selected === "1" && (selected.selectedText ?? "").includes("Build environment")
     },
     30_000,
-    "environment selection",
+    "initial environment selection",
+  )
+  console.log(`[hosted-env-child] initial=${JSON.stringify(selected)}`)
+
+  await lab("hostedSelect", "2")
+  await waitLab(
+    async () => {
+      selected = await lab("hostedStatus")
+      return selected.selected === "2" && (selected.selectedText ?? "").includes("Preview environment")
+    },
+    30_000,
+    "switched environment selection",
   )
   await sleep(500)
   selected = await lab("hostedStatus")
@@ -817,11 +837,14 @@ try {
   const create = creates.at(-1)
   const checks = {
     dialogVisible: before.dialog === "true",
-    environmentCatalogLoaded: (before.items ?? "").includes("Build environment"),
+    environmentCatalogLoaded:
+      (before.items ?? "").includes("Build environment") &&
+      (before.items ?? "").includes("Preview environment"),
     repositoryCatalogLoaded: repositoryLoaded(),
     additionalRepositoriesVisible: before.additional === "true",
     gearButtonsRendered: (before.gears ?? "") === "2",
-    environmentSelected: selected.selected === "1" && (selected.selectedText ?? "").includes("Build environment"),
+    environmentSwitched:
+      selected.selected === "2" && (selected.selectedText ?? "").includes("Preview environment"),
     additionalHiddenWhenExclusive: selected.additional === "false",
     repositoriesScreenshot: existsSync(repositoriesShot),
     selectedScreenshot: existsSync(selectedShot),
@@ -829,8 +852,8 @@ try {
     hostedEditorSelected: after.hostedSelected === WORKSPACE_ID,
     createdScreenshot: existsSync(createdShot),
     createRequestExact:
-      create?.input?.environment?.id === ENVIRONMENT_ID &&
-      create?.input?.environment?.configurationRevision === 4 &&
+      create?.input?.environment?.id === PREVIEW_ENVIRONMENT_ID &&
+      create?.input?.environment?.configurationRevision === 7 &&
       create?.input?.repository?.repo === PRIMARY &&
       create?.input?.profile?.id === PROFILE_ID &&
       create?.input?.options?.kilocodeOrganizationId === ORG_A &&

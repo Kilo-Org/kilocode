@@ -179,8 +179,8 @@ internal class HostedEnvironmentDialogPage(
         }
         val items = items(combo)
         evidence.state("hosted.environment.items", items.joinToString(" | "))
-        if (items.size == 2 && items[1].contains(ENVIRONMENT_NAME)) {
-            evidence.pass("hosted.environment.loaded", items[1])
+        if (items.size >= 2 && items[1].contains(ENVIRONMENT_NAME)) {
+            evidence.pass("hosted.environment.loaded", items.drop(1).joinToString(" | "))
         } else {
             evidence.fail("hosted.environment.loaded", "items=${items.joinToString(" | ")}")
         }
@@ -188,13 +188,23 @@ internal class HostedEnvironmentDialogPage(
     }
 
     fun select(combo: HostedCombo) {
-        ide.driver.withContext(OnDispatcher.EDT) { combo.setSelectedIndex(1) }
-        watchdog.await("environment selection applied", timeout = 30.seconds) {
+        choose(combo, 1, ENVIRONMENT_NAME)
+        evidence.pass("hosted.environment.selected", items(combo).getOrElse(1) { "index 1" })
+        if (items(combo).size >= 3) {
+            val second = items(combo).getOrElse(2) { "index 2" }
+            choose(combo, 2, second)
+            evidence.pass("hosted.environment.switched", second)
+            choose(combo, 1, ENVIRONMENT_NAME)
+        }
+    }
+
+    private fun choose(combo: HostedCombo, index: Int, expected: String) {
+        ide.driver.withContext(OnDispatcher.EDT) { combo.setSelectedIndex(index) }
+        watchdog.await("environment selection $index applied", timeout = 30.seconds) {
             ide.driver.withContext(OnDispatcher.EDT) {
-                combo.getSelectedIndex() == 1 && combo.getItemAt(1)?.toString()?.contains(ENVIRONMENT_NAME) == true
+                combo.getSelectedIndex() == index && combo.getItemAt(index)?.toString()?.contains(expected) == true
             }
         }
-        evidence.pass("hosted.environment.selected", items(combo).getOrElse(1) { "index 1" })
     }
 
     fun submit(combo: HostedCombo, origin: String) {

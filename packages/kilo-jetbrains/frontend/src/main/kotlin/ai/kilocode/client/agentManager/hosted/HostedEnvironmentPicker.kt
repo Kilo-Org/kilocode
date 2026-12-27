@@ -164,6 +164,15 @@ internal class HostedEnvironmentPicker @RequiresEdt constructor(
         if (failure != null && pending == null) retry()
     }
 
+    /** Reloads an empty or retryable catalog, for example after returning from environment management. */
+    @RequiresEdt
+    fun refreshIfEmpty() {
+        if (loading || pending != null) return
+        if (failure != null && !failure.retryable) return
+        if (failure == null && loaded && rows.isNotEmpty()) return
+        retry()
+    }
+
     @RequiresEdt
     private fun start(request: HostedWorkspaceEnvironmentRequestDto) {
         val key = Key(request.account, request.organizationID, request.primaryRepo)

@@ -2299,6 +2299,58 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test switching between environments updates the submitted selection`() {
+        val build = environment(14, "Build", 4)
+        val preview = environment(15, "Preview", 7)
+        signIn()
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(build, preview)) })
+        ready()
+        waitFor("The environment catalog did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(build, preview) }
+        }
+        edt {
+            environment().selectedItem = build
+            assertEquals(build.id, (environment().selectedItem as HostedWorkspaceEnvironmentDto).id)
+            assertFalse(visible(badges()))
+            environment().selectedItem = preview
+            assertEquals(preview.id, (environment().selectedItem as HostedWorkspaceEnvironmentDto).id)
+            assertFalse(visible(badges()))
+            submit()
+        }
+        val plan = created()
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(preview.id, 7), plan.environment)
+        assertEquals(
+            HostedWorkspaceEnvironmentSelectionDto(preview.id, 7),
+            plan.request(remote, "operation", "message")?.environment,
+        )
+        assertEquals(
+            HostedEnvironmentSave(
+                scope.account,
+                scope.organizationID,
+                HostedEnvironmentPreference(HostedWorkspaceEnvironmentSelectionDto(preview.id, 7)),
+            ),
+            selection.saves.single().environment,
+        )
+    }
+
+    fun `test an empty environment catalog refreshes when the dialog regains focus`() {
+        val staging = environment(16, "Staging", 4)
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            if (calls.incrementAndGet() == 1) HostedWorkspaceEnvironmentPageDto()
+            else HostedWorkspaceEnvironmentPageDto(listOf(staging))
+        })
+        waitFor("The empty environment catalog did not settle") {
+            edt { environment().isEnabled && environmentItems().isEmpty() }
+        }
+        edt { requireNotNull(dialog).refreshEnvironmentsIfEmptyForTest() }
+        waitFor("The refreshed environment catalog did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) }
+        }
+        assertEquals(2, calls.get())
+    }
+
     fun `test explicit None and an empty catalog create without an environment selection`() {
         val requests = ConcurrentLinkedQueue<HostedWorkspaceEnvironmentRequestDto>()
         signIn()

@@ -59,6 +59,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import java.awt.Component
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.net.URLEncoder
 import javax.swing.DefaultComboBoxModel
 import java.util.function.Predicate
@@ -285,6 +287,7 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         reauthorize()
     }
     private var result: HostedCreatePlan? = null
+    private var focusHooked = false
 
     init {
         title = KiloBundle.message("hosted.workspace.dialog.create.title")
@@ -851,6 +854,23 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     fun plan(): HostedCreatePlan? = result
 
     internal fun validationForTest(): ValidationInfo? = doValidate()
+
+    internal fun refreshEnvironmentsIfEmptyForTest() = environments.refreshIfEmpty()
+
+    @RequiresEdt
+    override fun show() {
+        window?.let { peer ->
+            if (!focusHooked) {
+                focusHooked = true
+                peer.addWindowFocusListener(object : WindowAdapter() {
+                    override fun windowGainedFocus(event: WindowEvent?) {
+                        if (!isDisposed) environments.refreshIfEmpty()
+                    }
+                })
+            }
+        }
+        super.show()
+    }
 
     @RequiresEdt
     private fun syncUseDefault() {
