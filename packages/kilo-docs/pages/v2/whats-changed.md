@@ -42,7 +42,7 @@ These changes affect existing v1 setups immediately on first run:
 | `CLAUDE.md` discovery | Stopped at the first instruction filename found up the tree | Searches filename types in order (`AGENTS.md`, then `CLAUDE.md`, then `CONTEXT.md`) and stops at the first type with a match | An ancestor `AGENTS.md` still hides a nearer `CLAUDE.md`. Set `KILO_DISABLE_CLAUDE_CODE=1` or `KILO_DISABLE_CLAUDE_CODE_PROMPT=1` to skip all `CLAUDE.md` files. |
 
 {% callout type="warning" title="Do not mix v1 and v2 keys inside the same nested entry" %}
-Supported v1 and native v2 keys can coexist at the top level of `kilo.json(c)` (native v2 wins on conflict). Inside an individual agent, provider, command, or model entry, keep the entry in one format. Agent Markdown frontmatter containing `permissions`, `request`, `system`, or `disabled` uses the v2 format. Unsupported legacy fields are ignored; a separate `variant` is still recognized alongside `model`.
+Supported v1 and native v2 keys can coexist at the top level of `kilo.json(c)`. If both forms define the same setting, the legacy v1 value is retained and a compatibility diagnostic is emitted for the conflict. Inside an individual agent, provider, command, or model entry, keep the entry in one format. Agent Markdown frontmatter containing `permissions`, `request`, `system`, or `disabled` uses the v2 format. Unsupported legacy fields are ignored; a separate `variant` is still recognized alongside `model`.
 {% /callout %}
 
 ## Postponed, unsupported, or removed features
