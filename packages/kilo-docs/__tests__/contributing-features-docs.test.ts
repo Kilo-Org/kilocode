@@ -46,13 +46,15 @@ describe("contributing feature documentation", () => {
     const onboarding = page("onboarding-improvements.md")
     const current = section(onboarding, "## Current implementation", "## Roadmap requirements")
     const roadmap = section(onboarding, "## Roadmap requirements", "## Proposed welcome-screen extension")
+    const proposed = section(onboarding, "## Proposed analytics", "## Future work")
 
     for (const event of [
       "Work Style Onboarding Shown",
       "Work Style Selected",
+      "Onboarding Started",
       "Onboarding Shown",
-      "Onboarding Completed",
-      "Onboarding Skipped",
+      "Onboarding Step Deferred",
+      "Onboarding Step Skipped",
     ]) {
       expect(current, event).toContain(event)
     }
@@ -65,7 +67,11 @@ describe("contributing feature documentation", () => {
     expect(roadmap).toContain("| Interactive tutorial | Planned |")
     expect(roadmap).toContain("| In-product changelog | Planned |")
     expect(roadmap).toContain("| Kilo provider settings layout | Planned |")
-    expect(onboarding).toMatch(/funnel and engagement events below remain unimplemented roadmap items/i)
+    expect(proposed).toContain("The only shipped onboarding telemetry events are the VS Code and JetBrains events listed under Current implementation")
+    expect(proposed).toContain("`Onboarding Step Skipped`")
+    expect(proposed).toMatch(/funnel and engagement events below remain unimplemented roadmap items/i)
+    expect(proposed).not.toContain("Onboarding Completed")
+    expect(proposed).not.toContain("Onboarding Skipped")
   })
 
   it("documents shipped session termination classification and metric aggregates as current", () => {

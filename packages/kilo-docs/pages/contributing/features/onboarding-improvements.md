@@ -20,7 +20,7 @@ New users need a clearer first-run path and better discovery of product features
 | Welcome screen | Current | Existing first-run surface provides starting context for new users |
 | Work-style onboarding | Current | New users choose a work style that sets display defaults and, for Review first, permission rules; existing settings and permission rules are preserved |
 | Agent Manager intro/splash | Current | Agent Manager shows an intro/splash surface, controlled by the `kilo-code.new.experimental.agentManagerSplash` setting |
-| Onboarding telemetry | Current | Shipped events include `Work Style Onboarding Shown`, `Work Style Selected`, `Onboarding Shown`, `Onboarding Completed`, and `Onboarding Skipped` |
+| Onboarding telemetry | Current | Shipped VS Code events include `Work Style Onboarding Shown` and `Work Style Selected`; shipped JetBrains events include `Onboarding Started`, `Onboarding Shown`, `Onboarding Step Deferred`, and `Onboarding Step Skipped` |
 
 Work-style onboarding offers two choices: Review first (`human-in-the-loop`) and High autonomy (`autonomous`). Work Style Selected includes the chosen style. The Agent Manager splash is experimental and can be toggled in experimental settings.
 
@@ -60,7 +60,7 @@ Earlier design notes referred to Chat, Edit, and Architect modes. Treat those na
 
 ## Proposed analytics
 
-The work-style onboarding and IDE onboarding events listed under Current implementation have shipped. The funnel and engagement events below remain unimplemented roadmap items. Final names and payloads require telemetry review before implementation.
+The only shipped onboarding telemetry events are the VS Code and JetBrains events listed under Current implementation: `Work Style Onboarding Shown`, `Work Style Selected`, `Onboarding Started`, `Onboarding Shown`, `Onboarding Step Deferred`, and `Onboarding Step Skipped`. The funnel and engagement events below remain unimplemented roadmap items; final names and payloads require telemetry review before implementation.
 
 | Funnel | Candidate roadmap events |
 |---|---|
