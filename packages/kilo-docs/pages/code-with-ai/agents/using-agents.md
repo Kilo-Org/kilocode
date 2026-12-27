@@ -66,7 +66,7 @@ There are several ways to switch agents:
 | Aspect | Details |
 |---|---|
 | **Description** | An experienced technical leader and planner who helps design systems and create implementation plans |
-| **Tool Access** | Read-only tools plus restricted file editing (plan files in `.kilo/plans/` only) |
+| **Tool Access** | Read-only tools plus restricted file editing (plan Markdown files in `.kilo/plans/`, `plans/`, `.plans/`, `.opencode/plans/`, and the global Kilo plans directory) |
 | **Ideal For** | System design, high-level planning, and architecture discussions |
 | **Special Features** | Similar to the legacy extension's "Architect" mode, with a planning-focused approach. In VS Code, the saved plan opens in the editor when ready for review. |
 
@@ -122,7 +122,7 @@ The VSCode extension and CLI do not include a built-in Review agent. Both provid
 | Aspect | Details |
 |---|---|
 | **Description** | An experienced technical leader and planner who helps design systems and create implementation plans |
-| **Tool Access** | Read-only tools plus restricted file editing (plan files in `.kilo/plans/` only) |
+| **Tool Access** | Read-only tools plus restricted file editing (plan Markdown files in `.kilo/plans/`, `plans/`, `.plans/`, `.opencode/plans/`, and the global Kilo plans directory) |
 | **Ideal For** | System design, high-level planning, and architecture discussions |
 | **Special Features** | Similar to the legacy extension's "Architect" mode, with a planning-focused approach |
 
