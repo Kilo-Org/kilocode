@@ -185,7 +185,7 @@ The AI Adoption Score is designed to be quotable:
 
 ### Anonymous Data
 
-Individual usage data is anonymized in the dashboard. While you can see aggregate metrics, the dashboard does not expose individual developer activity to managers.
+Individual usage data is anonymized in the dashboard, and developers are never identified by name. While the Organization view shows aggregate team metrics, the **Distribution** view includes an anonymized list of per-user scores sorted from highest to lowest total score. Active members with a positive score appear as **User #1**, **User #2**, and so on.
 
 ### Focus on Teams, Not Individuals
 
@@ -201,7 +201,7 @@ It is **not** designed for:
 - Identifying specific low performers
 - Surveillance of developer activity
 
-Use the score to identify adoption **gaps**, not to judge individual developers.
+The anonymized user list in the **Distribution** view is not intended for identifying or evaluating individual developers. Use the score to identify adoption **gaps**, not to judge individual developers.
 
 ---
 
