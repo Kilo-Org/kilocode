@@ -328,11 +328,11 @@ Renders a named diagram. Self-closing.
 
 | Attribute | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `name` | String | Yes | - | Diagram key in `diagrams/index.ts` |
+| `name` | String | Yes | - | Diagram key in `components/FlowDiagram/diagrams/index.ts` |
 | `height` | String | No | `400px` | Height of the diagram container |
 
 ```markdown
-{% flowDiagram name="example-diagram" height="400px" /%}
+{% flowDiagram name="bead-lifecycle" height="400px" /%}
 ```
 
 #### `browserFrame`
@@ -377,7 +377,6 @@ Pages use YAML frontmatter read by `pages/_app.tsx`:
 ---
 title: "Page title"
 description: "Short page description for metadata"
-noindex: true
 platform: new
 ---
 ```
