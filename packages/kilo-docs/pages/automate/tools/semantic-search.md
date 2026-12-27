@@ -178,7 +178,8 @@ An empty result is not proof that no matching code exists. When a search returns
 | **In Progress** | The index is still building, with progress percentage and processed/total files. Results are incomplete. |
 | **Standby** | The index is not active, so results are incomplete. Includes the reported detail when available. |
 | **Complete** | The index is up to date, so no semantically similar code exists in the searched scope. |
-| **Unavailable** | The index status could not be queried, so the empty result is not evidence that no matching code exists. |
+
+If the index status cannot be queried at all, the output uses a separate fallback message: "The index could not be queried, so this is not evidence that no matching code exists." This fallback is not an index state.
 
 The output also notes that only the indexed root is covered. Files in other workspace folders are not searchable here, so reach them with `read`, `grep`, or `glob` on an absolute path.
 
