@@ -101,7 +101,7 @@ Use filters and sorting to focus the list:
 
 Each row shows severity, title, package, analysis outcome, remediation status, and next action. Common actions include Analyze, Retry, Review, Fix, View PR, Retry fix, Cancel, and View details.
 
-The Findings page shows current analysis capacity and the last sync time. It displays 20 findings per page and refreshes automatically while analysis or remediation is active.
+The Findings page shows current analysis capacity and the last sync time. It displays 10 findings per page and refreshes automatically while analysis or remediation is active.
 
 ## Inspect a finding
 
@@ -166,8 +166,9 @@ The remediation status tracks Cloud Agent fix attempts:
 |---|---|
 | Queued | The remediation attempt has been accepted and is waiting to run. |
 | Starting | Cloud Agent launch is being prepared. |
-| Running | Cloud Agent is working on the remediation. |
+| In progress | Cloud Agent is working on the remediation. |
 | Cancellation requested | User asked Cloud Agent to stop; cancellation is best effort. |
+| Draft PR opened | Security Agent detected an open draft remediation pull request. |
 | PR opened | Security Agent verified a remediation PR for the expected repository and branch. |
 | No changes needed | Cloud Agent found no code change to make. Finding remains open. |
 | Blocked | Security Agent or Cloud Agent could not proceed safely. |
@@ -300,7 +301,7 @@ Automation settings include:
 | Auto-remediation | Off | Automatically starts remediation for eligible exploitable findings; successful attempts open PRs. |
 | Auto-remediation minimum severity | High and above | Critical only, High and above, Medium and above, or All severities. |
 | Auto-remediation include existing | Off | Queues already-analyzed eligible findings; duplicate PRs stay suppressed. |
-| Require approval before auto-remediation | Off | Shown only when Auto-remediation is on. Automatic remediation does not start; start remediation manually from a finding to approve it. |
+| Require approval before auto-remediation | On | Shown only when Auto-remediation is on. Automatic remediation does not start; start remediation manually from a finding to approve it. |
 | Auto-dismiss | Off | Automatically dismisses findings that analysis determines are not exploitable and recommends dismissing. |
 | Auto-dismiss confidence threshold | High confidence only | High confidence only, Medium or higher, or Any confidence. |
 
@@ -463,7 +464,7 @@ Personal audit reports are available to the owning user.
 
 Organization audit reports are available to organization owners, admins, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners, admins, or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
 
-Security Agent does not need to be enabled to view an existing report. The report page is available after GitHub integration and the initial Security Agent configuration have been set up. Setup-only states redirect to Settings.
+Security Agent does not need to be enabled to view an existing report. The report remains accessible from Security Agent navigation during setup-only states, where it is marked with a Setup required annotation, and the report page opens directly for authorized users without redirecting to Settings.
 
 ## Clear orphaned findings
 
