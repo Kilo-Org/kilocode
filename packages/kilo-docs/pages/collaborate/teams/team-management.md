@@ -12,7 +12,7 @@ Team roles are _Owner_, _Admin_, _Billing Manager_, and _Member_.
 | **Owner** | Full administrative and billing oversight, including seat allocation and provider/model selection. Only Owners can grant the Owner role or manage another Owner's membership or pending Owner invitations. |
 | **Admin** | Full organization and billing management authority, matching Owners except that Admins cannot grant the Owner role or manage Owners or pending Owner invitations. |
 | **Billing Manager** | Manages billing, invites Members only, and assigns parent-organization members to child teams. Cannot invite elevated roles, change roles, remove members, or revoke or resend invitations. |
-| **Member** | Standard usage access to the Kilo Code extension and team usage data in the [usage dashboard](/docs/collaborate/teams/analytics). |
+| **Member** | Standard usage access to the Kilo Code extension and their own usage data in the [usage dashboard](/docs/collaborate/teams/analytics). |
 
 ## Seat Capacity
 
