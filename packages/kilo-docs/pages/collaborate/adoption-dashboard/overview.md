@@ -31,7 +31,7 @@ This dashboard is designed for **team leads, engineering managers, and executive
 
 The dashboard prominently displays your current AI Adoption Score as a percentage (e.g., "Current: 45%"). This score represents how deeply and consistently your organization uses AI across real development workflows.
 
-### Timeline Visualization
+### Timeline and Distribution Views
 
 <!-- <img src="/docs/img/ai-adoption/stacked-chart.png" alt="Monthly view of the AI Adoption Dashboard" width="300"  /> -->
 
