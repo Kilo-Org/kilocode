@@ -119,7 +119,7 @@ Enter your message and send it to start the conversation. See [What you can ask]
 
 Enter sends by default; you can switch to ⌘↩ (macOS) or Ctrl+Enter (Windows/Linux) in [Shortcuts](/docs/desktop/settings/general#shortcuts).
 
-While the agent is working, you can keep typing and select **Queue** (or press your send key) to line up your next message. Queued messages appear above the input and are sent one at a time when the agent finishes. Select **Send now** on a queued message to stop the agent's current turn and send that message next. **Stop generating** pauses the queue. Queued messages and anything you've typed but not sent stay with the session when you switch sessions, move a tab into its own window, or reload the window. They're cleared when you quit Kilo Desktop.
+While the agent is working, you can keep typing and select **Queue** (or press your send key) to line up your next message. Queued messages appear above the input and are sent one at a time when the agent finishes. Select **Send now** on a queued message to stop the agent's current turn and send that message next. **Stop generating** stops the response and all running subagents, and pauses the queue. Queued messages and anything you've typed but not sent stay with the session when you switch sessions, move a tab into its own window, or reload the window. They're cleared when you quit Kilo Desktop.
 
 Hover a queued message for more controls:
 
@@ -211,6 +211,16 @@ The agent can open other agent tabs in the current session without you opening t
 - **Start a peer agent tab** — the agent can ask to open and immediately start another agent tab with an initial prompt. Kilo Desktop asks for approval first. The approval card shows the proposed tab's initial prompt and where it will open (a new side-by-side tab group by default, or a tab in the active group). Select **Approve** to start it or **Cancel** to decline.
 
 Opening an agent tab doesn't move focus away from the chat you're working in by default. Use **Focus tab** to jump to the new agent tab. Each chat has a limit on how many agent tabs can be active at once, and the agent can't open more until you close one. Subagents and peer-agent tabs can't open or start further agent tabs.
+
+### Subagents
+
+When the agent delegates part of a task, each delegation row in the chat represents a subagent. Select a delegation row to open a live, read-only **Subagent** pane in a tab titled with the task. The pane shows the subagent's conversation and the prompt the subagent is waiting on, and reports when the conversation cannot be restored.
+
+Above the message box, the **Subagents** strip shows how many subagents are running. Select it to jump to the first running subagent's row, even if that row is scrolled away or folded.
+
+Stop a single subagent and any subagents it started from its delegation row. **Stop generating** stops the response and all running subagents.
+
+Permission and question prompts raised by a subagent are labeled with the subagent's task. Answer them in the chat's message box or in the subagent's pane.
 
 ### Save and reuse layouts
 
