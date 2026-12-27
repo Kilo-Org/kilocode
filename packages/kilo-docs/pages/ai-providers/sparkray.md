@@ -102,3 +102,7 @@ SparkRay also serves an Anthropic Messages endpoint at `https://api.sparkray.ai/
 - **404 Not Found:** Set **Base URL** to `https://api.sparkray.ai/v1` without appending `/chat/completions` or `/messages`.
 - **Model not found:** Use the exact case-sensitive `<vendor>/<model>/chat` ID from `GET https://api.sparkray.ai/v1/models` or the [OpenAI-compatible guide](https://sparkray.ai/developers/openai-compatible).
 - **Context never compacts:** Set both `limit.context` and `limit.output` on custom model entries in `kilo.json`.
+
+{% callout type="note" %}
+This documentation was contributed by SparkRay, the provider it describes.
+{% /callout %}
