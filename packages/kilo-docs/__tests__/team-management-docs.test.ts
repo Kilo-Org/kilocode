@@ -10,6 +10,10 @@ const teamManagement = fs.readFileSync(
 )
 const memberRow =
   teamManagement.match(/^\| \*\*Member\*\* \|.*$/m)?.[0] ?? ""
+const orgCustomModes = fs.readFileSync(
+  path.join(root, "pages/collaborate/teams/custom-modes-org.md"),
+  "utf8",
+)
 
 describe("team management documentation", () => {
   it("keeps the four documented roles in the role table", () => {
@@ -25,5 +29,18 @@ describe("team management documentation", () => {
     )
     expect(memberRow).not.toContain("/docs/collaborate/teams/analytics.md")
     expect(memberRow).not.toMatch(/team[- ]wide|organization-wide|team usage data/i)
+  })
+
+  it("states that organization members can create custom modes", () => {
+    expect(orgCustomModes).toContain(
+      "organization members can extend these by creating **Custom Modes**",
+    )
+    expect(orgCustomModes).not.toMatch(/\bAdmins and Owners can extend these\b/)
+  })
+
+  it("preserves Organization Auto route editing restriction to Owners and Admins", () => {
+    expect(orgCustomModes).toContain(
+      "Only Owners and Admins can edit routes for Enterprise organizations where Organization Auto is available",
+    )
   })
 })
