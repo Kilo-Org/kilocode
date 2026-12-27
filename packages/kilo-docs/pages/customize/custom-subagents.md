@@ -189,7 +189,7 @@ When a subagent starts without an explicit per-task model override, its model an
 1. **Workflow selection**: the model and variant chosen by a workflow for the task, if any.
 2. **Saved CLI pick**: the model and variant last selected for that agent in the kilo CLI. This applies only in the CLI, and picks whose model is no longer available are skipped.
 3. **Agent configuration**: the agent's `model` and `variant` options.
-4. **Global subagent defaults**: the top-level `subagent_model` and `subagent_variant` config options.
+4. **Global subagent defaults**: the top-level `subagent_model` option and `subagent_variant`, which applies only when `subagent_model` is configured. Setting `subagent_variant` alone has no effect on agent-configured, saved, or inherited models.
 5. **Parent session**: the model and variant of the invoking primary agent.
 
 If `subagent_variant_overrides` defines a variant for the resolved `provider/model-id`, that variant takes precedence over the selected variant when the model supports it. Otherwise the selected variant is kept, or the provider default applies when no variant is set.
