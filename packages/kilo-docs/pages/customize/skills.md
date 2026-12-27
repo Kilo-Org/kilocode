@@ -22,15 +22,12 @@ This approach keeps agents fast while giving them access to more context on dema
 
 ## How Skills Work in Kilo Code
 
-Skills can be:
-
-- **Generic** - Available in all modes
-- **Mode-specific** - Only loaded when using a particular mode (e.g., `code`, `architect`)
+All skills are loaded into a single shared pool. There are no mode-specific skill directories or mode-gated loading rules; every skill is available in every mode.
 
 The workflow is:
 
 1. **Discovery**: Skills are scanned from designated directories when Kilo Code initializes. Only the metadata (name, description, and file path) is read at this stage—not the full instructions.
-2. **Prompt inclusion**: When a mode is active, the metadata for relevant skills is included in the system prompt. The agent sees a list of available skills with their descriptions.
+2. **Prompt inclusion**: Skill metadata is available to the agent regardless of the active mode. The agent sees the list of available skills with their descriptions.
 3. **On-demand loading**: When the agent determines that a task matches a skill's description, it reads the full `SKILL.md` file into context and follows the instructions.
 
 ### How the Agent Decides to Use a Skill
@@ -230,14 +227,14 @@ If you need a skill to only apply in certain situations, write a clear and speci
 {% tabs %}
 {% tab label="VSCode" %}
 
-When multiple skills share the same name, project-level skills (`.kilo/skills/`) take precedence over global skills (`~/.kilo/skills/`). Skills from compatibility directories (`.claude/skills/`, `.agents/skills/`) and additional configured paths are loaded alongside project and global skills.
+When multiple skills share the same name, the last scanned location wins. Global skills (`~/.kilo/skills/`) take precedence over project-level skills (`.kilo/skills/`), and configured `skills.paths` and `skills.urls` entries take precedence over both. Skills from compatibility directories (`.claude/skills/`, `.agents/skills/`) are loaded alongside project and global skills.
 
 Every loaded skill is also available as a slash command. The `/` menu lists skills in a separate **Skills** group. When a skill shares its name with a custom command or MCP prompt, the command keeps `/name` and the skill is listed as `/name:skill`, so both stay reachable.
 
 {% /tab %}
 {% tab label="CLI" %}
 
-When multiple skills share the same name, project-level skills (`.kilo/skills/`) take precedence over global skills (`~/.kilo/skills/`). Skills from compatibility directories (`.claude/skills/`, `.agents/skills/`) and additional configured paths are loaded alongside project and global skills.
+When multiple skills share the same name, the last scanned location wins. Global skills (`~/.kilo/skills/`) take precedence over project-level skills (`.kilo/skills/`), and configured `skills.paths` and `skills.urls` entries take precedence over both. Skills from compatibility directories (`.claude/skills/`, `.agents/skills/`) are loaded alongside project and global skills.
 
 Every loaded skill is also available as a slash command. When a skill shares its name with a custom command or MCP prompt, the command keeps `/name` and the skill is offered as `/name:skill` in autocomplete, so both stay reachable.
 
