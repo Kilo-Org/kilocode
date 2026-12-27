@@ -125,7 +125,7 @@ Rules and workflows can include project files with `{file:relative-path}`. An ou
 | `mcp.<name>` | `mcp.servers.<name>` | `enabled: false` -> `disabled: true`; OAuth keys use `snake_case`. A numeric server `timeout` maps to `request` in milliseconds; use an object to set `startup` and `request` separately. |
 | `skills.{paths,urls}` | `skills` | Single ordered array of paths and URLs. |
 | `compaction.preserve_recent_tokens` | `compaction.keep.tokens` | `compaction.prune` is retained. `compaction.reserved` maps to an integer `compaction.buffer`. `tail_turns` and `threshold_percent` are not converted or retained. |
-| `plugin` | `plugins` | Package-and-options tuple becomes `{ package, options }`. Local paths must be directories. |
+| `plugin` | `plugins` | Package-and-options tuple becomes `{ package, options }`. Local paths may name a single file or a directory. |
 | `enabled_providers` / `disabled_providers` | `experimental.policies` | Expressed as `provider.use` allow/deny statements. |
 | `snapshot` | `snapshots` | Boolean value unchanged. |
 | `autoupdate` | `autoupdate` | Keeps its boolean or `"notify"` value unchanged. |
