@@ -33,6 +33,39 @@ type Meta = {
   state?: KiloIndexing.Status["state"]
 }
 
+const SEARCH_TIMEOUT_MS = 5 * 60 * 1000
+
+function timeoutMessage(ms: number, root: string) {
+  const seconds = Math.max(1, Math.round(ms / 1000))
+  const minutes = Math.round(seconds / 60)
+  const after =
+    seconds >= 60 ? `${minutes} minute${minutes === 1 ? "" : "s"}` : `${seconds} second${seconds === 1 ? "" : "s"}`
+  return `Codebase search stopped after ${after}: the index for ${root} is not ready. Open the concrete project folder or rebuild the index, then retry.`
+}
+
+/**
+ * Bound a search so a stalled or unready index cannot hold the turn open.
+ * The deadline rejects with an actionable message, and the caller's abort
+ * signal and the effect's interruption both cancel the underlying request.
+ */
+export function search(
+  query: string,
+  prefix: string | undefined,
+  root: string,
+  abort: AbortSignal,
+  ms = SEARCH_TIMEOUT_MS,
+) {
+  return Effect.tryPromise({
+    try: (signal) => KiloIndexing.search(query, prefix, AbortSignal.any([abort, signal])),
+    catch: (err) => (err instanceof Error ? err : new Error(String(err))),
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: ms,
+      orElse: () => Effect.fail(new Error(timeoutMessage(ms, root))),
+    }),
+  )
+}
+
 export const SemanticSearchTool = Tool.define(
   "semantic_search",
   Effect.succeed({
@@ -59,7 +92,7 @@ export const SemanticSearchTool = Tool.define(
 
         const prefix = normalizeSearchPath(params.path)
         const root = normalizePath(Instance.directory)
-        const matches = yield* Effect.promise(() => KiloIndexing.search(params.query, prefix))
+        const matches = yield* search(params.query, prefix, root, ctx.abort)
 
         const results = matches.flatMap<SearchResult>((item) => {
           const payload = item.payload

@@ -3,7 +3,7 @@ import { describe, expect, test, spyOn } from "bun:test"
 import path from "path"
 import { Effect, Layer, ManagedRuntime } from "effect"
 import { Agent } from "../../src/agent/agent"
-import { SemanticSearchTool } from "../../src/kilocode/tool/semantic-search"
+import { SemanticSearchTool, search } from "../../src/kilocode/tool/semantic-search"
 import { KiloIndexing } from "../../src/kilocode/indexing"
 import { provideTestInstance } from "../fixture/fixture"
 import { tmpdir } from "../fixture/fixture"
@@ -91,7 +91,11 @@ describe("tool.semantic_search", () => {
             query: "authentication middleware",
             path: "./src/../src/tool",
           })
-          expect(search).toHaveBeenCalledWith("authentication middleware", path.normalize("src/tool"))
+          expect(search).toHaveBeenCalledWith(
+            "authentication middleware",
+            path.normalize("src/tool"),
+            expect.any(AbortSignal),
+          )
           // The searched scope is named in full, so a caller can tell what an
           // empty result actually covered.
           expect(result.output.split("\n")[0]).toBe(
@@ -118,7 +122,7 @@ describe("tool.semantic_search", () => {
           const tool = await initTool()
           const result = await rt.runPromise(tool.execute({ query: "database connection" }, baseCtx))
 
-          expect(search).toHaveBeenCalledWith("database connection", undefined)
+          expect(search).toHaveBeenCalledWith("database connection", undefined, expect.any(AbortSignal))
           expect(result.output.split("\n")).toEqual([
             `No results for "database connection" in ${slash(tmp.path)}.`,
             "The index is up to date, so no semantically similar code exists in this scope.",
@@ -208,5 +212,26 @@ describe("tool.semantic_search", () => {
         }
       },
     })
+  })
+
+  test("stops a stalled search with an actionable deadline message", async () => {
+    let signal: AbortSignal | undefined
+    const calls = spyOn(KiloIndexing, "search").mockImplementation((_query, _prefix, next) => {
+      signal = next
+      return new Promise(() => {})
+    })
+
+    try {
+      const failure = await rt.runPromise(search("authentication", undefined, "/repo", baseCtx.abort, 25)).then(
+        () => undefined,
+        (err: unknown) => err,
+      )
+      expect(failure instanceof Error ? failure.message : "").toContain(
+        "Codebase search stopped after 1 second: the index for /repo is not ready.",
+      )
+      expect(signal?.aborted).toBe(true)
+    } finally {
+      calls.mockRestore()
+    }
   })
 })

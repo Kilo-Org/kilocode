@@ -31,6 +31,7 @@ import { WorkspaceContext } from "@/control-plane/workspace-context"
 import { Event as IndexingEvent, Warning as IndexingWarningEvent } from "./indexing-event"
 import { indexingWarningKey, type IndexingWarning } from "./indexing-warning"
 import { IndexingWorker } from "./indexing-worker-client"
+import { abortable } from "./abortable"
 import { LanceDBRuntime } from "./lancedb"
 import { indexingWithKiloDefault, type KiloIndexingAuth } from "./indexing-auth"
 import { primaryWorktree } from "./primary-worktree"
@@ -873,12 +874,18 @@ export namespace KiloIndexing {
     return entry.current().state !== "Disabled"
   }
 
-  export async function search(query: string, directoryPrefix?: string): Promise<VectorStoreSearchResult[]> {
+  export async function search(
+    query: string,
+    directoryPrefix?: string,
+    signal?: AbortSignal,
+  ): Promise<VectorStoreSearchResult[]> {
+    if (signal?.aborted) throw signal.reason
     const current = hit()
-    const entry = await current.promise
+    const entry = await abortable(current.promise, signal)
+    if (signal?.aborted) throw signal.reason
     entry.scope(WorkspaceContext.workspaceID)
     if (!entry.initialized || entry.current().state === "Disabled" || !entry.engine) return []
     if (current.managed?.problem) throw current.managed.problem
-    return entry.engine.search(query, directoryPrefix)
+    return entry.engine.search(query, directoryPrefix, signal)
   }
 }

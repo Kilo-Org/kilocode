@@ -44,7 +44,7 @@ export namespace IndexingWorker {
 
   export type Driver = {
     init(input: IndexingConfigInput, baselineDirectory?: string): Promise<IndexingStatus>
-    search(query: string, directoryPrefix?: string): Promise<VectorStoreSearchResult[]>
+    search(query: string, directoryPrefix?: string, signal?: AbortSignal): Promise<VectorStoreSearchResult[]>
     dispose(): Promise<void>
   }
 
@@ -141,21 +141,35 @@ export namespace IndexingWorker {
     return state
   }
 
-  const call = <T>(state: Channel, request: Outgoing, read: (message: Result) => T) => {
+  const call = <T>(state: Channel, request: Outgoing, read: (message: Result) => T, signal?: AbortSignal) => {
     if (state.stopped) return Promise.reject(new Error("Indexing worker is unavailable."))
     const id = state.id++
     const message: Request = { ...request, id }
     return new Promise<T>((resolve, reject) => {
+      const abort = () => {
+        state.pending.delete(id)
+        reject(signal?.reason)
+      }
+      const off = () => signal?.removeEventListener("abort", abort)
       state.pending.set(id, {
         resolve(result) {
+          off()
           try {
             resolve(read(result))
           } catch (err) {
             reject(err)
           }
         },
-        reject,
+        reject(err) {
+          off()
+          reject(err)
+        },
       })
+      if (signal?.aborted) {
+        abort()
+        return
+      }
+      signal?.addEventListener("abort", abort, { once: true })
       state.task.postMessage(message)
     })
   }
@@ -233,11 +247,16 @@ export namespace IndexingWorker {
           },
         )
       },
-      search(query, directoryPrefix) {
-        return call(state, { type: "request", key, method: "search", input: { query, directoryPrefix } }, (message) => {
-          if (message.ok && message.method === "search") return message.value
-          throw new Error("Unexpected indexing worker search response.")
-        })
+      search(query, directoryPrefix, signal) {
+        return call(
+          state,
+          { type: "request", key, method: "search", input: { query, directoryPrefix } },
+          (message) => {
+            if (message.ok && message.method === "search") return message.value
+            throw new Error("Unexpected indexing worker search response.")
+          },
+          signal,
+        )
       },
       async dispose() {
         if (!active || state.stopped) return
