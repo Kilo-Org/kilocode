@@ -133,6 +133,16 @@ describe("active documentation integrity", () => {
     expect(violations).toEqual([])
   })
 
+  it("does not advertise an all-repositories mode for GitLab or Bitbucket Cloud", () => {
+    for (const guide of ["automate/code-reviews/gitlab.md", "automate/code-reviews/bitbucket.md"]) {
+      const content = fs.readFileSync(path.join(pages, guide), "utf8")
+      expect(content, guide).not.toMatch(/All repositories or select specific ones|All repositories \*\*/)
+    }
+
+    const github = fs.readFileSync(path.join(pages, "automate/code-reviews/github.md"), "utf8")
+    expect(github).toContain("All repositories or select specific ones")
+  })
+
   it("references existing local images, including PNG files", () => {
     const missing = new Set<string>()
     for (const file of files) {

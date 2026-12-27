@@ -61,7 +61,7 @@ Once connected with a Workspace Access Token, return here to configure the Revie
 3. Configure your preferences:
    - **AI Model** — Select from available models (default: Claude Sonnet 4.5)
    - **Review Style** — Strict, Balanced, or Lenient
-   - **Repository Selection** — All repositories or select specific ones
+   - **Repository Selection** — Select the repositories to review
    - **Focus Areas** — Security, performance, bugs, style, testing, documentation
 4. Click **Save Configuration**.
 
