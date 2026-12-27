@@ -165,11 +165,11 @@ describe("active documentation integrity", () => {
     const whatsChanged = fs.readFileSync(path.join(pages, "v2/whats-changed.md"), "utf8")
 
     expect(config).toContain(
-      "Kilo automatically reloads changes saved to the global `kilo.json(c)`. Project config changes are not hot-reloaded; run `/reload` or start a new session to apply them.",
+      "Kilo automatically reloads changes saved to the global `kilo.json(c)`. Project config changes are not hot-reloaded; run `/reload` or restart the daemon or server to apply them.",
     )
     expect(config).not.toMatch(/Project config is read when the project opens/i)
     expect(whatsChanged).toContain(
-      "Saving global `kilo.json(c)` reloads server settings and definitions. Project config changes are not hot-reloaded and require `/reload` or a new session.",
+      "Saving global `kilo.json(c)` reloads server settings and definitions. Project config changes are not hot-reloaded and require `/reload` or restarting the daemon or server.",
     )
     expect(whatsChanged).not.toMatch(/project config is read when the project opens/i)
   })
