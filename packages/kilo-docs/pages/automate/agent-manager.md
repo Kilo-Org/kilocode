@@ -601,11 +601,11 @@ With the **Agent Manager panel** destination, the terminal works like the diff p
 Agent Manager has two separate terminal tab strips:
 
 - **Main terminal tabs** appear alongside the agent session tabs. With the prompt or a main terminal focused, press `Cmd+Shift+T` / `Ctrl+Shift+T` to create another main terminal tab.
-- **Side terminal tabs** appear in the terminal panel. Focus a side terminal, then press `Cmd+Shift+T` / `Ctrl+Shift+T` to create another side terminal. You can also click **+** in the side-terminal strip.
+- **Side terminal tabs** appear in the terminal panel. Focus a side terminal, then press `Cmd+T` / `Ctrl+T` to create another side terminal. `Cmd+Shift+T` / `Ctrl+Shift+T` does nothing while a side terminal is focused. You can also click **+** in the side-terminal strip.
 
-The shortcut follows terminal focus, not panel visibility. A visible side panel with the prompt focused still creates a main terminal tab. Press `Cmd+Shift+[` / `Ctrl+Shift+[` for the previous terminal or `Cmd+Shift+]` / `Ctrl+Shift+]` for the next terminal in the focused terminal strip. Drag tabs to reorder them. Pressing `Cmd+W` / `Ctrl+W` with a focused side terminal closes that terminal when other terminals remain. On the last side terminal, it hides the panel and keeps the shell alive; use its close button or type `exit` to stop it.
+The shortcuts follow terminal focus, not panel visibility. A visible side panel with the prompt focused still creates a main terminal tab. Press `Cmd+Shift+[` / `Ctrl+Shift+[` for the previous terminal or `Cmd+Shift+]` / `Ctrl+Shift+]` for the next terminal in the focused terminal strip. Drag tabs to reorder them. Pressing `Cmd+W` / `Ctrl+W` with a focused side terminal closes that terminal when other terminals remain. On the last side terminal, it hides the panel and keeps the shell alive; use its close button or type `exit` to stop it.
 
-`Cmd+T` / `Ctrl+T` always creates a new agent session tab. It never creates a terminal.
+`Cmd+T` / `Ctrl+T` creates a new agent session tab when the prompt or a main terminal is focused, and another side terminal when a side terminal is focused.
 
 New terminals are named "Terminal N" using the lowest free number, and tabs pick up the live title from the shell or running program, so a dev server or editor names its own tab.
 
@@ -755,12 +755,12 @@ Closing a managed worktree removes it from Agent Manager, deletes its `.kilo/wor
 | `Cmd+Shift+O` | `Ctrl+Shift+O` | Open selected worktree in VS Code |
 | `Cmd+Shift+R` | `Ctrl+Shift+R` | Open pull request panel |
 | `Cmd+Shift+W` | `Ctrl+Shift+W` | Close current worktree |
-| `Cmd+T` | `Ctrl+T` | New agent session tab in worktree |
+| `Cmd+T` | `Ctrl+T` | New agent session tab when the prompt or a main terminal is focused; new side terminal when a side terminal is focused |
 | `Cmd+W` | `Ctrl+W` | Close the focused tab or terminal; the last side terminal hides instead of stopping |
 | `Cmd+Alt+Up` / `Down` | `Ctrl+Alt+Up` / `Down` | Previous / next worktree |
 | `Cmd+Alt+Left` / `Right` | `Ctrl+Alt+Left` / `Right` | Previous / next tab in worktree |
 | `Cmd+/` | `Ctrl+/` | Focus terminal, or hide it when it already has focus |
-| `Cmd+Shift+T` | `Ctrl+Shift+T` | New side terminal when a side terminal is focused; otherwise new main terminal tab |
+| `Cmd+Shift+T` | `Ctrl+Shift+T` | New main terminal tab when the prompt or a main terminal is focused; does nothing when a side terminal is focused |
 | `Cmd+Shift+[` / `]` | `Ctrl+Shift+[` / `]` | Previous / next terminal |
 | `Cmd+D` | `Ctrl+D` | Toggle diff panel |
 | `Cmd+E` | `Ctrl+E` | Run / stop run script |
