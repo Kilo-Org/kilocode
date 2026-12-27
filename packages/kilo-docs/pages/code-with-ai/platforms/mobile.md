@@ -32,7 +32,7 @@ The mobile app lets you:
 - Review a session's changed files, refresh the diff, and send line comments to the agent — see [Reviewing session changes](#reviewing-session-changes).
 - Manage your account from the app: profile links, sign-in methods, provider keys (BYOK), data export, and blocked or muted people — see [Account settings](#account-settings).
 - Review your credit history and invoices, and manage Kilo Pass — see [Kilo Pass and billing](#kilo-pass-and-billing).
-- Connect GitHub, GitLab, Slack, Linear, Discord, and Bitbucket for your account or an organization — see [Integrations](#integrations).
+- Connect GitHub, GitLab, Slack, Linear, and Bitbucket for your account or an organization — existing Discord connections remain visible — see [Integrations](#integrations).
 - See your usage — cost, requests, tokens, top models, and top features — for your account or an organization — see [Usage](#usage).
 - See sandbox compute cost in session totals and open sandbox previews — see [Session cost and model details](#session-cost-and-model-details) and [Sandbox previews and triggers](#sandbox-previews-and-triggers).
 - Manage an organization — billing, audit log, settings areas, and creation — see [Organization management](#organization-management).
@@ -261,7 +261,7 @@ Select an organization to open its hub, which mirrors the areas of the web sideb
 
 You can create an organization from **Profile** or from the no-organization state. Enter a name and the app creates it with the same defaults as the web flow, then switches to the new organization. The company domain stays a web dashboard setting.
 
-An invite link for an organization (`/organizations/<id>`) opens in the app, so accepting an invite lands on the organization; on Android, the bare `/organizations/<id>` invite path opens in the browser. The app also handles organization creation at `/organizations/new` and `/organizations/create`, along with the nested organization pages `/organizations/<id>/overview`, `/organizations/<id>/integrations`, `/organizations/<id>/usage-details`, `/organizations/<id>/security-agent` (findings and config), and `/organizations/<id>/code-reviews` (including reviews). Deeper organization pages remain web-only and open in the browser.
+On iOS, an invite link for an organization (`/organizations/<id>`) opens in the app, so accepting an invite lands on the organization; on Android, the bare `/organizations/<id>` invite path opens in the browser. The app also handles organization creation at `/organizations/new` and `/organizations/create`, along with the nested organization pages `/organizations/<id>/overview`, `/organizations/<id>/integrations`, `/organizations/<id>/usage-details`, `/organizations/<id>/security-agent` (findings and config), and `/organizations/<id>/code-reviews` (including reviews). Deeper organization pages remain web-only and open in the browser.
 
 ### Organization custom modes and groups
 

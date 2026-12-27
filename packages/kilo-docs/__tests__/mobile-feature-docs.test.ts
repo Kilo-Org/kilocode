@@ -90,6 +90,7 @@ describe("mobile feature documentation", () => {
   it("documents that Discord is only listed for existing connections", () => {
     expect(mobile).toContain("Discord is no longer available for new installations")
     expect(mobile).toContain("its row appears only when a Discord server is already connected")
+    expect(mobile).not.toContain("Connect GitHub, GitLab, Slack, Linear, Discord")
   })
 
   it("documents organization creation and nested universal-link paths", () => {
@@ -100,6 +101,7 @@ describe("mobile feature documentation", () => {
     expect(mobile).toContain("`/organizations/<id>/security-agent`")
     expect(mobile).toContain("`/organizations/<id>/code-reviews`")
     expect(mobile).toContain("Deeper organization pages remain web-only")
+    expect(mobile).toContain("On iOS, an invite link for an organization")
     expect(mobile).toContain("on Android, the bare `/organizations/<id>` invite path opens in the browser")
     expect(mobile).not.toContain("Only that path is claimed")
   })
