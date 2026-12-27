@@ -16,6 +16,15 @@ function anthropicSection() {
   return vertexPage.slice(start, end)
 }
 
+describe("Vertex VS Code provider setup documentation", () => {
+  it("directs users through the provider catalog to Vertex", () => {
+    expect(vertexPage).toContain(
+      "2. Select **Show more providers**, then find **Vertex** and select it.",
+    )
+    expect(vertexPage).not.toContain("Find **Google Vertex AI** and select **Connect**.")
+  })
+})
+
 describe("Vertex (Anthropic) provider documentation", () => {
   it("documents the separate provider ID and model prefix", () => {
     const section = anthropicSection()
