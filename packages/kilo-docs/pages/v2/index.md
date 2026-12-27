@@ -65,7 +65,7 @@ Kilo Gateway is the built-in `kilo` provider.
 2. Complete sign-in in your browser.
 3. If Kilo detects a stored legacy credential, choose **Reconnect to Kilo** and confirm the account if prompted.
 
-Kilo Gateway models appear once you are signed in. Use `kilo account status`, `kilo account profile` (which reports your balance), `kilo account select-organization`, `kilo account personal`, or `kilo account logout` to manage your account, and `kilo models` to list available models.
+Signed-out users without organization restrictions receive the anonymous Kilo Gateway catalog, which includes free models such as `kilo-auto/free`. Signing in is required for paid models and account-restricted access, and organizations that restrict access still require sign-in. Use `kilo account status`, `kilo account profile` (which reports your balance), `kilo account select-organization`, `kilo account personal`, or `kilo account logout` to manage your account, and `kilo models` to list available models.
 
 To connect Anthropic, OpenAI, Bedrock, Vertex, or custom OpenAI-compatible gateways directly, run `/connect` in the TUI or configure them under `providers` in [Configuration](/docs/v2/config).
 
