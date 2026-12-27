@@ -78,7 +78,7 @@ Kilo v2 extends the OpenCode v2 runtime with Kilo-owned capabilities:
 - **Agent Manager and Worktrees:** Parallel sessions in isolated git worktrees with `.kilo/setup-script` and `.kilo/run-script` automation. See [Agent Manager](/docs/automate/agent-manager) and [Agent Manager Workflows](/docs/automate/agent-manager-workflows).
 - **Scheduled Wakeups:** Per-session scheduling with `schedule_wakeup`, `cancel_wakeup`, and `cron_*` tools.
 - **Marketplace:** Browse and install skills, agents, and MCP servers into global or project config from the Kilo Marketplace in the VS Code extension. See [Marketplace](/docs/customize/marketplace).
-- **Shared Agent Board, Remote Control, and Session Sync:** Multi-agent coordination across background subagents, remote control via Kilo Cloud (`/remote`), signed-in session sync (`kilo sync`), privacy mode (`/privacy`), and keep-awake (`/caffeinate`).
+- **Shared Agent Board, Remote Control, and Session Sync:** Multi-agent coordination across background subagents, remote control via Kilo Cloud (`/remote`), automatic session sync for signed-in organization accounts, privacy mode (`/privacy`), and keep-awake (`/caffeinate`).
 
 ## Unchanged Kilo platform documentation
 

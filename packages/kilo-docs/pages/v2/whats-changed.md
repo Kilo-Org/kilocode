@@ -6,7 +6,7 @@ noindex: true
 
 # What changed from Kilo v1
 
-Kilo v2 keeps most v1 configuration and project definitions working out of the box, while introducing cleaner v2 config shapes, a shared background service, a new plugin API, and a revised server contract.
+Kilo v2 keeps most v1 configuration and project definitions working out of the box, while introducing cleaner v2 config shapes, a shared local daemon, a new plugin API, and a revised server contract.
 
 Use this page as a Day-1 checklist to avoid surprises when moving from v1 to v2.
 
@@ -36,8 +36,8 @@ These changes affect existing v1 setups immediately on first run:
 | Plugins | v1 plugin API and single-file local paths | New plugin API; configured local plugin paths must name a directory (for example `./plugin/local`) | Port v1 plugins to the v2 plugin API. Renaming `plugin` to `plugins` is not enough. |
 | Kilo Gateway sign-in | Legacy static API token | Managed account sign-in | If Kilo detects a stored legacy credential, choose **Reconnect to Kilo** and confirm the account if prompted. Kilo Gateway models are not listed while signed out. |
 | Slash commands | `/share`, `/timestamps`, `/summarize` | `/share`, `/timestamps`, and `/summarize` remain registered in the TUI; `/summarize` aliases `/compact`. New Kilo slash commands include `/sandbox`, `/indexing`, `/usage`, `/remote`, `/privacy`, `/caffeinate`, and `/review`. | No change needed. `/compact` remains the primary compaction command. |
-| Server API and auth | v1 HTTP/SDK API (`@kilocode/sdk`); `KILO_SERVER_PASSWORD` and `KILO_SERVER_USERNAME` supported, with the username defaulting to `kilo` | Breaking v2 server API (`@opencode/sdk` and `@opencode/client`); password is configurable (`KILO_SERVER_PASSWORD`) and the username is `opencode` | Update custom scripts or integrations that call the local HTTP server API. |
-| Background service | Per-client process | The interactive CLI uses a background service. The VS Code extension runs its own bundled server. | Use `kilo service status` or `kilo service restart` for the CLI service. Use `kilo --standalone` to launch a private TUI server. |
+| Server API and auth | v1 HTTP/SDK API (`@kilocode/sdk`); `KILO_SERVER_PASSWORD` and `KILO_SERVER_USERNAME` supported, with the username defaulting to `kilo` | Breaking v2 server API (`@opencode-ai/sdk-next` and `@opencode-ai/client`); password is configured with `KILO_SERVER_PASSWORD`, and the username defaults to `kilo` and can be overridden with `KILO_SERVER_USERNAME` | Update custom scripts or integrations that call the local HTTP server API. |
+| Background service | Per-client process | The interactive CLI attaches to a local background daemon or starts one. The VS Code extension runs its own bundled server. | Use `kilo daemon status` or `kilo daemon restart` to manage the CLI daemon. Set `KILO_NO_DAEMON=1` to keep the interactive CLI on its embedded server. |
 | `CLAUDE.md` discovery | Stopped at the first instruction filename found up the tree | Picks per directory (`AGENTS.md` preferred, `CLAUDE.md` fallback) | A root `AGENTS.md` no longer hides a nested `CLAUDE.md`. Set `KILO_DISABLE_CLAUDE_CODE=1` or `KILO_DISABLE_CLAUDE_CODE_PROMPT=1` to skip all `CLAUDE.md` files. |
 
 {% callout type="warning" title="Do not mix v1 and v2 keys inside the same nested entry" %}
@@ -57,7 +57,7 @@ Supported v1 and native v2 keys can coexist at the top level of `kilo.json(c)` (
 - **LSP execution and diagnostics:** v2 accepts and preserves the `lsp` config key without error, but it does not launch language servers, expose LSP tools, or collect LSP diagnostics. Use your project's lint, typecheck, or compiler commands instead.
 - **Ignored v1 config fields:** Some are reported only in debug logs. A quiet startup does not mean they took effect.
   - `logLevel` (set `KILO_LOG_LEVEL` instead)
-  - `server` (use `kilo service` and explicit server options)
+  - `server` (configure the server with `kilo serve` flags or the daemon network options instead)
   - `layout`
   - Top-level `subagent_depth` (use `experimental.subagent_depth`)
   - `compaction.prune` and `compaction.tail_turns` (use `compaction.keep.tokens` and `compaction.buffer`)
