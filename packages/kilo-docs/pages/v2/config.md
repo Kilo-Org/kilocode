@@ -34,7 +34,7 @@ Within each project pass, a linked git worktree also reads the corresponding dir
 
 Connected integrations can supply settings below the global directory. For `experimental.policies`, Kilo currently loads rules from global and project v2 config sources only, with global policy overriding project policy so a project cannot relax a global denial. Managed system config, MDM preferences, environment-based config outside the global directory (`KILO_CONFIG`, `KILO_CONFIG_CONTENT`), and remote config are not currently evaluated as policy sources. `KILO_CONFIG_DIR` replaces the global config directory for all configuration sources, including policies and file-based definitions, so policies in `$KILO_CONFIG_DIR/kilo.json(c)` are evaluated as the global (highest-authority) policy source while `~/.config/kilo/kilo.json(c)` is not read. See [policy evaluation order](/docs/v2/enterprise#policy-evaluation-order).
 
-Strings in `kilo.json(c)` support `{env:NAME}` and `{file:path}` substitution. Trusted config sources, such as global user config and explicitly set paths, resolve both. Project config is untrusted: it rejects `{env:NAME}`, allows `{file:path}` reads only inside the project root, and skips a config file with a rejected reference. Kilo reloads changes when you save.
+Strings in `kilo.json(c)` support `{env:NAME}` and `{file:path}` substitution. Trusted config sources, such as global user config and explicitly set paths, resolve both. Project config is untrusted: it rejects `{env:NAME}`, allows `{file:path}` reads only inside the project root, and skips a config file with a rejected reference. Kilo automatically reloads changes saved to the global `kilo.json(c)`. Project config is read when the project opens, so save project config changes and reopen the project to apply them.
 
 ## Config directories
 
@@ -179,7 +179,7 @@ Kilo layers terminal settings from `tui.json` and `tui.jsonc` files. Later sourc
 
 Within a directory, `tui.jsonc` wins over `tui.json`. Common keys include `theme` (theme name string), `keybinds` (`keybinds.leader` defaults to `ctrl+x`), `leader_timeout` (default `2000` ms), `attention` (notifications and sounds, off by default), `diff_style` (`auto` or `stacked`), `cursor`, `mouse`, `prompt`, `scroll_speed`, `scroll_acceleration`, `plugin`, `plugin_enabled`, `title_icon`, and `vim`.
 
-Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; edit `tui.json(c)` directly for custom `keybinds`. Changes saved through **Open settings** or the settings API reload the running TUI, while edits made directly to `tui.json(c)` take effect after restarting the TUI.
+Edit `tui.json(c)` directly for custom settings such as `keybinds`; direct edits take effect after restarting the TUI. Terminal settings saved through the settings API (`tui.config.update`) emit `global.config.updated`, so running TUIs reload the updated configuration without restarting.
 
 ## Environment variables
 
