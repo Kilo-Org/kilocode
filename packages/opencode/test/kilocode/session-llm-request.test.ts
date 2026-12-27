@@ -171,7 +171,16 @@ describe("LLM request output tokens", () => {
       const cap = (id: string, npm = "@ai-sdk/openai-compatible") =>
         run({ model: { ...model, api: { ...model.api, id, npm } } })
 
-      for (const id of ["gpt-5_custom", "gpt-6", "gpt-6-luna", "openai/gpt-6-sol", "GPT-6-ASTRA", "gpt-6.3-astra"]) {
+      for (const id of [
+        "gpt-5_custom",
+        "gpt-6",
+        "gpt-6-luna",
+        "openai/gpt-6-sol",
+        "GPT-6-ASTRA",
+        "gpt-6.3-astra",
+        "azure_gpt-6",
+        "gpt-6_custom",
+      ]) {
         expect(yield* cap(id)).toBeUndefined()
       }
       expect(yield* cap("gpt-4o")).toBe(32_000)

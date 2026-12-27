@@ -157,7 +157,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
       // The compatible SDK cannot rename it to `max_completion_tokens`, so use the upstream default.
       // Claude on first-party routes requests its full output limit, see KiloLLM.outputTokens.
       maxOutputTokens:
-        input.model.api.npm === "@ai-sdk/openai-compatible" && /gpt-5|\bgpt-6\b/i.test(input.model.api.id)
+        input.model.api.npm === "@ai-sdk/openai-compatible" && /gpt-5|(?:\b|_)gpt-6(?:\b|_)/i.test(input.model.api.id)
           ? undefined
           : KiloLLM.outputTokens({ model: input.model, options, max: input.flags.outputTokenMax, small: input.small }),
       // kilocode_change end
