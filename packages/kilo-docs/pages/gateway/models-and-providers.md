@@ -66,7 +66,7 @@ For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit pers
 
 ## Auto models
 
-Auto virtual models select an underlying model using tier-specific routing. Frontier dynamically auto-routes each request using the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. Efficient classifies task difficulty in session context and falls back to a configured rolling-latest alias; `kilo-auto/balanced` is a compatibility alias for Efficient; Free selects from available candidates using weighted random selection with sticky session reuse; and Small uses account balance.
+Auto virtual models select an underlying model using tier-specific routing. Frontier dynamically auto-routes each request using the frontier benchmarked model pool, governed by [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode) and organization model policies. Efficient classifies task difficulty in session context and falls back to a configured rolling-latest alias; `kilo-auto/balanced` is a compatibility alias for Efficient; Free selects from available candidates using weighted random selection with sticky session reuse; Small uses account balance; and Organization Auto routes using your organization's Auto routing configuration.
 
 {% callout type="info" title="Underlying models can change" %}
 The mappings below reflect the current routing. The underlying models behind each `kilo-auto/*` tier are updated server-side as better options become available or as providers change pricing and availability — the tier IDs themselves remain stable.
@@ -100,6 +100,12 @@ Automatically routes to a small, fast model for lightweight background tasks (se
 |---|---|
 | Account has paid balance | `google/gemma-4-26b-a4b-it` |
 | No balance / free account | `google/gemma-4-26b-a4b-it:free` |
+
+### `kilo-auto/org`
+
+Organization Auto uses your organization's Auto routing configuration and organization model policies. Each mode can optionally define an **Organization Auto Route** to an organization-allowed model or an [organization custom router](/docs/code-with-ai/agents/auto-model#custom-routers) (`kilo-auto/custom/org/<slug>`). When no route is configured for the current mode, Organization Auto uses the Organization Auto fallback instead.
+
+Configure routes in your organization's custom mode settings and review routing settings on the **Auto routing** tab of **Providers & Models** (Enterprise) or the **Auto routing** page (Teams). Only Owners and Admins can edit routes. See [Organization custom modes](/docs/collaborate/teams/custom-modes-org), [Platform routing mode](/docs/code-with-ai/agents/auto-model#platform-routing-mode), and [Model Access Controls](/docs/collaborate/enterprise/model-access-controls#auto-routing-tab) for details.
 
 ### Custom routers
 
