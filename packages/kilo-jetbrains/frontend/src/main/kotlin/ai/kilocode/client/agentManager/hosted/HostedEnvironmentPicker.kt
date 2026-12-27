@@ -164,6 +164,15 @@ internal class HostedEnvironmentPicker @RequiresEdt constructor(
         if (failure != null && pending == null) retry()
     }
 
+    /** Reloads the catalog, for example after returning from environment management. */
+    @RequiresEdt
+    fun refresh() {
+        if (loading || pending != null) return
+        val reason = failure
+        if (reason != null && !reason.retryable) return
+        retry()
+    }
+
     @RequiresEdt
     private fun start(request: HostedWorkspaceEnvironmentRequestDto) {
         val key = Key(request.account, request.organizationID, request.primaryRepo)
@@ -240,7 +249,7 @@ internal class HostedEnvironmentPicker @RequiresEdt constructor(
                     loaded = true
                     rows += pages
                     val matched = preferred?.takeIf { id -> rows.any { it.id == id } }
-                    choices[key] = matched
+                    if (matched != null) choices[key] = matched
                 }
                 render()
                 changed()

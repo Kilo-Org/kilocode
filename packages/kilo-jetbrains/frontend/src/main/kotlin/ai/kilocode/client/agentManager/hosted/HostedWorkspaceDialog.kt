@@ -59,6 +59,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import java.awt.Component
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.net.URLEncoder
 import javax.swing.DefaultComboBoxModel
 import java.util.function.Predicate
@@ -285,6 +287,12 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         reauthorize()
     }
     private var result: HostedCreatePlan? = null
+    private val focusListener = object : WindowAdapter() {
+        override fun windowGainedFocus(event: WindowEvent?) {
+            if (!isDisposed) environments.refresh()
+        }
+    }
+    private var focusAttached = false
 
     init {
         title = KiloBundle.message("hosted.workspace.dialog.create.title")
@@ -768,11 +776,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             addLabeledComponent(additional, repositories.component)
             addLabeledComponent(
                 KiloBundle.message("hosted.workspace.dialog.profile"),
-                BorderLayoutPanel(UiStyle.Gap.md(), 0).addToCenter(profile).addToRight(
+                BorderLayoutPanel(UiStyle.Gap.xs(), 0).addToCenter(profile).addToRight(
                     Stack.horizontal(gap = UiStyle.Gap.pad()).next(useDefault).next(manage),
                 ),
             )
-            val environmentRow = BorderLayoutPanel(UiStyle.Gap.md(), 0)
+            val environmentRow = BorderLayoutPanel(UiStyle.Gap.xs(), 0)
                 .addToCenter(environments.input)
                 .addToRight(manageEnvironment)
             environmentLabel.labelFor = environmentRow
@@ -794,6 +802,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     @RequiresEdt
     override fun dispose() {
+        if (focusAttached) {
+            focusAttached = false
+            window?.removeWindowFocusListener(focusListener)
+        }
         repositories.component.close()
         super.dispose()
     }
@@ -851,6 +863,19 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
     fun plan(): HostedCreatePlan? = result
 
     internal fun validationForTest(): ValidationInfo? = doValidate()
+
+    internal fun focusGainedForTest() = focusListener.windowGainedFocus(null)
+
+    @RequiresEdt
+    override fun show() {
+        window?.let { peer ->
+            if (!focusAttached) {
+                focusAttached = true
+                peer.addWindowFocusListener(focusListener)
+            }
+        }
+        super.show()
+    }
 
     @RequiresEdt
     private fun syncUseDefault() {

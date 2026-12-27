@@ -1283,7 +1283,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test profile dropdown and actions use the standard gap`() {
+    fun `test profile dropdown and gear use the standard gap`() {
         open(profiles = profiles.copy(items = profileItems.mapIndexed { index, item ->
             item.copy(isPersonalDefault = index == 0)
         }))
@@ -1298,7 +1298,27 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             val row = profile().parent
             row.size = row.preferredSize
             row.doLayout()
-            assertEquals(UiStyle.Gap.md(), links.x - (profile().x + profile().width))
+            assertEquals(UiStyle.Gap.xs(), links.x - (profile().x + profile().width))
+        }
+    }
+
+    fun `test environment gear uses the same gap as the profile gear`() {
+        signIn()
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(environment(14, "Build", 4))) })
+        ready()
+
+        edt {
+            val form = repository().parent as JComponent
+            form.size = form.preferredSize
+            layout(form)
+            fun left(component: Component) =
+                javax.swing.SwingUtilities.convertPoint(component, 0, 0, form).x
+            fun right(component: Component) =
+                javax.swing.SwingUtilities.convertPoint(component, component.width, 0, form).x
+            val profileGap = left(manage()) - right(profile())
+            val environmentGap = left(manageEnvironment()) - right(environment())
+            assertEquals("The profile gear must use the standard gap", UiStyle.Gap.xs(), profileGap)
+            assertEquals("The environment gear must use the same gap", profileGap, environmentGap)
         }
     }
 
@@ -2297,6 +2317,164 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             edt { Disposer.dispose(requireNotNull(dialog).disposable) }
             dialog = null
         }
+    }
+
+    fun `test switching between environments updates the submitted selection`() {
+        val build = environment(14, "Build", 4)
+        val preview = environment(15, "Preview", 7)
+        signIn()
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(build, preview)) })
+        ready()
+        waitFor("The environment catalog did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(build, preview) }
+        }
+        edt {
+            environment().selectedItem = build
+            assertEquals(build.id, (environment().selectedItem as HostedWorkspaceEnvironmentDto).id)
+            assertFalse(visible(badges()))
+            environment().selectedItem = preview
+            assertEquals(preview.id, (environment().selectedItem as HostedWorkspaceEnvironmentDto).id)
+            assertFalse(visible(badges()))
+            submit()
+        }
+        val plan = created()
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(preview.id, 7), plan.environment)
+        assertEquals(
+            HostedWorkspaceEnvironmentSelectionDto(preview.id, 7),
+            plan.request(remote, "operation", "message")?.environment,
+        )
+        assertEquals(
+            HostedEnvironmentSave(
+                scope.account,
+                scope.organizationID,
+                HostedEnvironmentPreference(HostedWorkspaceEnvironmentSelectionDto(preview.id, 7)),
+            ),
+            selection.saves.single().environment,
+        )
+    }
+
+    fun `test window focus refreshes an empty environment catalog and restores the saved environment`() {
+        val staging = environment(16, "Staging", 4)
+        val calls = AtomicInteger()
+        signIn()
+        selection.environments[scope.account to scope.organizationID] = HostedEnvironmentPreference(
+            HostedWorkspaceEnvironmentSelectionDto(staging.id, staging.configurationRevision),
+        )
+        open(environments = {
+            if (calls.incrementAndGet() == 1) HostedWorkspaceEnvironmentPageDto()
+            else HostedWorkspaceEnvironmentPageDto(listOf(staging))
+        })
+        waitFor("The empty environment catalog did not settle") {
+            edt { environment().isEnabled && environmentItems().isEmpty() }
+        }
+        edt { requireNotNull(dialog).focusGainedForTest() }
+        waitFor("The refreshed environment catalog did not restore the saved environment") {
+            edt {
+                environment().isEnabled &&
+                    environmentItems() == listOf(staging) &&
+                    (environment().selectedItem as? HostedWorkspaceEnvironmentDto)?.id == staging.id
+            }
+        }
+        assertEquals(2, calls.get())
+    }
+
+    fun `test window focus refreshes a populated environment catalog and updates the selected revision`() {
+        val build = environment(14, "Build", 4)
+        val updated = environment(14, "Build", 8)
+        val preview = environment(15, "Preview", 7)
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            if (calls.incrementAndGet() == 1) HostedWorkspaceEnvironmentPageDto(listOf(build))
+            else HostedWorkspaceEnvironmentPageDto(listOf(updated, preview))
+        })
+        ready()
+        waitFor("The initial environment catalog did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(build) }
+        }
+        edt {
+            environment().selectedItem = build
+            requireNotNull(dialog).focusGainedForTest()
+        }
+        waitFor("The populated environment catalog did not refresh") {
+            edt {
+                environment().isEnabled &&
+                    environmentItems() == listOf(updated, preview) &&
+                    (environment().selectedItem as? HostedWorkspaceEnvironmentDto)?.configurationRevision == 8L
+            }
+        }
+        edt { submit() }
+        assertEquals(2, calls.get())
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(build.id, 8), created().environment)
+    }
+
+    fun `test window focus retries a retryable environment catalog failure`() {
+        val staging = environment(17, "Staging", 4)
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            if (calls.incrementAndGet() == 1) {
+                HostedWorkspaceEnvironmentPageDto(
+                    failure = HostedFailureDto("hosted_workspace_environment_catalog_unavailable", "Try again", retryable = true),
+                )
+            } else HostedWorkspaceEnvironmentPageDto(listOf(staging))
+        })
+        waitFor("The retryable environment failure did not appear") {
+            edt { visible(label("hosted.workspace.environments.failed")) && !environment().isEnabled }
+        }
+        edt { requireNotNull(dialog).focusGainedForTest() }
+        waitFor("The retryable environment failure did not refresh") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) }
+        }
+        assertEquals(2, calls.get())
+    }
+
+    fun `test window focus does not retry a non-retryable environment failure`() {
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            calls.incrementAndGet()
+            HostedWorkspaceEnvironmentPageDto(
+                failure = HostedFailureDto("hosted_workspace_environment_unsupported", "Unsupported", retryable = false),
+            )
+        })
+        waitFor("The unsupported environment failure did not appear") {
+            edt { visible(label("hosted.workspace.environments.unsupported")) && !environment().isEnabled }
+        }
+        edt { requireNotNull(dialog).focusGainedForTest() }
+        coroutines.drain()
+        assertEquals(1, calls.get())
+        edt {
+            assertTrue(visible(label("hosted.workspace.environments.unsupported")))
+            assertFalse(environment().isEnabled)
+        }
+    }
+
+    fun `test window focus does not start another environment load while one is in flight`() {
+        val gate = CompletableDeferred<HostedWorkspaceEnvironmentPageDto>()
+        val staging = environment(18, "Staging", 4)
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            calls.incrementAndGet()
+            gate.await()
+        })
+        edt { prompt().setText("Create") }
+        waitFor("The environment loading state did not appear") {
+            edt {
+                visible(label("hosted.workspace.dialog.environment")) &&
+                    cell(environment(), requireNotNull(environment().selectedItem)) ==
+                    KiloBundle.message("hosted.workspace.dialog.environment.loading")
+            }
+        }
+        edt { requireNotNull(dialog).focusGainedForTest() }
+        coroutines.drain()
+        assertEquals(1, calls.get())
+        gate.complete(HostedWorkspaceEnvironmentPageDto(listOf(staging)))
+        waitFor("The initial environment catalog did not resolve") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) }
+        }
+        assertEquals(1, calls.get())
     }
 
     fun `test explicit None and an empty catalog create without an environment selection`() {

@@ -114,12 +114,15 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 val personalQuery = HostedWorkspaceEnvironmentRequestDto(Account.EMAIL, null, Account.PRIMARY)
                 val personalPage = api.workspaceEnvironments(personalQuery)
                 assertNull(personalPage.failure)
-                assertEquals(listOf(Environment.ID), personalPage.environments.map { it.id })
-                assertEquals("Build environment", personalPage.environments.single().name)
-                assertEquals(4L, personalPage.environments.single().configurationRevision)
-                assertEquals(listOf(Account.PRIMARY, "Kilo-Org/shared"), personalPage.environments.single().repositories.map { it.repoFullName })
+                assertEquals(listOf(Environment.ID, Environment.PREVIEW_ID), personalPage.environments.map { it.id })
+                assertEquals("Build environment", personalPage.environments[0].name)
+                assertEquals(4L, personalPage.environments[0].configurationRevision)
+                assertEquals(listOf(Account.PRIMARY, "Kilo-Org/shared"), personalPage.environments[0].repositories.map { it.repoFullName })
+                assertEquals("Preview environment", personalPage.environments[1].name)
+                assertEquals(7L, personalPage.environments[1].configurationRevision)
+                assertEquals(listOf(Account.PRIMARY), personalPage.environments[1].repositories.map { it.repoFullName })
                 assertTrue(standIn.cloudCalls.any { it.procedure == "listHostedWorkspaceEnvironments" && it.scope == READ_SCOPE && it.org == null && it.input.toString().contains(Account.PRIMARY) })
-                note("personal environment catalog loaded: ${personalPage.environments.single().name}")
+                note("personal environment catalog loaded: ${personalPage.environments.map { it.name }}")
 
                 // ------------------------------------- (2) personal create with selection ----
                 val selection = HostedWorkspaceEnvironmentSelectionDto(Environment.ID, 4)
@@ -175,12 +178,14 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 assertEquals(2, standIn.cloudCalls.last { it.procedure == "listHostedWorkspaceEnvironments" }.input["page"]?.jsonPrimitive?.content?.toInt())
                 note("organization environment page passed through")
 
-                // -------------------------------- (4) organization create with selection ----
+                // -------------------------------- (4) organization create with switched selection ----
+                val preview = HostedWorkspaceEnvironmentSelectionDto(Environment.PREVIEW_ID, 7)
                 val orgCreate = personalCreate.copy(
                     operationKey = Operation.SECOND,
                     messageID = Message.SECOND,
                     organizationID = Account.ORG_A,
                     personal = false,
+                    environment = preview,
                 )
                 val orgCreated = api.createWorkspace(orgCreate)
                 assertNull(orgCreated.failure)
@@ -188,10 +193,10 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 val orgCreateCall = standIn.cloudCalls.last { it.procedure == "createHostedWorkspace" }
                 assertEquals(WRITE_SCOPE, orgCreateCall.scope)
                 assertEquals(Account.ORG_A, orgCreateCall.org)
-                assertEquals(selection.revision(), orgCreateCall.input["environment"])
+                assertEquals(preview.revision(), orgCreateCall.input["environment"])
                 assertEquals(Account.ORG_A, orgCreateCall.input["options"]?.jsonObject?.get("kilocodeOrganizationId")?.jsonPrimitive?.content)
                 assertNotNull(orgCreateCall.input["profile"]?.jsonObject?.get("id"))
-                note("organization environment-backed workspace created")
+                note("organization environment-backed workspace created with switched environment")
 
                 // --------------------------------------- (5) stale selection fails visibly ----
                 val createsBeforeFailure = standIn.cloudCalls.count { it.procedure == "createHostedWorkspace" }
@@ -203,7 +208,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 assertNull(stale.workspace)
                 assertEquals(createsBeforeFailure + 1, standIn.cloudCalls.count { it.procedure == "createHostedWorkspace" })
                 assertEquals(
-                    selection.revision(),
+                    preview.revision(),
                     standIn.cloudCalls.last { it.procedure == "createHostedWorkspace" }.input["environment"],
                     "a failed environment create must not downgrade to a no-environment request",
                 )
@@ -617,7 +622,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
                     }
                     json(
                         exchange, 200,
-                        """{"result":{"data":{"hostedEnvironmentsVersion":1,"environments":[$ENVIRONMENT_JSON]}}}""",
+                        """{"result":{"data":{"hostedEnvironmentsVersion":1,"environments":[$ENVIRONMENT_JSON,$PREVIEW_ENVIRONMENT_JSON]}}}""",
                     )
                 }
                 "createHostedWorkspace" -> {
@@ -692,6 +697,9 @@ class KiloBackendRealCliHostedEnvironmentTest {
             """{"id":"${Environment.ID}","name":"Build environment","description":null,"configurationRevision":4,""" +
                 """"repositories":[{"platform":"github","repoFullName":"${Account.PRIMARY}"},""" +
                 """{"platform":"github","repoFullName":"Kilo-Org/shared"}]}"""
+        const val PREVIEW_ENVIRONMENT_JSON =
+            """{"id":"${Environment.PREVIEW_ID}","name":"Preview environment","description":null,"configurationRevision":7,""" +
+                """"repositories":[{"platform":"github","repoFullName":"${Account.PRIMARY}"}]}"""
     }
 
     private object Account {
@@ -728,6 +736,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
 
     private object Environment {
         const val ID = "77777777-7777-4777-8777-777777777777"
+        const val PREVIEW_ID = "99999999-9999-4999-8999-999999999991"
         const val WORKSPACE = "worktree_55555555-5555-4555-8555-555555555555"
         const val SESSION = "ses_00000000000000000000000001"
     }
