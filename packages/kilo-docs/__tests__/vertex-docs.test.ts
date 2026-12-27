@@ -22,7 +22,7 @@ describe("Vertex (Anthropic) provider documentation", () => {
 
     expect(section).toContain("google-vertex-anthropic")
     expect(section).toContain('"provider": {\n    "google-vertex-anthropic"')
-    expect(section).toContain('"model": "google-vertex-anthropic/claude-sonnet-4-6"')
+    expect(section).toContain('"model": "google-vertex-anthropic/claude-sonnet-4-6@default"')
   })
 
   it("documents the project environment variable precedence", () => {

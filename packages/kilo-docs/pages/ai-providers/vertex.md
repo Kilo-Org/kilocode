@@ -91,7 +91,7 @@ Kilo also ships a separate `google-vertex-anthropic` provider for Claude models 
 
 ```jsonc
 {
-  "model": "google-vertex-anthropic/claude-sonnet-4-6",
+  "model": "google-vertex-anthropic/claude-sonnet-4-6@default",
 }
 ```
 
