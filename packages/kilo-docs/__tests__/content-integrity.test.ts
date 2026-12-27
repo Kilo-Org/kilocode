@@ -81,6 +81,15 @@ describe("active documentation integrity", () => {
     expect(violations).toEqual([])
   })
 
+  it("does not include the retired Kilo Deploy end-of-life partial in active pages", () => {
+    const violations = files.flatMap((file) => {
+      const content = fs.readFileSync(file, "utf8")
+      return content.includes('partial file="deploy-eol.md"') ? [path.relative(root, file)] : []
+    })
+
+    expect(violations).toEqual([])
+  })
+
   it("has balanced tab and callout tags", () => {
     const paired = new Set(["callout", "tab", "tabs"])
     const violations: string[] = []
