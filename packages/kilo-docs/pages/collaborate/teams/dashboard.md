@@ -88,38 +88,38 @@ The organization overview includes cards for common management tasks:
 
 ## Usage and analytics
 
-Real-time visibility into your team's AI consumption and costs.
+Visibility into your team's AI consumption and costs through the **Usage** page. See [Analytics](/docs/collaborate/teams/analytics) for full details.
 
 ### Overview metrics
 
-- **Total spend** (current billing period)
-- **Request count** (successful AI requests)
-- **Average cost per request**
-- **Token usage** (input/output breakdown)
-- **Active users** (users with activity in last 7 days)
+Five key metrics reflect the selected time period:
 
-### Model popularity
+- **Total Spent** - Total cost for the selected time period
+- **Total Requests** - Number of API requests made
+- **Avg Cost per Request** - Average cost per individual request
+- **Total Tokens** - Total tokens processed (input + output)
+- **Active Users** - Number of team members who made requests
 
-Visual breakdown showing:
+### Time period filters
 
-- Most-used AI models by request count
-- Cost distribution across different models
-- Provider usage patterns
-- Model performance metrics
+Select from four time period options:
 
-### Time-based analytics
+- **Past Week** - Last 7 days of usage
+- **Past Month** - Last 30 days of usage
+- **Past Year** - Last 365 days of usage
+- **All** - Complete usage history
 
-Interactive graphs displaying:
+### Data breakdown views
 
-- **Daily usage trends** - Spot peak usage periods
-- **Weekly patterns** - Understand team workflows
-- **Monthly comparisons** - Track growth and optimization
+- **Only my usage** toggle - Switch between your personal usage and team-wide usage for all members
+- **By Day** - Usage aggregated by date, with cost, requests, tokens, and active users; expand a row to see individual user breakdowns
+- **By Model & Day** - Usage broken down by AI model and date; expand a row to see which team members used that model
+- **By Project** - Usage grouped by project, with project names parsed from the `origin` remote in `.git/config` or set in `.kilo/config.json`
+- **Compute usage** - Cloud Agent compute usage appears in its own dashboard section, separate from model inference
 
-### User-level insights
+### Role access
 
-- Individual usage statistics (Owners, Admins, and Billing Managers)
-- Top users by request volume
-- Usage distribution across team members
+Members can view team usage data in the dashboard. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
 
 ## Billing and invoices
 
