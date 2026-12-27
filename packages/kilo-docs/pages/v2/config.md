@@ -158,6 +158,11 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 | `privacy_mode` | Blurs account email, balance, and team in the TUI. Any `true` in any config enables it. |
 | `hide_prompt_training_models` | Hides Gateway models that may train on prompts and denies provider data collection. |
 | `shared_agent_board` | Default on. Exposes `board_read` and `board_post` when a session and its subagents are actively coordinating. |
+| `web_search` | Boolean, default `false`. Makes the `websearch` tool available to models from all providers; models on the Kilo provider have it available without this key. See [Web search availability](/docs/automate/tools#web-search-availability). |
+| `subagent_model` | Default model (`provider/model`) for subagents launched by the `task` tool. If unset or unavailable, subagents inherit the calling agent's model. See [Models during delegation](/docs/code-with-ai/agents/model-selection#models-during-delegation). |
+| `subagent_variant` | Default model variant for `task`-tool subagents when `subagent_model` is configured. Applies only when the selected model defines that variant. |
+| `subagent_variant_overrides` | Map of `provider/model` to variant name for `task`-tool subagents. A valid override takes precedence over saved, agent-specific, inherited, and `subagent_variant` defaults for that model. |
+| `memory_model` | Model (`provider/model`) for automatic project memory saves. If unset, malformed, or unavailable, auto-save uses the session model; explicit saves and recall are unaffected. See [Use a different model for auto-save](/docs/customize/context/memory#use-a-different-model-for-auto-save). |
 | `commit_message` | `{ "prompt": "..." }` overrides the commit-message generation prompt. |
 | `reasoning_display` | `expanded`, `preview`, or `headline` (`auto_collapse_reasoning` is deprecated). |
 | `terminal_command_display`, `code_edit_display`, `mcp_tool_display` | `expanded` or `collapsed` for VS Code chat tool cards. |
