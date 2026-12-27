@@ -78,7 +78,7 @@ The AI Gateway metadata names the resource and its authorization server:
 }
 ```
 
-Each supported endpoint other than the Gemini-style model routes noted below also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. When an inference request to an endpoint with endpoint-specific metadata reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries a `WWW-Authenticate` challenge whose `Bearer` `resource_metadata` parameter points to that endpoint's metadata URL, so a client can discover the flow from a refused call alone.
+Each supported endpoint other than the Gemini-style model routes and `GET /api/v1/models` noted below also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. `GET /api/v1/models` has no endpoint-specific metadata document; `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/models` returns `404`. When an inference request to an endpoint with endpoint-specific metadata reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries a `WWW-Authenticate` challenge whose `Bearer` `resource_metadata` parameter points to that endpoint's metadata URL, so a client can discover the flow from a refused call alone.
 
 ## Scopes and resource
 
@@ -86,7 +86,7 @@ Each supported endpoint other than the Gemini-style model routes noted below als
 |---|---|
 | `kilo-gateway:inference` | Run AI Gateway inference for the consented account or organization. |
 | `kilo-gateway:profile.read` | Read the consented account or organization profile and balance. Optional and read-only. |
-| `openid` | OpenID Connect sign-in: mints an EdDSA-signed `id_token` (`sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `acr`, `at_hash`, and `nonce` when sent) and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
+| `openid` | OpenID Connect sign-in: mints an EdDSA-signed `id_token` (`sub`, `sid`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `acr`, `at_hash`, and `nonce` when sent) and grants access to `GET`/`POST https://uts.kiloapps.io/userinfo`. |
 | `email` | Must be requested alongside `openid`: releases `email` and `email_verified` in the `id_token` and `/userinfo` response. |
 
 The `kilo-gateway:inference` scope covers these endpoints:
@@ -111,7 +111,7 @@ Send one of these resource indicators as the `resource` parameter:
 - An exact endpoint URL, such as `https://ai-gateway.kilo.ai/api/v1/chat/completions` for `kilo-gateway:inference`, or `https://ai-gateway.kilo.ai/api/v1/profile` for `kilo-gateway:profile.read`
 - The service URN: `urn:kilo:service:kilo-gateway`
 
-Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/models/{model}:streamGenerateContent`, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. Use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for those routes.
+Gemini-style model routes (such as `/api/v1/models/{model}:generateContent`, `/api/v1/models/{model}:streamGenerateContent`, and their `/api/v1beta/...` equivalents) do not have endpoint-specific metadata documents and are not accepted as exact endpoint resource indicators. `GET /api/v1/models` also has no endpoint-specific metadata document; use the origin `https://ai-gateway.kilo.ai` or the service URN `urn:kilo:service:kilo-gateway` as the `resource` for it, and do the same for those Gemini-style routes.
 
 UTS checks scope validity first: an unknown, malformed, or disallowed scope is refused with `invalid_scope`. UTS checks `resource` next: an unknown resource, or a resource that does not admit a requested scope, such as `/api/v1/profile` with `kilo-gateway:inference`, is refused with `invalid_target`.
 
@@ -148,6 +148,12 @@ Kilo reads these members:
 | `grant_types` | No | `authorization_code`, `refresh_token`, or `urn:ietf:params:oauth:grant-type:device_code`. When present, it must include an interactive grant (`authorization_code` or the device-code URN); declaring only `["refresh_token"]` is refused. When omitted, `authorization_code` is assumed and refresh stays eligible. |
 | `response_types` | No | If present, exactly `["code"]`. |
 | `token_endpoint_auth_method` | No | If present, exactly `"none"`. |
+| `token_endpoint_auth_methods_supported` | No | If present, exactly `["none"]`. |
+| `post_logout_redirect_uris` | No | Exact canonical URIs accepted as `post_logout_redirect_uri` at `/logout`. When omitted, `/logout` matches `post_logout_redirect_uri` against `redirect_uris`. |
+| `id_token_signed_response_alg` | No | If present, exactly `"EdDSA"`. |
+| `jwks` | No | Inline JSON Web Key Set (`{ "keys": [...] }`) containing the client's public keys. |
+| `backchannel_logout_uri` | No | An `https://` URL that receives signed `logout+jwt` notifications for Back-Channel Logout 1.0. |
+| `backchannel_logout_session_required` | No | Boolean. When `true`, logout tokens carry the `sid` claim matching the ID Token. |
 
 A document that carries `client_secret` or `client_secret_expires_at` is refused. This server does not issue shared secrets.
 
@@ -192,7 +198,7 @@ The response must also satisfy these rules:
 
 ### Caching and failure behavior
 
-Kilo caches the document according to your `Cache-Control` header. `max-age` is clamped to 300 seconds (5 minutes) minimum and 86400 seconds (24 hours) maximum. `no-store` and `no-cache` cache for 300 seconds. When you send no header, Kilo caches for 3600 seconds (1 hour) by default. Send `Cache-Control: max-age=300` while you change redirect URIs, and a longer value in steady state. A strong `ETag` lets Kilo revalidate with a conditional request.
+Kilo caches the document according to your `Cache-Control` header. `s-maxage` takes precedence over `max-age` when both are present; the selected value is clamped to 300 seconds (5 minutes) minimum and 86400 seconds (24 hours) maximum. A response that sends `no-store`, or an unqualified `private` directive (no field-name list), is refused. An unqualified `no-cache` directive (no field-name list) or `max-age=0` is clamped to the 300-second floor. When you send no header, Kilo caches for 3600 seconds (1 hour) by default. Send `Cache-Control: max-age=300` while you change redirect URIs, and a longer value in steady state. A strong `ETag` lets Kilo revalidate with a conditional request.
 
 Adding or changing a redirect URI does not break existing grants, and a new redirect URI takes effect only after the cached copy expires or revalidates. However, as noted under `grant_types` above, updating your document so that it no longer permits `refresh_token` stops refreshes for existing grants once the updated document is reloaded.
 
@@ -660,7 +666,13 @@ Revocation takes effect in the authorization service immediately. An issued acce
 
 ### RP-Initiated Logout (OIDC)
 
-Apps that sign users in with OpenID Connect can send the user's browser to `GET` or `POST https://uts.kiloapps.io/logout` (`end_session_endpoint`) with optional `id_token_hint`, `client_id`, `post_logout_redirect_uri`, and `state`. `post_logout_redirect_uri` must match a registered redirect URI for the client. When an issuer browser session is active, Kilo asks the user to confirm before ending the session; when no session is active, self-service CIMD clients receive a signed-out page rather than an automatic redirect.
+Apps that sign users in with OpenID Connect can send the user's browser to `GET` or `POST https://uts.kiloapps.io/logout` (`end_session_endpoint`) with optional `id_token_hint`, `client_id`, `post_logout_redirect_uri`, and `state`. `post_logout_redirect_uri` must match a `post_logout_redirect_uris` entry when your Client ID Metadata Document registers them, or one of your `redirect_uris` otherwise. When an issuer browser session is active, Kilo asks the user to confirm before ending the session; when no session is active, self-service CIMD clients receive a signed-out page rather than an automatic redirect.
+
+### Back-Channel Logout (OIDC)
+
+Register a `backchannel_logout_uri` in your Client ID Metadata Document to receive logout notifications at your backend. When a user's Kilo session ends, UTS sends a signed `logout+jwt` token to that URI per OpenID Connect Back-Channel Logout 1.0. ID Tokens include a `sid` claim identifying the session, and logout tokens carry `iss`, `aud`, `iat`, `jti`, the back-channel logout `events` claim, and the `sid` matching the ID Token.
+
+Verify the logout token signature against `https://uts-feed.kiloapps.io/.well-known/jwks.json`, validate `iss`, `aud`, and `iat`, and reject tokens that omit the `events` claim or contain a `nonce`. Discovery advertises `backchannel_logout_supported: true` and `backchannel_logout_session_supported: true`.
 
 ## Organization Service Accounts
 
@@ -725,9 +737,9 @@ For environments that cannot use OAuth or external OIDC, org owners and admins c
 
 UTS is an OpenID Connect Core 1.0 provider for third-party public clients using the authorization code flow with PKCE (`S256`).
 
-- **Discovery:** `GET https://uts.kiloapps.io/.well-known/openid-configuration` publishes the OpenID Provider metadata (`userinfo_endpoint`, `end_session_endpoint`, `backchannel_logout_supported: false`, `backchannel_logout_session_supported: false`, `subject_types_supported: ["public"]`, `id_token_signing_alg_values_supported: ["EdDSA"]`, `claims_supported`, and `request_parameter_supported` / `request_uri_parameter_supported` / `claims_parameter_supported: false`, where `request_uri_parameter_supported: false` refers to remote HTTPS JAR request-object URIs rather than RFC 9126 PAR `urn:ietf:params:oauth:request_uri:...` values).
+- **Discovery:** `GET https://uts.kiloapps.io/.well-known/openid-configuration` publishes the OpenID Provider metadata (`userinfo_endpoint`, `end_session_endpoint`, `backchannel_logout_supported: true`, `backchannel_logout_session_supported: true`, `subject_types_supported: ["public"]`, `id_token_signing_alg_values_supported: ["EdDSA"]`, `claims_supported`, and `request_parameter_supported` / `request_uri_parameter_supported` / `claims_parameter_supported: false`, where `request_uri_parameter_supported: false` refers to remote HTTPS JAR request-object URIs rather than RFC 9126 PAR `urn:ietf:params:oauth:request_uri:...` values).
 - **Scopes:** Include `openid` (and optionally `email`) in `scope`. `email` without `openid` is rejected with `invalid_scope`. `profile` claims are not served by UTS.
-- **ID Token:** On `authorization_code` exchange (and `refresh_token` refresh when the OIDC scope is included), `/token` returns an EdDSA-signed `id_token` (`typ: JWT`) verifiable against `https://uts-feed.kiloapps.io/.well-known/jwks.json`. Claims include `iss`, `sub` (public Kilo account UUID), `aud` (your `client_id`), `exp` (10 minutes), `iat`, `auth_time`, `amr`, `acr` (`urn:kilocode:acr:aal1` for standard sign-in or `urn:kilocode:acr:aal2` for passkey sign-in), `at_hash` (left half / 256 bits of `SHA-512(access_token)` per OIDC Core / RFC 8037 Ed25519), `nonce` (echoed from `/authorize` on code exchange), and `email` / `email_verified` when `email` was granted.
+- **ID Token:** On `authorization_code` exchange (and `refresh_token` refresh when the OIDC scope is included), `/token` returns an EdDSA-signed `id_token` (`typ: JWT`) verifiable against `https://uts-feed.kiloapps.io/.well-known/jwks.json`. Claims include `iss`, `sub` (public Kilo account UUID), `sid` (session identifier used for back-channel logout), `aud` (your `client_id`), `exp` (10 minutes), `iat`, `auth_time`, `amr`, `acr` (`urn:kilocode:acr:aal1` for standard sign-in or `urn:kilocode:acr:aal2` for passkey sign-in), `at_hash` (left half / 256 bits of `SHA-512(access_token)` per OIDC Core / RFC 8037 Ed25519), `nonce` (echoed from `/authorize` on code exchange), and `email` / `email_verified` when `email` was granted.
 - **UserInfo:** Call `GET` or `POST https://uts.kiloapps.io/userinfo` with `Authorization: Bearer <oidc_access_token>` (CORS-enabled with `Cache-Control: no-store`). The endpoint verifies live account, grant family, and signing-key revocation status on every request and returns `{ "sub": "..." }` (plus `"email"` and `"email_verified"` when `email` was granted). Passing an `id_token` or a gateway access token returns `401`.
 - **Prompt & freshness:** `prompt=none` returns `login_required`, `consent_required`, or `interaction_required` without showing UI (redirecting back only to HTTPS redirects on the `client_id`'s origin for discovered CIMD clients per RFC 9700 §4.11.2). `prompt=login` and `max_age` force a fresh browser authentication; `prompt=consent` forces consent review. Standalone `prompt=create` starts user registration and must not be combined with other `prompt` values.
 
@@ -742,7 +754,7 @@ Local OAuth and MCP clients that do not host a Client ID Metadata Document can r
 
 ## Current limitations
 
-- **OIDC scope subset.** UTS supports `openid` and `email` (`sub`, `email`, `email_verified`, `auth_time`, `amr`, `acr`, `nonce`, `at_hash`), plus RP-Initiated Logout (`end_session_endpoint`). It does not serve the `profile` scope, JWT request objects (`request`), the `claims` request parameter, or back-channel logout push delivery (`backchannel_logout_supported: false`).
+- **OIDC scope subset.** UTS supports `openid` and `email` (`sub`, `email`, `email_verified`, `auth_time`, `amr`, `acr`, `nonce`, `at_hash`, `sid`), plus RP-Initiated Logout (`end_session_endpoint`) and Back-Channel Logout 1.0 (`backchannel_logout_supported: true`, `backchannel_logout_session_supported: true`, and signed `logout+jwt` notifications to a CIMD `backchannel_logout_uri`). It does not serve the `profile` scope, JWT request objects (`request`), or the `claims` request parameter.
 - **Public clients only.** Dynamic client registration at `/register` accepts loopback-only public clients; there is no developer portal, no confidential third-party client, no `client_secret`, and no non-loopback DCR.
 - **Third-party scopes.** Third-party clients can request `kilo-gateway:inference`, `kilo-gateway:profile.read`, `openid`, and `email` (with `openid`). Other gateway and account scopes belong to Kilo's own clients and return `invalid_scope`.
 - **No DPoP for third-party clients.** Do not send a `DPoP` header or `dpop_jkt`. The discovery metadata does not advertise `dpop_signing_alg_values_supported` for third-party use.
