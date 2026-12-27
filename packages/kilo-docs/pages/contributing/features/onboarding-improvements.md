@@ -1,23 +1,28 @@
 ---
 title: "Onboarding Improvements"
-description: "Partial roadmap for onboarding and engagement improvements"
+description: "Shipped onboarding surfaces and remaining roadmap for onboarding and engagement improvements"
 ---
 
 # Onboarding Improvements
 
 {% callout type="info" title="Status" %}
-Partial - welcome-screen work exists. Starter cards, interactive tutorial, changelog, provider-settings changes, and funnel events below remain roadmap items unless marked current.
+Partial - the welcome screen, work-style onboarding, Agent Manager intro/splash, and onboarding telemetry events are shipped. Starter cards, interactive tutorial, changelog, provider settings layout, and remaining funnel events below remain roadmap items unless marked current.
 {% /callout %}
 
 ## Overview
 
-New users need a clearer first-run path and better discovery of product features. This roadmap separates current welcome-screen work from proposed onboarding changes.
+New users need a clearer first-run path and better discovery of product features. This page separates shipped onboarding work from proposed onboarding changes.
 
 ## Current implementation
 
 | Capability | Status | Notes |
 |---|---|---|
 | Welcome screen | Current | Existing first-run surface provides starting context for new users |
+| Work-style onboarding | Current | New users choose a work style that sets display defaults and, for Review first, permission rules; existing settings and permission rules are preserved |
+| Agent Manager intro/splash | Current | Agent Manager shows an intro/splash surface, controlled by the `kilo-code.new.experimental.agentManagerSplash` setting |
+| Onboarding telemetry | Current | Shipped events include `Work Style Onboarding Shown`, `Work Style Selected`, `Onboarding Shown`, `Onboarding Completed`, and `Onboarding Skipped` |
+
+Work-style onboarding offers two choices: Review first (`human-in-the-loop`) and High autonomy (`autonomous`). Work Style Selected includes the chosen style. The Agent Manager splash is experimental and can be toggled in experimental settings.
 
 ## Roadmap requirements
 
@@ -28,7 +33,7 @@ New users need a clearer first-run path and better discovery of product features
 | Tutorial completion state | Planned | Avoid showing completed or skipped tutorial repeatedly |
 | In-product changelog | Planned | Surface relevant product changes to returning users |
 | Kilo provider settings layout | Planned | Put provider setup action beside relevant field and improve discoverability |
-| Onboarding analytics | Planned | Track onboarding progress and later product engagement |
+| Additional onboarding analytics | Planned | Track the unimplemented funnel and engagement events listed below |
 
 ## Proposed welcome-screen extension
 
@@ -55,9 +60,9 @@ Earlier design notes referred to Chat, Edit, and Architect modes. Treat those na
 
 ## Proposed analytics
 
-Events remain roadmap items. Final names and payloads require telemetry review before implementation.
+The work-style onboarding and IDE onboarding events listed under Current implementation have shipped. The funnel and engagement events below remain unimplemented roadmap items. Final names and payloads require telemetry review before implementation.
 
-| Funnel | Candidate events |
+| Funnel | Candidate roadmap events |
 |---|---|
 | Onboarding | `onboarding.started`, `onboarding.tutorial.completed`, `onboarding.tutorial.skipped`, `onboarding.prompt.selected`, `onboarding.finished` |
 | Engagement | `chat.started`, `mode.changed`, `changelog.viewed`, `changelog.dismissed`, `provider.configured`, `file.referenced`, `mcp.configured` |
