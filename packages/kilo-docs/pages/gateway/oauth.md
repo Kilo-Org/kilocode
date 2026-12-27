@@ -149,11 +149,11 @@ Kilo reads these members:
 | `response_types` | No | If present, exactly `["code"]`. |
 | `token_endpoint_auth_method` | No | If present, exactly `"none"`. |
 | `token_endpoint_auth_methods_supported` | No | If present, exactly `["none"]`. |
-| `post_logout_redirect_uris` | No | Exact canonical URIs accepted as `post_logout_redirect_uri` at `/logout`. When omitted, `/logout` matches `post_logout_redirect_uri` against `redirect_uris`. |
+| `post_logout_redirect_uris` | No | Up to 32 exact canonical URIs, each at most 2048 characters, using the same accepted schemes and canonical-form rules as `redirect_uris` (see [Redirect URI rules](#redirect-uri-rules)). Accepted as `post_logout_redirect_uri` at `/logout`. When omitted, `/logout` matches `post_logout_redirect_uri` against `redirect_uris`. Invalid or over-limit values do not refuse the document; they register no post-logout redirect URIs. |
 | `id_token_signed_response_alg` | No | If present, exactly `"EdDSA"`. |
 | `jwks` | No | Inline JSON Web Key Set (`{ "keys": [...] }`) containing the client's public keys. |
-| `backchannel_logout_uri` | No | An `https://` URL that receives signed `logout+jwt` notifications for Back-Channel Logout 1.0. |
-| `backchannel_logout_session_required` | No | Boolean. When `true`, logout tokens carry the `sid` claim matching the ID Token. |
+| `backchannel_logout_uri` | No | An `https://` URL that receives signed `logout+jwt` notifications for Back-Channel Logout 1.0. The URL may use a port, root path, or query, but must contain no user info or fragment, and both its raw string and its canonical form must be at most 2048 characters. Its host must satisfy the same public-host rules as the metadata document URL (see [Hosting rules](#hosting-rules)). An invalid value does not refuse the document; UTS simply sends no logout tokens. |
+| `backchannel_logout_session_required` | No | Boolean accepted for Back-Channel Logout 1.0 compatibility. Whether this member is `true`, `false`, or omitted, logout tokens always carry both `sub` and `sid` (matching the ID Token's `sid`). |
 
 A document that carries `client_secret` or `client_secret_expires_at` is refused. This server does not issue shared secrets.
 
@@ -181,7 +181,7 @@ Kilo validates the URL before any fetch:
 | Port | None. A URL naming a port is refused. |
 | Path | Required and non-root. No query and no fragment. |
 | User info | None. |
-| Host | A public DNS name with at least two labels. No IP address, no `localhost`, no `.local`, `.internal`, `.localhost`, or `.home.arpa` name, and no Kilo-owned domain (`kiloapps.io`, `kilo.ai`, or `kilocode.ai`). |
+| Host | A public DNS name with at least two labels. No IP address, no `localhost`, no `.local`, `.internal`, `.localhost`, or `.home.arpa` name, and no Kilo-owned domain (`kiloapps.io`, `kilo.ai`, `kilocode.ai`, `kilosessions.ai`, or `kilo-sts.dev`). |
 | Canonical form | The URL must serialize to exactly the string you use as `client_id`. |
 | Length | At most 2048 characters. |
 
@@ -670,9 +670,9 @@ Apps that sign users in with OpenID Connect can send the user's browser to `GET`
 
 ### Back-Channel Logout (OIDC)
 
-Register a `backchannel_logout_uri` in your Client ID Metadata Document to receive logout notifications at your backend. When a user's Kilo session ends, UTS sends a signed `logout+jwt` token to that URI per OpenID Connect Back-Channel Logout 1.0. ID Tokens include a `sid` claim identifying the session, and logout tokens carry `iss`, `aud`, `iat`, `jti`, the back-channel logout `events` claim, and the `sid` matching the ID Token.
+Register a `backchannel_logout_uri` in your Client ID Metadata Document to receive logout notifications at your backend. When a user's Kilo session ends, UTS sends a signed `logout+jwt` token to that URI per OpenID Connect Back-Channel Logout 1.0. ID Tokens include a `sid` claim identifying the session. Regardless of the `backchannel_logout_session_required` value, logout tokens carry `iss`, `aud`, `iat`, `jti`, the back-channel logout `events` claim, `sub`, and the `sid` matching the ID Token.
 
-Verify the logout token signature against `https://uts-feed.kiloapps.io/.well-known/jwks.json`, validate `iss`, `aud`, and `iat`, and reject tokens that omit the `events` claim or contain a `nonce`. Discovery advertises `backchannel_logout_supported: true` and `backchannel_logout_session_supported: true`.
+Verify the logout token signature against `https://uts-feed.kiloapps.io/.well-known/jwks.json`, validate `iss`, `aud`, and `iat`, and verify that `jti` is present and has not been seen before to reject replays. Confirm that at least one of `sub` or `sid` is present and matches your stored session, validating whichever claims are present (`sid` also matches the ID Token). Reject tokens that omit the `events` claim or contain a `nonce`. Discovery advertises `backchannel_logout_supported: true` and `backchannel_logout_session_supported: true`.
 
 ## Organization Service Accounts
 
