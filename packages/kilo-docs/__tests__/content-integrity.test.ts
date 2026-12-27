@@ -152,6 +152,14 @@ describe("active documentation integrity", () => {
     expect(github).toContain("All repositories or select specific ones")
   })
 
+  it("documents KILO_DB path selection accurately", () => {
+    const config = fs.readFileSync(path.join(pages, "v2/config.md"), "utf8")
+    expect(config).toContain(
+      "| `KILO_DB` | Selects a SQLite session database. Accepts `:memory:` and resolves relative paths under the data directory. |",
+    )
+    expect(config).not.toMatch(/refuses a custom path to an unconverted v1 store/i)
+  })
+
   it("references existing local images, including PNG files", () => {
     const missing = new Set<string>()
     for (const file of files) {

@@ -188,7 +188,7 @@ Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; ed
 | `KILO_CONFIG` | Path to an additional config file. |
 | `KILO_CONFIG_DIR` | Sets the global `kilo.json(c)` directory, replacing `~/.config/kilo/` (or `$XDG_CONFIG_HOME/kilo/`). The directory is read for all configuration sources, including `experimental.policies` and file-based definitions, even when project config is disabled. |
 | `KILO_TUI_CONFIG` | Path to an additional `tui.json(c)` file loaded after the global terminal config. |
-| `KILO_DB` | Selects a SQLite session database. Kilo refuses a custom path to an unconverted v1 store. |
+| `KILO_DB` | Selects a SQLite session database. Accepts `:memory:` and resolves relative paths under the data directory. |
 | `KILO_CONFIG_CONTENT` | Inline JSON config applied after project config, before managed settings. |
 | `KILO_DISABLE_PROJECT_CONFIG` | Skips project config files and `.kilo/` directories. |
 | `KILO_DISABLE_CLAUDE_CODE` | Disables `CLAUDE.md` and `.claude/skills/` discovery (`KILO_DISABLE_CLAUDE_CODE_PROMPT` and `KILO_DISABLE_CLAUDE_CODE_SKILLS` control each individually). |
