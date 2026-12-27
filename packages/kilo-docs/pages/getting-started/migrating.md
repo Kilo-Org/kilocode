@@ -256,11 +256,15 @@ This is Kilo Code's unique feature that replaces both Cursor's `globs` and Winds
 
 ```bash
 .kilo/rules/              # Apply to ALL modes
-.kilo/rules-code/         # Only in Code mode
-.kilo/rules-debug/        # Only in Debug mode
-.kilo/rules-ask/          # Only in Ask mode
-.kilo/rules-{custom}/     # Only in your custom mode
+.kilo/rules-code/         # Mode-specific rules for Code mode
+.kilo/rules-debug/        # Mode-specific rules for Debug mode
+.kilo/rules-ask/          # Mode-specific rules for Ask mode
+.kilo/rules-{custom}/     # Mode-specific rules for custom modes
 ```
+
+{% callout type="note" %}
+The kilo CLI discovers mode-specific rules for the built-in `code`, `architect`, `ask`, `debug`, and `orchestrator` modes from `.kilo/rules-{mode}/`, `.kilocode/rules-{mode}/`, and `.kilocoderules-{mode}`. It adds them to the shared instructions list, so they are loaded globally regardless of the active mode. Use these directories to organize rules by workflow, not to limit when they are loaded.
+{% /callout %}
 
 ### Real-World Example
 
