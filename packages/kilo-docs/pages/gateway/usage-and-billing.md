@@ -79,7 +79,7 @@ Enterprise owners and admins can block models or providers in **Providers & Mode
 
 ### Data collection controls
 
-On the Teams plan, you can allow data collection, deny it, or use the extension's setting. If either the organization or the request denies data collection, the gateway honors that restriction. Some free models require data collection.
+On the Teams plan, you can choose **Kilo default**, **Allow data collection**, or **Deny data collection** as your organization's data collection policy. If either the organization or the request denies data collection, the gateway honors that restriction. Some free models require data collection. See [Data collection](/docs/collaborate/enterprise/model-access-controls#data-collection) for details.
 
 ## Rate limiting
 
