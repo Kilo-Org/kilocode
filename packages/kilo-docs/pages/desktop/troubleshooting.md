@@ -17,14 +17,14 @@ Kilo Desktop runs the agent through a local server (a `kilo serve` process) that
 
 ## Kilo Desktop says "You've moved to v2, please update"
 
-When Kilo v2 has taken over this machine, the Kilo v1 local server exits with code 78, so Kilo Desktop v1 can't start and shows a blocking dialog with the message *You've moved to v2, please update*. Kilo v2 writes `v2-install.json` to your Kilo data folder (by default `~/.local/share/kilo/v2-install.json`) when it moves your data or starts for the first time without Kilo v1 data. Kilo Desktop v1 stops whenever that file exists.
+When Kilo v2 has taken over this machine, the Kilo v1 local server exits with code 78 and prints *You've moved to v2, please update*. Kilo Desktop v1 then can't start and shows a blocking dialog titled *You've already started migrating to Kilo V2*. Kilo v2 writes `v2-install.json` to your Kilo data folder (by default `~/.local/share/kilo/v2-install.json`) when it moves your data or starts for the first time without Kilo v1 data. Kilo Desktop v1 stops whenever that file exists.
 
 Choose one recovery path:
 
-- **Continue on Kilo v2.** Install or open Kilo v2 and keep working there. Your moved data is already in Kilo v2.
-- **Go back to Kilo v1.** Select **Open restore steps** and follow [Go back to Kilo v1](/docs/getting-started/restore-v1). Those steps include moving `v2-install.json` aside so Kilo Desktop v1 can start again.
+- **Continue on Kilo v2.** Install or open Kilo v2 and keep working there. Your moved data is already in Kilo v2. The dialog offers **Download Kilo Desktop V2**, **Check for updates**, and **Restart to update** when an update is needed.
+- **Go back to Kilo v1.** Select **Restore your V1 backup** and follow [Go back to Kilo v1](/docs/getting-started/restore-v1). Those steps include moving `v2-install.json` aside so Kilo Desktop v1 can start again. If you'd rather retry the move, select **Try again**.
 
-The dialog shows a backup folder only when Kilo v2 finished making a backup successfully. Use that folder with the restore steps. Without a backup, data that moved to Kilo v2 can't return to Kilo v1.
+The dialog doesn't show a backup folder. The report at the end of the move shows it, and so does the `backup` entry in `~/.local/share/kilo/v2-install.json`. Use that folder with the restore steps. Without a backup, data that moved to Kilo v2 can't return to Kilo v1.
 
 ## The Changes tab or branch picker isn't available
 
