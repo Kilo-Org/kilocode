@@ -9,34 +9,27 @@ const page = fs.readFileSync(
   "utf8",
 )
 
-function tabContent(label: string): string {
-  const start = page.indexOf(`{% tab label="${label}" %}`)
-  const end = page.indexOf("{% /tab %}", start)
-  expect(start).toBeGreaterThanOrEqual(0)
-  expect(end).toBeGreaterThan(start)
-  return page.slice(start, end)
-}
-
 describe("Custom Instructions documentation", () => {
-  it("states that global instructions load before project-level instructions in both tabs", () => {
-    for (const label of ["VSCode", "CLI"]) {
-      const tab = tabContent(label)
-      expect(tab).toContain(
-        "Global instructions are loaded before project-level instructions and apply to every session.",
-      )
-      expect(tab).not.toContain("Project-level instructions are loaded before global instructions")
-    }
+  it("states that global instructions load before project-level instructions once for both platforms", () => {
+    const statement =
+      "Global instructions are loaded before project-level instructions and apply to every session."
+    expect(page.split(statement)).toHaveLength(2)
+    expect(page).not.toContain("Project-level instructions are loaded before global instructions")
   })
 
-  it("shows the VSCode additional instruction sources example as a JSONC object", () => {
-    const tab = tabContent("VSCode")
-    const match = tab.match(/```jsonc\n([\s\S]*?)```/)
-    expect(match).not.toBeNull()
-    const example = match![1]
+  it("shows the shared additional instruction sources example once as a JSONC object", () => {
+    const matches = [...page.matchAll(/```jsonc\n([\s\S]*?)```/g)]
+    const examples = matches.filter((match) => match[1].includes('"instructions": ['))
+    expect(examples).toHaveLength(1)
+    const example = examples[0][1]
     expect(example).toContain("// kilo.jsonc")
-    expect(example).toContain('"instructions": [')
     expect(example).toContain('"./docs/coding-standards.md"')
     expect(example).toContain('"https://example.com/team-instructions.md"')
-    expect(tab).not.toContain("```yaml")
+    expect(page).not.toContain("```yaml")
+  })
+
+  it("retains VSCode and CLI tabs for platform-specific instructions", () => {
+    expect(page).toContain('{% tab label="VSCode" %}')
+    expect(page).toContain('{% tab label="CLI" %}')
   })
 })
