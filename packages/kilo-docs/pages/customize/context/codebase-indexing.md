@@ -44,8 +44,6 @@ This enables natural language queries like "user authentication logic" or "datab
 6. Optionally adjust **Tuning Parameters** (search score, batch size, retries, max results).
 7. Save to start the initial scan.
 
-In VS Code, project consent controls whether indexing runs; the `indexing.enabled` field is ignored there.
-
 {% /tab %}
 {% tab label="CLI" %}
 

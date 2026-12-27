@@ -85,7 +85,7 @@ This walks you through selecting a description, mode, and tools, then uses an LL
 {% /tab %}
 {% /tabs %}
 
-### 3. Markdown Files with YAML Frontmatter
+### 3. Markdown Files with YAML Frontmatter {% #markdown-files %}
 
 Create `.md` files in any of these directories:
 
@@ -292,7 +292,7 @@ Project-level `.kilocodemodes` and workspace-scoped files are handled by the CLI
 {% tab label="CLI" %}
 
 {% callout type="warning" %}
-**Legacy `custom_modes.yaml` is not loaded from `~/.config/kilo/`.** If you're migrating from the previous VS Code extension, global custom modes are read from `~/.kilocode/cli/global/settings/custom_modes.yaml` (not from the CLI's XDG config directory). The recommended approach is to convert legacy modes to agent `.md` files and place them in `~/.config/kilo/agent/` instead — see [Markdown files](#3-markdown-files-with-yaml-frontmatter) and [Migration](#migration-from-vscode-extension-modes) above.
+**Legacy `custom_modes.yaml` is not loaded from `~/.config/kilo/`.** If you're migrating from the previous VS Code extension, global custom modes are read from `~/.kilocode/cli/global/settings/custom_modes.yaml` (not from the CLI's XDG config directory). The recommended approach is to convert legacy modes to agent `.md` files and place them in `~/.config/kilo/agent/` instead — see [Markdown files](#markdown-files) and [Migration](#migration-from-vscode-extension-modes) above.
 {% /callout %}
 
 ### Legacy File Lookup Paths
@@ -443,6 +443,7 @@ Focus on:
 
 - **Keep prompts focused:** The markdown body is your system prompt — write it as if briefing a colleague
 - **Use `mode: subagent`** for helper agents that shouldn't be directly selectable by users
+- **Legacy modes are auto-migrated:** If you have `.kilocodemodes` files, they'll be converted on startup — no manual migration needed
 
 {% tabs %}
 {% tab label="VSCode" %}
@@ -456,5 +457,3 @@ Focus on:
 
 {% /tab %}
 {% /tabs %}
-
-- **Legacy modes are auto-migrated:** If you have `.kilocodemodes` files, they'll be converted on startup — no manual migration needed

@@ -5,16 +5,23 @@ import { describe, expect, it } from "vitest"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
-const pages = [
-  "pages/customize/custom-rules.md",
-  "pages/customize/custom-instructions.md",
-  "pages/customize/agents-md.md",
-  "pages/customize/skills.md",
-  "pages/customize/custom-modes.md",
-  "pages/customize/context/kilocodeignore.md",
-  "pages/customize/context/context-condensing.md",
-  "pages/customize/context/codebase-indexing.md",
-]
+function collectPages(dir: string): string[] {
+  const pages: string[] = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      pages.push(...collectPages(full))
+    } else if (
+      entry.name.endsWith(".md") &&
+      fs.readFileSync(full, "utf8").includes("{% tabs %}")
+    ) {
+      pages.push(path.relative(root, full).split(path.sep).join("/"))
+    }
+  }
+  return pages.sort()
+}
+
+const pages = collectPages(path.join(root, "pages/customize"))
 
 type Tab = { label: string; content: string }
 
@@ -29,17 +36,39 @@ function tabGroups(content: string): { raw: string; tabs: Tab[] }[] {
 }
 
 function headings(content: string): string[] {
-  return [...content.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map((match) =>
-    match[1].replace(/\s*\{%\s*#[^}]+\s*%\}$/, "").trim(),
-  )
+  const result: string[] = []
+  let fence: string | null = null
+  for (const line of content.split("\n")) {
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/)
+    if (fenceMatch) {
+      if (!fence) {
+        fence = fenceMatch[1]
+      } else if (fenceMatch[1].startsWith(fence)) {
+        fence = null
+      }
+      continue
+    }
+    if (fence) continue
+    const match = line.match(/^#{1,6}\s+(.+?)\s*$/)
+    if (match) {
+      result.push(match[1].replace(/\s*\{%\s*#[^}]+\s*%\}$/, "").trim())
+    }
+  }
+  return result
 }
 
 function blocks(content: string): string[] {
   return content
     .split(/\n\s*\n/)
-    .map((block) => block.trim())
+    .map((block) =>
+      block
+        .split("\n")
+        .filter((line) => !/^\s*\{%[\s\S]*%\}$/.test(line))
+        .join("\n")
+        .trim(),
+    )
     .filter((block) => {
-      if (!block || block.startsWith("{%")) return false
+      if (!block) return false
       const lines = block.split("\n").filter((line) => line.trim().length > 0)
       return block.length >= 120 || lines.length >= 3
     })
