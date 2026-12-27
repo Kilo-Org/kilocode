@@ -49,6 +49,78 @@ function markdown(dir: string): string[] {
 }
 
 const files = markdown(pages)
+const customizeFiles = files.filter((file) => path.relative(pages, file).split(path.sep)[0] === "customize")
+
+function tabBlocks(content: string): { label: string; body: string[] }[][] {
+  const blocks: { label: string; body: string[] }[][] = []
+  let tabs: { label: string; body: string[] }[] | null = null
+  let tab: { label: string; body: string[] } | null = null
+
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim()
+    if (trimmed === "{% tabs %}") {
+      tabs = []
+      tab = null
+      continue
+    }
+    if (trimmed === "{% /tabs %}") {
+      if (tabs) blocks.push(tabs)
+      tabs = null
+      tab = null
+      continue
+    }
+    if (!tabs) continue
+
+    const open = trimmed.match(/^\{%\s*tab\s+label=["']([^"']+)["']\s*%\}$/)
+    if (open) {
+      tab = { label: open[1], body: [] }
+      continue
+    }
+    if (trimmed === "{% /tab %}") {
+      if (tab) {
+        tabs.push(tab)
+        tab = null
+      }
+      continue
+    }
+    if (tab) tab.body.push(line)
+  }
+
+  return blocks
+}
+
+function headingAnchors(content: string): { anchor: string; line: number }[] {
+  const anchors: { anchor: string; line: number }[] = []
+  let fence: string | null = null
+
+  content.split("\n").forEach((line, index) => {
+    const trimmed = line.trim()
+    const marker = trimmed.match(/^(`{3,}|~{3,})/)
+    if (marker) {
+      if (!fence) fence = marker[1][0]
+      else if (trimmed.startsWith(fence.repeat(3))) fence = null
+      return
+    }
+    if (fence) return
+
+    const heading = trimmed.match(/^#{1,6}\s+(.+)$/)
+    if (!heading) return
+
+    let text = heading[1].trim()
+    const explicit = text.match(/\{%\s*#([^\s%]+)\s*%\}\s*$/)
+    let anchor: string
+    if (explicit) {
+      anchor = explicit[1]
+      text = text.slice(0, explicit.index).trim()
+    } else {
+      anchor = text.replace(/`/g, "").replace(/[?/]/g, "").replace(/\s+/g, "-").toLowerCase()
+    }
+
+    anchors.push({ anchor, line: index + 1 })
+  })
+
+  return anchors
+}
 
 describe("active documentation integrity", () => {
   it("contains no legacy platform metadata or tab labels", () => {
@@ -150,6 +222,43 @@ describe("active documentation integrity", () => {
 
     const github = fs.readFileSync(path.join(pages, "automate/code-reviews/github.md"), "utf8")
     expect(github).toContain("All repositories or select specific ones")
+  })
+
+  it("does not duplicate identical content across platform tabs in customize pages", () => {
+    const violations: string[] = []
+    for (const file of customizeFiles) {
+      const relative = path.relative(root, file)
+      for (const tabs of tabBlocks(fs.readFileSync(file, "utf8"))) {
+        const seen = new Map<string, string>()
+        for (const tab of tabs) {
+          const normalized = tab.body.join("\n").trim().replace(/\s+/g, " ")
+          if (!normalized) continue
+          const previous = seen.get(normalized)
+          if (previous) violations.push(`${relative}: "${tab.label}" tab repeats the "${previous}" tab body`)
+          else seen.set(normalized, tab.label)
+        }
+      }
+    }
+
+    expect(violations).toEqual([])
+  })
+
+  it("uses unique heading anchors in customize pages", () => {
+    const violations: string[] = []
+    for (const file of customizeFiles) {
+      const relative = path.relative(root, file)
+      const seen = new Map<string, number>()
+      for (const { anchor, line } of headingAnchors(fs.readFileSync(file, "utf8"))) {
+        const previous = seen.get(anchor)
+        if (previous !== undefined) {
+          violations.push(`${relative}:${line} repeats heading anchor "${anchor}" from line ${previous}`)
+        } else {
+          seen.set(anchor, line)
+        }
+      }
+    }
+
+    expect(violations).toEqual([])
   })
 
   it("references existing local images, including PNG files", () => {

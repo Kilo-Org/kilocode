@@ -46,9 +46,6 @@ Skills are loaded from multiple locations, allowing both personal skills and pro
 
 To share personal skills across projects, install them at `~/.agents/skills/<name>/SKILL.md`. Kilo discovers this user-level directory by default, without a `skills.paths` entry or a plugin to register the skills. This does not register plugin hooks. Skills in this trusted user-level location can execute [embedded shell commands](/docs/customize/skills#shell-commands-in-skills) when invoked.
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 ### Global Skills (User-Level)
 
 Global skills are located in the `.kilo` directory within your Home directory:
@@ -78,86 +75,26 @@ your-project/
 ```
 
 ### Compatibility Directories
+
+{% tabs %}
+{% tab label="VSCode" %}
 
 For interoperability with other tools, Kilo Code also loads skills from:
 
 - `~/.agents/skills/` and `.agents/skills/` - Open agent standard, loaded by default
 - `~/.claude/skills/` and `.claude/skills/` - Claude Code compatibility, loaded when Claude Code Compatibility is enabled
 
-### Additional Skill Paths and Remote URLs
-
-You can configure extra skill locations and remote skill URLs in your `kilo.jsonc` config (project or global):
-
-```jsonc
-{
-  "skills": {
-    "paths": ["/path/to/shared/skills", "~/my-skills", "relative/skills"],
-    "urls": ["https://example.com/.well-known/skills/"],
-  },
-}
-```
-
-The `skills.paths` key accepts absolute paths, `~/` home-relative paths, or paths relative to the project root. The `skills.urls` key accepts URLs to remote skill directories that serve an `index.json` manifest.
-
-A path that starts with `/` or `\` but has no drive letter, such as `/.github/skills`, is tried as an absolute path first. If that directory does not exist, Kilo resolves it relative to the project root instead, so `/.github/skills` and `.github/skills` load the same repository skills. Skills loaded through this fallback are treated as project skills.
-
-The remote server must serve an `index.json` file at the URL path with the following structure:
-
-```json
-{
-  "skills": [
-    { "name": "skill-name", "version": "2", "files": ["SKILL.md", "references/file.md"] }
-  ]
-}
-```
-
-Each skill object contains:
-- `name`: The skill name. Kilo Code uses it as the cache directory name and the URL path segment for file downloads
-- `version`: Optional version string for refreshing cached skill files
-- `files`: Array of files to fetch for this skill (must include `SKILL.md`)
-
-Files are downloaded from `{url}/{skill-name}/{file}` paths.
-
-When you change a remote skill's contents or file list, also change its `version`. On the next skill rediscovery (`/reload` or a new session), Kilo downloads the complete new version before atomically replacing the cached directory. If any download fails, Kilo keeps the previous cached version.
-
 {% /tab %}
 {% tab label="CLI" %}
-
-### Global Skills (User-Level)
-
-Global skills are located in the `.kilo` directory within your Home directory:
-
-- Mac and Linux: `~/.kilo/skills/`
-- Windows: `\Users\<yourUser>\.kilo\skills\`
-
-```
-~/.kilo/
-└── skills/                    # Generic skills (all modes)
-    ├── my-skill/
-    │   └── SKILL.md
-    └── another-skill/
-        └── SKILL.md
-```
-
-### Project Skills (Workspace-Level)
-
-Located in `.kilo/skills/` within your project:
-
-```
-your-project/
-└── .kilo/
-    └── skills/               # Generic skills for this project
-        └── project-conventions/
-            └── SKILL.md
-```
-
-### Compatibility Directories
 
 For interoperability with other tools, the CLI also loads skills from:
 
 - `~/.claude/skills/` and `.claude/skills/` - Claude Code compatibility
 - `~/.agents/skills/` and `.agents/skills/` - Open agent standard
 
+{% /tab %}
+{% /tabs %}
+
 ### Additional Skill Paths and Remote URLs
 
 You can configure extra skill locations and remote skill URLs in your `kilo.jsonc` config (project or global):
@@ -193,9 +130,6 @@ Each skill object contains:
 Files are downloaded from `{url}/{skill-name}/{file}` paths.
 
 When you change a remote skill's contents or file list, also change its `version`. On the next skill rediscovery (`/reload` or a new session), Kilo downloads the complete new version before atomically replacing the cached directory. If any download fails, Kilo keeps the previous cached version.
-
-{% /tab %}
-{% /tabs %}
 
 {% callout type="warning" title="External skill paths" %}
 To load skills from outside the project, declare their `skills.paths` entries in your user-level config, such as `~/.config/kilo/kilo.jsonc`.
@@ -205,66 +139,37 @@ Paths declared only in project config remain untrusted. Their `SKILL.md` files a
 
 ## Mode-Specific Skills
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 The new platform does not use mode-specific skill directories. All skills are loaded into a shared pool and the agent decides which skill to invoke based on the skill's `description` field and the current task context.
 
 If you need a skill to only apply in certain situations, write a clear and specific `description` in the SKILL.md frontmatter so the agent knows when to use it.
-
-{% /tab %}
-{% tab label="CLI" %}
-
-The new platform does not use mode-specific skill directories. All skills are loaded into a shared pool and the agent decides which skill to invoke based on the skill's `description` field and the current task context.
-
-If you need a skill to only apply in certain situations, write a clear and specific `description` in the SKILL.md frontmatter so the agent knows when to use it.
-
-{% /tab %}
-{% /tabs %}
 
 ## Priority and Overrides
 
+When multiple skills share the same name, the last scanned location wins. Global skills (`~/.kilo/skills/`) take precedence over project-level skills (`.kilo/skills/`), and configured `skills.paths` and `skills.urls` entries take precedence over both. Skills from compatibility directories (`.claude/skills/`, `.agents/skills/`) are loaded alongside project and global skills.
+
+Every loaded skill is also available as a slash command.
+
 {% tabs %}
 {% tab label="VSCode" %}
 
-When multiple skills share the same name, the last scanned location wins. Global skills (`~/.kilo/skills/`) take precedence over project-level skills (`.kilo/skills/`), and configured `skills.paths` and `skills.urls` entries take precedence over both. Skills from compatibility directories (`.claude/skills/`, `.agents/skills/`) are loaded alongside project and global skills.
-
-Every loaded skill is also available as a slash command. The `/` menu lists skills in a separate **Skills** group. When a skill shares its name with a custom command or MCP prompt, the command keeps `/name` and the skill is listed as `/name:skill`, so both stay reachable.
+The `/` menu lists skills in a separate **Skills** group. When a skill shares its name with a custom command or MCP prompt, the command keeps `/name` and the skill is listed as `/name:skill`, so both stay reachable.
 
 {% /tab %}
 {% tab label="CLI" %}
 
-When multiple skills share the same name, the last scanned location wins. Global skills (`~/.kilo/skills/`) take precedence over project-level skills (`.kilo/skills/`), and configured `skills.paths` and `skills.urls` entries take precedence over both. Skills from compatibility directories (`.claude/skills/`, `.agents/skills/`) are loaded alongside project and global skills.
-
-Every loaded skill is also available as a slash command. When a skill shares its name with a custom command or MCP prompt, the command keeps `/name` and the skill is offered as `/name:skill` in autocomplete, so both stay reachable.
+When a skill shares its name with a custom command or MCP prompt, the command keeps `/name` and the skill is offered as `/name:skill` in autocomplete, so both stay reachable.
 
 {% /tab %}
 {% /tabs %}
 
 ## When Skills Are Loaded
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 Skills are discovered when a session starts. The CLI scans all configured skill directories and reads metadata (name, description, file path) for each skill.
 
 - In the **CLI**: Skills are loaded when you start a new session or run `kilo run`
 - In the **VS Code extension**: Skills are loaded when the extension connects to the CLI server
 
 Skills are re-scanned at the start of each new session. To pick up newly added or modified skills without starting a new session, use `/reload`.
-
-{% /tab %}
-{% tab label="CLI" %}
-
-Skills are discovered when a session starts. The CLI scans all configured skill directories and reads metadata (name, description, file path) for each skill.
-
-- In the **CLI**: Skills are loaded when you start a new session or run `kilo run`
-- In the **VS Code extension**: Skills are loaded when the extension connects to the CLI server
-
-Skills are re-scanned at the start of each new session. To pick up newly added or modified skills without starting a new session, use `/reload`.
-
-{% /tab %}
-{% /tabs %}
 
 ## SKILL.md Format
 
@@ -368,9 +273,6 @@ Commands run in the project directory with a per-command timeout, and output is 
 
 ## Example: Creating a Skill
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 1. Create the skill directory:
 
    ```bash
@@ -380,22 +282,6 @@ Commands run in the project directory with a per-command timeout, and output is 
 2. Create `SKILL.md` (see content below)
 
 3. Start a new session to pick up the skill
-
-{% /tab %}
-{% tab label="CLI" %}
-
-1. Create the skill directory:
-
-   ```bash
-   mkdir -p ~/.kilo/skills/api-design
-   ```
-
-2. Create `SKILL.md` (see content below)
-
-3. Start a new session to pick up the skill
-
-{% /tab %}
-{% /tabs %}
 
 Example `SKILL.md`:
 
@@ -439,31 +325,24 @@ When designing REST APIs, follow these conventions:
 
 Open the **Marketplace** from the Kilo sidebar in VS Code to browse and install skills. For details, see [Marketplace](/docs/customize/marketplace).
 
-You can also find and share skills through:
-
-- **[Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace)** — Browse community skills on GitHub and manually download them into your skills directory
-- **[Agent Skills Specification](https://agentskills.io/home)** — The open specification that skills follow, enabling interoperability across different AI agents
-- **Remote URLs** — Use the `skills.urls` config key to load skills directly from URLs without manually downloading them
-
 {% /tab %}
 {% tab label="CLI" %}
 
-Install skills from the Marketplace in the VS Code extension, or find and share them manually through:
+Install skills from the Marketplace in the VS Code extension.
+
+{% /tab %}
+{% /tabs %}
+
+You can also find and share skills manually through:
 
 - **[Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace)** — Browse community skills on GitHub and manually download them into your skills directory
 - **[Agent Skills Specification](https://agentskills.io/home)** — The open specification that skills follow, enabling interoperability across different AI agents
 - **Remote URLs** — Use the `skills.urls` config key to load skills directly from URLs without manually downloading them
-
-{% /tab %}
-{% /tabs %}
 
 ## Troubleshooting
 
 ### Skill Not Loading?
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 1. **Verify frontmatter**: Ensure `name` and `description` are present in the YAML frontmatter. The `name` does not need to match the directory name but should be unique across all loaded skills.
 
 2. **Reload or start a new session**: Use `/reload` to pick up changes without losing your current session, or start a new session.
@@ -471,20 +350,6 @@ Install skills from the Marketplace in the VS Code extension, or find and share 
 3. **Check file location**: Ensure `SKILL.md` is directly inside the skill directory (e.g., `.kilo/skills/my-skill/SKILL.md`), not nested further.
 
 4. **Check config paths**: If using `skills.paths` or `skills.urls`, verify the paths and URLs are correct in your `kilo.jsonc`.
-
-{% /tab %}
-{% tab label="CLI" %}
-
-1. **Verify frontmatter**: Ensure `name` and `description` are present in the YAML frontmatter. The `name` does not need to match the directory name but should be unique across all loaded skills.
-
-2. **Reload or start a new session**: Use `/reload` to pick up changes without losing your current session, or start a new session.
-
-3. **Check file location**: Ensure `SKILL.md` is directly inside the skill directory (e.g., `.kilo/skills/my-skill/SKILL.md`), not nested further.
-
-4. **Check config paths**: If using `skills.paths` or `skills.urls`, verify the paths and URLs are correct in your `kilo.jsonc`.
-
-{% /tab %}
-{% /tabs %}
 
 ### Verifying a Skill is Available
 
@@ -500,18 +365,7 @@ If the agent confirms the skill is available, you're ready to use it. If not, ch
 
 ### Checking if a Skill Was Used
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 When the agent uses a skill, it invokes the `skill` tool with the skill's name. Look for a `skill` tool call in the conversation to confirm a skill was loaded. The tool output includes the full skill content injected into context.
-
-{% /tab %}
-{% tab label="CLI" %}
-
-When the agent uses a skill, it invokes the `skill` tool with the skill's name. Look for a `skill` tool call in the conversation to confirm a skill was loaded. The tool output includes the full skill content injected into context.
-
-{% /tab %}
-{% /tabs %}
 
 ### Common Errors
 
@@ -527,18 +381,7 @@ When the agent uses a skill, it invokes the `skill` tool with the skill's name. 
 
 Have you created a skill that others might find useful? Share it with the community by contributing to the [Kilo Marketplace](https://github.com/Kilo-Org/kilo-marketplace)!
 
-{% tabs %}
-{% tab label="VSCode" %}
-
 Skills from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) can be browsed and installed through the [Marketplace](/docs/customize/marketplace) in VS Code, or manually downloaded into your `.kilo/skills/` directory or loaded via `skills.urls` in config.
-
-{% /tab %}
-{% tab label="CLI" %}
-
-Skills can be installed from the Marketplace in the VS Code extension, or manually from the [Kilo Marketplace repository](https://github.com/Kilo-Org/kilo-marketplace) by downloading them into your `.kilo/skills/` directory or loading them via `skills.urls` in config.
-
-{% /tab %}
-{% /tabs %}
 
 ### How to Submit Your Skill
 
