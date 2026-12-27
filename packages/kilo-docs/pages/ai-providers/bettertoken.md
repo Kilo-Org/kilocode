@@ -6,14 +6,14 @@ sidebar_label: BetterToken
 
 # Using BetterToken With Kilo Code
 
-[BetterToken](https://bettertoken.ai/en/) is a paid AI API gateway (prepaid usage-based balance with optional monthly plans; no free tier) providing unified access to text, image, and video models under one API key.
+[BetterToken](https://bettertoken.ai/en/) is a paid multi-model AI API gateway (prepaid usage-based balance with optional monthly plans; no free tier) providing unified access to models from multiple providers under one API key.
 
-BetterToken exposes two protocol endpoints that work directly with Kilo Code's [Custom Provider](/docs/ai-providers/openai-compatible) support:
+BetterToken exposes both OpenAI-compatible (`/v1/chat/completions`) and native Anthropic Messages (`/v1/messages`) routes that work directly with Kilo Code's [Custom Provider](/docs/ai-providers/openai-compatible) support:
 
 - **OpenAI-compatible base URL:** `https://bettertoken.ai/v1`
-- **Anthropic-compatible base URL:** `https://bettertoken.ai`
+- **Anthropic Messages base URL (in Kilo Code):** `https://bettertoken.ai/v1` (Kilo appends `/messages` to target `https://bettertoken.ai/v1/messages`)
 
-**Website:** [https://bettertoken.ai/en/](https://bettertoken.ai/en/)
+**Website:** [https://bettertoken.ai/en/](https://bettertoken.ai/en/)  
 **Documentation:** [https://docs.bettertoken.ai/](https://docs.bettertoken.ai/)
 
 ## Before You Begin
@@ -32,8 +32,8 @@ BetterToken exposes two protocol endpoints that work directly with Kilo Code's [
 3. Configure the provider fields:
    - **Provider ID:** `bettertoken` (or `bettertoken-anthropic` for native Anthropic Messages)
    - **Display name:** `BetterToken`
-   - **Provider API:** Select **OpenAI Compatible** for `https://bettertoken.ai/v1`, or **Anthropic Messages** for `https://bettertoken.ai`
-   - **Base URL:** `https://bettertoken.ai/v1` (OpenAI-compatible) or `https://bettertoken.ai` (Anthropic-compatible)
+   - **Provider API:** Select **OpenAI Compatible** or **Anthropic Messages**
+   - **Base URL:** `https://bettertoken.ai/v1` (for both OpenAI-compatible and Anthropic Messages in Kilo Code)
    - **API key:** Your BetterToken API key
    - **Models:** Click **Fetch models** (for OpenAI-compatible) or enter live model IDs returned by `/v1/models`
 4. Click **Submit** to save and select your model in the model picker.
@@ -71,7 +71,7 @@ Add a custom provider entry to your `kilo.jsonc` configuration file.
 }
 ```
 
-**Native Anthropic Messages endpoint (`https://bettertoken.ai`):**
+**Native Anthropic Messages endpoint (`https://bettertoken.ai/v1`):**
 
 ```jsonc
 {
@@ -86,14 +86,14 @@ Add a custom provider entry to your `kilo.jsonc` configuration file.
         },
       },
       "options": {
-        "baseURL": "https://bettertoken.ai",
+        "baseURL": "https://bettertoken.ai/v1",
       },
     },
   },
 }
 ```
 
-Replace `<model-id>` (or `<anthropic-model-id>`) with an active model ID from your BetterToken catalog, then select it with `bettertoken/<model-id>` in your `model` setting.
+Replace `<model-id>` (or `<anthropic-model-id>`) with an active model ID from your BetterToken catalog and adjust the example `limit` (`context` and `output`) values to match the selected model's actual limits. Then set `model` to `bettertoken/<model-id>` for the OpenAI-compatible provider or `bettertoken-anthropic/<anthropic-model-id>` for the native Anthropic Messages provider.
 
 {% /tab %}
 {% /tabs %}
