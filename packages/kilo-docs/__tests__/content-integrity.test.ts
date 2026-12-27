@@ -116,6 +116,11 @@ describe("active documentation integrity", () => {
     expect(fs.existsSync(path.join(pages, "code-with-ai/platforms/vscode/whats-new.md"))).toBe(true)
   })
 
+  it("does not recommend end-of-life Kilo Deploy in the adoption guide", () => {
+    const guide = fs.readFileSync(path.join(pages, "collaborate/adoption-dashboard/improving-your-score.md"), "utf8")
+    expect(guide).not.toMatch(/Kilo Deploy/i)
+  })
+
   it("does not reference removed gateway FIM endpoint", () => {
     const violations: string[] = []
     for (const file of files) {
