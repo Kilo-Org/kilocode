@@ -166,6 +166,21 @@ describe("LLM request output tokens", () => {
 
   const adaptive = { high: { reasoning: { enabled: true, effort: "high" }, verbosity: "high" } }
 
+  it.instance("omits maxOutputTokens for GPT-5 and GPT-6 through OpenAI-compatible proxies", () =>
+    Effect.gen(function* () {
+      const cap = (id: string, npm = "@ai-sdk/openai-compatible") =>
+        run({ model: { ...model, api: { ...model.api, id, npm } } })
+
+      for (const id of ["gpt-5_custom", "gpt-6", "gpt-6-luna", "openai/gpt-6-sol", "GPT-6-ASTRA", "gpt-6.3-astra"]) {
+        expect(yield* cap(id)).toBeUndefined()
+      }
+      expect(yield* cap("gpt-4o")).toBe(32_000)
+      expect(yield* cap("gpt-60b")).toBe(32_000)
+      expect(yield* cap("mygpt-6")).toBe(32_000)
+      expect(yield* cap("gpt-6-sol", "@ai-sdk/openai")).toBe(32_000)
+    }),
+  )
+
   it.instance("requests the full output limit for Claude on the Kilo gateway", () =>
     Effect.gen(function* () {
       const mdl = claude({
