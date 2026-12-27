@@ -1,56 +1,68 @@
 ---
 title: "Enterprise MCP Controls"
-description: "Proposal for organization-managed MCP controls"
+description: "Shipped cloud organization MCP guardrails and historical design for organization-managed controls"
 ---
 
 # Enterprise MCP Controls
 
 {% callout type="info" title="Status" %}
-Proposal - no matching organization MCP allowlist implementation exists yet. Schema, endpoints, dashboard flows, and client enforcement described here are tentative.
+Partial - cloud organization guardrails provide shipped MCP allowlist enforcement. Dashboard-managed member configuration and the tentative encrypted schema below remain historical design and have not shipped.
 {% /callout %}
 
 ## Overview
 
 Developers can configure MCP (Model Context Protocol) servers, including marketplace servers and custom servers. Enterprise customers may need organization policy for which MCP servers their developers can use.
 
-This proposal adds an organization-managed allowlist of approved marketplace MCP servers and dashboard-managed member configuration. It is a design document, not current architecture.
+Cloud organization guardrails now provide an organization-managed allowlist of approved marketplace MCP servers, enforcement modes, audit logging, and policy and connection-reporting APIs. The original proposal for dashboard-managed member configuration remains historical design and is not part of the shipped implementation.
 
-## MVP requirements
+## Current implementation
 
-### Dashboard app
+| Capability | Status | Notes |
+|---|---|---|
+| Cloud organization guardrails | Current | `organization_guardrails` stores organization MCP allowlist policy |
+| Enforcement modes | Current | `off`, `shadow`, and `enforce` control whether guardrails report only or block disallowed MCP servers |
+| Admin dashboard allowlist and audit log | Current | Organization administrators manage the MCP allowlist in the admin dashboard, and changes are recorded in the audit log |
+| MCP connection events | Current | `organization_mcp_connect_events` records MCP server connection events for organization reporting |
+| Member policy API | Current | Member policy `GET` endpoint delivers the organization's effective MCP guardrail policy to clients |
+| Connection-report API | Current | Connection-report `POST` endpoint records member MCP connection events |
+| Admin tRPC routes | Current | Admin tRPC CRUD/approval routes manage and approve organization guardrails |
+
+The shipped guardrails enforce an organization allowlist of MCP servers. They do not provide dashboard-managed member MCP configuration or replace local MCP configuration files. Enforcement is configured with one of three modes:
+
+| Mode | Behavior |
+|---|---|
+| `off` | Guardrails do not enforce the MCP allowlist |
+| `shadow` | Guardrails evaluate and report MCP activity without blocking it |
+| `enforce` | Guardrails block MCP servers outside the organization allowlist |
+
+## Historical design
+
+{% callout type="warning" title="Historical design" %}
+The dashboard-managed member configuration, member configuration UI, and encrypted member configuration schema described below are unshipped historical design. Do not treat these surfaces as current APIs or behavior.
+{% /callout %}
+
+The original proposal called for replacing local MCP configuration with dashboard-managed member configuration when organization policy was enabled. That member-facing configuration flow has not shipped. The shipped capability is cloud organization guardrails with an administrator-managed allowlist and the policy and reporting APIs described above.
+
+### Historical requirements
 
 - Give organization administrators a dashboard section for MCP policy.
 - Show marketplace MCP servers and let administrators select approved entries.
 - Default policy to disabled. If policy is enabled, start with marketplace MCP servers selected to avoid unexpected disruption.
 - Record allowlist changes in audit logs.
-- Let organization members configure approved servers in dashboard.
+- Let organization members configure approved servers in the dashboard (unshipped historical design).
 
-### Client behavior
-
-- Keep existing local MCP behavior when organization policy is disabled.
-- When organization policy is enabled, replace local MCP configuration with dashboard-managed configuration scoped to organization and member.
-- Do not activate or use disallowed local MCP entries.
-- If client still detects disallowed local entries while policy is enabled, it may show non-blocking policy feedback. Those entries do not need to appear as activatable MCP options.
-- Replace extension marketplace configuration UI with link to dashboard while organization policy is enabled.
-
-This resolves two distinct cases: local entries rejected by policy need not be activated, while dashboard-managed configuration replacement is proposed behavior only when policy is enabled.
-
-## System design
-
-### Current MCP configuration
+### Historical system design
 
 {% image src="/docs/img/enterprise-mcp-controls-today.png" alt="Current MCP configuration flow" /%}
 
-### Proposed policy-enabled configuration
+{% image src="/docs/img/enterprise-mcp-controls-with-ent-control.png" alt="Historical proposed enterprise MCP controls flow" /%}
 
-{% image src="/docs/img/enterprise-mcp-controls-with-ent-control.png" alt="Proposed enterprise MCP controls flow" /%}
+The second diagram shows the unshipped design where an organization policy replaces end-user filesystem definitions with dashboard-managed configuration. The shipped guardrails keep local configuration and enforce the organization's MCP server allowlist.
 
-When organization policy is enabled, client pulls dashboard-managed configuration instead of using end-user filesystem definitions. Policy-disabled organizations keep existing local behavior.
+### Tentative schema
 
-## Tentative schema
-
-{% callout type="warning" title="Tentative design" %}
-Following schema has not shipped. Names, storage layout, encryption approach, and API shape may change during implementation review.
+{% callout type="warning" title="Historical schema" %}
+The following schema has not shipped. Names, storage layout, encryption approach, and API shape are historical design notes and may never match a future implementation.
 {% /callout %}
 
 Organization settings could hold allowlist policy:
@@ -62,7 +74,7 @@ const OrganizationSettings_MCPControls = z.object({
 })
 ```
 
-Dashboard-managed member configuration may require encrypted storage:
+Dashboard-managed member configuration would require encrypted storage:
 
 ```sql
 create table if not exists organization_member_mcp_configs (
@@ -82,27 +94,18 @@ const OrganizationMemberMCPConfig = z
   .array()
 ```
 
-## Tentative dashboard and API surface
+### Historical dashboard and API surface
 
-| Surface | Proposed behavior |
+| Surface | Historical behavior |
 |---|---|
-| `/organizations/:id/mcp-control` | Let owners manage allowlist and members configure approved MCP servers |
-| `GET /api/marketplace/mcps` | Retrieve marketplace MCP list for policy UI |
-| Organization settings API | Read and update enabled state and allowlist |
-| Member MCP config API | Store encrypted approved MCP configuration |
-
-These routes and endpoints are placeholders for implementation design. They are not documented as available APIs.
-
-## Scope and implementation plan
-
-| Area | Proposed work |
-|---|---|
-| Backend | Add policy schema, encrypted member config storage, audit logging, and organization/member APIs |
-| Dashboard | Add administrator allowlist UI and member configuration UI |
-| Client | Fetch policy-enabled configuration, ignore disallowed local entries, and link to dashboard configuration |
+| `/organizations/:id/mcp-control` | Proposed route for owners to manage the allowlist and members to configure approved MCP servers (unshipped) |
+| `GET /api/marketplace/mcps` | Proposed marketplace MCP list for the historical policy UI (unshipped) |
+| Organization settings API | Proposed enabled state and allowlist storage (unshipped; current guardrails use `organization_guardrails`) |
+| Member MCP config API | Proposed store for encrypted approved MCP configuration (unshipped) |
 
 ## Future work
 
-- Organization-provided custom MCP server configurations outside marketplace
+- Organization-provided custom MCP server configurations outside the marketplace
+- Dashboard-managed member MCP configuration and encrypted per-member configuration storage
 - Project-level MCP configurations
 - Tool-call audit reports grouped by user, project, and MCP server

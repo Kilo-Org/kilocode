@@ -6,7 +6,7 @@ description: "Current evaluation evidence and roadmap for benchmarking Kilo Code
 # Benchmarking
 
 {% callout type="info" title="Status" %}
-Partial - inspected repositories show a cloud `model-eval-ingest` promotion sync. Broader Harbor adapters, ATIF traces, Opik workflows, and commands remain unverified roadmap items.
+Partial - inspected repositories show a cloud `model-eval-ingest` promotion sync and a cloud `auto-routing-benchmark` worker. `kilo run --auto` and `kilo --auto` are implemented and documented. Harbor adapters, ATIF traces, Opik workflows, and private `kilo-bench` commands remain unverified roadmap items.
 {% /callout %}
 
 ## Overview
@@ -16,7 +16,7 @@ Benchmarking should answer two questions:
 1. How do models compare when used by same Kilo Code agent?
 2. How do agents or Kilo Code versions compare when used with same model?
 
-This page separates inspected repository evidence from roadmap. It does not guarantee private benchmark tooling, external adapters, or example commands are available to contributors.
+This page separates inspected repository evidence from roadmap. It does not guarantee private benchmark tooling or external adapters are available to contributors.
 
 {% callout type="info" %}
 Benchmarking is separate from [production observability](/docs/contributing/features/agent-observability). Observability monitors real sessions. Benchmarking runs controlled evaluation tasks.
@@ -26,6 +26,8 @@ Benchmarking is separate from [production observability](/docs/contributing/feat
 
 | Capability | Status | Evidence and limits |
 |---|---|---|
+| Cloud auto-routing benchmark | Current service | Cloud `auto-routing-benchmark` worker runs classifier and decider benchmarks in containers using real `kilo run --format json --auto` sessions and publishes `kilo-auto/efficient` and `kilo-auto/frontier` routing tables |
+| Autonomous CLI invocation | Current | `kilo run --auto` and `kilo --auto` are implemented and documented in the [CLI reference](/docs/code-with-ai/platforms/cli) |
 | Cloud model eval ingest | Current service | Static source inspection found `services/model-eval-ingest/` promotion sync surface |
 | Private `kilo-bench` internals | Not verified here | Private repository scripts, adapter behavior, and supported local commands are outside inspected docs scope |
 | Live production enablement | Not verified here | Static source does not prove deployment, rollout, retention, or vendor configuration |
@@ -45,6 +47,10 @@ Benchmarking is separate from [production observability](/docs/contributing/feat
 ## Cloud model-eval-ingest evidence
 
 Static source inspection found cloud `model-eval-ingest` service for promotion sync. Treat this as current repository-defined surface only. Validate deployed environment and operational behavior separately before making production claims.
+
+## Cloud auto-routing benchmark evidence
+
+Static source inspection found the cloud `services/auto-routing-benchmark/` worker. Its classifier and decider benchmarks run real `kilo run --format json --auto` sessions in containers and publish the `kilo-auto/efficient` and `kilo-auto/frontier` routing tables. Validate deployed environment and published routing tables separately before making production claims.
 
 ## Proposed evaluation design
 
@@ -78,11 +84,10 @@ Evaluation task set
 
 ## Command verification requirement
 
-Do not document `opik harbor run -a kilo`, `kilo --auto`, or `kilo run --auto` as ready-to-run interfaces until adapter and autonomous CLI invocation are verified in relevant repository. Private `kilo-bench` workflow commands are implementation evidence, not public usage guarantees.
+`kilo run --auto` and `kilo --auto` are implemented and documented in the [CLI reference](/docs/code-with-ai/platforms/cli), and auto-routing benchmark cases invoke `kilo run --format json --auto` in containers. Do not document `opik harbor run -a kilo` or private `kilo-bench` workflow commands as ready-to-run interfaces until the Harbor adapter and Opik ingestion path are verified in the relevant repository.
 
 ## Future deliverables
 
-- Verify and document supported autonomous CLI invocation
 - Verify Harbor adapter ownership and availability
 - Define ATIF export fields and data-handling policy
 - Validate Opik ingestion path before publishing commands
