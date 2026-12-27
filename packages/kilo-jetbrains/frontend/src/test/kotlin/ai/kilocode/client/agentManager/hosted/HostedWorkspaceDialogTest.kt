@@ -2333,10 +2333,13 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         )
     }
 
-    fun `test an empty environment catalog refreshes when the dialog regains focus`() {
+    fun `test window focus refreshes an empty environment catalog and restores the saved environment`() {
         val staging = environment(16, "Staging", 4)
         val calls = AtomicInteger()
         signIn()
+        selection.environments[scope.account to scope.organizationID] = HostedEnvironmentPreference(
+            HostedWorkspaceEnvironmentSelectionDto(staging.id, staging.configurationRevision),
+        )
         open(environments = {
             if (calls.incrementAndGet() == 1) HostedWorkspaceEnvironmentPageDto()
             else HostedWorkspaceEnvironmentPageDto(listOf(staging))
@@ -2344,11 +2347,114 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         waitFor("The empty environment catalog did not settle") {
             edt { environment().isEnabled && environmentItems().isEmpty() }
         }
-        edt { requireNotNull(dialog).refreshEnvironmentsIfEmptyForTest() }
-        waitFor("The refreshed environment catalog did not load") {
+        edt { requireNotNull(dialog).focusGainedForTest() }
+        waitFor("The refreshed environment catalog did not restore the saved environment") {
+            edt {
+                environment().isEnabled &&
+                    environmentItems() == listOf(staging) &&
+                    (environment().selectedItem as? HostedWorkspaceEnvironmentDto)?.id == staging.id
+            }
+        }
+        assertEquals(2, calls.get())
+    }
+
+    fun `test window focus refreshes a populated environment catalog and updates the selected revision`() {
+        val build = environment(14, "Build", 4)
+        val updated = environment(14, "Build", 8)
+        val preview = environment(15, "Preview", 7)
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            if (calls.incrementAndGet() == 1) HostedWorkspaceEnvironmentPageDto(listOf(build))
+            else HostedWorkspaceEnvironmentPageDto(listOf(updated, preview))
+        })
+        ready()
+        waitFor("The initial environment catalog did not load") {
+            edt { environment().isEnabled && environmentItems() == listOf(build) }
+        }
+        edt {
+            environment().selectedItem = build
+            requireNotNull(dialog).focusGainedForTest()
+        }
+        waitFor("The populated environment catalog did not refresh") {
+            edt {
+                environment().isEnabled &&
+                    environmentItems() == listOf(updated, preview) &&
+                    (environment().selectedItem as? HostedWorkspaceEnvironmentDto)?.configurationRevision == 8L
+            }
+        }
+        edt { submit() }
+        assertEquals(2, calls.get())
+        assertEquals(HostedWorkspaceEnvironmentSelectionDto(build.id, 8), created().environment)
+    }
+
+    fun `test window focus retries a retryable environment catalog failure`() {
+        val staging = environment(17, "Staging", 4)
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            if (calls.incrementAndGet() == 1) {
+                HostedWorkspaceEnvironmentPageDto(
+                    failure = HostedFailureDto("hosted_workspace_environment_catalog_unavailable", "Try again", retryable = true),
+                )
+            } else HostedWorkspaceEnvironmentPageDto(listOf(staging))
+        })
+        waitFor("The retryable environment failure did not appear") {
+            edt { visible(label("hosted.workspace.environments.failed")) && !environment().isEnabled }
+        }
+        edt { requireNotNull(dialog).focusGainedForTest() }
+        waitFor("The retryable environment failure did not refresh") {
             edt { environment().isEnabled && environmentItems() == listOf(staging) }
         }
         assertEquals(2, calls.get())
+    }
+
+    fun `test window focus does not retry a non-retryable environment failure`() {
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            calls.incrementAndGet()
+            HostedWorkspaceEnvironmentPageDto(
+                failure = HostedFailureDto("hosted_workspace_environment_unsupported", "Unsupported", retryable = false),
+            )
+        })
+        waitFor("The unsupported environment failure did not appear") {
+            edt { visible(label("hosted.workspace.environments.unsupported")) && !environment().isEnabled }
+        }
+        edt { requireNotNull(dialog).focusGainedForTest() }
+        coroutines.drain()
+        assertEquals(1, calls.get())
+        edt {
+            assertTrue(visible(label("hosted.workspace.environments.unsupported")))
+            assertFalse(environment().isEnabled)
+        }
+    }
+
+    fun `test window focus does not start another environment load while one is in flight`() {
+        val gate = CompletableDeferred<HostedWorkspaceEnvironmentPageDto>()
+        val staging = environment(18, "Staging", 4)
+        val calls = AtomicInteger()
+        signIn()
+        open(environments = {
+            calls.incrementAndGet()
+            gate.await()
+        })
+        edt { prompt().setText("Create") }
+        waitFor("The environment loading state did not appear") {
+            edt {
+                visible(label("hosted.workspace.dialog.environment")) &&
+                    cell(environment(), requireNotNull(environment().selectedItem)) ==
+                    KiloBundle.message("hosted.workspace.dialog.environment.loading")
+            }
+        }
+        edt { requireNotNull(dialog).focusGainedForTest() }
+        coroutines.drain()
+        assertEquals(1, calls.get())
+        gate.complete(HostedWorkspaceEnvironmentPageDto(listOf(staging)))
+        waitFor("The initial environment catalog did not resolve") {
+            edt { environment().isEnabled && environmentItems() == listOf(staging) }
+        }
+        assertEquals(1, calls.get())
     }
 
     fun `test explicit None and an empty catalog create without an environment selection`() {

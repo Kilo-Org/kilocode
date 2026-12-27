@@ -188,21 +188,29 @@ internal class HostedEnvironmentDialogPage(
     }
 
     fun select(combo: HostedCombo) {
-        choose(combo, 1, ENVIRONMENT_NAME)
-        evidence.pass("hosted.environment.selected", items(combo).getOrElse(1) { "index 1" })
-        if (items(combo).size >= 3) {
-            val second = items(combo).getOrElse(2) { "index 2" }
-            choose(combo, 2, second)
-            evidence.pass("hosted.environment.switched", second)
-            choose(combo, 1, ENVIRONMENT_NAME)
+        val items = items(combo)
+        val environments = items.drop(1)
+        check(environments.size >= 2) {
+            "hosted environment catalog must contain at least two environments to verify switching: ${items.joinToString(" | ")}"
         }
+        val first = environments[0]
+        val second = environments[1]
+        check(first.contains(ENVIRONMENT_NAME)) { "first environment '$first' does not match $ENVIRONMENT_NAME" }
+        check(second.isNotBlank() && second != first) {
+            "hosted environment catalog items are not distinct: ${items.joinToString(" | ")}"
+        }
+        choose(combo, 1, first)
+        evidence.pass("hosted.environment.selected", first)
+        choose(combo, 2, second)
+        evidence.pass("hosted.environment.switched", second)
+        choose(combo, 1, first)
     }
 
     private fun choose(combo: HostedCombo, index: Int, expected: String) {
         ide.driver.withContext(OnDispatcher.EDT) { combo.setSelectedIndex(index) }
         watchdog.await("environment selection $index applied", timeout = 30.seconds) {
             ide.driver.withContext(OnDispatcher.EDT) {
-                combo.getSelectedIndex() == index && combo.getItemAt(index)?.toString()?.contains(expected) == true
+                combo.getSelectedIndex() == index && combo.getItemAt(index)?.toString() == expected
             }
         }
     }

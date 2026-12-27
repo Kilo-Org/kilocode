@@ -287,7 +287,12 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
         reauthorize()
     }
     private var result: HostedCreatePlan? = null
-    private var focusHooked = false
+    private val focusListener = object : WindowAdapter() {
+        override fun windowGainedFocus(event: WindowEvent?) {
+            if (!isDisposed) environments.refresh()
+        }
+    }
+    private var focusAttached = false
 
     init {
         title = KiloBundle.message("hosted.workspace.dialog.create.title")
@@ -797,6 +802,10 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     @RequiresEdt
     override fun dispose() {
+        if (focusAttached) {
+            focusAttached = false
+            window?.removeWindowFocusListener(focusListener)
+        }
         repositories.component.close()
         super.dispose()
     }
@@ -855,18 +864,14 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
 
     internal fun validationForTest(): ValidationInfo? = doValidate()
 
-    internal fun refreshEnvironmentsIfEmptyForTest() = environments.refreshIfEmpty()
+    internal fun focusGainedForTest() = focusListener.windowGainedFocus(null)
 
     @RequiresEdt
     override fun show() {
         window?.let { peer ->
-            if (!focusHooked) {
-                focusHooked = true
-                peer.addWindowFocusListener(object : WindowAdapter() {
-                    override fun windowGainedFocus(event: WindowEvent?) {
-                        if (!isDisposed) environments.refreshIfEmpty()
-                    }
-                })
+            if (!focusAttached) {
+                focusAttached = true
+                peer.addWindowFocusListener(focusListener)
             }
         }
         super.show()

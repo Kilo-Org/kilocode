@@ -164,12 +164,12 @@ internal class HostedEnvironmentPicker @RequiresEdt constructor(
         if (failure != null && pending == null) retry()
     }
 
-    /** Reloads an empty or retryable catalog, for example after returning from environment management. */
+    /** Reloads the catalog, for example after returning from environment management. */
     @RequiresEdt
-    fun refreshIfEmpty() {
+    fun refresh() {
         if (loading || pending != null) return
-        if (failure != null && !failure.retryable) return
-        if (failure == null && loaded && rows.isNotEmpty()) return
+        val reason = failure
+        if (reason != null && !reason.retryable) return
         retry()
     }
 
@@ -249,7 +249,7 @@ internal class HostedEnvironmentPicker @RequiresEdt constructor(
                     loaded = true
                     rows += pages
                     val matched = preferred?.takeIf { id -> rows.any { it.id == id } }
-                    choices[key] = matched
+                    if (matched != null) choices[key] = matched
                 }
                 render()
                 changed()

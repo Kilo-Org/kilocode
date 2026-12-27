@@ -477,12 +477,15 @@ private class HeadfulDriver(private val project: Project) : Notifications {
             }
             "hostedStatus" -> return hostedStatus()
             "hostedSelect" -> {
-                val index = value.trim().toIntOrNull() ?: 1
+                val raw = value.trim()
+                val index = if (raw.isEmpty()) 1 else raw.toIntOrNull()
+                    ?: error("hosted environment selection '$raw' must be a number")
                 edt {
                     val combo = hostedCombo() ?: error("hosted environment selector is not visible")
                     check(combo.isEnabled) { "hosted environment selector is disabled" }
-                    check(index in 1 until combo.itemCount) {
-                        "hosted environment selection $index is outside ${combo.itemCount} catalog items"
+                    val environments = combo.itemCount - 1
+                    check(index in 1..environments) {
+                        "hosted environment selection $index is outside $environments catalog environments"
                     }
                     combo.selectedIndex = index
                 }
