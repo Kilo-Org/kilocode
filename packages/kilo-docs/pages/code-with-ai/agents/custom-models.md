@@ -363,9 +363,11 @@ Here `azure/gpt-5.5` is the model you select in Kilo Code, while `my-gpt-5-5-dep
 When Kilo starts, it resolves the active model in this order:
 
 1. The `--model` (or `-m`) command-line flag
-2. The `model` key in your config file
+2. Per-agent config (`agent.<name>.model` in `kilo.jsonc`)
 3. The last used model from your previous session
-4. The first available model using an internal priority
+4. The global `model` key in your config file
+5. Recent models
+6. The first available model using an internal priority
 
 The format for all of these is `provider_id/model_id`.
 
