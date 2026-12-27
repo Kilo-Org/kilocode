@@ -29,6 +29,21 @@ Service Accounts are built for machine workloads:
 - **Per-account spend caps:** Set optional daily and monthly USD limits. Caps use UTC calendar windows and are enforced even on seat-based Teams and Enterprise organizations. Exceeding a cap blocks further paid inference requests while the Service Account remains Active until you raise the cap or usage falls back within it.
 - **Instant suspension:** Suspending a Service Account cuts off AI Gateway inference immediately for all of its API keys, Workload OIDC tokens, and OAuth access tokens.
 
+## Manage and delete a Service Account
+
+Only organization Owners and Admins can manage Service Accounts. Open the Service Account's card on the **Service Accounts** page to:
+
+- **Update spend caps:** Change the daily and monthly USD limits, or remove them.
+- **Suspend:** Cut off AI Gateway inference immediately for all of the Service Account's credentials.
+- **Reactivate:** Restore inference access for a suspended Service Account.
+- **Delete:** Permanently remove the Service Account.
+
+Deleting a Service Account revokes all credentials associated with it:
+
+- `kilo_bot_...` API keys stop working.
+- Workload OIDC trust policies are removed, so new Workload OIDC token exchanges, ID-JAG assertions, and IdP-federated `client_credentials` exchanges fail.
+- All Service Account OAuth grants and access tokens are revoked.
+
 ## Credential flows
 
 Choose the flow that matches your workload. Protocol details, token shapes, and request examples live in the [Organization Service Accounts](/docs/gateway/oauth#organization-service-accounts) reference.
