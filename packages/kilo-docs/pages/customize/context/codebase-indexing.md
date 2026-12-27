@@ -8,7 +8,7 @@ description: "Index your codebase for improved AI understanding"
 Codebase Indexing enables semantic code search across your entire project using AI embeddings. Instead of searching for exact text matches, it understands the _meaning_ of your queries, helping Kilo Code find relevant code even when you don't know specific function names or file locations.
 
 {% callout type="info" title="Opt-in indexing" %}
-Codebase Indexing is disabled by default. It starts only after you enable indexing globally or for an individual project. Configuring an embedding provider without enabling one of those toggles does not start indexing.
+Codebase Indexing is disabled by default. In VS Code, indexing also requires selecting the target project and turning on the machine-local **Enable indexing** consent toggle in **Settings** → **Indexing**. It starts only after you enable indexing globally or for an individual project. Configuring an embedding provider without enabling the required toggles does not start indexing.
 {% /callout %}
 
 ## What It Does
@@ -37,11 +37,12 @@ This enables natural language queries like "user authentication logic" or "datab
 ### Configure indexing
 
 1. Open Kilo Code **Settings** → **Indexing**, or click the indexing indicator at the bottom of the prompt input panel.
-2. Choose **Global** under **Configuration scope** and turn on **Enable globally** to index every workspace, or choose **Local** and turn on **Enable for this project** to index only the current workspace. Both toggles are off until explicitly enabled.
-3. Pick an **Embedding Provider**. To use Kilo-hosted embeddings, select **Kilo** (available when signed in to Kilo); no provider-specific fields are prompted. Other providers require their own settings, such as an API key or base URL.
-4. Pick a **Vector Store** (`LanceDB` or `Qdrant`) and configure it.
-5. Optionally adjust **Tuning Parameters** (search score, batch size, retries, max results).
-6. Save to start the initial scan.
+2. Under **Project**, select the project you want to index, then turn on **Enable indexing**. This is a machine-local consent toggle for the selected project: it is off by default and is not written to `kilo.jsonc`.
+3. Choose **Global** under **Configuration scope** and turn on **Enable globally** to index every workspace, or choose **Local** and turn on **Enable for this project** to index only the current workspace. Both toggles are off until explicitly enabled.
+4. Pick an **Embedding Provider**. To use Kilo-hosted embeddings, select **Kilo** (available when signed in to Kilo); no provider-specific fields are prompted. Other providers require their own settings, such as an API key or base URL.
+5. Pick a **Vector Store** (`LanceDB` or `Qdrant`) and configure it.
+6. Optionally adjust **Tuning Parameters** (search score, batch size, retries, max results).
+7. Save to start the initial scan.
 
 You can also edit the `indexing` section in `kilo.jsonc` directly:
 
