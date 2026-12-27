@@ -489,7 +489,7 @@ Authentication is optional on this route. Send a JSON body with the `modelId` to
 
 The response returns `200` with `{ "valid": true }` when the model is available, or `{ "valid": false, "reason": "unavailable" }` when it is not. A missing or malformed `modelId` returns `400`, and an unexpected server failure returns `500`.
 
-This personal endpoint does not validate against an organization through a header. Sending an `X-KiloCode-OrganizationId` header with the request returns HTTP `400` and directs you to `POST /api/organizations/[id]/models/validate` instead.
+This personal endpoint does not validate against an organization through a header. Sending an `X-KiloCode-OrganizationId` header with the request returns HTTP `400`. The error text points to `POST /api/organizations/[id]/models/validate`; use the organization route [`POST /organizations/{id}/models/validate`](#validate-an-organization-model) documented below instead.
 
 ## Organization models
 
@@ -768,6 +768,7 @@ This most commonly happens when a conversation history contains many large inlin
 | 402 | Insufficient balance -- add credits to continue |
 | 403 | Forbidden -- for example, the OAuth token lacks the required scope |
 | 404 | Model blocked by organization policy or no eligible provider |
+| 409 | Conflict -- no embedding models are allowed for the organization |
 | 413 | Payload too large -- request body exceeds the applicable limit (64 MiB for inference, 1 MiB for control endpoints, or 64 KiB for auto-routing previews) |
 | 422 | Unprocessable entity -- upstream credential refused and fixable by the caller, such as an invalid or missing BYOK key |
 | 429 | Rate limited -- too many requests |
