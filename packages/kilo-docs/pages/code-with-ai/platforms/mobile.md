@@ -111,13 +111,13 @@ The app follows your device language, with English as the fallback. Choose anoth
 
 ## Kilo Pass and billing
 
-For Kilo Pass pricing, billing, and account management details, use the [Kilo Pass pricing page](https://kilo.ai/pricing/kilo-pass).
+For Kilo Pass pricing and plan details, see the [Kilo Pass pricing page](https://kilo.ai/pricing/kilo-pass).
 
-Kilo Pass is not sold inside the iOS or Android app. Your profile's Kilo Pass card and the Kilo Pass screen read the pass on your account: an active pass shows its plan and billing cadence, status, the renewal date (or the date a cancellation or pause takes effect), the current period's usage against your available credits, and the bonus credits earned for the period. An account with no pass shows that Kilo Pass is not available in the app, and a pass that has ended shows the ended message. While the details load, the card and screen show placeholders, and a failed read offers **Retry**.
+Kilo Pass is not sold inside the iOS or Android app. Your profile's Kilo Pass card and the Kilo Pass screen read the pass on your account: an active pass shows its plan and billing cadence, status, the renewal date (or the date a cancellation or pause takes effect), the current period's usage against your available credits, and the bonus credits earned for the period. An account with no pass shows that Kilo Pass is not available in the app, and a pass that has ended shows the ended message. Only the pass state gates the screen; credit and billing history load independently into their own sections, each with its own loading and error states. A failed pass read offers **Retry**.
 
 ### Managing Kilo Pass
 
-The Kilo Pass screen manages an existing pass. You can cancel it (behind a confirmation), resume a cancelled or paused pass, and view or cancel a scheduled plan change; while a cancellation is pending, the status line reads **Cancels on <date>**. Plan changes that cost money stay on the web, so the app opens the web page on Android and shows plain text on iOS. A pass bought through a store points to the store's own subscription settings instead. The page keeps its placeholders until every ledger it shows has answered, so it does not shift after the first paint.
+The Kilo Pass screen manages an existing pass. You can cancel it (behind a confirmation), resume a cancelled or paused pass, and view or cancel a scheduled plan change; while a cancellation is pending, the status line reads **Cancels on <date>**. Plan changes that cost money are not available in the app, and the app has no link to a Kilo Pass web billing page. A store-sold pass has no management controls in the app and no link to the store's subscription settings.
 
 ### Buying credits in the app
 
@@ -135,7 +135,7 @@ Your account's **Credit history** screen lists every credit movement — purchas
 
 The **Invoices** screen lists your Stripe invoices with the same period and cursor paging as the organization invoice list, and opening one lets you share its PDF. An account with no Stripe customer shows an empty list; the app does not create a customer for you.
 
-A **Manage billing on kilo.ai** row under Credits opens the web billing page on Android and shows plain text on iOS.
+The personal credits card links to **Credit history**, **Invoices**, and **Coding Plans**.
 
 {% imageGallery columns="3" width="220px" %}
 {% image src="/docs/img/mobile-apps/home.webp" alt="Kilo Code mobile home screen showing active agent sessions" caption="Start coding tasks and resume active sessions from the mobile home screen." /%}
@@ -236,7 +236,7 @@ The list and the save each have pending, empty, success, retryable failure with 
 
 ## Integrations
 
-The **Profile** tab has a **Connected services** section, and the organization hub has an **Integrations** row; both open the **Integrations** screen for that scope. The screen reads one status for every service and shows a row per service, reading **Connected to <account>** when it is connected.
+The **Profile** tab has a **Connected services** section, and the organization hub has an **Integrations** row; both open the **Integrations** screen for that scope. The screen reads one status for every service and shows a row per service, reading **Connected to <account>** when it is connected. Discord is no longer available for new installations; its row appears only when a Discord server is already connected.
 
 **Connect** opens the web page that owns the provider's OAuth flow, because provider callbacks land on the web; the screen refetches when you return. **Disconnect** asks for confirmation first. Which services you can act on follows the web: GitHub, Slack, and Linear are available to owners and admins, while GitLab, Discord, and Bitbucket are available to billing roles (owners, admins, and billing managers). Members see status only.
 
@@ -261,7 +261,7 @@ Select an organization to open its hub, which mirrors the areas of the web sideb
 
 You can create an organization from **Profile** or from the no-organization state. Enter a name and the app creates it with the same defaults as the web flow, then switches to the new organization. The company domain stays a web dashboard setting.
 
-An invite link for an organization (`/organizations/<id>`) opens in the app, so accepting an invite lands on the organization. Only that path is claimed — `/organizations/new`, `/organizations/create`, and any deeper organization page open in the browser.
+An invite link for an organization (`/organizations/<id>`) opens in the app, so accepting an invite lands on the organization; on Android, the bare `/organizations/<id>` invite path opens in the browser. The app also handles organization creation at `/organizations/new` and `/organizations/create`, along with the nested organization pages `/organizations/<id>/overview`, `/organizations/<id>/integrations`, `/organizations/<id>/usage-details`, `/organizations/<id>/security-agent` (findings and config), and `/organizations/<id>/code-reviews` (including reviews). Deeper organization pages remain web-only and open in the browser.
 
 ### Organization custom modes and groups
 
