@@ -5,8 +5,6 @@ description: "Manage application security with Kilo Code"
 
 # {% $markdoc.frontmatter.title %}
 
-{% partial file="deploy-eol.md" /%}
-
 {% callout type="generic" %}
 Manage dependency security with AI-powered reviews and scans.
 {% /callout %}
