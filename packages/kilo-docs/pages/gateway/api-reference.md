@@ -700,11 +700,17 @@ Requires authentication. Send a JSON body with `prompt` and `profile`, plus an o
 }
 ```
 
-The request schema is strict. Chat-completions fields such as `model` and `messages` are rejected with a `400` error. The preview endpoint accepts request bodies up to 64 KiB and allows 5 requests per minute. Requests that exceed the body limit fail with `413` (Payload Too Large), and requests that exceed the per-minute quota fail with `429` (Too Many Requests). These preview limits are separate from the 20MB global request body limit described below. The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated, but the classifier call is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
+The request schema is strict. Chat-completions fields such as `model` and `messages` are rejected with a `400` error. The preview endpoint accepts request bodies up to 64 KiB and allows 5 requests per minute. Requests that exceed the body limit fail with `413` (Payload Too Large), and requests that exceed the per-minute quota fail with `429` (Too Many Requests). These preview limits are separate from the 64 MiB inference and 1 MiB control request body limits described below. The response returns the routing decision the gateway would apply for the request, including the resolved model. No completion is generated, but the classifier call is billed. See [Models & Providers](/docs/gateway/models-and-providers) for details on `kilo-auto/*` models.
 
 ## Request size limits
 
-Request bodies sent to the gateway are limited to a maximum payload size of 20MB. Requests that exceed this limit fail with an HTTP 413 (Payload Too Large) error.
+Request body size limits depend on the endpoint:
+
+- Inference endpoints accept request bodies up to 64 MiB.
+- Control endpoints, such as model validation, accept request bodies up to 1 MiB.
+- The auto-routing preview endpoint accepts request bodies up to 64 KiB.
+
+Requests that exceed the applicable limit fail with an HTTP 413 (Payload Too Large) error.
 
 This most commonly happens when a conversation history contains many large inline images (base64-encoded `image_url` content parts). If you hit this limit, reduce the size or number of inline images in the conversation history -- for example, downscale or compress images before encoding them, or drop older image parts from earlier messages.
 
@@ -717,7 +723,7 @@ This most commonly happens when a conversation history contains many large inlin
 | 402 | Insufficient balance -- add credits to continue |
 | 403 | Forbidden -- for example, the OAuth token lacks the required scope |
 | 404 | Model blocked by organization policy or no eligible provider |
-| 413 | Payload too large -- request body exceeds the 20MB limit (or 64 KiB for auto-routing previews) |
+| 413 | Payload too large -- request body exceeds the applicable limit (64 MiB for inference, 1 MiB for control endpoints, or 64 KiB for auto-routing previews) |
 | 422 | Unprocessable entity -- upstream credential refused and fixable by the caller, such as an invalid or missing BYOK key |
 | 429 | Rate limited -- too many requests |
 | 500 | Internal server error |

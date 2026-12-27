@@ -19,13 +19,22 @@ describe("gateway api reference", () => {
     })
   })
 
-  it("documents auto-routing preview body and rate limits separately from the global limit", () => {
+  it("documents auto-routing preview body and rate limits separately from the endpoint-specific limits", () => {
     const preview = content.slice(content.indexOf("## Auto-routing preview"), content.indexOf("## Request size limits"))
     expect(preview).toContain("64 KiB")
     expect(preview).toContain("5 requests per minute")
     expect(preview).toContain("413")
     expect(preview).toContain("429")
-    expect(content).toContain("20MB")
+    expect(preview).toContain("64 MiB inference")
+    expect(preview).toContain("1 MiB control")
+  })
+
+  it("documents endpoint-specific request body size limits", () => {
+    const limits = content.slice(content.indexOf("## Request size limits"), content.indexOf("## Error codes"))
+    expect(limits).toContain("64 MiB")
+    expect(limits).toContain("1 MiB")
+    expect(limits).toContain("64 KiB")
+    expect(content).not.toContain("20MB")
   })
 
   it("documents 422, provider credential 502, and guardrail 400/503 errors", () => {
