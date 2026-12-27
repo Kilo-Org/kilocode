@@ -44,7 +44,7 @@ For instructions that apply across all your projects, place an `AGENTS.md` file 
 - **Kilo:** `~/.config/kilo/AGENTS.md`
 - **Claude-compatible:** `~/.claude/CLAUDE.md`, until [Claude Code Migration](/docs/getting-started/settings#claude-code-migration) has been attempted. Migration ends this global fallback; project-level `CLAUDE.md` files keep working.
 
-Project-level instructions are loaded before global instructions and apply to every session.
+Global instructions are loaded before project-level instructions and apply to every session.
 
 ### Per-Directory Instructions
 
@@ -56,12 +56,15 @@ This is useful for providing context-specific guidance for different parts of a 
 
 The `instructions` key in `kilo.jsonc` accepts an array of paths, globs, or URLs pointing to additional instruction files. You can manage these in **Settings → Agent Behaviour → Rules** subtab.
 
-```yaml
-# Examples of instruction sources
-instructions:
-  - ./docs/coding-standards.md
-  - ./teams/frontend-rules.md
-  - https://example.com/team-instructions.md
+```jsonc
+// kilo.jsonc
+{
+  "instructions": [
+    "./docs/coding-standards.md",
+    "./teams/frontend-rules.md",
+    "https://example.com/team-instructions.md",
+  ],
+}
 ```
 
 {% callout type="info" title="URL-Based Instructions" %}
@@ -121,7 +124,7 @@ For instructions that apply across all your projects, place an `AGENTS.md` file 
 - **Kilo:** `~/.config/kilo/AGENTS.md`
 - **Claude-compatible:** `~/.claude/CLAUDE.md`, until [Claude Code Migration](/docs/getting-started/settings#claude-code-migration) has been attempted. Migration ends this global fallback; project-level `CLAUDE.md` files keep working.
 
-Project-level instructions are loaded before global instructions and apply to every session.
+Global instructions are loaded before project-level instructions and apply to every session.
 
 ### Per-Directory Instructions
 
