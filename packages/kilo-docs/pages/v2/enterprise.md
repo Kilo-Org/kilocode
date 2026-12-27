@@ -8,7 +8,7 @@ noindex: true
 
 Kilo v2 gives security and platform teams two complementary control planes:
 
-1. **Machine-level managed configuration:** Deploy settings via OS system paths or MDM. Managed settings take precedence over user and repository settings for ordinary configuration. Policy rules (`experimental.policies`) currently load only from global and project v2 config sources, not from managed system config, MDM preferences, environment config, or remote config; a higher-authority global policy wins over project policy.
+1. **Machine-level managed configuration:** Deploy settings via OS system paths or MDM. Managed settings take precedence over user and repository settings for ordinary configuration. Policy rules (`experimental.policies`) currently load only from global and project v2 config sources, not from managed system config, MDM preferences, environment config outside the global directory (`KILO_CONFIG`, `KILO_CONFIG_CONTENT`), or remote config; a higher-authority global policy wins over project policy.
 2. **Kilo Cloud Enterprise governance:** Centralized [SSO](/docs/collaborate/enterprise/sso), [Sub-organizations](/docs/collaborate/enterprise/sub-organizations), [Groups](/docs/collaborate/enterprise/groups), [Model Access Controls](/docs/collaborate/enterprise/model-access-controls), and [Audit Logs](/docs/collaborate/enterprise/audit-logs).
 
 ## Managed configuration locations
@@ -45,7 +45,7 @@ Within one file, the **last matching statement wins** (put broad `deny` rules fi
 1. Global config `~/.config/kilo/kilo.json(c)` (highest)
 2. Project `kilo.json(c)` and `.kilo/kilo.json(c)` (lowest)
 
-Managed system config, macOS MDM preferences, environment-based config (`KILO_CONFIG`, `KILO_CONFIG_DIR`, `KILO_CONFIG_CONTENT`), and connected integration or well-known remote config are not currently evaluated as policy sources. They can still supply ordinary settings according to the configuration precedence in [Configuration](/docs/v2/config#file-locations-and-precedence).
+Managed system config, macOS MDM preferences, environment-based config (`KILO_CONFIG`, `KILO_CONFIG_CONTENT`), and connected integration or well-known remote config are not currently evaluated as policy sources. `KILO_CONFIG_DIR` instead selects the global config directory, so policies in `$KILO_CONFIG_DIR/kilo.json(c)` are evaluated as part of the global (highest-authority) policy source. Other settings from these sources still follow the configuration precedence in [Configuration](/docs/v2/config#file-locations-and-precedence).
 
 Separately, signed-in Kilo Cloud organization policies are enforced directly at the permission and provider boundary (failing closed when unverifiable) and cannot be relaxed by user or project configuration.
 
