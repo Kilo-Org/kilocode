@@ -50,9 +50,9 @@ export const Model = Schema.Struct({
   ),
   limit: Schema.optional(
     Schema.Struct({
-      context: Schema.Finite,
+      context: Schema.optional(Schema.Finite), // kilocode_change - allow partial limit overrides
       input: Schema.optional(Schema.Finite),
-      output: Schema.Finite,
+      output: Schema.optional(Schema.Finite), // kilocode_change - allow partial limit overrides
     }),
   ),
   modalities: Schema.optional(

@@ -97,6 +97,28 @@ describe("Config", () => {
     }),
   )
 
+  // kilocode_change start - preserve catalog defaults for omitted limit overrides
+  it.effect("migrates partial v1 model limits without filling in omitted limits", () =>
+    Effect.sync(() => {
+      const info = Schema.decodeUnknownSync(ConfigV1.Info)({
+        provider: {
+          custom: {
+            models: {
+              contextOnly: { limit: { context: 131072 } },
+              outputOnly: { limit: { output: 0 } },
+            },
+          },
+        },
+      })
+      const migrated = Schema.decodeUnknownSync(Config.Info)(ConfigMigrateV1.migrate(info))
+      const models = migrated.providers?.custom?.models
+
+      expect({ ...models?.contextOnly?.limit }).toStrictEqual({ context: 131072 })
+      expect({ ...models?.outputOnly?.limit }).toStrictEqual({ output: 0 })
+    }),
+  )
+  // kilocode_change end
+
   it.effect("migrates v1 provider setup options into AISDK settings", () =>
     Effect.sync(() => {
       const migrated = ConfigMigrateV1.migrate({
