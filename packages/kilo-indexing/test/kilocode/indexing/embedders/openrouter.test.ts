@@ -236,6 +236,23 @@ describe("OpenRouterEmbedder", () => {
       })
     })
 
+    test("should send input_type document for Perplexity v2 models", async () => {
+      const model = "perplexity/pplx-embed-v2-context-0.6b"
+      const embedderWithModel = new OpenRouterEmbedder(mockApiKey, model, undefined, undefined, 1024)
+      mockEmbeddingsCreate.mockResolvedValue({
+        data: [{ embedding: [0.25, 0.5] }],
+        usage: { prompt_tokens: 5, total_tokens: 5 },
+      })
+      await embedderWithModel.createEmbeddings(["test"])
+      expect(mockEmbeddingsCreate).toHaveBeenCalledWith({
+        input: ["test"],
+        model,
+        encoding_format: "float",
+        dimensions: 1024,
+        input_type: "document",
+      })
+    })
+
     test("should not include provider routing when specificProvider is default", async () => {
       const embedderWithDefaultProvider = new OpenRouterEmbedder(
         mockApiKey,
@@ -411,6 +428,30 @@ describe("OpenRouterEmbedder", () => {
           model: defaultModel,
           encoding_format: "float",
           dimensions: 1024,
+        },
+        {
+          timeout: REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,
+          maxRetries: REMOTE_EMBEDDER_VALIDATION_MAX_RETRIES,
+        },
+      )
+    })
+
+    test("should send input_type document when validating Perplexity v2 models", async () => {
+      const model = "perplexity/pplx-embed-v2-context-9b"
+      const embedderWithModel = new OpenRouterEmbedder(mockApiKey, model, undefined, undefined, 1024)
+      mockEmbeddingsCreate.mockResolvedValue({
+        data: [{ embedding: [0.25, 0.5] }],
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      })
+      const result = await embedderWithModel.validateConfiguration()
+      expect(result.valid).toBe(true)
+      expect(mockEmbeddingsCreate).toHaveBeenCalledWith(
+        {
+          input: ["test"],
+          model,
+          encoding_format: "float",
+          dimensions: 1024,
+          input_type: "document",
         },
         {
           timeout: REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,

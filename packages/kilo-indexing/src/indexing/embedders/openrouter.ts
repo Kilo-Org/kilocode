@@ -26,6 +26,15 @@ const log = Log.create({ service: "embedder-openrouter" })
 // Default provider name when no specific provider is selected
 export const OPENROUTER_DEFAULT_PROVIDER_NAME = "[default]"
 
+// Perplexity v2 embedding models on OpenRouter reject requests without an
+// explicit input_type ("query" for search, "document" for content to index).
+// The embedder interface has no query/document distinction (Voyage likewise
+// always sends "document"), so send "document" for those models only; other
+// OpenRouter models keep the previous request shape.
+function openRouterInputType(model: string): "document" | undefined {
+  return /^perplexity\/pplx-embed-v2(?:-|$)/i.test(model) ? "document" : undefined
+}
+
 interface EmbeddingItem {
   embedding: string | number[]
   [key: string]: any
@@ -149,6 +158,11 @@ export class OpenRouterEmbedder implements IEmbedder {
           requestParams.dimensions = this.dimensions
         }
 
+        const inputType = openRouterInputType(model)
+        if (inputType) {
+          requestParams.input_type = inputType
+        }
+
         // Add provider routing if a specific provider is set
         if (this.specificProvider) {
           requestParams.provider = {
@@ -232,6 +246,11 @@ export class OpenRouterEmbedder implements IEmbedder {
 
         if (this.dimensions !== undefined) {
           requestParams.dimensions = this.dimensions
+        }
+
+        const inputType = openRouterInputType(modelToUse)
+        if (inputType) {
+          requestParams.input_type = inputType
         }
 
         // Add provider routing if a specific provider is set
