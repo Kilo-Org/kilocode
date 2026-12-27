@@ -33,7 +33,7 @@ For ordinary settings, later sources override earlier ones. The local sources ar
 
 Within each project pass, a linked git worktree also reads the corresponding directories in the primary checkout as lower-priority defaults.
 
-Connected integrations can supply settings below the global directory. For `experimental.policies`, broader authority wins so user and project files cannot relax managed denials. See [policy evaluation order](/docs/v2/enterprise#policy-evaluation-order).
+Connected integrations can supply settings below the global directory. For `experimental.policies`, Kilo currently loads rules from global and project v2 config sources only, with global policy overriding project policy so a project cannot relax a global denial. Managed system config, MDM preferences, environment config, and remote config are not currently evaluated as policy sources. See [policy evaluation order](/docs/v2/enterprise#policy-evaluation-order).
 
 Strings in `kilo.json(c)` support `{env:NAME}` and `{file:path}` substitution. Trusted config sources, such as global user config and explicitly set paths, resolve both. Project config is untrusted: it rejects `{env:NAME}`, allows `{file:path}` reads only inside the project root, and skips a config file with a rejected reference. Kilo reloads changes when you save.
 
