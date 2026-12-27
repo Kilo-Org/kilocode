@@ -42,10 +42,10 @@ In Kilo v2, **`policies`** and **`permissions`** serve different roles:
 
 Within one file, the **last matching statement wins** (put broad `deny` rules first, then specific `allow` exceptions). Currently, Kilo loads `experimental.policies` from only two config sources, with higher authority overriding lower authority:
 
-1. Global config `~/.config/kilo/kilo.json(c)` (highest)
+1. Global config `~/.config/kilo/kilo.json(c)`, or the directory set in `KILO_CONFIG_DIR` when that variable is set (highest)
 2. Project `kilo.json(c)` and `.kilo/kilo.json(c)` (lowest)
 
-Managed system config, macOS MDM preferences, environment-based config (`KILO_CONFIG`, `KILO_CONFIG_CONTENT`), and connected integration or well-known remote config are not currently evaluated as policy sources. `KILO_CONFIG_DIR` instead selects the global config directory, so policies in `$KILO_CONFIG_DIR/kilo.json(c)` are evaluated as part of the global (highest-authority) policy source. Other settings from these sources still follow the configuration precedence in [Configuration](/docs/v2/config#file-locations-and-precedence).
+Managed system config, macOS MDM preferences, environment-based config (`KILO_CONFIG`, `KILO_CONFIG_CONTENT`), and connected integration or well-known remote config are not currently evaluated as policy sources. `KILO_CONFIG_DIR` replaces the global config directory for all configuration sources, including `experimental.policies` and file-based definitions, so policies in `$KILO_CONFIG_DIR/kilo.json(c)` are evaluated as the global (highest-authority) policy source while `~/.config/kilo/kilo.json(c)` is not read. Other settings from these sources still follow the configuration precedence in [Configuration](/docs/v2/config#file-locations-and-precedence).
 
 Separately, signed-in Kilo Cloud organization policies are enforced directly at the permission and provider boundary (failing closed when unverifiable) and cannot be relaxed by user or project configuration.
 

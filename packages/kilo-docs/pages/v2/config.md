@@ -17,29 +17,28 @@ Existing supported v1 keys in `kilo.json(c)` continue to load automatically with
 
 ## File locations and precedence
 
-Kilo reads JSON or JSONC (JSONC supports comments and trailing commas). For ordinary settings, `kilo.jsonc` wins over `kilo.json` in global and project directory roots. Inside `.kilo/`, in `KILO_CONFIG_DIR`, and in the managed system directory, `kilo.json` wins over `kilo.jsonc`.
+Kilo reads JSON or JSONC (JSONC supports comments and trailing commas). For ordinary settings, `kilo.jsonc` wins over `kilo.json` in global and project directory roots. Inside `.kilo/` and in the managed system directory, `kilo.json` wins over `kilo.jsonc`.
 
 For ordinary settings, later sources override earlier ones. The local sources are listed from lowest to highest precedence:
 
 | Precedence | Scope | Path |
 |---|---|---|
-| 1 (lowest) | Global directory | `~/.config/kilo/kilo.json(c)` (or `$XDG_CONFIG_HOME/kilo/`) |
+| 1 (lowest) | Global directory | `~/.config/kilo/kilo.json(c)` (or `$XDG_CONFIG_HOME/kilo/`), or the directory set in `KILO_CONFIG_DIR` when that variable is set |
 | 2 | Explicit config file | Path set in `KILO_CONFIG` |
 | 3 | Project directories | Current directory and each ancestor up to the git worktree root (or filesystem root outside git). All direct `kilo.json(c)` files load farthest-to-nearest first, then all `.kilo/kilo.json(c)` files farthest-to-nearest (so `.kilo/` overrides direct files, and nearer files win within each pass). |
-| 4 | Additional directory | `KILO_CONFIG_DIR`. Kilo reads config files and definitions here even when project config is disabled. |
-| 5 | Inline JSON | `KILO_CONFIG_CONTENT` |
-| 6 | Managed system config | `/etc/kilo/kilo.json(c)` (Linux), `/Library/Application Support/kilo/kilo.json(c)` (macOS), `%ProgramData%\kilo\kilo.json(c)` (Windows) |
-| 7 (highest) | macOS MDM preferences | `/Library/Managed Preferences/[<user>/]ai.opencode.managed.plist` |
+| 4 | Inline JSON | `KILO_CONFIG_CONTENT` |
+| 5 | Managed system config | `/etc/kilo/kilo.json(c)` (Linux), `/Library/Application Support/kilo/kilo.json(c)` (macOS), `%ProgramData%\kilo\kilo.json(c)` (Windows) |
+| 6 (highest) | macOS MDM preferences | `/Library/Managed Preferences/[<user>/]ai.opencode.managed.plist` |
 
 Within each project pass, a linked git worktree also reads the corresponding directories in the primary checkout as lower-priority defaults.
 
-Connected integrations can supply settings below the global directory. For `experimental.policies`, Kilo currently loads rules from global and project v2 config sources only, with global policy overriding project policy so a project cannot relax a global denial. Managed system config, MDM preferences, environment-based config outside the global directory (`KILO_CONFIG`, `KILO_CONFIG_CONTENT`), and remote config are not currently evaluated as policy sources. `KILO_CONFIG_DIR` selects the global config directory, so policies in `$KILO_CONFIG_DIR/kilo.json(c)` are evaluated with global (highest) authority. See [policy evaluation order](/docs/v2/enterprise#policy-evaluation-order).
+Connected integrations can supply settings below the global directory. For `experimental.policies`, Kilo currently loads rules from global and project v2 config sources only, with global policy overriding project policy so a project cannot relax a global denial. Managed system config, MDM preferences, environment-based config outside the global directory (`KILO_CONFIG`, `KILO_CONFIG_CONTENT`), and remote config are not currently evaluated as policy sources. `KILO_CONFIG_DIR` replaces the global config directory for all configuration sources, including policies and file-based definitions, so policies in `$KILO_CONFIG_DIR/kilo.json(c)` are evaluated as the global (highest-authority) policy source while `~/.config/kilo/kilo.json(c)` is not read. See [policy evaluation order](/docs/v2/enterprise#policy-evaluation-order).
 
 Strings in `kilo.json(c)` support `{env:NAME}` and `{file:path}` substitution. Trusted config sources, such as global user config and explicitly set paths, resolve both. Project config is untrusted: it rejects `{env:NAME}`, allows `{file:path}` reads only inside the project root, and skips a config file with a rejected reference. Kilo reloads changes when you save.
 
 ## Config directories
 
-Kilo scans the global directory, each discovered project `.kilo/` directory, and `KILO_CONFIG_DIR` for file-based definitions:
+Kilo scans the global directory (`KILO_CONFIG_DIR` when set, otherwise `~/.config/kilo/` or `$XDG_CONFIG_HOME/kilo/`) and each discovered project `.kilo/` directory for file-based definitions:
 
 | Content | Path pattern |
 |---|---|
@@ -182,10 +181,10 @@ Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; ed
 | Variable | Effect |
 |---|---|
 | `KILO_CONFIG` | Path to an additional config file. |
-| `KILO_CONFIG_DIR` | Adds a config directory after project config; the global directory stays in place. |
+| `KILO_CONFIG_DIR` | Sets the global `kilo.json(c)` directory, replacing `~/.config/kilo/` (or `$XDG_CONFIG_HOME/kilo/`). The directory is read for all configuration sources, including `experimental.policies` and file-based definitions, even when project config is disabled. |
 | `KILO_TUI_CONFIG` | Path to an additional `tui.json(c)` file loaded after the global terminal config. |
 | `KILO_DB` | Selects a SQLite session database. Kilo refuses a custom path to an unconverted v1 store. |
-| `KILO_CONFIG_CONTENT` | Inline JSON config applied after project config and `KILO_CONFIG_DIR`, before managed settings. |
+| `KILO_CONFIG_CONTENT` | Inline JSON config applied after project config, before managed settings. |
 | `KILO_DISABLE_PROJECT_CONFIG` | Skips project config files and `.kilo/` directories. |
 | `KILO_DISABLE_CLAUDE_CODE` | Disables `CLAUDE.md` and `.claude/skills/` discovery (`KILO_DISABLE_CLAUDE_CODE_PROMPT` and `KILO_DISABLE_CLAUDE_CODE_SKILLS` control each individually). |
 | `KILO_DISABLE_AUTOUPDATE` | Disables CLI auto-updates. |
