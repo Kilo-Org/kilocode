@@ -49,6 +49,61 @@ function markdown(dir: string): string[] {
 }
 
 const files = [...markdown(pages), path.join(root, "STYLE_GUIDE.md")]
+const customizeFiles = markdown(path.join(pages, "customize"))
+
+function headingsIn(content: string): { line: number; slug: string }[] {
+  const headings: { line: number; slug: string }[] = []
+  let fence: string | null = null
+
+  content.split("\n").forEach((line, index) => {
+    const trimmed = line.trim()
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0]
+      if (!fence) fence = marker
+      else if (fence === marker) fence = null
+      return
+    }
+    if (fence) return
+
+    const match = line.match(/^#{1,6}\s+(.*)$/)
+    if (!match) return
+
+    const text = match[1].trim()
+    let slug: string
+    const explicit = text.match(/\{%\s*#([a-z0-9-]+)\s*%\}/i)
+    if (explicit) {
+      slug = explicit[1].toLowerCase()
+    } else {
+      slug = text
+        .replace(/`/g, "")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/[?/]/g, "")
+        .replace(/\s+/g, "-")
+        .toLowerCase()
+    }
+
+    headings.push({ line: index + 1, slug })
+  })
+
+  return headings
+}
+
+function tabGroupsIn(content: string): { label: string; body: string }[][] {
+  const groups: { label: string; body: string }[][] = []
+
+  for (const groupMatch of content.matchAll(/\{%\s*tabs\s*%\}([\s\S]*?)\{%\s*\/tabs\s*%\}/g)) {
+    const tabs: { label: string; body: string }[] = []
+    for (const tabMatch of groupMatch[1].matchAll(
+      /\{%\s*tab\s+label="([^"]+)"\s*%\}([\s\S]*?)\{%\s*\/tab\s*%\}/g,
+    )) {
+      tabs.push({ label: tabMatch[1], body: tabMatch[2].trim() })
+    }
+    groups.push(tabs)
+  }
+
+  return groups
+}
 
 describe("active documentation integrity", () => {
   it("contains no legacy platform metadata or tab labels", () => {
@@ -86,6 +141,64 @@ describe("active documentation integrity", () => {
       const content = fs.readFileSync(file, "utf8")
       return content.includes('partial file="deploy-eol.md"') ? [path.relative(root, file)] : []
     })
+
+    expect(violations).toEqual([])
+  })
+
+  it("does not duplicate heading slugs within customize pages", () => {
+    const violations: string[] = []
+
+    for (const file of customizeFiles) {
+      const seen = new Map<string, number>()
+      for (const heading of headingsIn(fs.readFileSync(file, "utf8"))) {
+        const first = seen.get(heading.slug)
+        if (first !== undefined) {
+          violations.push(
+            `${path.relative(root, file)}:${heading.line} duplicates heading slug #${heading.slug} from line ${first}`,
+          )
+        } else {
+          seen.set(heading.slug, heading.line)
+        }
+      }
+    }
+
+    expect(violations).toEqual([])
+  })
+
+  it("does not duplicate shared content across tabs in customize pages", () => {
+    const violations: string[] = []
+
+    for (const file of customizeFiles) {
+      const content = fs.readFileSync(file, "utf8")
+      tabGroupsIn(content).forEach((tabs, groupIndex) => {
+        const seenBodies = new Map<string, string>()
+        const seenBlocks = new Map<string, string>()
+        for (const tab of tabs) {
+          const body = tab.body.replace(/\s+/g, " ")
+          const duplicateBody = seenBodies.get(body)
+          if (duplicateBody !== undefined) {
+            violations.push(
+              `${path.relative(root, file)} tab group ${groupIndex + 1} repeats the ${duplicateBody} tab body in the ${tab.label} tab`,
+            )
+          } else {
+            seenBodies.set(body, tab.label)
+          }
+
+          for (const block of tab.body.split(/\n\s*\n/)) {
+            const normalized = block.trim().replace(/\s+/g, " ")
+            if (normalized.length < 40 || normalized.startsWith("{%")) continue
+            const duplicateBlock = seenBlocks.get(normalized)
+            if (duplicateBlock !== undefined && duplicateBlock !== tab.label) {
+              violations.push(
+                `${path.relative(root, file)} tab group ${groupIndex + 1} repeats shared content from the ${duplicateBlock} tab in the ${tab.label} tab`,
+              )
+            } else {
+              seenBlocks.set(normalized, tab.label)
+            }
+          }
+        }
+      })
+    }
 
     expect(violations).toEqual([])
   })
