@@ -47,11 +47,11 @@ describe("security reviews documentation", () => {
     )
   })
 
-  it("documents audit report access in setup-only states without redirecting", () => {
+  it("documents audit report access before setup is complete without redirecting", () => {
     expect(securityReviews).toContain(
-      "remains accessible in setup-only states without redirecting to Settings",
+      "remains accessible before GitHub integration and initial Security Agent setup are complete, without redirecting to Settings",
     )
-    expect(securityReviews).toContain("Setup required")
+    expect(securityReviews).toContain("**Setup required**")
     expect(securityReviews).not.toContain("Setup-only states redirect to Settings")
   })
 })

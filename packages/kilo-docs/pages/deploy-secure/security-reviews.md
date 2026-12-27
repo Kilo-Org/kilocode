@@ -233,7 +233,7 @@ Auto Remediation applies to future findings after their analysis completes. If I
 
 You can retry an attempt that failed, was blocked or cancelled, or ended with no changes needed, provided the finding still passes the safety gates and no PR has opened.
 
-You can cancel a queued or running attempt. Cancellation is best effort. If Cloud Agent opens a verified PR before cancellation completes, Security Agent shows the status as PR opened.
+You can cancel a queued or in-progress attempt. Cancellation is best effort. If Cloud Agent opens a verified PR before cancellation completes, Security Agent shows the status as PR opened.
 
 ## Configure Security Agent
 
@@ -464,7 +464,7 @@ Personal audit reports are available to the owning user.
 
 Organization audit reports are available to organization owners, admins, billing managers, and Kilo platform admins. Under current route permissions, organization members who are not owners, admins, or billing managers can use other Security Agent surfaces but cannot access organization audit reports.
 
-Security Agent does not need to be enabled to view an existing report. The report page remains accessible in setup-only states without redirecting to Settings, so you can review any recorded historical activity. The Audit report link stays visible in Security Agent navigation and is annotated Setup required until setup is complete.
+Security Agent does not need to be enabled to view an existing report. The report page remains accessible before GitHub integration and initial Security Agent setup are complete, without redirecting to Settings, so you can review any recorded historical activity. The Audit report link stays visible in Security Agent navigation and is annotated **Setup required** until setup is complete.
 
 ## Clear orphaned findings
 
