@@ -85,6 +85,36 @@ Then set your default model:
 {% /tab %}
 {% /tabs %}
 
+## Vertex (Anthropic)
+
+Kilo also ships a separate `google-vertex-anthropic` provider for Claude models on Vertex AI (provider label **Vertex (Anthropic)**). It uses its own provider ID and model prefix:
+
+```jsonc
+{
+  "model": "google-vertex-anthropic/claude-sonnet-4-6@default",
+}
+```
+
+Configure it under `provider.google-vertex-anthropic` in `kilo.json`:
+
+```jsonc
+{
+  "provider": {
+    "google-vertex-anthropic": {
+      "options": { "project": "your-project-id", "location": "global" },
+    },
+  },
+}
+```
+
+This provider authenticates with Google Application Default Credentials (ADC); it does not read service-account JSON stored by the VS Code Google Vertex AI connection form, which applies to `google-vertex`. Follow the CLI ADC setup above before selecting this provider.
+
+Its configuration differences from `google-vertex`:
+
+- **Project:** `options.project` overrides `GOOGLE_CLOUD_PROJECT`, then `GCP_PROJECT`, then `GCLOUD_PROJECT`. Unlike `google-vertex`, it does not read `GOOGLE_VERTEX_PROJECT`.
+- **Location:** `options.location` overrides `GOOGLE_CLOUD_LOCATION`, then `VERTEX_LOCATION`. Unlike `google-vertex`, it does not read `GOOGLE_VERTEX_LOCATION`.
+- **Default location:** `global` instead of `us-central1`.
+
 ## Tips and Notes
 
 - **Permissions:** Ensure your Google Cloud account has the necessary permissions to access Vertex AI and the specific models you want to use.
