@@ -54,6 +54,8 @@ Enable these opt-in tools with `KILO_EXPERIMENTAL_SCOUT` or `KILO_EXPERIMENTAL`.
 - `repo_clone` - Clones or refreshes a git repository into Kilo's managed cache and returns the local path for further inspection
 - `repo_overview` - Summarizes a cloned repository or local directory, including detected ecosystems, dependency files, package manager, likely entrypoints, and a compact structure tree
 
+`repo_clone` and `repo_overview` are denied by default for primary agents and allowed only for the `scout` subagent unless explicitly permitted.
+
 ### Edit Tools
 
 These tools help Kilo Code make changes to your code:
