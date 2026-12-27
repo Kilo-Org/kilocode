@@ -20,4 +20,38 @@ describe("security reviews documentation", () => {
     expect(outcomeRow).toContain("All outcomes (default)")
     expect(outcomeRow).toContain("Analyzing")
   })
+
+  it("documents 10 findings per page", () => {
+    expect(securityReviews).toContain("displays 10 findings per page")
+    expect(securityReviews).not.toContain("displays 20 findings per page")
+  })
+
+  it("documents all live remediation status labels", () => {
+    const remediationRow = (label: string) =>
+      securityReviews.match(new RegExp(`^\\| ${label} \\|.*$`, "m"))?.[0] ??
+      ""
+
+    expect(remediationRow("In progress")).toContain("Cloud Agent is working")
+    expect(remediationRow("Draft PR opened")).toContain("draft remediation PR")
+    expect(securityReviews).not.toMatch(/^\| Running \|/m)
+  })
+
+  it("documents Require approval before auto-remediation defaulting to On", () => {
+    const approvalRow =
+      securityReviews.match(
+        /^\| Require approval before auto-remediation \|.*$/m,
+      )?.[0] ?? ""
+
+    expect(approvalRow).toContain(
+      "| Require approval before auto-remediation | On |",
+    )
+  })
+
+  it("documents audit report access in setup-only states without redirecting", () => {
+    expect(securityReviews).toContain(
+      "remains accessible in setup-only states without redirecting to Settings",
+    )
+    expect(securityReviews).toContain("Setup required")
+    expect(securityReviews).not.toContain("Setup-only states redirect to Settings")
+  })
 })
