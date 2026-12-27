@@ -6,14 +6,14 @@ sidebar_label: Ollama
 
 # Using Ollama With Kilo Code
 
-Kilo Code supports running models locally using Ollama. This provides privacy, offline access, and potentially lower costs, but requires more setup and a powerful computer.
+Kilo Code supports running models locally using Ollama. This provides privacy, offline access, and potentially lower costs, but requires more setup and a powerful computer. Local Ollama is not a built-in provider, so you configure it as a custom OpenAI-compatible provider with an explicit model list and your local base URL.
 
 **Website:** [https://ollama.com/](https://ollama.com/)
 
 {% callout type="info" title="Local Ollama vs. Ollama Cloud" %}
-Use the **Ollama** provider for a local Ollama daemon started with `ollama serve`. Local models use the `ollama/<model_name>` format, for example `ollama/qwen3-coder:30b`, and connect to your local base URL.
+**Local Ollama** is not included in Kilo's built-in provider catalog. Configure a custom provider with the provider ID `ollama` and the OpenAI-compatible API to use a local Ollama daemon started with `ollama serve`. The provider needs an explicit `models` entry and connects to `http://127.0.0.1:11434/v1`. This keeps the `ollama/<model_name>` format, for example `ollama/qwen3-coder:30b`.
 
-**Ollama Cloud** appears in Kilo Gateway and BYOK flows. It is a hosted provider path and does not connect to `http://127.0.0.1:11434`.
+**Ollama Cloud** is a separate hosted provider (`ollama-cloud`) available through Kilo Gateway and BYOK flows. It does not connect to `http://127.0.0.1:11434`.
 {% /callout %}
 
 <!-- <image src="/docs/img/providers/ollama-devstral-snake.png" alt="Vibe coding a Snake game using devstral" width="500" />
@@ -86,13 +86,25 @@ Two settings are involved:
 
 ### Configure the Timeout
 
-By default, API requests time out after 5 minutes. Local models can be slow, so if you hit this timeout, increase it with `provider.ollama.options.timeout` in your `kilo.json` config file. The value is in milliseconds, or use `false` to disable the timeout:
+By default, API requests time out after 5 minutes. Local models can be slow, so if you hit this timeout, increase it with `provider.ollama.options.timeout` in your `kilo.json` config file. The value is in milliseconds, or use `false` to disable the timeout. Add the option to your custom Ollama provider configuration:
 
 ```jsonc
 {
   "provider": {
     "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "models": {
+        "qwen3-coder:30b": {
+          "name": "Qwen3 Coder 30B",
+          "tool_call": true,
+          "limit": {
+            "context": 32768,
+            "output": 8192,
+          },
+        },
+      },
       "options": {
+        "baseURL": "http://127.0.0.1:11434/v1",
         "timeout": 600000,
       },
     },
@@ -105,16 +117,25 @@ By default, API requests time out after 5 minutes. Local models can be slow, so 
 {% tabs %}
 {% tab label="VSCode" %}
 
-Open **Settings** (gear icon) and go to the **Providers** tab to add Ollama. No API key is needed since Ollama runs locally. You can configure the base URL if Ollama is running on a different host.
+Local Ollama is not in the built-in provider list, so add it as a custom provider instead of selecting a catalog entry:
 
-The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
+1. Open **Settings** (gear icon) and go to the **Providers** tab.
+2. Scroll to the bottom and click **Custom provider**.
+3. Set **Provider ID** to `ollama` and **Display name** to Ollama.
+4. Select **OpenAI Compatible** as the **Provider API**.
+5. Set **Base URL** to `http://127.0.0.1:11434/v1`, changing the host if Ollama runs elsewhere.
+6. Leave **API key** empty or enter any non-empty value since local Ollama does not require one.
+7. Add at least one model, for example `qwen3-coder:30b`. The model ID must match the name Ollama serves.
+8. Click **Submit** to save.
+
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. For token limits, timeout, and further models, edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
 
-Ollama runs locally, so no API key is needed. Configure the base URL if Ollama is running on a different host:
+Local Ollama is not in the built-in provider catalog, so define a custom provider with the ID `ollama` in your config file. You must define at least one model under `provider.ollama.models`; without a `models` entry, Kilo has no selectable models for the provider. No API key is needed since Ollama runs locally.
 
-Use `ollama/<model_name>` for the selected model. If you see `ollama-cloud/...`, you are using the hosted Kilo Gateway/BYOK provider instead of your local Ollama server.
+Use `ollama/<model_name>` for the selected model. If you see `ollama-cloud/...`, you are using the hosted provider instead of your local Ollama server.
 
 **Config file** (`~/.config/kilo/kilo.json` or `./kilo.json`):
 
@@ -122,6 +143,17 @@ Use `ollama/<model_name>` for the selected model. If you see `ollama-cloud/...`,
 {
   "provider": {
     "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "models": {
+        "qwen3-coder:30b": {
+          "name": "Qwen3 Coder 30B",
+          "tool_call": true,
+          "limit": {
+            "context": 32768,
+            "output": 8192,
+          },
+        },
+      },
       "options": {
         "baseURL": "http://127.0.0.1:11434/v1",
       },
@@ -143,13 +175,14 @@ Then set your default model:
 
 ## Using Custom or Unlisted Models
 
-If your Ollama model doesn't appear in the Kilo model picker, register it as a custom model in your config file:
+To add another Ollama model, add an entry under `provider.ollama.models` whose key matches the model name Ollama serves. For example:
 
 ```jsonc
 {
   "model": "ollama/my-finetune:latest",
   "provider": {
     "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
       "models": {
         "my-finetune:latest": {
           "name": "My Fine-tuned Model",
@@ -159,6 +192,9 @@ If your Ollama model doesn't appear in the Kilo model picker, register it as a c
             "output": 8192,
           },
         },
+      },
+      "options": {
+        "baseURL": "http://127.0.0.1:11434/v1",
       },
     },
   },
