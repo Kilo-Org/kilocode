@@ -66,7 +66,7 @@ Depth increases when AI touches multiple stages of the same task. Each handoff r
 3. **Review** — Use Code Reviews to critique it
 
 {% callout type="tip" %}
-Linking coding → review → deploy actions significantly boosts your Depth score.
+Chaining coding, Cloud Agent, and Reviewer Agent sessions significantly boosts your Depth score.
 {% /callout %}
 
 ### Give AI Better Context
