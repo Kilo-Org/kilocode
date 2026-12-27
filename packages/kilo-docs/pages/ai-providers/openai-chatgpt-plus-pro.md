@@ -32,7 +32,7 @@ Connect your subscription in the BYOK section to use it for supported model requ
 
 1. Sign in to Kilo and select the personal account or organization where you want to use the subscription.
 2. Open the [Bring Your Own Key (BYOK) page](https://app.kilo.ai/byok).
-3. Find **OpenAI (ChatGPT subscription)** and choose **Sign in with ChatGPT**. Do not enter an API key in the OpenAI API-key section; that uses pay-as-you-go token pricing instead of your subscription.
+3. Find **Your ChatGPT subscription** and choose **Sign in with ChatGPT**. Do not enter an API key in the OpenAI API-key section; that uses pay-as-you-go token pricing instead of your subscription.
 4. Sign in to the OpenAI account you want to use and approve the subscription permissions. This approval is separate from permission to sign in to Kilo.
 5. Return to BYOK and confirm that the card shows **Connected** and the expected account next to **Connected as**.
 
@@ -42,7 +42,7 @@ Connect in the same account context where you will run your tasks:
 
 - **Personal account:** The connection applies to your personal Kilo usage. It does not carry over to organization requests.
 - **Organization:** Each member can connect their own ChatGPT account for their own usage in that organization. Connecting yours does not share it with every member.
-- **Organization shared services:** Owners and admins can use **OpenAI (ChatGPT) for shared services** and choose **Connect an OpenAI account**. This connection is for eligible automation requests, such as Code Reviews or the Slack bot, rather than every member's chats. It can consume the connected ChatGPT account's allowance.
+- **Organization shared services:** Owners and admins can use **ChatGPT for shared services** and choose **Connect an OpenAI account**. This connection is for eligible automation requests, such as Code Reviews or the Slack bot, rather than every member's chats. It can consume the connected ChatGPT account's allowance.
 
 Connect separately for each organization where you need access. If you connect the same ChatGPT subscription in multiple places, those connections still use the same OpenAI account's allowance; connecting again does not give you a separate quota.
 
@@ -83,7 +83,7 @@ Learn more in OpenAI's help articles:
 
 Sign in with ChatGPT requests appear in Kilo [Usage](https://app.kilo.ai/usage). Cost is **$0** for every request.
 
-Filter **Usage → Provider → `openai-chatgpt`** to isolate those requests and their token totals through Kilo. That filter does not include pay-as-you-go OpenAI API-key requests.
+Filter **Usage → Provider → OpenAI (ChatGPT)** to isolate those requests and their token totals through Kilo. That filter does not include pay-as-you-go OpenAI API-key requests.
 
 ### Manage the connection
 
@@ -154,7 +154,7 @@ The local provider only exposes models in Kilo Code's Codex catalog, not every m
 ## Troubleshooting
 
 **I signed in with ChatGPT, but my subscription is not connected.**
-Kilo account login and subscription authorization are separate. Open BYOK in the correct personal account or organization and connect **OpenAI (ChatGPT subscription)**.
+Kilo account login and subscription authorization are separate. Open BYOK in the correct personal account or organization and connect **Your ChatGPT subscription**.
 
 **My personal connection does not work in an organization.**
 Switch to that organization and connect your ChatGPT account on its BYOK page. Your personal connection is not reused for organization traffic.
