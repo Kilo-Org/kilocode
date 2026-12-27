@@ -52,7 +52,7 @@ A funded personal account running a free model still gets 3 concurrent reviews.
 |---|---|
 | Personal account, credit balance of $5 or less | 1. Reviews run one at a time. |
 | Personal account, credit balance above $5 | Up to 3 |
-| Organization | Up to 20 |
+| Organization | Up to 50 |
 
 Organization reviews use the organization as the owner. A member's personal balance does not set the organization limit.
 
