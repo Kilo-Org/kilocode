@@ -65,7 +65,7 @@ describe("dashboard organization overview documentation", () => {
     )
     expect(overview).toContain("**Data Collection Policy** (Teams)")
     expect(overview).toContain(
-      "**Providers and models** (eligible plans other than Teams) - Review provider and model access. Owners and Admins can edit; Members and Billing Managers have read-only access.",
+      "**Providers and models** (Enterprise only) - Review provider and model access. Owners and Admins can edit; Members and Billing Managers have read-only access.",
     )
     expect(overview).toContain(
       "**AI Guardrails** (Owners and Admins; appears when AI guardrails are enabled for the organization)",

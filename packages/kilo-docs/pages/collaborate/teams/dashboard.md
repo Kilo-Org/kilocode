@@ -57,7 +57,7 @@ The **Organization** page is your central hub for team management and organizati
 - **Seat Usage** - Shows seats used and your plan's seat allocation. See [Subscriptions and seats](#subscriptions-and-seats).
 - **Sub-organizations** (Owners, Admins, and Billing Managers; parent organizations with sub-organizations) - Open **Manage Sub-Organizations** to manage people, usage, credits, models, and permissions across business units. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
 - **Data Collection Policy** (Teams) - Use the **Data Collection Policy** selector to allow data collection, deny it, or use the extension's setting. See [Data collection controls](/docs/gateway/usage-and-billing#data-collection-controls).
-- **Providers and models** (eligible plans other than Teams) - Review provider and model access. Owners and Admins can edit; Members and Billing Managers have read-only access. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **Providers and models** (Enterprise only) - Review provider and model access. Owners and Admins can edit; Members and Billing Managers have read-only access. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
 - **AI Guardrails** (Owners and Admins; appears when AI guardrails are enabled for the organization) - View and edit AI guardrail settings.
 - **Browser control** - Shows browser access and allowed origins for your organization.
 - **Local session sync** (Owners and Admins; appears when available) - View and edit whether local v2 session history syncs to Kilo Cloud. See [Where your session data lives](/docs/collaborate/sessions-sharing#where-your-session-data-lives).
