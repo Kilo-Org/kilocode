@@ -96,7 +96,7 @@ Use filters and sorting to focus the list:
 |---|---|
 | Repository | All repositories or one repository in Security Agent scope. |
 | Severity | Critical, High, Medium, Low. |
-| Outcome | Not analyzed, Analysis failed, Exploitable, Not exploitable, Safe to dismiss, Needs review, Triage complete, Fixed, Dismissed. |
+| Outcome | All outcomes (default), Not analyzed, Analyzing, Analysis failed, Exploitable, Not exploitable, Safe to dismiss, Needs review, Triage complete, Fixed, Dismissed. |
 | Sort | Severity descending, severity ascending, or SLA due date when SLA tracking is enabled. |
 
 Each row shows severity, title, package, analysis outcome, remediation status, and next action. Common actions include Analyze, Retry, Review, Fix, View PR, Retry fix, Cancel, and View details.
