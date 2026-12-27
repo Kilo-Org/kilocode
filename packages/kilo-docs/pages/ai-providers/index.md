@@ -52,6 +52,7 @@ Route requests through unified APIs with additional features:
 - **[DaoXE](/docs/ai-providers/daoxe)** - Connect multiple model families through one API
 - **[Cloudflare AI Gateway](/docs/ai-providers/cloudflare)** - Route providers through your Cloudflare account
 - **[Eden AI](/docs/ai-providers/edenai)** - EU-based gateway with one key across vendors
+- **[PopNow](/docs/ai-providers/popnow)** - OpenAI-compatible gateway for Claude, GPT, Gemini, DeepSeek, Grok, Kimi, GLM, and Mistral models billed in USD
 
 ## Choosing a Provider
 
