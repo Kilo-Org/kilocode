@@ -100,7 +100,7 @@ class AgentManagerAddActionTest : BasePlatformTestCase() {
         assertEquals(4, children.size)
         assertInstanceOf(children[2], Separator::class.java)
         assertEquals(
-            listOf("Local Worktree Task", "Cloud Task", "New Section"),
+            listOf("Local Worktree Task", "Cloud Task (Beta)", "New Section"),
             children.filterNot { it is Separator }.map { it.templatePresentation.text },
         )
     }

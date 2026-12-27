@@ -1283,7 +1283,7 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test profile dropdown and actions use the standard gap`() {
+    fun `test profile dropdown and gear use the standard gap`() {
         open(profiles = profiles.copy(items = profileItems.mapIndexed { index, item ->
             item.copy(isPersonalDefault = index == 0)
         }))
@@ -1298,7 +1298,27 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             val row = profile().parent
             row.size = row.preferredSize
             row.doLayout()
-            assertEquals(UiStyle.Gap.md(), links.x - (profile().x + profile().width))
+            assertEquals(UiStyle.Gap.xs(), links.x - (profile().x + profile().width))
+        }
+    }
+
+    fun `test environment gear uses the same gap as the profile gear`() {
+        signIn()
+        open(environments = { HostedWorkspaceEnvironmentPageDto(listOf(environment(14, "Build", 4))) })
+        ready()
+
+        edt {
+            val form = repository().parent as JComponent
+            form.size = form.preferredSize
+            layout(form)
+            fun left(component: Component) =
+                javax.swing.SwingUtilities.convertPoint(component, 0, 0, form).x
+            fun right(component: Component) =
+                javax.swing.SwingUtilities.convertPoint(component, component.width, 0, form).x
+            val profileGap = left(manage()) - right(profile())
+            val environmentGap = left(manageEnvironment()) - right(environment())
+            assertEquals("The profile gear must use the standard gap", UiStyle.Gap.xs(), profileGap)
+            assertEquals("The environment gear must use the same gap", profileGap, environmentGap)
         }
     }
 

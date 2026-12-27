@@ -776,11 +776,11 @@ internal class HostedWorkspaceDialog @RequiresEdt constructor(
             addLabeledComponent(additional, repositories.component)
             addLabeledComponent(
                 KiloBundle.message("hosted.workspace.dialog.profile"),
-                BorderLayoutPanel(UiStyle.Gap.md(), 0).addToCenter(profile).addToRight(
+                BorderLayoutPanel(UiStyle.Gap.xs(), 0).addToCenter(profile).addToRight(
                     Stack.horizontal(gap = UiStyle.Gap.pad()).next(useDefault).next(manage),
                 ),
             )
-            val environmentRow = BorderLayoutPanel(UiStyle.Gap.md(), 0)
+            val environmentRow = BorderLayoutPanel(UiStyle.Gap.xs(), 0)
                 .addToCenter(environments.input)
                 .addToRight(manageEnvironment)
             environmentLabel.labelFor = environmentRow
