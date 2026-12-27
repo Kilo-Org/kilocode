@@ -38,7 +38,7 @@ An API key is required for authentication.
 
 ## Supported Models
 
-The Vercel AI Gateway supports a large and growing number of models. Kilo Code lists available models from Kilo's `models.dev` catalog, which Kilo ships and refreshes, rather than fetching them live from the gateway's `/v1/models` endpoint. Only language models are shown.
+The Vercel AI Gateway supports a large and growing number of models. Kilo Code lists available models from Kilo's `models.dev` catalog, which Kilo ships and refreshes, rather than fetching them live from the gateway's `/v1/models` endpoint. The catalog can include non-language models, so check a model's capabilities and choose a language model for chat and coding tasks.
 
 When you do not select a model, Kilo chooses a default from the provider's available catalog models. Set `model` explicitly if you need a specific model.
 
