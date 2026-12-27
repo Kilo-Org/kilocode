@@ -37,6 +37,11 @@ The mobile app lets you:
 - See sandbox compute cost in session totals and open sandbox previews — see [Session cost and model details](#session-cost-and-model-details) and [Sandbox previews and triggers](#sandbox-previews-and-triggers).
 - Manage an organization — billing, audit log, settings areas, and creation — see [Organization management](#organization-management).
 - Configure automated code reviews and review memory — see [Code reviewer settings](#code-reviewer-settings).
+- Connect to SSH hosts with saved keys, snippets, SFTP, port forwards, and terminals — see [SSH and terminals](#ssh-and-terminals).
+- Read Agent briefs and configure schedules, notifications, and paid AI summaries — see [Agent briefs](#agent-briefs).
+- Review Security Agent findings, dismissals, audit reports, and settings — see [Security Agent](#security-agent).
+- Manage passkeys, device sessions, reports, notification categories, history, and spend alerts — see [Account settings](#account-settings) and [Notifications](#notifications).
+- Chat with a model outside a session from the signed-in Chat tab — see [Chat tab](#chat-tab).
 
 ## App actions
 
@@ -72,6 +77,17 @@ App shortcuts require Android 7.1 (API 25) or later; the Quick Settings tile wor
 The **Agents** tab shows live sessions. Tap **See all** there to search past sessions, filter by platform or project, and change the sort order. **See all** on Home opens the live Agents list instead.
 
 Sessions, pull requests, and security findings from the app also appear in your phone's own search — Spotlight on iOS and AppSearch on Android. Tapping a result opens that item's screen in the app. The index is built only from data the app already has, with no background fetch. Signing out, or switching accounts, removes the previous account's entries from the phone's search even when the index was mid-refresh.
+
+## Agent briefs
+
+Agent briefs summarize recent agent activity, including sessions that need your attention, and are available from the Home tab.
+
+- **Home card** — Home shows the latest brief. Tap it to open the brief, or dismiss the card to clear it from Home.
+- **Brief history and detail** — open brief history to see earlier briefs, and tap one to read its full detail.
+- **Retention** — briefs are kept for 30 days, and older briefs are removed automatically.
+- **Schedules, windows, and contexts** — create schedules for when briefs are generated and delivered, choose a delivery window, and select the context each brief covers. Schedules and notification choices are stored per context, so personal and organization briefs can run at different times.
+- **Notifications** — turn delivery notifications on or off for each schedule and tap a notification to open the brief it describes.
+- **Paid AI summaries** — AI-generated summaries are opt-in and use Kilo credits. Before a summary runs, the app shows its credit cost and expected duration, and generation is bounded by time and spend safeguards so it cannot run indefinitely or exceed its limit.
 
 ## Privacy and telemetry
 
@@ -152,6 +168,20 @@ A Cloud Agent session can also start from a saved cloud environment. The **Cloud
 
 Open an environment to see its build state. The build view shows the state, the failure reason when a build fails, the last published snapshot, and the build logs while a build runs. The available action matches the web: **Build**, **Refresh**, **Cancel**, or the reason it is blocked. Build logs and controls are manager-only, as on the web. This row is separate from the **Environment** row, which selects an agent environment profile.
 
+## SSH and terminals
+
+The mobile app includes an SSH client and terminal workspace for connecting to machines directly, separate from `kilo remote` sessions.
+
+- **Hosts** — add, edit, and delete SSH hosts with their address, port, username, and authentication method. You can also import hosts from your SSH config instead of entering them one by one.
+- **Keys** — add, inspect, and remove the SSH keys stored on your device that authenticate to your hosts.
+- **Known hosts** — the app records host keys when you connect and warns you when a host presents a different key. Review and remove trusted host keys from the known hosts screen.
+- **Snippets** — save commands as snippets and run them in a terminal without retyping them.
+- **Encrypted backups** — export your hosts, keys, snippets, and known hosts to a backup protected by a passphrase, then restore it on another device. Restoring requires the passphrase, and the app does not upload the backup.
+- **SFTP** — browse a host's remote files and transfer files between your phone and the host over SFTP.
+- **Port forwards** — create local or remote port forwards, start and stop them, and see which forwards are active.
+- **Terminals** — open terminals on your device and on connected hosts, and switch between open terminal sessions.
+- **Cloud Agent sandbox terminals** — while a Cloud Agent session is running, open a live terminal in its sandbox to inspect the workspace and run commands alongside the agent.
+
 ## Agent environment profiles
 
 The **Profile** tab lets you browse, create, edit, and delete [agent environment profiles](/docs/code-with-ai/platforms/cloud-agent#agent-environment-profiles) from your phone. Profiles are personal or organization-owned, and you can manage their repository bindings and reorder them with the up and down buttons. Each profile row shows its MCP server count.
@@ -172,6 +202,9 @@ Your account settings live under **Profile > Preferences > Account**:
 
 - **Edit profile** — set the LinkedIn and GitHub links shown on your profile. Your display name comes from your sign-in provider and is not editable here.
 - **Sign-in methods** — view the providers linked to your account, unlink one behind a confirmation, or **Link another provider**, which opens the web connected-accounts page. The server refuses to unlink your last remaining method and shows the reason inline.
+- **Passkeys** — add and remove the passkeys registered to your account for sign-in.
+- **Device sessions** — review the sessions signed in to your account on your devices and sign out any session you do not recognize.
+- **Reports** — review the reports you have submitted, their status, and their receipts.
 - **Sign out of all web sessions** — ends every web session on your account, behind a confirmation.
 - **Language** — choose the app language from a searchable picker. See [Language and region](#language-and-region).
 - **Trusted hosts** — review or revoke hosts you marked as trusted for links in chat.
@@ -179,7 +212,7 @@ Your account settings live under **Profile > Preferences > Account**:
 - **Your data** — request an export of your data, follow each export's status, enter the emailed download code, and download or share the file. This follows the same release toggle as the web, so accounts without it see a not-available state.
 - **Blocked and muted people** — review the people you have blocked or muted and **Unblock** or **Unmute** them.
 
-After you report a comment from a pull request discussion, a report receipt screen shows the report and lets you appeal once.
+After you report a comment from a pull request discussion, a report receipt screen shows the report and lets you appeal once. The **Reports** screen keeps your submitted reports and receipts together.
 
 ### Provider keys
 
@@ -191,6 +224,15 @@ Open **Provider keys (BYOK)** from **Profile > Preferences > Account** for your 
 - Secret fields turn off autocorrect, suggestions, autofill, and spell check. Single-line secrets are masked. The multiline Vertex private key opens no keyboard, so paste it in.
 
 The list and the save each have pending, empty, success, retryable failure with **Retry**, and non-retryable failure states, where the screen shows the server's message and no retry.
+
+## Preferences
+
+**Profile > Preferences** groups the app-wide settings that apply on this device or account:
+
+- **General** — biometric app lock, hiding thinking details, and collapsing tool calls.
+- **Account** — profile links, sign-in methods, passkeys, device sessions, language, trusted hosts, provider keys, data export, blocked and muted people, and reports. See [Account settings](#account-settings).
+- **Notifications** — notification categories, previews, notification history, and spend alerts. See [Notifications](#notifications).
+- **Voice input** — on-device or gateway transcription and the transcription model. See [Voice input](#voice-input).
 
 ## Integrations
 
@@ -229,6 +271,18 @@ The **Custom modes** and **Groups** rows in an organization hub open native scre
 - **Groups** — list, create, edit members of, and delete [groups](/docs/collaborate/enterprise/groups). Changes are limited to the roles the server allows; a member sees groups read-only.
 
 Both screens show loading, empty, content, retryable failure, and non-retryable failure states. Delete works without editing a field first.
+
+## Security Agent
+
+Open **Security Agent** for your personal account or an organization to review dependency vulnerability findings on your phone. The native screens mirror the web behavior described in [Security Agent](/docs/deploy-secure/security-reviews).
+
+- **Scope** — use the scope picker to switch between your personal account and the organizations you belong to.
+- **Dashboard** — shows your current security posture, SLA metrics when SLA tracking is enabled, and one finding to address first. Filter by repository, start a manual sync, and follow dashboard links to the findings list with matching filters.
+- **Findings** — filter by repository, severity, and outcome, and sort the list. Each row shows severity, package, analysis outcome, remediation status, and the next action. Tap a finding to open it.
+- **Finding details** — the **Details**, **Analysis**, and **Remediation** views show source metadata, analysis evidence and progress, and remediation attempts. Depending on the finding and its server-side safety checks, you can start or retry analysis, dismiss the finding, start or retry remediation, cancel remediation, or view the remediation pull request.
+- **Dismissal** — manually dismissing a finding requires a reason and optionally a comment, and the dismissal syncs to GitHub. Dismissal and settings changes follow role gates: organization members can view findings and start or retry analysis and remediation, while organization owners, admins, and billing managers can change settings, turn Security Agent on or off, dismiss findings, clear orphaned findings, and open audit reports.
+- **Audit reports** — choose a reporting period and see the recorded activity for each finding. The personal owner can open personal reports; organization reports are available to organization owners, admins, and billing managers.
+- **Settings** — configure **Repositories** (scope and clear orphaned findings), **Models & analysis** (models for each stage and analysis mode), **Automation** (auto-analysis, auto-remediation, auto-dismiss, and their thresholds), **Notifications** (new-finding alerts and minimum severity), and **SLA** (tracking, per-severity deadlines, notifications, and warning lead time). Settings are limited to permitted roles.
 
 ## Code reviewer settings
 
@@ -289,6 +343,10 @@ Auto-approve applies to one session only, so other sessions keep prompting. Clar
 
 The toggle is kept in memory for the session and never changes your global auto-approve configuration. Signing out or switching accounts turns auto-approve off for every session.
 
+## Chat tab
+
+The signed-in **Chat** tab is the entry point for a chat outside an agent session. Open it from the tab bar to talk to a Kilo model, a custom backend, or an on-device model. A chat is separate from Cloud Agent and remote sessions, and its options live in the chat's own sheets: the **Kilo tools** sheet, the Chat backend settings sheet, the MCP settings, and the tools sheet described in the sections below. See [Kilo tools in chat](#kilo-tools-in-chat), [Remote MCP servers](#remote-mcp-servers), [Web search in chat](#web-search-in-chat), and [On-device models](#on-device-models).
+
 ## Kilo tools in chat
 
 A signed-in chat can reach the Kilo tools automatically using your signed-in session — there is no key to paste and no URL to enter. The model sees the available Kilo tools (named `mcp_kilo_*`) and can call them, reading their answers in the reply.
@@ -301,7 +359,7 @@ Signing out drops the connection and its tools, and signing in as another user n
 
 ## Remote MCP servers
 
-Quick Chat can connect to remote [MCP servers](/docs/automate/mcp/what-is-mcp) so the model can use the tools they expose. Manage servers in the chat's MCP settings, where you add or edit a server and choose how it authenticates:
+A chat in the **Chat** tab can connect to remote [MCP servers](/docs/automate/mcp/what-is-mcp) so the model can use the tools they expose. Manage servers in the chat's MCP settings, where you add or edit a server and choose how it authenticates:
 
 - **No sign-in** — the server accepts requests without credentials.
 - **Bearer token** — enter the server's token; the app sends it with every request.
@@ -317,7 +375,7 @@ The view runs in a sandboxed page that allows only the origins the server declar
 
 ## Web search in chat
 
-A chat can search the web with the `web_search` tool, which runs through Kilo's own web search service. The **Search the web** switch at the top of the Quick Chat tools sheet turns it on for that chat, and the model names its sources in the reply.
+A chat can search the web with the `web_search` tool, which runs through Kilo's own web search service. The **Search the web** switch at the top of the chat's tools sheet turns it on for that chat, and the model names its sources in the reply.
 
 - The switch is on by default for a chat on a Kilo model, and off for a chat on a custom backend or an on-device model (Apple, Gemini Nano, or GGUF). Your choice is stored for the chat and follows it to a new model.
 - The set of tools is fixed when a chat starts, so moving the switch starts a new session, as the Kilo tools switch does. A model without a tool loop still gets no tools.
@@ -327,7 +385,7 @@ A chat can search the web with the `web_search` tool, which runs through Kilo's 
 
 ## On-device models
 
-Quick Chat can run a model on your phone. The Chat backend settings sheet lists the models you have downloaded, shows downloads in progress, and offers **Browse models** and a direct link form. Use **Browse models** to open the model catalog, a searchable list of GGUF models from Hugging Face.
+A chat in the **Chat** tab can run a model on your phone. The Chat backend settings sheet lists the models you have downloaded, shows downloads in progress, and offers **Browse models** and a direct link form. Use **Browse models** to open the model catalog, a searchable list of GGUF models from Hugging Face.
 
 The catalog has a search field and two tabs:
 
@@ -466,7 +524,9 @@ The app does not offer KiloClaw trigger targets, the sandbox allocation picker, 
 
 ## Notifications
 
-Agent notifications arrive as two kinds: **Needs input** and **Agent progress**. The app has no screen for choosing them — your device's own notification settings own the choice.
+Agent session notifications arrive as two kinds: **Needs input** and **Agent progress**. Open **Profile > Preferences > Notifications** to choose notification categories, preview how each notification looks, review notification history, and manage spend alerts. Your device's own notification settings still control OS-level permission and Do Not Disturb.
+
+Each notification category has its own switch, including **Needs input**, **Agent progress**, **Agent briefs**, **Security Agent**, and **Spend alerts**. The previews show how each notification style appears before you save changes, and the **Spend alerts** switch stays in sync with the spend view. **Notification history** lists recent notifications and lets you open the related screen.
 
 - **Needs input** alerts you that an agent is waiting on you, including an explicit `notify_user` message. Turn on the app's Do Not Disturb access to let Needs input break through Do Not Disturb; it also breaks through an iOS Focus, while each Focus can allow or silence Agent progress.
 - **Agent progress** reports ordinary session activity and stays quiet. Silencing Agent progress leaves Needs input alerting.
@@ -482,7 +542,7 @@ Needs-input notifications are time-sensitive and carry action buttons:
 
 A failed **Approve** or **Reply** keeps its buttons and reads **Couldn't answer. Tap again to retry.** An action that can no longer be answered reads **This request is no longer waiting.** and drops its buttons. Button labels follow the app language.
 
-[Spend alerts](/docs/getting-started/cost-controls-and-usage-safeguards#spend-alerts) arrive as their own push category. You can turn them off on their own, and the choice stays in sync with the spend view.
+[Spend alerts](/docs/getting-started/cost-controls-and-usage-safeguards#spend-alerts) arrive as their own push category. You can turn them off on their own in **Profile > Preferences > Notifications**, and the choice stays in sync with the spend view.
 
 ## Widgets and live updates
 
