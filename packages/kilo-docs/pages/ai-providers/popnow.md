@@ -18,7 +18,7 @@ sidebar_label: PopNow
 
 [PopNow](https://popnow.ai/) provides a unified API for Claude, GPT, Gemini, DeepSeek, Grok, Kimi, GLM, and Mistral chat models under a single API key, billed per token in USD with automatic refunds on failed or refused requests.
 
-PopNow exposes an OpenAI-compatible endpoint at `https://api.popnow.ai/v1` (Chat Completions and Responses) as well as an Anthropic Messages endpoint at `https://api.popnow.ai`. You can connect PopNow to Kilo Code as a custom OpenAI-compatible provider.
+PopNow exposes an OpenAI-compatible endpoint at `https://api.popnow.ai/v1` (Chat Completions and Responses) as well as an Anthropic Messages endpoint at `https://api.popnow.ai/v1/messages`. You can connect PopNow to Kilo Code as a custom OpenAI-compatible provider.
 
 **Website:** [https://popnow.ai/](https://popnow.ai/)
 **Chat API Docs & Model Catalog:** [https://popnow.ai/docs/chat](https://popnow.ai/docs/chat)
@@ -68,6 +68,7 @@ Then configure a custom `popnow` provider in `~/.config/kilo/kilo.json` (or `./k
       "models": {
         "anthropic/claude-sonnet-5.6/chat": {
           "name": "Claude Sonnet 5.6 (PopNow)",
+          "cost": { "input": 1.6, "output": 8, "cache_read": 0.08, "cache_write": 2 },
           "limit": {
             "context": 1000000,
             "output": 128000,
@@ -75,6 +76,7 @@ Then configure a custom `popnow` provider in `~/.config/kilo/kilo.json` (or `./k
         },
         "deepseek/v4.1-flash/chat": {
           "name": "DeepSeek V4.1 Flash (PopNow)",
+          "cost": { "input": 0.14, "output": 0.56, "cache_read": 0.004 },
           "limit": {
             "context": 1000000,
             "output": 384000,
@@ -82,6 +84,7 @@ Then configure a custom `popnow` provider in `~/.config/kilo/kilo.json` (or `./k
         },
         "google/gemini-3.8-flash/chat": {
           "name": "Gemini 3.8 Flash (PopNow)",
+          "cost": { "input": 0.6375, "output": 3.1875, "cache_read": 0.06375 },
           "limit": {
             "context": 1000000,
             "output": 66000,
@@ -89,6 +92,7 @@ Then configure a custom `popnow` provider in `~/.config/kilo/kilo.json` (or `./k
         },
         "mistral/large-4.0/chat": {
           "name": "Mistral Large 4.0 (PopNow)",
+          "cost": { "input": 0.9, "output": 2.7, "cache_read": 0.09 },
           "limit": {
             "context": 1000000,
             "output": 262000,
@@ -118,5 +122,5 @@ PopNow model IDs use the `publisher/model/chat` convention. Examples from the [P
 ## Tips and Notes
 
 - Keep the full `publisher/model/chat` ID when specifying a PopNow model.
-- You can also configure PopNow via `@ai-sdk/anthropic` with `baseURL: "https://api.popnow.ai"` (the Anthropic SDK appends `/v1/messages`).
+- You can also configure PopNow via `@ai-sdk/anthropic` with `baseURL: "https://api.popnow.ai/v1"` (`@ai-sdk/anthropic` appends `/messages`, targeting `https://api.popnow.ai/v1/messages`).
 - Streaming, tool calling, and structured outputs (`response_format`) are supported across compatible models.
