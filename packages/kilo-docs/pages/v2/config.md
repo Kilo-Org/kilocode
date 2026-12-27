@@ -166,7 +166,7 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 | `reasoning_display` | `expanded`, `preview`, or `headline` (`auto_collapse_reasoning` is deprecated). |
 | `terminal_command_display`, `code_edit_display`, `mcp_tool_display` | `expanded` or `collapsed` for VS Code chat tool cards. |
 
-Saved auto-approve (`/auto-approve` or `Ctrl+Alt+A`) is not a config key. Toggling it persists a global allow-all permission rule (`permission` `"*"` -> `"*"` -> `allow`) shared across clients. Project rules can narrow that rule, and explicit `deny` rules and interactive prompts still apply. A managed policy can prevent enabling saved auto-approve.
+Saved auto-approve (`/auto-approve`) is not a config key. Toggling it persists a global allow-all permission rule (`permission` `"*"` -> `"*"` -> `allow`) shared across clients. Project rules can narrow that rule, and explicit `deny` rules and interactive prompts still apply. A managed policy can prevent enabling saved auto-approve. In the VS Code extension, the separate `Ctrl+Alt+A` (`Cmd+Alt+A` on macOS) shortcut toggles the VS Code-only setting `kilo-code.new.autoApprove.enabled`; while enabled, VS Code automatically replies `"once"` to eligible permission requests at runtime without modifying the shared global CLI config.
 
 ## Terminal client settings (`tui.json`)
 
