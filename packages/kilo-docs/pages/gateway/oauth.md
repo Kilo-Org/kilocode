@@ -680,11 +680,11 @@ Organizations can create dedicated **Service Accounts** (`bot-sa-<uuid>`) for ba
 
 Create and manage Service Accounts in the Kilo web app at `https://app.kilo.ai/organizations/<org-id>/service-accounts` (organization owners and admins only). Each Service Account supports:
 
-- **Inference-only access:** Credentials are restricted to `kilo-gateway:inference`. Service Accounts cannot sign in interactively, access user profiles, or manage organization settings.
+- **Scoped access:** Credentials default to `kilo-gateway:inference`. The Identity Assertion JWT Authorization Grant (ID-JAG) and IdP-federated `client_credentials` flows can also request the MCP scopes `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke` for resource `https://mcp.kiloapps.io/mcp` when the Service Account's OIDC trust policy opts in with `extra_claims.scope` and the verified external token's `scope` claim grants the requested scope. Third-party OAuth 2.1, RFC 8693 workload OIDC token exchange, and `kilo_bot_...` API keys remain limited to `kilo-gateway:inference`. Service Accounts cannot sign in interactively, access user profiles, or manage organization settings.
 - **Per-account spend caps:** Optional daily and monthly USD limits (UTC calendar windows) enforced even on seat-based Teams and Enterprise organizations.
 - **Instant suspension:** Suspending a Service Account cuts off AI Gateway inference immediately for all of its API keys, Workload OIDC tokens, and OAuth access tokens.
 
-Service Accounts support four credential flows:
+Service Accounts support five credential flows:
 
 ### 1. Third-party OAuth 2.1 for a Service Account
 
@@ -706,6 +706,7 @@ CI/CD pipelines and cloud workloads can exchange an external OIDC JWT (GitHub Ac
 
 1. In the organization's **Service Accounts** page, expand the Service Account, open **OIDC Trust Policies**, and add a policy naming the external `issuer`, expected `audience` (defaults to the Kilo UTS issuer listed under [Discovery endpoints](#discovery-endpoints)), `subject_pattern` (exact or bounded `*` wildcard), and `max_ttl_seconds` (`60`–`3600`, default `600`).
    - For multi-tenant issuers, pin immutable numeric owner/project IDs in `extra_claims`: `repository_id` and `repository_owner_id` for GitHub Actions (`https://token.actions.githubusercontent.com`), or `project_id` and `namespace_id` for GitLab CI (`https://gitlab.com`).
+   - To authorize MCP scopes for ID-JAG or IdP-federated `client_credentials` exchanges, add the desired Kilo workload or MCP scope(s) to the policy's `extra_claims.scope`. Once `extra_claims.scope` names any Kilo workload or MCP scope, it acts as an allowlist across all of them, so include `kilo-gateway:inference` as well if the same policy should still authorize inference. Policies without `extra_claims.scope`, or with only non-Kilo customer-defined values, authorize only `kilo-gateway:inference`.
 2. At runtime, exchange the workload's OIDC JWT at `POST https://uts.kiloapps.io/token`:
 
 ```bash
@@ -719,19 +720,24 @@ curl -sS -X POST https://uts.kiloapps.io/token \
   -d "expires_in=600"
 ```
 
-The response returns `access_token`, `token_type: "Bearer"`, `expires_in` (clamped to `60`–`600` seconds and `<= policy.max_ttl_seconds`), and `scope: "kilo-gateway:inference"`. Pass `Authorization: Bearer $ACCESS_TOKEN` to `https://ai-gateway.kilo.ai/api/v1/...`.
+The response returns a token scoped to `kilo-gateway:inference` and valid for `60`–`600` seconds, capped by the policy's `max_ttl_seconds`. Send the returned token in the `Authorization` header to `https://ai-gateway.kilo.ai/api/v1/...`. This flow does not accept MCP scopes; use ID-JAG or IdP-federated `client_credentials` for `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke`.
 
 ### 3. Identity Assertion JWT Authorization Grant (ID-JAG / XAA)
 
-Enterprise IdPs that support `draft-ietf-oauth-identity-assertion-authz-grant` can issue a DPoP-bound ID-JAG (`typ: "oauth-id-jag+jwt"`, carrying `cnf.jkt`, `aud: "https://uts.kiloapps.io"`, `client_id: "bot-sa-<uuid>"`, `resource: "https://ai-gateway.kilo.ai"`, `iat`, `exp`, `jti`) and exchange it at `POST https://uts.kiloapps.io/token` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion=$ID_JAG`, `client_id=bot-sa-<uuid>`, and a matching `DPoP` proof header (unlike interactive third-party `authorization_code`/`refresh_token`/`device_code` grants, the `jwt-bearer` grant requires a `DPoP` proof to verify the ID-JAG's `cnf.jkt` sender constraint). Trust is evaluated against the Service Account's active **OIDC Trust Policies**; the response returns a short-lived `kilo-gateway:inference` access token with no refresh token.
+Enterprise IdPs that support `draft-ietf-oauth-identity-assertion-authz-grant` can issue a DPoP-bound ID-JAG (`typ: "oauth-id-jag+jwt"`, carrying `cnf.jkt`, `aud: "https://uts.kiloapps.io"`, `client_id: "bot-sa-<uuid>"`, `resource: "https://ai-gateway.kilo.ai"`, `iat`, `exp`, `jti`) and exchange it at `POST https://uts.kiloapps.io/token` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion=$ID_JAG`, `client_id=bot-sa-<uuid>`, and a matching `DPoP` proof header (unlike interactive third-party `authorization_code`/`refresh_token`/`device_code` grants, the `jwt-bearer` grant requires a `DPoP` proof to verify the ID-JAG's `cnf.jkt` sender constraint). Trust is evaluated against the Service Account's active **OIDC Trust Policies**; by default the response returns a short-lived `kilo-gateway:inference` access token with no refresh token. When both the policy's `extra_claims.scope` and the assertion's `scope` claim authorize an MCP scope, the exchange can request `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke` for resource `https://mcp.kiloapps.io/mcp`. For resource `https://mcp.kiloapps.io/mcp`, omitting `scope` defaults to `kilo-mcp:catalog.read`; `kilo-mcp:catalog.invoke` must be requested explicitly. The verified external token's `scope` claim must explicitly include the requested scope.
 
-### 4. Service-Account API keys (`kilo_bot_...`)
+### 4. IdP-federated `client_credentials`
+
+IdP-federated `client_credentials` exchanges use the same OIDC trust policies and accept the same MCP scope opt-in as ID-JAG: `kilo-mcp:catalog.read` and `kilo-mcp:catalog.invoke` for resource `https://mcp.kiloapps.io/mcp` when both the policy's `extra_claims.scope` and the verified external token's `scope` claim grant the requested scope.
+
+### 5. Service-Account API keys (`kilo_bot_...`)
 
 For environments that cannot use OAuth or external OIDC, org owners and admins can mint long-lived `kilo_bot_...` keys directly inside a Service Account card on `https://app.kilo.ai/organizations/<org-id>/service-accounts`:
 
 - Multiple keys can be active per Service Account for zero-downtime rotation (1–365 day expiry, individually revocable).
 - Service-Account-bound keys survive when the human admin who created them leaves the organization.
 - Send `Authorization: Bearer kilo_bot_...` to `https://ai-gateway.kilo.ai/api/v1/...`.
+- Bot keys are limited to `kilo-gateway:inference` and cannot request MCP scopes.
 
 ## OpenID Connect (OIDC Core 1.0)
 

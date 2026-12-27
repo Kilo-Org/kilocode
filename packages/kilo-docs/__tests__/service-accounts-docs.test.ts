@@ -10,6 +10,9 @@ const serviceAccounts = fs.readFileSync(
 )
 const accessSection =
   serviceAccounts.match(/## Access and limits[\s\S]*?(?=\n## )/)?.[0] ?? ""
+const oauth = fs.readFileSync(path.join(root, "pages/gateway/oauth.md"), "utf8")
+const oauthServiceAccountsSection =
+  oauth.match(/## Organization Service Accounts[\s\S]*?(?=\n## )/)?.[0] ?? ""
 
 describe("service accounts documentation", () => {
   it("documents default inference access and MCP scope opt-in", () => {
@@ -36,6 +39,18 @@ describe("service accounts documentation", () => {
     )
     expect(serviceAccounts).toContain(
       "Policies without `extra_claims.scope`, or with only non-Kilo customer-defined values, authorize only `kilo-gateway:inference`.",
+    )
+  })
+
+  it("keeps the OAuth reference consistent about Service Account MCP scopes", () => {
+    expect(oauthServiceAccountsSection).toContain("`kilo-mcp:catalog.read`")
+    expect(oauthServiceAccountsSection).toContain("`kilo-mcp:catalog.invoke`")
+    expect(oauthServiceAccountsSection).toContain("`https://mcp.kiloapps.io/mcp`")
+    expect(oauthServiceAccountsSection).toContain("`extra_claims.scope`")
+    expect(oauthServiceAccountsSection).toContain("`client_credentials`")
+    expect(oauthServiceAccountsSection).not.toContain("**Inference-only access:**")
+    expect(oauthServiceAccountsSection).toContain(
+      "Third-party OAuth 2.1, RFC 8693 workload OIDC token exchange, and `kilo_bot_...` API keys remain limited to `kilo-gateway:inference`.",
     )
   })
 })
