@@ -195,7 +195,7 @@ Kilo Code uses a compatible rules system that supports Cursor and Windsurf patte
 - **AGENTS.md**: Works identically in Kilo Code (no conversion needed)
 - **Global rules**: Recreate in `~/.kilo/rules/*.md` directory
 
-Kilo Code also supports mode-specific rules (`.kilo/rules-{mode}/`), which Cursor and Windsurf don't have. This allows different rules for different workflows (e.g., Code mode vs Debug mode).
+Kilo Code also discovers mode-specific rule paths (`.kilo/rules-{mode}/`, `.kilocode/rules-{mode}/`, and legacy `.kilocoderules-{mode}` files), which Cursor and Windsurf don't have. In the current kilo CLI, all discovered mode-specific rules are added to the shared instructions list and loaded globally regardless of the active mode.
 
 **👉 For detailed step-by-step instructions, format conversion examples, troubleshooting, and advanced migration scenarios, see our [Technical Migration Guide](/docs/getting-started/migrating).**
 
