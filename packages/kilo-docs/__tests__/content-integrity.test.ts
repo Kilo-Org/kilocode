@@ -160,6 +160,20 @@ describe("active documentation integrity", () => {
     expect(config).not.toMatch(/refuses a custom path to an unconverted v1 store/i)
   })
 
+  it("documents v2 config reload behavior accurately", () => {
+    const config = fs.readFileSync(path.join(pages, "v2/config.md"), "utf8")
+    const whatsChanged = fs.readFileSync(path.join(pages, "v2/whats-changed.md"), "utf8")
+
+    expect(config).toContain(
+      "Kilo automatically reloads changes saved to the global `kilo.json(c)`. Project config changes are not hot-reloaded; run `/reload` or start a new session to apply them.",
+    )
+    expect(config).not.toMatch(/Project config is read when the project opens/i)
+    expect(whatsChanged).toContain(
+      "Saving global `kilo.json(c)` reloads server settings and definitions. Project config changes are not hot-reloaded and require `/reload` or a new session.",
+    )
+    expect(whatsChanged).not.toMatch(/project config is read when the project opens/i)
+  })
+
   it("references existing local images, including PNG files", () => {
     const missing = new Set<string>()
     for (const file of files) {
