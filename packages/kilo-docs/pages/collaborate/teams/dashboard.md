@@ -48,43 +48,24 @@ The **KiloClaw** section appears only when your organization has an active KiloC
 
 ## Organization overview
 
-Your central hub for team management and organization overview.
+The **Organization** page is your central hub for team management and organization settings. The overview cards shown to you depend on your organization's plan and your role.
 
-### Key information display
+### Organization overview cards
 
-- **Organization name** and creation date
-- **Current seat usage** (e.g., "8 of 10 seats used")
-- **Active members count** with role breakdown
-- **Data collection policy** status
-
-### Team member list
-
-View all team members with:
-
-- Name and email address
-- Current role (Owner, Admin, Billing Manager, Member)
-- Last activity timestamp
-
-### Management cards
-
-The organization overview includes cards for common management tasks:
-
-- **Sub-organizations** - Open **Manage Sub-Organizations** to manage people, usage, credits, models, and permissions across business units. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
-- **Single Sign-On** - Select **Set up SSO** to configure Single Sign-On for your organization. See [SSO](/docs/collaborate/enterprise/sso).
-- **Providers & Models** (Enterprise only) - Configure model access and data-sharing controls. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
-- **Auto routing** (Teams only) - Configure **Platform routing mode** and **Custom routers** for your organization. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls#auto-routing-tab).
-
-### Quick actions
-
-- **Buy More Credits** - Direct link to credit purchase
-- **Invite Member** - Send team invitations
-- **Add Seats** - Add seats to your subscription
-- **Remove Seats** - Remove unused seats from your subscription
-
-### Data collection controls
-
-- **Teams** - Use the **Data Collection Policy** selector to allow data collection, deny it, or use the extension's setting. See [Data collection controls](/docs/gateway/usage-and-billing#data-collection-controls).
-- **Enterprise** - Manage provider data-sharing controls in **Providers & Models**. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **Organization Information** (Owners, Admins, and Billing Managers) - Shows the organization name and company domain, current credit balance, and links to buy credits and review payments. Configure low-balance alerts for the organization from this card. See [Billing](/docs/collaborate/teams/billing).
+- **Members** - Lists active members and pending invitations. **Invite Member** appears for Owners, Admins, and Billing Managers; Billing Managers can invite Members only. See [Team management](/docs/collaborate/teams/team-management).
+- **Seat Usage** - Shows seats used and your plan's seat allocation. See [Subscriptions and seats](#subscriptions-and-seats).
+- **Sub-organizations** (Owners, Admins, and Billing Managers; parent organizations with sub-organizations) - Open **Manage Sub-Organizations** to manage people, usage, credits, models, and permissions across business units. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
+- **Data Collection Policy** (Teams) - Use the **Data Collection Policy** selector to allow data collection, deny it, or use the extension's setting. See [Data collection controls](/docs/gateway/usage-and-billing#data-collection-controls).
+- **Providers and models** (Enterprise only) - Review provider and model access. Owners and Admins can edit; Members and Billing Managers have read-only access. See [Model Access Controls](/docs/collaborate/enterprise/model-access-controls).
+- **AI Guardrails** (Owners and Admins; appears when AI guardrails are enabled for the organization) - View and edit AI guardrail settings.
+- **Browser control** - Shows browser access and allowed origins for your organization.
+- **Local session sync** (Owners and Admins; appears when available) - View and edit whether local v2 session history syncs to Kilo Cloud. See [Where your session data lives](/docs/collaborate/sessions-sharing#where-your-session-data-lives).
+- **Kilo Pass Usage** (Owners, Admins, and Billing Managers) - Shows the organization's Kilo Pass usage. See [Kilo Pass for Organizations](/docs/collaborate/teams/billing#kilo-pass-for-organizations).
+- **Active KiloClaws** (Owners, Admins, and Billing Managers) - Shows the organization's active KiloClaw instances.
+- **Single Sign-On** (Enterprise only) - Select **Set up SSO** to configure Single Sign-On for your organization. See [SSO](/docs/collaborate/enterprise/sso).
+- **Email preferences** (Owners and Admins) - Configure low-balance alert email preferences for the organization.
+- **Support** - Get help with your organization and contact Kilo support.
 
 ## Usage and analytics
 
