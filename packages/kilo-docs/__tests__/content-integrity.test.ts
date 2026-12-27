@@ -48,7 +48,7 @@ function markdown(dir: string): string[] {
   })
 }
 
-const files = markdown(pages)
+const files = [...markdown(pages), path.join(root, "STYLE_GUIDE.md")]
 
 describe("active documentation integrity", () => {
   it("contains no legacy platform metadata or tab labels", () => {
