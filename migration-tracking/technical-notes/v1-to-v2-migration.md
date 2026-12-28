@@ -457,8 +457,10 @@ server decides; the extension only follows it through the `kilocode.migration` R
 - **One window asks.** Once the sidebar asks for the card and the move is pending, the host takes the TUI's Flock
   lease `kilo-migration-welcome` in the `locks` folder of the Kilo state folder (`<profile>/state/kilo` or
   `<XDG_STATE_HOME>/kilo`), so VS Code and TUI windows take turns. A window without the lease shows that another Kilo
-  window is setting up the move and follows the status; it takes over when the holder closes (or after 60 s without a
-  heartbeat). The lease is let go once the move leaves `pending`.
+  window is setting up the move and follows the status. Both clients use `staleMs: 600_000` for this lease only.
+  A waiter can take over on release or after more than 10 minutes without a heartbeat. A short sleep no longer
+  triggers takeover. After a longer sleep both windows may ask, but the server accepts only one start. The holder
+  releases the lease when the move leaves `pending`.
 - **Tests**: `migration-watch.test.ts` (the restart, a missing or loading plugin, a failed move), the byte-for-byte
   `agent-manager-migration-hold.test.ts`, `migration-panels.test.ts`, `migration-welcome.test.ts` (questions, Not
   ready, Start, progress, report, resume, refusals, the lease with two windows on a real Flock folder),

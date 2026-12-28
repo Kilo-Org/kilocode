@@ -1,10 +1,11 @@
 // The host's welcome card of the move to Kilo v2 (src/migration-welcome.ts): the questions in one Kilo window at a
 // time, Start and Not ready, the progress, the report and resume, all through the `kilocode.migration` calls.
 import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, utimes } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
+import { Hash } from "@opencode/util/hash"
 import { createMigrationWatch } from "../src/migration-watch"
 import {
   choice,
@@ -290,6 +291,21 @@ test("asks again when inspect fails while the server is away", async () => {
   expect(kind(run.card.view())).toBe("checking")
   run.fake.refusals.inspect = undefined
   await until(() => kind(run.card.view()) === "ask", "the questions")
+})
+
+test("the card waits for a two-minute heartbeat and recovers a stale welcome lease", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-migration-lease-"))
+  cleanup.push(() => rm(dir, { recursive: true, force: true }))
+  const heartbeat = path.join(dir, Hash.fast("kilo-migration-welcome") + ".lock", "heartbeat")
+  await Bun.write(heartbeat, "")
+  const recent = new Date(Date.now() - 120_000)
+  await utimes(heartbeat, recent, recent)
+  const run = welcome({ first: { state: "pending" }, lease: migrationLease(dir, { maxDelayMs: 20 }) })
+  run.card.start()
+  await until(() => kind(run.card.view()) === "waiting", "waiting for the holder")
+  const stale = new Date(Date.now() - 660_000)
+  await utimes(heartbeat, stale, stale)
+  await until(() => kind(run.card.view()) === "ask", "taking over the stale lease")
 })
 
 test("two windows take turns on the lease the TUI uses", async () => {

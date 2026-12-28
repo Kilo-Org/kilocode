@@ -55,6 +55,7 @@ function Connected(props: { directory: string; onMoved: () => void }) {
     lease: (input) =>
       Flock.acquire("kilo-migration-welcome", {
         dir: path.join(paths.state, "locks"),
+        staleMs: 600_000,
         signal: input.signal,
         onWait: input.onWait,
         // The questions can stay open for as long as the user likes; the other windows wait for them.

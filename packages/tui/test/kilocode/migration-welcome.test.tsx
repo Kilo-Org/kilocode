@@ -5,7 +5,8 @@ import { testRender } from "@opentui/solid"
 import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { ClientError } from "@opencode/client"
 import { expect, test } from "bun:test"
-import { mkdir } from "node:fs/promises"
+import { mkdir, utimes } from "node:fs/promises"
+import { Hash } from "@opencode/util/hash"
 import path from "node:path"
 import { createRoot, createSignal, onMount } from "solid-js"
 import { ConfigProvider } from "../../src/config"
@@ -372,6 +373,10 @@ test("the app, its prompt and its prompt history mount only once the move is don
   const history = path.join(state, "prompt-history.jsonl")
   const v1 = '{"input":"from Kilo v1","parts":[],"mode":"normal"}\nnot json\n'
   await Bun.write(history, v1)
+  const heartbeat = path.join(state, "locks", Hash.fast("kilo-migration-welcome") + ".lock", "heartbeat")
+  await Bun.write(heartbeat, "")
+  const recent = new Date(Date.now() - 120_000)
+  await utimes(heartbeat, recent, recent)
   const status = { value: { state: "pending" } as Status }
   const calls = createFetch((url) => {
     if (url.pathname === "/api/rpc/kilocode.migration/status") return json({ output: status.value })
@@ -412,6 +417,9 @@ test("the app, its prompt and its prompt history mount only once the move is don
     { width: 100, height: 40, kittyKeyboard: true },
   )
   app.renderer.start()
+  await app.waitForFrame((frame) => frame.includes(MigrationCopy.text("tui.migration.waiting")))
+  const stale = new Date(Date.now() - 660_000)
+  await utimes(heartbeat, stale, stale)
   await app.waitForFrame((frame) => frame.includes(MigrationCopy.text("cli.migrate.ask.sessions")))
   expect(mounted.app).toBe(0)
   expect(await Bun.file(history).text()).toBe(v1)

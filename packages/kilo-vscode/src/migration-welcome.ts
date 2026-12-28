@@ -57,6 +57,7 @@ export function migrationLease(dir: string, options: { maxDelayMs?: number } = {
   return (input) =>
     Flock.acquire(LEASE, {
       dir,
+      staleMs: 600_000,
       signal: input.signal,
       onWait: input.onWait,
       // The questions can stay open for as long as the user likes; the other windows wait for them.
