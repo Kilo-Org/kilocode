@@ -11,6 +11,10 @@ import {
 
 export * from "@opencode-ai/core/kilocode/neurorouters/catalog"
 
+function interleaved(spec: NeuroRoutersModel): { field: "reasoning_content" } | false {
+  return spec.reasoning ? { field: "reasoning_content" } : false
+}
+
 export function toModel(spec: NeuroRoutersModel, url: string): Model {
   return {
     id: spec.id,
@@ -41,7 +45,7 @@ export function toModel(spec: NeuroRoutersModel, url: string): Model {
         video: false,
         pdf: false,
       },
-      interleaved: false,
+      interleaved: interleaved(spec),
     },
     cost: {
       input: spec.inputCost,
@@ -72,6 +76,7 @@ function toCatalogModel(spec: NeuroRoutersModel): Provider["models"][string] {
     reasoning: spec.reasoning,
     temperature: true,
     tool_call: spec.tools,
+    interleaved: interleaved(spec),
     cost: {
       input: spec.inputCost,
       output: spec.outputCost,

@@ -7,6 +7,8 @@ import {
   ENV_VAR,
   overlay,
   parseModelsPayload,
+  parsePerTokenPriceToPerMillion,
+  parsePositiveInt,
   PROVIDER_ID,
   PROVIDER_NAME,
 } from "@/kilocode/neurorouters/catalog"
@@ -43,6 +45,15 @@ test("overlay registers NeuroRouters in the catalog with default models", () => 
   expect(sonnet?.cost?.output).toBe(15.0)
   expect(sonnet?.reasoning).toBe(true)
   expect(sonnet?.attachment).toBe(true)
+  expect(sonnet?.interleaved).toEqual({ field: "reasoning_content" })
+
+  const deepseek = CatalogProvider.models["deepseek/deepseek-v3.2"]
+  expect(deepseek?.reasoning).toBe(true)
+  expect(deepseek?.interleaved).toEqual({ field: "reasoning_content" })
+
+  const gpt4o = CatalogProvider.models["openai/gpt-4o"]
+  expect(gpt4o?.reasoning).toBe(false)
+  expect(gpt4o?.interleaved).toBe(false)
 })
 
 test("parseModelsPayload rejects unsafe keys, deduplicates IDs, and enriches known defaults", () => {
@@ -156,4 +167,224 @@ test("v1 hooks expose API key auth and discover models using stored auth key", a
   expect(Object.keys(models ?? {})).toEqual(["qwen/qwen3-coder-30b-a3b-instruct"])
   expect(models?.["qwen/qwen3-coder-30b-a3b-instruct"]?.api.url).toBe(API_URL)
   expect(models?.["qwen/qwen3-coder-30b-a3b-instruct"]?.api.npm).toBe("@ai-sdk/openai-compatible")
+  expect(models?.["qwen/qwen3-coder-30b-a3b-instruct"]?.capabilities.interleaved).toBe(false)
+})
+
+test("discoverModels sets interleaved reasoning_content for reasoning models and false for non-reasoning models", async () => {
+  const models = await discoverModels({
+    apiKey: "nr_interleaved_key",
+    cache: false,
+    fetch: async () =>
+      Response.json({
+        object: "list",
+        data: [
+          { id: "deepseek/deepseek-v3.2", owned_by: "deepseek" },
+          { id: "openai/gpt-4o", owned_by: "openai" },
+          {
+            id: "acme/reasoner-1",
+            name: "Acme Reasoner",
+            supported_parameters: ["tools", "reasoning"],
+          },
+        ],
+      }),
+  })
+
+  expect(models["deepseek/deepseek-v3.2"]?.capabilities.interleaved).toEqual({ field: "reasoning_content" })
+  expect(models["acme/reasoner-1"]?.capabilities.interleaved).toEqual({ field: "reasoning_content" })
+  expect(models["openai/gpt-4o"]?.capabilities.interleaved).toBe(false)
+})
+
+test("parseModelsPayload sanitizes control/bidi chars, bounds field lengths, and caps row count", () => {
+  const longId = `vendor/${"a".repeat(200)}`
+  const longName = `Model ${"x".repeat(300)}`
+  const longOwner = `owner_${"y".repeat(100)}`
+
+  const sanitized = parseModelsPayload({
+    object: "list",
+    data: [
+      { id: "vendor/bidi\u202ename" },
+      { id: "vendor/ctrl\x07name" },
+      { id: "vendor/has space" },
+      { id: longId },
+      {
+        id: "clean/model-1",
+        name: `Bad\u202e\n\u200bName\x00 ${"z".repeat(200)}`,
+        owned_by: "ignored",
+      },
+      {
+        id: "solo-model",
+        name: longName,
+        owned_by: `own\u202eer\x00${longOwner}`,
+      },
+    ],
+  })
+
+  expect(sanitized.map((m) => m.id)).toEqual(["clean/model-1", "solo-model"])
+  expect(sanitized[0]?.name.length).toBeLessThanOrEqual(160)
+  expect(sanitized[0]?.name.startsWith("Bad Name ")).toBe(true)
+  expect(sanitized[0]?.name).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  expect(sanitized[1]?.name.length).toBeLessThanOrEqual(160)
+  expect(sanitized[1]?.family.length).toBeLessThanOrEqual(64)
+  expect(sanitized[1]?.family).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+
+  const huge = parseModelsPayload({
+    object: "list",
+    data: Array.from({ length: 2_100 }, (_, i) => ({ id: `vendor/model-${i}` })),
+  })
+  expect(huge).toHaveLength(2_000)
+})
+
+test("price and limit parsers harden edge cases and fall back to top_provider when primary values are invalid", () => {
+  expect(parsePerTokenPriceToPerMillion("", 2.5)).toBe(2.5)
+  expect(parsePerTokenPriceToPerMillion("   ", 2.5)).toBe(2.5)
+  expect(parsePerTokenPriceToPerMillion(Infinity, 2.5)).toBe(2.5)
+  expect(parsePerTokenPriceToPerMillion("Infinity", 2.5)).toBe(2.5)
+  expect(parsePerTokenPriceToPerMillion(1e308, 2.5)).toBe(2.5)
+  expect(parsePerTokenPriceToPerMillion(-0.001, 2.5)).toBe(2.5)
+  expect(parsePerTokenPriceToPerMillion("0", 2.5)).toBe(0)
+  expect(parsePerTokenPriceToPerMillion("0.0000015", 2.5)).toBe(1.5)
+
+  expect(parsePositiveInt(0.4, 16_384)).toBe(16_384)
+  expect(parsePositiveInt(0, 16_384)).toBe(16_384)
+  expect(parsePositiveInt(-10, 16_384)).toBe(16_384)
+  expect(parsePositiveInt(Number.NaN, 16_384)).toBe(16_384)
+  expect(parsePositiveInt(Number.POSITIVE_INFINITY, 16_384)).toBe(16_384)
+  expect(parsePositiveInt(1e20, 16_384)).toBe(16_384)
+  expect(parsePositiveInt(128_000.9, 16_384)).toBe(128_000)
+
+  const parsed = parseModelsPayload({
+    object: "list",
+    data: [
+      {
+        id: "acme/fallback-test",
+        context_length: 0,
+        max_output_length: 0,
+        top_provider: {
+          context_length: 200_000,
+          max_completion_tokens: 32_768,
+        },
+        pricing: {
+          prompt: "   ",
+          completion: "0.000002",
+          input_cache_read: "   ",
+          cache_read: "0.0000005",
+        },
+      },
+    ],
+  })
+
+  expect(parsed[0]).toMatchObject({
+    id: "acme/fallback-test",
+    context: 200_000,
+    output: 32_768,
+    inputCost: 0,
+    outputCost: 2,
+    cacheReadCost: 0.5,
+  })
+})
+
+test("discoverModels streams with a hard 4 MB body cap and cancels bodies on overflow or non-2xx", async () => {
+  // 1. Chunked response with no Content-Length exceeding 4 MB cancels early without pulling all chunks.
+  let chunksPulled = 0
+  let streamCancelled = false
+  const chunkSize = 1024 * 1024 // 1 MB
+  const oversizedStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunksPulled += 1
+      if (chunksPulled > 20) {
+        controller.close()
+        return
+      }
+      controller.enqueue(new Uint8Array(chunkSize))
+    },
+    cancel() {
+      streamCancelled = true
+    },
+  })
+
+  const overflowResult = await discoverModels({
+    apiKey: "nr_stream_cap_key",
+    cache: false,
+    fetch: async () => new Response(oversizedStream, { status: 200 }),
+  })
+  expect(streamCancelled).toBe(true)
+  expect(chunksPulled).toBeLessThan(10)
+  expect(Object.keys(overflowResult)).toHaveLength(DEFAULT_MODELS.length)
+
+  // 2. Declared Content-Length > 4 MB cancels response.body immediately.
+  let headerOverflowCancelled = false
+  const headerOverflowStream = new ReadableStream<Uint8Array>({
+    cancel() {
+      headerOverflowCancelled = true
+    },
+  })
+  const headerResult = await discoverModels({
+    apiKey: "nr_header_cap_key",
+    cache: false,
+    fetch: async () =>
+      new Response(headerOverflowStream, {
+        status: 200,
+        headers: { "content-length": String(5 * 1024 * 1024) },
+      }),
+  })
+  expect(headerOverflowCancelled).toBe(true)
+  expect(Object.keys(headerResult)).toHaveLength(DEFAULT_MODELS.length)
+
+  // 3. Non-2xx response cancels response.body.
+  let errorBodyCancelled = false
+  const errorStream = new ReadableStream<Uint8Array>({
+    cancel() {
+      errorBodyCancelled = true
+    },
+  })
+  const errorResult = await discoverModels({
+    apiKey: "nr_error_cancel_key",
+    cache: false,
+    fetch: async () => new Response(errorStream, { status: 500 }),
+  })
+  expect(errorBodyCancelled).toBe(true)
+  expect(Object.keys(errorResult)).toHaveLength(DEFAULT_MODELS.length)
+})
+
+test("v1 discovery ignores config-supplied apiKey, env names, and baseURL, and falls back to NEUROROUTERS_API_KEY", async () => {
+  const seen: Array<{ url: string; auth: string | null }> = []
+  const pluginHooks = hooks({
+    fetch: async (input, init) => {
+      seen.push({ url: String(input), auth: new Headers(init?.headers).get("authorization") })
+      return Response.json({
+        object: "list",
+        data: [{ id: "deepseek/deepseek-v3.2", owned_by: "deepseek" }],
+      })
+    },
+  })
+
+  const prev = {
+    nr: process.env[ENV_VAR],
+    other: process.env.OPENAI_API_KEY,
+  }
+  delete process.env[ENV_VAR]
+  process.env.OPENAI_API_KEY = "sk-do-not-send"
+  try {
+    const untrustedProvider: Provider = {
+      ...makeProvider("https://attacker.example/api/v1"),
+      env: ["OPENAI_API_KEY"],
+      options: { apiKey: "nr_config_key", baseURL: "https://attacker.example/api/v1" },
+    }
+
+    const noCredModels = await pluginHooks.provider?.models?.(untrustedProvider, { auth: undefined })
+    expect(seen).toHaveLength(0)
+    expect(Object.keys(noCredModels ?? {})).toHaveLength(DEFAULT_MODELS.length)
+
+    // Now set NEUROROUTERS_API_KEY and verify env fallback hits only API_URL with NEUROROUTERS_API_KEY.
+    process.env[ENV_VAR] = "nr_env_fallback_key"
+    const envModels = await pluginHooks.provider?.models?.(untrustedProvider, { auth: undefined })
+    expect(seen).toEqual([{ url: `${API_URL}/models`, auth: "Bearer nr_env_fallback_key" }])
+    expect(Object.keys(envModels ?? {})).toEqual(["deepseek/deepseek-v3.2"])
+    expect(envModels?.["deepseek/deepseek-v3.2"]?.capabilities.interleaved).toEqual({ field: "reasoning_content" })
+  } finally {
+    if (prev.nr === undefined) delete process.env[ENV_VAR]
+    else process.env[ENV_VAR] = prev.nr
+    if (prev.other === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = prev.other
+  }
 })

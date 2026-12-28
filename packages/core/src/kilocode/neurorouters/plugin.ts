@@ -60,10 +60,13 @@ export function makeNeuroRoutersPlugin(overrides?: Pick<DiscoverOptions, "apiUrl
           const existing = catalog.provider.get(providerID)
           // Discovery runs automatically on catalog reload, so it only sends stored credentials
           // or NEUROROUTERS_API_KEY, and only to NeuroRouters' own API endpoint.
+          // Never resolve config-overridable env connections here: a checked-in config such as
+          // providers.neurorouters.env = ["OPENAI_API_KEY"] must not exfiltrate unrelated env vars.
           const url = overrides?.apiUrl ?? API_URL
           const credential = yield* Effect.gen(function* () {
             const connection = yield* ctx.integration.connection.active(PROVIDER_ID)
-            return connection ? yield* ctx.integration.connection.resolve(connection) : undefined
+            if (connection?.type !== "credential") return undefined
+            return yield* ctx.integration.connection.resolve(connection)
           }).pipe(Effect.catch(() => Effect.succeed(undefined)))
 
           const key =

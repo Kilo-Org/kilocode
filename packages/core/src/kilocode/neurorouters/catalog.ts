@@ -5,6 +5,13 @@ export const ENV_VAR = "NEUROROUTERS_API_KEY"
 export const API_KEYS_URL = "https://neurorouters.com/billing?activeTab=api_keys"
 
 const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype"])
+const MAX_MODELS = 2_000
+const MAX_ID_LEN = 160
+const MAX_NAME_LEN = 160
+const MAX_FAMILY_LEN = 64
+const MAX_TOKEN_LIMIT = 100_000_000
+const UNSAFE_TEXT_RE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u
+const UNSAFE_TEXT_GLOBAL_RE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]+/gu
 
 export type NeuroRoutersModel = {
   readonly id: string
@@ -131,27 +138,74 @@ export const DEFAULT_BY_ID: ReadonlyMap<string, NeuroRoutersModel> = new Map(
   DEFAULT_MODELS.map((model) => [model.id, model]),
 )
 
+export function sanitizeText(raw: string, maxLen: number): string {
+  const cleaned = raw.replace(UNSAFE_TEXT_GLOBAL_RE, " ").replace(/\s+/g, " ").trim()
+  if (cleaned.length <= maxLen) return cleaned
+  return cleaned.slice(0, maxLen).trimEnd()
+}
+
 export function isValidModelId(id: string): boolean {
-  return id.length > 0 && !FORBIDDEN_IDS.has(id)
+  return (
+    id.length > 0 && id.length <= MAX_ID_LEN && !FORBIDDEN_IDS.has(id) && !/\s/.test(id) && !UNSAFE_TEXT_RE.test(id)
+  )
 }
 
 export function deriveFamily(id: string, ownedBy?: string): string {
-  const vendor = id.includes("/") ? id.split("/")[0]?.trim().toLowerCase() : undefined
+  const vendor = id.includes("/") ? sanitizeText(id.split("/")[0] ?? "", MAX_FAMILY_LEN).toLowerCase() : ""
   if (vendor) return vendor
-  const owner = ownedBy?.trim().toLowerCase()
+  const owner = ownedBy ? sanitizeText(ownedBy, MAX_FAMILY_LEN).toLowerCase() : ""
   return owner || PROVIDER_ID
 }
 
+function toPerMillionPrice(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined
+  let num: number
+  if (typeof value === "number") {
+    num = value
+  } else if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (!trimmed) return undefined
+    num = Number(trimmed)
+  } else {
+    return undefined
+  }
+  if (!Number.isFinite(num) || num < 0) return undefined
+  const perMillion = num * 1_000_000
+  if (!Number.isFinite(perMillion)) return undefined
+  const rounded = Number(perMillion.toFixed(6))
+  return Number.isFinite(rounded) && rounded >= 0 ? rounded : undefined
+}
+
 export function parsePerTokenPriceToPerMillion(value: unknown, fallback: number): number {
-  if (value === undefined || value === null || value === "") return fallback
-  const num = typeof value === "number" ? value : typeof value === "string" ? Number(value.trim()) : Number.NaN
-  if (!Number.isFinite(num) || num < 0) return fallback
-  return Number((num * 1_000_000).toFixed(6))
+  return toPerMillionPrice(value) ?? fallback
+}
+
+function firstPerMillionPrice(candidates: readonly unknown[], fallback: number): number {
+  for (const candidate of candidates) {
+    const parsed = toPerMillionPrice(candidate)
+    if (parsed !== undefined) return parsed
+  }
+  return fallback
+}
+
+function toPositiveInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1 || value > MAX_TOKEN_LIMIT) {
+    return undefined
+  }
+  const floored = Math.floor(value)
+  return floored >= 1 && floored <= MAX_TOKEN_LIMIT ? floored : undefined
 }
 
 export function parsePositiveInt(value: unknown, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback
-  return Math.round(value)
+  return toPositiveInt(value) ?? fallback
+}
+
+function firstPositiveInt(candidates: readonly unknown[], fallback: number): number {
+  for (const candidate of candidates) {
+    const parsed = toPositiveInt(candidate)
+    if (parsed !== undefined) return parsed
+  }
+  return fallback
 }
 
 function isObject(value: unknown): value is object {
@@ -177,6 +231,7 @@ export function parseModelsPayload(raw: unknown): NeuroRoutersModel[] {
   const seen = new Set<string>()
 
   for (const item of rows) {
+    if (results.length >= MAX_MODELS) break
     if (!isObject(item)) continue
     const rawId = prop(item, "id")
     const id = typeof rawId === "string" ? rawId.trim() : ""
@@ -190,16 +245,17 @@ export function parseModelsPayload(raw: unknown): NeuroRoutersModel[] {
     const modalities = stringList(prop(architecture, "input_modalities")) ?? stringList(prop(item, "input_modalities"))
     const supportedParams = stringList(prop(item, "supported_parameters"))
     const rawOwnedBy = prop(item, "owned_by")
-    const ownedBy = typeof rawOwnedBy === "string" ? rawOwnedBy.trim() : undefined
+    const ownedBy = typeof rawOwnedBy === "string" ? sanitizeText(rawOwnedBy, MAX_FAMILY_LEN) : undefined
     const rawNameVal = prop(item, "name")
-    const rawName = typeof rawNameVal === "string" && rawNameVal.trim() ? rawNameVal.trim() : undefined
+    const cleanedName = typeof rawNameVal === "string" ? sanitizeText(rawNameVal, MAX_NAME_LEN) : ""
+    const rawName = cleanedName || undefined
 
-    const context = parsePositiveInt(
-      prop(item, "context_length") ?? prop(topProvider, "context_length"),
+    const context = firstPositiveInt(
+      [prop(item, "context_length"), prop(topProvider, "context_length")],
       known?.context ?? 128_000,
     )
-    const output = parsePositiveInt(
-      prop(item, "max_output_length") ?? prop(topProvider, "max_completion_tokens"),
+    const output = firstPositiveInt(
+      [prop(item, "max_output_length"), prop(topProvider, "max_completion_tokens")],
       known?.output ?? 16_384,
     )
 
@@ -210,8 +266,8 @@ export function parseModelsPayload(raw: unknown): NeuroRoutersModel[] {
       context,
       output,
       inputCost: parsePerTokenPriceToPerMillion(prop(pricing, "prompt"), known?.inputCost ?? 0),
-      cacheReadCost: parsePerTokenPriceToPerMillion(
-        prop(pricing, "input_cache_read") ?? prop(pricing, "cache_read"),
+      cacheReadCost: firstPerMillionPrice(
+        [prop(pricing, "input_cache_read"), prop(pricing, "cache_read")],
         known?.cacheReadCost ?? 0,
       ),
       outputCost: parsePerTokenPriceToPerMillion(prop(pricing, "completion"), known?.outputCost ?? 0),

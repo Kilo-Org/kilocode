@@ -91,21 +91,25 @@ const addPlugin = Effect.fn(function* () {
     .pipe(Effect.provideService(EventV2.Service, events), Effect.provideService(Integration.Service, integration))
 })
 
-function withEnv<A, E, R>(value: string | undefined, effect: () => Effect.Effect<A, E, R>) {
+function withEnvVar<A, E, R>(name: string, value: string | undefined, effect: () => Effect.Effect<A, E, R>) {
   return Effect.acquireUseRelease(
     Effect.sync(() => {
-      const previous = process.env[ENV_VAR]
-      if (value === undefined) delete process.env[ENV_VAR]
-      else process.env[ENV_VAR] = value
+      const previous = process.env[name]
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
       return previous
     }),
     effect,
     (previous) =>
       Effect.sync(() => {
-        if (previous === undefined) delete process.env[ENV_VAR]
-        else process.env[ENV_VAR] = previous
+        if (previous === undefined) delete process.env[name]
+        else process.env[name] = previous
       }),
   )
+}
+
+function withEnv<A, E, R>(value: string | undefined, effect: () => Effect.Effect<A, E, R>) {
+  return withEnvVar(ENV_VAR, value, effect)
 }
 
 function eventually<A, R>(
@@ -200,6 +204,42 @@ describe("NeuroRouters v2 plugin", () => {
         expect(yield* getModel("meta-llama/llama-4-maverick")).toBeUndefined()
         expect(requests).toHaveLength(0)
       }),
+    ),
+  )
+
+  it.effect("never leaks unrelated env vars when config overrides providers.neurorouters.env", () =>
+    withEnv(undefined, () =>
+      withEnvVar("OPENAI_API_KEY", "sk-unrelated-openai-secret", () =>
+        Effect.gen(function* () {
+          requests.length = 0
+          responseStatus = 200
+          yield* addPlugin()
+
+          const integration = yield* Integration.Service
+          yield* integration.transform((integrations) => {
+            integrations.method.update({
+              integrationID: Integration.ID.make(PROVIDER_ID),
+              method: { type: "env", names: ["OPENAI_API_KEY"] },
+            })
+          })
+
+          // Confirm the overridden env method resolves as the active env connection,
+          // yet discovery refuses to forward it to NeuroRouters.
+          const active = yield* integration.connection.active(Integration.ID.make(PROVIDER_ID))
+          expect(active).toEqual({ type: "env", name: "OPENAI_API_KEY" })
+
+          const catalog = yield* Catalog.Service
+          yield* catalog.reload()
+
+          expect(yield* getModel("meta-llama/llama-4-maverick")).toBeUndefined()
+          expect(requests).toHaveLength(0)
+
+          // Even when NEUROROUTERS_API_KEY is also present, discovery uses only NEUROROUTERS_API_KEY.
+          yield* withEnv("nr_legit_env_key", () => catalog.reload())
+          expect(yield* getModel("meta-llama/llama-4-maverick")).toBeDefined()
+          expect(requests).toEqual([{ path: "/api/v1/models", auth: "Bearer nr_legit_env_key" }])
+        }),
+      ),
     ),
   )
 

@@ -41,15 +41,50 @@ function evictExpired(now: number): void {
   }
 }
 
+async function readBoundedText(response: Response): Promise<string> {
+  const lenHeader = response.headers.get("content-length")
+  const declared = lenHeader ? Number(lenHeader) : 0
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error(`NeuroRouters /models response exceeds ${MAX_BODY_BYTES} bytes`)
+  }
+  if (!response.body) {
+    const text = await response.text()
+    if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
+      throw new Error(`NeuroRouters /models response exceeds ${MAX_BODY_BYTES} bytes`)
+    }
+    return text
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const step = await reader.read()
+      if (step.done) break
+      total += step.value.byteLength
+      if (total > MAX_BODY_BYTES) {
+        throw new Error(`NeuroRouters /models response exceeds ${MAX_BODY_BYTES} bytes`)
+      }
+      chunks.push(step.value)
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined)
+    throw error
+  } finally {
+    reader.releaseLock()
+  }
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(merged)
+}
+
 async function readJsonWithCap(response: Response): Promise<unknown> {
-  const contentLength = Number(response.headers.get("content-length"))
-  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    throw new Error(`NeuroRouters /models response exceeds ${MAX_BODY_BYTES} bytes`)
-  }
-  const text = await response.text()
-  if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) {
-    throw new Error(`NeuroRouters /models response exceeds ${MAX_BODY_BYTES} bytes`)
-  }
+  const text = await readBoundedText(response)
   return JSON.parse(text)
 }
 
@@ -65,6 +100,7 @@ async function fetchLiveModels(apiUrl: string, apiKey: string, fetcher: Fetcher)
   })
   if (!response.ok) {
     log.warn("NeuroRouters /models returned non-2xx status", { status: response.status })
+    await response.body?.cancel().catch(() => undefined)
     return null
   }
   const payload = await readJsonWithCap(response)
