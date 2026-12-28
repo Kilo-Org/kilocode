@@ -130,6 +130,25 @@ describe("active documentation integrity", () => {
     expect(guide).not.toMatch(/Kilo Deploy/i)
   })
 
+  it("documents MCP config file discovery accurately", () => {
+    const guides = [
+      "automate/mcp/using-in-cli.md",
+      "automate/mcp/using-in-kilo-code.md",
+    ]
+    for (const guide of guides) {
+      const content = fs.readFileSync(path.join(pages, guide), "utf8")
+      expect(content, guide).not.toContain("The recommended file is `kilo.json`")
+      expect(content, guide).toContain("`kilo.jsonc` (default)")
+      for (const file of ["kilo.json", "opencode.jsonc", "opencode.json", "config.json"]) {
+        expect(content, `${guide} -> ${file}`).toContain(`\`${file}\``)
+      }
+      expect(content, guide).toContain("`~/.kilo/`")
+      expect(content, guide).toContain("`~/.kilocode/`")
+      expect(content, guide).toContain("legacy `.kilocode/`")
+      expect(content, guide).toContain("`.kilo/`")
+    }
+  })
+
   it("does not reference removed gateway FIM endpoint", () => {
     const violations: string[] = []
     for (const file of files) {
