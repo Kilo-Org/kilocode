@@ -73,34 +73,44 @@ Visibility into your team's AI consumption and costs through the **Usage** page.
 
 ### Overview metrics
 
-Five key metrics reflect the selected time period:
+Five summary cards reflect the selected scope and time period:
 
-- **Total Spent** - Total cost for the selected time period
-- **Total Requests** - Number of API requests made
-- **Avg Cost per Request** - Average cost per individual request
-- **Total Tokens** - Total tokens processed (input + output)
+- **Cost** - Total cost for the selected time period
+- **Requests** - Number of API requests made
+- **Avg Cost / Req** - Average cost per individual request
+- **Tokens** - Total tokens processed (input + output)
 - **Active Users** - Number of team members who made requests
+
+### Scope selector
+
+Use the **Scope** selector to choose which usage data to view:
+
+- **My Usage** - Your own usage only
+- **Page organization** - Usage for the organization you are currently viewing
+- **Child organizations** - Usage for a child organization under the current organization
+- **All Organizations** - Combined usage across all organizations; available to parent organizations
 
 ### Time period filters
 
-Select from four time period options:
+Select from five time period options:
 
+- **Today** - Usage for the current day
+- **Yesterday** - Usage for the previous day
 - **Past Week** - Last 7 days of usage
 - **Past Month** - Last 30 days of usage
 - **Past Year** - Last 365 days of usage
-- **All** - Complete usage history
 
 ### Data breakdown views
 
-- **Only my usage** toggle - Switch between your personal usage and team-wide usage for all members
-- **By Day** - Usage aggregated by date, with cost, requests, tokens, and active users; expand a row to see individual user breakdowns
-- **By Model & Day** - Usage broken down by AI model and date; expand a row to see which team members used that model
+- **Trends** chart - Usage over time for the selected scope and period
+- **Breakdown charts** - Usage split by **Features**, **Models**, **Projects**, and, for organization-wide scopes, **Users**
+- **Detailed usage table** - Itemized usage rows that you can filter, group, and change granularity; select **Export CSV** to download the table
 - **By Project** - Usage grouped by project, with project names parsed from the `origin` remote in `.git/config` or set in `.kilo/config.json`
 - **Compute usage** - Cloud Agent compute usage appears in its own dashboard section, separate from model inference
 
 ### Role access
 
-Members can view team usage data in the dashboard. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
+Owners, Admins, and Billing Managers can view organization-wide usage, including child organizations and **All Organizations** for parent organizations. Members only see their own usage. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
 
 ## Billing and invoices
 

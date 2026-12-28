@@ -110,3 +110,110 @@ describe("dashboard organization overview documentation", () => {
     )
   })
 })
+
+describe("dashboard usage documentation", () => {
+  it("documents current usage controls and role access", () => {
+    const page = read()
+    const start = page.indexOf("## Usage and analytics")
+    const end = page.indexOf("\n## Billing and invoices", start)
+
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+
+    const usage = page.slice(start, end)
+
+    expect(usage).toContain("- **Cost**")
+    expect(usage).toContain("- **Requests**")
+    expect(usage).toContain("- **Avg Cost / Req**")
+    expect(usage).toContain("- **Tokens**")
+    expect(usage).toContain("- **Active Users**")
+
+    expect(usage).toContain("- **My Usage**")
+    expect(usage).toContain("- **Page organization**")
+    expect(usage).toContain("- **Child organizations**")
+    expect(usage).toContain("- **All Organizations**")
+    expect(usage).not.toContain("Only my usage")
+
+    expect(usage).toContain("- **Today**")
+    expect(usage).toContain("- **Yesterday**")
+    expect(usage).toContain("- **Past Week**")
+    expect(usage).toContain("- **Past Month**")
+    expect(usage).toContain("- **Past Year**")
+    expect(usage).not.toContain("- **All** - Complete usage history")
+
+    expect(usage).toContain("**Trends** chart")
+    expect(usage).toContain("**Features**")
+    expect(usage).toContain("**Models**")
+    expect(usage).toContain("**Projects**")
+    expect(usage).toContain("**Users**")
+    expect(usage).toContain("**Export CSV**")
+    expect(usage).not.toContain("By Day")
+    expect(usage).not.toContain("By Model & Day")
+
+    expect(usage).toContain(
+      "Owners, Admins, and Billing Managers can view organization-wide usage",
+    )
+    expect(usage).toContain("Members only see their own usage")
+    expect(usage).not.toContain("Members can view team usage data")
+  })
+})
+
+describe("team analytics usage documentation", () => {
+  it("documents the current usage controls and role access", () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+    const analytics = fs.readFileSync(path.join(root, "pages/collaborate/teams/analytics.md"), "utf8")
+
+    expect(analytics).toContain("- **Cost**")
+    expect(analytics).toContain("- **Requests**")
+    expect(analytics).toContain("- **Avg Cost / Req**")
+    expect(analytics).toContain("- **Tokens**")
+    expect(analytics).toContain("- **Active Users**")
+    expect(analytics).not.toContain("Total Spent")
+    expect(analytics).not.toContain("Avg Cost per Request")
+
+    expect(analytics).toContain("- **My Usage**")
+    expect(analytics).toContain("- **Page organization**")
+    expect(analytics).toContain("- **Child organizations**")
+    expect(analytics).toContain("- **All Organizations**")
+    expect(analytics).not.toContain("Only my usage")
+
+    expect(analytics).toContain("- **Today**")
+    expect(analytics).toContain("- **Yesterday**")
+    expect(analytics).toContain("- **Past Week**")
+    expect(analytics).toContain("- **Past Month**")
+    expect(analytics).toContain("- **Past Year**")
+    expect(analytics).not.toContain("**All** - Complete usage history")
+
+    expect(analytics).toContain("**Trends** chart")
+    expect(analytics).toContain("**Features**")
+    expect(analytics).toContain("**Models**")
+    expect(analytics).toContain("**Projects**")
+    expect(analytics).toContain("**Users**")
+    expect(analytics).toContain("**Export CSV**")
+    expect(analytics).not.toContain("By Day View")
+    expect(analytics).not.toContain("By Model & Day View")
+
+    expect(analytics).toContain(
+      "Owners, Admins, and Billing Managers can view organization-wide usage",
+    )
+    expect(analytics).toContain("Members only see their own usage")
+  })
+
+  it("keeps cost-controls usage documentation aligned with current controls and roles", () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+    const costControls = fs.readFileSync(
+      path.join(root, "pages/getting-started/cost-controls-and-usage-safeguards.md"),
+      "utf8",
+    )
+
+    expect(costControls).toContain("selected scope and time period (today, yesterday, past week, month, or year)")
+    expect(costControls).toContain("broken down by features, models, projects, and users")
+    expect(costControls).toContain(
+      "**Owners**, **Admins**, and **Billing Managers** can view per-user usage data",
+    )
+    expect(costControls).not.toContain("past week, month, year, or all time")
+    expect(costControls).not.toContain("broken down by day, by model and day, or by project")
+    expect(costControls).not.toContain("visible to Owners and Admins")
+    expect(costControls).not.toContain("breakdown by day, model, and project")
+  })
+})
