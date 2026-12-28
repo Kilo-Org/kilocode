@@ -6,6 +6,7 @@ import { Context, Effect, Layer } from "effect"
 import { AI_SDK_PROVIDERS, PROMPTS } from "@kilocode/kilo-gateway"
 import { overlay } from "@/kilocode/anaconda-desktop/provider"
 import { overlay as overlayTinker } from "@/kilocode/tinker/provider"
+import { overlay as overlayNeuroRouters } from "@/kilocode/neurorouters/provider"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // kilocode_change
 import * as UtsGateway from "@/kilocode/provider/uts-gateway"
@@ -61,7 +62,7 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
       })
 
       const get = Effect.fn("ModelsDev.get")(function* (known?: Member) {
-        const providers = overlayTinker(overlay(yield* core.get()))
+        const providers = overlayNeuroRouters(overlayTinker(overlay(yield* core.get())))
         delete providers.kilo
 
         const cfg = yield* config.get()

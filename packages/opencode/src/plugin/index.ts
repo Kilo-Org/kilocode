@@ -32,6 +32,7 @@ import { parsePluginSpecifier, readPluginId, readV1Plugin, resolvePluginId } fro
 import { AtomicChatPlugin } from "@kilocode/plugin-atomic-chat" // kilocode_change
 import { AnacondaDesktopPlugin } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
 import { TinkerPlugin } from "@/kilocode/tinker/provider" // kilocode_change
+import { NeuroRoutersPlugin } from "@/kilocode/neurorouters/provider" // kilocode_change
 import { registerAdapter } from "@/control-plane/adapters"
 import type { WorkspaceAdapter } from "@/control-plane/types"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -73,6 +74,7 @@ function internalPlugins(flags: RuntimeFlags.Info): PluginInstance[] {
     AtomicChatPlugin, // kilocode_change
     AnacondaDesktopPlugin, // kilocode_change
     TinkerPlugin, // kilocode_change
+    NeuroRoutersPlugin, // kilocode_change
     // Temporary rollout: pre-release builds use WebSockets by default; releases require explicit opt-in.
     (input) =>
       CodexAuthPlugin(input, {
