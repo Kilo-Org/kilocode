@@ -59,7 +59,7 @@ At Kilo Code, we believe in complete pricing transparency:
 - We debit your Kilo credits by the amount charged for inference or other metered Kilo services, such as cloud compute.
 - $1 of purchased credits funds $1 of usage.
 
-For current platform, inference, credit purchase, and cloud compute pricing, see [Kilo Code pricing](https://kilo.ai/pricing).
+Hourly compute billing for Cloud Agents and Code Review starts rolling out to individual accounts in January 2027. Compute is charged separately from model inference. Teams and Enterprise organizations do not pay for compute on either product. See [cloud compute pricing](https://kilo.ai/pricing#cloud-compute-pricing) for rates and [Kilo Code pricing](https://kilo.ai/pricing) for other charges.
 
 ## Credit expiration and spending order
 
