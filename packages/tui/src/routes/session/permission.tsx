@@ -16,7 +16,7 @@ import { getScrollAcceleration } from "../../util/scroll"
 import { useTuiConfig } from "../../config"
 // kilocode_change start
 import { ConfigProtection } from "@/kilocode/permission/config-paths"
-import { oneTimeApproval } from "../../kilocode/policy" // kilocode_change
+import { approvalNotice, permissionApproval } from "../../kilocode/policy" // kilocode_change
 import { splitDiffHunks } from "@/kilocode/tui/diff"
 import { normalizeUrls } from "@/kilocode/util/url"
 import { MemoryPermissionRegistry } from "@/kilocode/cli/cmd/tui/routes/session/memory-permission"
@@ -26,6 +26,12 @@ import { KILO_BASE_MODE, useBindings, useCommandShortcut } from "../../keymap"
 import { usePathFormatter } from "../../context/path-format"
 
 type PermissionStage = "permission" | "always" | "reject"
+
+// kilocode_change start - approval choice presets
+const onceOptions = { once: "Allow once", reject: "Reject" }
+const sensitiveOptions = { once: "Allow", reject: "Reject" }
+const localOptions = { once: "Allow once", always: "Allow always", reject: "Reject" }
+// kilocode_change end
 
 function EditBody(props: { request: PermissionRequest }) {
   const themeState = useTheme()
@@ -168,6 +174,18 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   })
 
   const { theme } = useTheme()
+
+  // kilocode_change start - approval choices follow Core provenance/capabilities
+  const approvalOptions = createMemo<Record<string, string>>(() => {
+    if (
+      !permissionApproval(props.request).capabilities.always ||
+      props.request.metadata?.[ConfigProtection.DISABLE_ALWAYS_KEY]
+    )
+      return onceOptions
+    if (props.request.metadata?.["skillShell"] || props.request.metadata?.["sandboxEscalation"]) return sensitiveOptions
+    return localOptions
+  })
+  // kilocode_change end
 
   return (
     <Switch>
@@ -507,55 +525,54 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                 </box>
               </Show>
               {/* kilocode_change end */}
-              {/* kilocode_change start - organization one-time approval attribution */}
-              <Show when={props.request.managed}>
-                <box paddingLeft={4} flexShrink={0}>
-                  <text fg={theme.textMuted}>{oneTimeApproval}</text>
-                </box>
+              {/* kilocode_change start - organization approval attribution from Core provenance */}
+              <Show when={approvalNotice(props.request)}>
+                {(notice) => (
+                  <box paddingLeft={4} flexShrink={0}>
+                    <text fg={theme.textMuted}>{notice()}</text>
+                  </box>
+                )}
               </Show>
               {/* kilocode_change end */}
             </box>
           )
 
-          // kilocode_change start - protected requests are never persisted
-          const options: Record<string, string> =
-            props.request.managed || props.request.metadata?.[ConfigProtection.DISABLE_ALWAYS_KEY]
-              ? { once: "Allow once", reject: "Reject" }
-              : props.request.metadata?.["skillShell"] || props.request.metadata?.["sandboxEscalation"]
-                ? { once: "Allow", reject: "Reject" }
-                : { once: "Allow once", always: "Allow always", reject: "Reject" }
-          // kilocode_change end
-
+          // kilocode_change start - protected and persistent-rule-denied requests are never persisted
           const body = (
-            <Prompt
-              title="Permission required"
-              header={header()}
-              body={current.body}
-              /* kilocode_change */ options={options}
-              escapeKey="reject"
-              onInterrupt={interrupt} // kilocode_change
-              fullscreen
-              onSelect={(option) => {
-                if (option === "always") {
-                  setStore("stage", "always")
-                  return
-                }
-                if (option === "reject") {
-                  // kilocode_change start - every reject collects optional feedback, matching the direct-mode footer
-                  setStore("stage", "reject")
-                  // kilocode_change end
-                  return
-                }
-                void sdk.client.permission.reply({
-                  reply: "once",
-                  requestID: props.request.id,
-                  directory: props.directory,
-                  workspace: project.workspace.current(),
-                  interactive: true, // kilocode_change - human answered this prompt
-                })
-              }}
-            />
+            <Show when={approvalOptions()} keyed>
+              {(options) => (
+                <Prompt
+                  title="Permission required"
+                  header={header()}
+                  body={current.body}
+                  /* kilocode_change */ options={options}
+                  escapeKey="reject"
+                  onInterrupt={interrupt} // kilocode_change
+                  fullscreen
+                  onSelect={(option) => {
+                    if (option === "always") {
+                      setStore("stage", "always")
+                      return
+                    }
+                    if (option === "reject") {
+                      // kilocode_change start - every reject collects optional feedback, matching the direct-mode footer
+                      setStore("stage", "reject")
+                      // kilocode_change end
+                      return
+                    }
+                    void sdk.client.permission.reply({
+                      reply: "once",
+                      requestID: props.request.id,
+                      directory: props.directory,
+                      workspace: project.workspace.current(),
+                      interactive: true, // kilocode_change - human answered this prompt
+                    })
+                  }}
+                />
+              )}
+            </Show>
           )
+          // kilocode_change end
 
           return body
         })()}

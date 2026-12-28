@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import type { PermissionManagedState } from "@kilocode/sdk/v2"
+import type { PermissionManagedState, PermissionRequestApproval } from "@kilocode/sdk/v2"
 import {
+  approvalNotice,
   autoApproveManaged,
   autoApproveUnavailable,
   byok,
@@ -10,12 +11,15 @@ import {
   localAutoApproveBlock,
   localAutoApproveWarning,
   manualApprovals,
+  manualOnlyApproval,
   oneTimeApproval,
   organizationError,
+  permissionApproval,
   policyRefusal,
   policyRefusalActive,
   policyUpdateRequired,
   providerAllowed,
+  requiresHuman,
   savedAutoApproveMessage,
   unrestrictedBlocked,
 } from "../../src/kilocode/policy"
@@ -38,6 +42,9 @@ const active = (flags: Flags = {}, unrestricted = true): PermissionManagedState 
 describe("organization policy copy", () => {
   test("uses canonical shared sentences", () => {
     expect(oneTimeApproval).toBe("Your organization requires a one-time approval for this action.")
+    expect(manualOnlyApproval).toBe(
+      "Your organization has disabled automatic approval, so this action needs your approval.",
+    )
     expect(manualApprovals).toBe("Your organization requires manual approvals.")
     expect(autoApproveManaged).toBe("Your organization requires manual approvals. Your saved setting is unchanged.")
     expect(autoApproveUnavailable).toBe("Auto-approve is unavailable until the permission policy can be verified.")
@@ -71,6 +78,62 @@ describe("auto-approve policy messages", () => {
     expect(localAutoApproveWarning(active({}, false))).toBe(unrestrictedBlocked)
     expect(localAutoApproveWarning(active({ disable_auto_approve: true }, false))).toBeUndefined()
     expect(localAutoApproveWarning(active())).toBeUndefined()
+  })
+})
+
+describe("permission approval contract", () => {
+  const approval = (value: PermissionRequestApproval): PermissionRequestApproval => value
+  const policy = approval({
+    provenance: "organization_policy",
+    capabilities: { always: false, automatic: false },
+    revalidation: { revision: 7 },
+  })
+  const manual = approval({
+    provenance: "organization_manual",
+    capabilities: { always: true, automatic: false },
+    revalidation: { revision: 7 },
+  })
+  const local = approval({
+    provenance: "local",
+    capabilities: { always: true, automatic: true },
+    revalidation: { revision: 7 },
+  })
+
+  test("uses Core approval provenance and capabilities before the legacy managed fallback", () => {
+    const legacy = { managed: { revision: 4 } }
+    const legacyApproval = {
+      provenance: "organization_policy",
+      capabilities: { always: false, automatic: false },
+      revalidation: { revision: 4 },
+    } as const
+    expect(permissionApproval(legacy)).toEqual(legacyApproval)
+    expect(permissionApproval({ approval: local })).toBe(local)
+    expect(permissionApproval({ approval: manual, managed: { revision: 4 } })).toBe(manual)
+    expect(permissionApproval({ approval: policy })).toBe(policy)
+    expect(permissionApproval({})).toEqual({
+      provenance: "local",
+      capabilities: { always: true, automatic: true },
+    })
+  })
+
+  test("derives organization notice copy from provenance", () => {
+    expect(approvalNotice({ approval: policy })).toBe(oneTimeApproval)
+    expect(approvalNotice({ approval: manual })).toBe(manualOnlyApproval)
+    expect(approvalNotice({ approval: manual, managed: { revision: 4 } })).toBe(manualOnlyApproval)
+    expect(approvalNotice({ approval: local })).toBeUndefined()
+    expect(approvalNotice({ managed: { revision: 4 } })).toBe(oneTimeApproval)
+    expect(approvalNotice({})).toBeUndefined()
+  })
+
+  test("requires a human for non-automatic and protected asks", () => {
+    expect(requiresHuman({ approval: policy })).toBe(true)
+    expect(requiresHuman({ approval: manual })).toBe(true)
+    expect(requiresHuman({ approval: manual, managed: { revision: 4 } })).toBe(true)
+    expect(requiresHuman({ approval: local })).toBe(false)
+    expect(requiresHuman({ managed: { revision: 4 } })).toBe(true)
+    expect(requiresHuman({ approval: local, metadata: { skillShell: true } })).toBe(true)
+    expect(requiresHuman({ approval: local, metadata: { sandboxEscalation: true } })).toBe(true)
+    expect(requiresHuman({ approval: local, metadata: { skillShell: false } })).toBe(false)
   })
 })
 
