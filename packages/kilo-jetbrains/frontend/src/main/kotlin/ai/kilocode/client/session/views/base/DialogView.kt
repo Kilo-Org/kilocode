@@ -17,6 +17,7 @@ import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
+import java.awt.Container
 import java.awt.Dimension
 import java.awt.Rectangle
 import javax.swing.JButton
@@ -134,7 +135,7 @@ open class DialogView(
 
     private val sideActions = Stack.horizontal()
 
-    private val footer = JPanel(BorderLayout()).apply {
+    private val footer = JPanel(FooterLayout()).apply {
         isOpaque = false
     }
 
@@ -530,5 +531,69 @@ open class DialogView(
             focus?.invoke()
         }
         return btn
+    }
+}
+
+private class FooterLayout : BorderLayout() {
+    override fun layoutContainer(parent: Container) {
+        val west = getLayoutComponent(BorderLayout.WEST)
+        val east = getLayoutComponent(BorderLayout.EAST)
+        if (west == null || east == null || !stacked(parent, west, east)) {
+            super.layoutContainer(parent)
+            return
+        }
+        val ins = parent.insets
+        val w = (parent.width - ins.left - ins.right).coerceAtLeast(0)
+        val h = (parent.height - ins.top - ins.bottom).coerceAtLeast(0)
+        val wd = west.preferredSize
+        val ed = east.preferredSize
+        val gap = UiStyle.Gap.pad()
+        west.setBounds(ins.left, ins.top, w, wd.height)
+        val y = ins.top + if (h >= wd.height + gap + ed.height) h - ed.height else wd.height + gap
+        east.setBounds(ins.left + (w - ed.width).coerceAtLeast(0), y, ed.width, ed.height)
+    }
+
+    override fun preferredLayoutSize(parent: Container): Dimension {
+        val west = getLayoutComponent(BorderLayout.WEST)
+        val east = getLayoutComponent(BorderLayout.EAST)
+        if (west == null || east == null || !stacked(parent, west, east)) {
+            return super.preferredLayoutSize(parent)
+        }
+        val ins = parent.insets
+        val wd = west.preferredSize
+        val ed = east.preferredSize
+        val gap = UiStyle.Gap.pad()
+        return Dimension(
+            maxOf(wd.width, ed.width) + ins.left + ins.right,
+            wd.height + gap + ed.height + ins.top + ins.bottom,
+        )
+    }
+
+    override fun minimumLayoutSize(parent: Container): Dimension {
+        val west = getLayoutComponent(BorderLayout.WEST)
+        val east = getLayoutComponent(BorderLayout.EAST)
+        if (west == null || east == null || !stacked(parent, west, east)) {
+            return super.minimumLayoutSize(parent)
+        }
+        return preferredLayoutSize(parent)
+    }
+
+    private fun stacked(parent: Container, west: Component, east: Component): Boolean {
+        val avail = available(parent)
+        if (avail <= 0) return false
+        return west.preferredSize.width + east.preferredSize.width + UiStyle.Gap.pad() > avail
+    }
+
+    private fun available(parent: Container): Int {
+        var node: Container? = parent.parent
+        while (node != null) {
+            if (node.width > 0) {
+                val ins = node.insets
+                return (node.width - ins.left - ins.right).coerceAtLeast(0)
+            }
+            node = node.parent
+        }
+        val ins = parent.insets
+        return (parent.width - ins.left - ins.right).coerceAtLeast(0)
     }
 }

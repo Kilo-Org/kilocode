@@ -17,6 +17,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.Container
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -578,6 +579,27 @@ class DialogViewTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test long action left stacks above buttons when inline does not fit`() {
+        edt {
+            val panel = DialogView()
+            val left = JLabel("Your organization has disabled automatic approval, so this action needs your approval.")
+            panel.setActionLeft(left)
+            panel.setActions(listOf(DialogView.Action("ok", "Allow once", primary = true) {}))
+            panel.setSize(360, 200)
+            layout(panel)
+            val footer = region(panel, BorderLayout.SOUTH) as JPanel
+            val west = (footer.layout as BorderLayout).getLayoutComponent(BorderLayout.WEST) as Component
+            val east = (footer.layout as BorderLayout).getLayoutComponent(BorderLayout.EAST) as Component
+            assertTrue("note and buttons should stack vertically", west.y + west.height <= east.y)
+            assertTrue("footer should hold both rows", footer.height >= west.height + east.height)
+
+            panel.setSize(900, 200)
+            layout(panel)
+            assertEquals("wide footer should keep inline layout", west.y, east.y)
+            assertTrue("inline note should end before buttons", west.x + west.width <= east.x)
+        }
+    }
+
     fun `test setActionLeft null removes left-only footer`() {
         edt {
             val panel = DialogView()
@@ -664,6 +686,13 @@ class DialogViewTest : BasePlatformTestCase() {
     private fun headerRow(panel: DialogView): JPanel? {
         val north = region(panel, BorderLayout.NORTH) as? Container ?: return null
         return north.components.filterIsInstance<JPanel>().firstOrNull { it.layout is BorderLayout }
+    }
+
+    private fun layout(container: Container) {
+        container.doLayout()
+        for (child in container.components) {
+            if (child is Container) layout(child)
+        }
     }
 
     private fun find(root: Container, target: JComponent): JComponent? {
