@@ -110,3 +110,50 @@ describe("dashboard organization overview documentation", () => {
     )
   })
 })
+
+describe("dashboard usage documentation", () => {
+  it("documents current usage controls and role access", () => {
+    const page = read()
+    const start = page.indexOf("## Usage and analytics")
+    const end = page.indexOf("\n## Billing and invoices", start)
+
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+
+    const usage = page.slice(start, end)
+
+    expect(usage).toContain("- **Cost**")
+    expect(usage).toContain("- **Requests**")
+    expect(usage).toContain("- **Avg Cost / Req**")
+    expect(usage).toContain("- **Tokens**")
+    expect(usage).toContain("- **Active Users**")
+
+    expect(usage).toContain("- **My Usage**")
+    expect(usage).toContain("- **Page organization**")
+    expect(usage).toContain("- **Child organizations**")
+    expect(usage).toContain("- **All Organizations**")
+    expect(usage).not.toContain("Only my usage")
+
+    expect(usage).toContain("- **Today**")
+    expect(usage).toContain("- **Yesterday**")
+    expect(usage).toContain("- **Past Week**")
+    expect(usage).toContain("- **Past Month**")
+    expect(usage).toContain("- **Past Year**")
+    expect(usage).not.toContain("- **All** - Complete usage history")
+
+    expect(usage).toContain("**Trends** chart")
+    expect(usage).toContain("**Features**")
+    expect(usage).toContain("**Models**")
+    expect(usage).toContain("**Projects**")
+    expect(usage).toContain("**Users**")
+    expect(usage).toContain("**Export CSV**")
+    expect(usage).not.toContain("By Day")
+    expect(usage).not.toContain("By Model & Day")
+
+    expect(usage).toContain(
+      "Owners and Billing Managers can view organization-wide usage",
+    )
+    expect(usage).toContain("Members and Admins only see their own usage")
+    expect(usage).not.toContain("Members can view team usage data")
+  })
+})
