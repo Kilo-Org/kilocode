@@ -41,6 +41,8 @@ const testModelNode = makeLocationNode({
   layer: Layer.succeed(
     SessionRunnerModel.Service,
     SessionRunnerModel.Service.of({
+      select: (session) =>
+        Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
       resolve: (_session, _available, request) =>
         Effect.succeed(
           SessionRunnerModel.resolved(
@@ -117,7 +119,7 @@ const rootNode = LayerNode.group([
 
 const testLayer = AppNodeBuilder.build(rootNode, [
   Global.node.replace(testGlobalNode),
-  LayerNodePlatform.llmClient.replace(testLLMNode),
+  LayerNodePlatform.aiClient.replace(testLLMNode),
   offlineModels,
   PluginSupervisor.node.replace(testPluginSupervisor),
   SessionRunnerModel.node.replace(testModelNode),
@@ -332,14 +334,16 @@ describe("kilocode/question-background (#16019)", () => {
           const form = pending[0]
           expect(form.sessionID).toBe(created.id)
 
-          // Let the background subagent finish and emit <subagent> to the parent inbox while form is pending.
+          // Let the background subagent finish and emit <background-result kind="subagent"> to the parent inbox while form is pending.
           yield* Deferred.succeed(childGate, undefined)
 
           yield* waitUntil(
             Effect.gen(function* () {
               const pendingJobs = yield* jobs.pendingBackground
               const hasReport = enqueued.some(
-                (text) => text.includes("<subagent") && text.includes("Subagent findings: all green"),
+                (text) =>
+                  text.includes('<background-result kind="subagent"') &&
+                  text.includes("Subagent findings: all green"),
               )
               return pendingJobs.length === 0 && hasReport
             }),
@@ -361,7 +365,7 @@ describe("kilocode/question-background (#16019)", () => {
           expect(parentRequests.length).toBeGreaterThanOrEqual(3)
           const afterReply = requestText(parentRequests[2])
           expect(afterReply).toContain("Approve")
-          expect(afterReply).toContain("<subagent")
+          expect(afterReply).toContain('<background-result kind=\\"subagent\\"')
           expect(afterReply).toContain("Subagent findings: all green")
         }).pipe(Effect.provide(loc.layer))
       }),
