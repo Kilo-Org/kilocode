@@ -1,7 +1,9 @@
 package ai.kilocode.client.agentManager.worktree
 
 import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.agentManager.WorkspaceSessionEditorManager
 import ai.kilocode.client.agentManager.WorkspaceSessionEditorPanel
+import ai.kilocode.client.agentManager.WorkspaceSessionHeader
 import ai.kilocode.client.agentManager.WorkspaceSessionRow
 import ai.kilocode.client.app.KiloSessionService
 import ai.kilocode.client.diff.KiloDiffComparison
@@ -10,16 +12,14 @@ import ai.kilocode.client.session.SessionActivityKind
 import ai.kilocode.client.session.SessionHost
 import ai.kilocode.client.session.SessionManager
 import ai.kilocode.client.session.SessionRef
-import ai.kilocode.client.session.history.HistorySection
 import ai.kilocode.client.session.history.HistoryTime
 import ai.kilocode.client.session.history.LocalHistoryItem
 import ai.kilocode.client.telemetry.Telemetry
 import ai.kilocode.client.util.edt
-import ai.kilocode.client.ui.list.ActiveListDeleteOptions
-import ai.kilocode.client.ui.list.ActiveListEditOptions
-import ai.kilocode.client.ui.list.ActiveListItem
-import ai.kilocode.client.ui.list.ActiveListMenu
-import ai.kilocode.client.ui.list.ActiveListSelection
+import ai.kilocode.client.ui.active.ActiveDeleteOptions
+import ai.kilocode.client.ui.active.ActiveItem
+import ai.kilocode.client.ui.active.ActiveEditOptions
+import ai.kilocode.client.ui.active.ActiveMenu
 import ai.kilocode.log.KiloLog
 import ai.kilocode.rpc.dto.SessionDto
 import ai.kilocode.rpc.dto.WorktreeDirtyDto
@@ -56,18 +56,17 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.plugins.terminal.TerminalToolWindowFactory
 import java.awt.Frame
-import java.awt.event.HierarchyEvent
 import javax.swing.event.ListDataEvent
 import javax.swing.event.ListDataListener
 
-class WorktreeSessionEditorPanel @RequiresEdt constructor(
+internal class WorktreeSessionEditorPanel @RequiresEdt constructor(
     parent: Disposable,
     private val manager: WorktreeSessionEditorManager,
     private val controller: WorktreeSessionListController,
     private val worktree: ai.kilocode.client.app.Workspace,
     private val project: Project? = null,
-    private val confirm: ((RelativePoint, ActiveListDeleteOptions, () -> Unit) -> Unit)? = null,
-    private val edit: ((RelativePoint, ActiveListEditOptions, (String) -> Unit) -> Unit)? = null,
+    private val confirm: ((RelativePoint, ActiveDeleteOptions, () -> Unit) -> Unit)? = null,
+    private val edit: ((RelativePoint, ActiveEditOptions, (String) -> Unit) -> Unit)? = null,
     private val openWorktree: ((String) -> Unit)? = null,
     // Persisted per-worktree session list visibility; null means the user has not chosen yet.
     private val load: ((Boolean?) -> Unit) -> Unit = { done ->
@@ -86,7 +85,7 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
     } else {
         null
     }
-    private val prHeader = WorktreePrHeaderView(
+    private val prHeader = WorkspaceSessionHeader(
         openWorktree = ::openInNewFrame,
         openEnabled = worktree.directory.isNotBlank(),
         openDiff = { openDiff(KiloDiffComparison.BASE) },
@@ -95,10 +94,11 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
         run = run?.button,
     )
     private val cs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var started = false
     private var stats: WorktreeStatsDto? = null
     private var dirty: WorktreeDirtyDto? = null
     private var pr: WorktreePrDto? = null
+
+    override fun host(): WorkspaceSessionEditorManager = manager
 
     init {
         project?.let { banner(GhBanner(it, this)) }
@@ -106,40 +106,53 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
             content = manager.component,
             header = prHeader,
             actions = DefaultActionGroup(add, rename, delete),
-            menu = ActiveListMenu(WorktreeSessionDataKeys.SESSION, group, element = { row ->
+            menu = ActiveMenu(WorktreeSessionDataKeys.SESSION, group, element = { row ->
                 item(row.key)?.takeIf { canFork(it) || canMove(it) || canRename(it) || canDelete(it) }
             }),
-            open = ::open,
+            open = ::openRow,
         )
         list.installPopup(group)
         bindModel()
-        manager.onPresent = { key -> key?.let { list.select(it) } }
-        manager.onListChanged = {
-            sync()
-            project?.service<WorktreeStatusService>()?.refreshStats()
-        }
+        bindHost()
         ActionManager.getInstance().getAction("RenameElement")?.shortcutSet?.let { set ->
             rename.registerCustomShortcutSet(set, list, this)
         }
-        addHierarchyListener { event ->
-            if (event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() == 0L) return@addHierarchyListener
-            if (isShowing) {
-                start()
-                project?.service<WorktreeStatusService>()?.refreshStats()
-                project?.service<WorktreeStatusService>()?.refreshPr()
-            }
-        }
         bindStatus()
-        sync()
+        syncList()
         visibility(load, save)
     }
+
+    override fun onStart() {
+        manager.start()
+    }
+
+    override fun onShown() {
+        project?.service<WorktreeStatusService>()?.refreshStats()
+        project?.service<WorktreeStatusService>()?.refreshPr()
+    }
+
+    override fun onHostChanged() {
+        syncList()
+        project?.service<WorktreeStatusService>()?.refreshStats()
+    }
+
+    override fun rows(): List<ActiveItem> {
+        val kinds = manager.activity()
+        val titles = manager.titles()
+        val deleting = manager.deleting()
+        return HistoryTime.sorted(controller.sessions().map { LocalHistoryItem(it) })
+            .map { WorkspaceSessionRow(it, kinds[it.id], deleting = it.id in deleting, live = titles[it.id],
+                search = listOf(it.title, it.id, it.directory).joinToString(" ")) }
+    }
+
+    override fun sessionIds(): Set<String> = controller.sessions().mapTo(mutableSetOf()) { it.id }
 
     @RequiresEdt
     fun selectSessions(keys: List<String>) {
         if (keys.isEmpty()) return
         val view = UIUtil.findComponentOfType(list, com.intellij.ui.components.JBList::class.java) ?: return
         val indexes = keys.mapNotNull { key ->
-            (0 until view.model.size).firstOrNull { idx -> (view.model.getElementAt(idx) as? ActiveListItem)?.key == key }
+            (0 until view.model.size).firstOrNull { idx -> (view.model.getElementAt(idx) as? ActiveItem)?.key == key }
         }
         view.selectedIndices = indexes.toIntArray()
     }
@@ -212,11 +225,11 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
         } else {
             KiloBundle.message("worktree.session.delete.confirm.message.multiple", active.size)
         }
-        val opts = ActiveListDeleteOptions(
+        val opts = ActiveDeleteOptions(
             message = msg,
             detail = KiloBundle.message("worktree.session.delete.confirm.detail"),
         )
-        val handler = confirm ?: { anchor: RelativePoint, options: ActiveListDeleteOptions, run: () -> Unit ->
+        val handler = confirm ?: { anchor: RelativePoint, options: ActiveDeleteOptions, run: () -> Unit ->
             list.confirmDelete(anchor, options) { run() }
         }
         handler(list.point(active[0], cell), opts) { manager.deleteSessions(active) }
@@ -227,21 +240,42 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
         if (key == SessionHost.NEW || key in manager.deleting()) return
         val value = title(key)
         if (!list.select(key)) return
-        val handler = edit ?: { anchor: RelativePoint, opts: ActiveListEditOptions, commit: (String) -> Unit ->
+        val handler = edit ?: { anchor: RelativePoint, opts: ActiveEditOptions, commit: (String) -> Unit ->
             list.editName(anchor, opts, commit)
         }
-        handler(list.point(key, cell), ActiveListEditOptions(value)) { name ->
+        handler(list.point(key, cell), ActiveEditOptions(value)) { name ->
             manager.renameSession(key, name)
         }
     }
 
     @RequiresEdt
-    private fun start() {
-        if (started) return
-        started = true
-        manager.start()
-        project?.service<WorktreeStatusService>()?.refreshStats()
-        project?.service<WorktreeStatusService>()?.refreshPr()
+    override fun openKey(key: String, focus: Boolean) {
+        val item = item(key) ?: return
+        manager.openSession(SessionRef.Local(item), focus)
+    }
+
+    @RequiresEdt
+    private fun item(key: String): SessionDto? = controller.session(key)
+
+    @RequiresEdt
+    private fun title(key: String): String {
+        return item(key)?.title?.takeIf { it.isNotBlank() } ?: KiloBundle.message("worktree.session.untitled")
+    }
+
+    @RequiresEdt
+    private fun bindModel() {
+        val listener = object : ListDataListener {
+            @RequiresEdt
+            override fun intervalAdded(e: ListDataEvent) = syncList()
+
+            @RequiresEdt
+            override fun intervalRemoved(e: ListDataEvent) = syncList()
+
+            @RequiresEdt
+            override fun contentsChanged(e: ListDataEvent) = syncList()
+        }
+        controller.model.addListDataListener(listener)
+        Disposer.register(this) { controller.model.removeListDataListener(listener) }
     }
 
     @RequiresEdt
@@ -343,62 +377,6 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
     }
 
     @RequiresEdt
-    private fun open(row: ActiveListItem, focus: Boolean) {
-        if (row.key == SessionHost.NEW) {
-            manager.newSession()
-            return
-        }
-        val item = item(row.key) ?: return
-        manager.openSession(SessionRef.Local(item), focus)
-    }
-
-    @RequiresEdt
-    private fun sync() {
-        val rows = mutableListOf<ActiveListItem>()
-        val key = manager.currentKey()
-        val pending = manager.hasPendingNew()
-        val kinds = manager.activity()
-        val titles = manager.titles()
-        val deleting = manager.deleting()
-        if (pending || key == SessionHost.NEW) rows += NewRow
-        rows += HistoryTime.sorted(controller.sessions().map { LocalHistoryItem(it) })
-            .map { WorkspaceSessionRow(it, kinds[it.id], deleting = it.id in deleting, live = titles[it.id],
-                search = listOf(it.title, it.id, it.directory).joinToString(" ")) }
-        // The host owns which session is shown, so it also owns the selection: name the row and let
-        // the list hold that key until a refresh brings it in.
-        val shown = if (pending) SessionHost.NEW else key
-        list.update(rows, shown?.let { ActiveListSelection.Key(it) } ?: ActiveListSelection.Preserve)
-        syncToggle(controller.sessions().mapTo(mutableSetOf()) { it.id }, kinds, key, deleting)
-    }
-
-    @RequiresEdt
-    private fun item(key: String): SessionDto? = controller.session(key)
-
-    @RequiresEdt
-    private fun title(key: String): String {
-        return item(key)?.title?.takeIf { it.isNotBlank() } ?: KiloBundle.message("worktree.session.untitled")
-    }
-
-    @RequiresEdt
-    private fun selectedKeys(): List<String> = list.selectedKeys().filter { it != SessionHost.NEW && it !in manager.deleting() }
-
-    @RequiresEdt
-    private fun bindModel() {
-        val listener = object : ListDataListener {
-            @RequiresEdt
-            override fun intervalAdded(e: ListDataEvent) = sync()
-
-            @RequiresEdt
-            override fun intervalRemoved(e: ListDataEvent) = sync()
-
-            @RequiresEdt
-            override fun contentsChanged(e: ListDataEvent) = sync()
-        }
-        controller.model.addListDataListener(listener)
-        Disposer.register(this) { controller.model.removeListDataListener(listener) }
-    }
-
-    @RequiresEdt
     private fun bindStatus() {
         val key = normalizeWorktreePath(worktree.directory)
         syncHeader()
@@ -420,7 +398,7 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
         // changes, so a badge for a background session would otherwise never clear.
         cs.launch {
             target.service<KiloSessionService>().activity.collectLatest {
-                edt({ !Disposer.isDisposed(this@WorktreeSessionEditorPanel) }) { sync() }
+                edt({ !Disposer.isDisposed(this@WorktreeSessionEditorPanel) }) { syncList() }
             }
         }
     }
@@ -440,28 +418,15 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
 
     @RequiresEdt
     override fun uiDataSnapshot(sink: DataSink) {
+        snapshot(sink)
         sink[WorktreeSessionDataKeys.PANEL] = this
         selectedSession()?.let { sink[WorktreeSessionDataKeys.SESSION] = it }
-        sink[SessionManager.KEY] = manager
         sink[SessionManager.WORKSPACE_KEY] = worktree
     }
 
     override fun dispose() {
-        manager.onPresent = null
-        manager.onListChanged = null
+        super.dispose()
         cs.cancel()
-    }
-
-    private inner class NewAction : DumbAwareAction(
-        KiloBundle.message("worktree.session.new.action"),
-        null,
-        AllIcons.General.Add,
-    ) {
-        override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
-
-        override fun actionPerformed(e: AnActionEvent) {
-            manager.newSession()
-        }
     }
 
     private inner class DeleteAction : DumbAwareAction(
@@ -496,14 +461,6 @@ class WorktreeSessionEditorPanel @RequiresEdt constructor(
         override fun actionPerformed(e: AnActionEvent) {
             renameSelected()
         }
-    }
-
-    private object NewRow : ActiveListItem {
-        override val key: String get() = SessionHost.NEW
-        override val title: String get() = KiloBundle.message("worktree.session.new")
-        // Group the pending session under Today so it appears inside the list right away instead of
-        // as a detached row pinned above the first section header.
-        override val section: String get() = HistoryTime.title(HistorySection.TODAY)
     }
 
     private companion object {

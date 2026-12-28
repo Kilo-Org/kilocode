@@ -6,6 +6,10 @@ const icons: Record<string, { path: string; viewBox: string }> = {
     viewBox: "0 0 20 20",
     path: `<path d="M7.5 7.5L12.5 12.5M12.5 7.5L7.5 12.5M18.3333 10C18.3333 14.6024 14.6024 18.3333 10 18.3333C5.39763 18.3333 1.66667 14.6024 1.66667 10C1.66667 5.39763 5.39763 1.66667 10 1.66667C14.6024 1.66667 18.3333 5.39763 18.3333 10Z" stroke="currentColor" stroke-linecap="square"/>`,
   },
+  info: {
+    viewBox: "0 0 20 20",
+    path: `<circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.25"/><path d="M10 9.25V13.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><circle cx="10" cy="6.5" r="0.875" fill="currentColor"/>`,
+  },
   "pull-request": {
     viewBox: "0 0 20 20",
     // Stroked at 1.25 on the 20-unit grid (1px at 16px) to match the other outline icons.

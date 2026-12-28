@@ -26,6 +26,29 @@ export function retryable(status: number): boolean {
   return status >= 500
 }
 
+const RETRYABLE_ACCOUNT_REASONS = new Set(["context_changed", "context_unavailable", "execution_unavailable"])
+
+export function accountReason(error: unknown) {
+  if (!error || typeof error !== "object") return undefined
+  const record = error as Record<string, unknown>
+  if (typeof record.reason === "string") return record.reason
+  for (const key of ["data", "error", "cause"]) {
+    const nested = record[key]
+    if (!nested || typeof nested !== "object") continue
+    const reason = (nested as Record<string, unknown>).reason
+    if (typeof reason === "string") return reason
+  }
+  return undefined
+}
+
+export function retryableRequest(status: number, error: unknown): boolean {
+  if (status === 409) {
+    const reason = accountReason(error)
+    if (reason !== undefined) return RETRYABLE_ACCOUNT_REASONS.has(reason)
+  }
+  return retryable(status)
+}
+
 /**
  * Extract a retry delay (in ms) from standard response headers.
  *

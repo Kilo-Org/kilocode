@@ -5,28 +5,23 @@ description: "Track and manage tasks with AI-generated todo lists"
 
 # Task Todo List
 
-**The big picture**: Never lose track of complex development tasks again. Task Todo Lists create interactive, persistent checklists that live right in your chat interface.
+Task Todo Lists create persistent checklists that track multi-step work right in your chat interface.
 
-**Why it matters**: Complex workflows have lots of moving parts. Without structure, it's easy to miss steps, duplicate work, or forget what comes next.
+Complex workflows have lots of moving parts. Without structure, it's easy to miss steps, duplicate work, or forget what comes next. Kilo Code maintains a todo list as it works so you can see progress and what comes next.
 
-{% image src="/docs/img/screenshot-tests/kilo-vscode/visual-regression/composite-webview/todo-write-docs-overview-chromium-linux.png" alt="Task Todo List overview showing interactive checklist in Kilo Code" width="420" /%}
+{% image src="/docs/img/screenshot-tests/kilo-vscode/visual-regression/composite-webview/todo-write-docs-overview-chromium-linux.png" alt="Task Todo List overview showing a todowrite checklist card in Kilo Code" width="420" /%}
 
-## How to trigger todo lists
+## How todo lists are triggered
 
-**Automatic triggers**:
+Kilo Code creates a todo list proactively when:
 
-- Complex tasks with multiple steps
-- Working in Architect mode
-- Multi-phase workflows with dependencies
+- A task requires multiple distinct steps
+- The work is non-trivial and benefits from planning
+- You provide multiple tasks or ask for a todo list
+- You are working in a built-in agent that supports todo lists, such as `code` or `debug`
+- New instructions arrive during an active task
 
-**Manual triggers**:
-
-- Ask Kilo to "use the [`todowrite` tool](/docs/automate/tools)"
-- Say "create a todo list"
-
-**The bottom line**: Kilo decides what goes in the list, but you can provide feedback during approval dialogs.
-
----
+You can also ask Kilo to "use the `todowrite` tool" or "create a todo list". Kilo decides what goes in the list and updates it as work progresses.
 
 ## How todo lists are updated
 
@@ -35,85 +30,77 @@ Todo lists are managed with the [`todowrite` tool](/docs/automate/tools). Each u
 Kilo updates the list when:
 
 - New steps are discovered
-- Items are completed or reprioritized
+- Items start, finish, or are reprioritized
 - You explicitly ask for a todo list
-
----
-
-## The old way vs. the new way
-
-**Before**: You juggled task steps in your head or scattered notes, constantly wondering "what's next?"
-
-**Now**: Kilo creates structured checklists that update automatically as work progresses. You see exactly where you are and what's coming up.
-
----
 
 ## Where todo lists appear
 
-**1. Session Dock**
-A progress chip above the prompt shows how many items are done and the item Kilo works on now
+### Session Dock
 
-{% image src="/docs/img/screenshot-tests/kilo-vscode/visual-regression/chat/chat-view-session-dock-todo-states-chromium-linux.png" alt="Todo progress chip in the session dock, next to the working indicator and the session actions" width="420" /%}
+A progress chip above the prompt shows how many items are done and the item Kilo works on now. While Kilo works, the chip sits next to the working indicator. When the session is idle, it sits next to the session actions. Click the chip to open a popover with the full list.
 
-While Kilo works, the chip sits next to the working indicator. When the session is idle, it sits next to the session actions. Click the chip to see the full list.
+{% image src="/docs/img/screenshot-tests/kilo-vscode/visual-regression/chat/chat-view-session-dock-todo-states-chromium-linux.png" alt="Todo progress chip in the session dock, next to the working indicator and session actions" width="420" /%}
 
-**2. Interactive Tool Block**
-Full todo interface in chat where you can:
+### Chat tool cards
 
-- See all items and their status
-- Edit descriptions when Kilo asks for approval
-- Stage changes using the "Edit" button
+Each `todowrite` call appears as a todo checklist card in chat. The card is read-only and shows all items and their statuses. For long lists, updates that change only a few nearby items render a compact card centered on the changed region, with counts for hidden items above and below.
 
-**3. Environment Details**
-Background "REMINDERS" table that keeps Kilo informed about current progress
+{% image src="/docs/img/screenshot-tests/kilo-vscode/visual-regression/composite-webview/todo-write-compact-update-chromium-linux.png" alt="Compact todowrite update card for a long todo list" width="420" /%}
 
-## Task status decoded
+## Task statuses
 
-**Pending** -> Empty checkbox (not started)
+Kilo uses four statuses:
+
+- **Pending** — not started (empty checkbox)
+- **In progress** — currently working (yellow dot)
+- **Completed** — finished (green checkmark)
+- **Cancelled** — no longer needed
 
 {% image src="/docs/img/task-todo-list/not-started.png" alt="Pending todo item with empty checkbox" width="300" /%}
-
----
-
-**In Progress** -> Yellow dot (currently working)
-
 {% image src="/docs/img/task-todo-list/in-progress.png" alt="In progress todo item with yellow dot indicator" width="300" /%}
-
----
-
-**Completed** -> Green checkmark (finished)
-
 {% image src="/docs/img/task-todo-list/complete.png" alt="Completed todo item with green checkmark" width="300" /%}
 
----
+Kilo keeps exactly one item `in_progress` while work remains and marks items `completed` only after the work is done.
 
 ## Editing todo lists
 
-When Kilo proposes a todo list update, you can edit the list before approving. Use the "Edit" button in the tool block to update item text, add or remove steps, or adjust status. Once approved, Kilo continues with the updated list.
+Todo lists are read-only in chat and in the Session Dock. To change the list, ask Kilo to add, remove, reorder, or update items; Kilo applies the change through a new `todowrite` call.
 
 ## Common questions
 
 **"Can I create my own todo lists?"**
-Yes, just ask Kilo to use the `todowrite` tool. Kilo stays in control of the content and workflow.
+Yes. Ask Kilo to use the `todowrite` tool. Kilo stays in control of the content and workflow.
 
 **"What about simple tasks?"**
 Kilo typically skips todo lists for simple tasks. The overhead isn't worth it.
 
 **"Why can't I directly edit the list?"**
-Design choice. Kilo maintains authority over task management to ensure consistent progress tracking. You provide input, Kilo executes.
+Kilo maintains authority over task management to ensure consistent progress tracking. You provide input and Kilo executes.
 
----
+## Permissions and settings
 
-## Settings
+Todo access is controlled by the `todoread` and `todowrite` permissions. Configure them in either place:
 
-You can disable todo lists in Settings -> Advanced -> **Enable todo list tool**. When disabled, Kilo won't create or update todo lists, and the REMINDERS table won't appear in Environment Details.
+- In the VS Code extension, go to **Settings → Auto Approve** and set `todoread / todowrite` to **Allow**, **Ask**, or **Deny**.
+- In `kilo.jsonc`, set `permission.todowrite` or `permission.todoread`:
+
+```json
+{
+  "permission": {
+    "todoread": "allow",
+    "todowrite": "allow"
+  }
+}
+```
+
+When `todowrite` is set to **Deny**, Kilo cannot create or update todo lists. When set to **Ask**, Kilo asks for approval before each update. See [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) for the shared permission model and glob patterns.
 
 {% callout type="tip" title="Pro tip: Auto-approval" %}
 **What it does**: Automatically approves todo list updates without confirmation prompts.
 
 **When to use it**: Long workflows where constant interruptions slow you down.
 
-**How to enable it**: Allow `todowrite` in the [auto-approval settings](/docs/getting-started/settings/auto-approving-actions).
+**How to enable it**: Set `todowrite` to **Allow** in the [auto-approval settings](/docs/getting-started/settings/auto-approving-actions).
 
 **The catch**: Less control, but faster execution.
 {% /callout %}

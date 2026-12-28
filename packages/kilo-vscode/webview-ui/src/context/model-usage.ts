@@ -23,13 +23,13 @@ export function isSameSessionTree(
   return top(current) === top(sessionID, parentID)
 }
 
-export function hasModelUsage(usage: SessionModelUsage | undefined): usage is SessionModelUsage {
+export function hasModelUsage(usage: SessionModelUsage | undefined, showCosts = true): usage is SessionModelUsage {
   if (!usage) return false
   const tokens = usage.totals.tokens
   return (
     usage.models.length > 0 ||
     usage.totals.steps > 0 ||
-    usage.totals.cost > 0 ||
+    (showCosts && usage.totals.cost > 0) ||
     tokens.input > 0 ||
     tokens.output > 0 ||
     tokens.reasoning > 0 ||

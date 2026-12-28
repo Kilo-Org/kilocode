@@ -99,6 +99,31 @@ class KiloBackendSessionManagerTest {
     }
 
     @Test
+    fun `worktree sessions move to the project root`() = runBlocking {
+        mock.recentSessions = """[
+            {"id":"ses_a","slug":"a","projectID":"p","directory":"/worktree","title":"A","version":"1","time":{"created":1,"updated":1}},
+            {"id":"ses_b","slug":"b","projectID":"p","directory":"/worktree","title":"B","version":"1","time":{"created":1,"updated":1}}
+        ]"""
+        val app = setup()
+        ready(app)
+        app.sessions.setDirectory("ses_a", "/stale-override")
+
+        val moved = app.sessions.rehome("/worktree", "/root")
+
+        assertEquals(2, moved)
+        assertTrue(mock.moveSessionBodies.any { it.contains("\"sessionID\":\"ses_a\"") })
+        assertTrue(mock.moveSessionBodies.any { it.contains("\"sessionID\":\"ses_b\"") })
+        assertTrue(mock.moveSessionBodies.all { it.contains("\"directory\":\"/root\"") })
+        assertTrue(mock.moveSessionBodies.all { it.contains("\"moveChanges\":false") })
+        val path = mock.lastExperimentalSessionPath ?: error("missing experimental session request")
+        assertTrue(path.contains("roots=false"), path)
+        assertTrue(path.contains("archived=true"), path)
+        assertTrue(URLDecoder.decode(path, "UTF-8").contains("directory=/worktree"), path)
+        // A session turned active before the next listing must not be attributed to the old path.
+        assertEquals("/root", app.sessions.sessionDirectory("ses_a"))
+    }
+
+    @Test
     fun `session manager throws when not started`() = runBlocking<Unit> {
         val app = setup()
         // Don't connect — manager is not started
@@ -698,6 +723,29 @@ class KiloBackendSessionManagerTest {
             mock.pushEvent("session.deleted", lifecycle("session.deleted", "ses_elsewhere", "/repo/wt"))
         }
         assertNull(app.sessions.sessionDirectory("ses_elsewhere"))
+    }
+
+    @Test
+    fun `SSE session lifecycle records the parent and direct delete clears every cache`() = runBlocking {
+        val app = setup()
+        ready(app)
+        mock.awaitSseConnection()
+
+        awaitChange(app) {
+            mock.pushEvent(
+                "session.created",
+                """{"type":"session.created","properties":{"sessionID":"ses_child","info":""" +
+                    """{"id":"ses_child","projectID":"prj","directory":"/repo/wt","title":"T","version":"1",""" +
+                    """"parentID":"ses_root","time":{"created":1,"updated":2}}}}""",
+            )
+        }
+        assertEquals("ses_root", app.sessions.sessionParent("ses_child"))
+        assertEquals("/repo/wt", app.sessions.sessionDirectory("ses_child"))
+
+        // Deleting through the RPC path must not wait for the echoed SSE event to drop the parent.
+        app.sessions.delete("ses_child", "/repo/wt")
+        assertNull(app.sessions.sessionParent("ses_child"))
+        assertNull(app.sessions.sessionDirectory("ses_child"))
     }
 
     @Test

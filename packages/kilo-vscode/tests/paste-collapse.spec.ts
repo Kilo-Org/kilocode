@@ -175,7 +175,7 @@ test("keeps both chips when a rewrite follows an edit that left the text unchang
   await input.pressSequentially("]")
   await expect(input).toHaveValue(`${PLACEHOLDER} ${PLACEHOLDER}`)
 
-  // A rewrite with no span of its own, the way an accepted ghost completion appends.
+  // A rewrite with no span of its own, the way a programmatic append writes the textarea.
   await page.evaluate(() => {
     const field = document.querySelector("textarea.prompt-input") as HTMLTextAreaElement
     field.value = `${field.value}!`

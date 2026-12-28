@@ -24,6 +24,14 @@ export namespace KiloCliBootstrapRuntime {
     return auth.runPromise((service) => service.set("kilo", info))
   }
 
+  export async function posthog(signal?: AbortSignal) {
+    const telemetry = await import("@/kilocode/telemetry")
+    return auth.runPromise(
+      (service) => Effect.promise(() => config.runPromise((cfg) => telemetry.posthog(service, cfg), { signal })),
+      { signal },
+    )
+  }
+
   export async function dispose() {
     await Promise.all([config.dispose(), auth.dispose()])
   }

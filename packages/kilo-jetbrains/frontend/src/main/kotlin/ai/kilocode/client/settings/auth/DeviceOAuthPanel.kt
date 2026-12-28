@@ -37,6 +37,8 @@ internal data class DeviceOAuthInfo(
     val code: String?,
     val expiresIn: Int,
     val started: Long,
+    /** Managed CLI attempt this panel displays; null on the legacy flow. */
+    val attemptID: String? = null,
 )
 
 internal data class DeviceOAuthText(

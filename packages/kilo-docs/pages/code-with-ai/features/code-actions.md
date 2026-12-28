@@ -22,7 +22,9 @@ The extension provides code actions via the editor context menu and lightbulb:
 
 ### Agent Manager Integration
 
-If the **Agent Manager** is active, code actions route to the current Agent Manager session rather than the sidebar chat. This allows code actions to work seamlessly within multi-session workflows.
+**Add to Context** routes to the last focused chat, including the current **Agent Manager** session or an editor-tab chat, and falls back to the sidebar chat if no other chat has focus.
+
+**Explain Code**, **Fix Code**, and **Improve Code** always open the sidebar chat and send their prompt there, even when the Agent Manager is active. To work on selected code in an Agent Manager session, add it to context or paste it into the session.
 
 ### Terminal Context Menu
 

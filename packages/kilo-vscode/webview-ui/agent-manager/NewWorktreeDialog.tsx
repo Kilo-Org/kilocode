@@ -1024,7 +1024,7 @@ export const NewWorktreeDialog: Component<{
                 </div>
               </Show>
               <div class="prompt-input-wrapper am-prompt-input-wrapper">
-                <div class="prompt-input-ghost-wrapper am-prompt-input-ghost-wrapper">
+                <div class="prompt-input-overlay-wrapper am-prompt-input-overlay-wrapper">
                   <div class="prompt-input-highlight-overlay" ref={highlightRef} aria-hidden="true" dir="auto">
                     <For each={mentionSegments()}>
                       {(seg) => (

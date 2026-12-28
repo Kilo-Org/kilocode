@@ -22,12 +22,12 @@ When you sign up for Kilo Code, you can start immediately with free models, or a
 
 Kilo Code offers a streamlined registration that connects you directly to frontier coding models:
 
-1. **Start Registration:** Click "Try Kilo Code for Free" in the extension
-2. **Sign In:** Use your Google account to sign in at kilo.ai
-3. **Authorize VS Code:**
-   - kilo.ai will prompt you to open Visual Studio Code
-   - For web-based IDEs, you'll copy the API key manually instead
-4. **Complete Setup:** Allow VS Code to open the authorization URL when prompted
+1. **Open Kilo Profile:** Open the **Profile** view in the VS Code extension.
+2. **Start Sign-In:** Click **Login with Kilo Code**. The extension shows a verification URL, a one-time code, a QR code, and a countdown.
+3. **Approve in Your Browser:** Open the verification URL or scan the QR code, sign in with your Kilo account, and enter the one-time code when prompted.
+4. **Return to VS Code:** After you approve the sign-in in your browser, the extension completes sign-in automatically.
+
+Remote VS Code windows (SSH, containers, and Codespaces) use the same code-based device authorization and forward approval links to your local browser. For details, see [Authentication](/docs/getting-started/setup-authentication).
 
 <!-- <img src="/img/setting-up/signupflow.gif" alt="Sign up and registration flow with Kilo Code" width="600" /> -->
 
@@ -59,6 +59,8 @@ With the Kilo Code provider, if you sign up with Google you can also connect oth
 2. Select [**Connected Accounts**](https://app.kilo.ai/connected-accounts)
 3. Under "Link a New account" select the type of account to link
 4. Complete the OAuth authorization, and you'll see your connected accounts!
+
+If you sign in with a new method whose email already belongs to a Kilo account, Kilo creates a short-lived pending link instead of stopping with an error. It asks you to confirm that you own the existing account before adding the method, using a code sent to the account's email address or a sign-in with a method the account already has. Nothing is attached until you confirm from the same browser or app; an email alone cannot approve the link.
 
 <!-- <img src="/docs/img/kilo-provider/connected-accounts.png" alt="Connect account screen" width="600" /> -->
 

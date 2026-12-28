@@ -30,6 +30,7 @@ import ai.kilocode.rpc.dto.QuestionOptionDto
 import ai.kilocode.rpc.dto.QuestionRequestDto
 import ai.kilocode.rpc.dto.SessionRevertDto
 import ai.kilocode.rpc.dto.SessionStatusDto
+import ai.kilocode.rpc.dto.TodoDto
 import ai.kilocode.rpc.dto.ToolRefDto
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.testFramework.replaceService
@@ -985,6 +986,60 @@ class SessionScrollTest : SessionUiTestBase() {
 
         assertTrue(find<BranchDock>(ui).isVisible)
         assertBottom(scrollBar())
+    }
+
+    fun `test todo toolbar appearing and disappearing keeps the transcript following`() {
+        rpc.history.addAll(history(24))
+        ui = newUi(id = "ses_test")
+        settle()
+        drainScroll()
+        val bar = scrollBar()
+        setBottom(bar)
+        val dock = find<BranchDock>(ui)
+        assertFalse(dock.isVisible)
+        val height = bar.visibleAmount
+
+        controller().model.setTodos(listOf(TodoDto("Assign agent to task", "in_progress", "high")))
+        drainScroll()
+
+        assertTrue(ui.todoToolbar()?.isVisible == true)
+        assertTrue(dock.isVisible)
+        assertTrue(bar.visibleAmount < height)
+        assertBottom(bar)
+        assertTrue(ui.scroll.following())
+
+        controller().model.setTodos(emptyList())
+        drainScroll()
+
+        assertFalse(ui.todoToolbar()?.isVisible == true)
+        assertFalse(dock.isVisible)
+        assertEquals(height, bar.visibleAmount)
+        assertBottom(bar)
+        assertTrue(ui.scroll.following())
+    }
+
+    fun `test todo toolbar toggle preserves a scrolled-up position`() {
+        rpc.history.addAll(history(24))
+        ui = newUi(id = "ses_test")
+        settle()
+        drainScroll()
+        val bar = scrollBar()
+        setValue(bar, bottom(bar) / 2)
+        drainScroll()
+        val value = bar.value
+        val height = bar.visibleAmount
+
+        controller().model.setTodos(listOf(TodoDto("Assign agent to task", "in_progress", "high")))
+        drainScroll()
+        assertTrue(bar.visibleAmount < height)
+        assertEquals(value, bar.value)
+        assertFalse(ui.scroll.following())
+
+        controller().model.setTodos(emptyList())
+        drainScroll()
+        assertEquals(height, bar.visibleAmount)
+        assertEquals(value, bar.value)
+        assertFalse(ui.scroll.following())
     }
 
     fun `test replayed event during existing session open cannot cancel initial bottom`() {

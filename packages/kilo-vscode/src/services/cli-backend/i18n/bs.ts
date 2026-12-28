@@ -5,4 +5,6 @@ export const dict = {
   "server.startupTimeout": "Isteklo je vrijeme za pokretanje servera nakon {{seconds}} sekundi",
   "remote.connected": "Kilo Remote: Povezano",
   "remote.connecting": "Kilo Remote: Povezivanje\u2026",
+  "server.movedToV2": "Prešli ste na v2, molimo ažurirajte",
+  "server.movedToV2.restore": "Otvori korake za vraćanje",
 } as const

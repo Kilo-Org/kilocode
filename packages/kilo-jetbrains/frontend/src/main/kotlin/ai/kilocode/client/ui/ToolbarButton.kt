@@ -22,18 +22,26 @@ internal fun toolbarButton(action: ToolbarButtonAction, fill: Boolean = false) =
  * A flat, hoverable icon+label button matching the toolbar hover treatment (no platform button
  * outline). Sizes to its content and shares [HoverIcon]'s rounded hover background.
  */
-internal fun hoverTextButton(action: ToolbarButtonAction, tooltip: String? = null) = HoverIcon().apply {
+internal fun hoverTextButton(action: ToolbarButtonAction, tooltip: String? = null) = hoverTextButton(
+    action.text,
+    tooltip,
+    action.handler,
+).apply {
     icon = action.icon
-    text = action.text
     iconTextGap = UiStyle.Gap.sm()
+}
+
+/** Text-only toolbar button using the same hover treatment and insets as [hoverTextButton]. */
+internal fun hoverTextButton(text: String, tooltip: String? = null, handler: () -> Unit) = HoverIcon().apply {
+    this.text = text
     // Drop the platform button's wide default margin, then apply the platform's standard toolbar
     // button insets so the hover pill matches a regular toolbar action button.
     margin = JBUI.emptyInsets()
     border = JBUI.Borders.empty(JBUI.CurrentTheme.Toolbar.toolbarButtonInsets())
     cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-    toolTipText = tooltip ?: action.text
-    accessibleContext.accessibleName = action.text
-    addActionListener { action.handler() }
+    toolTipText = tooltip ?: text
+    accessibleContext.accessibleName = text
+    addActionListener { handler() }
 }
 
 /**

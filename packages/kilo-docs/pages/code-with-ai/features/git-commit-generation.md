@@ -5,33 +5,37 @@ description: "Automatically generate meaningful git commit messages"
 
 # Generate Commit Messages
 
-Generate descriptive commit messages automatically based on your staged git changes. Kilo Code analyzes your staged files and creates conventional commit messages that follow best practices.
+Generate descriptive commit messages automatically from your git changes. Kilo Code analyzes your changed files and creates conventional commit messages that follow best practices.
 
 {% callout type="info" %}
-This feature only analyzes **staged changes**. Make sure to stage your files using `git add` or via `VS Code` interface before generating commit messages.
+Kilo Code analyzes **staged changes** when any files are staged. If nothing is staged, it automatically falls back to **unstaged and untracked working-tree changes**.
 {% /callout %}
 
-## How It Works
+## How it works
 
 The git commit message generator:
 
-- Analyzes only your **staged changes** (not unstaged or untracked files)
+- Analyzes your **staged changes** when at least one file is staged
+- Falls back to **unstaged and untracked changes** when nothing is staged
+- Skips common lock files (such as `package-lock.json`, `pnpm-lock.yaml`, `Cargo.lock`, and `go.sum`) so dependency noise does not dominate the message
+- Summarizes binary files instead of sending raw binary diffs
+- Fails only when no eligible changes exist
 - Uses AI to understand the context and purpose of your changes
-- Creates descriptive commit messages that explain what was changed and why following the [Conventional Commits](https://www.conventionalcommits.org/) (by default, customizable)
+- Creates descriptive commit messages that explain what was changed and why, following the [Conventional Commits](https://www.conventionalcommits.org/) format by default
 
-## Using the Feature
+## Using the feature
 
-### Generating a Commit Message
+### Generating a commit message
 
-1. Stage your changes using `git add` or the VS Code git interface
-2. In the VS Code Source Control panel, look for the `Kilo Code` logo next to the commit message field)
+1. Stage your changes using `git add` or the VS Code git interface, or leave them unstaged to let Kilo Code analyze your working-tree changes
+2. In the VS Code Source Control panel, look for the `Kilo Code` logo next to the commit message field
 3. Click the logo to generate a commit message
 
-The generated message will appear in the commit message field, ready for you to review and modify if needed.
+The generated message appears in the commit message field, ready for you to review and modify.
 
 {% image src="/docs/img/git-commit-generation/git-commit-1.png" alt="Generated commit message example" width="600" /%}
 
-### Conventional Commit Format
+### Conventional commit format
 
 By default, generated messages follow the Conventional Commits specification:
 
@@ -53,11 +57,15 @@ Common types include:
 
 ## Configuration
 
-The extension provides the same **SCM button** in the VS Code Source Control panel. Clicking it generates a commit message using the CLI backend's commit message generation API.
+Clicking the **SCM button** in the VS Code Source Control panel generates a commit message using the CLI backend's commit message generation API. Configuration is handled through the extension's settings or the shared `kilo.jsonc` config file.
 
-Configuration is handled through the extension's settings or the shared `kilo.jsonc` config file.
+### Commit message language
 
-Customize the commit prompt from **Settings > Commit Message**. Kilo saves this prompt to the current project's config so each repository can follow its own commit conventions without changing your global settings.
+Choose the language for generated commit messages under **Settings → Commit Message**. The selector stores the `kilo-code.new.languageCommitMessage` setting and defaults to **Sync with UI language**. You can also pick a specific language for commit messages without changing the rest of the UI.
+
+### Custom commit prompt
+
+Enable **Use Custom Prompt** under **Settings → Commit Message** to replace the built-in conventional commits prompt with your own instructions. Kilo saves this prompt to the current project's config so each repository can follow its own commit conventions without changing your global settings.
 
 You can also set it directly in the project config:
 
@@ -69,31 +77,43 @@ You can also set it directly in the project config:
 }
 ```
 
+Clearing the custom prompt disables the override and restores the default prompt.
+
+### Commit message model
+
+Commit message generation uses your **Small Model**. Configure it in either place:
+
+- In the VS Code extension, go to **Settings → Models → Small Model**.
+- In `kilo.jsonc`, set the `small_model` key.
+
+If you leave **Small Model** unset, Kilo Code picks a lightweight model on your current provider or falls back to your main model. See [Model Routing and Configuration](/docs/code-with-ai/agents/model-selection#model-routing-and-configuration) for the full fallback order and examples.
+
 {% callout type="info" %}
 Git commit message generation is a **VS Code extension feature**. It is not available in the CLI/TUI.
 {% /callout %}
 
-## Best Practices
+## Best practices
 
-### Staging Strategy
+### Staging strategy
 
 - Stage related changes together for more coherent commit messages
 - Avoid staging unrelated changes in a single commit
 - Use `git add -p` for partial file staging when needed
+- Leave nothing staged when you want Kilo Code to analyze all unstaged and untracked changes together
 
-### Message Review
+### Message review
 
 - Always review generated messages before committing
 - Edit messages to add context the AI might have missed
 - Ensure the message accurately describes the changes
 
-### Custom Templates
+### Custom templates
 
-- Tailor the prompt template to your project's needs
+- Tailor the custom prompt to your project's needs
 - Include project-specific terminology or conventions
 - Add instructions for handling specific types of changes
 
-## Example Generated Messages
+## Example generated messages
 
 Here are examples of messages the feature might generate:
 
@@ -122,9 +142,9 @@ setup steps for new contributors
 
 ## Troubleshooting
 
-### No Staged Changes
+### No changes detected
 
-If the button doesn't appear or generation fails, ensure you have staged changes:
+If generation fails with a no-changes error, make sure your repository has staged changes or eligible unstaged or untracked changes:
 
 ```bash
 git add <files>
@@ -132,15 +152,17 @@ git add <files>
 git add .
 ```
 
-### Poor Message Quality
+Only changes that consist solely of lock files can still produce a no-changes error.
+
+### Poor message quality
 
 If generated messages aren't helpful:
 
 - Review your staging strategy - don't stage unrelated changes together
-- Customize the prompt template with more specific instructions
-- Try a different AI model through API configuration
+- Enable **Use Custom Prompt** and add more specific instructions
+- Choose a different language or set **Small Model** to a more capable model
 
-### Integration Issues
+### Integration issues
 
 The feature integrates with VS Code's built-in git functionality. If you encounter issues:
 
@@ -148,7 +170,8 @@ The feature integrates with VS Code's built-in git functionality. If you encount
 - Check that VS Code can access your git repository
 - Verify git is installed and accessible from VS Code
 
-## Related Features
+## Related features
 
-- [API Configuration Profiles](/docs/ai-providers) - Use different models for commit generation
+- [Model Selection](/docs/code-with-ai/agents/model-selection#model-routing-and-configuration) - Configure the Small Model used for commit generation
 - [Settings Management](/docs/getting-started/settings) - Manage all your Kilo Code preferences
+- [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) - Manage per-tool permissions

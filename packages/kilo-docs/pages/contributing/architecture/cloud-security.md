@@ -155,12 +155,11 @@ Application records commonly scope to user or organization. Cloud Agent durable 
 
 ### Model request gateway
 
-Gateway exposes endpoint families for chat API kinds, autocomplete, transcription, embeddings, catalogs, anonymous free access, custom LLM endpoints, and BYOK routing.
+Gateway exposes endpoint families for chat API kinds, transcription, embeddings, catalogs, anonymous free access, custom LLM endpoints, and BYOK routing.
 
 | Family | Static-source surfaces |
 |---|---|
 | Chat APIs | `/api/v1` on `ai-gateway.kilo.ai` (`apps/ai-gateway/`) for chat completions, responses, and messages |
-| FIM and edit | `/api/v1/fim/completions`, `/api/v1/edit/completions` |
 | Transcription | Audio transcription routes |
 | Embeddings | Embedding proxy routes |
 | Catalogs | Models, transcription models, embedding models, providers, models-by-provider, and validation routes |
@@ -266,7 +265,7 @@ Gas Town and Wasteland are separate trust boundaries. Gas Town owns town state a
 
 ### Security Agent sync and cleanup
 
-Security Agent interactive web sync and scheduled Worker sync are separate paths. `services/security-sync` config defines six-hour cron, owner-level queue, Hyperdrive access, and Git Token Service binding. `apps/web/vercel.json` defines stale cleanup every 15 minutes. Cleanup marks stale `running` findings failed only when no matching queue row remains `pending` or `running`. Static source does not prove scheduled sync enqueues newly synced findings for auto-analysis.
+Security Agent interactive web sync and scheduled Worker sync are separate paths. `services/security-sync` config defines six-hour cron, owner-level queue, Hyperdrive access, and Git Token Service binding. Scheduled sync enqueues eligible findings for auto-analysis. `apps/web/vercel.json` defines stale cleanup every 15 minutes. Cleanup marks stale `running` findings failed only when no matching queue row remains `pending` or `running`.
 
 | Boundary | Control |
 |---|---|

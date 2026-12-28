@@ -4,6 +4,7 @@ import ai.kilocode.backend.cli.KiloCliDataParser
 import ai.kilocode.log.ChatLogSummary
 import ai.kilocode.log.KiloLog
 import ai.kilocode.jetbrains.api.client.DefaultApi
+import ai.kilocode.jetbrains.api.infrastructure.ClientException
 import ai.kilocode.jetbrains.api.model.GlobalSession
 import ai.kilocode.jetbrains.api.model.SessionStatus
 import ai.kilocode.rpc.dto.BackgroundJobDto
@@ -18,6 +19,7 @@ import ai.kilocode.rpc.dto.SessionShareDto
 import ai.kilocode.rpc.dto.SessionStatusDto
 import ai.kilocode.rpc.dto.SessionSummaryDto
 import ai.kilocode.rpc.dto.SessionTimeDto
+import ai.kilocode.rpc.dto.SessionVisibilityDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -38,12 +40,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -74,6 +78,9 @@ class KiloBackendSessionManager(
 
     /** Session directory cache populated while mapping CLI sessions. */
     private val owned = ConcurrentHashMap<String, String>()
+
+    /** Parent IDs for subagent sessions; absent entries are root sessions. */
+    private val parents = ConcurrentHashMap<String, String>()
 
     private val _statuses = MutableStateFlow<Map<String, SessionStatusDto>>(emptyMap())
     val statuses: StateFlow<Map<String, SessionStatusDto>> = _statuses.asStateFlow()
@@ -130,6 +137,7 @@ class KiloBackendSessionManager(
         http = null
         base = null
         owned.clear()
+        parents.clear()
         jobFlows.clear()
         _statuses.value = emptyMap()
         log.info("Session manager stopped")
@@ -152,9 +160,12 @@ class KiloBackendSessionManager(
     private fun track(change: SessionChangeDto) {
         if (change.kind == SessionChangeKindDto.DELETED) {
             owned.remove(change.id)
+            parents.remove(change.id)
             directories.remove(change.id)
         } else {
             owned[change.id] = change.directory
+            val parent = change.parentID
+            if (parent == null) parents.remove(change.id) else parents[change.id] = parent
         }
         val kind = change.kind.name.lowercase()
         log.debug { "${ChatLogSummary.sid(change.id)} evt=session.$kind ${ChatLogSummary.dir(change.directory)}" }
@@ -198,6 +209,63 @@ class KiloBackendSessionManager(
     }
 
     /**
+     * Moves every session whose directory is exactly [from] to [to], preserving the conversation
+     * history and its child sessions.
+     *
+     * Agent Manager deletes a worktree directory when its work is done, but the CLI keeps sessions in
+     * the project database keyed by that directory. Reusing a branch name reuses the directory path,
+     * so without this a new worktree would immediately list and auto-open sessions from the previous
+     * worktree at the same path. Re-homing to the project root mirrors the VS Code Agent Manager and
+     * keeps the old conversations reachable under Local instead of deleting them.
+     *
+     * Returns the number of sessions moved. Never throws: removal has already succeeded by the time
+     * this runs, and a CLI that cannot answer must not turn that into a failed removal.
+     */
+    fun rehome(from: String, to: String): Int {
+        val api = client ?: return 0
+        val httpClient = http ?: return 0
+        val root = base ?: return 0
+        val ids = runCatching {
+            api.experimentalSessionList(
+                directory = from,
+                roots = JsonPrimitive(false),
+                limit = 10_000.0,
+                archived = JsonPrimitive(true),
+            ).map { it.id }
+        }.getOrElse { err ->
+            log.info("session rehome list skipped: from=$from message=${err.message}")
+            return 0
+        }
+        var moved = 0
+        for (id in ids) {
+            val body = JsonObject(
+                mapOf(
+                    "sessionID" to JsonPrimitive(id),
+                    "destination" to JsonObject(mapOf("directory" to JsonPrimitive(to))),
+                    "moveChanges" to JsonPrimitive(false),
+                ),
+            ).toString()
+            val request = Request.Builder()
+                .url("$root/experimental/control-plane/move-session")
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .build()
+            val status = runCatching { httpClient.newCall(request).execute().use { it.code } }.getOrNull()
+            if (status != null && status in 200..299) {
+                // The SSE session event is not consumed by this manager's cache, and a rehomed session
+                // can turn active before the next listing. Keep the activity attribution on the new
+                // directory instead of the deleted worktree path, which may already belong to a new
+                // worktree at the same name.
+                owned[id] = to
+                directories.remove(id)
+                moved++
+            } else {
+                log.info("session rehome failed: id=$id status=${status ?: "no response"}")
+            }
+        }
+        return moved
+    }
+
+    /**
      * Create a new session in the given directory.
      *
      * Uses raw HTTP because the generated client sends malformed JSON
@@ -217,7 +285,8 @@ class KiloBackendSessionManager(
         h.newCall(request).execute().use { response ->
             val raw = response.body?.string()
             if (!response.isSuccessful) {
-                log.warn("Session create failed: HTTP ${response.code}, body=$raw")
+                log.warn("Session create failed: HTTP ${response.code}")
+                if (response.code == HttpURLConnection.HTTP_CONFLICT) refused(raw)
                 throw RuntimeException("Session create failed: HTTP ${response.code} — $raw")
             }
             val dto = KiloCliDataParser.parseSession(raw!!)
@@ -258,7 +327,8 @@ class KiloBackendSessionManager(
         h.newCall(request).execute().use { response ->
             val raw = response.body?.string()
             if (!response.isSuccessful) {
-                log.warn("Session fork failed: HTTP ${response.code}, body=$raw")
+                log.warn("Session fork failed: HTTP ${response.code}")
+                if (response.code == HttpURLConnection.HTTP_CONFLICT) refused(raw)
                 throw RuntimeException("Session fork failed: HTTP ${response.code} — $raw")
             }
             val dto = KiloCliDataParser.parseSession(raw!!)
@@ -460,10 +530,38 @@ class KiloBackendSessionManager(
         return dto(raw)
     }
 
+    /** Core's scoped decision for whether session dollar amounts may be displayed. */
+    fun visibility(id: String, dir: String): SessionVisibilityDto =
+        KiloCliDataParser.parseSessionVisibility(requireClient().sessionVisibility(sessionID = id, directory = dir))
+
+    fun find(id: String, dir: String): SessionDto? {
+        val raw = try {
+            requireClient().sessionGet(sessionID = id, directory = dir)
+        } catch (err: ClientException) {
+            if (err.statusCode == HttpURLConnection.HTTP_NOT_FOUND) return null
+            throw err
+        }
+        return dto(
+            id = raw.id,
+            project = raw.projectID,
+            dir = raw.directory,
+            parent = raw.parentID,
+            title = raw.title,
+            version = raw.version,
+            created = raw.time.created,
+            updated = raw.time.updated,
+            archived = raw.time.archived,
+            summary = raw.summary?.let { summary(it.additions, it.deletions, it.files) },
+            revert = revertDto(raw.revert),
+            share = raw.share?.url,
+        )
+    }
+
     fun delete(id: String, dir: String) {
         requireClient().sessionDelete(sessionID = id, directory = dir)
         directories.remove(id)
         owned.remove(id)
+        parents.remove(id)
     }
 
     /**
@@ -608,6 +706,8 @@ class KiloBackendSessionManager(
     fun sessionDirectory(id: String): String? =
         directories[id] ?: owned[id]
 
+    fun sessionParent(id: String): String? = parents[id]
+
     // ------ mapping (generated API model → DTO) ------
 
     private fun dto(s: ai.kilocode.jetbrains.api.model.Session) = dto(
@@ -670,6 +770,7 @@ class KiloBackendSessionManager(
         share: String?,
     ): SessionDto {
         owned[id] = dir
+        if (parent == null) parents.remove(id) else parents[id] = parent
         return SessionDto(
             id = id,
             projectID = project,

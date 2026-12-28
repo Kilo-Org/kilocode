@@ -1,0 +1,405 @@
+import { expect, test } from "bun:test"
+import { decide, MemberPolicySchema } from "@kilocode/kilo-gateway/permission-policy"
+import { Shell } from "@opencode-ai/core/shell"
+import { Wildcard } from "@opencode-ai/core/util/wildcard"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import { FSUtil } from "@opencode-ai/core/fs-util"
+import { Cause, Effect, Exit, Layer } from "effect"
+import { mkdir, symlink } from "node:fs/promises"
+import path from "node:path"
+import { Agent } from "@/agent/agent"
+import { Config } from "@/config/config"
+import { RuntimeFlags } from "@/effect/runtime-flags"
+import { BackgroundProcess } from "@/kilocode/background-process"
+import { SkillInject } from "@/kilocode/skills/inject"
+import { BackgroundProcessTool } from "@/kilocode/tool/background-process"
+import { Plugin } from "@/plugin"
+import { MessageID, SessionID } from "@/session/schema"
+import { classifyShell, ShellPermission, ShellTool } from "@/tool/shell"
+import type { Tool } from "@/tool/tool"
+import { Truncate } from "@/tool/truncate"
+import { TestInstance, testInstanceStoreLayer, tmpdirScoped } from "../../fixture/fixture"
+import { testEffect } from "../../lib/effect"
+
+const shells = {
+  bash: { kind: "bash", name: "bash" },
+  zsh: { kind: "zsh", name: "zsh" },
+  sh: { kind: "unsupported", name: "sh" },
+  pwsh: { kind: "powershell", name: "pwsh", edition: process.platform === "win32" ? "windows" : "unix" },
+  powershell: {
+    kind: "powershell",
+    name: "powershell",
+    edition: process.platform === "win32" ? "desktop" : "unix",
+  },
+} as const
+
+const cases = [
+  {
+    shell: "bash",
+    script: "printf ready | grep ready; cd .",
+    commands: ["printf ready", "grep ready", "cd ."],
+    uncertain: true,
+  },
+  { shell: "bash", script: "printf ready | grep ready", commands: ["printf ready", "grep ready"], uncertain: false },
+  { shell: "bash", script: "cd .", commands: ["cd ."], uncertain: false },
+  {
+    shell: "bash",
+    script: "printf $(printf nested); echo ready",
+    commands: ["printf nested", "printf $(printf nested)", "echo ready"],
+    uncertain: true,
+  },
+  {
+    shell: "pwsh",
+    script: "Write-Output 'hello world' | Write-Output",
+    commands: ["Write-Output 'hello world'", "Write-Output"],
+    uncertain: false,
+  },
+  {
+    shell: "pwsh",
+    script: "Write-Output ready; Write-Output hello -- value",
+    commands: ["Write-Output ready"],
+    uncertain: true,
+  },
+  {
+    shell: "powershell",
+    script: "Write-Output $(Write-Output nested)",
+    commands: ["Write-Output nested", "Write-Output $(Write-Output nested)"],
+    uncertain: true,
+  },
+  { shell: "pwsh", script: "SAJB task", commands: ["SAJB task"], uncertain: true },
+  { shell: "sh", script: "printf ready", commands: [], uncertain: true },
+  {
+    shell: "zsh",
+    script: "git status && print -r -- ok | grep ok",
+    commands: ["git status", "print -r -- ok", "grep ok"],
+    uncertain: false,
+  },
+  { shell: "zsh", script: "repeat 2 git diff", commands: ["git diff"], uncertain: true },
+  { shell: "zsh", script: "cat =(git diff)", commands: ["git diff", "cat =(git diff)"], uncertain: true },
+  { shell: "zsh", script: "noglob git diff", commands: ["noglob git diff", "git diff"], uncertain: true },
+  { shell: "zsh", script: "git >file diff", commands: ["git diff"], uncertain: true },
+  { shell: "zsh", script: "coproc git diff", commands: ["git diff"], uncertain: true },
+] as const
+
+test.each([...cases])(
+  "classifies $shell with conservative coverage: $script",
+  async ({ shell, script, commands, uncertain }) => {
+    const result = await Effect.runPromise(classifyShell(script, shell))
+    expect(result.managedShell).toEqual({ ...shells[shell], commands, uncertain })
+  },
+)
+
+test.each([
+  ["bash", "printf ready > ../note.txt"],
+  ["pwsh", "Write-Output ready > ../note.txt"],
+  ["/bin/zsh", "print ready >! ../note.txt"],
+])("retains a static file destination independently: %s", async (shell, script) => {
+  const scan = await Effect.runPromise(classifyShell(script, shell))
+  expect([...scan.paths]).toEqual(["../note.txt"])
+  expect(scan.managedShell.uncertain).toBe(true)
+})
+
+test.each([
+  ["git >../file diff", ["../file"]],
+  ["print ok 2>&1", []],
+  ["cat '../a b'", ["../a b"]],
+  ["noglob cat ../input", ["../input"]],
+  ["command ../bin/tool", ["../bin/tool"]],
+  ["print ok >! ../one >>! ../two", ["../one", "../two"]],
+] as const)("retains only static zsh paths for background checks: %s", async (script, paths) => {
+  const scan = await Effect.runPromise(classifyShell(script, "zsh"))
+  expect([...scan.paths]).toEqual([...paths])
+})
+
+const it = testEffect(
+  Layer.mergeAll(
+    LayerNode.compile(
+      LayerNode.group([
+        CrossSpawnSpawner.node,
+        FSUtil.node,
+        Plugin.node,
+        Truncate.node,
+        Config.node,
+        Agent.node,
+        RuntimeFlags.node,
+      ]),
+    ),
+    testInstanceStoreLayer,
+  ),
+)
+
+type Request = Parameters<Tool.Context["ask"]>[0]
+
+function context(asks: Request[], events: string[]) {
+  return {
+    sessionID: SessionID.descending(),
+    messageID: MessageID.make("msg_managed_shell"),
+    agent: "code",
+    abort: AbortSignal.any([]),
+    messages: [],
+    metadata: () => Effect.void,
+    ask: (req) => Effect.sync(() => void (asks.push(req), events.push(req.permission))),
+    recheck: () =>
+      Effect.sync(() => {
+        events.push("recheck")
+        throw new Error("authorization changed")
+      }),
+  } satisfies Tool.Context
+}
+
+const bash = Bun.which("bash") ?? Shell.gitbash()
+const pwsh = Bun.which("pwsh") ?? Bun.which("powershell") ?? undefined
+const zsh = process.platform === "darwin" ? "/bin/zsh" : (Bun.which("zsh") ?? undefined)
+
+it.instance("keeps directory checks and the PowerShell interpreter in managed skill batches", () =>
+  Effect.gen(function* () {
+    const cwd = (yield* TestInstance).directory
+    const scan = yield* ShellPermission
+    const requests: Request[] = []
+    const result = yield* SkillInject.render({
+      shell: "pwsh",
+      cwd,
+      content: "!`GC ../outside.txt` !`gci .`",
+      trusted: true,
+      disabled: false,
+      skill: "example",
+      ctx: context(requests, []),
+      decompose: scan.decompose,
+    }).pipe(Effect.exit)
+    expect(Exit.isFailure(result)).toBe(true)
+    expect(requests).toMatchObject([
+      { permission: "external_directory", managedOnly: true },
+      {
+        permission: "bash",
+        managedShell: {
+          kind: "powershell",
+          edition: process.platform === "win32" ? "windows" : "unix",
+          commands: ["GC ../outside.txt", "gci ."],
+        },
+      },
+    ])
+  }),
+)
+
+for (const name of process.platform === "win32" ? ["pwsh", "powershell"] : ["pwsh"]) {
+  const shell = Bun.which(name)
+  if (!shell) continue
+  it.instance(
+    `enforces alias conflicts before dispatch and runs distinct executables in ${name}`,
+    () =>
+      Effect.gen(function* () {
+        const cwd = (yield* TestInstance).directory
+        const tool = yield* (yield* ShellTool).init()
+        const windows = process.platform === "win32"
+        const native = windows ? "where.exe where.exe" : "bin/echo native"
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(cwd, "Input"), "original")
+          if (windows) return
+          await mkdir(path.join(cwd, "bin"))
+          await symlink("/bin/echo", path.join(cwd, "bin", "echo"))
+        })
+        const rules = [
+          { pattern: "Microsoft.PowerShell.Management\\Copy-Item Input Blocked", action: "deny" },
+          { pattern: "cpi *", action: "allow" },
+          { pattern: "Where-Object *", action: "deny" },
+          { pattern: "Write-Output *", action: "deny" },
+          { pattern: native, action: "allow" },
+        ]
+        const layer = { schema_version: 2, shell: { allowed_shells: ["powershell"], fallback: "deny", rules } }
+        const policy = MemberPolicySchema.parse({
+          schema_version: 2,
+          managed: true,
+          organization_id: "9d278969-5453-4ae3-a51f-a8d2274a7b56",
+          revision: 1,
+          max_age_seconds: 300,
+          policy: { agent_permissions: { layers: [layer] } },
+        })
+        const denied = new Error("denied")
+        const run = (command: string) =>
+          tool.execute(
+            { command },
+            {
+              ...context([], []),
+              ask: (request) =>
+                Effect.sync(() => {
+                  const decision = decide(
+                    policy,
+                    { tool: request.permission, shell: request.managedShell },
+                    Wildcard.match,
+                  )
+                  if (decision === "deny") throw denied
+                  expect(decision).toBe("allow")
+                }),
+              recheck: () => Effect.void,
+            },
+          )
+        const blocked = yield* run("cPi Input Blocked").pipe(Effect.exit)
+        expect(Exit.isFailure(blocked) && Cause.squash(blocked.cause)).toBe(denied)
+        expect(yield* Effect.promise(() => Bun.file(path.join(cwd, "Blocked")).exists())).toBe(false)
+        for (const command of ["Copy-Item", "CpI"]) {
+          expect((yield* run(`${command} Input ${command}.txt`)).metadata.exit).toBe(0)
+          expect(yield* Effect.promise(() => Bun.file(path.join(cwd, `${command}.txt`)).text())).toBe("original")
+        }
+        const result = yield* run(native)
+        expect(result.metadata.exit).toBe(0)
+        expect(result.output.toLowerCase()).toContain(windows ? "where.exe" : "native")
+      }),
+    { git: true, config: { shell } },
+    30_000,
+  )
+}
+
+for (const [shell, kind, script] of [
+  [bash, "bash", "printf approved > marker.txt"],
+  [pwsh, "powershell", "Write-Output approved > marker.txt"],
+  [zsh, "zsh", "print -r -- ${(L):-APPROVED} >! marker.txt"],
+] as const) {
+  const run = shell ? it.instance : it.instance.skip
+  run(
+    `rechecks ${kind} after the external directory approval and before a real spawn`,
+    () =>
+      Effect.gen(function* () {
+        const outside = yield* tmpdirScoped()
+        const apps = yield* ShellTool
+        const tool = yield* apps.init()
+        const requests: Request[] = []
+        const events: string[] = []
+        const ctx = context(requests, events)
+        const args = { command: script, workdir: outside }
+        const result = yield* tool.execute(args, ctx).pipe(Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        expect(events).toEqual(["external_directory", "bash", "recheck"])
+        expect(requests.at(1)?.managedShell?.kind).toBe(kind)
+        const marker = path.join(outside, "marker.txt")
+        expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+
+        const ok = yield* tool.execute(args, { ...ctx, recheck: () => Effect.void })
+        expect(ok.metadata.exit).toBe(0)
+        expect(yield* Effect.promise(() => Bun.file(marker).text())).toContain("approved")
+      }),
+    { git: true, config: { shell } },
+  )
+}
+
+const unix = process.platform !== "win32" && bash ? it.instance : it.instance.skip
+
+it.instance("keeps external zsh glob arguments and multios destinations in the skill scan", () =>
+  Effect.gen(function* () {
+    const inst = yield* TestInstance
+    const scan = yield* ShellPermission
+    const result = yield* scan.decompose({
+      shell: "/bin/zsh",
+      command: "cat ../*.txt(.N) >! ../../one >! ../../two",
+      cwd: inst.directory,
+    })
+    expect(result.managedShell).toMatchObject({ kind: "zsh", uncertain: true })
+    expect(result.dirs).toContain(FSUtil.normalizePathPattern(path.resolve(inst.directory, "../*")))
+    expect(result.managedDirs).toEqual([FSUtil.normalizePathPattern(path.resolve(inst.directory, "../../*"))])
+  }),
+)
+
+unix(
+  "rechecks the full shell operation after sandbox escalation",
+  () =>
+    Effect.gen(function* () {
+      const inst = yield* TestInstance
+      yield* Effect.promise(() => Bun.write(path.join(inst.directory, "note.txt"), "hello"))
+      const tool = yield* (yield* ShellTool).init()
+      const events: string[] = []
+      const result = yield* tool
+        .execute(
+          { command: "git add note.txt; printf ok > marker.txt" },
+          { ...context([], events), extra: { sandboxed: true } },
+        )
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(result)).toBe(true)
+      expect(events).toEqual(["bash", "sandbox_escalation", "recheck"])
+      expect(yield* Effect.promise(() => Bun.file(path.join(inst.directory, "marker.txt")).exists())).toBe(false)
+    }),
+  { git: true, config: { shell: bash } },
+)
+
+unix("rechecks a skill batch before each approved command", () =>
+  Effect.gen(function* () {
+    const inst = yield* TestInstance
+    const scan = yield* ShellPermission
+    const requests: Request[] = []
+    const events: string[] = []
+    const ctx = context(requests, events)
+    const result = yield* SkillInject.render({
+      shell: bash ?? "bash",
+      cwd: inst.directory,
+      content: "!`printf first > first.txt` !`printf second > second.txt`",
+      trusted: true,
+      disabled: false,
+      skill: "example",
+      ctx: {
+        ...ctx,
+        recheck: () =>
+          events.includes("first recheck") ? ctx.recheck() : Effect.sync(() => void events.push("first recheck")),
+      },
+      decompose: scan.decompose,
+    }).pipe(Effect.exit)
+    expect(Exit.isFailure(result)).toBe(true)
+    expect(events).toEqual(["bash", "first recheck", "recheck"])
+    expect(requests.at(0)?.managedShell).toEqual({
+      kind: "bash",
+      name: "bash",
+      commands: ["printf first", "printf second"],
+      uncertain: true,
+    })
+    expect(yield* Effect.promise(() => Bun.file(path.join(inst.directory, "first.txt")).text())).toBe("first")
+    expect(yield* Effect.promise(() => Bun.file(path.join(inst.directory, "second.txt")).exists())).toBe(false)
+  }),
+)
+
+unix("rechecks a model-driven background launch before spawning", () =>
+  Effect.gen(function* () {
+    const inst = yield* TestInstance
+    const tool = yield* (yield* BackgroundProcessTool).init()
+    const requests: Request[] = []
+    const events: string[] = []
+    const ctx = context(requests, events)
+    const result = yield* tool.execute({ action: "start", command: "printf ready > marker.txt" }, ctx).pipe(Effect.exit)
+    expect(Exit.isFailure(result)).toBe(true)
+    expect(events).toEqual(["bash", "recheck"])
+    expect(requests.at(0)?.managedShell?.uncertain).toBe(true)
+    expect(yield* Effect.promise(() => BackgroundProcess.list({ sessionID: ctx.sessionID }))).toEqual([])
+    expect(yield* Effect.promise(() => Bun.file(path.join(inst.directory, "marker.txt")).exists())).toBe(false)
+  }),
+)
+
+unix(
+  "a refused model-driven restart leaves the existing background process running",
+  () =>
+    Effect.gen(function* () {
+      const inst = yield* TestInstance
+      const tool = yield* (yield* BackgroundProcessTool).init()
+      const asks: Request[] = []
+      const events: string[] = []
+      const ctx = context(asks, events)
+      const info = yield* Effect.promise(() =>
+        BackgroundProcess.start(
+          {
+            sessionID: ctx.sessionID,
+            command: "printf 'ready\\n'; sleep 30",
+            cwd: inst.directory,
+            ready: { pattern: "ready" },
+          },
+          { shell: bash ?? "bash" },
+        ),
+      )
+      try {
+        const result = yield* tool.execute({ action: "restart", id: info.id }, ctx).pipe(Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        expect(events).toEqual(["bash", "recheck"])
+        expect(asks.at(0)).toMatchObject({ managedOnly: true, managedShell: { uncertain: true } })
+        const current = yield* Effect.promise(() => BackgroundProcess.get(info.id))
+        expect(current).toMatchObject({ pid: info.pid, status: "ready" })
+      } finally {
+        yield* Effect.promise(() => BackgroundProcess.stop(info.id))
+      }
+    }),
+  20_000,
+)

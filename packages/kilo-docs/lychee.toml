@@ -30,8 +30,6 @@ exclude = [
   'https://console.groq.com/pages/models',
   '^https?://([A-Za-z0-9-]+\.)?glama\.ai(/|$)',
   '^https?://(api|console)\.mistral\.ai',
-  '^https?://codestral\.mistral\.ai/v1/fim/completions/?$',
-  '^https?://api\.inceptionlabs\.ai/v1/fim/completions/?$',
   '^https?://(app|console)\.requesty\.ai',
   '^https?://(cloud|console)\.google\.ai',
   # API endpoint prefixes are valid but return 4xx to plain GET link checks.
@@ -52,11 +50,17 @@ exclude = [
   'https://tbench.ai/',
   # GitHub URLs cause persistent HTTP/2 protocol errors when checked from GitHub Actions runners
   '^https?://github\.com/',
+  # YouTube (and kilo.ai/youtube, which redirects there) returns HTTP/2 protocol errors to GitHub Actions runners
+  '^https?://(www\.)?youtube\.com/',
+  '^https?://kilo\.ai/youtube/?$',
   # Redirects to login page, blocked by bots
   '^https?://vercel\.link/',
   # API base URL, returns 404 when fetched directly
   '^https?://api\.apertis\.ai/v1/?$',
   '^https?://cloud-agent-next\.kilosessions\.ai/?$',
+  # Managed auto-routing Worker and staging app origins are API receivers, not docs links.
+  '^https?://auto-routing\.kiloapps\.io/?$',
+  '^https?://staging-app\.kilo\.ai/?$',
   # Redirects to authenticated Google Cloud console
   '^https?://console\.cloud\.google\.com',
   # Google AI Studio API keys page redirects to Google sign-in

@@ -15,6 +15,7 @@ The Agent Manager is a **full-panel editor tab** built directly into the extensi
 - Setup scripts and `.env` auto-copy on worktree creation
 - Session import from existing branches, external worktrees, or GitHub PR URLs
 - "Continue in Worktree" to promote a sidebar session to the Agent Manager
+- "Continue in Cloud" to copy a worktree's open sessions into a Cloud workspace
 - The same providers, BYOK keys, custom providers, and extension features supported in the sidebar
 
 {% callout type="tip" %}
@@ -105,14 +106,15 @@ Agent Manager worktree defaults belong to a repository. Open a project's setting
 
 The **Worktree Setup Script** control opens or creates the setup script for the selected repository. See [Setup Scripts](#setup-scripts) for supported filenames and execution behavior.
 
-### Branch naming
+### Application-wide settings
 
-The same settings tab has two application-wide controls:
+The same settings tab has three application-wide controls:
 
 - **Automatic branch naming** is on by default. Kilo names a branch once the conversation describes a clear task. It does not rename explicitly named or published branches.
 - **Branch prefix** adds a prefix such as `feature/` to automatically named branches. It is empty by default and does not affect explicit names.
+- **Pre-warm worktrees** is on by default. Kilo prepares a ready worktree in the background so new sessions start faster. It uses extra disk space for one checkout per open project. This toggle applies immediately.
 
-Use **Save** to apply these settings.
+Use **Save** to apply **Automatic branch naming** and **Branch prefix**.
 
 ## Providers and Authentication
 
@@ -166,19 +168,17 @@ You can also import a PR directly from the new worktree dialog: click **New Work
 
 #### Badge colors
 
-The badge color reflects the most important signal, evaluated in priority order:
+The badge color reflects the pull request's lifecycle state:
 
 | State | Color | Condition |
 |---|---|---|
 | Draft | Gray | PR is in draft state |
 | Merged | Purple | PR has been merged |
 | Closed | Red | PR was closed without merging |
-| Checks failing | Red | Any CI check has failed |
-| Changes requested | Yellow | A reviewer requested changes |
-| Checks pending | Yellow (pulsing) | CI checks are still running |
-| Open (default) | Green | PR is open, no failing or pending checks, no blocking review |
+| Checks pending | Yellow (pulsing) | PR is open and CI checks are still running |
+| Open (default) | Green | PR is open and CI checks are not pending |
 
-When checks are pending on an open PR, the badge pulses to indicate activity.
+When checks are pending on an open PR, the badge pulses to indicate activity. Failing checks and requested changes do not change the badge color; they appear as a status icon overlaid on the badge (see [Badge icon](#badge-icon)).
 
 #### Badge icon
 
@@ -358,6 +358,32 @@ Double-click a worktree name to edit its label inline. You can also right-click 
 
 Renaming a worktree changes only the label shown in Agent Manager. It does not rename the underlying git branch.
 
+### Continue in Cloud
+
+**Continue in Cloud** copies a local worktree and its open sessions into a new [Cloud Agent](/docs/code-with-ai/platforms/cloud-agent) workspace so you can keep working from the browser or another device.
+
+1. Right-click a managed worktree in Agent Manager.
+2. Select **Continue in Cloud**.
+
+The action appears only on worktrees. Local sessions are not continued in Cloud.
+
+Kilo copies the worktree's open top-level sessions (maximum 10), including the active session, and makes that session the active session in the Cloud workspace. At least one open session is required. If more than 10 sessions are open, close some sessions and try again. Your local worktree, branch, and sessions stay in place; nothing is deleted or checked out.
+
+Before you start, make sure:
+
+- The worktree has no uncommitted changes. Commit or stash them first.
+- HEAD is on a branch that is pushed to an upstream on a GitHub or GitLab remote, with the remote branch containing the current commit.
+- All selected sessions are idle, with no pending questions or permission requests.
+- You are signed in to Kilo with session sync enabled. See [Sessions & Sharing](/docs/collaborate/sessions-sharing).
+- Your Kilo Cloud balance can cover the new workspace.
+- The sessions are personal sessions. Organization sessions cannot be continued in Cloud yet; create a hosted workspace in the organization instead.
+
+The progress notification is not cancellable and reports three stages: checking the worktree, syncing sessions, and creating the Cloud workspace. You can run only one Continue in Cloud operation at a time; starting another while one is active shows an error.
+
+When it completes, Kilo shows a **Continued in Cloud.** prompt with **Open** and **Copy Link**. It does not open the browser automatically. If Cloud replaced an unavailable mode with a fallback, the prompt names each fallback mode.
+
+If the operation fails, Kilo shows the error with a **Retry** action when retrying can still succeed. Retrying reuses the same request and operation key, so a failed or partially completed attempt does not create a duplicate Cloud workspace. Local precondition failures and definitive Cloud rejections are final; fix the problem and start again to create a new request.
+
 ## Starting and orchestrating sessions from chat
 
 Kilo can start Agent Manager sessions from chat with the `agent_manager` tool. It is available by default only in the VS Code extension because Agent Manager is an extension feature.
@@ -535,11 +561,11 @@ The project and worktree context owns document tabs, loaded content, and comment
 
 ## Browser previews
 
-Enable **Browser Automation** in **Settings > Experimental** to show the Browser panel. It is off by default. Open the panel with the **Browser** button and enter your local application's URL. Each session has its own browser, with developer tools and console diagnostics beside the preview.
+Enable **Integrated Browser** in **Settings > Experimental** to show the Browser panel. It is off by default. Open the panel with the **Browser** button and enter your local application's URL. Each session has its own browser, with developer tools and console diagnostics beside the preview.
 
 Use **Select element** to attach an element reference to your next message. It includes enough page context for Kilo to identify the element, plus a source file and line when the page provides a verifiable location. Add your instruction before sending it.
 
-The agent can open the application with `browser_open`. Its automation browser accepts only HTTP URLs on `localhost` or `127.0.0.1` and blocks other origins, including external assets and APIs on separate ports. Serve the resources the agent needs from the same loopback origin. These restrictions apply to the automation browser, not the independent visible preview iframe.
+The agent can open a local application or a public HTTPS page with `browser_open`. Its automation browser accepts public HTTPS URLs that resolve to a public address and HTTP URLs on `localhost` or `127.0.0.1` (`0.0.0.0` is normalized to `localhost`). It rejects URLs with credentials, private remote destinations, and non-loopback HTTP URLs. Local pages can load public HTTPS resources and secure WebSockets while keeping HTTP and WebSocket traffic on the approved loopback origin; public pages can load cross-origin public HTTPS resources and secure WebSockets but cannot reach private or loopback destinations. Certificate validation stays enabled, and navigation to another origin requires user approval for that origin. These restrictions apply to the automation browser, not the independent visible preview iframe.
 
 Kilo uses system Google Chrome by default. In WSL, if Chrome is missing and you have not explicitly set a browser preference, Kilo tries an installed compatible Playwright Chromium browser. Set **Use System Chrome** under **Settings > Experimental** to choose Chrome (on) or Chromium (off). Chromium must match the extension's bundled `playwright-core` version.
 
@@ -575,11 +601,11 @@ With the **Agent Manager panel** destination, the terminal works like the diff p
 Agent Manager has two separate terminal tab strips:
 
 - **Main terminal tabs** appear alongside the agent session tabs. With the prompt or a main terminal focused, press `Cmd+Shift+T` / `Ctrl+Shift+T` to create another main terminal tab.
-- **Side terminal tabs** appear in the terminal panel. Focus a side terminal, then press `Cmd+Shift+T` / `Ctrl+Shift+T` to create another side terminal. You can also click **+** in the side-terminal strip.
+- **Side terminal tabs** appear in the terminal panel. Focus a side terminal, then press `Cmd+T` / `Ctrl+T` to create another side terminal. `Cmd+Shift+T` / `Ctrl+Shift+T` does nothing while a side terminal is focused. You can also click **+** in the side-terminal strip.
 
-The shortcut follows terminal focus, not panel visibility. A visible side panel with the prompt focused still creates a main terminal tab. Press `Cmd+Shift+[` / `Ctrl+Shift+[` for the previous terminal or `Cmd+Shift+]` / `Ctrl+Shift+]` for the next terminal in the focused terminal strip. Drag tabs to reorder them. Pressing `Cmd+W` / `Ctrl+W` with a focused side terminal closes that terminal when other terminals remain. On the last side terminal, it hides the panel and keeps the shell alive; use its close button or type `exit` to stop it.
+The shortcuts follow terminal focus, not panel visibility. A visible side panel with the prompt focused still creates a main terminal tab. Press `Cmd+Shift+[` / `Ctrl+Shift+[` for the previous terminal or `Cmd+Shift+]` / `Ctrl+Shift+]` for the next terminal in the focused terminal strip. Drag tabs to reorder them. Pressing `Cmd+W` / `Ctrl+W` with a focused side terminal closes that terminal when other terminals remain. On the last side terminal, it hides the panel and keeps the shell alive; use its close button or type `exit` to stop it.
 
-`Cmd+T` / `Ctrl+T` always creates a new agent session tab. It never creates a terminal.
+`Cmd+T` / `Ctrl+T` creates a new agent session tab when the prompt or a main terminal is focused, and another side terminal when a side terminal is focused.
 
 New terminals are named "Terminal N" using the lowest free number, and tabs pick up the live title from the shell or running program, so a dev server or editor names its own tab.
 
@@ -726,14 +752,15 @@ Closing a managed worktree removes it from Agent Manager, deletes its `.kilo/wor
 | `Cmd+Shift+M` | `Ctrl+Shift+M` | Open / focus Agent Manager (works from anywhere) |
 | `Cmd+N` | `Ctrl+N` | Configure a new worktree |
 | `Cmd+Shift+N` | `Ctrl+Shift+N` | Create a new worktree immediately |
-| `Cmd+Shift+O` | `Ctrl+Shift+O` | Import/open worktree |
+| `Cmd+Shift+O` | `Ctrl+Shift+O` | Open selected worktree in VS Code |
+| `Cmd+Shift+R` | `Ctrl+Shift+R` | Open pull request panel |
 | `Cmd+Shift+W` | `Ctrl+Shift+W` | Close current worktree |
-| `Cmd+T` | `Ctrl+T` | New agent session tab in worktree |
+| `Cmd+T` | `Ctrl+T` | New agent session tab when the prompt or a main terminal is focused; new side terminal when a side terminal is focused |
 | `Cmd+W` | `Ctrl+W` | Close the focused tab or terminal; the last side terminal hides instead of stopping |
 | `Cmd+Alt+Up` / `Down` | `Ctrl+Alt+Up` / `Down` | Previous / next worktree |
 | `Cmd+Alt+Left` / `Right` | `Ctrl+Alt+Left` / `Right` | Previous / next tab in worktree |
 | `Cmd+/` | `Ctrl+/` | Focus terminal, or hide it when it already has focus |
-| `Cmd+Shift+T` | `Ctrl+Shift+T` | New side terminal when a side terminal is focused; otherwise new main terminal tab |
+| `Cmd+Shift+T` | `Ctrl+Shift+T` | New main terminal tab when the prompt or a main terminal is focused; does nothing when a side terminal is focused |
 | `Cmd+Shift+[` / `]` | `Ctrl+Shift+[` / `]` | Previous / next terminal |
 | `Cmd+D` | `Ctrl+D` | Toggle diff panel |
 | `Cmd+E` | `Ctrl+E` | Run / stop run script |

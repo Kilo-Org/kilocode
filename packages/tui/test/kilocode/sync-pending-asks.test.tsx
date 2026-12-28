@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
-import type { GlobalEvent, PermissionRequest, QuestionRequest, Session } from "@kilocode/sdk/v2"
+import type { GlobalEvent, PermissionManagedState, PermissionRequest, QuestionRequest, Session } from "@kilocode/sdk/v2"
 import { tmpdir } from "../fixture/fixture"
 import { json, mount, wait } from "../cli/cmd/tui/sync-fixture"
 
@@ -304,7 +304,13 @@ test("auto mode settles recovered asks but keeps protected ones visible", async 
         replies.push(match.at(1) ?? "")
         return json(true)
       }
-      if (url.pathname === "/permission") return json([permission("per_normal"), protectedPermission("per_protected")])
+      if (url.pathname === "/permission") {
+        return json([
+          permission("per_normal"),
+          protectedPermission("per_protected"),
+          { ...permission("per_managed"), managed: { revision: 7 } },
+        ])
+      }
       return serveSessions([parent, child], () => ({}))(url)
     },
     tmp.path,
@@ -317,10 +323,10 @@ test("auto mode settles recovered asks but keeps protected ones visible", async 
     // The normal ask was settled: replied once and cleared from the store.
     expect(sync.data.permission[childID]?.some((item) => item.id === "per_normal")).toBe(false)
 
-    // The protected ask (skill shell batch) cannot be settled by a machine reply:
-    // the server refuses non-interactive approvals, so it must stay visible.
+    // Protected asks require a human decision, so they stay visible.
     expect(sync.data.permission[childID]?.some((item) => item.id === "per_protected")).toBe(true)
-    expect(replies).not.toContain("per_protected")
+    expect(sync.data.permission[childID]?.some((item) => item.id === "per_managed")).toBe(true)
+    expect(replies).toEqual(["per_normal"])
   } finally {
     app.renderer.destroy()
   }
@@ -345,10 +351,16 @@ test("auto mode stores a protected ask delivered by SSE instead of replying", as
 
   try {
     emit(wrap({ id: "evt_ask", type: "permission.asked", properties: protectedPermission("per_protected") }))
-    await wait(() => (sync.data.permission[childID] ?? []).length === 1)
+    emit(
+      wrap({
+        id: "evt_managed",
+        type: "permission.asked",
+        properties: { ...permission("per_managed"), managed: { revision: 7 } },
+      }),
+    )
+    await wait(() => (sync.data.permission[childID] ?? []).length === 2)
 
-    // The server refuses machine replies for skill shell batches, so auto mode
-    // must not attempt one; the ask stays pending for a human decision.
+    // Both requests stay pending for a human decision.
     expect(replies).toEqual([])
   } finally {
     app.renderer.destroy()
@@ -454,6 +466,36 @@ test("auto mode drops a protected ask answered while the SSE stream was down", a
 
     // The recovery must drop it instead of resurrecting an unanswerable prompt.
     expect(sync.data.permission[childID]).toBeUndefined()
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("syncs the permission policy and clears resolved policy errors on refresh", async () => {
+  await using tmp = await tmpdir()
+  await Bun.write(`${tmp.path}/kv.json`, "{}")
+  const bag: { policy: PermissionManagedState } = {
+    policy: { status: "unavailable", organization: "org", reason: "update-required" },
+  }
+  const { app, sync } = await mount((url) => {
+    if (url.pathname === "/permission/policy") return json(bag.policy)
+    return serveSessions([parent, child], () => ({}))(url)
+  }, tmp.path)
+
+  try {
+    expect(sync.data.permission_policy).toEqual(bag.policy)
+    sync.policy.setError(childID, {
+      reason: "policy_update_required",
+      stateReason: "update-required",
+      message: "Update Kilo to use this organization's permission policy.",
+    })
+    expect(sync.policy.error(childID)?.message).toContain("Update Kilo to use this organization's permission policy.")
+
+    bag.policy = { status: "active", organization: "org", revision: 2, unrestricted: true }
+    await sync.bootstrap()
+
+    expect(sync.policy.error(childID)).toBeUndefined()
+    expect(sync.data.permission_policy).toEqual(bag.policy)
   } finally {
     app.renderer.destroy()
   }

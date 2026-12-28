@@ -21,6 +21,7 @@ import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.selection.SessionCopyTarget
 import ai.kilocode.client.session.ui.selection.SessionSelection
 import ai.kilocode.client.session.ui.style.SessionEditorStyleTarget
+import ai.kilocode.client.session.ui.search.TranscriptSearchBody
 import ai.kilocode.client.session.views.base.PartView
 import ai.kilocode.client.session.views.tool.EditToolView
 import ai.kilocode.client.session.views.tool.ApprovalReasonTarget
@@ -108,7 +109,7 @@ class MessageView(
     private val aliases = LinkedHashMap<String, String>()
     private val sources = LinkedHashMap<String, String>()
     private var attachments: PromptAttachmentView? = null
-    private var hidden: ToolCallRef? = null
+    private var hidden: String? = null
     private var prompt: PromptView? = null
     private var promptBox: JPanel? = null
     // Stacks the non-text content of a user prompt bubble: attachment chips and unreadable-attachment
@@ -131,7 +132,7 @@ class MessageView(
         // Populate content that already exists (e.g. after loadHistory)
         for ((_, content) in msg.parts) {
             if (content is StepFinish) continue
-            if (isHidden(content)) continue
+            if (isSuppressed(content)) continue
             addPart(content)
         }
         syncAccessibility()
@@ -184,13 +185,21 @@ class MessageView(
     }
 
     /**
-     * Suppress the running/pending question tool part that matches [ref] while
-     * the linked question request is active. Pass null to stop suppressing.
+     * Hide the matching running/pending question while its interactive card is active, without
+     * detaching any parts. Returns true when the message's layout may have changed.
      */
-    fun setHiddenQuestionTool(ref: ToolCallRef?) {
-        if (hidden == ref) return
-        hidden = ref
-        rebuildParts()
+    @RequiresEdt
+    fun setHiddenQuestionTool(ref: ToolCallRef?): Boolean {
+        val call = ref?.takeIf { it.messageId == msg.info.id }?.callId
+        if (hidden == call) return false
+        hidden = call
+        var changed = false
+        for ((id, view) in parts) {
+            val content = contents[id] ?: continue
+            changed = syncQuestion(content, view) || changed
+        }
+        if (changed) refresh()
+        return changed
     }
 
     @RequiresEdt
@@ -223,7 +232,7 @@ class MessageView(
     fun upsertPartChanged(content: Content): Boolean {
         if (content is StepFinish) return false
         contents[content.id] = content
-        if (isHidden(content)) {
+        if (isSuppressed(content)) {
             contents.remove(content.id)
             if (isPromptMention(content)) syncPromptMentions()
             // Remove any stale view for this content so it disappears when suppressed
@@ -274,6 +283,8 @@ class MessageView(
                 return false
             }
             existing.update(content)
+            syncQuestion(content, existing)
+            if (content is Text && existing === prompt) wrap?.syncInjected()
             syncPromptToolbar()
             refresh()
             return true
@@ -308,6 +319,7 @@ class MessageView(
         view.resize = resize
         view.hover = hover
         view.applyStyle(style)
+        syncQuestion(content, view)
         parts[content.id] = view
         wrapPrompt(view)?.let { add(it, tail()) }
     }
@@ -375,6 +387,7 @@ class MessageView(
         view.resize = resize
         view.hover = hover
         view.applyStyle(style)
+        syncQuestion(content, view)
         parts[content.id] = view
         wrapPrompt(view)?.let { add(it, at) }
         syncBorder()
@@ -409,6 +422,7 @@ class MessageView(
         removeView(view)
         Disposer.dispose(view)
         if (view === prompt) prompt = null
+        if (view is PromptView) wrap?.syncInjected()
         syncPromptSouth()
         syncBorder()
         syncPromptWrap()
@@ -416,49 +430,28 @@ class MessageView(
         return true
     }
 
-    /**
-     * Returns true when [content] should be suppressed because it is the
-     * pending/running question tool part linked to the active question.
-     */
-    private fun isHidden(content: Content): Boolean {
+    private fun isSuppressed(content: Content): Boolean {
         if (isPromptMention(content)) return true
-        if (content !is Tool) return false
+        if (content !is Tool || content.denial != null) return false
         if (role == SessionUiStyle.View.Message.USER_ROLE && content.name == "read") return true
         if (content.name == "todoread") return true
-        if (content.name == "todowrite" && content.state != ToolExecState.COMPLETED) return true
-        val ref = hidden ?: return false
-        if (content.name != "question") return false
-        if (content.state != ToolExecState.PENDING && content.state != ToolExecState.RUNNING) return false
-        return msg.info.id == ref.messageId && content.callId == ref.callId
+        return content.name == "todowrite" && content.state != ToolExecState.COMPLETED
     }
 
-    /**
-     * Clear and rebuild all part views from [msg.parts].
-     * Called only when the hidden ref changes to avoid unnecessary rebuilds.
-     */
+    private fun isQuestionHidden(content: Content?): Boolean {
+        val call = hidden ?: return false
+        return content is Tool && content.name == "question" && content.callId == call &&
+            (content.state == ToolExecState.PENDING || content.state == ToolExecState.RUNNING)
+    }
+
     @RequiresEdt
-    private fun rebuildParts() {
-        parts.values.distinct().forEach {
-            removeView(it)
-            Disposer.dispose(it)
-        }
-        wrap?.let { remove(it) }
-        parts.clear()
-        contents.clear()
-        aliases.clear()
-        sources.clear()
-        attachments = null
-        prompt = null
-        promptBox = null
-        promptSouth = null
-        wrap = null
-        for ((_, content) in msg.parts) {
-            if (content is StepFinish) continue
-            if (isHidden(content)) continue
-            addPart(content)
-        }
-        syncBorder()
-        refresh()
+    private fun syncQuestion(content: Content, view: PartView): Boolean {
+        if (content !is Tool || content.name != "question") return false
+        val visible = !isQuestionHidden(content)
+        if (view.isVisible == visible) return false
+        if (!visible) view.setHovered(false)
+        view.isVisible = visible
+        return true
     }
 
     @RequiresEdt
@@ -525,13 +518,45 @@ class MessageView(
     }
 
     /** Look up a renderer by part id. */
-    fun part(id: String): PartView? = parts[aliases[id] ?: id]
+    @RequiresEdt
+    fun part(id: String): PartView? {
+        val key = aliases[id] ?: id
+        return if (isQuestionHidden(contents[key])) null else parts[key]
+    }
 
     /** Ordered part ids — stable for test assertions. */
-    fun partIds(): List<String> = parts.keys.toList()
+    @RequiresEdt
+    fun partIds(): List<String> = parts.keys.filterNot { isQuestionHidden(contents[it]) }
+
+    /**
+     * Conversation prose bodies in display order. Only user/assistant [Text] parts qualify; tool,
+     * reasoning, diff, diagram, notice, and attachment renderers are never enumerated.
+     */
+    @RequiresEdt
+    internal fun searchBodies(): List<TranscriptSearchBody> {
+        if (!isVisible || reverted) return emptyList()
+        val out = ArrayList<TranscriptSearchBody>()
+        for ((id, view) in parts) {
+            if (contents[id] !is Text) continue
+            val text = view as? TextView ?: continue
+            val isPrompt = text === prompt
+            out.add(
+                TranscriptSearchBody(
+                    key = "${msg.info.id}/$id",
+                    md = text.md,
+                    reveal = { if (isPrompt) wrap?.setCollapsed(false) },
+                    collapsed = { isPrompt && wrap?.isCollapsed() == true },
+                ),
+            )
+        }
+        return out
+    }
 
     /** Compact dump for test assertions. */
-    fun dump(): String = parts.values.joinToString(", ") { it.dumpLabel() }
+    @RequiresEdt
+    fun dump(): String = parts.entries.asSequence()
+        .filterNot { isQuestionHidden(contents[it.key]) }
+        .joinToString(", ") { it.value.dumpLabel() }
 
     @RequiresEdt
     fun promptToolbarActive() = promptToolbar?.active() == true
@@ -571,6 +596,7 @@ class MessageView(
         this.style = style
         if (msg.info.role == SessionUiStyle.View.Message.USER_ROLE) background = SessionUiStyle.View.Prompt.bgColor(style)
         for (view in parts.values) view.applyStyle(style)
+        wrap?.applyStyle(style)
         failure?.applyStyle(style)
         refresh()
     }
@@ -581,7 +607,10 @@ class MessageView(
             removeView(it)
             Disposer.dispose(it)
         }
-        wrap?.let { remove(it) }
+        wrap?.let {
+            it.release()
+            remove(it)
+        }
         failure?.let { remove(it) }
         failure = null
         parts.clear()
@@ -633,6 +662,7 @@ class MessageView(
      */
     @RequiresEdt
     fun setReverted(value: Boolean) {
+        if (reverted == value) return
         reverted = value
         syncVisibility()
     }
@@ -645,7 +675,8 @@ class MessageView(
      */
     @RequiresEdt
     private fun syncVisibility() {
-        isVisible = componentCount > 0 && !reverted
+        isVisible = !reverted && componentCount > 0 &&
+            (hidden == null || components.any { it !is PartView || !isQuestionHidden(contents[it.contentId]) })
     }
 
     @RequiresEdt
@@ -697,7 +728,7 @@ class MessageView(
     }
 
     private fun fallback(): String? = contents.values.asSequence()
-        .filter { it.id in parts }
+        .filter { it.id in parts && !isQuestionHidden(it) }
         .mapNotNull {
             when (it) {
                 is Reasoning -> KiloBundle.message("session.part.reasoning")
@@ -737,8 +768,7 @@ class MessageView(
         if (view !is PromptView) return view
         prompt = view
         val node = ensurePromptWrap()
-        val box = promptBox ?: return node
-        if (view.parent !== box) box.add(view, BorderLayout.CENTER)
+        node.setPrompt(view)
         node.bar.setActive(true)
         return node.takeIf { it.parent == null }
     }
@@ -779,8 +809,8 @@ class MessageView(
     @RequiresEdt
     private fun syncPromptWrap() {
         val node = wrap ?: return
-        val box = promptBox ?: return
-        if (box.componentCount > 0) return
+        if (prompt != null || promptSouth != null) return
+        node.release()
         node.parent?.remove(node)
         wrap = null
         promptBox = null
@@ -790,6 +820,7 @@ class MessageView(
         private val box: JPanel,
     ) : JPanel(BorderLayout()), SessionCopyTarget {
         private val footer = JPanel(BorderLayout()).also { it.isOpaque = false }
+        private val body = JPanel(BorderLayout())
         val bar = MessageToolbar(
             { prompt?.copyMarkdown(trim = false) },
             revert?.let { fn -> { fn(msg.info.id) } },
@@ -800,12 +831,18 @@ class MessageView(
         private var progress: RevertProgress? = null
         private var queuedRow: JPanel? = null
         private var queued = false
+        private var header: InjectedPromptHeader? = null
+        private var preview: TextView? = null
+        private var collapsed = false
+        private var hasPreview = false
 
         override val copyAnchor: JComponent get() = placeholder
         override val copyToolbar: JComponent? get() = if (reverting || queued) null else bar
 
         init {
             isOpaque = false
+            body.isOpaque = false
+            box.add(body, BorderLayout.CENTER)
             add(box, BorderLayout.CENTER)
             footer.border = JBUI.Borders.emptyTop(UiStyle.Gap.xs())
             footer.add(placeholder.align(HAlign.RIGHT, VAlign.TOP), BorderLayout.CENTER)
@@ -813,6 +850,127 @@ class MessageView(
         }
 
         override fun copyText(): String? = prompt?.copyMarkdown(trim = false)
+
+        @RequiresEdt
+        fun setPrompt(view: PromptView) {
+            body.removeAll()
+            body.add(view, BorderLayout.CENTER)
+            syncInjected()
+        }
+
+        @RequiresEdt
+        fun syncInjected() {
+            val text = prompt?.let { contents[it.contentId] as? Text }
+            val title = text?.injectedTitle
+            if (text == null || title == null) {
+                header?.let {
+                    box.remove(it)
+                    header = null
+                }
+                clearPreview()
+                collapsed = false
+                hasPreview = false
+                syncBody()
+                revalidate()
+                repaint()
+                return
+            }
+            val body = text.content.toString()
+            val next = injectedPreview(body)
+            hasPreview = next != null
+            val fresh = header == null
+            if (fresh && next != null) collapsed = true
+            if (!hasPreview) {
+                collapsed = false
+                clearPreview()
+            }
+            val node = header ?: InjectedPromptHeader { open ->
+                setCollapsed(!open)
+            }.also {
+                it.applyStyle(style)
+                box.add(it, BorderLayout.NORTH)
+                header = it
+            }
+            node.update(title, hasPreview, !collapsed)
+            if (next != null) ensurePreview(next)
+            syncBody()
+            revalidate()
+            repaint()
+        }
+
+        @RequiresEdt
+        fun setCollapsed(value: Boolean) {
+            collapsed = value && hasPreview
+            syncBody()
+            header?.update(
+                prompt?.let { contents[it.contentId] as? Text }?.injectedTitle.orEmpty(),
+                hasPreview,
+                !collapsed,
+            )
+            revalidate()
+            repaint()
+        }
+
+        @RequiresEdt
+        fun isCollapsed(): Boolean = collapsed
+
+        @RequiresEdt
+        fun applyStyle(style: SessionEditorStyle) {
+            header?.applyStyle(style)
+            preview?.applyStyle(style)
+        }
+
+        @RequiresEdt
+        fun release() {
+            body.removeAll()
+            clearPreview()
+            header?.let { box.remove(it) }
+            header = null
+        }
+
+        @RequiresEdt
+        private fun clearPreview() {
+            preview?.let {
+                body.remove(it)
+                Disposer.dispose(it)
+            }
+            preview = null
+        }
+
+        @RequiresEdt
+        private fun syncBody() {
+            val node = if (collapsed && preview != null) preview else prompt
+            if (node == null) {
+                body.removeAll()
+                return
+            }
+            if (node.parent !== body) {
+                body.removeAll()
+                body.add(node, BorderLayout.CENTER)
+            }
+            body.revalidate()
+            body.repaint()
+        }
+
+        @RequiresEdt
+        private fun ensurePreview(text: String) {
+            val node = preview
+            if (node != null) {
+                node.update(Text(node.contentId).apply { content.append(text) })
+                return
+            }
+            val view = TextView(
+                Text("injected-preview-${prompt?.contentId}").apply { content.append(text) },
+                transparent = true,
+            ).also {
+                it.applyStyle(style)
+                it.border = JBUI.Borders.empty(
+                    JBUI.scale(SessionUiStyle.View.Prompt.SHELL_VERTICAL_PADDING),
+                    JBUI.scale(SessionUiStyle.View.Prompt.SHELL_HORIZONTAL_PADDING),
+                )
+            }
+            preview = view
+        }
 
         @RequiresEdt
         fun setReverting(active: Boolean, text: String, onCancel: () -> Unit) {

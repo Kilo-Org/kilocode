@@ -185,6 +185,8 @@ const layer = Layer.effect(
       env.KILO_SERVER_PASSWORD = ""
       env.KILO_SERVER_PASSWORD_FILE = ""
       env.KILO_SERVER_USERNAME = ""
+      env.KILO_CLI_TOKEN_ISSUER = ""
+      env.KILO_CLI_MANAGED_ACCOUNT_WIRE = ""
       // kilocode_change end
       if (process.platform === "win32") {
         env.LC_ALL = "C.UTF-8"

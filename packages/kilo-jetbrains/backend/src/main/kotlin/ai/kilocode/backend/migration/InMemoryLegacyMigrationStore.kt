@@ -13,7 +13,6 @@ class InMemoryLegacyMigrationStore(private val root: JsonObject) : LegacyMigrati
     override fun mcpSettingsRaw(): String? = string("mcpSettings")
     override fun customModesRaw(): String? = string("customModes")
     override fun customModePromptsRaw(): String? = string("customModePrompts")
-    override fun autocompleteRaw(): String? = string("autocomplete")
     override fun globalStateValue(key: String): JsonElement? = (root["globalState"] as? JsonObject)?.get(key)
     override fun taskHistoryRaw(): String? = string("taskHistory")
     override fun taskConversationRaw(id: String): String? = (root["conversations"] as? JsonObject)?.get(id)?.jsonPrimitive?.content

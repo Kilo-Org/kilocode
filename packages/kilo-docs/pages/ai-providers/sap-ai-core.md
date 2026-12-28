@@ -17,79 +17,32 @@ Kilo Code supports accessing models through SAP AI Core, a service in the SAP Bu
 - **Service Instance:** Create a service instance of SAP AI Core with appropriate service plan.
 - **Service Key:** Generate a service key for your SAP AI Core service instance to obtain the required credentials.
 
-## Getting Credentials
+## Getting credentials
 
 To use SAP AI Core with Kilo Code, you'll need to create a service key for your SAP AI Core service instance:
 
-1. **In SAP BTP Cockpit:**
+1. **In SAP BTP cockpit:**
    - Navigate to your subaccount
    - Go to "Services" → "Instances and Subscriptions"
    - Find your SAP AI Core service instance
    - Create a new service key
 
-2. **Service Key Information:**
-   The service key will contain the following information you'll need:
-   - **Client ID:** OAuth2 client identifier
-   - **Client Secret:** OAuth2 client secret
-   - **Auth URL:** OAuth2 authentication endpoint
-   - **Base URL:** SAP AI Core API base URL
-   - **Resource Group:** (Optional) Specify a resource group, defaults to "default"
-
-## Operating Modes
-
-SAP AI Core provider supports two operating modes:
-
-### Foundation Models Mode (Default)
-
-- Uses foundation models that require active deployments
-- Currently, supports **OpenAI models only** due to SAP AI Core SDK limitations
-- Requires you to have running deployments for the models you want to use
-- Models must have deployments in "RUNNING" status to be selectable
-
-### Orchestration Mode
-
-- Uses SAP AI Core's orchestration capabilities
-- Supports models from multiple providers: **Amazon, Anthropic, Google, OpenAI, and Mistral AI**
-- Does not require separate deployments
-- Provides access to a broader range of models
-
-## Model Requirements
-
-Kilo Code applies the following filters when fetching models:
-
-- **Streaming:** Models must support streaming
-- **Capabilities:** Models must support text generation
-- **Context Window:** Models must have a context window of at least 32,000 tokens
-
-## Supported Providers
-
-### Foundation Models Mode
-
-- **OpenAI:** All OpenAI models with active deployments
-
-### Orchestration Mode
-
-- **Amazon:** Amazon foundation models
-- **Anthropic:** Claude models
-- **Google:** Gemini models
-- **OpenAI:** ChatGPT and GPT models
-- **Mistral AI:** Mistral AI models
-
-The exact list of available models depends on your SAP AI Core configuration and active model offerings.
+2. **Copy the service key JSON:**
+   The service key contains the connection details and OAuth2 credentials that Kilo Code needs. Copy the complete service key JSON object rather than entering individual fields such as the Client ID, Client Secret, Auth URL, or Base URL separately. The JSON may include an optional resource group, which defaults to `"default"`.
 
 ## Configuration in Kilo Code
 
 {% tabs %}
-{% tab label="VSCode" %}
+{% tab label="VS Code" %}
 
-Open **Settings** (gear icon) and go to the **Providers** tab to add SAP AI Core. Enter your OAuth2 client credentials (Client ID, Client Secret, Base URL, and Auth URL) in the provider settings.
+Open **Settings** (gear icon) and go to the **Providers** tab to add SAP AI Core. Paste the complete SAP AI Core service key JSON into the **SAP AI Core API key** field.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores this credential in Kilo's credential store, not in your `kilo.json` config file.
 
 {% /tab %}
 {% tab label="CLI" %}
 
-SAP AI Core uses OAuth2 client credentials for authentication. Set the credentials as environment variables or in your config file:
+SAP AI Core authenticates with the service key JSON. Set the credentials as environment variables or reference the provider in your config file.
 
 **Environment variables:**
 
@@ -98,6 +51,8 @@ export AICORE_SERVICE_KEY='{"your": "service-key-json"}'
 export AICORE_DEPLOYMENT_ID="your-deployment-id"
 export AICORE_RESOURCE_GROUP="your-resource-group"
 ```
+
+`AICORE_SERVICE_KEY` is required. `AICORE_DEPLOYMENT_ID` and `AICORE_RESOURCE_GROUP` are optional; when a service key is present, the provider passes these values to the SAP AI SDK.
 
 **Config file** (`~/.config/kilo/kilo.json` or `./kilo.json`):
 
@@ -120,56 +75,38 @@ Then set your default model:
 {% /tab %}
 {% /tabs %}
 
-## Deployments (Foundation Models Mode)
+## Tips and notes
 
-When using Foundation Models mode:
-
-- You must have active deployments for the models you want to use
-- Only deployments with "RUNNING" status are available for selection
-- Deployments in other states (PENDING, STOPPED, etc.) are shown but disabled
-- The interface displays the number of available deployments for each model
-
-## Tips and Notes
-
-- **Authentication:** SAP AI Core uses OAuth2 client credentials flow for authentication
-- **Caching:** Model and deployment information is cached for 15 and 5 minutes respectively to improve performance
-- **Resource Groups:** If you use multiple resource groups, specify the appropriate one in the configuration
-- **Permissions:** Ensure your service key has the necessary permissions to access models and deployments
-- **Orchestration Benefits:** Use Orchestration mode for access to a wider variety of models without managing deployments
-- **Foundation Models Benefits:** Use Foundation Models mode when you need more control over specific model deployments
+- **Authentication:** SAP AI Core authenticates using the service key JSON, which contains the OAuth2 credentials and API endpoint.
+- **Resource groups:** If you use multiple resource groups, set `AICORE_RESOURCE_GROUP` to the appropriate resource group. Otherwise, the provider uses the `"default"` resource group.
+- **Deployments:** Models are resolved through the SAP AI provider SDK using the requested model ID. You may need an active deployment for the model you select; set `AICORE_DEPLOYMENT_ID` when your setup requires a specific deployment.
+- **Permissions:** Ensure your service key has the necessary permissions to access the models you want to use.
 
 ## Troubleshooting
 
-### Common Issues
+### Common issues
 
-1. **Authentication Failures:**
-   - Verify your Client ID and Client Secret are correct
-   - Check that your Auth URL is properly formatted
-   - Ensure your service key hasn't expired
+1. **Authentication failures:**
+   - Verify that you pasted the complete service key JSON, including all fields.
+   - Ensure your service key hasn't expired.
+   - Confirm that `AICORE_SERVICE_KEY` is set in the CLI environment, or that the credential is saved in the VS Code extension.
 
-2. **No Models Available:**
-   - Check that you have the necessary permissions in your resource group
-   - Verify your Base URL is correct
-   - In Foundation Models mode, ensure you have running deployments
+2. **No models available:**
+   - Check that you have the necessary permissions in your resource group.
+   - Verify that the service key is valid and points to the correct SAP AI Core instance.
+   - Ensure the model you want to use has an active deployment if your SAP AI Core setup requires one.
 
-3. **Deployment Issues:**
-   - Check that your deployments are in "RUNNING" status
-   - Verify you're using the correct resource group
-   - Review your SAP AI Core service configuration
+3. **Resource group issues:**
+   - Verify you're using the correct resource group. Set `AICORE_RESOURCE_GROUP` if you need a group other than `"default"`.
 
-4. **Model Access:**
-   - In Foundation Models mode, **only OpenAI models** are currently supported
-   - Switch to Orchestration mode for access to other providers
-   - Ensure models meet the minimum requirements (32k context window, streaming support)
-
-## Getting Started
+## Getting started
 
 To get started with SAP AI Core:
 
-1. Set up your SAP BTP account and access SAP AI Core service
-2. Create a service instance and generate a service key
-3. Configure Kilo Code with your credentials
-4. Choose between Foundation Models or Orchestration mode based on your needs
-5. Select an appropriate model and start coding
+1. Set up your SAP BTP account and access the SAP AI Core service.
+2. Create a service instance and generate a service key.
+3. Copy the complete service key JSON.
+4. Configure Kilo Code with your service key: paste it into the SAP AI Core API key field in VS Code, or set `AICORE_SERVICE_KEY` for the CLI.
+5. Select an appropriate model and start coding.
 
 For detailed setup instructions and service configuration, visit the [SAP AI Core documentation](https://help.sap.com/docs/sap-ai-core).

@@ -1,8 +1,10 @@
 package ai.kilocode.client.session.controller
 
+import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.rpc.dto.ConfigWarningDto
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.KiloCliExit
 import ai.kilocode.rpc.dto.KiloWorkspaceStateDto
 import ai.kilocode.rpc.dto.KiloWorkspaceStatusDto
 import ai.kilocode.rpc.dto.LoadErrorDto
@@ -95,6 +97,53 @@ class ConnectionDelayTest : SessionControllerTestBase() {
         val event = events.filterIsInstance<SessionControllerEvent.ConnectionChanged.ShowError>().single()
         assertEquals("Connection failed", event.summary)
         assertEquals("stderr line\nconfig: HTTP 500", event.detail)
+    }
+
+    fun `test CLI that exits with the moved code shows the moved message with restore steps`() {
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY)
+        projectRpc.state.value = workspaceReady()
+        val m = controller(displayMs = 50)
+        val events = collect(m)
+        flush()
+        events.clear()
+
+        appRpc.state.value = KiloAppStateDto(
+            status = KiloAppStatusDto.ERROR,
+            error = "CLI process exited with code 78 before announcing a port",
+            errors = listOf(
+                LoadErrorDto(
+                    resource = "connection",
+                    status = KiloCliExit.MOVED_TO_V2,
+                    detail = "You've moved to v2, please update",
+                ),
+            ),
+        )
+        pause(80)
+
+        val event = events.filterIsInstance<SessionControllerEvent.ConnectionChanged.ShowError>().single()
+        assertEquals(KiloBundle.message("session.connection.movedToV2"), event.summary)
+        assertEquals("You've moved to v2, please update", event.detail)
+        assertTrue(event.restore)
+    }
+
+    fun `test other CLI exit codes keep the generic error without restore steps`() {
+        appRpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY)
+        projectRpc.state.value = workspaceReady()
+        val m = controller(displayMs = 50)
+        val events = collect(m)
+        flush()
+        events.clear()
+
+        appRpc.state.value = KiloAppStateDto(
+            status = KiloAppStatusDto.ERROR,
+            error = "CLI process exited with code 1 before announcing a port",
+            errors = listOf(LoadErrorDto(resource = "connection", status = 1, detail = "boom")),
+        )
+        pause(80)
+
+        val event = events.filterIsInstance<SessionControllerEvent.ConnectionChanged.ShowError>().single()
+        assertEquals("Connection failed", event.summary)
+        assertFalse(event.restore)
     }
 
     fun `test changed error restarts delay and shows latest state`() {

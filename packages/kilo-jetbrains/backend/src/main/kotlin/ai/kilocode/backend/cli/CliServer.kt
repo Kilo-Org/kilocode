@@ -8,7 +8,9 @@ package ai.kilocode.backend.cli
 interface CliServer {
     sealed class State {
         data class Ready(val port: Int, val password: String) : State()
-        data class Error(val message: String, val details: String? = null) : State()
+
+        /** [code] is the CLI's exit code when it exited before announcing a port. */
+        data class Error(val message: String, val details: String? = null, val code: Int? = null) : State()
     }
 
     var forceExtract: Boolean

@@ -55,6 +55,154 @@ describe("share ingest queue", () => {
     clock.now = 0
   })
 
+  test("checks the queued session before creating its cloud copy after an account switch", async () => {
+    const sched = scheduler(() => clock.now)
+    const bootstrapped: string[] = []
+    const uploads: string[] = []
+    let switched = false
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async (sessionId) => {
+        bootstrapped.push(sessionId)
+        return { ingestPath: `/api/session/${sessionId}/ingest` }
+      },
+      getClient: async (sessionId) => {
+        if (sessionId === "first-account" && switched) return undefined
+        return {
+          url: "https://ingest.test",
+          fetch: async (input) => {
+            uploads.push(String(input))
+            return new Response(null, { status: 200 })
+          },
+        }
+      },
+    })
+    const event = { type: "session_status", data: { status: "idle" } } as const
+    expect(await q.sync("first-account", [event])).toBe(true)
+    switched = true
+    expect(await q.sync("second-account", [event])).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await q.settle(["first-account", "second-account"])
+    expect(bootstrapped).toEqual(["second-account"])
+    expect(uploads).toEqual(["https://ingest.test/api/session/second-account/ingest?v=2"])
+  })
+
+  // A continuation's transcript merges into the session's batch; its retirement must not take background work along.
+  const notice = (id: string) => ({ type: "agent_notification", data: { id, message: id } }) as const
+  const idle = { type: "session_status", data: { status: "idle" } } as const
+  const busy = { type: "session_status", data: { status: "busy" } } as const
+  const link = { type: "session_pr_link", data: { platform: "github", prUrl: null, prNumber: null } } as const
+
+  test("drops only a retired continuation's own items from a mixed queued batch", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          sent.push(JSON.parse(String(init?.body)).data)
+          return new Response("{}", { status: 200 })
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [notice("background"), idle])).toBe(true)
+    // The continuation overwrites the background status and adds items only it wants.
+    expect(await q.sync("s1", [busy, link, notice("continuation")], lease.signal)).toBe(true)
+    lease.abort()
+    clock.now = 1000
+    sched.run()
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(sent).toEqual([[notice("background"), busy]])
+  })
+
+  test("requeues the background items of a mixed upload stopped by a retired continuation", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const started = Promise.withResolvers<void>()
+    let attempts = 0
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          if (attempts++ > 0) {
+            sent.push(JSON.parse(String(init?.body)).data)
+            return new Response("{}", { status: 200 })
+          }
+          // The first upload is held until the continuation's lease stops it.
+          started.resolve()
+          const { promise, reject } = Promise.withResolvers<Response>()
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+          return promise
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [notice("background")])).toBe(true)
+    expect(await q.sync("s1", [link], lease.signal)).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await started.promise
+    lease.abort()
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(attempts).toBe(2)
+    expect(sent).toEqual([[notice("background")]])
+  })
+
+  test("keeps a continuation's newer value when a failed background upload of the same key retries", async () => {
+    const sched = scheduler(() => clock.now)
+    const sent: unknown[] = []
+    const started = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<Response>()
+    let attempts = 0
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          if (attempts++ === 0) {
+            started.resolve()
+            return held.promise
+          }
+          sent.push(JSON.parse(String(init?.body)).data)
+          return new Response("{}", { status: 200 })
+        },
+      }),
+    })
+    const lease = new AbortController()
+    expect(await q.sync("s1", [idle])).toBe(true)
+    clock.now = 1000
+    sched.run()
+    await started.promise
+    // While the background status uploads, the continuation queues a newer status under the same key.
+    expect(await q.sync("s1", [busy], lease.signal)).toBe(true)
+    held.resolve(new Response(null, { status: 500 }))
+    // Let the failed upload requeue its status before the lease retires and the retry is due.
+    await Bun.sleep(0)
+    lease.abort()
+    clock.now = 10_000
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(sent).toEqual([[busy]])
+  })
+
   test("throttles flush scheduling: later sync does not reschedule", async () => {
     const calls: unknown[] = []
     const sched = scheduler(() => clock.now)
@@ -779,6 +927,59 @@ describe("share ingest queue", () => {
     expect(sched.size()).toBe(0)
   })
 
+  test("drain uses each pending batch's client even after an older flush resolves", async () => {
+    const sent: { client: string; url: string; body: unknown }[] = []
+    const sched = scheduler(() => clock.now)
+    const blocked = Promise.withResolvers<void>()
+    const old = Promise.withResolvers<IngestQueue.Client>()
+    let aLookups = 0
+    let offline = false
+    const client = (name: string, status = 200): IngestQueue.Client => ({
+      url: "https://ingest.test",
+      fetch: async (url, init) => {
+        sent.push({ client: name, url: String(url), body: JSON.parse(String(init?.body)) })
+        return new Response(null, { status })
+      },
+    })
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async (id) => ({ ingestPath: `/ingest/${id}` }),
+      getClient: async (id) => {
+        if (offline) throw new Error("account lookup unavailable")
+        if (id === "b") return client("b")
+        const lookup = ++aLookups
+        if (lookup === 1) return client("a-old")
+        if (lookup === 2) {
+          blocked.resolve()
+          return old.promise
+        }
+        return client("a-new")
+      },
+    })
+    const idle: IngestQueue.Data = { type: "session_status", data: { status: "idle" } }
+    const busy: IngestQueue.Data = { type: "session_status", data: { status: "busy" } }
+
+    await q.sync("a", [idle])
+    const flush = q.flush("a")
+    await blocked.promise
+    await q.sync("a", [busy])
+    await q.sync("b", [idle])
+    old.resolve(client("a-old", 503))
+    await flush
+
+    offline = true
+    await q.drain()
+    expect(sent.sort((x, y) => x.client.localeCompare(y.client))).toEqual([
+      { client: "a-new", url: "https://ingest.test/ingest/a?v=2", body: { data: [busy] } },
+      { client: "a-old", url: "https://ingest.test/ingest/a?v=2", body: { data: [idle] } },
+      { client: "b", url: "https://ingest.test/ingest/b?v=2", body: { data: [idle] } },
+    ])
+    expect(sched.size()).toBe(0)
+  })
+
   test("drain waits for in-flight flush when queue map is empty", async () => {
     const sched = scheduler(() => clock.now)
     let release!: () => void
@@ -1027,4 +1228,231 @@ describe("share ingest queue", () => {
     const payload = sent[0] as { data: { type: string }[] }
     expect(payload.data.map((d) => d.type).sort()).toEqual(["session", "session_close"])
   })
+
+  // Advance the fake clock to the next scheduled timer and fire due timers until
+  // the promise resolves. `settle` waits on the injected timer, so the fake
+  // scheduler must be pumped for it to progress. Yield first so continuation
+  // microtasks (fetch → requeue) register their timers before picking the next one.
+  async function pumpUntil(sched: ReturnType<typeof scheduler>, settled: Promise<unknown>, isDone: () => boolean) {
+    for (let guard = 0; guard < 500 && !isDone(); guard++) {
+      await Bun.sleep(0)
+      const at = sched.nextAt()
+      if (typeof at === "number" && at > clock.now) clock.now = at
+      sched.run()
+    }
+    await settled
+  }
+
+  test("settle waits out retry backoff instead of burning the retry budget", async () => {
+    const sched = scheduler(() => clock.now)
+    let attempts = 0
+
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async () => {
+          attempts += 1
+          return new Response("{}", { status: attempts < 4 ? 503 : 200 })
+        },
+      }),
+    })
+
+    await q.sync("s-settle", [{ type: "session", data: { id: "s-settle", v: 1 } as any }])
+
+    let done = false
+    const settled = q.settle(["s-settle"], 60000).then((result) => {
+      done = true
+      return result
+    })
+    await pumpUntil(sched, settled, () => done)
+
+    // Each 503 must be waited out: three retries then success, never six rapid
+    // attempts that would exhaust the budget inside the settle window.
+    expect(attempts).toBe(4)
+    expect(await settled).toEqual({ ok: true })
+    expect(sched.size()).toBe(0)
+  })
+
+  test("settle joins an in-flight flush before judging its outcome", async () => {
+    const sched = scheduler(() => clock.now)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let started = false
+    let finished = false
+
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async () => {
+          started = true
+          await gate
+          finished = true
+          return new Response("{}", { status: 200 })
+        },
+      }),
+    })
+
+    await q.sync("s-join", [{ type: "session", data: { id: "s-join" } as any }])
+
+    let done = false
+    const settled = q.settle(["s-join"], 15000).then((result) => {
+      done = true
+      return result
+    })
+    await Bun.sleep(0)
+    // The flush started, but settle must not resolve before the flush settles.
+    expect(started).toBe(true)
+    expect(done).toBe(false)
+
+    release()
+    await settled
+    await Bun.sleep(0)
+
+    expect(finished).toBe(true)
+    expect(await settled).toEqual({ ok: true })
+  })
+
+  test("settle reports a permanent failure without waiting", async () => {
+    const sched = scheduler(() => clock.now)
+
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async () => new Response("{}", { status: 404 }),
+      }),
+    })
+
+    await q.sync("s-perm", [{ type: "session", data: { id: "s-perm" } as any }])
+
+    const settled = await q.settle(["s-perm"], 15000)
+    expect(settled).toEqual({ ok: false, reason: "failed" })
+    expect(sched.size()).toBe(0)
+  })
+
+  test("settle backs off through a persistent 503, times out, and keeps the queue", async () => {
+    const sched = scheduler(() => clock.now)
+    const times: number[] = []
+    const sent: unknown[] = []
+    let healthy = false
+
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          times.push(clock.now)
+          if (!healthy) return new Response("{}", { status: 503 })
+          sent.push(JSON.parse((init?.body as string) ?? "{}"))
+          return new Response("{}", { status: 200 })
+        },
+      }),
+    })
+
+    await q.sync("s-503", [{ type: "session", data: { id: "s-503", v: 1 } as any }])
+
+    let done = false
+    const settled = q.settle(["s-503"], 15000).then((result) => {
+      done = true
+      return result
+    })
+    await pumpUntil(sched, settled, () => done)
+
+    // Each 503 waits out its backoff: 0, 1000, 3000, 7000. A settle that flushed
+    // a backed-off session would burn the retry budget within the window instead.
+    expect(times.slice(0, 4)).toEqual([0, 1000, 3000, 7000])
+    expect(times.length).toBeLessThanOrEqual(5)
+    // The deadline is a timeout, not a permanent failure, and the timer is cleared.
+    expect(await settled).toEqual({ ok: false, reason: "timeout" })
+
+    // The queue was retained: once healthy, the same item is delivered.
+    healthy = true
+    await q.flush("s-503")
+    await Bun.sleep(0)
+    expect(sent.length).toBe(1)
+    const payload = sent.at(0) as { data: { type: string }[] }
+    expect(payload.data.map((item) => item.type)).toEqual(["session"])
+  })
+})
+
+for (const missing of ["share", "client"] as const) {
+  test(`settle fails when ${missing} disappears after a successful upload and recovers on retry`, async () => {
+    let available = true
+    const sent: unknown[] = []
+    const q = IngestQueue.create({
+      log: { error: () => {} },
+      getShare: async () => (available || missing !== "share" ? { ingestPath: "/ingest" } : undefined),
+      getClient: async () =>
+        available || missing !== "client"
+          ? {
+              url: "https://ingest.test",
+              fetch: async (_input, init) => {
+                sent.push(JSON.parse(String(init?.body)))
+                return new Response("{}", { status: 200 })
+              },
+            }
+          : undefined,
+    })
+    const data = [{ type: "session_status" as const, data: { status: "idle" as const } }]
+    await q.sync("s1", data)
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    available = false
+    await q.sync("s1", data)
+    expect(await q.settle(["s1"])).toEqual({ ok: false, reason: "failed" })
+    expect(sent).toHaveLength(1)
+    available = true
+    await q.sync("s1", data)
+    expect(await q.settle(["s1"])).toEqual({ ok: true })
+    expect(sent).toHaveLength(2)
+  })
+}
+
+test("settle does not wait for another session's in-flight flush", async () => {
+  const gate = Promise.withResolvers<Response>()
+  const started = Promise.withResolvers<void>()
+  const q = IngestQueue.create({
+    log: { error: () => {} },
+    getShare: async (id) => ({ ingestPath: `/ingest/${id}` }),
+    getClient: async () => ({
+      url: "https://ingest.test",
+      fetch: async (url) => {
+        if (String(url).includes("unrelated")) {
+          started.resolve()
+          return gate.promise
+        }
+        return new Response("{}", { status: 200 })
+      },
+    }),
+  })
+  const data = [{ type: "session_status" as const, data: { status: "idle" as const } }]
+  await q.sync("unrelated", data)
+  const pending = q.flush("unrelated")
+  await started.promise
+  try {
+    await q.sync("selected", data)
+    expect(await q.settle(["selected"], 50)).toEqual({ ok: true })
+  } finally {
+    gate.resolve(new Response("{}", { status: 200 }))
+    await pending
+  }
 })

@@ -292,7 +292,13 @@ describe("AssistantMessage visible row contract (source)", () => {
   const parts = fs.readFileSync(TRANSCRIPT_PARTS_FILE, "utf-8")
 
   it("filters suppressed tools that have no visible renderer", () => {
-    expect(parts).toContain('part.state.status === "completed" && !!ToolRegistry.render(part.tool)')
+    expect(parts).toContain(
+      'part.state.status === "error" || (part.state.status === "completed" && !!ToolRegistry.render(part.tool))',
+    )
+  })
+
+  it("routes suppressed tool errors through the generic error card", () => {
+    expect(src).toContain('part.state.status !== "error"')
   })
 
   it("holds a resolving question dock until its tool part completes", () => {

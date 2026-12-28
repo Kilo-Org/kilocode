@@ -32,7 +32,7 @@ Press **Enter** to send.
 
 ### Step 4: Review & Approve Actions
 
-Kilo Code analyzes your request and proposes actions. By default, most tools are auto-approved — only shell commands, external directory access, and sensitive file reads will prompt for confirmation. You'll see the tool name, arguments, and can approve or reject each action.
+Kilo Code analyzes your request and proposes actions. By default, most tools are auto-approved. These actions prompt for confirmation instead: shell commands (`bash`, except commands on the default allowlist), external directory access (`external_directory`), sensitive `.env` file reads, repeated-action loop detection (`doom_loop`), project memory and transcript recall tools, the integrated browser opener (`browser_open`), notebook tools (`notebook_read`, `notebook_edit`, `notebook_execute`) when `experimental.native_notebook_tools` is enabled, and MCP tools in read-only agents such as Plan and Ask. You'll see the tool name and arguments and can approve or reject each action.
 
 To change which actions require approval, open **Settings** (gear icon) and go to the **Auto-Approve** tab. You can set each tool to Allow, Ask, or Deny. See [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) for details.
 
@@ -61,7 +61,7 @@ Run the `kilo` command to start the interactive TUI (terminal user interface):
 kilo
 ```
 
-If this is your first time, run `kilo auth login` first to authenticate (see [Authentication](/docs/getting-started/setup-authentication)).
+If this is your first time, run `kilo account login` first to authenticate (see [Authentication](/docs/getting-started/setup-authentication)).
 
 ### Step 3: Type Your Task
 
@@ -75,7 +75,7 @@ Press **Enter** to send.
 
 ### Step 4: Review & Approve Actions
 
-Kilo analyzes your request and proposes actions. By default, most tools are auto-approved — only shell commands, external directory access, and sensitive file reads will prompt for confirmation. You'll see the tool name, arguments, and can approve or reject each action.
+Kilo analyzes your request and proposes actions. By default, most tools are auto-approved. These actions prompt for confirmation instead: shell commands (`bash`, except commands on the default allowlist), external directory access (`external_directory`), sensitive `.env` file reads, repeated-action loop detection (`doom_loop`), project memory and transcript recall tools, and MCP tools in read-only agents such as Plan and Ask. You'll see the tool name and arguments and can approve or reject each action.
 
 To change permission defaults, configure the `permission` key in your `kilo.jsonc` config file. See [Auto-Approving Actions](/docs/getting-started/settings/auto-approving-actions) for details.
 
@@ -91,7 +91,7 @@ For quick, non-interactive tasks, use `kilo run`:
 kilo run "add error handling to src/api.ts"
 ```
 
-Add `--auto` to auto-approve all permissions (use carefully):
+Add `--auto` to auto-approve permission prompts that are not explicitly denied (use carefully). It does not approve everything: managed permission requests, skill command batches, and sandbox escalations still require interactive approval and are rejected in non-interactive runs.
 
 ```bash
 kilo run --auto "fix the failing tests in test/auth.test.ts"
@@ -104,7 +104,6 @@ kilo run --auto "fix the failing tests in test/auth.test.ts"
 
 Now that you've completed your first task, try these capabilities:
 
-- **[Autocomplete](/docs/code-with-ai/features/autocomplete)** — Get inline code suggestions as you type in your editor
 - **[Agents](/docs/code-with-ai/agents/using-agents)** — Switch between specialized agents for coding, architecture, debugging, and more
 - **[Git](/docs/code-with-ai/features/git-commit-generation)** — Auto-generate commit messages from your changes
 

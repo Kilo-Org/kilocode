@@ -24,6 +24,7 @@ import { SessionPrompt } from "../../src/session/prompt"
 import { MessageID, SessionID } from "../../src/session/schema"
 import * as Log from "@opencode-ai/core/util/log"
 import { disposeTestRuntime, provideInstance, testInstanceStoreLayer, tmpdir } from "../fixture/fixture"
+import { testProviderConfig } from "../lib/test-provider"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { remove as cleanup } from "./cleanup"
 import { pollWithTimeout } from "../lib/effect"
@@ -152,13 +153,13 @@ function lastConversational(body: Record<string, unknown>): { role: string; cont
   return undefined
 }
 
-function user(sessionID: SessionID, id: MessageID): MessageV2.WithParts {
+function user(sessionID: SessionID, id: MessageID, created = 1): MessageV2.WithParts {
   return {
     info: {
       id,
       sessionID,
       role: "user",
-      time: { created: 1 },
+      time: { created },
       agent: "code",
       model: { providerID: ProviderV2.ID.make("test"), modelID: ModelV2.ID.make("model") },
     },
@@ -166,13 +167,13 @@ function user(sessionID: SessionID, id: MessageID): MessageV2.WithParts {
   }
 }
 
-function assistant(sessionID: SessionID, id: MessageID, parentID: MessageID): MessageV2.WithParts {
+function assistant(sessionID: SessionID, id: MessageID, parentID: MessageID, created = 1): MessageV2.WithParts {
   return {
     info: {
       id,
       sessionID,
       role: "assistant",
-      time: { created: 1, completed: 2 },
+      time: { created, completed: created + 1 },
       parentID,
       modelID: ModelV2.ID.make("model"),
       providerID: ProviderV2.ID.make("test"),
@@ -211,6 +212,85 @@ describe("session prompt queue", () => {
     )
 
     expect(ids).toEqual([one, ans, two])
+  })
+
+  test("keeps earlier imported messages visible when their remapped IDs sort after the active target", async () => {
+    const sessionID = SessionID.make("session_imported_ids")
+    // Follow-up messageID was minted before cloud import remapped historical messages to newer IDs.
+    const followUp = MessageID.make("msg_10_followup")
+    const importedUser = MessageID.make("msg_20_imported_user")
+    const importedReply = MessageID.make("msg_21_imported_reply")
+    const queuedLater = MessageID.make("msg_30_queued")
+    const messages = [
+      user(sessionID, importedUser, 1_000),
+      assistant(sessionID, importedReply, importedUser, 1_005),
+      user(sessionID, followUp, 2_000),
+      user(sessionID, queuedLater, 2_050),
+    ]
+
+    const ids = await Effect.runPromise(
+      KiloSessionPromptQueue.enqueue(
+        sessionID,
+        followUp,
+        Effect.sync(() => KiloSessionPromptQueue.scope(sessionID, messages).map((item) => item.info.id)),
+        Effect.succeed([]),
+      ),
+    )
+
+    expect(ids).toEqual([importedUser, importedReply, followUp])
+  })
+
+  test("keeps imported messages with future-skewed timestamps visible when the follow-up ID sorts after them", async () => {
+    const sessionID = SessionID.make("session_future_skew_imported")
+    const importedUser = MessageID.make("msg_10_imported_future")
+    const importedReply = MessageID.make("msg_11_imported_reply")
+    const followUp = MessageID.make("msg_20_followup")
+    const messages = [
+      user(sessionID, importedUser, 9_000),
+      assistant(sessionID, importedReply, importedUser, 9_005),
+      user(sessionID, followUp, 2_000),
+    ]
+
+    const ids = await Effect.runPromise(
+      KiloSessionPromptQueue.enqueue(
+        sessionID,
+        followUp,
+        Effect.sync(() => KiloSessionPromptQueue.scope(sessionID, messages).map((item) => item.info.id)),
+        Effect.succeed([]),
+      ),
+    )
+
+    expect(ids).toEqual([importedUser, importedReply, followUp])
+  })
+
+  test("keeps explicitly queued prompts hidden even if their timestamp precedes the active target", async () => {
+    const sessionID = SessionID.make("session_skewed_queue")
+    const active = MessageID.make("msg_50_active")
+    const queued = MessageID.make("msg_40_queued_skewed")
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const messages = [user(sessionID, active, 2_000), user(sessionID, queued, 1_500)]
+
+    const first = Effect.runPromise(
+      KiloSessionPromptQueue.enqueue(
+        sessionID,
+        active,
+        Effect.gen(function* () {
+          started.resolve()
+          yield* Effect.promise(() => release.promise)
+          return KiloSessionPromptQueue.scope(sessionID, messages).map((item) => item.info.id)
+        }),
+        Effect.succeed([]),
+      ),
+    )
+    await started.promise
+    const second = Effect.runPromise(
+      KiloSessionPromptQueue.enqueue(sessionID, queued, Effect.succeed([]), Effect.succeed([])),
+    )
+    release.resolve()
+
+    expect(await first).toEqual([active])
+    await second
   })
 
   test("moves queued target to the end when prior-turn messages come after it", async () => {
@@ -841,7 +921,7 @@ describe("session prompt queue", () => {
   test("new prompt dismisses a pending suggestion", async () => {
     const shown = Promise.withResolvers<void>()
     const dismissed = Promise.withResolvers<void>()
-    await using tmp = await tmpdir({ git: true })
+    await using tmp = await tmpdir({ git: true, config: testProviderConfig("http://127.0.0.1:1/v1") })
 
     await provideTestInstance({
       directory: tmp.path,
@@ -886,12 +966,108 @@ describe("session prompt queue", () => {
     })
   })
 
+  test("background notification still dismisses a pending suggestion", async () => {
+    // Background results skip question dismissal but must not wait behind an
+    // ignored suggestion, or the result stalls while the session looks idle.
+    const shown = Promise.withResolvers<void>()
+    await using tmp = await tmpdir({ git: true, config: testProviderConfig("http://127.0.0.1:1/v1") })
+
+    await provideTestInstance({
+      directory: tmp.path,
+      fn: async () =>
+        scoped(tmp.path, async (prompt) => {
+          const session = await sessions.create({ title: "Background suggestion regression" })
+          const off = Bus.subscribe(Suggestion.Event.Shown, (event) => {
+            if (event.properties.sessionID === session.id) shown.resolve()
+          })
+
+          try {
+            const base = Suggestion.show({
+              sessionID: session.id,
+              text: "Run a review?",
+              actions: [{ label: "Review", prompt: "/review" }],
+            }).catch((err) => {
+              if (err instanceof Suggestion.DismissedError) return "dismissed"
+              throw err
+            })
+
+            await shown.promise
+            await Effect.runPromise(
+              prompt.prompt({
+                sessionID: session.id,
+                agent: "code",
+                parts: [{ type: "text", text: "background done", synthetic: true, metadata: { background: true } }],
+                noReply: true,
+              }),
+            )
+
+            expect(await base).toBe("dismissed")
+            expect(await Suggestion.list()).toEqual([])
+          } finally {
+            off()
+          }
+        }),
+    })
+  })
+
+  test("auto-dismisses a suggestion shown after a queued background notification", async () => {
+    await using tmp = await tmpdir({ git: true, config: testProviderConfig("http://127.0.0.1:1/v1") })
+    await provideTestInstance({
+      directory: tmp.path,
+      fn: async () => {
+        const sessionID = SessionID.make("ses_auto_suggestion_background")
+        const started = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        const reserved = Promise.withResolvers<void>()
+
+        const first = Effect.runPromise(
+          KiloSessionPromptQueue.enqueue(
+            sessionID,
+            MessageID.make("msg_auto_sug_bg_1"),
+            Effect.gen(function* () {
+              started.resolve()
+              yield* Effect.promise(() => release.promise)
+              return "first" as const
+            }),
+            Effect.succeed("first-cancelled" as const),
+          ),
+        )
+        await started.promise
+
+        const second = Effect.runPromise(
+          KiloSessionPromptQueue.enqueue(
+            sessionID,
+            MessageID.make("msg_auto_sug_bg_2"),
+            Effect.succeed("second" as const),
+            Effect.succeed("second-cancelled" as const),
+            Effect.sync(() => reserved.resolve()),
+            false,
+          ),
+        )
+        await reserved.promise
+
+        await expect(
+          Suggestion.show({
+            sessionID,
+            text: "Run a review?",
+            actions: [{ label: "Review", prompt: "/review" }],
+          }),
+        ).rejects.toBeInstanceOf(Suggestion.DismissedError)
+        expect(await Suggestion.list()).toEqual([])
+
+        release.resolve()
+        expect(await first).toBe("first")
+        expect(await second).toBe("second")
+      },
+    })
+  })
+
   test("auto-dismisses a suggestion shown after a queued prompt", async () => {
     // Reverse ordering of the "new prompt dismisses a pending suggestion" test:
     // queue the follow-up first, then open the blocker. Suggestion.show must see
     // hasFollowup=true and reject synchronously, before any pending entry or
     // Shown event is published.
-    await using tmp = await tmpdir({ git: true })
+    await using tmp = await tmpdir({ git: true, config: testProviderConfig("http://127.0.0.1:1/v1") })
     await provideTestInstance({
       directory: tmp.path,
       fn: async () => {

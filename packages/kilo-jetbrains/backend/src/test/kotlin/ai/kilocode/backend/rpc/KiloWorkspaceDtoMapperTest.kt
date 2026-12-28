@@ -7,6 +7,7 @@ import ai.kilocode.backend.workspace.ModelOptionsInfo
 import ai.kilocode.backend.workspace.ModelTerminalBenchInfo
 import ai.kilocode.backend.workspace.ProviderData
 import ai.kilocode.backend.workspace.ProviderInfo
+import ai.kilocode.rpc.dto.PolicyDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -43,7 +44,7 @@ class KiloWorkspaceDtoMapperTest {
             defaults = emptyMap(),
         )
 
-        val result = KiloWorkspaceDtoMapper.providers(data)
+        val result = KiloWorkspaceDtoMapper.providers(data, PolicyDto())
 
         assertTrue(result.providers.single().models.getValue("paid").mayTrainOnYourPrompts)
     }
@@ -77,7 +78,7 @@ class KiloWorkspaceDtoMapperTest {
             defaults = emptyMap(),
         )
 
-        val result = KiloWorkspaceDtoMapper.providers(data).providers.single().models.getValue("auto")
+        val result = KiloWorkspaceDtoMapper.providers(data, PolicyDto()).providers.single().models.getValue("auto")
 
         assertEquals(0.1, result.inputPrice)
         assertEquals(0.2, result.outputPrice)
@@ -87,6 +88,20 @@ class KiloWorkspaceDtoMapperTest {
         assertEquals(0.1, result.cost?.input)
         assertEquals("Preview text", result.options?.description)
         assertEquals(0.5, result.terminalBench?.overallScore)
+    }
+
+    @Test
+    fun `scoped provider catalogs hide local inference without losing saved selections`() {
+        val ids = listOf("local", "kilo", "keyless")
+        val data = ProviderData(ids.map { ProviderInfo(it, it, "api", emptyMap()) }, ids, ids.associateWith { "auto" })
+        val active = PolicyDto(status = "active", organization = "org", revision = 0, disableClientByok = true)
+        val authorized = listOf("kilo", "keyless")
+        val restricted = KiloWorkspaceDtoMapper.providers(data.copy(connected = authorized), active)
+        assertEquals(authorized, restricted.providers.map { it.id })
+        assertEquals(authorized, restricted.connected)
+        assertEquals(authorized.associateWith { "auto" }, restricted.defaults)
+        assertTrue(KiloWorkspaceDtoMapper.providers(data, PolicyDto("unavailable")).providers.isEmpty())
+        assertEquals(ids, KiloWorkspaceDtoMapper.providers(data, PolicyDto()).connected)
     }
 
     @Test

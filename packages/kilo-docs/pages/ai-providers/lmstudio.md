@@ -14,9 +14,9 @@ Kilo Code supports running models locally using LM Studio. LM Studio provides a 
 
 1.  **Download and Install LM Studio:** Download LM Studio from the [LM Studio website](https://lmstudio.ai/).
 2.  **Download a Model:** Use the LM Studio interface to search for and download a model. Some recommended models include:
-    - CodeLlama models (e.g., `codellama:7b-code`, `codellama:13b-code`, `codellama:34b-code`)
-    - Mistral models (e.g., `mistralai/Mistral-7B-Instruct-v0.1`)
-    - DeepSeek Coder models (e.g., `deepseek-coder:6.7b-base`)
+    - Qwen3 Coder 30B (`qwen/qwen3-coder-30b`)
+    - Qwen3 30B A3B (`qwen/qwen3-30b-a3b-2507`)
+    - GPT OSS 20B (`openai/gpt-oss-20b`)
     - Any other model that is supported by Kilo Code, or for which you can set the context window.
 
     Look for models in the GGUF format. LM Studio provides a search interface to find and download models.
@@ -34,7 +34,7 @@ Kilo Code supports running models locally using LM Studio. LM Studio provides a 
 
 Open **Settings** (gear icon) and go to the **Providers** tab to add LM Studio. No API key is needed since LM Studio runs locally. You can configure the base URL if LM Studio is running on a different host or port.
 
-The extension stores this in your `kilo.json` config file. You can also edit the config file directly — see the **CLI** tab for the file format.
+The extension stores your provider credentials in Kilo's `auth.json` credential store, not in `kilo.json`. You can still edit your provider configuration directly — see the **CLI** tab for the file format.
 
 {% /tab %}
 {% tab label="CLI" %}
@@ -59,7 +59,7 @@ Then set your default model:
 
 ```jsonc
 {
-  "model": "lmstudio/codellama-7b",
+  "model": "lmstudio/qwen/qwen3-coder-30b",
 }
 ```
 

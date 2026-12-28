@@ -46,7 +46,7 @@ Open the model selector dropdown in the Kilo Code chat interface and choose the 
 
 ### Use modes appropriately
 
-- **Architect mode** cannot modify code, making it a safe and cost-effective choice for analysing a codebase without risking unintended changes.
+- **Plan mode** cannot modify code, making it a safe and cost-effective choice for analysing a codebase without risking unintended changes.
 - **Debug mode** is optimized for diagnosis — use it when tracking down a specific problem rather than for general exploration.
 
 ### Context condensing
@@ -55,7 +55,7 @@ When a conversation grows long, use `/compact` (also searchable as `smol` or `co
 
 ### Max tokens for thinking models
 
-Every token you allocate to model output reduces how much conversation history can remain in the window. Consider keeping Code mode at 16k max output tokens or below, and raising the limit only in Architect or Debug modes where extended reasoning is genuinely useful.
+Every token you allocate to model output reduces how much conversation history can remain in the window. Consider keeping Code mode at 16k max output tokens or below, and raising the limit only in Plan or Debug modes where extended reasoning is genuinely useful.
 
 ### Disable unused MCP servers
 
@@ -67,13 +67,14 @@ Kilo automatically applies prompt caching on supported providers. Repeated conte
 
 ## Rate Limits
 
-- **Free models** (`kilo-auto/free`): 200 requests per hour per IP.
-- **Paid models**: Kilo does not impose gateway-level rate limits on paid traffic. However, [org-level per-user daily spending limits](/docs/gateway/usage-and-billing) and upstream provider rate limits can still apply.
+- **Free models** (including `kilo-auto/free`): Requests count toward a shared allowance per account when signed in or per IP address when anonymous.
+- **Paid models**: The gateway limits requests per account. Upstream providers may also apply rate limits.
 
+See [Gateway rate limiting](/docs/gateway/usage-and-billing#rate-limiting) for how to handle HTTP 429 responses.
 
 ## How Costs Are Calculated
 
-- Inference costs are a pass-through of provider pricing with no markup. A separate 5% payment-processing fee applies when you purchase Kilo credits.
+- Inference costs are a pass-through of provider pricing with no markup.
 - Kilo calculates an estimated cost for each request based on configured pricing. This estimate is shown per-request in the chat history.
 - Cache hits are billed at a discounted rate compared to regular input tokens.
 - Requests using **Auto Free** models are billed at $0 on Kilo's side.

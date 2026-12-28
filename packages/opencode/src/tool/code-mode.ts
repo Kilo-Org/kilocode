@@ -10,6 +10,7 @@ import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import * as SandboxPolicy from "@/kilocode/sandbox/policy" // kilocode_change
 import { EffectBridge } from "@/effect/bridge" // kilocode_change
+import * as ManagedTools from "@/kilocode/permission/managed-tools" // kilocode_change
 
 export const CODE_MODE_TOOL = "execute"
 
@@ -140,6 +141,7 @@ const invokeChildTool = Effect.fn("CodeMode.invokeChildTool")(function* (input: 
   callID: string
   ctx: Tool.Context
   bridge: EffectBridge.Shape // kilocode_change
+  mcp: MCP.Interface // kilocode_change
 }) {
   yield* input.plugin.trigger(
     "tool.execute.before",
@@ -152,7 +154,17 @@ const invokeChildTool = Effect.fn("CodeMode.invokeChildTool")(function* (input: 
         input.ctx.sessionID,
         input.entry.tool,
         Effect.gen(function* () {
-          yield* input.ctx.ask({ permission: input.entry.key, metadata: { mcpInput: input.args }, patterns: ["*"], always: ["*"] }) // kilocode_change - expose MCP arguments in the permission prompt
+          yield* input.ctx.ask({
+            permission: input.entry.key,
+            managedTools: [ManagedTools.mcp(input.entry.key, input.entry.tool.client)], // kilocode_change
+            metadata: { mcpInput: input.args },
+            patterns: ["*"],
+            always: ["*"],
+          }) // kilocode_change - expose MCP arguments in the permission prompt
+          if (input.ctx.recheck) yield* input.ctx.recheck() // kilocode_change
+          const current = (yield* input.mcp.tools())[input.entry.key] // kilocode_change
+          if (current?.client !== input.entry.tool.client) // kilocode_change
+            return yield* Effect.fail(new Error("MCP tool changed before execution")) // kilocode_change
           // Deliberately mirrors McpCatalog.convertTool's transport call so the MCP service stays free of tool-loop concerns.
           return yield* Effect.promise(async () => {
             const raw = await input.entry.tool.client.callTool(
@@ -240,6 +252,7 @@ export const CodeModeTool = Tool.define(
               callID: `${ctx.callID ?? entry.key}/${childCalls}`,
               ctx,
               bridge,
+              mcp, // kilocode_change
             })
             return projectMcpResult(result, (attachment: Attachment) => void attachments.push(attachment))
           }).pipe(
