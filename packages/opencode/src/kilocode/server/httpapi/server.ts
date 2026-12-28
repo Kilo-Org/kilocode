@@ -35,6 +35,8 @@ import { sessionVisibilityHandlers } from "./handlers/session-visibility"
 import { suggestionHandlers } from "./handlers/suggestion"
 import { telemetryHandlers } from "./handlers/telemetry"
 
+const sessionHost = SessionHost.layer()
+
 export const provide = Layer.provide([
   agentBuilderHandlers,
   agentUsageHandlers,
@@ -54,9 +56,9 @@ export const provide = Layer.provide([
   networkHandlers,
   remoteHandlers,
   sandboxHandlers,
-  sessionHostHandlers.pipe(Layer.provide(SessionHost.layer())),
+  sessionHostHandlers.pipe(Layer.provide(sessionHost)),
   sessionImportHandlers,
-  sessionVisibilityHandlers.pipe(Layer.provide(SessionHost.layer())),
+  sessionVisibilityHandlers.pipe(Layer.provide(sessionHost)),
   suggestionHandlers,
   telemetryHandlers,
 ])

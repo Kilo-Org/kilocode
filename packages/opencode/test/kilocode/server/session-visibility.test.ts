@@ -6,6 +6,7 @@ import { join } from "node:path"
 import z from "zod"
 
 const childMode = process.env.KILO_SESSION_VISIBILITY_E2E_CHILD === "1"
+const windowMode = process.env.KILO_SESSION_VISIBILITY_E2E_WINDOW === "1"
 const ORG_A = "11111111-1111-4111-8111-111111111111"
 const ORG_B = "22222222-2222-4222-8222-222222222222"
 const SUBJECT = "managed-visibility-e2e"
@@ -22,6 +23,8 @@ const SESSION_CLI_ORG = "ses_00000000000000000000000003"
 const SESSION_CLI_PERSONAL = "ses_00000000000000000000000004"
 const SESSION_CLI_BAD = "ses_00000000000000000000000005"
 const SESSION_MISSING = "ses_00000000000000000000000006"
+const SESSION_CLI_TENANT = "ses_00000000000000000000000007"
+const SESSION_STALL = "ses_00000000000000000000000008"
 const SESSION_OTHER = "ses_00000000000000000000000099"
 
 type Deferred<T> = ReturnType<typeof Promise.withResolvers<T>>
@@ -94,6 +97,14 @@ async function within<T>(promise: Promise<T>, label: string, ms = 10_000) {
   }
 }
 
+async function waitUntil(check: () => boolean, label: string, ms = 5_000) {
+  const deadline = Date.now() + ms
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${label}`)
+    await Bun.sleep(5)
+  }
+}
+
 async function runChild() {
   const root = process.env.KILO_SESSION_VISIBILITY_E2E_ROOT
   if (!root) throw new Error("Missing Session Visibility E2E root")
@@ -133,10 +144,10 @@ async function runChild() {
     "KILO_CONFIG_CONTENT",
     "KILO_ORG_ID",
     "KILO_ORGANIZATION_ID",
-    "KILO_ORGANIZATION_SCOPE",
   ]) {
     delete process.env[name]
   }
+  if (windowMode) process.env.KILO_ORGANIZATION_SCOPE = "window"
 
   const accountRefresh = refresh(SID)
   const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -148,10 +159,12 @@ async function runChild() {
     serial: 0,
   }
   const cliCalls: CliCall[] = []
-  const cliRows: Record<string, { tenant: string | null; id?: string }> = {
+  const cliRows: Record<string, { tenant: string | null; id?: string; responseOrganization?: string | null }> = {
     [SESSION_CLI_ORG]: { tenant: ORG_A },
     [SESSION_CLI_PERSONAL]: { tenant: null },
     [SESSION_CLI_BAD]: { tenant: ORG_A, id: SESSION_OTHER },
+    [SESSION_CLI_TENANT]: { tenant: ORG_A, responseOrganization: ORG_B },
+    [SESSION_STALL]: { tenant: ORG_A },
   }
   const policy: { mode: PolicyMode; generation: number } = { mode: "permissive", generation: 0 }
   const setPolicy = (mode: PolicyMode) => {
@@ -181,7 +194,9 @@ async function runChild() {
           return Response.json({ error: { json: { data: { code: "UNAUTHORIZED", httpStatus: 403 } } } })
         }
         return Response.json({
-          result: { data: { json: { session_id: row.id ?? id, organization_id: row.tenant } } },
+          result: {
+            data: { json: { session_id: row.id ?? id, organization_id: row.responseOrganization ?? row.tenant } },
+          },
         })
       }
       if (url.pathname === "/api/profile") {
@@ -306,14 +321,14 @@ async function runChild() {
       cloudCalls.push({ method: request.method, path: url.pathname, org, header, claims: binding })
       const id = /^\/kilo\/session\/([^/]+)$/.exec(url.pathname)?.at(1)
       if (!id) return new Response(null, { status: 404 })
-      const row = hostedRows[id]
-      if (!row || row.tenant !== org) {
-        return Response.json({ error: "KILO_SESSION_NOT_FOUND" }, { status: 404 })
-      }
       if (receiverGate.id === id && receiverGate.gate) {
         receiverGate.gate.entered.resolve()
         await receiverGate.gate.release.promise
         if (request.signal.aborted) return new Response(null, { status: 499 })
+      }
+      const row = hostedRows[id]
+      if (!row || row.tenant !== org) {
+        return Response.json({ error: "KILO_SESSION_NOT_FOUND" }, { status: 404 })
       }
       return Response.json(sessionInfo(id))
     },
@@ -329,12 +344,14 @@ async function runChild() {
 
   let listener: Awaited<ReturnType<(typeof import("../../../src/server/server"))["Server"]["listen"]>> | undefined
   try {
-    const [{ accountLocation }, { fileCredentials }, { withAccountStore }, { Server }] = await Promise.all([
-      import("../../../src/kilocode/account/local"),
-      import("../../../src/kilocode/account/file"),
-      import("../../../src/kilocode/account/store"),
-      import("../../../src/server/server"),
-    ])
+    const [{ accountLocation }, { fileCredentials }, { withAccountStore }, { serveAccount }, { Server }] =
+      await Promise.all([
+        import("../../../src/kilocode/account/local"),
+        import("../../../src/kilocode/account/file"),
+        import("../../../src/kilocode/account/store"),
+        import("../../../src/kilocode/account/serve"),
+        import("../../../src/server/server"),
+      ])
     const location = accountLocation()
     expect(location.dir.startsWith(root)).toBe(true)
     const factory = fileCredentials(location.dir)
@@ -382,6 +399,37 @@ async function runChild() {
     const sync = async () => {
       const response = await reload()
       expect(response.status, await response.clone().text()).toBe(200)
+    }
+
+    if (windowMode) {
+      setPolicy("hidden")
+      await choose(ORG_A)
+      await sync()
+      expect(await visibility(SESSION_ORG)).toEqual({ status: "restricted" })
+      const gate: Gate = {
+        entered: Promise.withResolvers<void>(),
+        release: Promise.withResolvers<void>(),
+      }
+      receiverGate.id = SESSION_ORG
+      receiverGate.gate = gate
+      try {
+        const pending = visibility(SESSION_ORG)
+        await within(gate.entered.promise, "blocked hosted visibility read")
+        const switching = choose(null)
+        await waitUntil(() => serveAccount.windowScope() === "personal", "window organization switch")
+        gate.release.resolve()
+        const [switched, raced] = await Promise.all([
+          within(switching, "window organization switch"),
+          within(pending, "switched window visibility read"),
+        ])
+        expect(switched).toBe(true)
+        expect(raced).toEqual({ status: "unavailable" })
+      } finally {
+        gate.release.resolve()
+        receiverGate.id = undefined
+        receiverGate.gate = undefined
+      }
+      return
     }
 
     await choose(null)
@@ -434,6 +482,29 @@ async function runChild() {
     expect(cliCalls.at(-1)?.claims).toMatchObject({ scope: SESSION_READ_SCOPE, org: ORG_A })
 
     expect(await visibility(SESSION_CLI_BAD)).toEqual({ status: "unavailable" })
+    expect(await visibility(SESSION_CLI_TENANT)).toEqual({ status: "unavailable" })
+
+    const stalledGate: Gate = {
+      entered: Promise.withResolvers<void>(),
+      release: Promise.withResolvers<void>(),
+    }
+    receiverGate.id = SESSION_STALL
+    receiverGate.gate = stalledGate
+    try {
+      const started = Date.now()
+      const stalled = visibility(SESSION_STALL)
+      await within(stalledGate.entered.promise, "stalled hosted visibility read")
+      const bounded = await within(stalled, "bounded hosted visibility fallback", 8_000)
+      const elapsed = Date.now() - started
+      expect(bounded.status).toBe("visible")
+      expect(elapsed).toBeGreaterThanOrEqual(2_500)
+      expect(elapsed).toBeLessThan(8_000)
+      expect(cliCalls.at(-1)).toMatchObject({ input: { session_id: SESSION_STALL }, org: ORG_A })
+    } finally {
+      stalledGate.release.resolve()
+      receiverGate.id = undefined
+      receiverGate.gate = undefined
+    }
 
     setPolicy("hidden")
     await sync()
@@ -486,8 +557,12 @@ async function runChild() {
     receiverGate.gate = gate
     const pending = visibility(SESSION_ORG)
     await within(gate.entered.promise, "blocked hosted visibility read")
+    const beforeSwitch = `${serveAccount.revision()}:${serveAccount.windowScope()}`
     const switching = choose(null)
-    await Bun.sleep(50)
+    await waitUntil(
+      () => `${serveAccount.revision()}:${serveAccount.windowScope()}` !== beforeSwitch,
+      "organization switch selection",
+    )
     gate.release.resolve()
     const [switched, raced] = await Promise.all([
       within(switching, "organization switch"),
@@ -519,40 +594,47 @@ if (childMode) {
     process.exitCode = 1
   }
 } else {
+  const run = async (mode?: "window") => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-session-visibility-e2e-"))
+    try {
+      const child = Bun.spawn([process.execPath, "--conditions=browser", import.meta.path], {
+        cwd: join(import.meta.dir, "../../.."),
+        env: {
+          ...process.env,
+          HOME: join(root, "home"),
+          XDG_DATA_HOME: join(root, "data"),
+          XDG_CONFIG_HOME: join(root, "config"),
+          XDG_CACHE_HOME: join(root, "cache"),
+          XDG_STATE_HOME: join(root, "state"),
+          KILO_DB: join(root, "kilo.sqlite"),
+          KILO_SESSION_VISIBILITY_E2E_CHILD: "1",
+          KILO_SESSION_VISIBILITY_E2E_ROOT: root,
+          ...(mode === "window" ? { KILO_SESSION_VISIBILITY_E2E_WINDOW: "1" } : {}),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const killed = setTimeout(() => child.kill(), 60_000)
+      const [exit, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+      clearTimeout(killed)
+      expect(exit, stderr || stdout).toBe(0)
+      expect(stdout).toContain("KILO_SESSION_VISIBILITY_E2E_OK")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
   test.skipIf(process.platform === "win32")(
     "binds Cloud history visibility to the authorized viewer, session tenant, and managed policy",
-    async () => {
-      const root = await mkdtemp(join(tmpdir(), "kilo-session-visibility-e2e-"))
-      try {
-        const child = Bun.spawn([process.execPath, "--conditions=browser", import.meta.path], {
-          cwd: join(import.meta.dir, "../../.."),
-          env: {
-            ...process.env,
-            HOME: join(root, "home"),
-            XDG_DATA_HOME: join(root, "data"),
-            XDG_CONFIG_HOME: join(root, "config"),
-            XDG_CACHE_HOME: join(root, "cache"),
-            XDG_STATE_HOME: join(root, "state"),
-            KILO_DB: join(root, "kilo.sqlite"),
-            KILO_SESSION_VISIBILITY_E2E_CHILD: "1",
-            KILO_SESSION_VISIBILITY_E2E_ROOT: root,
-          },
-          stdout: "pipe",
-          stderr: "pipe",
-        })
-        const killed = setTimeout(() => child.kill(), 60_000)
-        const [exit, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ])
-        clearTimeout(killed)
-        expect(exit, stderr || stdout).toBe(0)
-        expect(stdout).toContain("KILO_SESSION_VISIBILITY_E2E_OK")
-      } finally {
-        await rm(root, { recursive: true, force: true })
-      }
-    },
+    () => run(),
+    65_000,
+  )
+  test.skipIf(process.platform === "win32")(
+    "detects a window-scoped organization switch during an in-flight hosted read",
+    () => run("window"),
     65_000,
   )
 }

@@ -18,15 +18,17 @@ const Org = z
   .transform((id) => id.toLowerCase())
   .nullable()
 const Record = z.object({ organization: Org })
-const CloudSession = z.object({ session_id: z.string() })
+const CloudSession = z.object({ session_id: z.string(), organization_id: Org })
 const unavailable = { status: "unavailable" } as const
 const accessWindowMs = 60_000
+const hostedBudget = "3 seconds"
 const key = (id: SessionID) => ["session-visibility", createHash("sha256").update(id).digest("hex")]
 const uncertain = new Set<SessionID>()
-const accountRevision = Effect.try({
-  try: () => serveAccount.revision(),
-  catch: () => undefined,
-}).pipe(Effect.orElseSucceed(() => undefined))
+const contextRevision = () =>
+  Effect.try({
+    try: () => `${serveAccount.revision()}:${serveAccount.windowScope()}`,
+    catch: () => undefined,
+  }).pipe(Effect.orElseSucceed(() => undefined))
 
 export const organization = (storage: Storage.Interface, id: SessionID) =>
   storage.read<unknown>(key(id)).pipe(
@@ -112,9 +114,10 @@ const cloudHistory = Effect.fn("SessionVisibility.cloudHistory")(function* (id: 
   }).pipe(Effect.orElseSucceed(() => undefined))
   const session = CloudSession.safeParse(decoded)
   if (!session.success || session.data.session_id !== id) return undefined
-  const organization = result.success.organization
+  const organization = result.success.organization === null ? null : result.success.organization.toLowerCase()
+  if (session.data.organization_id !== organization) return undefined
   return {
-    organization: organization === null ? null : organization.toLowerCase(),
+    organization,
     expiresAt: Date.now() + accessWindowMs,
     check: result.success.check,
   }
@@ -125,14 +128,16 @@ export const forCloud = Effect.fn("SessionVisibility.forCloud")(function* (
   auth: Auth.Interface,
   cfg: Config.Interface,
 ) {
-  const before = yield* accountRevision
+  const before = yield* contextRevision()
   const host = yield* SessionHost.Service
-  const hosted = yield* readAuthorizedTenant(host.registry.providers, id)
+  const hosted = yield* readAuthorizedTenant(host.registry.providers, id).pipe(
+    Effect.timeoutOrElse({ duration: hostedBudget, orElse: () => Effect.succeed(undefined) }),
+  )
   const access = hosted ?? (yield* cloudHistory(id))
   if (!access) return unavailable
   const result = yield* decide(access.organization, auth, cfg)
   if (result.status === "unavailable") return unavailable
-  const after = yield* accountRevision
+  const after = yield* contextRevision()
   if (after !== before) return unavailable
   if (access.check) {
     const current = yield* Effect.try({
