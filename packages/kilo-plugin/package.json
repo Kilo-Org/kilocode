@@ -17,7 +17,8 @@
     "./browser/hub": "./src/browser/hub.ts",
     "./browser/png": "./src/browser/png.ts",
     "./indexing/root": "./src/indexing/root.ts",
-    "./terminal-activity": "./src/terminal-activity/index.ts"
+    "./terminal-activity": "./src/terminal-activity/index.ts",
+    "./gateway/session-scope": "./src/gateway/session-scope.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -42,7 +43,7 @@
     "@playwright/mcp": "0.0.81",
     "effect": "catalog:",
     "jsonc-parser": "3.3.1",
-    "mammoth": "1.12.0",
+    "mammoth": "1.12.3",
     "npm-package-arg": "13.0.2",
     "playwright-core": "1.64.0-alpha-2026-09-14",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"

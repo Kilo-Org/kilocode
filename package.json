@@ -76,12 +76,12 @@
       "@solid-primitives/storage": "4.4.0",
       "@tailwindcss/vite": "4.1.11",
       "diff": "8.0.4",
-      "dompurify": "3.4.17",
+      "dompurify": "3.5.1",
       "drizzle-kit": "1.0.0-rc.5-ab785fc",
       "drizzle-orm": "1.0.0-rc.5-169397b",
       "effect": "4.1.0",
       "fast-check": "4.9.0",
-      "cross-spawn": "7.0.6",
+      "cross-spawn": "7.1.2",
       "hono": "4.13.13",
       "fuzzysort": "3.1.0",
       "get-east-asian-width": "1.6.0",
@@ -161,7 +161,16 @@
     "effect": "catalog:",
     "open": "11.0.4",
     "solid-js": "catalog:",
-    "@xmldom/xmldom": ">=0.9.12 <0.10.0"
+    "@xmldom/xmldom": ">=0.9.12 <0.10.0",
+    "cross-spawn": "7.1.2",
+    "dompurify": ">=3.5.1 <4.0.0",
+    "domutils": "^4.1.2",
+    "htmlparser2": "^12.0.0",
+    "node-gyp": "^13.2.0",
+    "node-html-parser": "^9.0.22",
+    "parse5": "^8.1.1",
+    "tar": "^8.1.9",
+    "ws": ">=8.23.3 <9.0.0"
   },
   "patchedDependencies": {
     "@ai-sdk/openai-compatible@2.0.41": "patches/@ai-sdk%2Fopenai-compatible@2.0.41.patch",
@@ -186,6 +195,6 @@
     "@kobalte/core@0.13.13": "patches/@kobalte%2Fcore@0.13.13.patch",
     "bun-pty@0.4.11": "patches/bun-pty@0.4.11.patch",
     "virtua@0.49.1": "patches/virtua@0.49.1.patch",
-    "mammoth@1.12.0": "patches/mammoth@1.12.0.patch"
+    "mammoth@1.12.3": "patches/mammoth@1.12.3.patch"
   }
 }

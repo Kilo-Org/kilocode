@@ -13,7 +13,7 @@ import { useLocation } from "../context/location"
 import { useNewDesigns } from "../config"
 import { DialogFreeModels } from "./dialog-model-free"
 import { FavoriteMarker, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
-import { createKiloModelPicker } from "../kilocode/dialog-model" // kilocode_change(components:06ac8868d98e)
+import { createKiloListed, createKiloModelPicker } from "../kilocode/dialog-model" // kilocode_change(components:06ac8868d98e)
 
 const signInDefaults = new Map([["google-ai-plan", { modelID: "gemini-4-hydrogen", variant: "high" }]])
 
@@ -40,6 +40,7 @@ export function DialogModel(props: { integrationID?: string }) {
   const dialog = useDialog()
   const newDesigns = useNewDesigns()
   const connected = useConnected()
+  const kiloListed = createKiloListed() // kilocode_change(tui)
 
   function select(providerID: string, modelID: string) {
     local.model.rememberPick({ providerID, modelID }) // kilocode_change(tui)
@@ -65,7 +66,7 @@ export function DialogModel(props: { integrationID?: string }) {
 
   return (
     <Show
-      when={newDesigns() && !connected() && !props.integrationID}
+      when={newDesigns() && !connected() && !props.integrationID && !kiloListed()} // kilocode_change(tui) - signed-out users see paid Kilo models
       fallback={<DialogConnectedModels integrationID={props.integrationID} onSelect={select} onConnect={connect} />}
     >
       <DialogFreeModels onSelect={select} onConnect={connect} />

@@ -1,5 +1,6 @@
 export * as BranchNameGenerate from "./generate.js"
 
+import type { Session } from "@opencode/schema/session"
 import type { Model } from "@opencode/schema/model"
 import { Effect, Option } from "effect"
 
@@ -28,12 +29,14 @@ export interface Runtime {
   readonly text: (input: {
     prompt: string
     system: string
+    sessionID: Session.ID
     temperature: number
     model?: Model.Ref
   }) => Effect.Effect<string, unknown>
 }
 
 export interface Request {
+  readonly sessionID: Session.ID
   readonly messages: ReadonlyArray<string>
   readonly providerID?: string
   readonly modelID?: string
@@ -47,6 +50,7 @@ export const generate = Effect.fn("BranchName.generate")(function* (request: Req
     .text({
       prompt: `User messages, oldest to newest:\n\n${body}`,
       system: PROMPT,
+      sessionID: request.sessionID,
       temperature: TEMPERATURE,
       ...(model ? { model } : {}),
     })

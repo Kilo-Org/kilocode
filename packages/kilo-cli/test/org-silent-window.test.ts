@@ -10,6 +10,7 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
+import { ManagedAccountError } from "../src/account/managed-shared"
 import { client, PolicyGrant, type ClientContextResult, type Grant } from "../src/account/uts"
 import { BrowserUnavailableError, OrganizationAccessBlockedError, type Challenge } from "../src/account/uts-loopback"
 import { scopeServeOrganization } from "../src/account/managed-window"
@@ -573,6 +574,58 @@ afterEach(() => {
   else process.env.KILO_ORGANIZATION_WINDOW = originalEnv.window
 })
 
+test("a verified organization read fails for an account that is being removed or cannot be read", async () => {
+  clearWindowEnv()
+  const org = randomUUID()
+  const grant = grantFor()
+  const read = async (prepare: (store: ReturnType<typeof setup>["store"]) => void) => {
+    const fixture = setup()
+    prepare(fixture.store)
+    const account = createManagedAccount(fixture.local)
+    return {
+      plain: await account.organization(),
+      verified: await account.verifiedOrganization().catch((error: { reason: string }) => error.reason),
+    }
+  }
+  expect(await read(() => {})).toEqual({ plain: null, verified: null })
+  expect(await read((store) => store.seed({ phase: "active", grant }))).toEqual({ plain: null, verified: null })
+  expect(await read((store) => store.seed({ phase: "active", grant, policy: { ...grant, org } }))).toEqual({
+    plain: org,
+    verified: org,
+  })
+  expect(
+    await read((store) => {
+      store.seed({ phase: "active", grant, policy: { ...grant, org } })
+      store.revoking = true
+    }),
+  ).toEqual({ plain: null, verified: "revocation_pending" })
+  expect(
+    await read((store) => {
+      store.seed({ phase: "active", grant, policy: { ...grant, org } })
+      store.record = undefined
+    }),
+  ).toEqual({ plain: null, verified: "store_unavailable" })
+  // A failed sign-out leaves a revoking record without the flag.
+  expect(
+    await read((store) =>
+      store.seed({ phase: "revoking", refresh: grant.refresh, policy: { ...grant, org } } as StoredAccountRecord),
+    ),
+  ).toEqual({ plain: null, verified: "revocation_pending" })
+})
+
+test("a verified organization read finds the organization of a record that was missing at first", async () => {
+  clearWindowEnv()
+  const org = randomUUID()
+  const grant = grantFor()
+  const fixture = setup()
+  fixture.store.seed({ phase: "active", grant, policy: { ...grant, org } })
+  const { store } = fixture
+  const original = store.read.bind(store)
+  let reads = 0
+  store.read = async (...args: Parameters<typeof original>) => (reads++ === 0 ? undefined : original(...args))
+  expect(await createManagedAccount(fixture.local).verifiedOrganization()).toBe(org)
+})
+
 test("a silent switch opens no browser and never revokes or journals the primary grant", async () => {
   clearWindowEnv()
   const fixture = setup()
@@ -603,6 +656,51 @@ test("a silent switch opens no browser and never revokes or journals the primary
   expect(personal.organization).toBeNull()
   expect(fixture.revoked).toEqual([])
   expect(await account.organization()).toBeNull()
+})
+
+test.each(["organization read", "refused grant"])("a switch with an overlapping %s keeps only a valid profile", async (kind) => {
+  clearWindowEnv()
+  const fixture = setup()
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  fixture.store.seed({ phase: "active", grant: grantFor() })
+  let profiles = 0
+  const run = fixture.local.run
+  const account = createManagedAccount({
+    ...fixture.local,
+    run: (work) =>
+      run((store, oauth) =>
+        work(store, {
+          ...oauth,
+          profileSession: (...args) => {
+            profiles++
+            return oauth.profileSession(...args)
+          },
+          balance: async () => {
+            throw new ManagedAccountError("inactive")
+          },
+        }),
+      ),
+  })
+  await account.profile(signal)
+  expect(profiles).toBe(1)
+  const write = fixture.store.write.bind(fixture.store)
+  const overlapped = Promise.withResolvers<unknown>()
+  fixture.store.write = async (record) => {
+    if (kind === "refused grant") await account.balance(signal).catch(() => undefined)
+    const handle = await write(record)
+    if (kind === "organization read") {
+      overlapped.resolve(account.organization())
+      await Bun.sleep(20)
+    }
+    return handle
+  }
+  await account.setOrganization(org, signal).catch(() => undefined)
+  fixture.store.write = write
+  if (kind === "organization read") expect(await overlapped.promise).toBe(org)
+  await account.profile(signal)
+  expect(profiles).toBe(kind === "organization read" ? 1 : 2)
 })
 
 test("a silent access_denied aborts cleanly with zero browser opens and zero retries", async () => {
@@ -896,8 +994,10 @@ test("a sign-out in this window forgets its organization; re-signing in starts f
   const account = createManagedAccount(fixture.local)
   clearWindowEnv()
   expect(await account.organization()).toBe(org)
+  expect(account.organizationRequired()).toBe(true)
 
   await account.logout(signal)
+  expect(account.organizationRequired()).toBe(false)
   fixture.store.seed({ phase: "active", grant })
   expect(await account.organization()).toBeNull()
 })

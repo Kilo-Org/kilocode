@@ -53,6 +53,7 @@ export const KiloBranchNamePlugin = define({
         generate.value.text({
           prompt: input.prompt,
           system: input.system,
+          sessionID: input.sessionID,
           generation: { temperature: input.temperature },
           ...(input.model ? { model: input.model } : {}),
         }),
@@ -66,6 +67,7 @@ export const KiloBranchNamePlugin = define({
             const history = yield* ctx.session.context({ sessionID: input.sessionID }).pipe(Effect.orDie)
             const branch = yield* BranchNameGenerate.generate(
               {
+                sessionID: input.sessionID,
                 messages: BranchNameGenerate.messages(BranchNameGenerate.userMessages(history), input.prompt),
                 ...(input.providerID ? { providerID: input.providerID } : {}),
                 ...(input.modelID ? { modelID: input.modelID } : {}),

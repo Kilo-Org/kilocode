@@ -247,6 +247,10 @@ export const dict = {
   "tui.autoApprove.projectDisabled": "Automatisk godkjenning er deaktivert i dette prosjektets konfigurasjon.",
   "tui.autoApprove.saveFailed": "Kunne ikke lagre innstillingen for automatisk godkjenning.",
 
+  // Model picker details
+  "model.preview.priceDisclaimer": "Den faktiske kostnaden kan variere avhengig av den valgte leverandøren.",
+  "model.preview.byokBilling": "Faktureres vanligvis via kontoen din hos leverandøren.",
+
   // Session transcript export
   "session.export.success": "Sesjonsutskriften ble eksportert som Markdown.",
   "session.export.error": "Eksport av sesjonsutskrift mislyktes",

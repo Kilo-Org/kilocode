@@ -111,8 +111,6 @@ test("connected picker shows Gateway sections, labels and the info panel", async
     "BYOK",
     "Family",
     "Claude",
-    "$3.00/1M",
-    "$0.30/1M",
     "200K",
     "42.5%",
     "$1.50",
@@ -121,6 +119,10 @@ test("connected picker shows Gateway sections, labels and the info panel", async
     "Fast coding model",
   ])
     expect(panel).toContain(text)
+  // The Gateway price does not apply to a BYOK model, so the panel says who bills it instead.
+  expect(panel).toContain("Usually billed")
+  expect(panel).not.toContain("/1M")
+  expect(panel).not.toContain("Actual charges")
   setup.mockInput.pressArrow("down")
   const free = await setup.waitForFrame((frame) => frame.includes("Data may be used for"))
   expect(free).not.toContain("Terminal Bench 2.0")
@@ -129,6 +131,22 @@ test("connected picker shows Gateway sections, labels and the info panel", async
   // A free Gateway model shows no pricing or context rows, as in v1.
   expect(free).not.toContain("Avg Cost")
   expect(free).not.toContain("Context")
+})
+
+test("a priced Gateway model shows its prices with the provider disclaimer", async () => {
+  const { setup } = await open(true, { providerID: "kilo", modelID: "openai/gpt-5" })
+  await using _ = setup
+  const frame = await setup.waitForFrame((frame) => frame.includes("Recommended") && frame.includes("Avg Cost"))
+  for (const text of ["$3.00/1M", "$0.30/1M", "Actual charges"]) expect(frame).toContain(text)
+  expect(frame).not.toContain("Usually billed")
+})
+
+test("a priced model of another provider shows no Gateway disclaimer", async () => {
+  const { setup } = await open(true, { providerID: "opencode", modelID: "claude-sonnet-4" })
+  await using _ = setup
+  const frame = await setup.waitForFrame((frame) => frame.includes("Recommended") && frame.includes("Avg Cost"))
+  expect(frame).toContain("$3.00/1M")
+  expect(frame).not.toContain("Actual charges")
 })
 
 test("searching keeps the section headers and finds other providers", async () => {
@@ -154,13 +172,15 @@ test("signed out picker lists Recommended Kilo models first without section head
   expect(row("OpenAI: GPT-5")).toBeLessThan(row("Zen Sonnet"))
 })
 
-test("the keyless Gateway opens the free-model picker under new designs", async () => {
+test("signed out, new designs keep paid Kilo models in the picker and in search", async () => {
   using _host = keylessGateway()
   const { setup } = await open(false, undefined, true)
   await using _ = setup
-  const frame = await setup.waitForFrame((frame) => frame.includes("Free models") && frame.includes("Grok Code Fast"))
-  expect(frame).toContain("Connect a provider")
-  expect(frame).not.toContain("Zen Sonnet")
+  const frame = await setup.waitForFrame((frame) => frame.includes("Free · May train"))
+  expect(frame).not.toContain("Free models")
+  expect(frame).toContain("Claude Sonnet 4.5")
+  await setup.mockInput.typeText("gpt-5")
+  await setup.waitForFrame((frame) => frame.includes("OpenAI: GPT-5") && !frame.includes("Grok Code Fast"))
 })
 
 test("a recent model listed twice highlights and targets one row", async () => {
