@@ -230,7 +230,7 @@ it.instance(
         }
         if (pathname === "/api/profile")
           return Response.json({ user: { id: sub, email: "relay@example.invalid", name: null } })
-        expect(request.headers.get("authorization")).toBe(bearer)
+        expect(request.headers.get("authorization")).toBe(bearer ?? null)
         expect(searchParams.get("input")).toBe(JSON.stringify({ session_id: "ses_remote_src" }))
         reads.push(pathname)
         return Response.json(pathname.endsWith("getSessionMessages") ? trpcExport : trpcDiff)
