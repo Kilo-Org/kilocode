@@ -1,4 +1,3 @@
-import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Database } from "@opencode-ai/core/database/database"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
@@ -57,13 +56,6 @@ import { TestInstance } from "../../fixture/fixture"
 import { awaitWithTimeout, testEffect } from "../../lib/effect"
 import { TestLLMServer } from "../../lib/llm-server"
 
-const build: AgentSvc.Info = {
-  name: "build",
-  mode: "primary",
-  permission: Permission.fromConfig({ "*": "allow" }),
-  options: {},
-}
-
 const modelRef = {
   providerID: ProviderV2.ID.make("test"),
   modelID: ModelV2.ID.make("test-model"),
@@ -90,87 +82,36 @@ const mcpInstructions: MCP.ServerInstructions[] = [
   },
 ]
 
-const mcpMock = Layer.succeed(
-  MCP.Service,
-  MCP.Service.of({
-    status: () => Effect.succeed({}),
-    clients: () => Effect.succeed({}),
-    instructions: () => Effect.succeed(mcpInstructions),
-    tools: () =>
-      Effect.succeed({
-        "tool-server_lookup": {
-          def: lookupDef,
-          client,
-          clientName: "tool-server",
-        },
-      }),
-    prompts: () => Effect.succeed({}),
-    resources: () => Effect.succeed({}),
-    resourceTemplates: () => Effect.succeed({}),
-    add: () => Effect.succeed({ status: { status: "disabled" as const } }),
-    connect: () => Effect.void,
-    disconnect: () => Effect.void,
-    remove: () => Effect.void,
-    getPrompt: () => Effect.succeed(undefined),
-    readResource: () => Effect.succeed(undefined),
-    startAuth: () => Effect.die("unexpected MCP auth in mcp-instructions test"),
-    authenticate: () => Effect.die("unexpected MCP auth in mcp-instructions test"),
-    finishAuth: () => Effect.die("unexpected MCP auth in mcp-instructions test"),
-    removeAuth: () => Effect.void,
-    cancelAuth: () => Effect.void,
-    supportsOAuth: () => Effect.succeed(false),
-    hasStoredTokens: () => Effect.succeed(false),
-    getAuthStatus: () => Effect.succeed("not_authenticated" as const),
-  }),
-)
+const mcpMock = Layer.mock(MCP.Service)({
+  instructions: () => Effect.succeed(mcpInstructions),
+  tools: () =>
+    Effect.succeed({
+      "tool-server_lookup": {
+        def: lookupDef,
+        client,
+        clientName: "tool-server",
+      },
+    }),
+  status: () => Effect.succeed({}),
+  clients: () => Effect.succeed({}),
+  prompts: () => Effect.succeed({}),
+  resources: () => Effect.succeed({}),
+  resourceTemplates: () => Effect.succeed({}),
+})
 
-const systemIt = testEffect(
-  AppNodeBuilder.build(SystemPrompt.node, [
-    [MCP.node, mcpMock],
-    [
-      Skill.node,
-      Layer.succeed(
-        Skill.Service,
-        Skill.Service.of({
-          get: () => Effect.succeed(undefined),
-          require: (name) => Effect.fail(new Skill.NotFoundError({ name, available: [] })),
-          all: () => Effect.succeed([]),
-          dirs: () => Effect.succeed([]),
-          available: () => Effect.succeed([]),
-        }),
-      ),
-    ],
-  ]),
-)
+const summary = Layer.mock(SessionSummary.Service)({
+  summarize: () => Effect.void,
+  diff: () => Effect.succeed([]),
+  computeDiff: () => Effect.succeed([]),
+})
 
-const summary = Layer.succeed(
-  SessionSummary.Service,
-  SessionSummary.Service.of({
-    summarize: () => Effect.void,
-    diff: () => Effect.succeed([]),
-    computeDiff: () => Effect.succeed([]),
-  }),
-)
-
-const lsp = Layer.succeed(
-  LSP.Service,
-  LSP.Service.of({
-    init: () => Effect.void,
-    status: () => Effect.succeed([]),
-    hasClients: () => Effect.succeed(false),
-    touchFile: () => Effect.void,
-    diagnostics: () => Effect.succeed({}),
-    hover: () => Effect.succeed(undefined),
-    definition: () => Effect.succeed([]),
-    references: () => Effect.succeed([]),
-    implementation: () => Effect.succeed([]),
-    documentSymbol: () => Effect.succeed([]),
-    workspaceSymbol: () => Effect.succeed([]),
-    prepareCallHierarchy: () => Effect.succeed([]),
-    incomingCalls: () => Effect.succeed([]),
-    outgoingCalls: () => Effect.succeed([]),
-  }),
-)
+const lsp = Layer.mock(LSP.Service)({
+  init: () => Effect.void,
+  status: () => Effect.succeed([]),
+  hasClients: () => Effect.succeed(false),
+  touchFile: () => Effect.void,
+  diagnostics: () => Effect.succeed({}),
+})
 
 const memoryNode = LayerNode.make({ service: MemoryService.Service, layer: MemoryService.layer, deps: [] })
 const testLLMServerNode = LayerNode.make({ service: TestLLMServer, layer: TestLLMServer.layer, deps: [] })
@@ -339,22 +280,6 @@ const runPromptWithSandbox = (sandbox: SandboxConfig.Info) =>
   })
 
 describe("kilocode/sandbox/mcp-instructions (#16565)", () => {
-  systemIt.effect("SystemPrompt.mcp skips all MCP instructions when networkRestricted is true", () =>
-    Effect.gen(function* () {
-      const prompt = yield* SystemPrompt.Service
-
-      const normal = yield* prompt.mcp(build)
-      const explicitAllow = yield* prompt.mcp(build, undefined, { networkRestricted: false })
-      const restricted = yield* prompt.mcp(build, undefined, { networkRestricted: true })
-
-      expect(normal).toContain("<mcp_instructions>")
-      expect(normal).toContain("Use lookup before mutate.")
-      expect(normal).toContain("Prefer search before update.")
-      expect(explicitAllow).toBe(normal)
-      expect(restricted).toBeUndefined()
-    }),
-  )
-
   loopIt.instance(
     "omits MCP instructions from system prompt when sandbox.network is deny",
     () =>
