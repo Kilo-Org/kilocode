@@ -240,7 +240,7 @@ async function runChild() {
           sid: SID,
           client_id: "kilo-cli",
           token_type: "refresh_token",
-          scope: PROFILE_SCOPE,
+          scope: [PROFILE_SCOPE, READ_SCOPE, WRITE_SCOPE].join(" "),
           exp: Math.floor(Date.now() / 1000) + 600,
         })
       }

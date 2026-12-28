@@ -407,7 +407,7 @@ export function startManagedPolicyFixture(input: {
           iss: issuer,
           client_id: "kilo-cli",
           token_type: "refresh_token",
-          scope: profileScope,
+          scope: `${profileScope} ${gatewayScope} session-ingest:live.connect session-ingest:sessions.write`,
           sub: grant.sub,
           sid: grant.sid,
           exp: Math.floor(Date.now() / 1000) + 600,

@@ -573,7 +573,7 @@ class KiloBackendRealCliHostedEnvironmentTest {
                 return json(
                     exchange, 200,
                     """{"active":true,"iss":"${origin}","sub":"${Account.SUBJECT}","sid":"${Account.SID}",""" +
-                        """"client_id":"kilo-cli","token_type":"refresh_token","scope":"$PROFILE_SCOPE",""" +
+                        """"client_id":"kilo-cli","token_type":"refresh_token","scope":"$PROFILE_SCOPE $READ_SCOPE $WRITE_SCOPE",""" +
                         """"exp":${epoch()}}""",
                 )
             }
