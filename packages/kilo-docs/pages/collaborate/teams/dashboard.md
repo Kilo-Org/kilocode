@@ -110,7 +110,7 @@ Select from five time period options:
 
 ### Role access
 
-Owners and Billing Managers can view organization-wide usage, including child organizations and **All Organizations** for parent organizations. Members and Admins only see their own usage. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
+Owners, Admins, and Billing Managers can view organization-wide usage, including child organizations and **All Organizations** for parent organizations. Members only see their own usage. Organization-wide Analytics API access and **Request Logs** are restricted to Owners, Admins, and Billing Managers.
 
 ## Billing and invoices
 

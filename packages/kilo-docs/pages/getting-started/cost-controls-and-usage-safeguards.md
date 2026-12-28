@@ -274,21 +274,21 @@ All organization members draw from a single shared credit balance. Administrator
 
 ### Usage analytics
 
-The **Usage** tab of the organization dashboard provides:
+The **Usage** page of the organization dashboard provides:
 
-- Total spend, request count, average cost per request, total tokens, and active users for any selected time period (past week, month, year, or all time)
-- Usage broken down by day, by model and day, or by project
-- Per-user attribution — individual usage statistics visible to Owners and Admins
+- Cost, requests, average cost per request, tokens, and active users for the selected scope and time period (today, yesterday, past week, month, or year)
+- Usage broken down by features, models, projects, and users, plus a trends chart, a detailed usage table with CSV export, and a by-project view
+- Per-user attribution — individual usage statistics visible to Owners, Admins, and Billing Managers
 
 This gives administrators visibility into which team members, models, and projects are driving the majority of spend.
 
 Sign in with ChatGPT requests are included. Filter **Usage → Provider → `openai-chatgpt`** to isolate those requests and token totals. Cost is **$0** for every request.
 
-**Where to access:** [app.kilo.ai](https://app.kilo.ai) → Usage tab. 
+**Where to access:** [app.kilo.ai](https://app.kilo.ai) → Usage page.
 
 ### Administrative permissions
 
-**Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs; **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Owners and Admins** can view per-user usage data.
+**Owners** and **Admins** can modify model access controls on the **Models**, **Providers**, and **Advanced policies** tabs; **Owners**, **Admins**, and **Billing Managers** can edit **Auto routing** settings. **Owners**, **Admins**, and **Billing Managers** can view per-user usage data.
 
 ---
 
@@ -432,7 +432,7 @@ Use it as a starting point, then relax individual settings (for example, setting
 
 If your spend is higher than expected:
 
-- **Check your usage dashboard** at [app.kilo.ai/usage](https://app.kilo.ai/usage) for a breakdown by day, model, and project
+- **Check your usage dashboard** at [app.kilo.ai/usage](https://app.kilo.ai/usage) for a breakdown by features, models, projects, and users
 - **Review the model in use** — an accidental switch to a frontier model for routine tasks can significantly raise costs
 - **Look for long sessions** — sessions that were never compacted carry their full history as input tokens on every request; use `/compact` to reset them
 - **Check MCP server configuration** — unused MCP servers add tool definitions to every system prompt
