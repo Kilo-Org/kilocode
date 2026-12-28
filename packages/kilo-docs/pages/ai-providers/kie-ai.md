@@ -27,7 +27,7 @@ Kie AI exposes separate base URLs per native wire protocol. Kilo Code appends `/
 | xAI (`grok-*`) | **OpenAI Responses** | `@ai-sdk/openai` | `https://api.kie.ai/xai/v1` | `GET https://api.kie.ai/xai/v1/models` |
 
 {% callout type="note" %}
-Kie AI authenticates every endpoint with `Authorization: Bearer <KIE_API_KEY>`. When configuring an **Anthropic Messages** custom provider, pass the key as a Bearer token (via `options.authToken` in global `kilo.json`, a custom `Authorization` header, or by prefixing `Bearer ` in the API key field) because raw `x-api-key` values without `Bearer ` return HTTP `401`.
+Kie AI authenticates every endpoint with `Authorization: Bearer <KIE_API_KEY>`. When configuring an **Anthropic Messages** custom provider, pass the key via `options.authToken` in global `kilo.json` (or add a custom `Authorization` header set to `Bearer <your-kie-api-key>` under **Headers** in VS Code with **API key** left empty), because `@ai-sdk/anthropic` sends `options.apiKey` via `x-api-key`, which returns HTTP `401`.
 {% /callout %}
 
 ## Configure Kilo Code
@@ -50,7 +50,7 @@ Kie AI authenticates every endpoint with `Authorization: Bearer <KIE_API_KEY>`. 
      - **Display name:** `Kie AI (Anthropic)`
      - **Provider API:** **Anthropic Messages**
      - **Base URL:** `https://api.kie.ai/anthropic/v1`
-     - **API key:** Leave empty and add a custom header `Authorization` set to `Bearer <your-kie-api-key>` under **Headers** (or enter `Bearer <your-kie-api-key>` in **API key**)
+     - **API key:** Leave empty and add a custom header `Authorization` set to `Bearer <your-kie-api-key>` under **Headers** (entering a value in **API key** sends `x-api-key` rather than `Authorization: Bearer`; alternatively, set `options.authToken` in global `~/.config/kilo/kilo.json` as shown in the **CLI** tab)
      - **Models:** Add exact model IDs from `GET https://api.kie.ai/anthropic/v1/models` (for example, `claude-sonnet-4-6` or any active ID returned by your account's listing)
 4. Click **Submit** to save, then pick your configured model in the model selector.
 
@@ -113,7 +113,7 @@ export KIE_API_KEY="your-kie-api-key"
 ```
 
 {% callout type="info" %}
-`{env:VAR}` substitution is resolved only in trusted global or `KILO_CONFIG` configurations, not in repository-committed `./kilo.json` files. For `kie-openai` (and `kie-xai`), the `env: ["KIE_API_KEY"]` array works in both global and project configs because `@ai-sdk/openai` sends `Authorization: Bearer` by default.
+Declare custom Kie AI providers and environment credentials (`{env:KIE_API_KEY}` or `env: ["KIE_API_KEY"]`) only in your trusted global configuration (`~/.config/kilo/kilo.json` or `KILO_CONFIG`), not in repository-committed `./kilo.json` files, so untrusted project configs cannot bind environment secrets to a project-controlled `baseURL`.
 {% /callout %}
 
 {% /tab %}
@@ -147,6 +147,6 @@ Use the exact `id` (or `slug`) returned by the endpoint when adding entries unde
 
 ## Troubleshooting
 
-- **HTTP 401 on Anthropic models:** Verify that `kie-anthropic` authenticates with `Authorization: Bearer` (`options.authToken` in `~/.config/kilo/kilo.json`, an `Authorization: Bearer <key>` custom header, or `Bearer <key>` in the API key field) rather than a bare `x-api-key`.
+- **HTTP 401 on Anthropic models:** Verify that `kie-anthropic` authenticates with `Authorization: Bearer` (`options.authToken` in global `~/.config/kilo/kilo.json`, or a custom `Authorization: Bearer <key>` header with **API key** left empty in VS Code) rather than `options.apiKey` / `x-api-key`.
 - **HTTP 404 or duplicated path:** Ensure `baseURL` ends at `/openai/v1`, `/anthropic/v1`, or `/xai/v1`. Do not append `/responses`, `/messages`, or `/chat/completions` to `baseURL`.
 - **HTTP 422 model not supported:** Confirm the model ID comes from the matching protocol's `/models` endpoint (for example, OpenAI models must use `https://api.kie.ai/openai/v1` with **OpenAI Responses**, not `/v1/chat/completions`).
