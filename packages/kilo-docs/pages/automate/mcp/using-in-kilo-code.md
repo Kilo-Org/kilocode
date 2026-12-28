@@ -83,6 +83,8 @@ The CLI creates and reads `kilo.jsonc` by default. It also supports these config
 | **Global** | `~/.config/kilo/`, `~/.kilo/`, and legacy `~/.kilocode/` | `kilo.jsonc` (default), `kilo.json`, `opencode.jsonc`, `opencode.json`, `config.json` |
 | **Project** | Project root, `.kilo/`, and legacy `.kilocode/` | `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` |
 
+`config.json` is only read from `~/.config/kilo/`; it is not loaded from `~/.kilo/` or `~/.kilocode/`.
+
 {% /tab %}
 {% /tabs %}
 
